@@ -204,8 +204,10 @@ what you said and gives the brain up to three short excerpts. It reads `.md`,
 
 With `--write`, the bot mirrors what it remembers into an `AlwaysBot` folder
 inside the vault: facts in `AlwaysBot/Memory.md` and one journal file per day
-in `AlwaysBot/Journal/`. They are ordinary notes you can read, link and edit.
-The bot never changes any other file in the vault.
+in `AlwaysBot/Journal/`. They are ordinary notes you can read and link to.
+The bot never changes any other file in the vault. It does not read edits you
+make in that folder back into its memory yet; use `alwaysbot memory` or just
+tell it.
 
 The search is by keywords, not meaning, and note text reaches whichever brain
 you use, so connect only folders you are happy to share with that model.
