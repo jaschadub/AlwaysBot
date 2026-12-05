@@ -12,6 +12,7 @@ use std::process::ExitCode;
 
 use alwaysbot_core::config::{validate_name, BrainKind, Config};
 use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
+use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::persona::Persona;
 use alwaysbot_core::Memory;
 use anyhow::{bail, Context, Result};
@@ -73,6 +74,11 @@ enum Command {
         #[command(subcommand)]
         action: MemoryAction,
     },
+    /// Connect folders of Markdown notes, such as an Obsidian vault
+    Notes {
+        #[command(subcommand)]
+        action: NotesAction,
+    },
     /// Show or change which brain answers
     Brain {
         #[command(subcommand)]
@@ -123,6 +129,24 @@ enum MemoryAction {
         #[arg(long)]
         yes: bool,
     },
+}
+
+#[derive(Subcommand)]
+enum NotesAction {
+    /// Let the bot look things up in a folder of notes
+    Add {
+        /// The vault's folder
+        path: PathBuf,
+        /// Also let the bot write its facts and session summaries there
+        #[arg(long)]
+        write: bool,
+    },
+    /// Disconnect a folder of notes; the notes themselves are left alone
+    Remove { path: PathBuf },
+    /// Show the connected folders
+    List,
+    /// Show which notes the bot would find for some words
+    Search { query: Vec<String> },
 }
 
 #[derive(Subcommand)]
@@ -338,6 +362,97 @@ fn memory(paths: &Paths, action: MemoryAction) -> Result<()> {
     Ok(())
 }
 
+fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Result<()> {
+    // Compare folders by their real location, so `~/Notes` and `./Notes` match.
+    let resolve = |path: &PathBuf| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+    match action {
+        NotesAction::Add { path, write } => {
+            let path = std::fs::canonicalize(&path)
+                .with_context(|| format!("{} is not a folder I can open", path.display()))?;
+            if !path.is_dir() {
+                bail!("{} is not a folder", path.display());
+            }
+            config
+                .memory
+                .vaults
+                .retain(|vault| resolve(&vault.path) != path);
+            config.memory.vaults.push(Vault {
+                path: path.clone(),
+                write,
+            });
+            config.save(&paths.config())?;
+            println!("Connected {}.", path.display());
+            if write {
+                println!(
+                    "Remembered facts and session summaries will also be written to {}.",
+                    path.join(notes::BOT_FOLDER).display()
+                );
+            } else {
+                println!(
+                    "The bot only reads there. Add --write to let it keep its memory there too."
+                );
+            }
+        }
+        NotesAction::Remove { path } => {
+            let wanted = resolve(&path);
+            let before = config.memory.vaults.len();
+            config
+                .memory
+                .vaults
+                .retain(|vault| resolve(&vault.path) != wanted);
+            if config.memory.vaults.len() == before {
+                bail!(
+                    "{} is not connected; see `alwaysbot notes list`",
+                    path.display()
+                );
+            }
+            config.save(&paths.config())?;
+            println!(
+                "Disconnected {}. Your notes were not touched.",
+                path.display()
+            );
+        }
+        NotesAction::List => {
+            if config.memory.vaults.is_empty() {
+                println!("No note folders connected. Add one with `alwaysbot notes add <folder>`.");
+            }
+            for vault in &config.memory.vaults {
+                let mode = if vault.write {
+                    "read and write"
+                } else {
+                    "read only"
+                };
+                let missing = if vault.path.is_dir() {
+                    ""
+                } else {
+                    "  (folder not found)"
+                };
+                println!("  {}  [{mode}]{missing}", vault.path.display());
+            }
+        }
+        NotesAction::Search { query } => {
+            let found = notes::search(
+                &config.memory.vaults,
+                &query.join(" "),
+                config.memory.note_excerpts,
+                config.memory.note_excerpt_chars,
+            );
+            if found.is_empty() {
+                println!("No matching notes.");
+            }
+            for excerpt in found {
+                println!(
+                    "{}  ({})\n  {}\n",
+                    excerpt.title,
+                    excerpt.path.display(),
+                    excerpt.text
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
 fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
     if let BrainAction::Set {
         kind,
@@ -435,6 +550,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         }
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, action)?,
+        Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
         Command::Symbiont { action } => symbiont(&paths, &config, action)?,
         Command::Doctor => {

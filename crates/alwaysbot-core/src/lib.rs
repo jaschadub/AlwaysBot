@@ -9,6 +9,7 @@ pub mod dnd;
 pub mod eggs;
 pub mod memory;
 pub mod mood;
+pub mod notes;
 pub mod persona;
 pub mod prompt;
 pub mod reply;

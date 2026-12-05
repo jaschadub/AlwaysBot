@@ -7,6 +7,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::dnd::QuietHours;
+use crate::notes::Vault;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -281,6 +282,13 @@ pub struct MemoryConfig {
     pub history_turns: usize,
     /// How many remembered facts are sent to the brain.
     pub max_facts: usize,
+    /// Folders of Markdown notes (an Obsidian vault, a file-based wiki) the
+    /// bot may look things up in.
+    pub vaults: Vec<Vault>,
+    /// How many note excerpts are sent to the brain per request.
+    pub note_excerpts: usize,
+    /// Longest note excerpt, in characters.
+    pub note_excerpt_chars: usize,
 }
 
 impl Default for MemoryConfig {
@@ -288,6 +296,9 @@ impl Default for MemoryConfig {
         Self {
             history_turns: 8,
             max_facts: 50,
+            vaults: Vec::new(),
+            note_excerpts: 3,
+            note_excerpt_chars: 600,
         }
     }
 }
@@ -495,6 +506,10 @@ mod tests {
         let mut config = Config::default();
         config.bot.name = "Pixel".to_string();
         config.bot.born = NaiveDate::from_ymd_opt(2026, 12, 5);
+        config.memory.vaults.push(Vault {
+            path: PathBuf::from("/home/sam/Notes"),
+            write: true,
+        });
         config.voice.stt_model = Some(PathBuf::from("/models/ggml-small.bin"));
         config.brain.kind = BrainKind::ClaudeCode;
         config.brain.fallback = Some(BrainKind::Direct);

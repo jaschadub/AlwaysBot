@@ -171,6 +171,35 @@ impl Memory {
         Ok(self.db.execute("DELETE FROM facts WHERE id = ?1", [id])? > 0)
     }
 
+    /// Deletes the facts that `what` describes and returns them. A fact
+    /// matches when it contains `what`, or contains every word of `what`
+    /// that is at least three letters long.
+    pub fn forget_matching(&self, what: &str) -> Result<Vec<Fact>, MemoryError> {
+        let words = |text: &str| -> Vec<String> {
+            text.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| w.chars().count() >= 3)
+                .map(str::to_lowercase)
+                .collect()
+        };
+        let phrase = what.trim().to_lowercase();
+        let wanted = words(what);
+        if phrase.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut forgotten = Vec::new();
+        for fact in self.facts(usize::MAX)? {
+            let text = fact.text.to_lowercase();
+            let fact_words = words(&fact.text);
+            let all_words = !wanted.is_empty() && wanted.iter().all(|w| fact_words.contains(w));
+            if text.contains(&phrase) || all_words {
+                self.forget(fact.id)?;
+                forgotten.push(fact);
+            }
+        }
+        Ok(forgotten)
+    }
+
     pub fn add_summary(&self, session: &str, text: &str) -> Result<(), MemoryError> {
         self.db.execute(
             "INSERT INTO summaries (session, text, at) VALUES (?1, ?2, ?3)",
@@ -232,6 +261,26 @@ mod tests {
 
         assert!(memory.forget(facts[0].id).unwrap());
         assert!(!memory.forget(facts[0].id).unwrap());
+        assert_eq!(memory.facts(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn forgets_facts_by_description() {
+        let memory = Memory::in_memory().unwrap();
+        memory.remember("the user likes green tea").unwrap();
+        memory.remember("the user's dog is called Rex").unwrap();
+        memory.remember("the user works as a tea taster").unwrap();
+
+        // Every word must match, so "tea" alone would hit two facts but
+        // "green tea" only one.
+        let gone = memory.forget_matching("Green tea").unwrap();
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].text, "the user likes green tea");
+
+        // Word order and extra words in the fact do not matter.
+        assert_eq!(memory.forget_matching("dog Rex").unwrap().len(), 1);
+        assert!(memory.forget_matching("cat").unwrap().is_empty());
+        assert!(memory.forget_matching("  ").unwrap().is_empty());
         assert_eq!(memory.facts(10).unwrap().len(), 1);
     }
 
