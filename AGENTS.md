@@ -1,0 +1,120 @@
+# AGENTS.md
+
+Guidance for coding agents and contributors working in this repository.
+
+## What this is
+
+AlwaysBot is a local, always-on desktop AI buddy written in Rust. It is the
+"body" (name, personality, memory, do-not-disturb, voice); a pluggable brain
+answers. The default brain is an agent inside a local
+[Symbiont](https://symbiont.dev) 3.0 runtime, so tools run under the user's
+Cedar policies. Linux is the only supported platform for now. The project is
+open source under Apache-2.0 and the repository is public.
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs. No I/O beyond files. |
+| `crates/alwaysbot-brain` | The `Brain` trait, backends (Symbiont, OpenAI-compatible, coding-agent CLIs), fallback, shared turn logic. |
+| `crates/alwaysbot-audio` | Speech detection, voice loop core, wake word, speech recognition, speech output. Real engines sit behind cargo features. |
+| `crates/alwaysbot-cli` | The `alwaysbot` command line. |
+| `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
+
+## Build and check
+
+System packages (Debian/Ubuntu names): `libasound2-dev cmake clang`.
+
+```sh
+cargo fmt --all
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
+```
+
+Run all three before every commit; CI runs the same commands. Always build
+with `--locked`: `Cargo.lock` pins `half` to 2.4.x because rustpotter 3 does
+not compile with newer versions. After a `cargo update`, restore the pin with
+`cargo update -p half --precise 2.4.1`.
+
+## Testing by hand
+
+Use a throwaway home so your own setup is untouched:
+`export ALWAYSBOT_HOME=/tmp/alwaysbot-test`.
+
+1. **Text chat and personality** (needs [Ollama](https://ollama.com)):
+   ```sh
+   ollama pull gemma4:12b
+   cargo run --locked -- init --name Pixel --persona grumpy --brain direct
+   cargo run --locked -- chat
+   ```
+   Tell it your name, quit, start again and ask for your name (memory). Say
+   "do a barrel roll" (easter egg, answered without the brain). Try
+   `dnd on --minutes 5`, `dnd status`, `memory show`.
+2. **Inside Symbiont** (needs `symbi` 3.0 and its Landlock prerequisites):
+   ```sh
+   cargo run --locked -- brain set symbiont
+   cargo run --locked -- symbiont init
+   cd "$(cargo run --locked -q -- symbiont path)" && symbi doctor
+   export ALWAYSBOT_SYMBIONT_TOKEN="$(openssl rand -hex 24)"
+   OPENAI_API_KEY=ollama OPENAI_BASE_URL=http://localhost:11434/v1 CHAT_MODEL=gemma4:12b \
+     symbi up --http.token "$ALWAYSBOT_SYMBIONT_TOKEN"
+   ```
+   Chat from a second terminal with the same token. Switch to
+   `symbiont permissions locked`, restart `symbi up`, and check that tool use
+   is refused. Pass the token value itself; `--http.token env:NAME` is not
+   resolved by `symbi up`.
+3. **Voice** (needs a microphone, speakers, the `piper` program, a Whisper
+   model and a Piper voice; see the README): `doctor`, then `wake train`,
+   then `listen`.
+
+`alwaysbot doctor` reports what is missing at every level.
+
+## Local models
+
+The default local model is `gemma4:12b` (`[brain.direct] model`). Guidance
+for other machines, also in the README:
+
+| Machine | Model |
+|---|---|
+| No GPU, or little memory | `gemma4:e2b` |
+| 8 GB GPU or 16 GB laptop | `gemma4:e4b` |
+| 12 GB GPU or more (default) | `gemma4:12b` |
+| 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
+
+Check current model listings before changing the default; they move fast.
+
+## Conventions
+
+- Rust, edition 2021, `unsafe` forbidden, clippy clean with `-D warnings`.
+- Keep logic testable without hardware or network: pure code in
+  `alwaysbot-core` and behind traits in the other crates, with real engines
+  as thin adapters. New behaviour comes with unit tests.
+- Never pass user or model text through a shell. Spawn programs with
+  explicit arguments.
+- A request that Symbiont refused must never be retried on another brain.
+- User-facing text is plain and short. Error messages say what to do next.
+- Replies from brains use tags: `[mood]`, `[remember: fact]`, `[trick: name]`.
+  New tags go through `alwaysbot-core/src/reply.rs` and the system prompt in
+  `prompt.rs`.
+- Do not copy code from other projects without checking the license.
+
+## Git
+
+- `main` is the default branch. Work on short, neutrally named branches such
+  as `feat/<topic>` or `fix/<topic>` and open a pull request.
+- Commit messages: an imperative subject line, then what and why.
+- No AI-tool attribution anywhere: no co-author trailers, generated-by lines,
+  tool or vendor names in commit messages, committed files or branch names.
+  Naming a tool is fine only where it is a product feature (for example a
+  supported brain).
+- The repository is public. Keep personal details, tokens, private paths and
+  email addresses out of commits, issues and pull requests.
+
+## Status and roadmap
+
+Built: text chat, brains, memory, do-not-disturb, personas, easter eggs, the
+Symbiont scaffold, and voice (new, little tested on real hardware).
+
+Next: the desktop face (Tauri v2: animated eyes with moods and tricks, tray,
+settings, expanding into a text chat), coding agents as Symbiont managed
+agents, an "ask first" permissions preset, more tools for local services.
