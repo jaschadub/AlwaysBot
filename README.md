@@ -49,10 +49,20 @@ alwaysbot chat                 # talk to it in the terminal
 ### With a local model, no Symbiont
 
 ```sh
-ollama pull llama3.2:3b
+ollama pull gemma4:12b
 alwaysbot init --name Pixel --brain direct
 alwaysbot chat
 ```
+
+The default local model is `gemma4:12b` (about 8 GB to download, supports
+tools). Change it under `[brain.direct]` in the configuration:
+
+| Your machine | Model |
+|---|---|
+| No GPU, or under 8 GB of memory to spare | `gemma4:e2b` |
+| 8 GB GPU or a 16 GB laptop | `gemma4:e4b` |
+| 12 GB GPU or more (default) | `gemma4:12b` |
+| 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
 
 ### Inside Symbiont
 
@@ -76,7 +86,7 @@ alwaysbot chat
 
 Symbiont picks its model from its usual environment variables. For a local
 Ollama: `OPENAI_API_KEY=ollama`, `OPENAI_BASE_URL=http://localhost:11434/v1`,
-`CHAT_MODEL=llama3.2:3b`.
+`CHAT_MODEL=gemma4:12b`.
 
 ## Voice
 
@@ -188,7 +198,7 @@ fallback = "direct"     # optional: used when the main brain cannot be reached
 
 [brain.direct]
 base_url = "http://127.0.0.1:11434/v1"
-model = "llama3.2:3b"
+model = "gemma4:12b"
 api_key_env = ""        # name of the environment variable holding an API key
 ```
 

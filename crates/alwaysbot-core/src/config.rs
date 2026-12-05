@@ -221,7 +221,7 @@ impl Default for DirectConfig {
     fn default() -> Self {
         Self {
             base_url: "http://127.0.0.1:11434/v1".to_string(),
-            model: "llama3.2:3b".to_string(),
+            model: "gemma4:12b".to_string(),
             api_key_env: String::new(),
             temperature: 0.7,
         }
