@@ -11,6 +11,7 @@ use std::process::ExitCode;
 
 use alwaysbot_core::config::{validate_name, BrainKind, Config};
 use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
+use alwaysbot_core::persona::Persona;
 use alwaysbot_core::Memory;
 use anyhow::{bail, Context, Result};
 use chrono::{Duration, Local, Utc};
@@ -37,6 +38,9 @@ enum Command {
         /// What to call the bot
         #[arg(long)]
         name: Option<String>,
+        /// A ready-made personality: cheerful, dry, calm, nerdy, grumpy or pirate
+        #[arg(long, conflicts_with = "personality")]
+        persona: Option<Persona>,
         /// How the bot should behave, in your own words
         #[arg(long)]
         personality: Option<String>,
@@ -147,6 +151,7 @@ fn init(
     paths: &Paths,
     mut config: Config,
     name: Option<String>,
+    persona: Option<Persona>,
     personality: Option<String>,
     brain: Option<BrainKind>,
 ) -> Result<()> {
@@ -157,8 +162,28 @@ fn init(
         None => config.bot.name,
     };
     validate_name(&config.bot.name)?;
+    let first_setup = !paths.config().exists();
+    let persona = match persona {
+        Some(persona) => Some(persona),
+        None if interactive && first_setup && personality.is_none() => {
+            println!("Pick a personality:");
+            for persona in Persona::ALL {
+                println!("  {:<9} {}", persona.as_str(), persona.summary());
+            }
+            let answer = ask("Personality", Persona::Cheerful.as_str())?;
+            Some(answer.parse::<Persona>().map_err(anyhow::Error::msg)?)
+        }
+        None => None,
+    };
+    if let Some(persona) = persona {
+        config.bot.personality = persona.personality().to_string();
+    }
     if let Some(personality) = personality {
         config.bot.personality = personality;
+    }
+    // The bot's birthday is the day it was first set up.
+    if config.bot.born.is_none() {
+        config.bot.born = Some(Local::now().date_naive());
     }
     if let Some(kind) = brain {
         set_brain(&mut config, kind, None, false);
@@ -357,9 +382,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Init {
             name,
+            persona,
             personality,
             brain,
-        } => init(&paths, config, name, personality, brain)?,
+        } => init(&paths, config, name, persona, personality, brain)?,
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);

@@ -2,9 +2,11 @@
 //! memory, stream the brain's reply through the parser, and store the result.
 
 use alwaysbot_core::config::Config;
+use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
 use alwaysbot_core::memory::{Memory, MemoryError, Role};
 use alwaysbot_core::prompt::system_prompt;
 use alwaysbot_core::reply::{spoken_text, ReplyEvent, ReplyParser};
+use chrono::{Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{Brain, BrainError, BrainRequest};
@@ -33,33 +35,57 @@ pub async fn take_turn(
     user_text: &str,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<Vec<ReplyEvent>, TurnError> {
-    let facts = memory.facts(config.memory.max_facts)?;
-    let summaries = memory.summaries(SUMMARIES_IN_PROMPT)?;
-    let request = BrainRequest {
-        system: system_prompt(&config.bot, &facts, &summaries),
-        history: memory.recent_turns(config.memory.history_turns)?,
-        user: user_text.to_string(),
+    let now = Local::now();
+    let eggs = EggContext {
+        bot_name: &config.bot.name,
+        born: config.bot.born,
+        today: now.date_naive(),
+        hour: now.hour(),
+        entropy: u64::from(now.timestamp_subsec_nanos()),
     };
-
-    let (sink, mut chunks) = unbounded_channel::<String>();
     let mut parser = ReplyParser::new();
     let mut events = Vec::new();
 
-    let reply = async {
-        let result = brain.reply(&request, &sink).await;
-        drop(sink);
-        result
-    };
-    let consume = async {
-        while let Some(chunk) = chunks.recv().await {
-            for event in parser.push(&chunk) {
-                on_event(&event);
-                events.push(event);
-            }
+    let egg = config
+        .bot
+        .easter_eggs
+        .then(|| local_reply(user_text, &eggs))
+        .flatten();
+    if let Some(reply) = egg {
+        // The bot answers this one itself; no brain is asked.
+        for event in parser.push(&reply) {
+            on_event(&event);
+            events.push(event);
         }
-    };
-    let (result, ()) = tokio::join!(reply, consume);
-    result?;
+    } else {
+        let history = memory.recent_turns(config.memory.history_turns)?;
+        let facts = memory.facts(config.memory.max_facts)?;
+        let summaries = memory.summaries(SUMMARIES_IN_PROMPT)?;
+        let first_conversation = history.is_empty() && summaries.is_empty();
+        let notes = day_notes(&eggs, first_conversation);
+        let request = BrainRequest {
+            system: system_prompt(&config.bot, &facts, &summaries, &notes),
+            history,
+            user: user_text.to_string(),
+        };
+
+        let (sink, mut chunks) = unbounded_channel::<String>();
+        let reply = async {
+            let result = brain.reply(&request, &sink).await;
+            drop(sink);
+            result
+        };
+        let consume = async {
+            while let Some(chunk) = chunks.recv().await {
+                for event in parser.push(&chunk) {
+                    on_event(&event);
+                    events.push(event);
+                }
+            }
+        };
+        let (result, ()) = tokio::join!(reply, consume);
+        result?;
+    }
 
     for event in parser.finish() {
         on_event(&event);
@@ -182,6 +208,42 @@ mod tests {
         let requests = brain.seen.lock().unwrap();
         assert!(requests[1].system.contains("- name is Sam"));
         assert_eq!(requests[1].history.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn easter_eggs_are_answered_without_the_brain() {
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+
+        let events = take_turn(&brain, &memory, &config, "s1", "Do a barrel roll!", |_| {})
+            .await
+            .unwrap();
+        assert!(events.contains(&ReplyEvent::Trick(alwaysbot_core::Trick::Spin)));
+        assert!(brain.seen.lock().unwrap().is_empty());
+        assert_eq!(memory.recent_turns(5).unwrap().len(), 2);
+
+        // Switched off, the same words go to the brain (which fails here).
+        config.bot.easter_eggs = false;
+        let result = take_turn(&brain, &memory, &config, "s1", "Do a barrel roll!", |_| {}).await;
+        assert!(result.is_err());
+        assert_eq!(brain.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_first_conversation_is_introduced() {
+        let brain = Scripted::new(&["[happy] Hi!"]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "hello", |_| {})
+            .await
+            .unwrap();
+        take_turn(&brain, &memory, &config, "s1", "hello again", |_| {})
+            .await
+            .unwrap();
+        let requests = brain.seen.lock().unwrap();
+        assert!(requests[0].system.contains("very first conversation"));
+        assert!(!requests[1].system.contains("very first conversation"));
     }
 
     #[tokio::test]

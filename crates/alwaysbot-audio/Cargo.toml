@@ -1,0 +1,28 @@
+[package]
+name = "alwaysbot-audio"
+description = "Wake word, speech capture, speech recognition and speech output for AlwaysBot"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["devices", "wake-rustpotter", "stt-whisper"]
+# Microphone capture and speaker playback.
+devices = ["dep:cpal"]
+# Wake word detection with rustpotter.
+wake-rustpotter = ["dep:rustpotter"]
+# Speech recognition with whisper.cpp.
+stt-whisper = ["dep:whisper-rs"]
+
+[dependencies]
+alwaysbot-core = { path = "../alwaysbot-core" }
+cpal = { version = "0.15", optional = true }
+rustpotter = { version = "3", optional = true }
+serde_json.workspace = true
+thiserror.workspace = true
+whisper-rs = { version = "0.14", optional = true }
+
+[lints]
+workspace = true

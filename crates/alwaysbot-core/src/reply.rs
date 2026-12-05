@@ -4,11 +4,12 @@
 //!
 //! * `[happy]` (any [`Mood`] name) sets the face's expression.
 //! * `[remember: likes green tea]` asks to store a fact in memory.
+//! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick.
 //!
 //! The parser strips the tags and cuts the remaining text into sentences, so
 //! speech can start before the whole reply has arrived.
 
-use crate::mood::Mood;
+use crate::mood::{Mood, Trick};
 
 /// Longest tag body the parser waits for before treating `[` as plain text.
 const MAX_TAG_LEN: usize = 256;
@@ -21,6 +22,8 @@ pub enum ReplyEvent {
     Sentence(String),
     /// A fact the brain wants to keep across sessions.
     Remember(String),
+    /// A trick for the bot to perform.
+    Trick(Trick),
 }
 
 #[derive(Debug, Default)]
@@ -86,14 +89,22 @@ impl ReplyParser {
         let Some((key, value)) = body.split_once(':') else {
             return false;
         };
-        if !key.trim().eq_ignore_ascii_case("remember") {
-            return false;
+        let key = key.trim();
+        if key.eq_ignore_ascii_case("remember") {
+            let fact = value.trim();
+            if !fact.is_empty() {
+                out.push(ReplyEvent::Remember(fact.to_string()));
+            }
+            return true;
         }
-        let fact = value.trim();
-        if !fact.is_empty() {
-            out.push(ReplyEvent::Remember(fact.to_string()));
+        if key.eq_ignore_ascii_case("trick") {
+            // An unknown trick is dropped rather than read aloud.
+            if let Ok(trick) = value.parse::<Trick>() {
+                out.push(ReplyEvent::Trick(trick));
+            }
+            return true;
         }
-        true
+        false
     }
 
     fn feed_text(&mut self, text: &str, out: &mut Vec<ReplyEvent>) {
@@ -198,6 +209,18 @@ mod tests {
         assert_eq!(parse_all("Look [here"), vec![s("Look [here")]);
         let long = format!("a [{}", "x".repeat(MAX_TAG_LEN + 10));
         assert_eq!(parse_all(&long), vec![s(&long)]);
+    }
+
+    #[test]
+    fn parses_tricks_and_drops_unknown_ones() {
+        assert_eq!(
+            parse_all("[excited] [trick: spin] Wheee! [trick: backflip]"),
+            vec![
+                ReplyEvent::Mood(Mood::Excited),
+                ReplyEvent::Trick(Trick::Spin),
+                s("Wheee!"),
+            ]
+        );
     }
 
     #[test]

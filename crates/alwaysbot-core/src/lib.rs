@@ -6,12 +6,14 @@
 
 pub mod config;
 pub mod dnd;
+pub mod eggs;
 pub mod memory;
 pub mod mood;
+pub mod persona;
 pub mod prompt;
 pub mod reply;
 pub mod state;
 
 pub use config::Config;
 pub use memory::Memory;
-pub use mood::Mood;
+pub use mood::{Mood, Trick};
