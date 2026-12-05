@@ -50,6 +50,7 @@ dependencies = [
 name = "alwaysbot"
 version = "0.1.0"
 dependencies = [
+ "alwaysbot-audio",
  "alwaysbot-brain",
  "alwaysbot-core",
  "anyhow",

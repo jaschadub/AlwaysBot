@@ -19,6 +19,8 @@ stt-whisper = ["dep:whisper-rs"]
 [dependencies]
 alwaysbot-core = { path = "../alwaysbot-core" }
 cpal = { version = "0.15", optional = true }
+# rustpotter 3 only builds with `half` 2.4, which Cargo.lock pins. Build with
+# `--locked`, or run `cargo update -p half --precise 2.4.1` after an update.
 rustpotter = { version = "3", optional = true }
 serde_json.workspace = true
 thiserror.workspace = true

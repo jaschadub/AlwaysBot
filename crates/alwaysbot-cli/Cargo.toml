@@ -12,6 +12,7 @@ name = "alwaysbot"
 path = "src/main.rs"
 
 [dependencies]
+alwaysbot-audio = { path = "../alwaysbot-audio" }
 alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }
 anyhow.workspace = true
