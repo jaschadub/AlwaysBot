@@ -7,6 +7,7 @@
 pub mod config;
 pub mod dnd;
 pub mod eggs;
+pub mod face;
 pub mod memory;
 pub mod mood;
 pub mod notes;

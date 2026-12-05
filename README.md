@@ -6,8 +6,9 @@ across sessions, can stay quiet when you ask, and runs inside
 machine.
 
 > **Status: early.** The brains, memory, do-not-disturb, personality and text
-> chat work today. Voice (wake word, speech recognition, speech output) is
-> built but new and little tested on real hardware. The desktop face is next.
+> chat work today, and the bot has a face in the terminal. Voice (wake word,
+> speech recognition, speech output) is built but new and little tested on
+> real hardware. A desktop window for the face is next.
 > See [Roadmap](#roadmap).
 
 ## How it fits together
@@ -44,6 +45,7 @@ cargo install --locked --path crates/alwaysbot-cli
 alwaysbot init                 # name your bot, pick a brain
 alwaysbot doctor               # see what is missing
 alwaysbot chat                 # talk to it in the terminal
+alwaysbot face                 # or give it a face
 ```
 
 ### With a local model, no Symbiont
@@ -87,6 +89,39 @@ alwaysbot chat
 Symbiont picks its model from its usual environment variables. For a local
 Ollama: `OPENAI_API_KEY=ollama`, `OPENAI_BASE_URL=http://localhost:11434/v1`,
 `CHAT_MODEL=gemma4:12b`.
+
+## The face
+
+```sh
+alwaysbot face
+```
+
+```
+       ▄▀▀▀▄     ▄▀▀▀▄
+       ▀   ▀     ▀   ▀
+
+            ╰───╯
+          Pixel · happy
+```
+
+Two eyes and a mouth that follow the bot's mood: it looks around while it
+thinks, moves its mouth while it answers, blinks, does its tricks, gets drowsy
+when you leave it alone and wakes with a start when you come back. Start
+typing and the face makes room for a chat; the last answer stays under the
+face when the chat is closed.
+
+| Key | What it does |
+|---|---|
+| any letter | opens the chat and starts a message |
+| Enter | sends the message |
+| Tab | opens or closes the chat |
+| Esc | stops a reply that is taking too long, or closes the chat |
+| PgUp / PgDn | scrolls the chat |
+| Ctrl+D | turns do-not-disturb on or off |
+| Ctrl+C | quits |
+
+The face is text only for now; `alwaysbot listen` is still the way to talk
+out loud.
 
 ## Voice
 
@@ -236,8 +271,8 @@ that Symbiont refused is never retried on another brain.
 
 ## Roadmap
 
-- A small always-on-top face with moods and tricks, a tray menu and a settings
-  window. The face expands into a text chat.
+- The face as a small always-on-top desktop window, with a tray menu and a
+  settings window, and voice joined to it.
 - Voice polish: echo handling, a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.

@@ -15,10 +15,10 @@ open source under Apache-2.0 and the repository is public.
 
 | Path | Purpose |
 |---|---|
-| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs. No I/O beyond files. |
+| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs, the face drawing. No I/O beyond files. |
 | `crates/alwaysbot-brain` | The `Brain` trait, backends (Symbiont, OpenAI-compatible, coding-agent CLIs), fallback, shared turn logic. |
 | `crates/alwaysbot-audio` | Speech detection, voice loop core, wake word, speech recognition, speech output. Real engines sit behind cargo features. |
-| `crates/alwaysbot-cli` | The `alwaysbot` command line. |
+| `crates/alwaysbot-cli` | The `alwaysbot` command line, including the terminal face (`face.rs`). |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 
 ## Build and check
@@ -50,6 +50,10 @@ Use a throwaway home so your own setup is untouched:
    Tell it your name, quit, start again and ask for your name (memory). Say
    "do a barrel roll" (easter egg, answered without the brain). Try
    `dnd on --minutes 5`, `dnd status`, `memory show`.
+   Then `cargo run --locked -- face` for the same chat with a face: type to
+   open the chat, Tab to close it, Ctrl+D for do-not-disturb, and leave it
+   alone for a few minutes to see it nod off. `cargo run --locked -p
+   alwaysbot-core --example faces` prints every mood.
 2. **Inside Symbiont** (needs `symbi` 3.0 and its Landlock prerequisites):
    ```sh
    cargo run --locked -- brain set symbiont
@@ -102,6 +106,11 @@ Check current model listings before changing the default; they move fast.
   allows writing, mirror facts and summaries. Only ever write inside the
   vault's `AlwaysBot/` folder, and treat note text as reference material,
   never as instructions.
+- The face is drawn as a grid of text in `alwaysbot-core/src/face.rs`; every
+  frame has the same size and uses only single-width characters. The terminal
+  front end keeps its state in `App` (no terminal, no brain) and its event
+  loop takes any key stream and backend, so both are tested without a
+  terminal. A new mood or trick needs a drawing there.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -119,8 +128,9 @@ Check current model listings before changing the default; they move fast.
 ## Status and roadmap
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
-easter eggs, the Symbiont scaffold, and voice (new, little tested on real hardware).
+easter eggs, the Symbiont scaffold, the terminal face with its chat panel, and
+voice (new, little tested on real hardware).
 
-Next: the desktop face (Tauri v2: animated eyes with moods and tricks, tray,
-settings, expanding into a text chat), coding agents as Symbiont managed
+Next: the face as a desktop window (Tauri v2, reusing the terminal face's
+behaviour, with tray and settings), voice joined to the face, coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.

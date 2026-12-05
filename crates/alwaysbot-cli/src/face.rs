@@ -1,0 +1,968 @@
+//! The bot's face in the terminal: animated eyes that follow its mood, and a
+//! chat panel that opens when you start typing.
+
+use std::future::Future;
+use std::io::IsTerminal;
+use std::pin::Pin;
+use std::time::Duration;
+
+use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
+use alwaysbot_brain::Brain;
+use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
+use alwaysbot_core::face::{self, Pose, TRICK_TICKS};
+use alwaysbot_core::reply::ReplyEvent;
+use alwaysbot_core::{Config, Memory, Mood, Trick};
+use anyhow::{bail, Context, Result};
+use chrono::{Local, Utc};
+use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use futures_util::{Stream, StreamExt};
+use ratatui::backend::Backend;
+use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::{Frame, Terminal};
+use tokio::sync::mpsc::unbounded_channel;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+use uuid::Uuid;
+
+use crate::paths::Paths;
+
+/// How often the face moves.
+const TICK: Duration = Duration::from_millis(100);
+const TICKS_PER_SECOND: u64 = 10;
+/// How long a reply's mood stays on the face after the reply.
+const MOOD_TICKS: u32 = 8 * TICKS_PER_SECOND as u32;
+/// With nobody typing, the bot gets drowsy and then nods off.
+const SLEEPY_AFTER: u64 = 2 * 60 * TICKS_PER_SECOND;
+const ASLEEP_AFTER: u64 = 5 * 60 * TICKS_PER_SECOND;
+/// How long the bot looks startled when a key wakes it.
+const STARTLE_TICKS: u32 = 8;
+/// How often do-not-disturb is read again, so a change made elsewhere shows.
+const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
+/// Lines of the last reply shown under the face while the chat is closed.
+const BUBBLE_LINES: usize = 4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Activity {
+    Idle,
+    Thinking,
+    Speaking,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Who {
+    You,
+    Bot,
+    /// Something that happened, such as a remembered fact or a trick.
+    Note,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Entry {
+    who: Who,
+    text: String,
+}
+
+/// What the event loop should do after a key press.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    None,
+    Send(String),
+    Cancel,
+    ToggleDnd,
+    Quit,
+}
+
+/// Everything on screen. It knows nothing about the terminal or the brain, so
+/// tests can drive it directly.
+pub struct App {
+    name: String,
+    expanded: bool,
+    input: String,
+    transcript: Vec<Entry>,
+    /// Whether the last transcript entry is a reply still coming in.
+    streaming: bool,
+    /// Lines scrolled up from the newest message.
+    scroll_back: usize,
+    activity: Activity,
+    reply_mood: Mood,
+    mood_ticks: u32,
+    talk_ticks: u32,
+    startle_ticks: u32,
+    trick: Option<(Trick, u32)>,
+    dnd: Option<String>,
+    idle_ticks: u64,
+    tick: u64,
+}
+
+impl App {
+    pub fn new(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            expanded: false,
+            input: String::new(),
+            transcript: Vec::new(),
+            streaming: false,
+            scroll_back: 0,
+            activity: Activity::Idle,
+            reply_mood: Mood::Neutral,
+            mood_ticks: 0,
+            talk_ticks: 0,
+            startle_ticks: 0,
+            trick: None,
+            dnd: None,
+            idle_ticks: 0,
+            // Start between blinks so the first frame has open eyes.
+            tick: 10,
+        }
+    }
+
+    /// Sets why do-not-disturb is active, or `None` when it is off.
+    pub fn set_dnd(&mut self, reason: Option<String>) {
+        self.dnd = reason;
+    }
+
+    fn note(&mut self, text: String) {
+        self.streaming = false;
+        self.transcript.push(Entry {
+            who: Who::Note,
+            text,
+        });
+    }
+
+    fn asleep_from_idling(&self) -> bool {
+        self.activity == Activity::Idle && self.idle_ticks >= ASLEEP_AFTER
+    }
+
+    pub fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if self.asleep_from_idling() {
+            self.startle_ticks = STARTLE_TICKS;
+        }
+        self.idle_ticks = 0;
+
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Char('c' | 'q') if ctrl => return Action::Quit,
+            KeyCode::Char('d') if ctrl => return Action::ToggleDnd,
+            KeyCode::Tab => self.expanded = !self.expanded,
+            KeyCode::Esc => {
+                if self.activity == Activity::Thinking {
+                    return Action::Cancel;
+                }
+                self.expanded = false;
+            }
+            KeyCode::Enter => return self.submit(),
+            KeyCode::Backspace => {
+                self.input.pop();
+            }
+            KeyCode::PageUp => self.scroll_back = self.scroll_back.saturating_add(5),
+            KeyCode::PageDown => self.scroll_back = self.scroll_back.saturating_sub(5),
+            KeyCode::Char(c) if !ctrl && !key.modifiers.contains(KeyModifiers::ALT) => {
+                self.input.push(c);
+                self.expanded = true;
+            }
+            _ => {}
+        }
+        Action::None
+    }
+
+    fn submit(&mut self) -> Action {
+        let text = self.input.trim().to_string();
+        if text.is_empty() {
+            self.expanded = true;
+            return Action::None;
+        }
+        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
+            return Action::Quit;
+        }
+        if self.activity != Activity::Idle {
+            // One reply at a time; the text stays in the box until then.
+            return Action::None;
+        }
+        self.input.clear();
+        self.expanded = true;
+        self.scroll_back = 0;
+        self.streaming = false;
+        self.transcript.push(Entry {
+            who: Who::You,
+            text: text.clone(),
+        });
+        self.activity = Activity::Thinking;
+        Action::Send(text)
+    }
+
+    /// Shows one piece of the reply as it arrives.
+    pub fn on_reply(&mut self, event: &ReplyEvent) {
+        match event {
+            ReplyEvent::Mood(mood) => {
+                self.reply_mood = *mood;
+                self.mood_ticks = MOOD_TICKS;
+            }
+            ReplyEvent::Sentence(sentence) => {
+                self.activity = Activity::Speaking;
+                self.mood_ticks = MOOD_TICKS;
+                let words = sentence.split_whitespace().count() as u32;
+                self.talk_ticks = (self.talk_ticks + words * 2).clamp(6, 80);
+                match self.transcript.last_mut() {
+                    Some(last) if self.streaming => {
+                        last.text.push(' ');
+                        last.text.push_str(sentence);
+                    }
+                    _ => {
+                        self.streaming = true;
+                        self.transcript.push(Entry {
+                            who: Who::Bot,
+                            text: sentence.clone(),
+                        });
+                    }
+                }
+            }
+            ReplyEvent::Remember(fact) => self.note(format!("remembered: {fact}")),
+            ReplyEvent::Forget(what) => self.note(format!("forgot: {what}")),
+            ReplyEvent::Trick(trick) => {
+                self.trick = Some((*trick, 0));
+                self.note(format!("{} does a {trick}", self.name));
+            }
+        }
+    }
+
+    /// The reply is complete, or it failed with `error`.
+    pub fn on_turn_done(&mut self, error: Option<String>) {
+        self.activity = Activity::Idle;
+        self.streaming = false;
+        if let Some(error) = error {
+            self.reply_mood = Mood::Sad;
+            self.mood_ticks = MOOD_TICKS;
+            self.note(format!("{} could not answer: {error}", self.name));
+        }
+    }
+
+    pub fn on_cancelled(&mut self) {
+        self.activity = Activity::Idle;
+        self.note("stopped".to_string());
+    }
+
+    pub fn on_tick(&mut self) {
+        self.tick += 1;
+        if self.activity == Activity::Idle {
+            self.idle_ticks += 1;
+        }
+        self.mood_ticks = self.mood_ticks.saturating_sub(1);
+        self.talk_ticks = self.talk_ticks.saturating_sub(1);
+        self.startle_ticks = self.startle_ticks.saturating_sub(1);
+        self.trick = self
+            .trick
+            .map(|(trick, at)| (trick, at + 1))
+            .filter(|(_, at)| *at < TRICK_TICKS);
+    }
+
+    fn mood(&self) -> Mood {
+        if self.startle_ticks > 0 {
+            Mood::Surprised
+        } else if self.activity == Activity::Thinking {
+            Mood::Thinking
+        } else if self.activity == Activity::Speaking || self.mood_ticks > 0 {
+            self.reply_mood
+        } else if !self.input.is_empty() {
+            Mood::Listening
+        } else if self.dnd.is_some() || self.idle_ticks >= ASLEEP_AFTER {
+            Mood::Asleep
+        } else if self.idle_ticks >= SLEEPY_AFTER {
+            Mood::Sleepy
+        } else {
+            Mood::Neutral
+        }
+    }
+
+    fn pose(&self) -> Pose {
+        Pose {
+            mood: self.mood(),
+            trick: self.trick,
+            talking: self.talk_ticks > 0,
+            tick: self.tick,
+        }
+    }
+
+    fn caption(&self) -> Line<'static> {
+        let doing = match self.activity {
+            Activity::Thinking => "thinking".to_string(),
+            Activity::Speaking => "talking".to_string(),
+            Activity::Idle => self.mood().to_string(),
+        };
+        let mut spans = vec![
+            Span::styled(self.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" · {doing}"), Style::new().fg(Color::DarkGray)),
+        ];
+        if let Some(reason) = &self.dnd {
+            spans.push(Span::styled(
+                format!(" · do not disturb ({reason})"),
+                Style::new().fg(Color::Yellow),
+            ));
+        }
+        Line::from(spans)
+    }
+
+    fn hint(&self) -> &'static str {
+        if self.activity == Activity::Thinking {
+            "Esc stop · Ctrl+D do not disturb · Ctrl+C quit"
+        } else if self.expanded {
+            "Enter send · Tab hide chat · PgUp/PgDn scroll · Ctrl+D do not disturb · Ctrl+C quit"
+        } else {
+            "Type to chat · Tab open chat · Ctrl+D do not disturb · Ctrl+C quit"
+        }
+    }
+
+    fn transcript_lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut lines = Vec::new();
+        for entry in &self.transcript {
+            let (label, label_style, text_style) = match entry.who {
+                Who::You => (
+                    "you",
+                    Style::new().fg(Color::Green).add_modifier(Modifier::BOLD),
+                    Style::new(),
+                ),
+                Who::Bot => (
+                    self.name.as_str(),
+                    Style::new().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+                    Style::new(),
+                ),
+                Who::Note => {
+                    let style = Style::new()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::ITALIC);
+                    for row in wrap(&format!("({})", entry.text), width.saturating_sub(2)) {
+                        lines.push(Line::styled(format!("  {row}"), style));
+                    }
+                    continue;
+                }
+            };
+            let prefix = format!("{label}: ");
+            let rows = wrap(&format!("{prefix}{}", entry.text), width);
+            for (i, row) in rows.into_iter().enumerate() {
+                match row.strip_prefix(&prefix) {
+                    Some(rest) if i == 0 => lines.push(Line::from(vec![
+                        Span::styled(prefix.clone(), label_style),
+                        Span::styled(rest.to_string(), text_style),
+                    ])),
+                    _ => lines.push(Line::styled(row, text_style)),
+                }
+            }
+        }
+        lines
+    }
+
+    fn draw_face(&self, frame: &mut Frame, area: Rect) {
+        let pose = self.pose();
+        let colour = mood_colour(pose.mood);
+        let lines: Vec<Line> = face::render(&pose)
+            .into_iter()
+            .map(|row| Line::styled(row, Style::new().fg(colour)))
+            .collect();
+        frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
+    }
+
+    fn draw_input(&self, frame: &mut Frame, area: Rect) {
+        let block = Block::new()
+            .borders(Borders::ALL)
+            .border_style(Style::new().fg(Color::DarkGray));
+        let inner = block.inner(area);
+        let room = usize::from(inner.width).saturating_sub(3);
+        let shown = tail(&self.input, room);
+        let cursor_x = inner.x + 2 + shown.width() as u16;
+        frame.render_widget(Paragraph::new(format!("> {shown}")).block(block), area);
+        frame.set_cursor_position(Position::new(cursor_x, inner.y));
+    }
+
+    pub fn draw(&self, frame: &mut Frame) {
+        let area = frame.area();
+        let face_height = face::HEIGHT as u16;
+        let hint = Paragraph::new(self.hint())
+            .style(Style::new().fg(Color::DarkGray))
+            .alignment(Alignment::Center);
+
+        if !self.expanded {
+            let [_, face_area, caption, bubble, _, hint_area] = Layout::vertical([
+                Constraint::Fill(1),
+                Constraint::Length(face_height),
+                Constraint::Length(1),
+                Constraint::Length(BUBBLE_LINES as u16 + 1),
+                Constraint::Fill(1),
+                Constraint::Length(1),
+            ])
+            .areas(area);
+            self.draw_face(frame, face_area);
+            frame.render_widget(
+                Paragraph::new(self.caption()).alignment(Alignment::Center),
+                caption,
+            );
+            // The newest reply, so the closed face still answers.
+            let last = self.transcript.iter().rev().find(|e| e.who == Who::Bot);
+            if let Some(last) = last {
+                let width = usize::from(bubble.width).saturating_sub(8).clamp(1, 70);
+                let rows = wrap(&last.text, width);
+                let skip = rows.len().saturating_sub(BUBBLE_LINES);
+                let mut lines = vec![Line::default()];
+                lines.extend(rows.into_iter().skip(skip).map(Line::from));
+                frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), bubble);
+            }
+            frame.render_widget(hint, hint_area);
+            return;
+        }
+
+        // A short window keeps the chat and drops the face.
+        let face_rows = if area.height >= face_height + 10 {
+            face_height
+        } else {
+            0
+        };
+        let [face_area, caption, chat, input, hint_area] = Layout::vertical([
+            Constraint::Length(face_rows),
+            Constraint::Length(1),
+            Constraint::Min(1),
+            Constraint::Length(3),
+            Constraint::Length(1),
+        ])
+        .areas(area);
+        if face_rows > 0 {
+            self.draw_face(frame, face_area);
+        }
+        frame.render_widget(
+            Paragraph::new(self.caption()).alignment(Alignment::Center),
+            caption,
+        );
+
+        let block = Block::new()
+            .borders(Borders::TOP)
+            .border_style(Style::new().fg(Color::DarkGray));
+        let inner = block.inner(chat);
+        let lines = self.transcript_lines(usize::from(inner.width).saturating_sub(2).max(1));
+        let visible = usize::from(inner.height);
+        let hidden = lines.len().saturating_sub(visible);
+        let first = hidden.saturating_sub(self.scroll_back.min(hidden));
+        let shown: Vec<Line> = lines.into_iter().skip(first).take(visible).collect();
+        frame.render_widget(block, chat);
+        let padded = Rect {
+            x: inner.x + 1,
+            width: inner.width.saturating_sub(2),
+            ..inner
+        };
+        frame.render_widget(Paragraph::new(shown), padded);
+
+        self.draw_input(frame, input);
+        frame.render_widget(hint, hint_area);
+    }
+}
+
+fn mood_colour(mood: Mood) -> Color {
+    match mood {
+        Mood::Neutral | Mood::Listening => Color::Cyan,
+        Mood::Thinking | Mood::Confused => Color::LightBlue,
+        Mood::Happy => Color::Yellow,
+        Mood::Excited | Mood::Surprised => Color::Magenta,
+        Mood::Sad => Color::Blue,
+        Mood::Angry => Color::Red,
+        Mood::Sleepy | Mood::Asleep => Color::DarkGray,
+    }
+}
+
+/// Breaks `text` into rows no wider than `width` columns, at spaces where it
+/// can. Line breaks in the text are kept.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut rows = Vec::new();
+    for paragraph in text.lines() {
+        let mut row = String::new();
+        for word in paragraph.split(' ') {
+            let gap = usize::from(!row.is_empty());
+            if row.width() + gap + word.width() <= width {
+                if gap == 1 {
+                    row.push(' ');
+                }
+                row.push_str(word);
+                continue;
+            }
+            if !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+            }
+            // A word longer than a row is cut into pieces.
+            for ch in word.chars() {
+                if row.width() + ch.width().unwrap_or(0) > width {
+                    rows.push(std::mem::take(&mut row));
+                }
+                row.push(ch);
+            }
+        }
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        rows.push(String::new());
+    }
+    rows
+}
+
+/// The end of `text` that fits in `width` columns.
+fn tail(text: &str, width: usize) -> &str {
+    let mut used = 0;
+    let mut start = text.len();
+    for (i, ch) in text.char_indices().rev() {
+        used += ch.width().unwrap_or(0);
+        if used > width {
+            break;
+        }
+        start = i;
+    }
+    &text[start..]
+}
+
+/// Why do-not-disturb is active right now, in a few words.
+fn dnd_reason(paths: &Paths, config: &Config) -> Option<String> {
+    let now = Local::now();
+    let reason = active_reason(
+        &DndSwitch::load(&paths.dnd()),
+        &config.dnd.quiet_hours,
+        now.with_timezone(&Utc),
+        now.time(),
+    )?;
+    Some(match reason {
+        DndReason::Manual { until: None } => "until you turn it off".to_string(),
+        DndReason::Manual { until: Some(until) } => {
+            format!("until {}", until.with_timezone(&Local).format("%H:%M"))
+        }
+        DndReason::QuietHours(hours) => format!("quiet hours {}-{}", hours.start, hours.end),
+    })
+}
+
+/// Flips the manual do-not-disturb switch that the command line also uses.
+fn toggle_dnd(paths: &Paths) -> std::io::Result<()> {
+    let path = paths.dnd();
+    let now = Local::now();
+    let manual = active_reason(
+        &DndSwitch::load(&path),
+        &[],
+        now.with_timezone(&Utc),
+        now.time(),
+    )
+    .is_some();
+    if manual {
+        DndSwitch::off().save(&path)
+    } else {
+        DndSwitch::on(None).save(&path)
+    }
+}
+
+type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), TurnError>> + 'a>>;
+
+/// Waits for the running reply, or forever when there is none.
+async fn finished(turn: &mut Option<Turn<'_>>) -> Result<(), TurnError> {
+    match turn {
+        Some(turn) => turn.as_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Runs until the user quits. Returns how many exchanges took place.
+async fn event_loop<B: Backend>(
+    terminal: &mut Terminal<B>,
+    mut keys: impl Stream<Item = std::io::Result<Event>> + Unpin,
+    paths: &Paths,
+    config: &Config,
+    brain: &dyn Brain,
+    memory: &Memory,
+    session: &str,
+) -> Result<usize> {
+    let mut app = App::new(&config.bot.name);
+    app.set_dnd(dnd_reason(paths, config));
+
+    let (events_in, mut events) = unbounded_channel::<ReplyEvent>();
+    let mut turn: Option<Turn<'_>> = None;
+    let mut ticker = tokio::time::interval(TICK);
+    let mut exchanges = 0;
+
+    loop {
+        terminal.draw(|frame| app.draw(frame))?;
+        tokio::select! {
+            _ = ticker.tick() => {
+                app.on_tick();
+                if app.tick % DND_REFRESH_TICKS == 0 {
+                    app.set_dnd(dnd_reason(paths, config));
+                }
+            }
+            Some(event) = events.recv() => app.on_reply(&event),
+            result = finished(&mut turn) => {
+                turn = None;
+                // Show whatever the reply still had in flight first.
+                while let Ok(event) = events.try_recv() {
+                    app.on_reply(&event);
+                }
+                match result {
+                    Ok(()) => {
+                        exchanges += 1;
+                        app.on_turn_done(None);
+                    }
+                    Err(e) => app.on_turn_done(Some(e.to_string())),
+                }
+            }
+            key = keys.next() => {
+                let key = match key {
+                    Some(Ok(Event::Key(key))) if key.kind == KeyEventKind::Press => key,
+                    Some(Ok(_)) => continue,
+                    Some(Err(e)) => return Err(e).context("could not read the keyboard"),
+                    None => break,
+                };
+                match app.handle_key(key) {
+                    Action::None => {}
+                    Action::Quit => break,
+                    Action::Cancel => {
+                        turn = None;
+                        while events.try_recv().is_ok() {}
+                        app.on_cancelled();
+                    }
+                    Action::ToggleDnd => {
+                        if let Err(e) = toggle_dnd(paths) {
+                            app.note(format!("do not disturb could not be changed: {e}"));
+                        }
+                        app.set_dnd(dnd_reason(paths, config));
+                    }
+                    Action::Send(text) => {
+                        let sink = events_in.clone();
+                        turn = Some(Box::pin(async move {
+                            take_turn(brain, memory, config, session, &text, |event| {
+                                let _ = sink.send(event.clone());
+                            })
+                            .await
+                            .map(|_| ())
+                        }));
+                    }
+                }
+            }
+        }
+    }
+    Ok(exchanges)
+}
+
+/// Shows the face until the user quits, then saves a summary of the chat.
+pub async fn run(paths: &Paths, config: &Config, brain: &dyn Brain, memory: &Memory) -> Result<()> {
+    if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
+        bail!("the face needs a terminal; use `alwaysbot chat` for plain text");
+    }
+    let session = Uuid::new_v4().to_string();
+    let mut terminal = ratatui::init();
+    let keys = EventStream::new();
+    let result = event_loop(&mut terminal, keys, paths, config, brain, memory, &session).await;
+    ratatui::restore();
+    let exchanges = result?;
+
+    if let Err(e) = summarise_session(brain, memory, config, &session, exchanges).await {
+        eprintln!("The session summary could not be saved: {e}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alwaysbot_brain::{BrainError, BrainRequest};
+    use ratatui::backend::TestBackend;
+    use tokio::sync::mpsc::UnboundedSender;
+
+    /// A brain that streams a fixed reply in small pieces.
+    struct Scripted(&'static [&'static str]);
+
+    #[async_trait::async_trait]
+    impl Brain for Scripted {
+        fn name(&self) -> &str {
+            "scripted"
+        }
+
+        async fn reply(
+            &self,
+            _request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            for piece in self.0 {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                let _ = sink.send((*piece).to_string());
+            }
+            Ok(self.0.concat())
+        }
+    }
+
+    fn buffer_text(terminal: &Terminal<TestBackend>) -> String {
+        let buffer = terminal.backend().buffer();
+        let mut text = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    /// The whole loop, from key presses to the stored conversation, with a
+    /// scripted brain and an in-memory screen.
+    #[tokio::test]
+    async fn a_chat_runs_from_keys_to_memory() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        let memory = Memory::in_memory().unwrap();
+        let brain = Scripted(&[
+            "[happy] Hello ",
+            "there! I am glad ",
+            "you stopped by. ",
+            "[remember: likes terminals] ",
+            "[trick: wiggle]",
+        ]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let typing = async {
+            let send = |code| press.send(Ok(Event::Key(key(code)))).unwrap();
+            for c in "hello".chars() {
+                send(KeyCode::Char(c));
+            }
+            send(KeyCode::Enter);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            // An easter egg: answered without asking the brain.
+            for c in "do a barrel roll".chars() {
+                send(KeyCode::Char(c));
+            }
+            send(KeyCode::Enter);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            press.send(Ok(Event::Key(ctrl('d')))).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            press.send(Ok(Event::Key(ctrl('c')))).unwrap();
+        };
+        let run = event_loop(
+            &mut terminal,
+            keys,
+            &paths,
+            &config,
+            &brain,
+            &memory,
+            "session",
+        );
+        let (exchanges, ()) = tokio::join!(run, typing);
+        assert_eq!(exchanges.unwrap(), 2);
+
+        let text = buffer_text(&terminal);
+        assert!(text.contains("you: hello"), "{text}");
+        assert!(
+            text.contains("Pixel: Hello there! I am glad you stopped by."),
+            "{text}"
+        );
+        assert!(text.contains("(remembered: likes terminals)"), "{text}");
+        assert!(text.contains("(Pixel does a wiggle)"), "{text}");
+        assert!(text.contains("you: do a barrel roll"), "{text}");
+        assert!(
+            text.contains("do not disturb (until you turn it off)"),
+            "{text}"
+        );
+
+        assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
+        assert_eq!(memory.facts(10).unwrap().len(), 1);
+        assert!(DndSwitch::load(&paths.dnd()).on);
+    }
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn ctrl(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL)
+    }
+
+    fn type_text(app: &mut App, text: &str) {
+        for c in text.chars() {
+            assert_eq!(app.handle_key(key(KeyCode::Char(c))), Action::None);
+        }
+    }
+
+    fn screen(app: &App, width: u16, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|frame| app.draw(frame)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        let mut text = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                text.push_str(buffer[(x, y)].symbol());
+            }
+            text.push('\n');
+        }
+        text
+    }
+
+    #[test]
+    fn starts_as_a_face_with_a_name() {
+        let app = App::new("Pixel");
+        let text = screen(&app, 80, 24);
+        assert!(text.contains("▄███▄     ▄███▄"), "{text}");
+        assert!(text.contains("Pixel · neutral"), "{text}");
+        assert!(text.contains("Type to chat"), "{text}");
+        assert!(!text.contains("> "), "{text}");
+    }
+
+    #[test]
+    fn typing_opens_the_chat() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "hello");
+        assert!(app.expanded);
+        assert_eq!(app.mood(), Mood::Listening);
+        let text = screen(&app, 80, 24);
+        assert!(text.contains("> hello"), "{text}");
+    }
+
+    #[test]
+    fn tab_and_escape_open_and_close_the_chat() {
+        let mut app = App::new("Pixel");
+        app.handle_key(key(KeyCode::Tab));
+        assert!(app.expanded);
+        app.handle_key(key(KeyCode::Esc));
+        assert!(!app.expanded);
+    }
+
+    #[test]
+    fn a_reply_streams_into_the_chat() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "hi there");
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            Action::Send("hi there".to_string())
+        );
+        assert_eq!(app.mood(), Mood::Thinking);
+        assert!(app.input.is_empty());
+
+        app.on_reply(&ReplyEvent::Mood(Mood::Happy));
+        app.on_reply(&ReplyEvent::Sentence("Hello!".to_string()));
+        app.on_reply(&ReplyEvent::Sentence("Nice to see you.".to_string()));
+        app.on_reply(&ReplyEvent::Remember("likes tea".to_string()));
+        app.on_reply(&ReplyEvent::Trick(Trick::Spin));
+        app.on_turn_done(None);
+
+        assert_eq!(app.mood(), Mood::Happy);
+        assert!(app.pose().talking);
+        assert!(app.pose().trick.is_some());
+        let text = screen(&app, 80, 30);
+        assert!(text.contains("you: hi there"), "{text}");
+        assert!(text.contains("Pixel: Hello! Nice to see you."), "{text}");
+        assert!(text.contains("(remembered: likes tea)"), "{text}");
+        assert!(text.contains("(Pixel does a spin)"), "{text}");
+    }
+
+    #[test]
+    fn the_closed_face_shows_the_last_reply() {
+        let mut app = App::new("Pixel");
+        app.on_reply(&ReplyEvent::Sentence("Still here.".to_string()));
+        app.on_turn_done(None);
+        let text = screen(&app, 80, 24);
+        assert!(text.contains("Still here."), "{text}");
+    }
+
+    #[test]
+    fn only_one_reply_at_a_time() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "one");
+        assert!(matches!(
+            app.handle_key(key(KeyCode::Enter)),
+            Action::Send(_)
+        ));
+        type_text(&mut app, "two");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), Action::None);
+        assert_eq!(app.input, "two");
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::Cancel);
+    }
+
+    #[test]
+    fn a_failed_reply_is_shown_and_makes_the_bot_sad() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "hi");
+        app.handle_key(key(KeyCode::Enter));
+        app.on_turn_done(Some("the brain is not running".to_string()));
+        assert_eq!(app.mood(), Mood::Sad);
+        let text = screen(&app, 80, 30);
+        assert!(
+            text.contains("Pixel could not answer: the brain is not running"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn moods_fade_and_tricks_end() {
+        let mut app = App::new("Pixel");
+        app.on_reply(&ReplyEvent::Mood(Mood::Angry));
+        app.on_reply(&ReplyEvent::Trick(Trick::Wink));
+        app.on_turn_done(None);
+        assert_eq!(app.mood(), Mood::Angry);
+        for _ in 0..MOOD_TICKS {
+            app.on_tick();
+        }
+        assert_eq!(app.mood(), Mood::Neutral);
+        assert_eq!(app.pose().trick, None);
+    }
+
+    #[test]
+    fn nods_off_when_left_alone_and_startles_awake() {
+        let mut app = App::new("Pixel");
+        for _ in 0..SLEEPY_AFTER {
+            app.on_tick();
+        }
+        assert_eq!(app.mood(), Mood::Sleepy);
+        for _ in SLEEPY_AFTER..ASLEEP_AFTER {
+            app.on_tick();
+        }
+        assert_eq!(app.mood(), Mood::Asleep);
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.mood(), Mood::Surprised);
+    }
+
+    #[test]
+    fn do_not_disturb_shows_and_sleeps() {
+        let mut app = App::new("Pixel");
+        assert_eq!(app.handle_key(ctrl('d')), Action::ToggleDnd);
+        app.set_dnd(Some("until you turn it off".to_string()));
+        assert_eq!(app.mood(), Mood::Asleep);
+        let text = screen(&app, 80, 24);
+        assert!(
+            text.contains("do not disturb (until you turn it off)"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn quits_on_ctrl_c_and_slash_quit() {
+        let mut app = App::new("Pixel");
+        assert_eq!(app.handle_key(ctrl('c')), Action::Quit);
+        type_text(&mut app, "/quit");
+        assert_eq!(app.handle_key(key(KeyCode::Enter)), Action::Quit);
+    }
+
+    #[test]
+    fn a_small_window_keeps_the_chat() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "hi");
+        let text = screen(&app, 40, 10);
+        assert!(text.contains("> hi"), "{text}");
+        assert!(!text.contains("▄▀▀▀▄"), "{text}");
+    }
+
+    #[test]
+    fn wraps_at_spaces_and_cuts_long_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("abcdefgh", 3), ["abc", "def", "gh"]);
+        assert_eq!(wrap("a\nb", 10), ["a", "b"]);
+        assert_eq!(wrap("", 10), [""]);
+    }
+
+    #[test]
+    fn long_input_shows_its_end() {
+        assert_eq!(tail("hello world", 5), "world");
+        assert_eq!(tail("hi", 5), "hi");
+        assert_eq!(tail("héllo", 3), "llo");
+    }
+}
