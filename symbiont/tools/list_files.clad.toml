@@ -1,0 +1,14 @@
+# Lists files in the folders the user shared with the bot
+# ([sandbox.roots] source_roots in symbiont.toml).
+
+[tool]
+name = "list_files"
+version = "1.0.0"
+description = "List regular files below the folders the user shared, without following symlinks. Reports when the listing was cut short."
+timeout_seconds = 10
+
+[source]
+operation = "list_files"
+
+[output]
+format = "json"

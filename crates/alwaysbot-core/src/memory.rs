@@ -1,0 +1,258 @@
+//! Persistent memory in a local SQLite file: the conversation log, facts the
+//! bot was asked to remember, and short summaries of past sessions.
+
+use std::path::Path;
+
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection};
+
+#[derive(Debug, thiserror::Error)]
+pub enum MemoryError {
+    #[error("memory database error: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("could not create {path}: {source}")]
+    Io {
+        path: String,
+        source: std::io::Error,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    User,
+    Bot,
+}
+
+impl Role {
+    fn as_str(self) -> &'static str {
+        match self {
+            Role::User => "user",
+            Role::Bot => "bot",
+        }
+    }
+
+    fn from_db(text: &str) -> Self {
+        if text == "user" {
+            Role::User
+        } else {
+            Role::Bot
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub role: Role,
+    pub text: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fact {
+    pub id: i64,
+    pub text: String,
+    pub at: DateTime<Utc>,
+}
+
+pub struct Memory {
+    db: Connection,
+}
+
+const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS turns (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    session TEXT NOT NULL,
+    role    TEXT NOT NULL,
+    text    TEXT NOT NULL,
+    at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS turns_session ON turns(session);
+CREATE TABLE IF NOT EXISTS facts (
+    id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    text TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    at   TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS summaries (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    session TEXT NOT NULL,
+    text    TEXT NOT NULL,
+    at      TEXT NOT NULL
+);
+";
+
+fn parse_at(text: String) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(&text)
+        .map(|at| at.with_timezone(&Utc))
+        .unwrap_or_default()
+}
+
+impl Memory {
+    pub fn open(path: &Path) -> Result<Self, MemoryError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|source| MemoryError::Io {
+                path: parent.display().to_string(),
+                source,
+            })?;
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn in_memory() -> Result<Self, MemoryError> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(db: Connection) -> Result<Self, MemoryError> {
+        db.execute_batch(SCHEMA)?;
+        Ok(Self { db })
+    }
+
+    pub fn add_turn(&self, session: &str, role: Role, text: &str) -> Result<(), MemoryError> {
+        self.db.execute(
+            "INSERT INTO turns (session, role, text, at) VALUES (?1, ?2, ?3, ?4)",
+            params![session, role.as_str(), text, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// The last `exchanges` user/bot exchanges across all sessions, oldest
+    /// first, so a restarted bot still knows what was just said.
+    pub fn recent_turns(&self, exchanges: usize) -> Result<Vec<Turn>, MemoryError> {
+        let limit = i64::try_from(exchanges.saturating_mul(2)).unwrap_or(i64::MAX);
+        let mut stmt = self
+            .db
+            .prepare("SELECT role, text, at FROM turns ORDER BY id DESC LIMIT ?1")?;
+        let mut turns = stmt
+            .query_map([limit], |row| {
+                Ok(Turn {
+                    role: Role::from_db(&row.get::<_, String>(0)?),
+                    text: row.get(1)?,
+                    at: parse_at(row.get(2)?),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        turns.reverse();
+        Ok(turns)
+    }
+
+    /// Stores a fact. Returns `false` when it was already known.
+    pub fn remember(&self, fact: &str) -> Result<bool, MemoryError> {
+        let fact = fact.trim();
+        if fact.is_empty() {
+            return Ok(false);
+        }
+        let added = self.db.execute(
+            "INSERT OR IGNORE INTO facts (text, at) VALUES (?1, ?2)",
+            params![fact, Utc::now().to_rfc3339()],
+        )?;
+        Ok(added > 0)
+    }
+
+    /// The most recent `limit` facts, oldest first.
+    pub fn facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self
+            .db
+            .prepare("SELECT id, text, at FROM facts ORDER BY id DESC LIMIT ?1")?;
+        let mut facts = stmt
+            .query_map([limit], |row| {
+                Ok(Fact {
+                    id: row.get(0)?,
+                    text: row.get(1)?,
+                    at: parse_at(row.get(2)?),
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        facts.reverse();
+        Ok(facts)
+    }
+
+    /// Deletes one fact. Returns `false` when no fact has that id.
+    pub fn forget(&self, id: i64) -> Result<bool, MemoryError> {
+        Ok(self.db.execute("DELETE FROM facts WHERE id = ?1", [id])? > 0)
+    }
+
+    pub fn add_summary(&self, session: &str, text: &str) -> Result<(), MemoryError> {
+        self.db.execute(
+            "INSERT INTO summaries (session, text, at) VALUES (?1, ?2, ?3)",
+            params![session, text, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
+    /// The most recent `limit` session summaries, oldest first.
+    pub fn summaries(&self, limit: usize) -> Result<Vec<String>, MemoryError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let mut stmt = self
+            .db
+            .prepare("SELECT text FROM summaries ORDER BY id DESC LIMIT ?1")?;
+        let mut summaries = stmt
+            .query_map([limit], |row| row.get(0))?
+            .collect::<Result<Vec<String>, _>>()?;
+        summaries.reverse();
+        Ok(summaries)
+    }
+
+    /// Erases everything the bot remembers.
+    pub fn wipe(&self) -> Result<(), MemoryError> {
+        self.db
+            .execute_batch("DELETE FROM turns; DELETE FROM facts; DELETE FROM summaries;")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_turns_are_limited_and_in_order() {
+        let memory = Memory::in_memory().unwrap();
+        for i in 0..5 {
+            memory.add_turn("s1", Role::User, &format!("q{i}")).unwrap();
+            memory.add_turn("s1", Role::Bot, &format!("a{i}")).unwrap();
+        }
+        let turns = memory.recent_turns(2).unwrap();
+        let texts: Vec<_> = turns.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["q3", "a3", "q4", "a4"]);
+        assert_eq!(turns[0].role, Role::User);
+        assert_eq!(turns[1].role, Role::Bot);
+    }
+
+    #[test]
+    fn facts_are_deduplicated_and_can_be_forgotten() {
+        let memory = Memory::in_memory().unwrap();
+        assert!(memory.remember("likes green tea").unwrap());
+        assert!(!memory.remember("Likes Green Tea ").unwrap());
+        assert!(!memory.remember("   ").unwrap());
+        assert!(memory.remember("has a dog called Rex").unwrap());
+
+        let facts = memory.facts(10).unwrap();
+        assert_eq!(facts.len(), 2);
+        assert_eq!(facts[0].text, "likes green tea");
+
+        assert!(memory.forget(facts[0].id).unwrap());
+        assert!(!memory.forget(facts[0].id).unwrap());
+        assert_eq!(memory.facts(10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn survives_reopening_and_wipes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("data").join("memory.db");
+        {
+            let memory = Memory::open(&path).unwrap();
+            memory.add_turn("s1", Role::User, "hello").unwrap();
+            memory.remember("name is Sam").unwrap();
+            memory.add_summary("s1", "Said hello.").unwrap();
+        }
+        let memory = Memory::open(&path).unwrap();
+        assert_eq!(memory.recent_turns(5).unwrap().len(), 1);
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+        assert_eq!(memory.summaries(5).unwrap(), ["Said hello."]);
+
+        memory.wipe().unwrap();
+        assert!(memory.recent_turns(5).unwrap().is_empty());
+        assert!(memory.facts(5).unwrap().is_empty());
+        assert!(memory.summaries(5).unwrap().is_empty());
+    }
+}

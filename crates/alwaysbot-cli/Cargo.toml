@@ -1,0 +1,28 @@
+[package]
+name = "alwaysbot"
+description = "A local, always-on desktop AI buddy that runs inside Symbiont"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "alwaysbot"
+path = "src/main.rs"
+
+[dependencies]
+alwaysbot-brain = { path = "../alwaysbot-brain" }
+alwaysbot-core = { path = "../alwaysbot-core" }
+anyhow.workspace = true
+chrono.workspace = true
+clap.workspace = true
+directories.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

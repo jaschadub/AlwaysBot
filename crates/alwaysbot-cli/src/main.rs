@@ -1,0 +1,433 @@
+//! The `alwaysbot` command line.
+
+mod chat;
+mod doctor;
+mod paths;
+mod scaffold;
+
+use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use alwaysbot_core::config::{validate_name, BrainKind, Config};
+use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
+use alwaysbot_core::Memory;
+use anyhow::{bail, Context, Result};
+use chrono::{Duration, Local, Utc};
+use clap::{Parser, Subcommand};
+
+use crate::paths::Paths;
+use crate::scaffold::Preset;
+
+#[derive(Parser)]
+#[command(
+    name = "alwaysbot",
+    version,
+    about = "A local, always-on desktop AI buddy"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Name your bot and choose its brain
+    Init {
+        /// What to call the bot
+        #[arg(long)]
+        name: Option<String>,
+        /// How the bot should behave, in your own words
+        #[arg(long)]
+        personality: Option<String>,
+        /// symbiont, direct, claude-code, codex or cursor
+        #[arg(long)]
+        brain: Option<BrainKind>,
+    },
+    /// Chat with your bot in the terminal
+    Chat {
+        /// Send one message and exit; without it an interactive chat starts
+        message: Vec<String>,
+    },
+    /// Do not disturb: no wake word, no talking
+    Dnd {
+        #[command(subcommand)]
+        action: DndAction,
+    },
+    /// See or erase what the bot remembers
+    Memory {
+        #[command(subcommand)]
+        action: MemoryAction,
+    },
+    /// Show or change which brain answers
+    Brain {
+        #[command(subcommand)]
+        action: BrainAction,
+    },
+    /// Set up the Symbiont project the bot runs in, and its permissions
+    Symbiont {
+        #[command(subcommand)]
+        action: SymbiontAction,
+    },
+    /// Check that everything the bot needs is in place
+    Doctor,
+}
+
+#[derive(Subcommand)]
+enum DndAction {
+    /// Turn do-not-disturb on
+    On {
+        /// Turn it off again after this many minutes
+        #[arg(long)]
+        minutes: Option<u32>,
+    },
+    /// Turn do-not-disturb off
+    Off,
+    /// Show whether do-not-disturb is active and why
+    Status,
+}
+
+#[derive(Subcommand)]
+enum MemoryAction {
+    /// List remembered facts and recent session summaries
+    Show,
+    /// Forget one fact, by the number `memory show` prints
+    Forget { id: i64 },
+    /// Erase all conversations, facts and summaries
+    Wipe {
+        /// Confirm that everything should be erased
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum BrainAction {
+    /// Show the main and fallback brain
+    Show,
+    /// Choose the main brain
+    Set {
+        kind: BrainKind,
+        /// Brain to use when the main one cannot be reached
+        #[arg(long, conflicts_with = "no_fallback")]
+        fallback: Option<BrainKind>,
+        /// Do not fall back to another brain
+        #[arg(long)]
+        no_fallback: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum SymbiontAction {
+    /// Create the Symbiont project with the bot's agent, tools and policy
+    Init {
+        /// Permissions to start with
+        #[arg(long, value_enum, default_value = "open")]
+        permissions: Preset,
+    },
+    /// Switch the bot's permissions preset
+    Permissions {
+        #[arg(value_enum)]
+        preset: Preset,
+    },
+    /// Print where the Symbiont project lives
+    Path,
+}
+
+fn ask(question: &str, default: &str) -> Result<String> {
+    print!("{question} [{default}]: ");
+    std::io::stdout().flush()?;
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    let answer = answer.trim();
+    Ok(if answer.is_empty() { default } else { answer }.to_string())
+}
+
+fn init(
+    paths: &Paths,
+    mut config: Config,
+    name: Option<String>,
+    personality: Option<String>,
+    brain: Option<BrainKind>,
+) -> Result<()> {
+    let interactive = std::io::stdin().is_terminal();
+    config.bot.name = match name {
+        Some(name) => name,
+        None if interactive => ask("What should your bot be called?", &config.bot.name)?,
+        None => config.bot.name,
+    };
+    validate_name(&config.bot.name)?;
+    if let Some(personality) = personality {
+        config.bot.personality = personality;
+    }
+    if let Some(kind) = brain {
+        set_brain(&mut config, kind, None, false);
+    }
+    config.save(&paths.config())?;
+
+    println!(
+        "{} is set up. Wake phrase: \"{}\". Brain: {}.",
+        config.bot.name,
+        config.bot.wake_phrase(),
+        config.brain.kind.as_str()
+    );
+    println!("Settings are in {}", paths.config().display());
+    if config.brain.kind == BrainKind::Symbiont && !paths.symbiont().join("symbiont.toml").exists()
+    {
+        println!("Next: `alwaysbot symbiont init`, then `alwaysbot doctor`.");
+    } else {
+        println!("Next: `alwaysbot chat`.");
+    }
+    Ok(())
+}
+
+fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, none: bool) {
+    config.brain.kind = kind;
+    if none {
+        config.brain.fallback = None;
+    } else if let Some(fallback) = fallback {
+        config.brain.fallback = Some(fallback);
+    }
+    // A brain cannot be its own fallback.
+    if config.brain.fallback == Some(kind) {
+        config.brain.fallback = None;
+    }
+}
+
+fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
+    match action {
+        DndAction::On { minutes } => {
+            let until = minutes.map(|m| Utc::now() + Duration::minutes(i64::from(m)));
+            DndSwitch::on(until)
+                .save(&paths.dnd())
+                .context("could not save the do-not-disturb switch")?;
+            match until {
+                Some(until) => println!(
+                    "Do not disturb is on until {}.",
+                    until.with_timezone(&Local).format("%H:%M")
+                ),
+                None => println!("Do not disturb is on until you turn it off."),
+            }
+        }
+        DndAction::Off => {
+            DndSwitch::off()
+                .save(&paths.dnd())
+                .context("could not save the do-not-disturb switch")?;
+            println!("Do not disturb is off.");
+            let now = Local::now();
+            if let Some(DndReason::QuietHours(hours)) = active_reason(
+                &DndSwitch::off(),
+                &config.dnd.quiet_hours,
+                now.with_timezone(&Utc),
+                now.time(),
+            ) {
+                println!(
+                    "Quiet hours {}-{} still apply right now.",
+                    hours.start, hours.end
+                );
+            }
+        }
+        DndAction::Status => {
+            let now = Local::now();
+            let reason = active_reason(
+                &DndSwitch::load(&paths.dnd()),
+                &config.dnd.quiet_hours,
+                now.with_timezone(&Utc),
+                now.time(),
+            );
+            match reason {
+                None => println!("Do not disturb is off."),
+                Some(DndReason::Manual { until: None }) => {
+                    println!("Do not disturb is on until you turn it off.");
+                }
+                Some(DndReason::Manual { until: Some(until) }) => println!(
+                    "Do not disturb is on until {}.",
+                    until.with_timezone(&Local).format("%H:%M")
+                ),
+                Some(DndReason::QuietHours(hours)) => println!(
+                    "Do not disturb is on: quiet hours {}-{}.",
+                    hours.start, hours.end
+                ),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn memory(paths: &Paths, action: MemoryAction) -> Result<()> {
+    let memory = Memory::open(&paths.memory())?;
+    match action {
+        MemoryAction::Show => {
+            let facts = memory.facts(usize::MAX)?;
+            if facts.is_empty() {
+                println!("No remembered facts.");
+            } else {
+                println!("Remembered facts:");
+                for fact in facts {
+                    println!("  {:>3}  {}", fact.id, fact.text);
+                }
+            }
+            let summaries = memory.summaries(10)?;
+            if !summaries.is_empty() {
+                println!("Recent conversations:");
+                for summary in summaries {
+                    println!("  - {summary}");
+                }
+            }
+        }
+        MemoryAction::Forget { id } => {
+            if memory.forget(id)? {
+                println!("Forgotten.");
+            } else {
+                bail!("there is no fact number {id}; see `alwaysbot memory show`");
+            }
+        }
+        MemoryAction::Wipe { yes } => {
+            if !yes {
+                bail!("this erases every conversation, fact and summary; add --yes to confirm");
+            }
+            memory.wipe()?;
+            println!("Memory erased.");
+        }
+    }
+    Ok(())
+}
+
+fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
+    if let BrainAction::Set {
+        kind,
+        fallback,
+        no_fallback,
+    } = action
+    {
+        set_brain(&mut config, kind, fallback, no_fallback);
+        config.save(&paths.config())?;
+    }
+    let fallback = config.brain.fallback.map_or("none", BrainKind::as_str);
+    println!("Main brain: {}", config.brain.kind.as_str());
+    println!("Fallback brain: {fallback}");
+    Ok(())
+}
+
+fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()> {
+    let dir: PathBuf = paths.symbiont();
+    match action {
+        SymbiontAction::Init { permissions } => {
+            if !dir.join("symbiont.toml").exists() {
+                std::fs::create_dir_all(&dir)
+                    .with_context(|| format!("could not create {}", dir.display()))?;
+                scaffold::run_symbi_init(&dir)?;
+            }
+            let written = scaffold::write_bot_files(&dir, permissions)?;
+            for file in &written {
+                println!("  wrote {}", file.display());
+            }
+            if written.is_empty() {
+                println!(
+                    "The Symbiont project in {} is already set up.",
+                    dir.display()
+                );
+            } else {
+                println!("Symbiont project ready in {}", dir.display());
+            }
+            println!(
+                "Start the runtime there with:\n  symbi up --http.token \"${}\"",
+                config.brain.symbiont.token_env
+            );
+        }
+        SymbiontAction::Permissions { preset } => {
+            if !dir.join("symbiont.toml").exists() {
+                bail!("no Symbiont project yet; run `alwaysbot symbiont init` first");
+            }
+            scaffold::set_preset(&dir, preset)?;
+            println!(
+                "Permissions set to {}. Restart `symbi up` for it to take effect.",
+                preset.name()
+            );
+        }
+        SymbiontAction::Path => println!("{}", dir.display()),
+    }
+    Ok(())
+}
+
+async fn run(cli: Cli) -> Result<ExitCode> {
+    let paths = Paths::discover()?;
+    let config = Config::load(&paths.config())?;
+
+    match cli.command {
+        Command::Init {
+            name,
+            personality,
+            brain,
+        } => init(&paths, config, name, personality, brain)?,
+        Command::Chat { message } => {
+            let memory = Memory::open(&paths.memory())?;
+            let brain = alwaysbot_brain::build(&config.brain);
+            if message.is_empty() {
+                chat::interactive(brain.as_ref(), &memory, &config).await?;
+            } else {
+                chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
+            }
+        }
+        Command::Dnd { action } => dnd(&paths, &config, action)?,
+        Command::Memory { action } => memory(&paths, action)?,
+        Command::Brain { action } => brain(&paths, config, action)?,
+        Command::Symbiont { action } => symbiont(&paths, &config, action)?,
+        Command::Doctor => {
+            let problems = doctor::run(&paths, &config);
+            if problems > 0 {
+                println!("{problems} problem(s) found.");
+                return Ok(ExitCode::FAILURE);
+            }
+            println!("Everything looks good.");
+        }
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    match run(Cli::parse()).await {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("error: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_definition_is_consistent() {
+        use clap::CommandFactory;
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn a_brain_is_never_its_own_fallback() {
+        let mut config = Config::default();
+        set_brain(
+            &mut config,
+            BrainKind::Symbiont,
+            Some(BrainKind::Direct),
+            false,
+        );
+        set_brain(&mut config, BrainKind::Direct, None, false);
+        assert_eq!(config.brain.kind, BrainKind::Direct);
+        assert_eq!(config.brain.fallback, None);
+
+        set_brain(
+            &mut config,
+            BrainKind::Codex,
+            Some(BrainKind::Direct),
+            false,
+        );
+        assert_eq!(config.brain.fallback, Some(BrainKind::Direct));
+        set_brain(&mut config, BrainKind::Symbiont, None, true);
+        assert_eq!(config.brain.fallback, None);
+        assert!(config.validate().is_ok());
+    }
+}

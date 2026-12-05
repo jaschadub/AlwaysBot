@@ -1,0 +1,94 @@
+//! Text chat in the terminal: the same turn logic the voice loop will use,
+//! with the keyboard as microphone and the screen as speaker.
+
+use std::io::Write;
+
+use alwaysbot_brain::converse::{summarise_session, take_turn};
+use alwaysbot_brain::Brain;
+use alwaysbot_core::reply::ReplyEvent;
+use alwaysbot_core::{Config, Memory};
+use anyhow::Result;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use uuid::Uuid;
+
+/// Sends one message and prints the reply as it streams in.
+async fn say(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    text: &str,
+) -> Result<()> {
+    let name = &config.bot.name;
+    let mut started = false;
+    let mut mood = None;
+    let events = take_turn(brain, memory, config, session, text, |event| match event {
+        ReplyEvent::Mood(m) => mood = Some(*m),
+        ReplyEvent::Sentence(sentence) => {
+            if !started {
+                match mood {
+                    Some(mood) => print!("{name} ({mood}): "),
+                    None => print!("{name}: "),
+                }
+                started = true;
+            }
+            print!("{sentence} ");
+            let _ = std::io::stdout().flush();
+        }
+        ReplyEvent::Remember(_) => {}
+    })
+    .await?;
+    if started {
+        println!();
+    }
+    for event in &events {
+        if let ReplyEvent::Remember(fact) = event {
+            println!("  (remembered: {fact})");
+        }
+    }
+    Ok(())
+}
+
+/// Answers a single message and exits.
+pub async fn once(brain: &dyn Brain, memory: &Memory, config: &Config, text: &str) -> Result<()> {
+    let session = Uuid::new_v4().to_string();
+    say(brain, memory, config, &session, text).await
+}
+
+/// An interactive chat until the user types `/quit` or closes the input.
+pub async fn interactive(brain: &dyn Brain, memory: &Memory, config: &Config) -> Result<()> {
+    let session = Uuid::new_v4().to_string();
+    let name = &config.bot.name;
+    println!(
+        "Chatting with {name} through the {} brain. Type /quit to leave.",
+        brain.name()
+    );
+
+    let mut exchanges = 0;
+    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    loop {
+        print!("you: ");
+        std::io::stdout().flush()?;
+        let Some(line) = lines.next_line().await? else {
+            println!();
+            break;
+        };
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        if matches!(text, "/quit" | "/exit" | "/q") {
+            break;
+        }
+        match say(brain, memory, config, &session, text).await {
+            Ok(()) => exchanges += 1,
+            // One failed reply should not end the chat.
+            Err(e) => eprintln!("{name} could not answer: {e}"),
+        }
+    }
+
+    if let Err(e) = summarise_session(brain, memory, &session, exchanges).await {
+        eprintln!("The session summary could not be saved: {e}");
+    }
+    Ok(())
+}

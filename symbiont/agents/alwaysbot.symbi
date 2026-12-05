@@ -1,0 +1,13 @@
+metadata {
+    version = "1.0.0"
+    description = "AlwaysBot desktop companion using the project Landlock boundary"
+}
+
+// AlwaysBot sends each thing the user says to this agent. Who the bot is (its
+// name, personality and memory) arrives with every request. What the agent may
+// do is decided by policies/alwaysbot.cedar and the manifests in tools/.
+// Sandbox selection is inherited from symbiont.toml.
+agent alwaysbot() {
+    capabilities = ["read", "analyze"]
+    with timeout = 300.seconds {}
+}
