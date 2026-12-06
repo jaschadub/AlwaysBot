@@ -72,8 +72,10 @@ impl Synth for PiperSynth {
         }
         let samples = output
             .stdout
-            .chunks_exact(2)
-            .map(|pair| i16::from_le_bytes([pair[0], pair[1]]))
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| i16::from_le_bytes(*pair))
             .collect();
         Ok(Pcm {
             samples,
