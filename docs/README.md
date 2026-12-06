@@ -15,4 +15,5 @@
 | [Personality and do-not-disturb](personality.md) | Personas, moods, tricks, easter eggs, quiet hours |
 | [Configuration](configuration.md) | The configuration file |
 | [Troubleshooting](troubleshooting.md) | When it is silent, slow, deaf or stays in its window |
-| [Development](development.md) | Building, checking, the crates and the roadmap |
+| [Development](development.md) | Building, checking and the crates |
+| [Roadmap](roadmap.md) | The goal for the next release and what is planned after it |
