@@ -25,7 +25,7 @@
     "quiet_hours",
     "permissions",
   ];
-  const CHECKS = ["easter_eggs", "follow_up"];
+  const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over"];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
     direct: "A model directly (local or API)",

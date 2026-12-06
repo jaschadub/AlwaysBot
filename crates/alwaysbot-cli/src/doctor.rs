@@ -286,6 +286,19 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         Some(first) => report.ok(&format!("speakers ({})", first.label)),
         None => report.gap("no speakers found"),
     }
+    let voice = &config.voice;
+    let have_canceller = alwaysbot_audio::echo_canceller().is_some();
+    match alwaysbot_audio::talk_over_allowed(voice, have_canceller) {
+        (true, _) if voice.echo_cancel => {
+            report.ok("talking over the bot stops it (echo cancelled in AlwaysBot)")
+        }
+        (true, _) => report.note(
+            "talking over the bot stops it, without AlwaysBot's echo cancelling: use a \
+             headset or the desktop's echo cancelling, or the bot will stop by itself",
+        ),
+        (false, Some(why)) => report.note(&why),
+        (false, None) => report.note("talking over the bot is off (voice.talk_over)"),
+    }
 
     report
 }

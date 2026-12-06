@@ -113,7 +113,7 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 .to_string()
         }
         "flip a coin" | "toss a coin" | "heads or tails" => {
-            let side = if ctx.entropy % 2 == 0 {
+            let side = if ctx.entropy.is_multiple_of(2) {
                 "Heads"
             } else {
                 "Tails"

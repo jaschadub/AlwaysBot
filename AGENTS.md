@@ -144,9 +144,18 @@ Check current model listings before changing the default; they move fast.
   objects so tests run it with the stand-ins in `alwaysbot_audio::testing`.
   `alwaysbot listen` still has its own loop.
 - Interrupting: the state machine goes back to listening on the wake word or
-  push-to-talk even while thinking or speaking. A front end that sees the
-  link listening while a reply is in flight drops that reply. Keep both
-  halves when touching either.
+  push-to-talk even while thinking or speaking, and on `TalkOver` (the user
+  talking while the bot's voice plays, decided in `VoiceCore`). A front end
+  that sees the link listening while a reply is in flight drops that reply.
+  Keep both halves when touching either. Front ends with their own loop
+  tell the core when the voice plays (`set_playing`).
+- Echo cancelling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
+  they play into an `EchoTap`; the microphone takes the same amount for each
+  frame as it records it, so both stay in step, and the canceller (WebRTC
+  AEC3 through the pure Rust `sonora` crate, feature `echo-cancel`) runs on
+  its own thread. Without a canceller, talking over is turned off unless
+  the user turned `voice.echo_cancel` off (headset). The workspace needs
+  Rust 1.91 for it.
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
@@ -238,13 +247,13 @@ Check current model listings before changing the default; they move fast.
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
 voice, the desktop window with chat, tray, voice and settings, Kokoro through
-a local speech server next to Piper, interrupting by wake word, button and
-hotkey, signed Linux packages, the clock in every prompt, weather and
-user-added web APIs as narrowly scoped Symbiont tools, permissions presets
-with "ask first" approval (desktop face and `alwaysbot approvals`), tools
-that change things behind that approval, and the voice loop itself (all
-voice is little tested on real hardware).
+a local speech server next to Piper, interrupting by wake word, button,
+hotkey and by talking over the bot with echo cancelling, signed Linux
+packages, the clock in every prompt, weather and user-added web APIs as
+narrowly scoped Symbiont tools, permissions presets with "ask first"
+approval (desktop face and `alwaysbot approvals`), tools that change things
+behind that approval, and the voice loop itself (all voice is little tested
+on real hardware).
 
-Next: open-microphone interrupting with echo cancellation, coding agents as
-Symbiont managed agents, asking first in the terminal face, more tools for
-local services.
+Next: coding agents as Symbiont managed agents, asking first in the terminal
+face, more tools for local services.

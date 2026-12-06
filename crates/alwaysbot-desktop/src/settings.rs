@@ -37,6 +37,10 @@ pub struct Settings {
     pub speakers: String,
     pub language: String,
     pub wake_threshold: f32,
+    /// Take the bot's own voice out of the microphone's sound.
+    pub echo_cancel: bool,
+    /// Talking over the bot interrupts it.
+    pub talk_over: bool,
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
@@ -435,6 +439,8 @@ impl Settings {
             speakers: config.voice.output_device.clone().unwrap_or_default(),
             language: config.voice.language.clone(),
             wake_threshold: config.voice.wake_threshold,
+            echo_cancel: config.voice.echo_cancel,
+            talk_over: config.voice.talk_over,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             permissions: String::new(),
@@ -497,6 +503,8 @@ impl Settings {
         }
         next.voice.language = language.to_string();
         next.voice.wake_threshold = self.wake_threshold;
+        next.voice.echo_cancel = self.echo_cancel;
+        next.voice.talk_over = self.talk_over;
         next.voice.hotkey = self.hotkey.trim().to_string();
 
         next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
@@ -560,6 +568,8 @@ mod tests {
         settings.microphone = "plughw:CARD=Webcam,DEV=0".to_string();
         settings.piper_voice = "/voices/en_GB-alba-medium.onnx".to_string();
         settings.hotkey = String::new();
+        settings.echo_cancel = false;
+        settings.talk_over = false;
         settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
         settings.apply(&mut config).unwrap();
 
@@ -581,6 +591,8 @@ mod tests {
             Some(PathBuf::from("/voices/en_GB-alba-medium.onnx"))
         );
         assert_eq!(config.voice.hotkey, "");
+        assert!(!config.voice.echo_cancel);
+        assert!(!config.voice.talk_over);
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);
