@@ -75,6 +75,8 @@ pub struct Choices {
     pub piper_voices: Vec<Choice>,
     pub microphones: Vec<Choice>,
     pub speakers: Vec<Choice>,
+    /// The sound server that decides which devices are used, when one runs.
+    pub sound_server: Option<&'static str>,
     pub languages: Vec<Choice>,
 }
 
@@ -245,7 +247,9 @@ fn device_choices(devices: &[alwaysbot_audio::devices::AudioDevice], current: &s
     {
         return choices;
     }
-    with_current(choices, current, || format!("{current} (not connected)"))
+    with_current(choices, current, || {
+        format!("{current} (may not be available)")
+    })
 }
 
 /// The value a device picker shows for what the configuration holds.
@@ -319,6 +323,7 @@ impl Choices {
                 &devices.outputs,
                 voice.output_device.as_deref().unwrap_or_default(),
             ),
+            sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
         }
     }
@@ -600,7 +605,10 @@ mod tests {
         );
 
         let gone = device_choices(&devices, "plughw:CARD=Old,DEV=0");
-        assert_eq!(gone[2].label, "plughw:CARD=Old,DEV=0 (not connected)");
+        assert_eq!(
+            gone[2].label,
+            "plughw:CARD=Old,DEV=0 (may not be available)"
+        );
     }
 
     #[test]

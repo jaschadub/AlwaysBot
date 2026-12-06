@@ -45,6 +45,28 @@ pub struct AudioDevice {
 pub struct Devices {
     pub inputs: Vec<AudioDevice>,
     pub outputs: Vec<AudioDevice>,
+    /// The sound server that shares the devices between programs, when one
+    /// runs. It then decides which device is used, and only the system
+    /// default is offered.
+    pub sound_server: Option<&'static str>,
+}
+
+/// The sound server this session runs, if any. It keeps the sound cards for
+/// itself and hands sound on to them, so a card addressed directly is
+/// usually busy and cannot even be found.
+pub fn sound_server() -> Option<&'static str> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty())?;
+    which_server(std::path::Path::new(&runtime))
+}
+
+fn which_server(runtime: &std::path::Path) -> Option<&'static str> {
+    if runtime.join("pipewire-0").exists() {
+        Some("PipeWire")
+    } else if runtime.join("pulse").join("native").exists() {
+        Some("PulseAudio")
+    } else {
+        None
+    }
 }
 
 pub const SYSTEM_DEFAULT: &str = "System default";
@@ -146,23 +168,34 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 
 /// The microphones and speakers worth choosing from. The first entry of
 /// each list is the system default; a list is empty when there is no sound
-/// hardware at all.
+/// hardware at all. With a sound server running the default is the only
+/// entry: the server holds the cards, and which one is used is chosen in
+/// the desktop's sound settings.
 pub fn list() -> Devices {
+    let sound_server = sound_server();
+    let default_only = |found: Vec<AudioDevice>| -> Vec<AudioDevice> {
+        if sound_server.is_some() {
+            found.into_iter().take(1).collect()
+        } else {
+            found
+        }
+    };
     let inputs = choices(Direction::Capture, false);
     let outputs = choices(Direction::Playback, false);
     // Sound that does not come from a sound card (Bluetooth, a network
     // sink) only shows up through the sound system itself.
     Devices {
-        inputs: if inputs.is_empty() {
+        inputs: default_only(if inputs.is_empty() {
             choices(Direction::Capture, !input_names().is_empty())
         } else {
             inputs
-        },
-        outputs: if outputs.is_empty() {
+        }),
+        outputs: default_only(if outputs.is_empty() {
             choices(Direction::Playback, !output_names().is_empty())
         } else {
             outputs
-        },
+        }),
+        sound_server,
     }
 }
 
@@ -200,58 +233,69 @@ fn resolve(wanted: Option<&str>, listed: &[AudioDevice]) -> Option<String> {
     Some(by_label.map_or_else(|| wanted.to_string(), |device| device.name.clone()))
 }
 
-fn not_found(kind: &str, wanted: &str) -> AudioError {
-    AudioError::Device(format!(
-        "{kind} \"{wanted}\" is not connected, or another program is using it. \
-         `alwaysbot devices` lists what there is; leave the setting out to use \
-         the system default"
-    ))
+/// What the user is told when the device they named cannot be used and the
+/// system default takes its place.
+fn fallback_note(kind: &str, wanted: &str) -> String {
+    let server = match sound_server() {
+        Some(server) => format!(
+            " {server} shares the sound devices between programs here, so pick the device \
+             in your desktop's sound settings and set this one back to the system default."
+        ),
+        None => " `alwaysbot devices` lists what there is.".to_string(),
+    };
+    format!(
+        "{kind} \"{wanted}\" is not connected or another program is using it, so the \
+         system default is used instead.{server}"
+    )
 }
 
-fn find_input(name: Option<&str>) -> Result<Device, AudioError> {
-    let listed = choices(Direction::Capture, false);
+/// Finds the device by name. A named device that cannot be had is replaced
+/// by the system default, with a note for the user: a bot that still hears
+/// and speaks is worth more than the exact device.
+fn find(direction: Direction, name: Option<&str>) -> Result<(Device, Option<String>), AudioError> {
+    let (kind, nothing) = match direction {
+        Direction::Capture => ("The microphone", "no microphone found"),
+        Direction::Playback => ("The speakers", "no speakers found"),
+    };
+    let listed = choices(direction, false);
+    let wanted = resolve(name, &listed);
     quietly(|| {
         let host = cpal::default_host();
-        match resolve(name, &listed) {
-            None => host
-                .default_input_device()
-                .ok_or_else(|| AudioError::Device("no microphone found".to_string())),
-            Some(wanted) => host
-                .input_devices()
-                .map_err(device_error)?
-                .find(|d| d.name().is_ok_and(|n| n == wanted))
-                .ok_or_else(|| not_found("the microphone", name.unwrap_or(&wanted))),
+        let named = wanted.as_deref().and_then(|wanted| {
+            let mut devices: Box<dyn Iterator<Item = Device>> = match direction {
+                Direction::Capture => Box::new(host.input_devices().ok()?),
+                Direction::Playback => Box::new(host.output_devices().ok()?),
+            };
+            devices.find(|d| d.name().is_ok_and(|n| n == wanted))
+        });
+        if let Some(device) = named {
+            return Ok((device, None));
         }
-    })
-}
-
-fn find_output(name: Option<&str>) -> Result<Device, AudioError> {
-    let listed = choices(Direction::Playback, false);
-    quietly(|| {
-        let host = cpal::default_host();
-        match resolve(name, &listed) {
-            None => host
-                .default_output_device()
-                .ok_or_else(|| AudioError::Device("no speakers found".to_string())),
-            Some(wanted) => host
-                .output_devices()
-                .map_err(device_error)?
-                .find(|d| d.name().is_ok_and(|n| n == wanted))
-                .ok_or_else(|| not_found("the speakers", name.unwrap_or(&wanted))),
+        let default = match direction {
+            Direction::Capture => host.default_input_device(),
+            Direction::Playback => host.default_output_device(),
         }
+        .ok_or_else(|| AudioError::Device(nothing.to_string()))?;
+        let note = name
+            .filter(|_| wanted.is_some())
+            .map(|name| fallback_note(kind, name.trim()));
+        Ok((default, note))
     })
 }
 
 /// A running microphone capture. Dropping it stops the capture.
 pub struct Microphone {
     _stream: Stream,
+    /// Set when the named microphone could not be used and the system
+    /// default took its place. Show it to the user.
+    pub note: Option<String>,
 }
 
 impl Microphone {
     /// Opens the microphone and sends mono 16 kHz frames to `frames` until
     /// the returned value is dropped.
     pub fn open(name: Option<&str>, frames: Sender<Vec<f32>>) -> Result<Self, AudioError> {
-        let device = find_input(name)?;
+        let (device, note) = find(Direction::Capture, name)?;
         let supported = quietly(|| device.default_input_config()).map_err(device_error)?;
         let format = supported.sample_format();
         let config: StreamConfig = supported.into();
@@ -302,20 +346,26 @@ impl Microphone {
         })
         .map_err(device_error)?;
         quietly(|| stream.play()).map_err(device_error)?;
-        Ok(Self { _stream: stream })
+        Ok(Self {
+            _stream: stream,
+            note,
+        })
     }
 }
 
 /// Plays synthesised speech on the speakers.
 pub struct SpeakerPlayer {
     device: Device,
+    /// Set when the named speakers could not be used and the system default
+    /// took their place. Show it to the user.
+    pub note: Option<String>,
 }
 
 impl SpeakerPlayer {
     pub fn new(device_name: Option<String>) -> Result<Self, AudioError> {
         // Found once: looking for a device by name tries every device.
-        let device = find_output(device_name.as_deref())?;
-        Ok(Self { device })
+        let (device, note) = find(Direction::Playback, device_name.as_deref())?;
+        Ok(Self { device, note })
     }
 }
 
@@ -445,8 +495,32 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_device_name_is_an_error() {
-        assert!(find_input(Some("alwaysbot-no-such-microphone")).is_err());
-        assert!(find_output(Some("alwaysbot-no-such-speakers")).is_err());
+    fn an_unknown_device_falls_back_to_the_default_with_a_note() {
+        // Machines without sound have no default either; both are fine.
+        for direction in [Direction::Capture, Direction::Playback] {
+            match find(direction, Some("alwaysbot-no-such-device")) {
+                Ok((_, note)) => {
+                    let note = note.expect("a fallback is always explained");
+                    assert!(note.contains("alwaysbot-no-such-device"), "{note}");
+                    assert!(note.contains("system default"), "{note}");
+                }
+                Err(error) => assert!(error.to_string().contains("found"), "{error}"),
+            }
+        }
+        if let Ok((_, note)) = find(Direction::Capture, None) {
+            assert_eq!(note, None);
+        }
+    }
+
+    #[test]
+    fn knows_a_sound_server_by_its_socket() {
+        let runtime = std::env::temp_dir().join(format!("alwaysbot-rt-{}", std::process::id()));
+        std::fs::create_dir_all(runtime.join("pulse")).unwrap();
+        assert_eq!(which_server(&runtime), None);
+        std::fs::write(runtime.join("pulse").join("native"), "").unwrap();
+        assert_eq!(which_server(&runtime), Some("PulseAudio"));
+        std::fs::write(runtime.join("pipewire-0"), "").unwrap();
+        assert_eq!(which_server(&runtime), Some("PipeWire"));
+        std::fs::remove_dir_all(&runtime).unwrap();
     }
 }

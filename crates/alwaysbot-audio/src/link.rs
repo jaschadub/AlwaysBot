@@ -106,11 +106,20 @@ pub struct VoiceLink {
     guard_samples: usize,
     speaking: bool,
     muted: bool,
+    /// Things the user should be told about how voice came up, such as a
+    /// device that was replaced by the system default.
+    notes: Vec<String>,
     /// Keeps the microphone open for as long as the link lives.
     _microphone: Option<Box<dyn std::any::Any>>,
 }
 
 impl VoiceLink {
+    /// What the user should be told about how voice came up. Empty when
+    /// everything is as configured.
+    pub fn notes(&self) -> &[String] {
+        &self.notes
+    }
+
     /// Whether every file voice needs is in place.
     pub fn ready(paths: &Paths, config: &Config) -> bool {
         missing_voice_file(paths, config).is_none()
@@ -135,6 +144,7 @@ impl VoiceLink {
             crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
         let synth = open_synth(paths, config)?;
         let player = SpeakerPlayer::new(voice.output_device.clone())?;
+        let mut notes: Vec<String> = player.note.clone().into_iter().collect();
         let (mut link, inputs) = Self::from_parts(
             Box::new(wake),
             Box::new(transcriber),
@@ -152,6 +162,8 @@ impl VoiceLink {
                 }
             }
         });
+        notes.extend(microphone.note.clone());
+        link.notes = notes;
         link._microphone = Some(Box::new(microphone));
         Ok(link)
     }
@@ -184,6 +196,7 @@ impl VoiceLink {
             guard_samples: 0,
             speaking: false,
             muted: false,
+            notes: Vec::new(),
             _microphone: None,
         };
         (link, inputs_tx)

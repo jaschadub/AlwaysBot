@@ -301,15 +301,19 @@ Say the wake phrase, wait for the chime and speak. After each reply the bot
 keeps listening for a few seconds so you can go on without the wake phrase.
 Pressing Enter starts listening without the wake phrase.
 
-The bot uses the system's default microphone and speakers, which follow your
-desktop's sound settings; with PipeWire or PulseAudio that is usually what
-you want. To pin a device, `alwaysbot devices` lists them under readable
-names and shows the line to put under `[voice]`, such as
+The bot uses the system's default microphone and speakers. With PipeWire or
+PulseAudio, which is nearly every desktop, the sound server shares the
+devices between programs and decides which one is used: choose the
+microphone and speakers in your desktop's sound settings (`pavucontrol`, or
+`wpctl status` and `wpctl set-default <id>`) and leave `input_device` and
+`output_device` unset. A sound card named directly is usually busy there.
+Should a named device not be available, the bot says so and uses the default
+instead of going silent.
+
+Without a sound server, `alwaysbot devices` lists the sound cards under
+readable names and shows the line to put under `[voice]`, such as
 `input_device = "USB Webcam"`; the desktop face's settings have the same
-list. A sound card that the sound server is using at that moment can be busy
-when it is addressed directly, in which case stay with the default and pick
-the device in your desktop's sound settings. `alwaysbot devices --all` prints
-every name ALSA offers, for the rare case that you need one of those.
+list. `alwaysbot devices --all` prints every name ALSA offers.
 
 ### Interrupting
 

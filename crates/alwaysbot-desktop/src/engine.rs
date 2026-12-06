@@ -440,7 +440,12 @@ pub fn run_blocking(
         // Voice joins in by itself once everything it needs is in place.
         let voice = if with_voice && VoiceLink::ready(&paths, &config) {
             match VoiceLink::open(&paths, &config) {
-                Ok(link) => Some(link),
+                Ok(link) => {
+                    for note in link.notes() {
+                        emit(Update::Chat(ChatEvent::Note { text: note.clone() }));
+                    }
+                    Some(link)
+                }
                 Err(e) => {
                     emit(Update::Chat(ChatEvent::Note {
                         text: format!("voice is off for now: {e}"),

@@ -225,6 +225,9 @@ pub async fn listen(
     let transcriber = WhisperTranscriber::load(&stt_path, &voice.language)?;
     let synth = open_synth(paths, config)?;
     let player = SpeakerPlayer::new(voice.output_device.clone())?;
+    if let Some(note) = &player.note {
+        eprintln!("{note}");
+    }
 
     let (inputs_tx, mut inputs) = unbounded_channel::<Input>();
 
@@ -242,6 +245,9 @@ pub async fn listen(
     let (frames_tx, frames_rx) = channel();
     let _microphone = Microphone::open(voice.input_device.as_deref(), frames_tx)
         .context("could not open the microphone")?;
+    if let Some(note) = &_microphone.note {
+        eprintln!("{note}");
+    }
     let forward = inputs_tx.clone();
     std::thread::spawn(move || {
         for frame in frames_rx {
@@ -332,6 +338,9 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
         let (frames_tx, frames_rx) = channel();
         let microphone = Microphone::open(config.voice.input_device.as_deref(), frames_tx)
             .context("could not open the microphone")?;
+        if let Some(note) = &microphone.note {
+            eprintln!("{note}");
+        }
         let mut recorder = Recorder::new(settings);
         let recording = loop {
             match frames_rx.recv_timeout(Duration::from_secs(3)) {

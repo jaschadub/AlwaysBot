@@ -758,7 +758,7 @@ fn open_voice(paths: &Paths, config: &Config, mode: VoiceMode) -> Result<Option<
         VoiceMode::Auto => {
             println!("Getting the voice ready...");
             match VoiceLink::open(paths, config) {
-                Ok(link) => Ok(Some(link)),
+                Ok(link) => Ok(Some(told_about(link))),
                 Err(e) => {
                     eprintln!("Voice is off for now: {e:#}");
                     std::thread::sleep(Duration::from_secs(2));
@@ -768,9 +768,21 @@ fn open_voice(paths: &Paths, config: &Config, mode: VoiceMode) -> Result<Option<
         }
         VoiceMode::On => {
             println!("Getting the voice ready...");
-            Ok(Some(VoiceLink::open(paths, config)?))
+            Ok(Some(told_about(VoiceLink::open(paths, config)?)))
         }
     }
+}
+
+/// Prints what the user should know about how voice came up, and leaves it
+/// on screen long enough to read before the face takes the terminal over.
+fn told_about(link: VoiceLink) -> VoiceLink {
+    for note in link.notes() {
+        eprintln!("{note}");
+    }
+    if !link.notes().is_empty() {
+        std::thread::sleep(Duration::from_secs(4));
+    }
+    link
 }
 
 /// Shows the face until the user quits, then saves a summary of the chat.

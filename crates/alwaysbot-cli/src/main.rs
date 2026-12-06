@@ -622,6 +622,34 @@ fn devices_report(config: &Config, all: bool) -> String {
         &found.outputs,
         &chosen(&config.voice.output_device),
     );
+    if let Some(server) = found.sound_server {
+        let _ = writeln!(
+            out,
+            "\n{server} shares the sound devices between programs on this computer, so it \
+             decides\nwhich microphone and speakers are used. Choose them in your desktop's \
+             sound settings\n(for example with pavucontrol, or `wpctl status` and \
+             `wpctl set-default <id>`)."
+        );
+        if config.voice.input_device.is_some() || config.voice.output_device.is_some() {
+            let _ = writeln!(
+                out,
+                "The configuration names a device directly. That only works while no other \
+                 program\nuses it; remove input_device and output_device under [voice] to \
+                 use the default."
+            );
+        }
+        if all {
+            let _ = writeln!(out, "\nEvery microphone name ALSA offers:");
+            for name in devices::input_names() {
+                let _ = writeln!(out, "  {name}");
+            }
+            let _ = writeln!(out, "Every speaker name ALSA offers:");
+            for name in devices::output_names() {
+                let _ = writeln!(out, "  {name}");
+            }
+        }
+        return out;
+    }
     let _ = writeln!(
         out,
         "\n* is in use. The system default follows your desktop's sound settings and is\n\
