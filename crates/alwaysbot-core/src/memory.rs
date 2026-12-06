@@ -78,7 +78,14 @@ CREATE TABLE IF NOT EXISTS summaries (
     text    TEXT NOT NULL,
     at      TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 ";
+
+/// The `meta` key that holds when the conversation was last cleared.
+const CLEARED_AT: &str = "cleared_at";
 
 fn parse_at(text: String) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(&text)
@@ -221,10 +228,34 @@ impl Memory {
         Ok(summaries)
     }
 
+    /// Deletes the whole conversation log, so the next turn starts fresh,
+    /// and notes when that happened. Facts and session summaries stay.
+    /// Returns how many messages were deleted.
+    pub fn clear_conversation(&self) -> Result<usize, MemoryError> {
+        let deleted = self.db.execute("DELETE FROM turns", [])?;
+        self.db.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![CLEARED_AT, Utc::now().to_rfc3339()],
+        )?;
+        Ok(deleted)
+    }
+
+    /// When the conversation was last cleared, if ever.
+    pub fn cleared_at(&self) -> Result<Option<DateTime<Utc>>, MemoryError> {
+        let mut stmt = self.db.prepare("SELECT value FROM meta WHERE key = ?1")?;
+        let mut rows = stmt.query([CLEARED_AT])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(parse_at(row.get(0)?)),
+            None => None,
+        })
+    }
+
     /// Erases everything the bot remembers.
     pub fn wipe(&self) -> Result<(), MemoryError> {
-        self.db
-            .execute_batch("DELETE FROM turns; DELETE FROM facts; DELETE FROM summaries;")?;
+        self.db.execute_batch(
+            "DELETE FROM turns; DELETE FROM facts; DELETE FROM summaries; DELETE FROM meta;",
+        )?;
         Ok(())
     }
 }
@@ -232,6 +263,28 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clearing_the_conversation_keeps_facts_and_summaries() {
+        let memory = Memory::in_memory().unwrap();
+        assert_eq!(memory.cleared_at().unwrap(), None);
+        memory.add_turn("s1", Role::User, "hi").unwrap();
+        memory.add_turn("s1", Role::Bot, "hello").unwrap();
+        memory.remember("name is Sam").unwrap();
+        memory.add_summary("s0", "We met.").unwrap();
+
+        let before = Utc::now();
+        assert_eq!(memory.clear_conversation().unwrap(), 2);
+        assert!(memory.recent_turns(10).unwrap().is_empty());
+        assert!(memory.cleared_at().unwrap().unwrap() >= before - chrono::Duration::seconds(1));
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+        assert_eq!(memory.summaries(5).unwrap(), ["We met."]);
+
+        // Clearing again finds nothing and moves the time forward.
+        assert_eq!(memory.clear_conversation().unwrap(), 0);
+        memory.wipe().unwrap();
+        assert_eq!(memory.cleared_at().unwrap(), None);
+    }
 
     #[test]
     fn recent_turns_are_limited_and_in_order() {

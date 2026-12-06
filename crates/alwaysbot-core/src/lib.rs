@@ -7,6 +7,7 @@
 pub mod approval;
 pub mod character;
 pub mod clock;
+pub mod commands;
 pub mod config;
 pub mod dnd;
 pub mod eggs;

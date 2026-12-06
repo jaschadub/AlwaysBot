@@ -187,6 +187,11 @@ pick one. The settings window has the same choice under "Brain", with
 "Another model…" for names it does not list. `alwaysbot doctor` shows the
 model in use.
 
+Claude Code gets AlwaysBot's instructions in place of its own
+(`--system-prompt`), so it answers as your bot rather than as a coding
+assistant. Chat commands such as `/clear` are handled by AlwaysBot and never
+reach the agent.
+
 ## The face
 
 ```sh
@@ -742,6 +747,13 @@ alwaysbot memory wipe --yes
 
 You can also just say it: "remember that I take my coffee black", or "forget
 what I said about coffee".
+
+In any chat (the desktop face, the pet, `alwaysbot face` and `alwaysbot
+chat`), type `/clear` to start the conversation fresh: the bot deletes the
+conversation so far and will not see it again, while the facts it remembers
+and the summaries of earlier sessions stay. Afterwards it knows that it was
+cleared, so "was it cleared?" gets a true answer. `/help` lists the commands.
+These are handled by AlwaysBot itself and never sent to the brain.
 
 ### Your notes as memory (Obsidian and friends)
 

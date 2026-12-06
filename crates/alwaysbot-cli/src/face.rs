@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::Brain;
+use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::dnd;
 use alwaysbot_core::face::{self, Pose};
 use alwaysbot_core::presence::{Activity, Presence, VoiceView, TICKS_PER_SECOND};
@@ -200,6 +201,10 @@ impl App {
         self.expanded = true;
         self.scroll_back = 0;
         self.streaming = false;
+        if commands::parse(&text) == Some(Command::Clear) {
+            // The bot forgets the conversation; the panel lets it go too.
+            self.transcript.clear();
+        }
         self.transcript.push(Entry {
             who: Who::You,
             text: text.clone(),
@@ -1193,6 +1198,23 @@ mod tests {
         assert!(text.contains("Pixel: Hello! Nice to see you."), "{text}");
         assert!(text.contains("(remembered: likes tea)"), "{text}");
         assert!(text.contains("(Pixel does a spin)"), "{text}");
+    }
+
+    #[test]
+    fn slash_clear_empties_the_chat_panel() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "hi there");
+        app.handle_key(key(KeyCode::Enter));
+        app.on_reply(&ReplyEvent::Sentence("Hello!".to_string()));
+        app.on_turn_done(None);
+        type_text(&mut app, "/clear");
+        assert_eq!(
+            app.handle_key(key(KeyCode::Enter)),
+            Action::Send("/clear".to_string())
+        );
+        let text = screen(&app, 80, 30);
+        assert!(!text.contains("hi there"), "{text}");
+        assert!(text.contains("you: /clear"), "{text}");
     }
 
     #[test]

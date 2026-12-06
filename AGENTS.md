@@ -168,6 +168,15 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceller, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
+- Chat commands (`/clear`, `/help`; `alwaysbot-core/src/commands.rs`) are
+  answered in `take_turn` before any brain is asked and are not stored.
+  `/clear` deletes the conversation log (`Memory::clear_conversation`) and
+  keeps facts and summaries; until the history fills up again the prompt
+  says when it was cleared. Front ends with a chat panel empty it on
+  `/clear` (desktop: `ChatEvent::Clear`). The system prompt keeps the bot in
+  character whatever runs it; Claude Code gets it through `--system-prompt`
+  in place of its own, and saved files with the old `--append-system-prompt`
+  command are brought up to date on load.
 - Coding agent brains get their model as `--model <name>` after the
   command, or at a `{model}` placeholder (`cli_agent.rs`). `BrainConfig::model`
   decides which: the file's `model`, else `BrainKind::default_model` (Claude

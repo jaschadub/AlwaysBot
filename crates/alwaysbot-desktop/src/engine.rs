@@ -12,6 +12,7 @@ use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper};
 use alwaysbot_core::approval::{self, Held};
+use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
@@ -111,6 +112,8 @@ pub enum ChatEvent {
     },
     /// The reply is complete.
     Done,
+    /// The user cleared the conversation; the chat panel empties.
+    Clear,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -624,6 +627,9 @@ pub async fn run(
                     presence.touch();
                     presence.set_composing(false);
                     presence.asked();
+                    if commands::parse(&text) == Some(commands::Command::Clear) {
+                        emit(Update::Chat(ChatEvent::Clear));
+                    }
                     emit(Update::Chat(ChatEvent::You { text: text.clone() }));
                     turn = Some(ask(text));
                 }
@@ -733,6 +739,7 @@ mod tests {
         spoken_request, FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth, FRAME,
     };
     use alwaysbot_brain::{BrainError, BrainRequest};
+    use alwaysbot_core::memory::Role;
     use tokio::sync::mpsc::UnboundedSender;
 
     /// A brain that streams a fixed reply in small pieces.
@@ -920,6 +927,36 @@ mod tests {
 
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
         assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn slash_clear_empties_the_chat_and_skips_the_brain() {
+        let bench = bench();
+        bench.memory.add_turn("old", Role::User, "hi").unwrap();
+        bench.memory.add_turn("old", Role::Bot, "hello").unwrap();
+        // A brain with nothing to say: the answer must come from the bot.
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("/clear".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        let chat = chat(&updates);
+        assert_eq!(chat[0], ChatEvent::Clear);
+        assert_eq!(
+            chat[1],
+            ChatEvent::You {
+                text: "/clear".to_string()
+            }
+        );
+        assert!(
+            matches!(&chat[2], ChatEvent::Bot { text } if text.starts_with("Fresh start!")),
+            "{chat:?}"
+        );
+        assert_eq!(chat.last(), Some(&ChatEvent::Done));
+        assert!(bench.memory.recent_turns(10).unwrap().is_empty());
     }
 
     fn link(
