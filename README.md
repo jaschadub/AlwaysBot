@@ -7,7 +7,8 @@ machine.
 
 > **Status: early.** The brains, memory, do-not-disturb, personality and text
 > chat work today, and the bot has a face in the terminal and in a small
-> desktop window. Voice (wake word,
+> desktop window, which can also leave it and roam your screen as a
+> [desktop pet](#pet-mode-experimental). Voice (wake word,
 > speech recognition, speech output) is built but new and little tested on
 > real hardware.
 > See [Roadmap](#roadmap).
@@ -255,6 +256,29 @@ Switch it on and off from the tray ("Pet mode on/off"), with
 `alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
 chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
 
+It keeps the face it has in the window, so its moods show while it roams:
+surprised while it falls, excited while you hold it, happy when it lands a
+trick. Ask it to dance and it does an eight-second routine with music notes;
+spin, bounce, wiggle and wink work with the whole body too. The chat opens
+above the pet, or below it when the pet is near the top of the screen, and
+stays open until you close it or click the pet again. The pet follows the
+desktop's light or dark setting like the window does.
+
+To try it on Ubuntu with Hyprland:
+
+```sh
+sudo apt install libgtk-layer-shell0
+cargo run --release -p alwaysbot-desktop
+./target/release/alwaysbot-desktop --toggle-pet    # from another terminal, or use the tray menu
+```
+
+With `alwaysbot-desktop` on your `PATH`, a key bind in `hyprland.conf` sends
+it out and calls it back:
+
+```ini
+bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
+```
+
 Where windows are comes from Hyprland, Sway or X11; anywhere else the pet
 keeps to the floor and the screen's sides. On Wayland it needs the
 layer-shell protocol (Hyprland, Sway, KDE Plasma; not GNOME) and the
@@ -263,6 +287,11 @@ layer-shell protocol (Hyprland, Sway, KDE Plasma; not GNOME) and the
 On Hyprland the pet is a layer surface with the namespace `alwaysbot-pet`,
 so `layerrule`s can match it; window rules do not. On X11 it needs a
 compositor for the see-through parts.
+
+Without a graphics card doing the drawing the roaming pet costs about a third
+of a CPU core, against about a fifth for the face in its window, so switch it
+back when you need the power. Pet mode is new: it has been tried on Sway and
+X11 but not yet on Hyprland itself, and some behaviour may still change.
 
 ## Voice
 
@@ -549,6 +578,7 @@ that Symbiont refused is never retried on another brain.
 ## Roadmap
 
 - Packages to install the desktop face from.
+- Pet mode: more tricks and moves, and checked on more desktops.
 - Interrupting by just talking over the bot, with echo cancellation so it
   does not hear itself.
 - Voice polish: echo handling, a download helper for models, in-process
