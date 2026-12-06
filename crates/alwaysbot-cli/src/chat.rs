@@ -91,15 +91,16 @@ pub async fn interactive(
         if matches!(text, "/quit" | "/exit" | "/q") {
             break;
         }
-        let current = config.with_current_notes(config_file);
-        match say(brain, memory, &current, &session, text).await {
+        let current = config.with_live_changes(config_file);
+        let brain = alwaysbot_brain::for_turn(brain, &config.brain, &current.brain);
+        match say(brain.get(), memory, &current, &session, text).await {
             Ok(()) => exchanges += 1,
             // One failed reply should not end the chat.
             Err(e) => eprintln!("{name} could not answer: {e}"),
         }
     }
 
-    let current = config.with_current_notes(config_file);
+    let current = config.with_live_changes(config_file);
     if let Err(e) = summarise_session(brain, memory, &current, &session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
