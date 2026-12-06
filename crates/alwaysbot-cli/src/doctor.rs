@@ -228,7 +228,19 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
             } else {
                 report.problem(&format!("`{program}` is not installed"));
             }
+            report.ok(&agent_model_line(config, kind));
         }
+    }
+}
+
+/// Which model a coding agent brain is asked for.
+fn agent_model_line(config: &Config, kind: BrainKind) -> String {
+    match config.brain.model(kind) {
+        "" => format!(
+            "model: the agent's own default (choose one with `alwaysbot brain model <name> --brain {}`)",
+            kind.as_str()
+        ),
+        name => format!("model: {name}"),
     }
 }
 
@@ -398,6 +410,24 @@ mod tests {
         // Not the port just freed: another test may be handed it at once.
         assert!(!listening("http://127.0.0.1:1/v1"));
         assert!(!listening("not a url"));
+    }
+
+    #[test]
+    fn the_coding_agent_model_is_shown() {
+        let mut config = Config::default();
+        assert_eq!(
+            agent_model_line(&config, BrainKind::ClaudeCode),
+            "model: haiku"
+        );
+        assert!(agent_model_line(&config, BrainKind::Codex).contains("own default"));
+        config
+            .brain
+            .set_model(BrainKind::Codex, "gpt-6.1-terra")
+            .unwrap();
+        assert_eq!(
+            agent_model_line(&config, BrainKind::Codex),
+            "model: gpt-6.1-terra"
+        );
     }
 
     #[test]

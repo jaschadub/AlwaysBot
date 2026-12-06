@@ -163,6 +163,13 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceller, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
+- Coding agent brains get their model as `--model <name>` after the
+  command, or at a `{model}` placeholder (`cli_agent.rs`). `BrainConfig::model`
+  decides which: the file's `model`, else `BrainKind::default_model` (Claude
+  Code: `haiku`, for quick spoken answers). The picker lists live in
+  `BrainKind::suggested_models`; prefer an agent's own aliases over dated
+  model names, and keep "Another model…" for the rest. Names are checked
+  (`validate_model`) so one can never pass as an option.
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time

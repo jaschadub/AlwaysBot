@@ -2,7 +2,8 @@
 //!
 //! The agent runs once per request in non-interactive mode and its standard
 //! output is the reply. Arguments are passed directly to the program, never
-//! through a shell.
+//! through a shell. The chosen model goes to the agent as `--model <name>`,
+//! which Claude Code, Codex and Cursor all understand.
 
 use std::process::Stdio;
 use std::time::Duration;
@@ -18,28 +19,55 @@ use crate::{Brain, BrainError, BrainRequest};
 pub struct CliAgentBrain {
     name: String,
     command: Vec<String>,
+    /// Empty to leave the choice to the agent.
+    model: String,
     timeout: Duration,
 }
 
 impl CliAgentBrain {
-    pub fn new(name: &str, config: &CliAgentConfig, timeout: Duration) -> Self {
+    /// `model` is the model to ask for, already checked
+    /// (`BrainConfig::model`); empty leaves it to the agent.
+    pub fn new(name: &str, config: &CliAgentConfig, model: &str, timeout: Duration) -> Self {
         Self {
             name: name.to_string(),
             command: config.command.clone(),
+            model: model.trim().to_string(),
             timeout,
         }
+    }
+
+    /// The command with the model in it: at a `{model}` placeholder when
+    /// the command has one, otherwise as `--model <name>` at the end. With no
+    /// model, a placeholder is dropped together with the option in front of
+    /// it.
+    fn command_with_model(&self) -> Vec<String> {
+        let slot = self.command.iter().position(|arg| arg == "{model}");
+        let mut command = self.command.clone();
+        match (slot, self.model.is_empty()) {
+            (Some(at), false) => command[at] = self.model.clone(),
+            (Some(at), true) => {
+                command.remove(at);
+                if at > 1 && command[at - 1].starts_with('-') {
+                    command.remove(at - 1);
+                }
+            }
+            (None, false) => command.extend(["--model".to_string(), self.model.clone()]),
+            (None, true) => {}
+        }
+        command
     }
 
     /// Fills the `{prompt}` and `{system}` placeholders. Without a `{system}`
     /// placeholder the instructions go in front of the prompt.
     fn arguments(&self, request: &BrainRequest) -> Vec<String> {
-        let has_system_slot = self.command.iter().any(|arg| arg.contains("{system}"));
+        let command = self.command_with_model();
+        let has_system_slot = command.iter().any(|arg| arg.contains("{system}"));
         let prompt = if has_system_slot {
             request.folded_prompt()
         } else {
             format!("{}\n\n{}", request.system, request.folded_prompt())
         };
-        self.command
+        command
             .iter()
             .map(|arg| match arg.as_str() {
                 "{prompt}" => prompt.clone(),
@@ -142,10 +170,15 @@ mod tests {
     use tokio::sync::mpsc::unbounded_channel;
 
     fn brain(command: &[&str]) -> CliAgentBrain {
+        brain_with_model(command, "")
+    }
+
+    fn brain_with_model(command: &[&str], model: &str) -> CliAgentBrain {
         let config = CliAgentConfig {
             command: command.iter().map(|a| (*a).to_string()).collect(),
+            model: None,
         };
-        CliAgentBrain::new("test-agent", &config, Duration::from_secs(5))
+        CliAgentBrain::new("test-agent", &config, model, Duration::from_secs(5))
     }
 
     fn request() -> BrainRequest {
@@ -170,6 +203,47 @@ mod tests {
                 "be brief"
             ]
         );
+    }
+
+    #[test]
+    fn the_model_goes_after_the_command() {
+        let args = brain_with_model(&["claude", "-p", "{prompt}"], "haiku").arguments(&request());
+        assert_eq!(&args[3..], ["--model", "haiku"]);
+        assert_eq!(args[2], "be brief\n\nsay $(whoami); echo hi");
+    }
+
+    #[test]
+    fn no_model_leaves_the_command_alone() {
+        let args = brain(&["codex", "exec", "{prompt}"]).arguments(&request());
+        assert_eq!(args.len(), 3);
+        assert!(!args.iter().any(|arg| arg == "--model"));
+    }
+
+    #[test]
+    fn a_model_placeholder_takes_the_model() {
+        let command = ["agent", "-m", "{model}", "{prompt}"];
+        let args = brain_with_model(&command, "fast-one").arguments(&request());
+        assert_eq!(&args[..3], ["agent", "-m", "fast-one"]);
+        assert_eq!(args.len(), 4);
+
+        let args = brain(&command).arguments(&request());
+        assert_eq!(args[0], "agent");
+        assert_eq!(args.len(), 2, "the placeholder and its option are dropped");
+    }
+
+    #[test]
+    fn default_commands_ask_for_the_configured_model() {
+        let config = alwaysbot_core::config::BrainConfig::default();
+        let kind = alwaysbot_core::config::BrainKind::ClaudeCode;
+        let agent = CliAgentBrain::new(
+            "claude-code",
+            &config.claude_code,
+            config.model(kind),
+            Duration::from_secs(5),
+        );
+        let args = agent.arguments(&request());
+        assert_eq!(args[0], "claude");
+        assert_eq!(&args[args.len() - 2..], ["--model", "haiku"]);
     }
 
     #[test]
@@ -214,8 +288,9 @@ mod tests {
     async fn a_slow_program_times_out() {
         let config = CliAgentConfig {
             command: vec!["sleep".to_string(), "5".to_string()],
+            model: None,
         };
-        let brain = CliAgentBrain::new("slow", &config, Duration::from_millis(100));
+        let brain = CliAgentBrain::new("slow", &config, "", Duration::from_millis(100));
         let (tx, _rx) = unbounded_channel();
         assert!(matches!(
             brain.reply(&request(), &tx).await,
