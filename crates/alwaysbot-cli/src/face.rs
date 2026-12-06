@@ -690,6 +690,10 @@ async fn event_loop<B: Backend>(
                     Some(Err(e)) => return Err(e).context("could not read the keyboard"),
                     None => break,
                 };
+                // A key wakes the voice side too if it nodded off.
+                if let Some(link) = voice.as_mut() {
+                    link.nudge();
+                }
                 match app.handle_key(key) {
                     Action::None => {}
                     Action::Quit => break,

@@ -247,6 +247,7 @@
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4) return;
       press.moved = true;
       call("pet_grab", onScreen(press.x, press.y));
+      call("touch");
     }
     carryTo = onScreen(event.clientX, event.clientY);
     if (!carryFrame) {
