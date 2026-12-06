@@ -177,6 +177,7 @@ mod tests {
         let config = CliAgentConfig {
             command: command.iter().map(|a| (*a).to_string()).collect(),
             model: None,
+            reach: None,
         };
         CliAgentBrain::new("test-agent", &config, model, Duration::from_secs(5))
     }
@@ -186,6 +187,7 @@ mod tests {
             system: "be brief".to_string(),
             history: Vec::new(),
             user: "say $(whoami); echo hi".to_string(),
+            ..Default::default()
         }
     }
 
@@ -289,6 +291,7 @@ mod tests {
         let config = CliAgentConfig {
             command: vec!["sleep".to_string(), "5".to_string()],
             model: None,
+            reach: None,
         };
         let brain = CliAgentBrain::new("slow", &config, "", Duration::from_millis(100));
         let (tx, _rx) = unbounded_channel();

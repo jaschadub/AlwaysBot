@@ -65,6 +65,20 @@
         <select id="fallback">
           <option value="">Nobody; say so</option>
         </select>
+        <div id="cloud_fallback_row" hidden>
+          <label for="cloud_fallback">When that one runs in the cloud</label>
+          <select id="cloud_fallback">
+            <option value="just-the-question">Send just the question</option>
+            <option value="everything">Send everything, as to the main brain</option>
+            <option value="never">Never use it</option>
+          </select>
+          <p class="hint">
+            Counts when the main brain runs on this computer or your own server and the
+            fallback does not. Just the question leaves out what the bot remembers, your
+            notes, your location and the conversation so far. Each answer in the chat
+            says where it came from.
+          </p>
+        </div>
         <div id="direct">
           <label for="direct_url">Model address</label>
           <input id="direct_url" type="url" />

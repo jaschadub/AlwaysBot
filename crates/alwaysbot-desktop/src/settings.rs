@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use alwaysbot_core::character;
-use alwaysbot_core::config::{BrainKind, Config, VoiceEngine};
+use alwaysbot_core::config::{BrainKind, CloudFallback, Config, VoiceEngine};
 use alwaysbot_core::dnd::QuietHours;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
@@ -25,6 +25,10 @@ pub struct Settings {
     pub brain: String,
     /// The brain to try when the main one is not running; empty for none.
     pub fallback: String,
+    /// What a fallback in the cloud is sent: `just-the-question`,
+    /// `everything` or `never`.
+    #[serde(default)]
+    pub cloud_fallback: String,
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
@@ -530,6 +534,7 @@ impl Settings {
                 .fallback
                 .map(|kind| kind.as_str().to_string())
                 .unwrap_or_default(),
+            cloud_fallback: config.brain.cloud_fallback.as_str().to_string(),
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
             claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
@@ -582,6 +587,10 @@ impl Settings {
         next.brain.fallback = match self.fallback.trim() {
             "" => None,
             kind => Some(BrainKind::from_str(kind).map_err(|e| e.to_string())?),
+        };
+        next.brain.cloud_fallback = match self.cloud_fallback.trim() {
+            "" => CloudFallback::default(),
+            choice => CloudFallback::from_str(choice).map_err(|e| e.to_string())?,
         };
         let url = self.direct_url.trim();
         if !(url.starts_with("http://") || url.starts_with("https://")) {
@@ -698,6 +707,7 @@ mod tests {
         settings.location = " Lisbon, Portugal ".to_string();
         settings.brain = "direct".to_string();
         settings.fallback = "claude-code".to_string();
+        settings.cloud_fallback = "never".to_string();
         settings.direct_model = "gemma4:e4b".to_string();
         settings.claude_code_model = "sonnet".to_string();
         settings.cursor_model = " my-model ".to_string();
@@ -716,6 +726,7 @@ mod tests {
         assert_eq!(config.bot.location, "Lisbon, Portugal");
         assert_eq!(config.brain.kind, BrainKind::Direct);
         assert_eq!(config.brain.fallback, Some(BrainKind::ClaudeCode));
+        assert_eq!(config.brain.cloud_fallback, CloudFallback::Never);
         assert_eq!(config.brain.direct.model, "gemma4:e4b");
         assert_eq!(config.brain.model(BrainKind::ClaudeCode), "sonnet");
         assert_eq!(config.brain.model(BrainKind::Codex), "");
@@ -754,6 +765,10 @@ mod tests {
         reject(|s| s.personality = String::new(), "personality");
         reject(|s| s.brain = "telepathy".to_string(), "unknown brain");
         reject(|s| s.fallback = s.brain.clone(), "fallback");
+        reject(
+            |s| s.cloud_fallback = "some".to_string(),
+            "just-the-question",
+        );
         reject(|s| s.direct_url = "localhost:11434".to_string(), "http://");
         reject(|s| s.codex_model = "--yolo".to_string(), "codex model");
         reject(

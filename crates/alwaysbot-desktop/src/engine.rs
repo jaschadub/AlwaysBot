@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
-use alwaysbot_brain::{Brain, Gatekeeper};
+use alwaysbot_brain::{Brain, Gatekeeper, Origin};
 use alwaysbot_core::approval::{self, Held};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
@@ -110,6 +110,12 @@ pub enum ChatEvent {
     Asked {
         id: String,
     },
+    /// Who gave the reply and where it runs, such as "this computer ·
+    /// direct". `away` when that was not this computer.
+    Answered {
+        by: String,
+        away: bool,
+    },
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
@@ -124,10 +130,10 @@ pub enum Update {
     Stopped,
 }
 
-type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), TurnError>> + 'a>>;
+type Turn<'a> = Pin<Box<dyn Future<Output = Result<Option<Origin>, TurnError>> + 'a>>;
 
 /// Waits for the running reply, or forever when there is none.
-async fn finished(turn: &mut Option<Turn<'_>>) -> Result<(), TurnError> {
+async fn finished(turn: &mut Option<Turn<'_>>) -> Result<Option<Origin>, TurnError> {
     match turn {
         Some(turn) => turn.as_mut().await,
         None => std::future::pending().await,
@@ -285,7 +291,7 @@ pub async fn run(
                 let _ = sink.send(event.clone());
             })
             .await
-            .map(|_| ())
+            .map(|outcome| outcome.origin)
         })
     };
     let mut ticker = tokio::time::interval(TICK);
@@ -444,7 +450,15 @@ pub async fn run(
                 spoken_turn = false;
                 presence.finished(result.is_ok());
                 match result {
-                    Ok(()) => exchanges += 1,
+                    Ok(origin) => {
+                        exchanges += 1;
+                        if let Some(origin) = origin {
+                            emit(Update::Chat(ChatEvent::Answered {
+                                by: origin.label(),
+                                away: origin.left_this_computer(),
+                            }));
+                        }
+                    }
                     Err(e) => emit(Update::Chat(ChatEvent::Note {
                         text: format!("{name} could not answer: {e}"),
                     })),
@@ -751,6 +765,10 @@ mod tests {
             "scripted"
         }
 
+        fn reach(&self) -> alwaysbot_core::reach::Reach {
+            alwaysbot_core::reach::Reach::ThisComputer
+        }
+
         async fn reply(
             &self,
             _request: &BrainRequest,
@@ -912,6 +930,10 @@ mod tests {
                 },
                 note("remembered: likes windows"),
                 note("Pixel does a wiggle"),
+                ChatEvent::Answered {
+                    by: "this computer · scripted".to_string(),
+                    away: false,
+                },
                 ChatEvent::Done,
             ]
         );

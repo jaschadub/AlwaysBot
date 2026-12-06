@@ -13,6 +13,7 @@
     "location",
     "brain",
     "fallback",
+    "cloud_fallback",
     "direct_url",
     "direct_model",
     "voice_engine",
@@ -99,6 +100,10 @@
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
+  }
+
+  function showCloudFallback() {
+    byId("cloud_fallback_row").hidden = byId("fallback").value === "";
   }
 
   function showAgentModels() {
@@ -229,6 +234,7 @@
     }
     showDirect();
     showAgentModels();
+    showCloudFallback();
     showVoices();
     showThreshold();
     showActivity();
@@ -259,6 +265,7 @@
     byId(id).addEventListener("change", () => {
       showDirect();
       showAgentModels();
+      showCloudFallback();
     });
   }
   threshold.addEventListener("input", showThreshold);

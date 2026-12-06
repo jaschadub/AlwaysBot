@@ -47,8 +47,30 @@ its model, and the tool calls your [permissions](permissions.md) allow.
    ```
 4. Start it with `alwaysbot-desktop` and say "hey Pixel".
 
-`alwaysbot doctor` shows the brain, model and voice in use, so you can
-check that nothing points elsewhere.
+`alwaysbot doctor` shows the brain, model and voice in use and where each
+runs, so you can check that nothing points elsewhere.
+
+## Where each answer came from
+
+AlwaysBot sorts every brain and speech server into one of three places, from
+its address:
+
+| Place | Means |
+|---|---|
+| This computer | A loopback address such as `127.0.0.1` or `localhost` |
+| My server | A private network address (`192.168.x.x`, `10.x.x.x`, Tailscale's `100.64.x.x`), or a name only your network knows (`gpu-box`, `*.local`, `*.lan`, `*.home.arpa`, `*.ts.net`) |
+| Cloud | Anything else, and every coding agent (Claude Code, Codex, Cursor) |
+
+The desktop chat puts the place and the brain under every answer, such as
+"this computer · direct", and an answer from the cloud stands out in amber.
+The terminal chat, the face and `alwaysbot listen` add a line whenever an
+answer did not come from this computer. `alwaysbot brain show` and
+`alwaysbot doctor` say where the main brain, the fallback and the speech
+server run.
+
+An address that hides where it runs, such as your own server under a public
+name, or a `symbi up` given a cloud model, is set with a `reach` line; see
+[Configuration](configuration.md).
 
 ## Local with Symbiont
 
@@ -77,8 +99,21 @@ added with `alwaysbot tools add-api --local`; see
 Only through the choices below, each of which you make yourself:
 
 - a brain that is a cloud API or a coding agent;
-- a speech server address that is not on this computer;
+- a fallback brain in the cloud, used only when the main brain cannot be
+  reached;
+- a speech server address that is not on this computer (the bot's replies go
+  there to be spoken);
 - a web tool, with the Symbiont brain and a preset that allows it.
 
-Your location (`location` under `[bot]`), your notes excerpts and your
-memory go only to the brain you chose. With a local brain they stay home.
+Your location (`location` under `[bot]`), your notes excerpts, your memory
+and the conversation so far go only to the main brain you chose. With a
+local brain they stay home.
+
+A fallback in the cloud behind a local main brain gets just your question:
+the bot's name and personality, the time, and what you just said. It does
+not get your memory, notes, location or earlier messages, and it is told
+that it cannot see them. Session summaries, which are made from the
+conversation, are never sent to it. The answer is marked "just the
+question". To change that, set `cloud_fallback` under `[brain]` to
+`everything` or `never`, with `alwaysbot brain cloud-fallback` or in the
+settings window.

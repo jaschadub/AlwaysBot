@@ -559,6 +559,17 @@ input:focus-visible {
   font-size: 12px;
   font-style: italic;
 }
+#log li.origin {
+  align-self: flex-start;
+  margin-top: -2px;
+  padding: 0 10px;
+  color: var(--dim);
+  font-size: 11px;
+}
+/* An answer from outside this computer stands out. */
+#log li.origin.away {
+  color: #e0a43a;
+}
 
 #form {
   flex: none;
@@ -692,4 +703,7 @@ input:focus-visible {
 :root[data-theme="light"] #log li.ask {
   background: #fbf3d9;
   color: #2a2e3a;
+}
+:root[data-theme="light"] #log li.origin.away {
+  color: #9a5d00;
 }

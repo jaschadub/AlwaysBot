@@ -12,12 +12,28 @@ use alwaysbot_core::reply::{spoken_text, ReplyEvent, ReplyParser};
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
-use crate::{Brain, BrainError, BrainRequest};
+use crate::{Brain, BrainError, BrainRequest, Origin};
 
 /// How many session summaries are sent along with each request.
 const SUMMARIES_IN_PROMPT: usize = 5;
 /// How many titles of recently changed notes the brain is shown.
 const RECENT_NOTES_IN_PROMPT: usize = 5;
+
+/// What a turn produced.
+#[derive(Debug, Clone)]
+pub struct TurnOutcome {
+    /// Every mood, sentence, fact and trick, in order.
+    pub events: Vec<ReplyEvent>,
+    /// The brain that answered and where it runs; `None` when the bot
+    /// answered by itself (a chat command or an easter egg).
+    pub origin: Option<Origin>,
+}
+
+/// Told to a brain that gets only the question.
+const QUESTION_ONLY_NOTE: &str = "This message was sent to a service outside the user's own \
+     computers, so you were given only the question: not what you remember about the user, \
+     their notes, where they are or your earlier conversation. If the question needs those, \
+     say in one short sentence that you cannot see them right now.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TurnError {
@@ -33,6 +49,10 @@ pub enum TurnError {
 /// stream produces it, so a front end can speak while the brain still writes.
 /// The exchange is stored only when the brain succeeds.
 ///
+/// The request also carries a version with nothing private in it (see
+/// [`BrainRequest::question_only`]), which a fallback in the cloud gets in
+/// place of the whole request.
+///
 /// A chat command such as `/clear` (see [`commands`]) is handled here and
 /// never reaches the brain; it is not stored either.
 pub async fn take_turn(
@@ -42,7 +62,7 @@ pub async fn take_turn(
     session: &str,
     user_text: &str,
     mut on_event: impl FnMut(&ReplyEvent),
-) -> Result<Vec<ReplyEvent>, TurnError> {
+) -> Result<TurnOutcome, TurnError> {
     let now = Local::now();
     let eggs = EggContext {
         bot_name: &config.bot.name,
@@ -64,8 +84,12 @@ pub async fn take_turn(
             on_event(&event);
             events.push(event);
         }
-        return Ok(events);
+        return Ok(TurnOutcome {
+            events,
+            origin: None,
+        });
     }
+    let mut origin = None;
 
     let egg = config
         .bot
@@ -107,17 +131,19 @@ pub async fn take_turn(
             Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
             None => (None, &[][..]),
         };
+        // The time of this message sits right next to it, so the brain
+        // does not take the time from an earlier answer in the history.
+        let user = format!("{} {user_text}", clock::sent_mark(&now, &now));
         let request = BrainRequest {
             system: system_prompt(&config.bot, &facts, &summaries, &day, shelf, excerpts),
             history,
-            // The time of this message sits right next to it, so the brain
-            // does not take the time from an earlier answer in the history.
-            user: format!("{} {user_text}", clock::sent_mark(&now, &now)),
+            user: user.clone(),
+            question_only: Some(Box::new(question_only(config, &now, user))),
         };
 
         let (sink, mut chunks) = unbounded_channel::<String>();
         let reply = async {
-            let result = brain.reply(&request, &sink).await;
+            let result = brain.answer(&request, &sink).await;
             drop(sink);
             result
         };
@@ -130,7 +156,7 @@ pub async fn take_turn(
             }
         };
         let (result, ()) = tokio::join!(reply, consume);
-        result?;
+        origin = Some(result?.origin);
     }
 
     for event in parser.finish() {
@@ -162,7 +188,26 @@ pub async fn take_turn(
             ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) | ReplyEvent::Trick(_) => {}
         }
     }
-    Ok(events)
+    Ok(TurnOutcome { events, origin })
+}
+
+/// The request without anything private: who the bot is, the time and the
+/// question. No memory, summaries, notes, history or location.
+fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainRequest {
+    let bot = alwaysbot_core::config::BotConfig {
+        location: String::new(),
+        ..config.bot.clone()
+    };
+    let day = [clock::now_note(now, clock::zone_name().as_deref())];
+    let mut system = system_prompt(&bot, &[], &[], &day, None, &[]);
+    system.push_str("\n\n");
+    system.push_str(QUESTION_ONLY_NOTE);
+    BrainRequest {
+        system,
+        history: Vec::new(),
+        user,
+        question_only: None,
+    }
 }
 
 /// Puts the time each user message was sent in front of it. Only the request
@@ -203,6 +248,9 @@ pub async fn summarise_session(
             .to_string(),
         history,
         user: "Summarise our conversation above.".to_string(),
+        // A summary is made of the conversation itself, so it is never sent
+        // to a fallback in the cloud.
+        question_only: None,
     };
     let (sink, _chunks) = unbounded_channel();
     let summary = brain.reply(&request, &sink).await?;
@@ -278,7 +326,8 @@ mod tests {
             seen.push(e.clone());
         })
         .await
-        .unwrap();
+        .unwrap()
+        .events;
 
         assert_eq!(events, seen);
         assert_eq!(events[0], ReplyEvent::Mood(Mood::Happy));
@@ -304,7 +353,8 @@ mod tests {
 
         let events = take_turn(&brain, &memory, &config, "s1", "Do a barrel roll!", |_| {})
             .await
-            .unwrap();
+            .unwrap()
+            .events;
         assert!(events.contains(&ReplyEvent::Trick(alwaysbot_core::Trick::Spin)));
         assert!(brain.seen.lock().unwrap().is_empty());
         assert_eq!(memory.recent_turns(5).unwrap().len(), 2);
@@ -328,7 +378,8 @@ mod tests {
 
         let events = take_turn(&brain, &memory, &config, "s1", "/clear", |_| {})
             .await
-            .unwrap();
+            .unwrap()
+            .events;
         assert_eq!(events[0], ReplyEvent::Mood(Mood::Happy));
         assert!(spoken_text(&events).contains("I cleared our conversation"));
         assert_eq!(
@@ -375,11 +426,13 @@ mod tests {
         let config = Config::default();
         let help = take_turn(&brain, &memory, &config, "s1", "/help", |_| {})
             .await
-            .unwrap();
+            .unwrap()
+            .events;
         assert!(spoken_text(&help).contains("/clear"));
         let unknown = take_turn(&brain, &memory, &config, "s1", "/compact", |_| {})
             .await
-            .unwrap();
+            .unwrap()
+            .events;
         assert_eq!(unknown[0], ReplyEvent::Mood(Mood::Confused));
         assert!(spoken_text(&unknown).contains("/help"));
         assert!(brain.seen.lock().unwrap().is_empty());
@@ -594,6 +647,192 @@ mod tests {
         assert!(!brain.seen.lock().unwrap()[0]
             .system
             .contains("user's notes"));
+    }
+
+    /// A brain that cannot be reached, standing in for a stopped Ollama.
+    struct Down;
+
+    #[async_trait]
+    impl Brain for Down {
+        fn name(&self) -> &str {
+            "direct"
+        }
+        fn reach(&self) -> alwaysbot_core::reach::Reach {
+            alwaysbot_core::reach::Reach::ThisComputer
+        }
+        async fn reply(
+            &self,
+            _request: &BrainRequest,
+            _sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            Err(BrainError::unavailable("direct", "connection refused"))
+        }
+    }
+
+    /// Hands every request on to a shared [`Scripted`], as a cloud brain.
+    struct Cloud(std::sync::Arc<Scripted>);
+
+    #[async_trait]
+    impl Brain for Cloud {
+        fn name(&self) -> &str {
+            "claude-code"
+        }
+        fn reach(&self) -> alwaysbot_core::reach::Reach {
+            alwaysbot_core::reach::Reach::Cloud
+        }
+        async fn reply(
+            &self,
+            request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            self.0.reply(request, sink).await
+        }
+    }
+
+    /// Everything private a request can carry: a fact, a summary, earlier
+    /// turns, a location and a matching note.
+    fn private_setup(name: &str) -> (Memory, Config, std::path::PathBuf) {
+        let dir = tempfile_dir(name);
+        std::fs::write(
+            dir.join("Backup plan.md"),
+            "The spare key is under the blue pot.",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        config.bot.location = "Lisbon, Portugal".to_string();
+        config.memory.vaults.push(notes::Vault {
+            path: dir.clone(),
+            write: false,
+        });
+        let memory = Memory::in_memory().unwrap();
+        memory.remember("the user's name is Quillon").unwrap();
+        memory
+            .add_summary("s0", "Quillon talked about the alarm code.")
+            .unwrap();
+        memory
+            .add_turn("s0", Role::User, "my bank is Fictive Bank")
+            .unwrap();
+        memory.add_turn("s0", Role::Bot, "Noted.").unwrap();
+        (memory, config, dir)
+    }
+
+    fn assert_nothing_private(request: &BrainRequest) {
+        let everything = format!("{}\n{}", request.system, request.user);
+        for secret in [
+            "Quillon",
+            "alarm code",
+            "Lisbon",
+            "Backup plan",
+            "blue pot",
+            "Fictive Bank",
+            "user's notes",
+        ] {
+            assert!(
+                !everything.contains(secret),
+                "{secret} leaked:\n{everything}"
+            );
+        }
+        assert!(request.history.is_empty());
+        assert!(request.question_only.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_cloud_fallback_gets_only_the_question() {
+        let (memory, config, dir) = private_setup("handoff");
+        let cloud = std::sync::Arc::new(Scripted::new(&["[happy] I can't see your notes now."]));
+        let brain = crate::FallbackBrain::new(Box::new(Down), Box::new(Cloud(cloud.clone())))
+            .with_handoff(alwaysbot_core::config::CloudFallback::JustTheQuestion);
+
+        let outcome = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "what did I write about the backup plan?",
+            |_| {},
+        )
+        .await
+        .unwrap();
+
+        let origin = outcome.origin.unwrap();
+        assert_eq!(origin.brain, "claude-code");
+        assert_eq!(origin.reach, alwaysbot_core::reach::Reach::Cloud);
+        assert!(origin.question_only);
+        assert_eq!(origin.label(), "cloud · claude-code · just the question");
+
+        let seen = cloud.seen.lock().unwrap();
+        assert_eq!(seen.len(), 1);
+        let sent = &seen[0];
+        assert_nothing_private(sent);
+        // What is sent: the question, who the bot is, the time, and why
+        // the rest is missing.
+        assert!(sent
+            .user
+            .ends_with("what did I write about the backup plan?"));
+        assert!(sent.system.contains("You are Pixel"));
+        assert!(sent.system.contains("Right now:\n- It is "));
+        assert!(sent.system.contains("given only the question"));
+        drop(seen);
+
+        // The exchange is still kept on this computer.
+        assert_eq!(memory.recent_turns(5).unwrap().len(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_main_brain_still_gets_everything() {
+        let (memory, config, dir) = private_setup("main");
+        let brain = Scripted::new(&["[happy] Under the blue pot."]);
+        let outcome = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "what did I write about the backup plan?",
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcome.origin.unwrap().brain, "scripted");
+        let seen = brain.seen.lock().unwrap();
+        let sent = &seen[0];
+        for private in ["Quillon", "alarm code", "Lisbon", "blue pot"] {
+            assert!(sent.system.contains(private), "{private}");
+        }
+        assert_eq!(sent.history.len(), 2);
+        // The plain version rides along for a fallback, and holds nothing.
+        assert_nothing_private(sent.question_only.as_deref().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn summaries_never_go_to_a_cloud_fallback() {
+        let (memory, config, dir) = private_setup("summary");
+        for i in 0..3 {
+            memory.add_turn("s1", Role::User, &format!("q{i}")).unwrap();
+            memory.add_turn("s1", Role::Bot, &format!("a{i}")).unwrap();
+        }
+        let cloud = std::sync::Arc::new(Scripted::new(&["[neutral] We talked."]));
+        let brain = crate::FallbackBrain::new(Box::new(Down), Box::new(Cloud(cloud.clone())))
+            .with_handoff(alwaysbot_core::config::CloudFallback::JustTheQuestion);
+        let result = summarise_session(&brain, &memory, &config, "s1", 3).await;
+        assert!(matches!(
+            result,
+            Err(TurnError::Brain(BrainError::Unavailable { .. }))
+        ));
+        assert!(cloud.seen.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn answers_the_bot_gives_itself_name_no_brain() {
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        let outcome = take_turn(&brain, &memory, &Config::default(), "s1", "/help", |_| {})
+            .await
+            .unwrap();
+        assert!(outcome.origin.is_none());
     }
 
     fn tempfile_dir(name: &str) -> std::path::PathBuf {

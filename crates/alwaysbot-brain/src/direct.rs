@@ -232,6 +232,7 @@ mod tests {
                 at: Default::default(),
             }],
             user: "hi".to_string(),
+            ..Default::default()
         }
     }
 

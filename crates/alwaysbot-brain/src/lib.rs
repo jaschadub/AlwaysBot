@@ -18,8 +18,9 @@ mod symbiont;
 
 use std::time::Duration;
 
-use alwaysbot_core::config::{BrainConfig, BrainKind};
+use alwaysbot_core::config::{BrainConfig, BrainKind, CloudFallback};
 use alwaysbot_core::memory::{Role, Turn};
+use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -58,7 +59,7 @@ impl BrainError {
 }
 
 /// Everything a brain needs for one reply.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct BrainRequest {
     /// Who the bot is and how to format replies.
     pub system: String,
@@ -66,6 +67,12 @@ pub struct BrainRequest {
     pub history: Vec<Turn>,
     /// What the user just said.
     pub user: String,
+    /// The same request with nothing private in it: no memory, notes,
+    /// earlier conversation or location. A fallback in the cloud gets this
+    /// in place of the request (see [`CloudFallback`]). `None` means the
+    /// request makes no sense without its private parts, so it never goes
+    /// to such a fallback at all.
+    pub question_only: Option<Box<BrainRequest>>,
 }
 
 impl BrainRequest {
@@ -89,10 +96,49 @@ impl BrainRequest {
     }
 }
 
+/// Who answered a request, for showing the user where their words went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Origin {
+    /// The brain's short name, such as "direct" or "claude-code".
+    pub brain: String,
+    pub reach: Reach,
+    /// The brain was given only the question, without memory, notes or
+    /// history, because it is a fallback in the cloud.
+    pub question_only: bool,
+}
+
+impl Origin {
+    /// Whether the request went anywhere but this computer.
+    pub fn left_this_computer(&self) -> bool {
+        self.reach != Reach::ThisComputer
+    }
+
+    /// A short line for a chat, such as "this computer · direct".
+    pub fn label(&self) -> String {
+        let mut label = format!("{} · {}", self.reach.label(), self.brain);
+        if self.question_only {
+            label.push_str(" · just the question");
+        }
+        label
+    }
+}
+
+/// A finished reply and who gave it.
+#[derive(Debug, Clone)]
+pub struct Answer {
+    pub text: String,
+    pub origin: Origin,
+}
+
 #[async_trait]
 pub trait Brain: Send + Sync {
     /// A short name for messages, such as "symbiont" or "claude-code".
     fn name(&self) -> &str;
+
+    /// Where this brain runs. Unknown counts as the cloud.
+    fn reach(&self) -> Reach {
+        Reach::Cloud
+    }
 
     /// Produces a reply. Text is sent to `sink` as it arrives and the whole
     /// reply is returned at the end. A closed sink is not an error.
@@ -101,9 +147,59 @@ pub trait Brain: Send + Sync {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<String, BrainError>;
+
+    /// Like [`Brain::reply`], and says who answered: a brain that hands a
+    /// request on to another one names that one.
+    async fn answer(
+        &self,
+        request: &BrainRequest,
+        sink: &UnboundedSender<String>,
+    ) -> Result<Answer, BrainError> {
+        let text = self.reply(request, sink).await?;
+        Ok(Answer {
+            text,
+            origin: Origin {
+                brain: self.name().to_string(),
+                reach: self.reach(),
+                question_only: false,
+            },
+        })
+    }
+}
+
+/// A brain with the place it runs, as the configuration says.
+struct Placed {
+    brain: Box<dyn Brain>,
+    reach: Reach,
+}
+
+#[async_trait]
+impl Brain for Placed {
+    fn name(&self) -> &str {
+        self.brain.name()
+    }
+
+    fn reach(&self) -> Reach {
+        self.reach
+    }
+
+    async fn reply(
+        &self,
+        request: &BrainRequest,
+        sink: &UnboundedSender<String>,
+    ) -> Result<String, BrainError> {
+        self.brain.reply(request, sink).await
+    }
 }
 
 fn build_one(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
+    Box::new(Placed {
+        brain: build_backend(config, kind),
+        reach: config.reach(kind),
+    })
+}
+
+fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
     let timeout = Duration::from_secs(config.timeout_seconds);
     match kind {
         // A tool call may wait for the user's answer on top of the reply.
@@ -141,8 +237,9 @@ impl TurnBrain<'_> {
     }
 }
 
-/// Picks the brain for a turn; see [`TurnBrain`]. Only the models are
-/// compared: which brain answers changes with a restart.
+/// Picks the brain for a turn; see [`TurnBrain`]. Only the models and
+/// [`BrainConfig::cloud_fallback`] are compared: which brain answers changes
+/// with a restart.
 pub fn for_turn<'a>(
     running: &'a dyn Brain,
     built: &BrainConfig,
@@ -153,6 +250,8 @@ pub fn for_turn<'a>(
         .into_iter()
         .flatten()
         .any(|kind| kind.is_cli_agent() && built.model(kind) != now.model(kind));
+    // What leaves the computer on a fallback counts from the next message.
+    let changed = changed || built.cloud_fallback != now.cloud_fallback;
     if changed {
         TurnBrain::Fresh(build(now))
     } else {
@@ -161,11 +260,19 @@ pub fn for_turn<'a>(
 }
 
 /// Builds the configured brain, wrapped with its fallback when one is set.
+/// A fallback in the cloud behind a brain that is not gets only what
+/// [`BrainConfig::cloud_fallback`] allows.
 pub fn build(config: &BrainConfig) -> Box<dyn Brain> {
     let primary = build_one(config, config.kind);
     match config.fallback {
         Some(kind) if kind != config.kind => {
-            Box::new(FallbackBrain::new(primary, build_one(config, kind)))
+            let secondary = build_one(config, kind);
+            let handoff = if config.fallback_leaves_home() {
+                config.cloud_fallback
+            } else {
+                CloudFallback::Everything
+            };
+            Box::new(FallbackBrain::new(primary, secondary).with_handoff(handoff))
         }
         _ => primary,
     }
@@ -195,6 +302,7 @@ mod tests {
             system: String::new(),
             history: vec![turn(Role::User, "hi"), turn(Role::Bot, "hello")],
             user: "how are you?".to_string(),
+            ..Default::default()
         };
         assert_eq!(
             request.folded_prompt(),
@@ -208,6 +316,7 @@ mod tests {
             system: String::new(),
             history: Vec::new(),
             user: "hi".to_string(),
+            ..Default::default()
         };
         assert_eq!(request.folded_prompt(), "hi");
     }

@@ -165,7 +165,10 @@ impl Session<'_> {
         .await;
 
         match result {
-            Ok(_) => {
+            Ok(outcome) => {
+                if let Some(origin) = outcome.origin.filter(|o| o.left_this_computer()) {
+                    println!("  (answered by {})", origin.label());
+                }
                 let mut out = self.core.event(Event::ReplyStarted);
                 if may_speak {
                     // `SpeechEvent::Idle` ends the reply once it was spoken.

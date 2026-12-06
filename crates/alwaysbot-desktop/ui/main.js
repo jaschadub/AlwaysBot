@@ -152,6 +152,11 @@
         log.replaceChildren();
         questions.clear();
         break;
+      case "answered":
+        // Who answered and where it runs, under the reply.
+        streaming = null;
+        addLine(event.away ? "origin away" : "origin", event.by);
+        break;
       case "done":
         streaming = null;
         break;

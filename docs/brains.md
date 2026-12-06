@@ -116,5 +116,8 @@ reach the agent.
 
 `fallback` under `[brain]` names a second brain, such as `direct` with a
 local model, used only when the main brain cannot be reached at all. A
-request that Symbiont refused is never retried on another brain. See
-[Configuration](configuration.md).
+request that Symbiont refused is never retried on another brain. A fallback
+in the cloud behind a brain that is not gets just your question by default,
+without your memory, notes, location or the conversation so far. See
+[Configuration](configuration.md) and
+[Running fully local](local.md#where-text-could-leave-your-machine).
