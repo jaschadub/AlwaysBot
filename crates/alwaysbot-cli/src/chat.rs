@@ -35,15 +35,17 @@ async fn say(
             print!("{sentence} ");
             let _ = std::io::stdout().flush();
         }
-        ReplyEvent::Remember(_) => {}
+        ReplyEvent::Remember(_) | ReplyEvent::Trick(_) => {}
     })
     .await?;
     if started {
         println!();
     }
     for event in &events {
-        if let ReplyEvent::Remember(fact) = event {
-            println!("  (remembered: {fact})");
+        match event {
+            ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
+            ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
+            ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
         }
     }
     Ok(())

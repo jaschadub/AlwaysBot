@@ -1,0 +1,5 @@
+[env]
+# Use the bindings shipped with whisper-rs instead of generating them at build
+# time. Generation depends on the machine's libclang setup and produces
+# broken bindings on some systems.
+WHISPER_DONT_GENERATE_BINDINGS = "1"

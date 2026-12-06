@@ -1,4 +1,4 @@
-//! Moods the bot can show on its face.
+//! Moods the bot can show on its face, and the little tricks it can do.
 
 use std::fmt;
 use std::str::FromStr;
@@ -82,9 +82,64 @@ impl FromStr for Mood {
     }
 }
 
+/// A short animation the bot performs, asked for with a tag such as
+/// `[trick: spin]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Trick {
+    Spin,
+    Wiggle,
+    Wink,
+    Dance,
+    Bounce,
+}
+
+impl Trick {
+    pub const ALL: [Trick; 5] = [
+        Trick::Spin,
+        Trick::Wiggle,
+        Trick::Wink,
+        Trick::Dance,
+        Trick::Bounce,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Trick::Spin => "spin",
+            Trick::Wiggle => "wiggle",
+            Trick::Wink => "wink",
+            Trick::Dance => "dance",
+            Trick::Bounce => "bounce",
+        }
+    }
+}
+
+impl fmt::Display for Trick {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for Trick {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let wanted = s.trim().to_ascii_lowercase();
+        Trick::ALL
+            .into_iter()
+            .find(|t| t.as_str() == wanted)
+            .ok_or(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tricks_parse_by_name() {
+        assert_eq!("Spin".parse::<Trick>(), Ok(Trick::Spin));
+        assert!("backflip".parse::<Trick>().is_err());
+    }
 
     #[test]
     fn parses_case_insensitively() {

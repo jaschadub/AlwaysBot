@@ -5,9 +5,10 @@ across sessions, can stay quiet when you ask, and runs inside
 [Symbiont](https://symbiont.dev) so you decide what it may touch on your
 machine.
 
-> **Status: early.** The core, the brains, memory, do-not-disturb and a text
-> chat work today. Voice (wake word, speech recognition, speech output) and
-> the desktop face are next. See [Roadmap](#roadmap).
+> **Status: early.** The brains, memory, do-not-disturb, personality and text
+> chat work today. Voice (wake word, speech recognition, speech output) is
+> built but new and little tested on real hardware. The desktop face is next.
+> See [Roadmap](#roadmap).
 
 ## How it fits together
 
@@ -33,10 +34,12 @@ AlwaysBot is the body. The brain is pluggable:
 
 ## Quick start
 
-Requires Rust 1.82 or newer. Linux is the supported platform for now.
+Requires Rust 1.82 or newer. Linux is the supported platform for now. The
+build needs ALSA headers, CMake and Clang:
 
 ```sh
-cargo install --path crates/alwaysbot-cli
+sudo apt install libasound2-dev cmake clang     # Debian/Ubuntu names
+cargo install --locked --path crates/alwaysbot-cli
 
 alwaysbot init                 # name your bot, pick a brain
 alwaysbot doctor               # see what is missing
@@ -46,10 +49,20 @@ alwaysbot chat                 # talk to it in the terminal
 ### With a local model, no Symbiont
 
 ```sh
-ollama pull llama3.2:3b
+ollama pull gemma4:12b
 alwaysbot init --name Pixel --brain direct
 alwaysbot chat
 ```
+
+The default local model is `gemma4:12b` (about 8 GB to download, supports
+tools). Change it under `[brain.direct]` in the configuration:
+
+| Your machine | Model |
+|---|---|
+| No GPU, or under 8 GB of memory to spare | `gemma4:e2b` |
+| 8 GB GPU or a 16 GB laptop | `gemma4:e4b` |
+| 12 GB GPU or more (default) | `gemma4:12b` |
+| 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
 
 ### Inside Symbiont
 
@@ -73,7 +86,57 @@ alwaysbot chat
 
 Symbiont picks its model from its usual environment variables. For a local
 Ollama: `OPENAI_API_KEY=ollama`, `OPENAI_BASE_URL=http://localhost:11434/v1`,
-`CHAT_MODEL=llama3.2:3b`.
+`CHAT_MODEL=gemma4:12b`.
+
+## Voice
+
+Everything runs on your machine: [rustpotter](https://github.com/GiviMAD/rustpotter)
+for the wake word, [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for
+speech recognition and [Piper](https://github.com/rhasspy/piper) for speech.
+
+1. Get a Whisper model and a Piper voice, and install the `piper` program:
+   ```sh
+   mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+   curl -L -o voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
+   curl -L -o voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
+   ```
+2. Teach the bot its wake word. It records you saying "hey <name>" a few
+   times, so the wake word is your bot's own name in your own voice:
+   ```sh
+   alwaysbot wake train
+   ```
+3. Talk:
+   ```sh
+   alwaysbot listen
+   ```
+
+Say the wake phrase, wait for the chime and speak. After each reply the bot
+keeps listening for a few seconds so you can go on without the wake phrase.
+Saying the wake phrase while it talks interrupts it. Pressing Enter starts
+listening without the wake phrase. `alwaysbot devices` lists microphones and
+speakers; pick one with `voice.input_device` / `voice.output_device`.
+
+Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
+the bot wakes by accident, lower `speech_level` if it does not hear you, and
+set `language` plus a multilingual Whisper model for other languages.
+
+## Personality
+
+Pick a ready-made persona when you set the bot up, or describe one yourself:
+
+```sh
+alwaysbot init --name Pixel --persona grumpy
+alwaysbot init --personality "You are a retired lighthouse keeper who loves bad puns."
+```
+
+Personas: `cheerful`, `dry`, `calm`, `nerdy`, `grumpy`, `pirate`.
+
+The bot shows a mood with every reply and can do small tricks (spin, wiggle,
+wink, dance, bounce). It remembers the day you set it up as its birthday. It
+also has a few easter eggs it answers on its own; try asking it to do a barrel
+roll, or say its name three times. Finding the rest is up to you. Turn them
+off with `easter_eggs = false` under `[bot]`.
 
 ## Permissions
 
@@ -135,7 +198,7 @@ fallback = "direct"     # optional: used when the main brain cannot be reached
 
 [brain.direct]
 base_url = "http://127.0.0.1:11434/v1"
-model = "llama3.2:3b"
+model = "gemma4:12b"
 api_key_env = ""        # name of the environment variable holding an API key
 ```
 
@@ -144,9 +207,10 @@ that Symbiont refused is never retried on another brain.
 
 ## Roadmap
 
-- Voice: wake word built from your bot's name, local speech recognition and
-  speech output, spoken sentence by sentence.
-- A small always-on-top face with moods, a tray menu and a settings window.
+- A small always-on-top face with moods and tricks, a tray menu and a settings
+  window. The face expands into a text chat.
+- Voice polish: echo handling, a download helper for models, in-process
+  speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
 - More tools for local services, and an "ask first" permissions preset.
 - macOS and Windows.
@@ -161,7 +225,8 @@ cargo test --workspace
 
 | Crate | Purpose |
 |---|---|
-| `alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing |
+| `alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs |
+| `alwaysbot-audio` | Speech detection, the voice loop core, wake word, speech recognition, speech output |
 | `alwaysbot-brain` | The `Brain` trait, its backends and the shared turn logic |
 | `alwaysbot` (`crates/alwaysbot-cli`) | The command line |
 | `symbiont/` | The agent, tools and policy presets installed into the Symbiont project |

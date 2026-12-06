@@ -1,0 +1,59 @@
+//! Voice for AlwaysBot: wake word, speech capture, speech recognition and
+//! speech output.
+//!
+//! The crate is split so the logic can be tested without hardware:
+//!
+//! * [`VoiceCore`] turns microphone frames into state-machine events and
+//!   finished utterances. It is pure and synchronous.
+//! * [`SpeechQueue`] speaks sentences one after another on its own thread.
+//! * The traits [`WakeDetector`], [`Transcriber`], [`Synth`] and [`Player`]
+//!   are the seams to real engines, which live behind cargo features.
+//!
+//! All audio inside the crate is mono, 16 kHz, `f32` in the range -1 to 1,
+//! except synthesised speech, which keeps the voice's own sample rate.
+
+mod core;
+#[cfg(feature = "devices")]
+pub mod devices;
+pub mod piper;
+mod resample;
+mod speech;
+mod vad;
+#[cfg(feature = "wake-rustpotter")]
+pub mod wake;
+pub mod wav;
+#[cfg(feature = "stt-whisper")]
+pub mod whisper;
+
+pub use crate::core::{CoreOutput, VoiceCore};
+pub use resample::Resampler;
+pub use speech::{Pcm, Player, SpeechEvent, SpeechQueue, Synth};
+pub use vad::{rms, Recorder, RecorderSettings, RecorderStatus};
+
+/// Sample rate of all captured audio.
+pub const SAMPLE_RATE: u32 = 16_000;
+
+#[derive(Debug, thiserror::Error)]
+pub enum AudioError {
+    #[error("audio device problem: {0}")]
+    Device(String),
+    #[error("wake word problem: {0}")]
+    Wake(String),
+    #[error("speech recognition problem: {0}")]
+    Transcribe(String),
+    #[error("speech output problem: {0}")]
+    Speak(String),
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+}
+
+/// Listens for the wake word in a stream of audio.
+pub trait WakeDetector: Send {
+    /// Feeds the next samples; returns `true` when the wake word was heard.
+    fn process(&mut self, samples: &[f32]) -> bool;
+}
+
+/// Turns a recorded utterance into text.
+pub trait Transcriber: Send {
+    fn transcribe(&mut self, samples: &[f32]) -> Result<String, AudioError>;
+}

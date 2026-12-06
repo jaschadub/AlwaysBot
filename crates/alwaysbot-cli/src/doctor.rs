@@ -133,8 +133,44 @@ pub fn run(paths: &Paths, config: &Config) -> usize {
         check_brain(&mut report, config, fallback, &paths.symbiont());
     }
 
-    println!("Voice");
-    report.note("wake word, speech recognition and speech output are not built yet");
+    // Voice is optional: text chat works without it, so gaps are notes.
+    println!("Voice (needed for `alwaysbot listen`)");
+    let wake = paths.wake_model(config);
+    if wake.exists() {
+        report.ok(&format!("wake word for \"{}\"", config.bot.wake_phrase()));
+    } else {
+        report.note("no wake word yet; run `alwaysbot wake train`");
+    }
+    let stt = paths.stt_model(config);
+    if stt.exists() {
+        report.ok("speech recognition model");
+    } else {
+        report.note(&format!(
+            "no speech recognition model at {} (see the README)",
+            stt.display()
+        ));
+    }
+    let voice = paths.voice_model(config);
+    if voice.exists() {
+        report.ok("voice");
+    } else {
+        report.note(&format!("no voice at {} (see the README)", voice.display()));
+    }
+    if installed(&config.voice.piper) {
+        report.ok(&format!("`{}` is installed", config.voice.piper));
+    } else {
+        report.note(&format!("`{}` is not installed", config.voice.piper));
+    }
+    if alwaysbot_audio::devices::input_names().is_empty() {
+        report.note("no microphone found");
+    } else {
+        report.ok("microphone");
+    }
+    if alwaysbot_audio::devices::output_names().is_empty() {
+        report.note("no speakers found");
+    } else {
+        report.ok("speakers");
+    }
 
     report.problems
 }

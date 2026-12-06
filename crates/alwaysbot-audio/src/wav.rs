@@ -1,0 +1,100 @@
+//! Minimal WAV writing and reading: mono, 16-bit PCM.
+
+use std::io::{self, Read, Write};
+
+/// Encodes mono `f32` samples as a 16-bit PCM WAV file.
+pub fn encode(samples: &[f32], sample_rate: u32) -> Vec<u8> {
+    let data_len = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + samples.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_len).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+    out.extend_from_slice(&1u16.to_le_bytes()); // mono
+    out.extend_from_slice(&sample_rate.to_le_bytes());
+    out.extend_from_slice(&(sample_rate * 2).to_le_bytes()); // bytes per second
+    out.extend_from_slice(&2u16.to_le_bytes()); // bytes per frame
+    out.extend_from_slice(&16u16.to_le_bytes()); // bits per sample
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_len.to_le_bytes());
+    for sample in samples {
+        let value = (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
+pub fn write(mut to: impl Write, samples: &[f32], sample_rate: u32) -> io::Result<()> {
+    to.write_all(&encode(samples, sample_rate))
+}
+
+/// Reads a 16-bit PCM WAV file. Returns the samples of the first channel and
+/// the sample rate.
+pub fn read(mut from: impl Read) -> io::Result<(Vec<f32>, u32)> {
+    let invalid = |why: &str| io::Error::new(io::ErrorKind::InvalidData, why.to_string());
+    let mut bytes = Vec::new();
+    from.read_to_end(&mut bytes)?;
+    if bytes.len() < 12 || &bytes[..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err(invalid("not a WAV file"));
+    }
+
+    let mut format: Option<(u16, u32)> = None; // channels, rate
+    let mut offset = 12;
+    while offset + 8 <= bytes.len() {
+        let id = &bytes[offset..offset + 4];
+        let len = u32::from_le_bytes(bytes[offset + 4..offset + 8].try_into().unwrap()) as usize;
+        let body_start = offset + 8;
+        let body_end = body_start.saturating_add(len).min(bytes.len());
+        let body = &bytes[body_start..body_end];
+        if id == b"fmt " {
+            if body.len() < 16 {
+                return Err(invalid("truncated WAV header"));
+            }
+            let kind = u16::from_le_bytes([body[0], body[1]]);
+            let channels = u16::from_le_bytes([body[2], body[3]]);
+            let rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
+            let bits = u16::from_le_bytes([body[14], body[15]]);
+            if kind != 1 || bits != 16 || channels == 0 {
+                return Err(invalid("only 16-bit PCM WAV files are supported"));
+            }
+            format = Some((channels, rate));
+        } else if id == b"data" {
+            let (channels, rate) = format.ok_or_else(|| invalid("WAV data before its format"))?;
+            let samples = body
+                .chunks_exact(2 * usize::from(channels))
+                .map(|frame| f32::from(i16::from_le_bytes([frame[0], frame[1]])) / 32768.0)
+                .collect();
+            return Ok((samples, rate));
+        }
+        // Chunks are padded to an even length.
+        offset = body_start + len + (len & 1);
+    }
+    Err(invalid("the WAV file has no audio data"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn round_trips_samples() {
+        let samples = [0.0, 0.5, -0.5, 1.0, -1.0];
+        let bytes = encode(&samples, 16_000);
+        assert_eq!(bytes.len(), 44 + 10);
+        let (read_back, rate) = read(bytes.as_slice()).unwrap();
+        assert_eq!(rate, 16_000);
+        for (a, b) in samples.iter().zip(&read_back) {
+            assert!((a - b).abs() < 1e-3);
+        }
+    }
+
+    #[test]
+    fn rejects_other_files() {
+        assert!(read(&b"not a wav file at all"[..]).is_err());
+        let mut bytes = encode(&[0.0], 16_000);
+        bytes[34] = 8; // 8-bit samples
+        assert!(read(bytes.as_slice()).is_err());
+        assert!(read(&encode(&[], 16_000)[..36]).is_err());
+    }
+}

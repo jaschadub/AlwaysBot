@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use alwaysbot_core::Config;
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 
@@ -34,6 +35,33 @@ impl Paths {
 
     pub fn dnd(&self) -> PathBuf {
         self.home.join("dnd.json")
+    }
+
+    /// The wake word built by `alwaysbot wake train`.
+    pub fn wake_model(&self, config: &Config) -> PathBuf {
+        config
+            .voice
+            .wake_model
+            .clone()
+            .unwrap_or_else(|| self.home.join("wake.rpw"))
+    }
+
+    /// The Whisper speech recognition model.
+    pub fn stt_model(&self, config: &Config) -> PathBuf {
+        config
+            .voice
+            .stt_model
+            .clone()
+            .unwrap_or_else(|| self.home.join("models").join("ggml-base.en.bin"))
+    }
+
+    /// The Piper voice.
+    pub fn voice_model(&self, config: &Config) -> PathBuf {
+        config
+            .voice
+            .voice_model
+            .clone()
+            .unwrap_or_else(|| self.home.join("models").join("voice.onnx"))
     }
 
     /// The Symbiont project that holds the bot's agent, tools and policies.

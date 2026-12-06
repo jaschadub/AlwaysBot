@@ -4,6 +4,7 @@ mod chat;
 mod doctor;
 mod paths;
 mod scaffold;
+mod voice;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ use std::process::ExitCode;
 
 use alwaysbot_core::config::{validate_name, BrainKind, Config};
 use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
+use alwaysbot_core::persona::Persona;
 use alwaysbot_core::Memory;
 use anyhow::{bail, Context, Result};
 use chrono::{Duration, Local, Utc};
@@ -37,6 +39,9 @@ enum Command {
         /// What to call the bot
         #[arg(long)]
         name: Option<String>,
+        /// A ready-made personality: cheerful, dry, calm, nerdy, grumpy or pirate
+        #[arg(long, conflicts_with = "personality")]
+        persona: Option<Persona>,
         /// How the bot should behave, in your own words
         #[arg(long)]
         personality: Option<String>,
@@ -49,6 +54,15 @@ enum Command {
         /// Send one message and exit; without it an interactive chat starts
         message: Vec<String>,
     },
+    /// Talk to your bot out loud: wake word, microphone and speakers
+    Listen,
+    /// Teach the bot its wake word from your own voice
+    Wake {
+        #[command(subcommand)]
+        action: WakeAction,
+    },
+    /// List the microphones and speakers the bot can use
+    Devices,
     /// Do not disturb: no wake word, no talking
     Dnd {
         #[command(subcommand)]
@@ -71,6 +85,16 @@ enum Command {
     },
     /// Check that everything the bot needs is in place
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum WakeAction {
+    /// Record yourself saying the wake phrase and build the wake word
+    Train {
+        /// How many recordings to take
+        #[arg(long, default_value_t = 5)]
+        recordings: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -147,6 +171,7 @@ fn init(
     paths: &Paths,
     mut config: Config,
     name: Option<String>,
+    persona: Option<Persona>,
     personality: Option<String>,
     brain: Option<BrainKind>,
 ) -> Result<()> {
@@ -157,8 +182,28 @@ fn init(
         None => config.bot.name,
     };
     validate_name(&config.bot.name)?;
+    let first_setup = !paths.config().exists();
+    let persona = match persona {
+        Some(persona) => Some(persona),
+        None if interactive && first_setup && personality.is_none() => {
+            println!("Pick a personality:");
+            for persona in Persona::ALL {
+                println!("  {:<9} {}", persona.as_str(), persona.summary());
+            }
+            let answer = ask("Personality", Persona::Cheerful.as_str())?;
+            Some(answer.parse::<Persona>().map_err(anyhow::Error::msg)?)
+        }
+        None => None,
+    };
+    if let Some(persona) = persona {
+        config.bot.personality = persona.personality().to_string();
+    }
     if let Some(personality) = personality {
         config.bot.personality = personality;
+    }
+    // The bot's birthday is the day it was first set up.
+    if config.bot.born.is_none() {
+        config.bot.born = Some(Local::now().date_naive());
     }
     if let Some(kind) = brain {
         set_brain(&mut config, kind, None, false);
@@ -357,9 +402,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Init {
             name,
+            persona,
             personality,
             brain,
-        } => init(&paths, config, name, personality, brain)?,
+        } => init(&paths, config, name, persona, personality, brain)?,
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
@@ -367,6 +413,24 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 chat::interactive(brain.as_ref(), &memory, &config).await?;
             } else {
                 chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
+            }
+        }
+        Command::Listen => {
+            let memory = Memory::open(&paths.memory())?;
+            let brain = alwaysbot_brain::build(&config.brain);
+            voice::listen(&paths, &config, brain.as_ref(), &memory).await?;
+        }
+        Command::Wake {
+            action: WakeAction::Train { recordings },
+        } => voice::train_wake_word(&paths, &config, recordings)?,
+        Command::Devices => {
+            println!("Microphones:");
+            for name in alwaysbot_audio::devices::input_names() {
+                println!("  {name}");
+            }
+            println!("Speakers:");
+            for name in alwaysbot_audio::devices::output_names() {
+                println!("  {name}");
             }
         }
         Command::Dnd { action } => dnd(&paths, &config, action)?,

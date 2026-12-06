@@ -1,8 +1,9 @@
 //! User configuration, stored as TOML.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::dnd::QuietHours;
@@ -37,6 +38,7 @@ pub struct Config {
     pub brain: BrainConfig,
     pub dnd: DndConfig,
     pub memory: MemoryConfig,
+    pub voice: VoiceConfig,
 }
 
 /// Who the bot is.
@@ -51,6 +53,10 @@ pub struct BotConfig {
     pub wake_phrase: Option<String>,
     /// Keep listening after a reply so the user can continue hands-free.
     pub follow_up: bool,
+    /// The day the bot was set up. It celebrates the anniversary.
+    pub born: Option<NaiveDate>,
+    /// Answer a few playful requests on its own, such as "flip a coin".
+    pub easter_eggs: bool,
 }
 
 impl Default for BotConfig {
@@ -62,6 +68,8 @@ impl Default for BotConfig {
                 .to_string(),
             wake_phrase: None,
             follow_up: true,
+            born: None,
+            easter_eggs: true,
         }
     }
 }
@@ -213,7 +221,7 @@ impl Default for DirectConfig {
     fn default() -> Self {
         Self {
             base_url: "http://127.0.0.1:11434/v1".to_string(),
-            model: "llama3.2:3b".to_string(),
+            model: "gemma4:12b".to_string(),
             api_key_env: String::new(),
             temperature: 0.7,
         }
@@ -284,6 +292,105 @@ impl Default for MemoryConfig {
     }
 }
 
+/// Microphone, wake word, speech recognition and speech output.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VoiceConfig {
+    /// Microphone name; the system default when unset.
+    pub input_device: Option<String>,
+    /// Speaker name; the system default when unset.
+    pub output_device: Option<String>,
+    /// Wake word file made by `alwaysbot wake train`. Defaults to `wake.rpw`
+    /// in AlwaysBot's folder.
+    pub wake_model: Option<PathBuf>,
+    /// How sure the wake word detector must be, 0 to 1. Raise it if the bot
+    /// wakes by accident, lower it if it ignores you.
+    pub wake_threshold: f32,
+    /// Whisper model file (ggml). Defaults to `models/ggml-base.en.bin` in
+    /// AlwaysBot's folder.
+    pub stt_model: Option<PathBuf>,
+    /// Language spoken to the bot, as a two-letter code.
+    pub language: String,
+    /// The Piper program used for speech output.
+    pub piper: String,
+    /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
+    /// AlwaysBot's folder.
+    pub voice_model: Option<PathBuf>,
+    /// Loudness (0 to 1) above which sound counts as speech.
+    pub speech_level: f32,
+    /// Pause that ends what the user is saying.
+    pub silence_seconds: f32,
+    /// Longest single request.
+    pub max_listen_seconds: f32,
+    /// How long the bot waits for the user to start after the wake word.
+    pub wait_seconds: f32,
+    /// How long the bot keeps listening after its own reply.
+    pub follow_up_seconds: f32,
+    /// Idle time after which the bot falls asleep; 0 means never.
+    pub sleep_after_minutes: f32,
+}
+
+impl Default for VoiceConfig {
+    fn default() -> Self {
+        Self {
+            input_device: None,
+            output_device: None,
+            wake_model: None,
+            wake_threshold: 0.5,
+            stt_model: None,
+            language: "en".to_string(),
+            piper: "piper".to_string(),
+            voice_model: None,
+            speech_level: 0.02,
+            silence_seconds: 0.8,
+            max_listen_seconds: 12.0,
+            wait_seconds: 5.0,
+            follow_up_seconds: 4.0,
+            sleep_after_minutes: 10.0,
+        }
+    }
+}
+
+impl VoiceConfig {
+    fn validate(&self) -> Result<(), ConfigError> {
+        let positive = [
+            ("silence_seconds", self.silence_seconds),
+            ("max_listen_seconds", self.max_listen_seconds),
+            ("wait_seconds", self.wait_seconds),
+        ];
+        for (name, value) in positive {
+            if !(value.is_finite() && value > 0.0) {
+                return Err(ConfigError::Invalid(format!(
+                    "voice.{name} must be greater than zero"
+                )));
+            }
+        }
+        let unit = [
+            ("wake_threshold", self.wake_threshold),
+            ("speech_level", self.speech_level),
+        ];
+        for (name, value) in unit {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(ConfigError::Invalid(format!(
+                    "voice.{name} must be between 0 and 1"
+                )));
+            }
+        }
+        let not_negative = [
+            ("follow_up_seconds", self.follow_up_seconds),
+            ("sleep_after_minutes", self.sleep_after_minutes),
+        ];
+        for (name, value) in not_negative {
+            if !(value.is_finite() && value >= 0.0) {
+                return Err(ConfigError::Invalid(format!(
+                    "voice.{name} must not be negative"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl Config {
     /// Loads the configuration, or the defaults when the file does not exist.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
@@ -337,7 +444,7 @@ impl Config {
         for hours in &self.dnd.quiet_hours {
             hours.validate().map_err(ConfigError::Invalid)?;
         }
-        Ok(())
+        self.voice.validate()
     }
 }
 
@@ -387,6 +494,8 @@ mod tests {
         let path = dir.path().join("nested").join("config.toml");
         let mut config = Config::default();
         config.bot.name = "Pixel".to_string();
+        config.bot.born = NaiveDate::from_ymd_opt(2026, 12, 5);
+        config.voice.stt_model = Some(PathBuf::from("/models/ggml-small.bin"));
         config.brain.kind = BrainKind::ClaudeCode;
         config.brain.fallback = Some(BrainKind::Direct);
         config.dnd.quiet_hours.push(QuietHours {
@@ -440,6 +549,13 @@ mod tests {
 
         let mut config = Config::default();
         config.brain.fallback = Some(config.brain.kind);
+        assert!(config.validate().is_err());
+
+        let mut config = Config::default();
+        config.voice.silence_seconds = 0.0;
+        assert!(config.validate().is_err());
+        let mut config = Config::default();
+        config.voice.wake_threshold = 1.5;
         assert!(config.validate().is_err());
 
         let dir = tempfile::tempdir().unwrap();
