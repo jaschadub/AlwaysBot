@@ -57,7 +57,14 @@ enum Command {
         message: Vec<String>,
     },
     /// Show the bot's face in the terminal, with a chat that opens as you type
-    Face,
+    Face {
+        /// Insist on voice, and say what is missing if it cannot start
+        #[arg(long, conflicts_with = "no_voice")]
+        voice: bool,
+        /// Keep the face silent and deaf even when voice is set up
+        #[arg(long)]
+        no_voice: bool,
+    },
     /// Talk to your bot out loud: wake word, microphone and speakers
     Listen,
     /// Teach the bot its wake word from your own voice
@@ -533,10 +540,15 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
         }
-        Command::Face => {
+        Command::Face { voice, no_voice } => {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
-            face::run(&paths, &config, brain.as_ref(), &memory).await?;
+            let mode = match (voice, no_voice) {
+                (true, _) => face::VoiceMode::On,
+                (_, true) => face::VoiceMode::Off,
+                _ => face::VoiceMode::Auto,
+            };
+            face::run(&paths, &config, brain.as_ref(), &memory, mode).await?;
         }
         Command::Listen => {
             let memory = Memory::open(&paths.memory())?;

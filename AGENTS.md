@@ -69,7 +69,9 @@ Use a throwaway home so your own setup is untouched:
    resolved by `symbi up`.
 3. **Voice** (needs a microphone, speakers, the `piper` program, a Whisper
    model and a Piper voice; see the README): `doctor`, then `wake train`,
-   then `listen`.
+   then `listen`. `face` picks voice up by itself once those files
+   exist (`face --voice` explains what is missing): check the wake word, a
+   spoken answer, Ctrl+L, Ctrl+O and Esc while it talks.
 
 `alwaysbot doctor` reports what is missing at every level.
 
@@ -111,6 +113,11 @@ Check current model listings before changing the default; they move fast.
   front end keeps its state in `App` (no terminal, no brain) and its event
   loop takes any key stream and backend, so both are tested without a
   terminal. A new mood or trick needs a drawing there.
+- Front ends with their own event loop get voice through `VoiceLink`
+  (`alwaysbot-cli/src/voice.rs`): it owns the wake word, recording, speech
+  recognition and speech output but never the brain, and is built from trait
+  objects so tests run it with fakes. `alwaysbot listen` still has its own
+  loop.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -128,9 +135,9 @@ Check current model listings before changing the default; they move fast.
 ## Status and roadmap
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
-easter eggs, the Symbiont scaffold, the terminal face with its chat panel, and
-voice (new, little tested on real hardware).
+easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
+voice, and the voice loop itself (new, little tested on real hardware).
 
 Next: the face as a desktop window (Tauri v2, reusing the terminal face's
-behaviour, with tray and settings), voice joined to the face, coding agents as Symbiont managed
+behaviour, with tray and settings), coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.
