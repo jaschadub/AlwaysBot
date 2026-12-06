@@ -5,6 +5,7 @@
   "use strict";
 
   const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
   const byId = (id) => document.getElementById(id);
 
   const TEXT = [
@@ -95,6 +96,76 @@
     byId("window_notice").textContent = notices.window ?? "";
     byId("desktop_notes").hidden = !notices.window;
   }
+
+  // One line per voice feature: whether it works, and what it does or
+  // still needs. Text only; the details hold file paths.
+  function showVoiceStatus(lines) {
+    const list = byId("voice_status");
+    list.replaceChildren();
+    for (const line of lines ?? []) {
+      const item = document.createElement("li");
+      item.classList.toggle("ready", line.ready);
+      const mark = document.createElement("span");
+      mark.className = "mark";
+      mark.textContent = line.ready ? "✓" : "○";
+      mark.setAttribute("aria-label", line.ready ? "ready" : "not set up");
+      const label = document.createElement("span");
+      label.textContent = line.label;
+      const detail = document.createElement("span");
+      detail.className = "detail";
+      detail.textContent = line.detail;
+      item.append(mark, label, detail);
+      list.append(item);
+    }
+  }
+
+  // ---- The microphone test. Rust listens and sends `mic-level` while it
+  // does, then `mic-heard`.
+  const micButton = byId("mic_test");
+  const micResult = byId("mic_result");
+  let micRunning = false;
+
+  function showLevel({ level, mark }) {
+    const percent = Math.round(level * 100);
+    byId("mic_level").style.width = `${percent}%`;
+    byId("mic_meter").setAttribute("aria-valuenow", String(percent));
+    if (mark > 0) byId("mic_mark").style.left = `${Math.round(mark * 100)}%`;
+  }
+
+  function micResultText(text, kind = "") {
+    micResult.textContent = text;
+    micResult.classList.toggle("heard", kind === "heard");
+    micResult.classList.toggle("bad", kind === "bad");
+  }
+
+  function micDone() {
+    micRunning = false;
+    micButton.textContent = "Say something";
+  }
+
+  micButton.addEventListener("click", async () => {
+    if (micRunning) {
+      invoke("mic_test_stop").catch(() => {});
+      return;
+    }
+    try {
+      await invoke("mic_test");
+      micRunning = true;
+      micButton.textContent = "Stop";
+      micResultText("Listening… say a few words. Speech has to reach the line on the bar.");
+    } catch (error) {
+      micResultText(`The test could not start: ${error}`, "bad");
+    }
+  });
+
+  listen("mic-level", (event) => showLevel(event.payload));
+  listen("mic-heard", (event) => {
+    micDone();
+    const outcome = event.payload;
+    if (outcome.kind === "heard") micResultText(`I heard: “${outcome.text}”`, "heard");
+    else if (outcome.kind === "nothing") micResultText(`Nothing heard. ${outcome.advice}`, "bad");
+    else micResultText(`The test could not run: ${outcome.error}`, "bad");
+  });
 
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
@@ -211,6 +282,7 @@
         "which microphone and speakers are used. Choose them in your desktop's sound settings.";
     }
     showNotices(page.notices);
+    showVoiceStatus(page.voice_status);
     for (const choice of personas) {
       const option = document.createElement("option");
       option.value = choice.name;

@@ -18,39 +18,57 @@ which can be a local model too (see [Running fully local](local.md)).
 
 ## Setting up
 
-1. Get a Whisper model, and a voice for the bot: start a Kokoro speech
-   server (see [Which voice](#which-voice)), use Piper, or both. For Piper
-   install the `piper` program and get a voice (skip both when you only use
-   Kokoro, but then the bot is silent whenever the speech server is not
-   running):
-   ```sh
-   pipx install piper-tts         # or: pip install piper-tts; Arch has piper-tts in the AUR
-   piper --help                   # the program must be on your PATH under this name
-   ```
-   If yours has another name or place, set `voice.piper` to it. Then the
-   models:
+Voice comes in steps, and each one works as soon as it is in place, without
+the ones after it:
+
+| Step | Gives you | Needs |
+|---|---|---|
+| 1. Ears | Push-to-talk: press the talk key or button, speak, read the answer | A Whisper model |
+| 2. A voice | Spoken replies, also to what you type | A Kokoro speech server or Piper |
+| 3. A wake word | Hands-free: say "hey Pixel" instead of pressing a key | `alwaysbot wake train` |
+| | Talking over the bot | Spoken replies (step 2) |
+
+`alwaysbot doctor` and the Voice part of the desktop face's settings show
+which of these work and what each missing one needs.
+
+1. **Ears.** Get a Whisper model for speech recognition:
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
    curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+   ```
+   That is enough to talk. Check the microphone with
+   ```sh
+   alwaysbot mic-test
+   ```
+   which shows a live level bar with a mark where sound counts as speech,
+   then prints what the bot understood. The settings window has the same
+   test under Voice ("Say something"). Then press the microphone button on
+   the face, Ctrl+L in the terminal face, Enter in `alwaysbot listen`, or a
+   key bound to `alwaysbot-desktop --talk` (the way to go on
+   [Wayland](wayland.md)). Replies appear as text.
+2. **A voice.** Start a Kokoro speech server (see
+   [Which voice](#which-voice)), use Piper, or both. For Piper install the
+   `piper` program and get a voice (skip both when you only use Kokoro, but
+   then the bot is silent whenever the speech server is not running):
+   ```sh
+   pipx install piper-tts         # or: pip install piper-tts; Arch has piper-tts in the AUR
+   piper --help                   # the program must be on your PATH under this name
+   cd ~/.config/alwaysbot/models
    curl -L -o voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
    curl -L -o voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
    ```
-2. Teach the bot its wake word. It records you saying "hey <name>" a few
-   times, so the wake word is your bot's own name in your own voice:
+   If your `piper` has another name or place, set `voice.piper` to it.
+3. **A wake word.** The bot records you saying "hey <name>" a few times, so
+   the wake word is your bot's own name in your own voice:
    ```sh
    alwaysbot wake train
    ```
-3. Talk:
-   ```sh
-   alwaysbot listen
-   ```
 
-Say the wake phrase, wait for the chime and speak. After each reply the bot
-keeps listening for a few seconds so you can go on without the wake phrase.
-Pressing Enter starts listening without the wake phrase.
-
-The desktop face and `alwaysbot face` pick voice up by themselves once these
-files are in place. `alwaysbot doctor` says what is still missing.
+The desktop face and `alwaysbot face` pick up each step by themselves the
+next time they start (or when the settings are saved). To talk without a
+face, run `alwaysbot listen`: say the wake phrase (or press Enter), wait for
+the chime and speak. After each reply the bot keeps listening for a few
+seconds so you can go on without the wake phrase.
 
 ## Talking over the bot
 

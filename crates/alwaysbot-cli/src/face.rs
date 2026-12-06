@@ -294,7 +294,10 @@ impl App {
             parts.push("Esc stop".to_string());
         } else if self.expanded {
             parts.push("Enter send · Tab hide chat · PgUp/PgDn scroll".to_string());
-        } else if self.voice().is_some_and(|v| !v.muted) && self.dnd.is_none() {
+        } else if self.voice().is_some_and(|v| !v.muted)
+            && self.dnd.is_none()
+            && !self.wake_phrase.is_empty()
+        {
             parts.push(format!(
                 "Say \"{}\" or type · Tab open chat",
                 self.wake_phrase
@@ -618,7 +621,12 @@ async fn event_loop<B: Backend>(
     };
 
     loop {
-        app.set_voice(voice.as_ref().map(VoiceLink::view), &wake_phrase);
+        // Without a wake word the hint offers the talk key instead.
+        let phrase = match voice.as_ref() {
+            Some(link) if link.hands_free() => wake_phrase.as_str(),
+            _ => "",
+        };
+        app.set_voice(voice.as_ref().map(VoiceLink::view), phrase);
         terminal.draw(|frame| app.draw(frame))?;
         // The user spoke up or asked to talk while a reply was on its way:
         // that reply is dropped, whatever it was going to say.
@@ -1133,6 +1141,15 @@ mod tests {
         app.set_voice(Some(speaking), "hey pixel");
         assert!(app.pose().talking);
         assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::Hush);
+    }
+
+    #[test]
+    fn without_a_wake_word_the_hint_offers_the_talk_key() {
+        let mut app = App::new("Pixel");
+        app.set_voice(Some(view(State::Idle)), "");
+        let text = screen(&app, 100, 24);
+        assert!(!text.contains("Say \""), "{text}");
+        assert!(text.contains("Ctrl+L talk now"), "{text}");
     }
 
     #[test]

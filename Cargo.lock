@@ -108,6 +108,7 @@ dependencies = [
  "rustpotter",
  "serde_json",
  "sonora",
+ "tempfile",
  "thiserror 1.0.69",
  "tokio",
  "whisper-rs",

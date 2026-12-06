@@ -239,7 +239,11 @@
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));
-    if (next.voice) talkButton.title = `Talk now (or say "${next.voice.wake_phrase}")`;
+    if (next.voice) {
+      talkButton.title = next.voice.wake_phrase
+        ? `Talk now (or say "${next.voice.wake_phrase}")`
+        : "Talk now";
+    }
     dndButton.setAttribute("aria-pressed", String(Boolean(next.dnd)));
     busy = next.busy;
     stoppable = next.stoppable;

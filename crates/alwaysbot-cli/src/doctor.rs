@@ -17,8 +17,12 @@ use crate::tools;
 pub struct Report {
     /// Things that stop the bot from answering at all.
     pub problems: usize,
-    /// Things that stop voice from working. Text chat works without them.
+    /// Voice features that cannot be used yet. Text chat works without
+    /// them, and each one that is there works without the others.
     pub voice_gaps: usize,
+    /// Whether the bot can hear, which push-to-talk needs and every other
+    /// voice feature builds on.
+    pub can_hear: bool,
 }
 
 impl Report {
@@ -38,13 +42,20 @@ impl Report {
 
     /// One line that says how things stand.
     pub fn summary(&self) -> String {
-        match (self.problems, self.voice_gaps) {
-            (0, 0) => "Everything looks good.".to_string(),
-            (0, _) => "Text chat is ready. Voice is not ready yet: see the lines marked \
-                       `missing` above."
+        match (self.problems, self.voice_gaps, self.can_hear) {
+            (0, 0, _) => "Everything looks good.".to_string(),
+            (0, _, true) => "Text chat and push-to-talk are ready. The lines marked \
+                             `missing` above unlock more of voice, each on its own."
                 .to_string(),
-            (problems, 0) => format!("{problems} problem(s) found."),
-            (problems, _) => {
+            (0, _, false) => "Text chat is ready. Voice is not ready yet: a speech \
+                              recognition model is the first step (see above)."
+                .to_string(),
+            (problems, 0, _) => format!("{problems} problem(s) found."),
+            (problems, _, true) => format!(
+                "{problems} problem(s) found. Push-to-talk is ready; some voice features \
+                 are missing."
+            ),
+            (problems, _, false) => {
                 format!("{problems} problem(s) found, and voice is not ready yet.")
             }
         }
@@ -276,25 +287,26 @@ fn is_ollama(base_url: &str) -> bool {
 }
 
 /// Checks whatever speaks, and says plainly when nothing can.
-fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
+/// Says whether replies can be spoken. Returns whether they can.
+fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
     let voice = &config.voice;
     let server = &voice.server;
     let server_answers =
         voice.engine != VoiceEngine::Piper && alwaysbot_audio::server::reachable(server);
     if server_answers {
         report.ok(&format!(
-            "voice: speech server at {} ({}, {})",
+            "spoken replies: speech server at {} ({}, {})",
             server.url, server.model, server.voice
         ));
-        return;
+        return true;
     }
     if voice.engine == VoiceEngine::Server {
         report.gap(&format!(
-            "no speech server answers at {}, so the bot cannot speak; start it \
+            "spoken replies: no speech server answers at {}; start it \
              (see docs/voice.md) or set voice.engine to auto or piper",
             server.url
         ));
-        return;
+        return false;
     }
     if voice.engine == VoiceEngine::Auto {
         report.note(&format!(
@@ -306,8 +318,8 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
     let model = paths.voice_model(config);
     let model_ok = model.exists();
     if program_ok && model_ok {
-        report.ok(&format!("voice: Piper (`{}`)", voice.piper));
-        return;
+        report.ok(&format!("spoken replies: Piper (`{}`)", voice.piper));
+        return true;
     }
     let mut lacking = Vec::new();
     if !program_ok {
@@ -317,9 +329,10 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
         lacking.push(format!("there is no Piper voice at {}", model.display()));
     }
     report.gap(&format!(
-        "the bot cannot speak: {} (see docs/voice.md)",
+        "spoken replies: {} (see docs/voice.md); replies are shown as text",
         lacking.join(" and ")
     ));
+    false
 }
 
 /// Prints a health report and returns what it found.
@@ -344,24 +357,33 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
     check_notes(&mut report, config, &paths.symbiont());
 
     // Voice is optional: text chat works without it, so what is missing
-    // is not a problem, but it is never reported as fine either.
-    println!("Voice (needed to talk with the bot)");
-    let wake = paths.wake_model(config);
-    if wake.exists() {
-        report.ok(&format!("wake word for \"{}\"", config.bot.wake_phrase()));
-    } else {
-        report.gap("no wake word yet; run `alwaysbot wake train`");
-    }
+    // is not a problem, but it is never reported as fine either. Each
+    // feature works as soon as its own part is in place.
+    println!("Voice (each part works on its own)");
+    let readiness = alwaysbot_audio::VoiceReadiness::from_parts(paths, config, Err(String::new()));
     let stt = paths.stt_model(config);
-    if stt.exists() {
-        report.ok("speech recognition model");
+    report.can_hear = readiness.can_hear();
+    if report.can_hear {
+        report.ok("push-to-talk: speech recognition model (talk key, button, Enter)");
     } else {
         report.gap(&format!(
-            "no speech recognition model at {} (see docs/voice.md)",
+            "push-to-talk: no speech recognition model at {} (see docs/voice.md); \
+             this comes first, the rest builds on it",
             stt.display()
         ));
     }
-    check_speech(&mut report, paths, config);
+    let speaks = check_speech(&mut report, paths, config);
+    if readiness.wake.is_ok() {
+        report.ok(&format!(
+            "hands-free: wake word for \"{}\"",
+            config.bot.wake_phrase()
+        ));
+    } else {
+        report.gap("hands-free: no wake word yet; run `alwaysbot wake train`");
+    }
+    if report.can_hear {
+        report.note("`alwaysbot mic-test` shows the microphone level and what the bot hears");
+    }
     let devices = alwaysbot_audio::devices::list();
     match devices.inputs.first() {
         Some(first) => report.ok(&format!("microphone ({})", first.label)),
@@ -382,6 +404,10 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
     }
     let voice = &config.voice;
     let have_canceller = alwaysbot_audio::echo_canceller().is_some();
+    if !speaks {
+        report.note("talking over the bot: needs spoken replies first");
+        return report;
+    }
     match alwaysbot_audio::talk_over_allowed(voice, have_canceller) {
         (true, _) if voice.echo_cancel => report.ok(&format!(
             "talking over the bot stops it (echo cancelled in AlwaysBot, talk_over_level {}; \
@@ -448,18 +474,22 @@ mod tests {
 
     #[test]
     fn the_summary_never_calls_a_silent_bot_fine() {
-        let summary = |problems, voice_gaps| {
+        let summary = |problems, voice_gaps, can_hear| {
             Report {
                 problems,
                 voice_gaps,
+                can_hear,
             }
             .summary()
         };
-        assert_eq!(summary(0, 0), "Everything looks good.");
-        assert!(summary(0, 2).contains("Voice is not ready"));
-        assert!(!summary(0, 2).contains("good"));
-        assert!(summary(1, 0).contains("1 problem"));
-        assert!(summary(2, 1).contains("voice is not ready"));
+        assert_eq!(summary(0, 0, true), "Everything looks good.");
+        assert!(summary(0, 2, false).contains("Voice is not ready"));
+        assert!(!summary(0, 2, false).contains("good"));
+        assert!(summary(1, 0, true).contains("1 problem"));
+        assert!(summary(2, 1, false).contains("voice is not ready"));
+        // A speech recognition model alone already gives push-to-talk.
+        assert!(summary(0, 2, true).contains("push-to-talk are ready"));
+        assert!(summary(1, 2, true).contains("Push-to-talk is ready"));
     }
 
     #[test]
@@ -472,13 +502,13 @@ mod tests {
         config.voice.engine = VoiceEngine::Piper;
         config.voice.piper = "alwaysbot-no-such-piper".to_string();
         let mut report = Report::default();
-        check_speech(&mut report, &paths, &config);
+        assert!(!check_speech(&mut report, &paths, &config));
         assert_eq!(report.voice_gaps, 1);
 
         config.voice.engine = VoiceEngine::Server;
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
         let mut report = Report::default();
-        check_speech(&mut report, &paths, &config);
+        assert!(!check_speech(&mut report, &paths, &config));
         assert_eq!(report.voice_gaps, 1);
     }
 

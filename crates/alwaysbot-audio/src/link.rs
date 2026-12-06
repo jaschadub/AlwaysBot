@@ -65,26 +65,24 @@ pub fn open_synth(paths: &Paths, config: &Config) -> Result<Box<dyn Synth>, Audi
     }
 }
 
-/// Says which of the things voice needs is missing and how to get it, or
-/// `None` when all are in place.
-pub fn missing_voice_file(paths: &Paths, config: &Config) -> Option<String> {
-    let files = [
-        (
-            paths.wake_model(config),
-            "The wake word",
-            "Create it with `alwaysbot wake train`.",
-        ),
-        (
-            paths.stt_model(config),
-            "The speech recognition model",
-            "Download a ggml Whisper model (see docs/voice.md) or set voice.stt_model.",
-        ),
-    ];
-    files
-        .into_iter()
-        .find(|(path, _, _)| !path.exists())
-        .map(|(path, what, how)| format!("{what} is missing at {}. {how}", path.display()))
-        .or_else(|| speech_engine(paths, config).err())
+/// Never hears a wake word: for a bot without one, which listens on a key
+/// or a click only.
+pub struct NoWake;
+
+impl WakeDetector for NoWake {
+    fn process(&mut self, _: &[f32]) -> bool {
+        false
+    }
+}
+
+/// Stands in for a voice when there is none. Nothing is ever given to it,
+/// because a link without a voice does not speak.
+pub struct NoVoice;
+
+impl Synth for NoVoice {
+    fn synthesise(&mut self, _: &str) -> Result<crate::Pcm, AudioError> {
+        Err(AudioError::Speak("there is no voice".to_string()))
+    }
 }
 
 /// Whether talking over the bot may interrupt it, and what to tell the
@@ -134,6 +132,10 @@ pub struct VoiceLink {
     /// question and waits for the answer.
     listen_after: bool,
     muted: bool,
+    /// Whether there is a voice to say replies with.
+    voiced: bool,
+    /// Whether a wake word can start listening.
+    hands_free: bool,
     /// Things the user should be told about how voice came up, such as a
     /// device that was replaced by the system default.
     notes: Vec<String>,
@@ -148,9 +150,32 @@ impl VoiceLink {
         &self.notes
     }
 
-    /// Whether every file voice needs is in place.
+    /// Whether voice can start: the bot can hear. A voice and a wake word
+    /// add to it but are not needed (see [`crate::VoiceReadiness`]).
     pub fn ready(paths: &Paths, config: &Config) -> bool {
-        missing_voice_file(paths, config).is_none()
+        crate::VoiceReadiness::check(paths, config).can_hear()
+    }
+
+    /// Whether replies can be spoken at all, muted or not.
+    pub fn voiced(&self) -> bool {
+        self.voiced
+    }
+
+    /// Whether the wake word starts listening. Without it the bot listens
+    /// on the talk key, the button or `alwaysbot-desktop --talk`.
+    pub fn hands_free(&self) -> bool {
+        self.hands_free
+    }
+
+    /// Says which parts of voice this link has. A link without a voice
+    /// never speaks and cannot be talked over; one without a wake word
+    /// only listens when asked to.
+    pub fn set_abilities(&mut self, hands_free: bool, voiced: bool) {
+        self.hands_free = hands_free;
+        self.voiced = voiced;
+        if !voiced {
+            self.core.set_talk_over(false);
+        }
     }
 
     /// Loads the models and opens the microphone and speakers.
@@ -163,39 +188,64 @@ impl VoiceLink {
         use crate::devices::{Microphone, SpeakerPlayer};
 
         let voice = &config.voice;
-        if let Some(missing) = missing_voice_file(paths, config) {
-            return Err(AudioError::Missing(missing));
+        let readiness = crate::VoiceReadiness::check(paths, config);
+        if let Err(missing) = &readiness.hearing {
+            return Err(AudioError::Missing(missing.clone()));
         }
-        let wake =
-            crate::wake::RustpotterWake::load(&paths.wake_model(config), voice.wake_threshold)?;
+        let wake: Box<dyn WakeDetector> = match readiness.wake {
+            Ok(()) => Box::new(crate::wake::RustpotterWake::load(
+                &paths.wake_model(config),
+                voice.wake_threshold,
+            )?),
+            Err(_) => Box::new(NoWake),
+        };
+        let hands_free = readiness.wake.is_ok();
         let transcriber =
             crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
-        let synth = open_synth(paths, config)?;
-        let canceller = if voice.echo_cancel {
+        let mut notes = Vec::new();
+        // A voice that fails to start leaves the bot hearing, not deaf.
+        let synth: Option<Box<dyn Synth>> = match &readiness.speaking {
+            Ok(_) => match open_synth(paths, config) {
+                Ok(synth) => Some(synth),
+                Err(e) => {
+                    notes.push(format!("Replies are not spoken: {e}"));
+                    None
+                }
+            },
+            Err(_) => None,
+        };
+        let voiced = synth.is_some();
+        // Without a voice there is no echo to cancel and nothing to talk over.
+        let canceller = if voice.echo_cancel && voiced {
             crate::echo::echo_canceller()
         } else {
             None
         };
-        let (talk_over, talk_over_note) = talk_over_allowed(voice, canceller.is_some());
+        let (talk_over, talk_over_note) = if voiced {
+            talk_over_allowed(voice, canceller.is_some())
+        } else {
+            (false, None)
+        };
         let tap = crate::EchoTap::new();
         let mut player = SpeakerPlayer::new(voice.output_device.clone())?;
         if canceller.is_some() {
             player = player.with_echo_tap(tap.clone());
         }
-        let mut notes: Vec<String> = player.note.clone().into_iter().collect();
+        notes.extend(player.note.clone());
         notes.extend(talk_over_note);
         let (mut link, inputs) = Self::from_parts(
-            Box::new(wake),
+            wake,
             Box::new(transcriber),
-            synth,
+            synth.unwrap_or_else(|| Box::new(NoVoice)),
             Box::new(player),
             config,
         );
+        link.set_abilities(hands_free, voiced);
 
         let (frames_tx, frames_rx) = channel();
         let echo = canceller.map(|canceller| (tap, canceller));
         let microphone = Microphone::open(voice.input_device.as_deref(), frames_tx, echo)?;
-        link.core.set_talk_over(talk_over);
+        link.core.set_talk_over(talk_over && voiced);
         std::thread::spawn(move || {
             for frame in frames_rx {
                 if inputs.send(VoiceInput::Frame(frame)).is_err() {
@@ -238,6 +288,8 @@ impl VoiceLink {
             speaking: false,
             listen_after: false,
             muted: false,
+            voiced: true,
+            hands_free: true,
             notes: Vec::new(),
             _microphone: None,
         };
@@ -264,6 +316,12 @@ impl VoiceLink {
     }
 
     fn speaks(&self) -> bool {
+        self.voiced && self.chimes()
+    }
+
+    /// Whether sounds such as the chime may play. The chime also tells a
+    /// bot without a voice that it is listening.
+    fn chimes(&self) -> bool {
         !self.muted && self.core.machine().may_speak()
     }
 
@@ -288,7 +346,7 @@ impl VoiceLink {
                 CoreOutput::Effect(Effect::Chime) => {
                     // The user wants to talk: whatever is being said stops.
                     self.cut_off();
-                    if self.speaks() {
+                    if self.chimes() {
                         self.speech.play(chime());
                         self.guard_samples = (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
                     }
@@ -442,6 +500,63 @@ impl VoiceLink {
 mod tests {
     use super::*;
     use alwaysbot_core::config::VoiceConfig;
+
+    fn link(hands_free: bool, voiced: bool) -> (VoiceLink, crate::testing::RecordingSynth) {
+        use crate::testing::{MarkerWake, PausingPlayer, RecordingSynth};
+        let synth = RecordingSynth::default();
+        let wake: Box<dyn WakeDetector> = if hands_free {
+            Box::new(MarkerWake)
+        } else {
+            Box::new(NoWake)
+        };
+        let (mut link, _inputs) = VoiceLink::from_parts(
+            wake,
+            Box::new(crate::testing::FixedTranscriber("hello")),
+            Box::new(synth.clone()),
+            Box::new(PausingPlayer(std::time::Duration::from_millis(1))),
+            &Config::default(),
+        );
+        link.set_abilities(hands_free, voiced);
+        (link, synth)
+    }
+
+    #[test]
+    fn push_to_talk_works_without_a_wake_word_or_a_voice() {
+        let (mut link, synth) = link(false, false);
+        assert!(!link.hands_free());
+        assert!(!link.voiced());
+        assert!(!link.core.talk_over());
+
+        // Nothing it hears wakes it.
+        link.feed(VoiceInput::Frame(crate::testing::wake_frame()));
+        assert!(!link.listening());
+
+        // A key or a click does.
+        link.push_to_talk();
+        assert!(link.listening());
+
+        // Replies are shown, never spoken.
+        link.say("Hi there.");
+        assert!(!link.view().speaks);
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(synth.said().is_empty());
+    }
+
+    #[test]
+    fn a_voice_without_a_wake_word_speaks() {
+        let (mut link, synth) = link(false, true);
+        assert!(link.view().speaks);
+        link.say("Hi there.");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(synth.said(), vec!["Hi there.".to_string()]);
+    }
+
+    #[test]
+    fn a_wake_word_without_a_voice_still_wakes_it() {
+        let (mut link, _synth) = link(true, false);
+        link.feed(VoiceInput::Frame(crate::testing::wake_frame()));
+        assert!(link.listening());
+    }
 
     #[test]
     fn talking_over_needs_a_canceller_unless_the_user_says_otherwise() {

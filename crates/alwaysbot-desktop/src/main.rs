@@ -5,6 +5,7 @@ mod control;
 mod desk;
 mod engine;
 mod icon;
+mod mictest;
 mod pet;
 mod settings;
 mod theme;
@@ -199,6 +200,8 @@ struct SettingsPage {
     settings: Settings,
     choices: Choices,
     notices: Notices,
+    /// Which voice features work now, and what each missing one needs.
+    voice_status: Vec<mictest::FeatureLine>,
 }
 
 fn load_config() -> Result<(Paths, Config), String> {
@@ -215,7 +218,9 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
     tauri::async_runtime::spawn_blocking(move || {
         let (paths, config) = load_config()?;
         let choices = Choices::gather(&paths, &config);
+        let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
         Ok(SettingsPage {
+            voice_status: mictest::feature_lines(&readiness),
             settings: Settings::from_config(&config)
                 .matched_to(&choices)
                 .with_permissions(&paths),
@@ -247,6 +252,50 @@ fn save_settings(
     app.state::<PetLink>()
         .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
     Ok(switched)
+}
+
+/// Starts the microphone test with the saved settings: the settings window
+/// gets `mic-level` while it listens and `mic-heard` at the end.
+#[tauri::command]
+fn mic_test(app: AppHandle, running: State<'_, mictest::Running>) -> Result<(), String> {
+    let (paths, config) = load_config()?;
+    let stop = running
+        .start()
+        .ok_or_else(|| "the microphone test is already running".to_string())?;
+    std::thread::spawn(move || {
+        let mut throttle = mictest::Throttle::new();
+        let result = alwaysbot_audio::miccheck::listen_once(
+            &paths,
+            &config,
+            mictest::WAIT_SECONDS,
+            &stop,
+            |level, mark| {
+                if throttle.due(std::time::Instant::now()) {
+                    let _ = app.emit_to("settings", "mic-level", mictest::Level { level, mark });
+                }
+            },
+        );
+        app.state::<mictest::Running>().finished();
+        let _ = app.emit_to(
+            "settings",
+            "mic-level",
+            mictest::Level {
+                level: 0.0,
+                mark: 0.0,
+            },
+        );
+        let _ = app.emit_to(
+            "settings",
+            "mic-heard",
+            mictest::Outcome::from_result(result),
+        );
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn mic_test_stop(running: State<'_, mictest::Running>) {
+    running.stop();
 }
 
 #[tauri::command]
@@ -528,6 +577,7 @@ fn main() {
                 let (commands_in, commands) = unbounded_channel();
                 app.manage(Link(commands_in));
                 app.manage(PetMode(std::sync::Mutex::new(false)));
+                app.manage(mictest::Running::default());
                 app.manage(pet::spawn(app.handle().clone()));
                 let start_as_pet = pet::remembered(&paths.home);
                 let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
@@ -605,6 +655,8 @@ fn main() {
                 hide,
                 get_settings,
                 save_settings,
+                mic_test,
+                mic_test_stop,
                 open_settings,
                 set_pet,
                 pet::pet_grab,

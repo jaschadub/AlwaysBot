@@ -45,7 +45,9 @@ its model, and the tool calls your [permissions](permissions.md) allow.
    ```sh
    alwaysbot wake train
    ```
-4. Start it with `alwaysbot-desktop` and say "hey Pixel".
+4. Start it with `alwaysbot-desktop` and say "hey Pixel". Every step works
+   without the ones after it: with the Whisper model alone, press the
+   microphone button and read the answer.
 
 `alwaysbot doctor` shows the brain, model and voice in use, so you can
 check that nothing points elsewhere.

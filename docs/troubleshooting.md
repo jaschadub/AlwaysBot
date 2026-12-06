@@ -2,9 +2,10 @@
 
 Start with `alwaysbot doctor`. It checks the brain, the model, the voice,
 talking over the bot and your notes folders, and ends with
-one of three verdicts: everything is in place, text chat is ready but voice
-is not (the lines marked `missing` say what to get), or there are problems
-that stop the bot from answering at all.
+a verdict: everything is in place, text chat is ready and voice is partly
+or not yet set up (the lines marked `missing` say what each voice feature
+still needs; push-to-talk needs only the Whisper model), or there are
+problems that stop the bot from answering at all.
 
 ## The bot does not answer, or the first answer is slow
 
@@ -28,6 +29,8 @@ that stop the bot from answering at all.
   `alwaysbot dnd off` turns it back on; check quiet hours in the
   configuration.
 - The microphone button or `Ctrl+O` may have switched voice off.
+- Without a voice the bot still hears you and answers in writing; `doctor`
+  marks spoken replies as `missing`.
 
 ## It does not hear me, or wakes by itself
 
