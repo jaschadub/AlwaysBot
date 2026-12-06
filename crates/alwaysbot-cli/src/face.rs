@@ -8,14 +8,13 @@ use std::time::Duration;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::Brain;
-use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
+use alwaysbot_core::dnd;
 use alwaysbot_core::face::{self, Pose};
 use alwaysbot_core::presence::{Activity, Presence, VoiceView, TICKS_PER_SECOND};
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::state::State;
 use alwaysbot_core::{Config, Memory, Mood};
 use anyhow::{bail, Context, Result};
-use chrono::{Local, Utc};
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures_util::{Stream, StreamExt};
 use ratatui::backend::Backend;
@@ -512,38 +511,12 @@ fn tail(text: &str, width: usize) -> &str {
 
 /// Why do-not-disturb is active right now, in a few words.
 fn dnd_reason(paths: &Paths, config: &Config) -> Option<String> {
-    let now = Local::now();
-    let reason = active_reason(
-        &DndSwitch::load(&paths.dnd()),
-        &config.dnd.quiet_hours,
-        now.with_timezone(&Utc),
-        now.time(),
-    )?;
-    Some(match reason {
-        DndReason::Manual { until: None } => "until you turn it off".to_string(),
-        DndReason::Manual { until: Some(until) } => {
-            format!("until {}", until.with_timezone(&Local).format("%H:%M"))
-        }
-        DndReason::QuietHours(hours) => format!("quiet hours {}-{}", hours.start, hours.end),
-    })
+    dnd::reason_now(&paths.dnd(), &config.dnd.quiet_hours).map(|reason| reason.short())
 }
 
 /// Flips the manual do-not-disturb switch that the command line also uses.
 fn toggle_dnd(paths: &Paths) -> std::io::Result<()> {
-    let path = paths.dnd();
-    let now = Local::now();
-    let manual = active_reason(
-        &DndSwitch::load(&path),
-        &[],
-        now.with_timezone(&Utc),
-        now.time(),
-    )
-    .is_some();
-    if manual {
-        DndSwitch::off().save(&path)
-    } else {
-        DndSwitch::on(None).save(&path)
-    }
+    dnd::toggle(&paths.dnd())
 }
 
 type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), TurnError>> + 'a>>;
@@ -919,7 +892,7 @@ mod tests {
 
         assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
         assert_eq!(memory.facts(10).unwrap().len(), 1);
-        assert!(DndSwitch::load(&paths.dnd()).on);
+        assert!(dnd::DndSwitch::load(&paths.dnd()).on);
     }
 
     fn key(code: KeyCode) -> KeyEvent {

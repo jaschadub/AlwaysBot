@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use chrono::{DateTime, NaiveTime, Utc};
+use chrono::{DateTime, Local, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// A daily period, in local time, written as `HH:MM`. A period whose end is
@@ -116,6 +116,39 @@ pub fn active_reason(
         .find(|hours| hours.contains(local_time))
         .cloned()
         .map(DndReason::QuietHours)
+}
+
+impl DndReason {
+    /// The reason in a few words, such as "until 14:30".
+    pub fn short(&self) -> String {
+        match self {
+            DndReason::Manual { until: None } => "until you turn it off".to_string(),
+            DndReason::Manual { until: Some(until) } => {
+                format!("until {}", until.with_timezone(&Local).format("%H:%M"))
+            }
+            DndReason::QuietHours(hours) => format!("quiet hours {}-{}", hours.start, hours.end),
+        }
+    }
+}
+
+/// Why do-not-disturb is active at this moment, reading the switch at `path`.
+pub fn reason_now(path: &Path, quiet_hours: &[QuietHours]) -> Option<DndReason> {
+    let now = Local::now();
+    active_reason(
+        &DndSwitch::load(path),
+        quiet_hours,
+        now.with_timezone(&Utc),
+        now.time(),
+    )
+}
+
+/// Flips the manual switch at `path`. Quiet hours are not affected.
+pub fn toggle(path: &Path) -> std::io::Result<()> {
+    if reason_now(path, &[]).is_some() {
+        DndSwitch::off().save(path)
+    } else {
+        DndSwitch::on(None).save(path)
+    }
 }
 
 #[cfg(test)]

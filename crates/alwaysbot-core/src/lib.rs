@@ -11,6 +11,7 @@ pub mod face;
 pub mod memory;
 pub mod mood;
 pub mod notes;
+pub mod paths;
 pub mod persona;
 pub mod presence;
 pub mod prompt;

@@ -64,7 +64,6 @@ dependencies = [
  "chrono",
  "clap",
  "crossterm",
- "directories",
  "futures-util",
  "ratatui",
  "tempfile",
@@ -107,6 +106,7 @@ name = "alwaysbot-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "directories",
  "rusqlite",
  "serde",
  "serde_json",
