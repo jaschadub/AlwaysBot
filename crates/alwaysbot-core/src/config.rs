@@ -66,6 +66,9 @@ pub struct BotConfig {
     /// What the pet looks like when it roams the screen: the folder name of
     /// a character pack (see `alwaysbot character list`).
     pub character: String,
+    /// How lively the pet is, from 1 (calm: mostly sits) to 5 (lively:
+    /// roams, climbs and shows off tricks).
+    pub pet_activity: u8,
 }
 
 impl Default for BotConfig {
@@ -81,6 +84,7 @@ impl Default for BotConfig {
             easter_eggs: true,
             location: String::new(),
             character: crate::character::DEFAULT.to_string(),
+            pet_activity: 3,
         }
     }
 }

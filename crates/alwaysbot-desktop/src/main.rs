@@ -23,6 +23,7 @@ use crate::control::{Invocation, Signal};
 use crate::engine::{Command, Update};
 use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
+use alwaysbot_core::roam::Liveliness;
 
 /// The window with only the face, and with the chat open.
 const FACE_SIZE: (f64, f64) = (240.0, 250.0);
@@ -243,6 +244,8 @@ fn save_settings(
     if new_character {
         pet::show_character(&app, &paths, &config.bot.character);
     }
+    app.state::<PetLink>()
+        .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
     Ok(switched)
 }
 
@@ -529,6 +532,8 @@ fn main() {
                 let start_as_pet = pet::remembered(&paths.home);
                 let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
                 app.state::<PetLink>().tell(Input::Character(pack.size()));
+                app.state::<PetLink>()
+                    .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
 
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
