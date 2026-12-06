@@ -176,6 +176,9 @@ Check current model listings before changing the default; they move fast.
   content's natural size, which made the window far too large on Wayland.
 - `set_click_areas` sets the GTK input shape from the page's visible parts,
   so the see-through area lets clicks through.
+- `theme.rs` reads light or dark from `org.gnome.desktop.interface` through
+  GIO, follows changes, and the pages get it through `ui/theme.js`
+  (`data-theme` on the root; light styles at the end of each style sheet).
 - `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
   --talk` and friends reach the running face, and a second start shows the
   first. On Wayland the app does not register the global hotkey (it would
