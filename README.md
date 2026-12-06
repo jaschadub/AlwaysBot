@@ -120,8 +120,19 @@ face when the chat is closed.
 | Ctrl+D | turns do-not-disturb on or off |
 | Ctrl+C | quits |
 
-The face is text only for now; `alwaysbot listen` is still the way to talk
-out loud.
+Once [voice](#voice) is set up, the face hears and speaks too: say the wake
+word and it looks at you, listens, thinks and answers out loud, with its mouth
+moving while it talks. Typed questions are answered out loud as well.
+
+| Key | With voice |
+|---|---|
+| Ctrl+L | listen now, without the wake word |
+| Ctrl+O | microphone and voice off, or on again |
+| Esc | stop talking or listening |
+
+`alwaysbot face --no-voice` keeps it silent; `alwaysbot face --voice` insists
+on voice and says what is missing. Do-not-disturb turns the wake word and the
+voice off but leaves typing alone.
 
 ## Voice
 
@@ -272,7 +283,7 @@ that Symbiont refused is never retried on another brain.
 ## Roadmap
 
 - The face as a small always-on-top desktop window, with a tray menu and a
-  settings window, and voice joined to it.
+  settings window.
 - Voice polish: echo handling, a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.

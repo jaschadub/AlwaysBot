@@ -11,6 +11,7 @@ use alwaysbot_brain::Brain;
 use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
 use alwaysbot_core::face::{self, Pose, TRICK_TICKS};
 use alwaysbot_core::reply::ReplyEvent;
+use alwaysbot_core::state::State;
 use alwaysbot_core::{Config, Memory, Mood, Trick};
 use anyhow::{bail, Context, Result};
 use chrono::{Local, Utc};
@@ -20,13 +21,14 @@ use ratatui::backend::Backend;
 use ratatui::layout::{Alignment, Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, Paragraph};
+use ratatui::widgets::{Block, Borders, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 use tokio::sync::mpsc::unbounded_channel;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use uuid::Uuid;
 
 use crate::paths::Paths;
+use crate::voice::{VoiceInput, VoiceLink, VoiceView};
 
 /// How often the face moves.
 const TICK: Duration = Duration::from_millis(100);
@@ -42,6 +44,8 @@ const STARTLE_TICKS: u32 = 8;
 const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
 /// Lines of the last reply shown under the face while the chat is closed.
 const BUBBLE_LINES: usize = 4;
+/// Room for the key hints, which wrap in a narrow window.
+const HINT_LINES: u16 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Activity {
@@ -70,6 +74,11 @@ pub enum Action {
     None,
     Send(String),
     Cancel,
+    /// Stop talking.
+    Hush,
+    /// Listen now, without the wake word.
+    Talk,
+    ToggleMute,
     ToggleDnd,
     Quit,
 }
@@ -92,6 +101,9 @@ pub struct App {
     startle_ticks: u32,
     trick: Option<(Trick, u32)>,
     dnd: Option<String>,
+    /// The voice side, when the face can hear and speak.
+    voice: Option<VoiceView>,
+    wake_phrase: String,
     idle_ticks: u64,
     tick: u64,
 }
@@ -112,6 +124,8 @@ impl App {
             startle_ticks: 0,
             trick: None,
             dnd: None,
+            voice: None,
+            wake_phrase: String::new(),
             idle_ticks: 0,
             // Start between blinks so the first frame has open eyes.
             tick: 10,
@@ -121,6 +135,33 @@ impl App {
     /// Sets why do-not-disturb is active, or `None` when it is off.
     pub fn set_dnd(&mut self, reason: Option<String>) {
         self.dnd = reason;
+    }
+
+    /// Shows what the voice side is doing. `None` means the face is text only.
+    pub fn set_voice(&mut self, voice: Option<VoiceView>, wake_phrase: &str) {
+        if voice.is_some_and(|v| !matches!(v.state, State::Idle | State::Sleeping)) {
+            // Talking keeps the bot awake just like typing does.
+            self.idle_ticks = 0;
+        }
+        if self.wake_phrase != wake_phrase {
+            self.wake_phrase = wake_phrase.to_string();
+        }
+        self.voice = voice;
+    }
+
+    fn voice_state(&self) -> Option<State> {
+        self.voice.map(|v| v.state)
+    }
+
+    /// Adds something the user said out loud and starts waiting for the reply.
+    pub fn on_heard(&mut self, text: &str) {
+        self.scroll_back = 0;
+        self.streaming = false;
+        self.transcript.push(Entry {
+            who: Who::You,
+            text: text.to_string(),
+        });
+        self.activity = Activity::Thinking;
     }
 
     fn note(&mut self, text: String) {
@@ -145,10 +186,18 @@ impl App {
         match key.code {
             KeyCode::Char('c' | 'q') if ctrl => return Action::Quit,
             KeyCode::Char('d') if ctrl => return Action::ToggleDnd,
+            KeyCode::Char('l') if ctrl => return Action::Talk,
+            KeyCode::Char('o') if ctrl => return Action::ToggleMute,
             KeyCode::Tab => self.expanded = !self.expanded,
             KeyCode::Esc => {
                 if self.activity == Activity::Thinking {
                     return Action::Cancel;
+                }
+                let voice_busy = self.voice.is_some_and(|v| {
+                    v.speaking || matches!(v.state, State::Listening | State::Speaking)
+                });
+                if voice_busy {
+                    return Action::Hush;
                 }
                 self.expanded = false;
             }
@@ -260,13 +309,19 @@ impl App {
     fn mood(&self) -> Mood {
         if self.startle_ticks > 0 {
             Mood::Surprised
-        } else if self.activity == Activity::Thinking {
+        } else if self.voice_state() == Some(State::Listening) {
+            Mood::Listening
+        } else if self.activity == Activity::Thinking || self.voice_state() == Some(State::Thinking)
+        {
             Mood::Thinking
         } else if self.activity == Activity::Speaking || self.mood_ticks > 0 {
             self.reply_mood
         } else if !self.input.is_empty() {
             Mood::Listening
-        } else if self.dnd.is_some() || self.idle_ticks >= ASLEEP_AFTER {
+        } else if self.dnd.is_some()
+            || self.idle_ticks >= ASLEEP_AFTER
+            || self.voice_state() == Some(State::Sleeping)
+        {
             Mood::Asleep
         } else if self.idle_ticks >= SLEEPY_AFTER {
             Mood::Sleepy
@@ -279,7 +334,11 @@ impl App {
         Pose {
             mood: self.mood(),
             trick: self.trick,
-            talking: self.talk_ticks > 0,
+            talking: match self.voice {
+                // With a voice, the mouth moves exactly while it speaks.
+                Some(voice) if voice.speaks => voice.speaking,
+                _ => self.talk_ticks > 0,
+            },
             tick: self.tick,
         }
     }
@@ -288,12 +347,16 @@ impl App {
         let doing = match self.activity {
             Activity::Thinking => "thinking".to_string(),
             Activity::Speaking => "talking".to_string(),
+            Activity::Idle if self.pose().talking => "talking".to_string(),
             Activity::Idle => self.mood().to_string(),
         };
         let mut spans = vec![
             Span::styled(self.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
             Span::styled(format!(" · {doing}"), Style::new().fg(Color::DarkGray)),
         ];
+        if self.voice.is_some_and(|v| v.muted) {
+            spans.push(Span::styled(" · mic off", Style::new().fg(Color::Yellow)));
+        }
         if let Some(reason) = &self.dnd {
             spans.push(Span::styled(
                 format!(" · do not disturb ({reason})"),
@@ -303,14 +366,33 @@ impl App {
         Line::from(spans)
     }
 
-    fn hint(&self) -> &'static str {
+    fn hint(&self) -> String {
+        let mut parts = Vec::new();
         if self.activity == Activity::Thinking {
-            "Esc stop · Ctrl+D do not disturb · Ctrl+C quit"
+            parts.push("Esc stop".to_string());
         } else if self.expanded {
-            "Enter send · Tab hide chat · PgUp/PgDn scroll · Ctrl+D do not disturb · Ctrl+C quit"
+            parts.push("Enter send · Tab hide chat · PgUp/PgDn scroll".to_string());
+        } else if self.voice.is_some_and(|v| !v.muted) && self.dnd.is_none() {
+            parts.push(format!(
+                "Say \"{}\" or type · Tab open chat",
+                self.wake_phrase
+            ));
         } else {
-            "Type to chat · Tab open chat · Ctrl+D do not disturb · Ctrl+C quit"
+            parts.push("Type to chat · Tab open chat".to_string());
         }
+        if let Some(voice) = self.voice {
+            parts.push("Ctrl+L talk now".to_string());
+            parts.push(
+                if voice.muted {
+                    "Ctrl+O mic on"
+                } else {
+                    "Ctrl+O mic off"
+                }
+                .to_string(),
+            );
+        }
+        parts.push("Ctrl+D do not disturb · Ctrl+C quit".to_string());
+        parts.join(" · ")
     }
 
     fn transcript_lines(&self, width: usize) -> Vec<Line<'static>> {
@@ -379,7 +461,8 @@ impl App {
         let face_height = face::HEIGHT as u16;
         let hint = Paragraph::new(self.hint())
             .style(Style::new().fg(Color::DarkGray))
-            .alignment(Alignment::Center);
+            .alignment(Alignment::Center)
+            .wrap(Wrap { trim: true });
 
         if !self.expanded {
             let [_, face_area, caption, bubble, _, hint_area] = Layout::vertical([
@@ -388,7 +471,7 @@ impl App {
                 Constraint::Length(1),
                 Constraint::Length(BUBBLE_LINES as u16 + 1),
                 Constraint::Fill(1),
-                Constraint::Length(1),
+                Constraint::Length(HINT_LINES),
             ])
             .areas(area);
             self.draw_face(frame, face_area);
@@ -411,7 +494,7 @@ impl App {
         }
 
         // A short window keeps the chat and drops the face.
-        let face_rows = if area.height >= face_height + 10 {
+        let face_rows = if area.height >= face_height + 9 + HINT_LINES {
             face_height
         } else {
             0
@@ -421,7 +504,7 @@ impl App {
             Constraint::Length(1),
             Constraint::Min(1),
             Constraint::Length(3),
-            Constraint::Length(1),
+            Constraint::Length(HINT_LINES),
         ])
         .areas(area);
         if face_rows > 0 {
@@ -552,6 +635,7 @@ fn toggle_dnd(paths: &Paths) -> std::io::Result<()> {
 }
 
 type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), TurnError>> + 'a>>;
+type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
 
 /// Waits for the running reply, or forever when there is none.
 async fn finished(turn: &mut Option<Turn<'_>>) -> Result<(), TurnError> {
@@ -561,7 +645,41 @@ async fn finished(turn: &mut Option<Turn<'_>>) -> Result<(), TurnError> {
     }
 }
 
+/// Waits for the next thing the voice side has to handle, or forever when
+/// the face is text only.
+async fn voice_input(voice: &mut Option<VoiceLink>) -> VoiceInput {
+    if let Some(link) = voice {
+        if let Some(input) = link.next().await {
+            return input;
+        }
+    }
+    std::future::pending().await
+}
+
+/// Waits for speech recognition to finish, or forever when nothing was said.
+async fn understood(hearing: &mut Option<Hearing>) -> Result<String, String> {
+    match hearing {
+        Some(hearing) => match hearing.await {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        },
+        None => std::future::pending().await,
+    }
+}
+
+/// Shows a piece of the reply and, with a voice, says it.
+fn deliver(app: &mut App, voice: &mut Option<VoiceLink>, event: &ReplyEvent) {
+    app.on_reply(event);
+    if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
+        link.say(sentence);
+    }
+}
+
+const NO_VOICE: &str = "voice is not set up; `alwaysbot doctor` says what is missing";
+
 /// Runs until the user quits. Returns how many exchanges took place.
+#[allow(clippy::too_many_arguments)]
 async fn event_loop<B: Backend>(
     terminal: &mut Terminal<B>,
     mut keys: impl Stream<Item = std::io::Result<Event>> + Unpin,
@@ -570,37 +688,93 @@ async fn event_loop<B: Backend>(
     brain: &dyn Brain,
     memory: &Memory,
     session: &str,
+    mut voice: Option<VoiceLink>,
 ) -> Result<usize> {
     let mut app = App::new(&config.bot.name);
-    app.set_dnd(dnd_reason(paths, config));
+    let wake_phrase = config.bot.wake_phrase();
+    let dnd = dnd_reason(paths, config);
+    if let Some(link) = voice.as_mut() {
+        link.set_dnd(dnd.is_some());
+    }
+    app.set_dnd(dnd);
 
     let (events_in, mut events) = unbounded_channel::<ReplyEvent>();
     let mut turn: Option<Turn<'_>> = None;
+    // Whether the running reply answers something said out loud.
+    let mut spoken_turn = false;
+    let mut hearing: Option<Hearing> = None;
     let mut ticker = tokio::time::interval(TICK);
     let mut exchanges = 0;
 
+    let ask = |text: String| -> Turn<'_> {
+        let sink = events_in.clone();
+        Box::pin(async move {
+            take_turn(brain, memory, config, session, &text, |event| {
+                let _ = sink.send(event.clone());
+            })
+            .await
+            .map(|_| ())
+        })
+    };
+
     loop {
+        app.set_voice(voice.as_ref().map(VoiceLink::view), &wake_phrase);
         terminal.draw(|frame| app.draw(frame))?;
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
                 if app.tick % DND_REFRESH_TICKS == 0 {
-                    app.set_dnd(dnd_reason(paths, config));
+                    let dnd = dnd_reason(paths, config);
+                    if let Some(link) = voice.as_mut() {
+                        link.set_dnd(dnd.is_some());
+                    }
+                    app.set_dnd(dnd);
                 }
             }
-            Some(event) = events.recv() => app.on_reply(&event),
+            Some(event) = events.recv() => deliver(&mut app, &mut voice, &event),
             result = finished(&mut turn) => {
                 turn = None;
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
-                    app.on_reply(&event);
+                    deliver(&mut app, &mut voice, &event);
                 }
+                if let Some(link) = voice.as_mut() {
+                    link.reply_done(result.is_ok(), spoken_turn);
+                }
+                spoken_turn = false;
                 match result {
                     Ok(()) => {
                         exchanges += 1;
                         app.on_turn_done(None);
                     }
                     Err(e) => app.on_turn_done(Some(e.to_string())),
+                }
+            }
+            input = voice_input(&mut voice) => {
+                let Some(link) = voice.as_mut() else { continue };
+                if let Some(samples) = link.feed(input) {
+                    if turn.is_some() || hearing.is_some() {
+                        // One reply at a time, however the question arrives.
+                        link.not_understood();
+                    } else {
+                        hearing = Some(link.transcribe(samples));
+                    }
+                }
+            }
+            heard = understood(&mut hearing) => {
+                hearing = None;
+                let Some(link) = voice.as_mut() else { continue };
+                match heard {
+                    Ok(text) if !text.trim().is_empty() && turn.is_none() => {
+                        app.on_heard(text.trim());
+                        turn = Some(ask(text.trim().to_string()));
+                        spoken_turn = true;
+                    }
+                    Ok(_) => link.not_understood(),
+                    Err(e) => {
+                        link.not_understood();
+                        app.note(format!("could not understand that: {e}"));
+                    }
                 }
             }
             key = keys.next() => {
@@ -616,24 +790,38 @@ async fn event_loop<B: Backend>(
                     Action::Cancel => {
                         turn = None;
                         while events.try_recv().is_ok() {}
+                        if let Some(link) = voice.as_mut() {
+                            link.reply_done(false, spoken_turn);
+                        }
+                        spoken_turn = false;
                         app.on_cancelled();
                     }
+                    Action::Hush => {
+                        if let Some(link) = voice.as_mut() {
+                            link.hush();
+                        }
+                    }
+                    Action::Talk => match voice.as_mut() {
+                        Some(link) => link.push_to_talk(),
+                        None => app.note(NO_VOICE.to_string()),
+                    },
+                    Action::ToggleMute => match voice.as_mut() {
+                        Some(link) => {
+                            link.toggle_mute();
+                        }
+                        None => app.note(NO_VOICE.to_string()),
+                    },
                     Action::ToggleDnd => {
                         if let Err(e) = toggle_dnd(paths) {
                             app.note(format!("do not disturb could not be changed: {e}"));
                         }
-                        app.set_dnd(dnd_reason(paths, config));
+                        let dnd = dnd_reason(paths, config);
+                        if let Some(link) = voice.as_mut() {
+                            link.set_dnd(dnd.is_some());
+                        }
+                        app.set_dnd(dnd);
                     }
-                    Action::Send(text) => {
-                        let sink = events_in.clone();
-                        turn = Some(Box::pin(async move {
-                            take_turn(brain, memory, config, session, &text, |event| {
-                                let _ = sink.send(event.clone());
-                            })
-                            .await
-                            .map(|_| ())
-                        }));
-                    }
+                    Action::Send(text) => turn = Some(ask(text)),
                 }
             }
         }
@@ -641,15 +829,64 @@ async fn event_loop<B: Backend>(
     Ok(exchanges)
 }
 
+/// Whether the face should hear and speak.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VoiceMode {
+    /// Use voice when everything it needs is in place.
+    Auto,
+    /// Voice is required; fail with advice when something is missing.
+    On,
+    Off,
+}
+
+fn open_voice(paths: &Paths, config: &Config, mode: VoiceMode) -> Result<Option<VoiceLink>> {
+    match mode {
+        VoiceMode::Off => Ok(None),
+        VoiceMode::Auto if !VoiceLink::ready(paths, config) => Ok(None),
+        VoiceMode::Auto => {
+            println!("Getting the voice ready...");
+            match VoiceLink::open(paths, config) {
+                Ok(link) => Ok(Some(link)),
+                Err(e) => {
+                    eprintln!("Voice is off for now: {e:#}");
+                    std::thread::sleep(Duration::from_secs(2));
+                    Ok(None)
+                }
+            }
+        }
+        VoiceMode::On => {
+            println!("Getting the voice ready...");
+            VoiceLink::open(paths, config).map(Some)
+        }
+    }
+}
+
 /// Shows the face until the user quits, then saves a summary of the chat.
-pub async fn run(paths: &Paths, config: &Config, brain: &dyn Brain, memory: &Memory) -> Result<()> {
+pub async fn run(
+    paths: &Paths,
+    config: &Config,
+    brain: &dyn Brain,
+    memory: &Memory,
+    voice: VoiceMode,
+) -> Result<()> {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         bail!("the face needs a terminal; use `alwaysbot chat` for plain text");
     }
+    let voice = open_voice(paths, config, voice)?;
     let session = Uuid::new_v4().to_string();
     let mut terminal = ratatui::init();
     let keys = EventStream::new();
-    let result = event_loop(&mut terminal, keys, paths, config, brain, memory, &session).await;
+    let result = event_loop(
+        &mut terminal,
+        keys,
+        paths,
+        config,
+        brain,
+        memory,
+        &session,
+        voice,
+    )
+    .await;
     ratatui::restore();
     let exchanges = result?;
 
@@ -747,6 +984,7 @@ mod tests {
             &brain,
             &memory,
             "session",
+            None,
         );
         let (exchanges, ()) = tokio::join!(run, typing);
         assert_eq!(exchanges.unwrap(), 2);
@@ -796,6 +1034,173 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    /// Hears the wake word in any frame that starts with 9.0.
+    struct MarkerWake;
+
+    impl alwaysbot_audio::WakeDetector for MarkerWake {
+        fn process(&mut self, samples: &[f32]) -> bool {
+            samples.first() == Some(&9.0)
+        }
+    }
+
+    struct FixedTranscriber(&'static str);
+
+    impl alwaysbot_audio::Transcriber for FixedTranscriber {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, alwaysbot_audio::AudioError> {
+            Ok(self.0.to_string())
+        }
+    }
+
+    /// Writes down what it was asked to say.
+    struct RecordingSynth(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+    impl alwaysbot_audio::Synth for RecordingSynth {
+        fn synthesise(
+            &mut self,
+            text: &str,
+        ) -> Result<alwaysbot_audio::Pcm, alwaysbot_audio::AudioError> {
+            self.0.lock().unwrap().push(text.to_string());
+            Ok(alwaysbot_audio::Pcm {
+                samples: vec![0; 16],
+                sample_rate: 16_000,
+            })
+        }
+    }
+
+    struct SilentPlayer;
+
+    impl alwaysbot_audio::Player for SilentPlayer {
+        fn play(
+            &mut self,
+            _: &alwaysbot_audio::Pcm,
+            _: &std::sync::atomic::AtomicBool,
+        ) -> Result<(), alwaysbot_audio::AudioError> {
+            Ok(())
+        }
+    }
+
+    /// Wake word, a spoken question, a spoken answer; then the microphone is
+    /// switched off and a typed question gets a silent answer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_spoken_question_is_answered_out_loud() {
+        const FRAME: usize = 1600; // 0.1 s
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        config.bot.follow_up = false;
+        config.voice.silence_seconds = 0.2;
+        let memory = Memory::in_memory().unwrap();
+        let brain = Scripted(&["[happy] Hello there! ", "I am glad you stopped by."]);
+        let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (link, microphone) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(FixedTranscriber(" good morning ")),
+            Box::new(RecordingSynth(std::sync::Arc::clone(&said))),
+            Box::new(SilentPlayer),
+            &config,
+        );
+        let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let acting = async {
+            let hear = |frame: Vec<f32>| microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            let mut wake = vec![0.0; FRAME];
+            wake[0] = 9.0;
+            hear(wake);
+            // The chime: the microphone is ignored for a moment.
+            for _ in 0..4 {
+                hear(vec![0.0; FRAME]);
+            }
+            for _ in 0..5 {
+                hear(vec![0.5; FRAME]);
+            }
+            for _ in 0..5 {
+                hear(vec![0.0; FRAME]);
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+
+            press.send(Ok(Event::Key(ctrl('o')))).unwrap();
+            for c in "and now quietly".chars() {
+                press.send(Ok(Event::Key(key(KeyCode::Char(c))))).unwrap();
+            }
+            press.send(Ok(Event::Key(key(KeyCode::Enter)))).unwrap();
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            press.send(Ok(Event::Key(ctrl('c')))).unwrap();
+        };
+        let run = event_loop(
+            &mut terminal,
+            keys,
+            &paths,
+            &config,
+            &brain,
+            &memory,
+            "session",
+            Some(link),
+        );
+        let (exchanges, ()) = tokio::join!(run, acting);
+        assert_eq!(exchanges.unwrap(), 2);
+
+        let text = buffer_text(&terminal);
+        assert!(text.contains("you: good morning"), "{text}");
+        assert!(text.contains("you: and now quietly"), "{text}");
+        assert!(text.contains("mic off"), "{text}");
+        assert!(text.contains("Ctrl+O mic on"), "{text}");
+        // Only the first answer was spoken; the second came after the mute.
+        assert_eq!(
+            *said.lock().unwrap(),
+            ["Hello there!", "I am glad you stopped by."]
+        );
+        assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
+    }
+
+    fn view(state: State) -> VoiceView {
+        VoiceView {
+            state,
+            muted: false,
+            speaks: true,
+            speaking: false,
+        }
+    }
+
+    #[test]
+    fn the_face_follows_the_voice() {
+        let mut app = App::new("Pixel");
+        app.set_voice(Some(view(State::Idle)), "hey pixel");
+        let text = screen(&app, 100, 24);
+        assert!(text.contains("Say \"hey pixel\" or type"), "{text}");
+        assert!(text.contains("Ctrl+L talk now"), "{text}");
+
+        app.set_voice(Some(view(State::Listening)), "hey pixel");
+        assert_eq!(app.mood(), Mood::Listening);
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::Hush);
+
+        app.set_voice(Some(view(State::Thinking)), "hey pixel");
+        assert_eq!(app.mood(), Mood::Thinking);
+
+        app.set_voice(Some(view(State::Sleeping)), "hey pixel");
+        assert_eq!(app.mood(), Mood::Asleep);
+
+        let speaking = VoiceView {
+            speaking: true,
+            ..view(State::Speaking)
+        };
+        app.set_voice(Some(speaking), "hey pixel");
+        assert!(app.pose().talking);
+        assert_eq!(app.handle_key(key(KeyCode::Esc)), Action::Hush);
+    }
+
+    #[test]
+    fn voice_keys_work_without_a_voice_too() {
+        let mut app = App::new("Pixel");
+        assert_eq!(app.handle_key(ctrl('l')), Action::Talk);
+        assert_eq!(app.handle_key(ctrl('o')), Action::ToggleMute);
+        assert!(!screen(&app, 100, 24).contains("Ctrl+L"));
     }
 
     #[test]
