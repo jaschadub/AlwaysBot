@@ -209,15 +209,36 @@ Check current model listings before changing the default; they move fast.
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
 
+## Packaging and releases
+
+- `.github/workflows/release.yml` builds the Linux packages on a `v*` tag
+  (or by hand): a .deb, an .rpm and an AppImage through the Tauri bundler,
+  plus a tarball of both programs. The tag must match the workspace version
+  in `Cargo.toml`. A second job, which runs no project code, signs every file
+  with keyless cosign (`<file>.sigstore.json`), verifies the signatures and
+  attaches everything to a draft release, which a maintainer publishes.
+- The bundle settings are in `crates/alwaysbot-desktop/tauri.conf.json`.
+  `beforeBuildCommand` builds the `alwaysbot` command line program first, and
+  the .deb and .rpm carry it as `/usr/bin/alwaysbot`. Runtime libraries that
+  the bundler cannot see go under `bundle.linux.deb` and `rpm`; pet mode's
+  gtk-layer-shell is only recommended, since it is loaded at run time.
+- whisper.cpp tunes itself to the build machine by default. Release builds
+  set `CMAKE_PROJECT_INCLUDE_BEFORE` to `packaging/portable-cpu.cmake`, which
+  turns that off (AVX2 baseline). Keep it for any build that is handed out.
+- Try a package build locally from `crates/alwaysbot-desktop` with
+  `npx @tauri-apps/cli@2 build --ci -- --locked` (also needs `patchelf`,
+  `libfuse2` and `rpm`); files land in `target/release/bundle/`.
+
 ## Status and roadmap
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
 voice, the desktop window with chat, tray, voice and settings, Kokoro through
 a local speech server next to Piper, interrupting by wake word, button,
-hotkey and by talking over the bot with echo cancelling, the clock in every prompt, weather and user-added web APIs as
+hotkey and by talking over the bot with echo cancelling, signed Linux
+packages, the clock in every prompt, weather and user-added web APIs as
 narrowly scoped Symbiont tools, and the voice loop itself (all voice is little tested on real
 hardware).
 
-Next: tools that change things behind an "ask first" approval, packaging, coding agents as Symbiont managed
+Next: tools that change things behind an "ask first" approval, coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.
