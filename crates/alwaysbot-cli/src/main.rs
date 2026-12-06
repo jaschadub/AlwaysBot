@@ -5,6 +5,7 @@ mod doctor;
 mod face;
 mod paths;
 mod scaffold;
+mod tools;
 mod voice;
 
 use std::io::{IsTerminal, Write};
@@ -103,6 +104,11 @@ enum Command {
         #[command(subcommand)]
         action: SymbiontAction,
     },
+    /// What the bot can reach: list its tools, add a web API, remove one
+    Tools {
+        #[command(subcommand)]
+        action: ToolsAction,
+    },
     /// Check that everything the bot needs is in place
     Doctor,
 }
@@ -194,6 +200,50 @@ enum SymbiontAction {
     },
     /// Print where the Symbiont project lives
     Path,
+}
+
+#[derive(Subcommand)]
+enum ToolsAction {
+    /// Show every tool and what it may reach
+    List,
+    /// Turn a web API into a tool that may reach that one address only
+    ///
+    /// Example: alwaysbot tools add-api stock_quote
+    ///   --url "https://api.example.com/v1/quote/{symbol}?currency={currency}"
+    ///   --description "Latest price of a stock by its ticker symbol."
+    ///   --key-env STOCK_API_KEY
+    #[command(verbatim_doc_comment)]
+    AddApi {
+        /// Name of the tool: lowercase letters, digits and _
+        name: String,
+        /// The address, with {argument} where the bot fills something in.
+        /// Arguments go in the path or the query, never in the host
+        #[arg(long)]
+        url: String,
+        /// One line on what the tool is for; the model decides from it
+        #[arg(long)]
+        description: String,
+        /// NAME of the environment variable that holds the API's key
+        /// (never the key itself)
+        #[arg(long, value_name = "NAME")]
+        key_env: Option<String>,
+        /// Header the key is sent in
+        #[arg(long, default_value = "authorization")]
+        header: String,
+        /// What comes before the key in that header
+        #[arg(long, default_value = "Bearer ")]
+        prefix: String,
+        /// An argument that is free text (a search phrase) rather than one
+        /// word. Only for arguments in the query
+        #[arg(long, value_name = "ARGUMENT")]
+        text: Vec<String>,
+        /// The address is a service on this computer or your home network,
+        /// given by its number (http://127.0.0.1:8123). Off by default
+        #[arg(long)]
+        local: bool,
+    },
+    /// Remove a tool and what it was allowed to reach
+    Remove { name: String },
 }
 
 fn ask(question: &str, default: &str) -> Result<String> {
@@ -483,6 +533,73 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
     Ok(())
 }
 
+fn tools_command(paths: &Paths, action: ToolsAction) -> Result<()> {
+    let dir = paths.symbiont();
+    const RESTART: &str = "Restart `symbi up` for it to take effect.";
+    match action {
+        ToolsAction::List => {
+            let tools = tools::list(&dir)?;
+            if tools.is_empty() {
+                println!("No tools yet. `alwaysbot symbiont init` installs the usual ones.");
+            }
+            for tool in tools {
+                println!(
+                    "{}\n  {}\n  reaches: {}",
+                    tool.name, tool.description, tool.reach
+                );
+            }
+            println!(
+                "\nTools only work with the Symbiont brain, and only while the permissions \
+                 allow them (`alwaysbot symbiont permissions`)."
+            );
+        }
+        ToolsAction::AddApi {
+            name,
+            url,
+            description,
+            key_env,
+            header,
+            prefix,
+            text,
+            local,
+        } => {
+            let api = tools::NewApi {
+                name,
+                url,
+                description,
+                key_env,
+                header,
+                prefix,
+                text_args: text,
+                local,
+            };
+            let plan = tools::add_api(&dir, &api)?;
+            println!(
+                "Added the tool {}. It may send GET requests to {}{} and nowhere else.",
+                api.name, plan.origin, plan.path_prefix
+            );
+            if !plan.args.is_empty() {
+                println!("The bot fills in: {}.", plan.args.join(", "));
+            }
+            if let Some(variable) = &api.key_env {
+                println!(
+                    "Its key is read from ${variable} where `symbi up` runs. The bot and the \
+                     model never see it."
+                );
+            }
+            println!("{RESTART}");
+        }
+        ToolsAction::Remove { name } => {
+            if tools::remove(&dir, &name)? {
+                println!("Removed the tool {name}. {RESTART}");
+            } else {
+                bail!("there is no tool called {name}; `alwaysbot tools list` shows them");
+            }
+        }
+    }
+    Ok(())
+}
+
 fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()> {
     let dir: PathBuf = paths.symbiont();
     match action {
@@ -496,7 +613,11 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
             for file in &written {
                 println!("  wrote {}", file.display());
             }
-            if written.is_empty() {
+            let outbound = tools::ensure_outbound(&dir)?;
+            if outbound {
+                println!("  added what the web tools may reach to symbiont.toml ([outbound])");
+            }
+            if written.is_empty() && !outbound {
                 println!(
                     "The Symbiont project in {} is already set up.",
                     dir.display()
@@ -568,6 +689,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
         Command::Symbiont { action } => symbiont(&paths, &config, action)?,
+        Command::Tools { action } => tools_command(&paths, action)?,
         Command::Doctor => {
             let report = doctor::run(&paths, &config).await;
             println!("{}", report.summary());

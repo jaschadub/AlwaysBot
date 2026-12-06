@@ -16,6 +16,8 @@ pub struct Settings {
     pub name: String,
     pub personality: String,
     pub easter_eggs: bool,
+    /// Where the user is, for the weather and other local questions.
+    pub location: String,
     /// Keep listening after a reply.
     pub follow_up: bool,
     pub brain: String,
@@ -349,6 +351,7 @@ impl Settings {
             name: config.bot.name.clone(),
             personality: config.bot.personality.clone(),
             easter_eggs: config.bot.easter_eggs,
+            location: config.bot.location.clone(),
             follow_up: config.bot.follow_up,
             brain: config.brain.kind.as_str().to_string(),
             fallback: config
@@ -387,6 +390,7 @@ impl Settings {
         }
         next.bot.personality = personality.to_string();
         next.bot.easter_eggs = self.easter_eggs;
+        next.bot.location = self.location.trim().to_string();
         next.bot.follow_up = self.follow_up;
 
         next.brain.kind = BrainKind::from_str(&self.brain).map_err(|e| e.to_string())?;
@@ -478,6 +482,7 @@ mod tests {
         let mut settings = Settings::from_config(&config);
         settings.name = " Pixel ".to_string();
         settings.personality = "You are terse.".to_string();
+        settings.location = " Lisbon, Portugal ".to_string();
         settings.brain = "direct".to_string();
         settings.fallback = "claude-code".to_string();
         settings.direct_model = "gemma4:e4b".to_string();
@@ -491,6 +496,7 @@ mod tests {
 
         assert_eq!(config.bot.name, "Pixel");
         assert_eq!(config.bot.personality, "You are terse.");
+        assert_eq!(config.bot.location, "Lisbon, Portugal");
         assert_eq!(config.brain.kind, BrainKind::Direct);
         assert_eq!(config.brain.fallback, Some(BrainKind::ClaudeCode));
         assert_eq!(config.brain.direct.model, "gemma4:e4b");

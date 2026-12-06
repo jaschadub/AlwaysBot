@@ -1,0 +1,27 @@
+# Looks a place up by name and returns its coordinates, for the weather tool.
+# It can reach one address only: the Open-Meteo geocoding service, with a GET
+# request to /v1/search (capability "find_place" in symbiont.toml). No key.
+
+[tool]
+name = "find_place"
+version = "1.0.0"
+description = "Find a town or city by name. Returns up to three matches with latitude, longitude, country and time zone. Use it to get the coordinates the weather tool needs."
+timeout_seconds = 15
+risk_tier = "low"
+
+[args.name]
+position = 1
+required = true
+type = "literal_text"
+pattern = "[\\p{L}\\p{M}0-9 .,'-]{2,80}"
+description = "Name of the place, such as Lisbon or Springfield, Illinois"
+
+[http]
+capability = "find_place"
+method = "GET"
+url = "https://geocoding-api.open-meteo.com/v1/search?name={name}&count=3&language=en&format=json"
+success_status = [200]
+
+[output]
+format = "json"
+max_bytes = 32768

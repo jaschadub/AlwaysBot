@@ -1,0 +1,34 @@
+
+# --- AlwaysBot: what the bot's web tools may reach -------------------------
+# Every tool that uses the network is tied to one named capability below: one
+# address, one method, one path, a short list of query keys and small limits.
+# A web tool without a capability does not run. Nothing here holds a key;
+# keys come from environment variables named under [outbound.credentials].
+# `alwaysbot tools add-api` adds entries; `alwaysbot tools list` shows them.
+
+[outbound]
+schema_version = 1
+tenant = "alwaysbot"
+workspace = "desktop"
+
+[outbound.capabilities.find_place]
+tool = "find_place"
+origin = "https://geocoding-api.open-meteo.com"
+method = "GET"
+path_prefix = "/v1/search"
+allowed_query_keys = ["name", "count", "language", "format"]
+max_requests = 8
+max_request_bytes = 4096
+max_response_bytes = 32768
+timeout_seconds = 15
+
+[outbound.capabilities.weather]
+tool = "weather"
+origin = "https://api.open-meteo.com"
+method = "GET"
+path_prefix = "/v1/forecast"
+allowed_query_keys = ["latitude", "longitude", "forecast_days", "timezone", "current", "daily"]
+max_requests = 8
+max_request_bytes = 4096
+max_response_bytes = 32768
+timeout_seconds = 15
