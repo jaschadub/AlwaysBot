@@ -1,0 +1,112 @@
+# The face
+
+AlwaysBot has a face with moods: a small window on your desktop, a pet that
+roams your screen, or two eyes and a mouth in a terminal. All three are
+driven by the same behaviour.
+
+## On the desktop
+
+
+```sh
+alwaysbot-desktop        # installed from a package, or: cargo run --release -p alwaysbot-desktop
+```
+
+The same face as a small window that stays on top of your other windows:
+no frame, just the head. Drag it where you like. It shows the same moods and
+tricks, driven by the same behaviour as the terminal face.
+
+- Start typing, double-click the face or press the speech-bubble button and
+  it opens into a chat. Esc closes it again, or stops a reply that is taking
+  too long.
+- The moon button turns do-not-disturb on and off; the dash hides the window.
+- The tray icon brings it back, opens the chat, switches do-not-disturb and
+  quits.
+- Settings (tray menu, or the gear next to the message box) cover what people
+  change most: name and personality, which brain answers and its fallback,
+  the model, the voice, microphone and speakers (picked from lists with
+  readable names), the wake word's strictness, talking over the bot and
+  echo cancelling, the hotkey and quiet hours. Saving takes effect at once; everything else stays in the
+  configuration file.
+
+<p align="center">
+  <img src="images/chat.png" width="560" alt="The face window opened into a chat, in the dark and the light look: questions about the weather and a fact to remember, with the bot's answers">
+</p>
+
+Every mood, drawn by the same behaviour as the terminal face:
+
+<p align="center">
+  <img src="images/face-moods.png" width="840" alt="The face window in each mood: neutral, happy, excited, listening, thinking, surprised, confused, sad, angry, sleepy, asleep with do-not-disturb on, and neutral in the light look">
+</p>
+
+<p align="center">
+  <img src="images/settings.png" width="700" alt="The settings window: name, personality, location and easter eggs; which brain answers and its fallback, the model, the tools preset and the voice">
+</p>
+
+Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
+[Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
+face: three more buttons appear for talking right now, switching the
+microphone off and stopping, and the tray gains a microphone switch. Start it
+with `--no-voice` to keep it silent.
+
+The face, its chat and the settings are light or dark as your desktop is
+set, and follow a change at once. The choice is read from the GNOME interface
+settings (`color-scheme`, else a GTK theme with "dark" in its name), which
+Ubuntu's Appearance settings write; elsewhere set it with `gsettings set
+org.gnome.desktop.interface color-scheme prefer-light` (or `prefer-dark`).
+With nothing chosen it stays dark.
+
+Only the head, its caption and the speech bubble take clicks; the see-through
+area around them lets clicks through to the window underneath.
+
+A face that is running can be reached from outside, for key binds and
+scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
+`--show`, `--chat` and `--toggle-pet`. Starting it a second time shows the one that runs.
+
+On Wayland the desktop, not the app, decides whether the window stays on
+top and whether a global hotkey works; [Wayland](wayland.md) has the window
+rules and key binds. The face can also leave its window and roam the
+screen: see [Pet mode](pet-mode.md).
+
+## In the terminal
+
+```sh
+alwaysbot face
+```
+
+```
+       ▄▀▀▀▄     ▄▀▀▀▄
+       ▀   ▀     ▀   ▀
+
+            ╰───╯
+          Pixel · happy
+```
+
+Two eyes and a mouth that follow the bot's mood: it looks around while it
+thinks, moves its mouth while it answers, blinks, does its tricks, gets drowsy
+when you leave it alone and wakes with a start when you come back. Start
+typing and the face makes room for a chat; the last answer stays under the
+face when the chat is closed.
+
+| Key | What it does |
+|---|---|
+| any letter | opens the chat and starts a message |
+| Enter | sends the message |
+| Tab | opens or closes the chat |
+| Esc | stops a reply that is taking too long, or closes the chat |
+| PgUp / PgDn | scrolls the chat |
+| Ctrl+D | turns do-not-disturb on or off |
+| Ctrl+C | quits |
+
+Once [voice](voice.md) is set up, the face hears and speaks too: say the wake
+word and it looks at you, listens, thinks and answers out loud, with its mouth
+moving while it talks. Typed questions are answered out loud as well.
+
+| Key | With voice |
+|---|---|
+| Ctrl+L | listen now, without the wake word |
+| Ctrl+O | microphone and voice off, or on again |
+| Esc | stop talking or listening |
+
+`alwaysbot face --no-voice` keeps it silent; `alwaysbot face --voice` insists
+on voice and says what is missing. Do-not-disturb turns the wake word and the
+voice off but leaves typing alone.

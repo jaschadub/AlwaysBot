@@ -1,0 +1,54 @@
+# Permissions
+
+What the bot may do is a Cedar policy in the Symbiont project, not code.
+Pick a preset with a command or under "Tools" in the desktop settings:
+
+```sh
+alwaysbot symbiont permissions open     # tools that only read run; tools that change something ask first (default)
+alwaysbot symbiont permissions ask      # every tool asks first
+alwaysbot symbiont permissions locked   # talk only
+alwaysbot symbiont permissions          # which one is on
+```
+
+Restart `symbi up` after switching. The presets overwrite
+`policies/alwaysbot.cedar`. Put your own rules in another `.cedar` file next
+to it; a `forbid` always wins. The starter tools read, list and search files
+in folders you share through `[sandbox.roots]` in `symbiont.toml`. Every tool
+call lands in Symbiont's audit journal.
+
+**Asking first.** A tool that changes something (any web call but `GET`)
+always asks, whatever the preset. Under `ask` every tool does. Symbiont
+itself holds such a call until you answer, so the bot cannot skip the
+question: the tool's manifest carries `human_approval = true`, and the `ask`
+policy refuses any tool call that arrives without an approval, even one
+whose manifest was added by hand without the flag.
+
+The question shows in the desktop face's chat with **Allow** and **Deny**
+buttons, along with what the model wants to send:
+
+> Pixel wants to use set_light (room: kitchen). Allow it?
+
+<p align="center">
+  <img src="images/ask-first.png" width="560" alt="The chat in the dark and light look with a question from the bot, wanting to use set_light for the kitchen, and Allow and Deny buttons">
+</p>
+
+Answer with a button, by typing yes or no, or out loud: with a voice the bot
+says "May I use set light? Say yes or no." and listens once it has said it.
+It speaks only the tool's name, never what the model filled in, so a reply
+cannot make the bot say "yes" to itself. Anything that sounds like no is a
+no, an unclear answer is not taken, and no answer within a minute
+(`ask_seconds` under `[brain.symbiont]`) counts as no. Under `locked` held
+calls are turned down without asking.
+
+From a terminal, `alwaysbot approvals` lists what waits, and
+`alwaysbot approvals allow <id>` or `deny <id>` answers. The terminal face and
+`alwaysbot chat` do not ask yet; answer from a second terminal or use the
+desktop face.
+
+AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
+port 8080), which needs the token `symbi up` was started with in
+`SYMBIONT_API_TOKEN`; AlwaysBot reads it from `ALWAYSBOT_SYMBIONT_API_TOKEN`
+(`api_token_env`). Without it nothing can be approved and such calls are
+refused once Symbiont's own wait (two minutes) runs out. That token can
+approve anything held, so keep it like a password. A tool may never point
+at the runtime itself; `tools add-api` refuses its addresses.

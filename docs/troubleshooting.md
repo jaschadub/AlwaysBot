@@ -1,0 +1,81 @@
+# Troubleshooting
+
+Start with `alwaysbot doctor`. It checks the brain, the model, the voice,
+talking over the bot and your notes folders, and ends with
+one of three verdicts: everything is in place, text chat is ready but voice
+is not (the lines marked `missing` say what to get), or there are problems
+that stop the bot from answering at all.
+
+## The bot does not answer, or the first answer is slow
+
+- With Ollama, `doctor` says when the configured model has not been pulled
+  yet (`ollama pull <model>`).
+- Ollama unloads a model after five idle minutes, so the first reply after
+  a break can take a minute. Set `OLLAMA_KEEP_ALIVE=-1` for the Ollama
+  server; see [Brains and models](brains.md#a-local-model-no-symbiont).
+- A model too large for your machine answers slowly; pick a smaller one
+  from the table in [Brains and models](brains.md).
+- With the Symbiont brain, `symbi up` must be running with the same tokens
+  AlwaysBot has; see [Brains and models](brains.md#symbiont-the-default).
+- Esc stops a reply that is taking too long.
+
+## The bot is silent
+
+- `doctor` says which voice will speak. With `voice.engine = "auto"` the bot
+  uses Kokoro when the speech server answers and Piper otherwise, so with
+  neither it stays silent. See [Voice](voice.md#which-voice).
+- Do-not-disturb turns the voice off. The moon button, `Ctrl+D` or
+  `alwaysbot dnd off` turns it back on; check quiet hours in the
+  configuration.
+- The microphone button or `Ctrl+O` may have switched voice off.
+
+## It does not hear me, or wakes by itself
+
+- Pick the microphone in your desktop's sound settings and leave
+  `input_device` unset; see [Voice](voice.md#microphone-and-speakers).
+- Lower `speech_level` under `[voice]` if it does not hear you; raise
+  `wake_threshold` if it wakes by accident. Training the wake word again
+  (`alwaysbot wake train`) in the room you use it in helps too.
+- Set `ALWAYSBOT_AUDIO_DEBUG=1` to see what the audio libraries print about
+  your devices.
+
+## Talking over the bot does not work, or it stops by itself
+
+Run `alwaysbot echo-test`. It measures the echo before and after cancelling
+in your room and suggests a `voice.talk_over_level`: raise it if the bot
+stops by itself, lower it if it ignores you. Start the face from a terminal
+with `ALWAYSBOT_VOICE_DEBUG=1` to watch the levels live. With a headset, or
+when your desktop already cancels echo, turn `voice.echo_cancel` off. See
+[Voice](voice.md#talking-over-the-bot).
+
+## The window does not stay on top, or the hotkey does nothing
+
+On Wayland the desktop decides both. [Wayland and Hyprland](wayland.md) has
+the window rules, and a key bind for `alwaysbot-desktop --talk` that replaces
+the hotkey.
+
+## Pet mode does not start
+
+The pet needs the layer-shell protocol on Wayland (Hyprland, Sway, KDE
+Plasma; not GNOME) and `libgtk-layer-shell0`; on X11 a compositor. Without
+them the face stays in its window and says why. See [Pet mode](pet-mode.md).
+
+## Messages at startup
+
+`Gtk-WARNING: gtk_window_set_titlebar() called on a realized window` and
+`libayatana-appindicator is deprecated` come from the window and tray
+libraries on every start and mean nothing is wrong.
+
+## "I have no access to your notes"
+
+`alwaysbot notes list` and `doctor` say whether each folder can be read and
+how many notes it holds. See [Memory and notes](memory.md).
+
+## A tool call is refused
+
+Check the preset with `alwaysbot symbiont permissions`, restart `symbi up`
+after switching, and make sure `ALWAYSBOT_SYMBIONT_API_TOKEN` is set so
+approvals can be answered. See [Permissions](permissions.md).
+
+Still stuck? Open an [issue](https://github.com/jaschadub/AlwaysBot/issues)
+with the output of `alwaysbot doctor`.

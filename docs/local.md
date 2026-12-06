@@ -1,0 +1,84 @@
+# Running fully local
+
+Everything AlwaysBot does can run on your own computer: hearing its name,
+understanding you, thinking, answering out loud, remembering and looking
+things up in your notes. Cloud services are options you can add, and none
+of them is used unless you choose it.
+
+## What runs where
+
+| Part | Runs | Cloud option |
+|---|---|---|
+| Wake word (rustpotter) | On your machine, always | None |
+| Speech recognition (whisper.cpp) | On your machine, built in | None |
+| Echo cancelling for talking over the bot (WebRTC AEC3) | On your machine, built in | None |
+| The bot's voice | Kokoro in a local speech server, or Piper | Any OpenAI-style speech server you point it at |
+| The brain | A local model through Ollama or LM Studio, directly or inside Symbiont | An API endpoint, or a coding agent (Claude Code, Codex, Cursor), which runs on its maker's service |
+| Memory | A SQLite file in `~/.config/alwaysbot` | None |
+| Your notes | Searched on your machine | None; excerpts go to the brain you chose |
+| Face, pet, moods, do-not-disturb, clock | On your machine | None |
+| Tools (Symbiont brain only) | Reading the folders you shared | The weather tool asks Open-Meteo; your own web APIs go where you point them |
+
+The voice and speech recognition models are downloaded once. After that
+AlwaysBot sends nothing anywhere except what the brain you chose sends to
+its model, and the tool calls your [permissions](permissions.md) allow.
+
+## A fully local setup
+
+1. A local model:
+   ```sh
+   ollama pull gemma4:12b
+   alwaysbot init --name Pixel --brain direct
+   ```
+   [Brains and models](brains.md#a-local-model-no-symbiont) has a model for
+   every size of machine.
+2. A local voice: the Kokoro speech server, kept to this computer by
+   `127.0.0.1:`, and the Whisper model for speech recognition:
+   ```sh
+   docker run -d --restart unless-stopped --name kokoro \
+     -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
+   mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+   ```
+   Or use Piper, which needs no server; see [Voice](voice.md).
+3. Its wake word, in your own voice:
+   ```sh
+   alwaysbot wake train
+   ```
+4. Start it with `alwaysbot-desktop` and say "hey Pixel".
+
+`alwaysbot doctor` shows the brain, model and voice in use, so you can
+check that nothing points elsewhere.
+
+## Local with Symbiont
+
+The Symbiont brain adds tools and permissions and still runs locally: give
+`symbi up` a local model (`OPENAI_API_KEY=ollama`,
+`OPENAI_BASE_URL=http://localhost:11434/v1`, `CHAT_MODEL=gemma4:12b`; see
+[Brains and models](brains.md#symbiont-the-default)).
+
+Its starter tools include `find_place` and `weather`, which ask
+[Open-Meteo](https://open-meteo.com) when you ask about the weather. To keep
+every call on your machine, turn them off with a `forbid` line in your own
+`.cedar` file in the Symbiont project's `policies/` folder:
+
+```cedar
+forbid(principal, action == Action::"tool_call::weather", resource);
+forbid(principal, action == Action::"tool_call::find_place", resource);
+```
+
+or switch to `alwaysbot symbiont permissions locked`, which allows talk
+only. A tool for a service on your own network, such as Home Assistant, is
+added with `alwaysbot tools add-api --local`; see
+[Time, weather and web APIs](tools.md).
+
+## Where text could leave your machine
+
+Only through the choices below, each of which you make yourself:
+
+- a brain that is a cloud API or a coding agent;
+- a speech server address that is not on this computer;
+- a web tool, with the Symbiont brain and a preset that allows it.
+
+Your location (`location` under `[bot]`), your notes excerpts and your
+memory go only to the brain you chose. With a local brain they stay home.

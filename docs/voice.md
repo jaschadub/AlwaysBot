@@ -1,0 +1,165 @@
+# Voice
+
+AlwaysBot is made to be talked to. Say "hey Pixel" (your bot's name, in your
+own voice) and it looks up, listens, thinks and answers out loud, with its
+mouth moving while it talks. After each reply it keeps listening for a few
+seconds, so a conversation needs the wake word only once. And you never
+have to wait for it to finish: just talk over it and it stops and listens.
+
+All of the voice runs on your machine:
+[rustpotter](https://github.com/GiviMAD/rustpotter) for the wake word,
+[whisper.cpp](https://github.com/ggerganov/whisper.cpp) for speech
+recognition (built in), the WebRTC echo canceller (built in), and for the
+bot's own voice either [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)
+in a local speech server or [Piper](https://github.com/rhasspy/piper). The
+models are downloaded once; after that no sound and no text from the voice
+leaves your computer. What you said goes, as text, to the brain you chose,
+which can be a local model too (see [Running fully local](local.md)).
+
+## Setting up
+
+1. Get a Whisper model, and a voice for the bot: start a Kokoro speech
+   server (see [Which voice](#which-voice)), use Piper, or both. For Piper
+   install the `piper` program and get a voice (skip both when you only use
+   Kokoro, but then the bot is silent whenever the speech server is not
+   running):
+   ```sh
+   pipx install piper-tts         # or: pip install piper-tts; Arch has piper-tts in the AUR
+   piper --help                   # the program must be on your PATH under this name
+   ```
+   If yours has another name or place, set `voice.piper` to it. Then the
+   models:
+   ```sh
+   mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
+   curl -L -o voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
+   curl -L -o voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
+   ```
+2. Teach the bot its wake word. It records you saying "hey <name>" a few
+   times, so the wake word is your bot's own name in your own voice:
+   ```sh
+   alwaysbot wake train
+   ```
+3. Talk:
+   ```sh
+   alwaysbot listen
+   ```
+
+Say the wake phrase, wait for the chime and speak. After each reply the bot
+keeps listening for a few seconds so you can go on without the wake phrase.
+Pressing Enter starts listening without the wake phrase.
+
+The desktop face and `alwaysbot face` pick voice up by themselves once these
+files are in place. `alwaysbot doctor` says what is still missing.
+
+## Talking over the bot
+
+You never have to wait for the bot to finish. Any of these cuts it off, also
+while it is still thinking, and it listens to you instead:
+
+- just start talking while it speaks (`voice.talk_over`, on by default). It
+  stops and records what you say from your first word, no wake phrase
+  needed,
+- say the wake phrase,
+- press Ctrl+L in the terminal face, or the microphone button on the desktop
+  face,
+- press the hotkey, Ctrl+Alt+Space, from any window while the desktop face
+  runs (`voice.hotkey`; empty turns it off). This works on X11 only,
+- run `alwaysbot-desktop --talk`, which tells the running face to listen.
+  Bind a key to it in your desktop's shortcut settings and you have a talk
+  key that works everywhere, [Wayland](wayland.md) included.
+
+Esc, or the stop button, just makes it quiet without listening.
+
+### Echo cancelling
+
+Talking over the bot works on speakers because AlwaysBot cancels its own
+echo: it knows what it plays and takes that sound out of what the microphone
+hears, with the echo canceller from WebRTC (AEC3) built in, so nothing needs
+setting up. The wake word hears through it too. With a headset, or when your
+desktop already cancels echo, turn `voice.echo_cancel` off (also in the
+settings).
+
+### Checking it in your room
+
+`alwaysbot echo-test` measures how well it works in your room: the bot
+talks twice, once while you stay quiet and once while you talk over it, and
+the test prints how loud its echo is before and after cancelling, how loud
+your voice is, whether the bot would stop, and a `voice.talk_over_level` to
+use if the current one does not fit (0.02 by default; the bar also rises by
+itself with echo that is left over). If the bot stops by itself, raise it; if
+it ignores you, lower it. To watch it live, start the face from a terminal
+with `ALWAYSBOT_VOICE_DEBUG=1`: twice a second while the bot talks it prints
+the loudest sound heard, the echo left, the level needed and how long you
+have been talking. `alwaysbot doctor` says whether talking over is on.
+
+### Echo cancelling for the whole desktop
+
+PipeWire can also cancel echo for the whole desktop, which helps calls in
+other programs too. Load its module and make its devices the default:
+
+```sh
+pactl load-module module-echo-cancel aec_method=webrtc \
+  source_name=echo_cancel_source sink_name=echo_cancel_sink
+pactl set-default-source echo_cancel_source
+pactl set-default-sink echo_cancel_sink
+```
+
+Then set `echo_cancel = false` under `[voice]` so the echo is not cancelled
+twice. `pactl unload-module module-echo-cancel` undoes it; a file in
+`~/.config/pipewire/pipewire.conf.d/` makes it stay (see PipeWire's
+`module-echo-cancel` documentation).
+
+## Which voice
+
+| Voice | Sounds | Needs |
+|---|---|---|
+| Kokoro | Natural, the best you can run at home today | A local speech server and a reasonably fast processor or any GPU |
+| Piper | Clear but plainly synthetic | Almost nothing; fine on old laptops and small boards |
+
+The bot uses Kokoro whenever a speech server answers and Piper otherwise
+(`voice.engine = "auto"`). Set `engine` to `"server"` or `"piper"` to pin one.
+
+Kokoro runs in a speech server with an OpenAI-style `/v1/audio/speech`
+endpoint. [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) is one:
+
+```sh
+docker run -d --restart unless-stopped --name kokoro \
+  -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest   # or the -gpu image
+```
+
+`127.0.0.1:` keeps the server reachable from this computer only (without it,
+Docker opens the port to your whole network), `-d` runs it in the background
+and the restart policy brings it back after a reboot.
+
+That is all; the defaults under `[voice.server]` match it. Pick another voice
+in the desktop face's settings, or with `voice = "am_michael"` (the server
+lists them at `/v1/audio/voices`), and
+point `url`, `model` and `sample_rate` elsewhere to use any other server that
+speaks the same protocol. If replies come out slowly on your machine, switch
+to Piper.
+
+## Microphone and speakers
+
+The bot uses the system's default microphone and speakers. With PipeWire or
+PulseAudio, which is nearly every desktop, the sound server shares the
+devices between programs and decides which one is used: choose the
+microphone and speakers in your desktop's sound settings (`pavucontrol`, or
+`wpctl status` and `wpctl set-default <id>`) and leave `input_device` and
+`output_device` unset. A sound card named directly is usually busy there.
+Should a named device not be available, the bot says so and uses the default
+instead of going silent.
+
+Without a sound server, `alwaysbot devices` lists the sound cards under
+readable names and shows the line to put under `[voice]`, such as
+`input_device = "USB Webcam"`; the desktop face's settings have the same
+list. `alwaysbot devices --all` prints every name ALSA offers.
+
+## Tuning
+
+Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
+the bot wakes by accident, lower `speech_level` if it does not hear you, and
+set `language` plus a multilingual Whisper model for other languages.
+
+Talking over the bot is new and has so far been checked mostly on recorded
+and simulated sound; reports from real rooms and microphones are welcome.

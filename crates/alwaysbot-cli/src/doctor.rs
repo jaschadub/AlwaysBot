@@ -291,7 +291,7 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
     if voice.engine == VoiceEngine::Server {
         report.gap(&format!(
             "no speech server answers at {}, so the bot cannot speak; start it \
-             (see the README) or set voice.engine to auto or piper",
+             (see docs/voice.md) or set voice.engine to auto or piper",
             server.url
         ));
         return;
@@ -317,7 +317,7 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
         lacking.push(format!("there is no Piper voice at {}", model.display()));
     }
     report.gap(&format!(
-        "the bot cannot speak: {} (see \"Voice\" in the README)",
+        "the bot cannot speak: {} (see docs/voice.md)",
         lacking.join(" and ")
     ));
 }
@@ -357,7 +357,7 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         report.ok("speech recognition model");
     } else {
         report.gap(&format!(
-            "no speech recognition model at {} (see the README)",
+            "no speech recognition model at {} (see docs/voice.md)",
             stt.display()
         ));
     }

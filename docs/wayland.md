@@ -1,0 +1,48 @@
+# Wayland and Hyprland
+
+Wayland gives the desktop, not the app, the say over two things the face
+would like to do itself. The face tells you so in its chat and its settings
+instead of failing quietly, and here is what to do about each.
+
+**Staying on top.** The window asks to float (it has a fixed size, which
+tiling desktops take as the cue), but whether it stays above other windows,
+on every workspace, without blur or a border, is for the desktop to decide.
+On Hyprland 0.53 or newer, with your bot's name in place of Buddy:
+
+```ini
+windowrule = float on, pin on, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Buddy)$
+```
+
+On Hyprland up to 0.52:
+
+```ini
+windowrulev2 = float, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = pin, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = noblur, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = noshadow, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = noborder, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+```
+
+The title keeps the rules off the settings window. `hyprctl clients` shows
+the class and title your system reports, should they differ. On GNOME the
+window menu (Alt+Space) has "Always on Top"; KDE has window rules under
+System Settings; Sway has `for_window [app_id="alwaysbot-desktop"] floating enable, sticky enable`.
+
+**The hotkey.** Wayland does not let an app register a global hotkey, so
+`voice.hotkey` is not active there. Bind a key in the desktop instead. On
+Hyprland:
+
+```ini
+bind = CTRL ALT, space, exec, alwaysbot-desktop --talk
+```
+
+**Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
+realized window` and `libayatana-appindicator is deprecated` come from the
+window and tray libraries, on every start, and mean nothing is wrong. Audio
+libraries no longer print their own device probing; set
+`ALWAYSBOT_AUDIO_DEBUG=1` to see it when you are chasing a sound problem.
+
+**Pet mode.** On Wayland the roaming pet needs the layer-shell protocol
+(Hyprland, Sway, KDE Plasma; not GNOME) and `libgtk-layer-shell0`. On
+Hyprland it is a layer surface with the namespace `alwaysbot-pet`, so
+`layerrule`s match it and window rules do not. See [Pet mode](pet-mode.md).

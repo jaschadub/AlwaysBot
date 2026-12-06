@@ -1,0 +1,88 @@
+# Pet mode (experimental)
+
+The face can also leave its window and roam the screen with a small body,
+like the desktop pets of old: it walks along the bottom of the screen and
+the tops of windows, steps off their ends and falls, climbs the sides of the
+screen and of windows, rides along when you move the window it stands on,
+sits, naps when the bot nods off, and keeps out of sight while something is
+full screen. Click it to talk (it stops and turns to you, and its answers
+show in a bubble above it); drag it to carry it somewhere else. Voice works
+as with the window.
+
+<p align="center">
+  <img src="images/pet-dance.gif" width="480" alt="The robot and Ferris the crab doing their dance with music notes">
+</p>
+
+Switch it on and off from the tray ("Pet mode on/off"), with
+`alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
+chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
+
+It keeps the face it has in the window, so its moods show while it roams:
+surprised while it falls, excited while you hold it, happy when it lands a
+trick. Ask it to dance and it does an eight-second routine with music notes;
+spin, bounce, wiggle and wink work with the whole body too. The chat opens
+above the pet, or below it when the pet is near the top of the screen, and
+stays open until you close it or click the pet again. The pet follows the
+desktop's light or dark setting like the window does.
+
+How active it is is up to you: the "How active" slider in the settings
+window's Pet section (or `pet_activity = 1` to `5` under `[bot]` in the
+configuration) goes from calm, which mostly sits and naps, to lively, which
+roams, climbs and now and then shows off a trick on its own. The middle is
+the default. A calmer pet also costs less CPU, since a pet that sits still
+needs no drawing.
+
+## Trying it on Ubuntu with Hyprland
+
+```sh
+sudo apt install libgtk-layer-shell0
+cargo run --release -p alwaysbot-desktop
+./target/release/alwaysbot-desktop --toggle-pet    # from another terminal, or use the tray menu
+```
+
+With `alwaysbot-desktop` on your `PATH`, a key bind in `hyprland.conf` sends
+it out and calls it back:
+
+```ini
+bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
+```
+
+Where windows are comes from Hyprland, Sway or X11; anywhere else the pet
+keeps to the floor and the screen's sides. On Wayland it needs the
+layer-shell protocol (Hyprland, Sway, KDE Plasma; not GNOME) and the
+`gtk-layer-shell` library (Debian/Ubuntu `libgtk-layer-shell0`, Arch
+`gtk-layer-shell`); without them the face stays in its window and says why.
+On Hyprland the pet is a layer surface with the namespace `alwaysbot-pet`,
+so `layerrule`s can match it; window rules do not. On X11 it needs a
+compositor for the see-through parts.
+
+Without a graphics card doing the drawing the roaming pet costs about a third
+of a CPU core, against about a fifth for the face in its window, so switch it
+back when you need the power. Pet mode is new: it has been tried on Sway and
+X11 but not yet on Hyprland itself, and some behaviour may still change.
+
+## Characters
+
+The pet is the robot by default; choose another look in the settings window
+("Pet", with a moving preview) or with `alwaysbot character use ferris`.
+AlwaysBot ships with the robot and Ferris, the Rust crab, who walks sideways
+and snips its claws. `alwaysbot character list` shows them all.
+
+<p align="center">
+  <img src="images/pet-poses.png" width="900" alt="The robot in the dark look and Ferris in the light look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">
+</p>
+
+<p align="center">
+  <img src="images/character-picker.png" width="360" alt="The Pet section of the settings window with Ferris chosen and a moving preview of it">
+</p>
+
+Make your own: a character pack is a folder with a `character.toml` and a few
+pictures, one per moving part (body, arms or claws, legs). AlwaysBot moves
+the parts and draws the bot's face onto the body, so every mood and trick
+works. Put it in the folder `alwaysbot character folder` prints;
+`alwaysbot character check <folder>` checks it and
+`alwaysbot character preview <folder>` writes a page that shows it moving.
+[characters/SKILL.md](../characters/SKILL.md) is the step-by-step guide (a
+coding agent can follow it to make a pack from a picture), and
+[characters/README.md](../characters/README.md) says how to send one in. Packs
+are pictures and settings only; nothing in one is ever run.
