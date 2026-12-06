@@ -274,7 +274,9 @@ pub async fn run(
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
-            take_turn(brain, memory, config, session, &text, |event| {
+            // A vault connected while the face runs counts from now on.
+            let config = config.with_current_notes(&paths.config());
+            take_turn(brain, memory, &config, session, &text, |event| {
                 let _ = sink.send(event.clone());
             })
             .await
@@ -636,7 +638,8 @@ pub async fn run(
     drop(polling);
     drop(deciding);
     drop(turn);
-    if let Err(e) = summarise_session(brain, memory, config, session, exchanges).await {
+    let config = config.with_current_notes(&paths.config());
+    if let Err(e) = summarise_session(brain, memory, &config, session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
     ended

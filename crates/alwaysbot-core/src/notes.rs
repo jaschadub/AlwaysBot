@@ -11,6 +11,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -77,9 +78,11 @@ fn is_note(path: &Path) -> bool {
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"))
 }
 
-/// Collects the note files of a vault. Hidden folders (`.obsidian`, `.git`,
-/// `.trash`), the bot's own folder and symlinks are skipped.
-fn note_files(root: &Path) -> Vec<PathBuf> {
+/// Collects the note files of a vault with the time each last changed.
+/// Hidden folders (`.obsidian`, `.git`, `.trash`), the bot's own folder and
+/// symlinks are skipped. The second value says whether the walk stopped at
+/// [`MAX_FILES`].
+fn note_files(root: &Path) -> (Vec<(PathBuf, SystemTime)>, bool) {
     let mut files = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
@@ -102,18 +105,76 @@ fn note_files(root: &Path) -> Vec<PathBuf> {
                     stack.push((path, depth + 1));
                 }
             } else if kind.is_file() && is_note(&path) {
-                let small = entry.metadata().is_ok_and(|m| m.len() <= MAX_FILE_BYTES);
-                if small {
-                    files.push(path);
+                let Ok(meta) = entry.metadata() else {
+                    continue;
+                };
+                if meta.len() <= MAX_FILE_BYTES {
+                    let changed = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                    files.push((path, changed));
                     if files.len() >= MAX_FILES {
-                        return files;
+                        return (files, true);
                     }
                 }
             }
         }
     }
-    files
+    (files, false)
 }
+
+/// Whether a vault's folder can be read, and how many notes it holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Access {
+    /// The folder opens. `capped` means there are more notes than are
+    /// searched.
+    Readable { notes: usize, capped: bool },
+    /// Nothing is at that path any more.
+    Missing,
+    /// Something is there but it cannot be read, with the reason.
+    Unreadable(String),
+}
+
+/// Checks that a vault can be read right now, the way a search reads it.
+pub fn access(vault: &Vault) -> Access {
+    match fs::read_dir(&vault.path) {
+        Ok(_) => {
+            let (files, capped) = note_files(&vault.path);
+            Access::Readable {
+                notes: files.len(),
+                capped,
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Access::Missing,
+        Err(e) => Access::Unreadable(e.to_string()),
+    }
+}
+
+/// What the brain is told about the connected vaults with every request,
+/// so it knows it can see the user's notes even when nothing matched.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Shelf {
+    /// Connected vaults.
+    pub folders: usize,
+    /// Vaults that could be opened just now.
+    pub readable: usize,
+    /// Notes found in them.
+    pub notes: usize,
+    /// More notes exist than are searched.
+    pub capped: bool,
+    /// Titles of the most recently changed notes, newest first.
+    pub recent: Vec<String>,
+    /// Some vault also keeps the bot's memory.
+    pub writes: bool,
+}
+
+/// The connected vaults and the notes in them that match the user's words.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Lookup {
+    pub shelf: Shelf,
+    pub excerpts: Vec<Excerpt>,
+}
+
+/// Longest note title handed to the brain in the list of recent notes.
+const MAX_TITLE_CHARS: usize = 60;
 
 /// Removes a leading YAML front matter block (`---` ... `---`).
 fn strip_front_matter(text: &str) -> &str {
@@ -162,21 +223,54 @@ fn best_paragraph(body: &str, terms: &[String]) -> Option<String> {
 /// Finds the notes that best match `query` across all vaults. Returns at most
 /// `limit` excerpts of at most `max_chars` characters each, best first.
 pub fn search(vaults: &[Vault], query: &str, limit: usize, max_chars: usize) -> Vec<Excerpt> {
-    let terms = terms(query);
-    if terms.is_empty() || limit == 0 {
+    if terms(query).is_empty() || limit == 0 {
         return Vec::new();
     }
+    look_up(vaults, query, limit, max_chars, 0).excerpts
+}
+
+/// Reads the vaults once: what is on the shelf (with the titles of the
+/// `recent` most recently changed notes) and the excerpts that best match
+/// `query`, as in [`search`].
+pub fn look_up(
+    vaults: &[Vault],
+    query: &str,
+    limit: usize,
+    max_chars: usize,
+    recent: usize,
+) -> Lookup {
+    let terms = terms(query);
+    let wanted = !terms.is_empty() && limit > 0;
+    let mut shelf = Shelf {
+        folders: vaults.len(),
+        writes: vaults.iter().any(|vault| vault.write),
+        ..Shelf::default()
+    };
+    let mut changed: Vec<(SystemTime, String)> = Vec::new();
 
     let mut found: Vec<(usize, Excerpt)> = Vec::new();
     for vault in vaults {
-        for file in note_files(&vault.path) {
-            let Ok(text) = fs::read_to_string(&file) else {
-                continue; // Not UTF-8, or it vanished.
-            };
+        if fs::read_dir(&vault.path).is_err() {
+            continue;
+        }
+        shelf.readable += 1;
+        let (files, capped) = note_files(&vault.path);
+        shelf.notes += files.len();
+        shelf.capped |= capped;
+        for (file, when) in files {
             let title = file
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
                 .unwrap_or_default();
+            if recent > 0 {
+                changed.push((when, title.clone()));
+            }
+            if !wanted {
+                continue;
+            }
+            let Ok(text) = fs::read_to_string(&file) else {
+                continue; // Not UTF-8, or it vanished.
+            };
             let body = strip_front_matter(&text);
             let title_lower = title.to_lowercase();
             let body_lower = body.to_lowercase();
@@ -215,8 +309,77 @@ pub fn search(vaults: &[Vault], query: &str, limit: usize, max_chars: usize) -> 
         }
     }
 
+    changed.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    shelf.recent = changed
+        .into_iter()
+        .map(|(_, title)| shorten(&one_line(&title), MAX_TITLE_CHARS))
+        .filter(|title| !title.is_empty())
+        .take(recent)
+        .collect();
     found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
-    found.into_iter().take(limit).map(|(_, e)| e).collect()
+    Lookup {
+        shelf,
+        excerpts: found.into_iter().take(limit).map(|(_, e)| e).collect(),
+    }
+}
+
+/// Where Symbiont's file tools see the vaults: each one read-only below
+/// this folder, under its own name.
+pub const SANDBOX_FOLDER: &str = "/workspace/notes";
+
+/// Whether a vault's path can be shared with Symbiont's sandbox, whose
+/// entries use `:` to separate their parts.
+pub fn shareable(vault: &Vault) -> bool {
+    vault.path.is_absolute() && vault.path.to_str().is_some_and(|p| !p.contains(':'))
+}
+
+/// The `[sandbox.roots] source_roots` entries that let Symbiont's read-only
+/// file tools (`list_files`, `grep_files`, `read_file`) see the vaults:
+/// `"<vault>:/workspace/notes/<name>:ro"`, one per shareable vault.
+pub fn sandbox_roots(vaults: &[Vault]) -> Vec<String> {
+    let mut taken: Vec<String> = Vec::new();
+    let mut roots = Vec::new();
+    for vault in vaults.iter().filter(|vault| shareable(vault)) {
+        let base: String = vault
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let base = if base.trim_matches('_').is_empty() {
+            "vault".to_string()
+        } else {
+            base
+        };
+        let mut name = base.clone();
+        let mut n = 2;
+        while taken.contains(&name) {
+            name = format!("{base}-{n}");
+            n += 1;
+        }
+        roots.push(format!(
+            "{}:{SANDBOX_FOLDER}/{name}:ro",
+            vault.path.display()
+        ));
+        taken.push(name);
+    }
+    roots
+}
+
+/// Whether `entry` is a `source_roots` entry that AlwaysBot manages.
+pub fn is_sandbox_root(entry: &str) -> bool {
+    entry
+        .split(':')
+        .nth(1)
+        .is_some_and(|dest| dest.starts_with(&format!("{SANDBOX_FOLDER}/")))
 }
 
 fn one_line(text: &str) -> String {
@@ -430,5 +593,121 @@ mod tests {
             "--- not front matter"
         );
         assert_eq!(strip_front_matter("Plain"), "Plain");
+    }
+
+    #[test]
+    fn reports_whether_a_vault_can_be_read() {
+        let (dir, vault) = vault(false);
+        assert_eq!(
+            access(&vault),
+            Access::Readable {
+                notes: 0,
+                capped: false
+            }
+        );
+        note(&vault, "A.md", "apples");
+        note(&vault, "Sub/B.md", "bananas");
+        note(&vault, "AlwaysBot/Memory.md", "- not counted");
+        assert_eq!(
+            access(&vault),
+            Access::Readable {
+                notes: 2,
+                capped: false
+            }
+        );
+
+        let file = Vault {
+            path: dir.path().join("A.md"),
+            write: false,
+        };
+        assert!(matches!(access(&file), Access::Unreadable(_)));
+        let missing = Vault {
+            path: dir.path().join("gone"),
+            write: false,
+        };
+        assert_eq!(access(&missing), Access::Missing);
+    }
+
+    #[test]
+    fn look_up_describes_the_shelf_even_without_a_match() {
+        let (dir, vault) = vault(true);
+        note(&vault, "Old.md", "apples");
+        note(&vault, "New.md", "bananas");
+        let old = fs::File::options()
+            .write(true)
+            .open(vault.path.join("Old.md"))
+            .unwrap();
+        old.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000))
+            .unwrap();
+        let missing = Vault {
+            path: dir.path().join("gone"),
+            write: false,
+        };
+
+        let found = look_up(&[vault.clone(), missing], "can you see my data", 3, 200, 5);
+        assert!(found.excerpts.is_empty());
+        assert_eq!(
+            found.shelf,
+            Shelf {
+                folders: 2,
+                readable: 1,
+                notes: 2,
+                capped: false,
+                recent: vec!["New".to_string(), "Old".to_string()],
+                writes: true,
+            }
+        );
+
+        let found = look_up(std::slice::from_ref(&vault), "bananas", 3, 200, 1);
+        assert_eq!(found.excerpts[0].title, "New");
+        assert_eq!(found.shelf.recent, ["New"]);
+    }
+
+    #[test]
+    fn vaults_become_read_only_sandbox_roots_with_their_own_names() {
+        let vaults = [
+            Vault {
+                path: PathBuf::from("/home/sam/Documents/obsidian-jnotes"),
+                write: true,
+            },
+            Vault {
+                path: PathBuf::from("/srv/wiki/obsidian-jnotes"),
+                write: false,
+            },
+            Vault {
+                path: PathBuf::from("/home/sam/My Notes"),
+                write: false,
+            },
+            Vault {
+                path: PathBuf::from("/home/sam/odd:name"),
+                write: false,
+            },
+            Vault {
+                path: PathBuf::from("relative"),
+                write: false,
+            },
+        ];
+        let roots = sandbox_roots(&vaults);
+        assert_eq!(
+            roots,
+            [
+                "/home/sam/Documents/obsidian-jnotes:/workspace/notes/obsidian-jnotes:ro",
+                "/srv/wiki/obsidian-jnotes:/workspace/notes/obsidian-jnotes-2:ro",
+                "/home/sam/My Notes:/workspace/notes/My_Notes:ro",
+            ]
+        );
+        assert!(roots.iter().all(|root| is_sandbox_root(root)));
+        assert!(!is_sandbox_root("/home/sam/project:/workspace:ro"));
+        assert!(!is_sandbox_root("/x:/workspace/notesy:ro"));
+        assert!(!shareable(&vaults[3]));
+
+        let hidden = [Vault {
+            path: PathBuf::from("/home/sam/.notes"),
+            write: false,
+        }];
+        assert_eq!(
+            sandbox_roots(&hidden),
+            ["/home/sam/.notes:/workspace/notes/_notes:ro"]
+        );
     }
 }

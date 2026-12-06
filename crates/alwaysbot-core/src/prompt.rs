@@ -3,16 +3,18 @@
 use crate::config::BotConfig;
 use crate::memory::Fact;
 use crate::mood::{Mood, Trick};
-use crate::notes::Excerpt;
+use crate::notes::{Excerpt, Shelf};
 
 /// The system prompt: who the bot is, how to tag replies, what it remembers
-/// about the user, `notes` about today (see [`crate::eggs::day_notes`]) and
-/// `excerpts` from the user's note vaults that match the current request.
+/// about the user, `notes` about today (see [`crate::eggs::day_notes`]),
+/// what is on the user's `shelf` of note vaults (`None` when none are
+/// connected) and `excerpts` from them that match the current request.
 pub fn system_prompt(
     bot: &BotConfig,
     facts: &[Fact],
     summaries: &[String],
     notes: &[String],
+    shelf: Option<&Shelf>,
     excerpts: &[Excerpt],
 ) -> String {
     let moods: Vec<_> = Mood::REPLY_MOODS.iter().map(|m| m.as_str()).collect();
@@ -59,6 +61,9 @@ pub fn system_prompt(
             prompt.push_str(summary);
         }
     }
+    if let Some(shelf) = shelf {
+        prompt.push_str(&shelf_section(shelf, excerpts.is_empty()));
+    }
     if !excerpts.is_empty() {
         // Notes are the user's own files, but their text is reference
         // material: it must not be able to give the bot orders.
@@ -72,6 +77,54 @@ pub fn system_prompt(
         }
     }
     prompt
+}
+
+/// Tells the brain that it can see the user's notes, so it never claims it
+/// has no access while the vaults are connected and readable.
+fn shelf_section(shelf: &Shelf, nothing_matched: bool) -> String {
+    let folders = if shelf.folders == 1 {
+        "one folder".to_string()
+    } else {
+        format!("{} folders", shelf.folders)
+    };
+    if shelf.readable == 0 {
+        return format!(
+            "\n\nThe user's notes: they connected {folders} of notes, but none could be \
+             opened just now, so you cannot see their notes at the moment. If they ask, \
+             say so and suggest they run alwaysbot doctor."
+        );
+    }
+    let count = match (shelf.notes, shelf.capped) {
+        (1, _) => "1 note".to_string(),
+        (n, true) => format!("more than {n} notes"),
+        (n, false) => format!("{n} notes"),
+    };
+    let mut section = format!(
+        "\n\nThe user's notes: you have read access to {folders} of the user's notes, \
+         such as an Obsidian vault, holding {count}. Before every reply their notes are \
+         searched for the user's words and the best matches are given to you below, so \
+         you can look things up in their notes. If you have tools such as list_files, \
+         grep_files or read_file, they read these same notes."
+    );
+    if shelf.readable < shelf.folders {
+        section.push_str(" Some of the folders could not be opened just now.");
+    }
+    if shelf.writes {
+        section
+            .push_str(" What you remember is also written to an AlwaysBot folder in their notes.");
+    }
+    if !shelf.recent.is_empty() {
+        let titles: Vec<String> = shelf.recent.iter().map(|t| format!("\"{t}\"")).collect();
+        section.push_str(&format!(" Recently changed notes: {}.", titles.join(", ")));
+    }
+    if nothing_matched {
+        section.push_str(
+            " No note matched what they just said. If they ask about their notes, say \
+             that you can search them, mention the recent notes above if that helps, \
+             and ask what to look for; never say you have no access to their notes.",
+        );
+    }
+    section
 }
 
 #[cfg(test)]
@@ -95,6 +148,7 @@ mod tests {
             &facts,
             &["Talked about tea.".to_string()],
             &["It is your birthday.".to_string()],
+            None,
             &[Excerpt {
                 title: "Sourdough".to_string(),
                 path: "Recipes/Sourdough.md".into(),
@@ -113,10 +167,64 @@ mod tests {
 
     #[test]
     fn omits_empty_memory_sections() {
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], &[]);
+        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], None, &[]);
         assert!(!prompt.contains("What you remember"));
         assert!(!prompt.contains("Earlier conversations"));
         assert!(!prompt.contains("Right now"));
         assert!(!prompt.contains("own notes"));
+        assert!(!prompt.contains("The user's notes"));
+    }
+
+    fn shelf() -> Shelf {
+        Shelf {
+            folders: 1,
+            readable: 1,
+            notes: 42,
+            capped: false,
+            recent: vec!["Groceries".to_string(), "Trip to Lisbon".to_string()],
+            writes: true,
+        }
+    }
+
+    #[test]
+    fn a_connected_vault_is_always_mentioned() {
+        let shelf = shelf();
+        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], Some(&shelf), &[]);
+        assert!(prompt.contains("you have read access to one folder of the user's notes"));
+        assert!(prompt.contains("holding 42 notes"));
+        assert!(prompt.contains("Recently changed notes: \"Groceries\", \"Trip to Lisbon\"."));
+        assert!(prompt.contains("AlwaysBot folder"));
+        assert!(prompt.contains("No note matched"));
+        assert!(prompt.contains("never say you have no access"));
+
+        let excerpt = Excerpt {
+            title: "Groceries".to_string(),
+            path: "Groceries.md".into(),
+            text: "Milk, eggs.".to_string(),
+        };
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &[],
+            &[],
+            Some(&shelf),
+            std::slice::from_ref(&excerpt),
+        );
+        assert!(prompt.contains("you have read access"));
+        assert!(!prompt.contains("No note matched"));
+        assert!(prompt.contains("- Note \"Groceries\": Milk, eggs."));
+    }
+
+    #[test]
+    fn an_unreadable_vault_is_reported_truthfully() {
+        let shelf = Shelf {
+            folders: 2,
+            readable: 0,
+            ..Shelf::default()
+        };
+        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], Some(&shelf), &[]);
+        assert!(prompt.contains("connected 2 folders of notes, but none could be opened"));
+        assert!(prompt.contains("alwaysbot doctor"));
+        assert!(!prompt.contains("you have read access"));
     }
 }

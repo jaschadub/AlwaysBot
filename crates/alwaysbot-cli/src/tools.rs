@@ -12,6 +12,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::permissions::{self, Preset};
 use anyhow::{bail, Context, Result};
 use toml_edit::{value, Array, DocumentMut, Item, Table};
@@ -451,6 +452,60 @@ pub fn ensure_outbound(project: &Path) -> Result<bool> {
     text.push_str(OUTBOUND);
     let path = project.join("symbiont.toml");
     fs::write(&path, text).with_context(|| format!("could not write {}", path.display()))?;
+    Ok(true)
+}
+
+/// The entries of `[sandbox.roots] source_roots` in the project, or `None`
+/// when there is no project.
+pub fn source_roots(project: &Path) -> Option<Vec<String>> {
+    let document = read_project(project).ok()?;
+    let roots = document
+        .get("sandbox")
+        .and_then(|sandbox| sandbox.get("roots"))
+        .and_then(|roots| roots.get("source_roots"))
+        .and_then(Item::as_array);
+    Some(
+        roots
+            .map(|roots| {
+                roots
+                    .iter()
+                    .filter_map(|v| v.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    )
+}
+
+/// Lets Symbiont's read-only file tools see the note vaults: makes the
+/// entries AlwaysBot manages in `[sandbox.roots] source_roots` match the
+/// vaults that exist now, and keeps any entry the user added. Returns
+/// whether the file changed; without a project nothing happens.
+pub fn share_vaults(project: &Path, vaults: &[Vault]) -> Result<bool> {
+    if !project.join("symbiont.toml").exists() {
+        return Ok(false);
+    }
+    // Symbiont refuses to start with a root that does not exist.
+    let present: Vec<Vault> = vaults
+        .iter()
+        .filter(|vault| vault.path.is_dir())
+        .cloned()
+        .collect();
+    let before = source_roots(project).unwrap_or_default();
+    let mut wanted: Vec<String> = before
+        .iter()
+        .filter(|entry| !notes::is_sandbox_root(entry))
+        .cloned()
+        .collect();
+    wanted.extend(notes::sandbox_roots(&present));
+    if wanted == before {
+        return Ok(false);
+    }
+    let mut document = read_project(project)?;
+    let sandbox = child(document.as_table_mut(), "sandbox");
+    let roots = child(sandbox, "roots");
+    roots.set_implicit(false);
+    roots.insert("source_roots", value(wanted.iter().collect::<Array>()));
+    write_project(project, &document)?;
     Ok(true)
 }
 
@@ -959,5 +1014,79 @@ mod tests {
         .unwrap();
         let text = fs::read_to_string(manifest_path(dir.path(), "quote")).unwrap();
         assert!(text.contains("human_approval = true"));
+    }
+
+    #[test]
+    fn shares_vaults_with_the_file_tools_and_keeps_other_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = dir.path().join("symbiont");
+        let vault_dir = dir.path().join("jnotes");
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(&vault_dir).unwrap();
+        let vault = Vault {
+            path: vault_dir.clone(),
+            write: true,
+        };
+        // No project: nothing to do.
+        assert!(!share_vaults(&dir.path().join("none"), std::slice::from_ref(&vault)).unwrap());
+
+        fs::write(
+            project.join("symbiont.toml"),
+            "[sandbox]\n# keep me\ntier = \"landlock\"\n\n[sandbox.roots]\nsource_roots = [\"/srv/code:/workspace/code:ro\"]\n",
+        )
+        .unwrap();
+        let missing = Vault {
+            path: dir.path().join("gone"),
+            write: false,
+        };
+        assert!(share_vaults(&project, &[vault.clone(), missing]).unwrap());
+        let roots = source_roots(&project).unwrap();
+        assert_eq!(
+            roots,
+            [
+                "/srv/code:/workspace/code:ro".to_string(),
+                format!("{}:/workspace/notes/jnotes:ro", vault_dir.display()),
+            ]
+        );
+        let text = fs::read_to_string(project.join("symbiont.toml")).unwrap();
+        assert!(text.contains("# keep me"));
+        // The file parses for Symbiont's own config shape.
+        let parsed: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(parsed["sandbox"]["tier"].as_str(), Some("landlock"));
+
+        // Unchanged vaults change nothing; removing them removes their roots.
+        assert!(!share_vaults(&project, std::slice::from_ref(&vault)).unwrap());
+        assert!(share_vaults(&project, &[]).unwrap());
+        assert_eq!(
+            source_roots(&project).unwrap(),
+            ["/srv/code:/workspace/code:ro"]
+        );
+    }
+
+    #[test]
+    fn adds_a_roots_section_to_a_fresh_project() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("symbiont.toml"),
+            "[sandbox]\ntier = \"landlock\"\n\n[storage]\ntype = \"sqlite\"\n",
+        )
+        .unwrap();
+        let vault = Vault {
+            path: dir.path().to_path_buf(),
+            write: false,
+        };
+        assert!(share_vaults(dir.path(), &[vault]).unwrap());
+        let text = fs::read_to_string(dir.path().join("symbiont.toml")).unwrap();
+        assert!(text.contains("[sandbox.roots]"), "{text}");
+        let parsed: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(
+            parsed["sandbox"]["roots"]["source_roots"][0]
+                .as_str()
+                .unwrap(),
+            notes::sandbox_roots(&[Vault {
+                path: dir.path().to_path_buf(),
+                write: false
+            }])[0]
+        );
     }
 }

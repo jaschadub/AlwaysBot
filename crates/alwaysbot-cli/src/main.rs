@@ -472,6 +472,22 @@ fn memory(paths: &Paths, action: MemoryAction) -> Result<()> {
     Ok(())
 }
 
+/// Says whether the bot can read a vault right now.
+fn print_access(vault: &Vault) {
+    println!("    {}", doctor::describe_access(&notes::access(vault)));
+}
+
+/// Shares the vaults with Symbiont's file tools when a project exists.
+fn share_with_symbiont(paths: &Paths, config: &Config) -> Result<()> {
+    if tools::share_vaults(&paths.symbiont(), &config.memory.vaults)? {
+        println!(
+            "Updated the folders Symbiont's file tools may read (symbiont.toml). \
+             Restart `symbi up` for that to take effect."
+        );
+    }
+    Ok(())
+}
+
 fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Result<()> {
     // Compare folders by their real location, so `~/Notes` and `./Notes` match.
     let resolve = |path: &PathBuf| std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
@@ -492,6 +508,10 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
             });
             config.save(&paths.config())?;
             println!("Connected {}.", path.display());
+            print_access(&Vault {
+                path: path.clone(),
+                write,
+            });
             if write {
                 println!(
                     "Remembered facts and session summaries will also be written to {}.",
@@ -502,6 +522,8 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                     "The bot only reads there. Add --write to let it keep its memory there too."
                 );
             }
+            share_with_symbiont(paths, &config)?;
+            println!("A bot that is already running uses it from your next message on.");
         }
         NotesAction::Remove { path } => {
             let wanted = resolve(&path);
@@ -521,6 +543,7 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                 "Disconnected {}. Your notes were not touched.",
                 path.display()
             );
+            share_with_symbiont(paths, &config)?;
         }
         NotesAction::List => {
             if config.memory.vaults.is_empty() {
@@ -532,12 +555,8 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                 } else {
                     "read only"
                 };
-                let missing = if vault.path.is_dir() {
-                    ""
-                } else {
-                    "  (folder not found)"
-                };
-                println!("  {}  [{mode}]{missing}", vault.path.display());
+                println!("  {}  [{mode}]", vault.path.display());
+                print_access(vault);
             }
         }
         NotesAction::Search { query } => {
@@ -705,7 +724,13 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
             if outbound {
                 println!("  added what the web tools may reach to symbiont.toml ([outbound])");
             }
-            if written.is_empty() && !outbound {
+            let shared = tools::share_vaults(&dir, &config.memory.vaults)?;
+            if shared {
+                println!(
+                    "  let the file tools read your note folders (symbiont.toml, [sandbox.roots])"
+                );
+            }
+            if written.is_empty() && !outbound && !shared {
                 println!(
                     "The Symbiont project in {} is already set up.",
                     dir.display()
@@ -768,7 +793,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
             if message.is_empty() {
-                chat::interactive(brain.as_ref(), &memory, &config).await?;
+                chat::interactive(brain.as_ref(), &memory, &config, &paths.config()).await?;
             } else {
                 chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }

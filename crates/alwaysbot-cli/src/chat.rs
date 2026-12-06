@@ -2,6 +2,7 @@
 //! with the keyboard as microphone and the screen as speaker.
 
 use std::io::Write;
+use std::path::Path;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn};
 use alwaysbot_brain::Brain;
@@ -59,7 +60,14 @@ pub async fn once(brain: &dyn Brain, memory: &Memory, config: &Config, text: &st
 }
 
 /// An interactive chat until the user types `/quit` or closes the input.
-pub async fn interactive(brain: &dyn Brain, memory: &Memory, config: &Config) -> Result<()> {
+/// `config_file` is read before each message, so note folders connected
+/// meanwhile are used.
+pub async fn interactive(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    config_file: &Path,
+) -> Result<()> {
     let session = Uuid::new_v4().to_string();
     let name = &config.bot.name;
     println!(
@@ -83,14 +91,16 @@ pub async fn interactive(brain: &dyn Brain, memory: &Memory, config: &Config) ->
         if matches!(text, "/quit" | "/exit" | "/q") {
             break;
         }
-        match say(brain, memory, config, &session, text).await {
+        let current = config.with_current_notes(config_file);
+        match say(brain, memory, &current, &session, text).await {
             Ok(()) => exchanges += 1,
             // One failed reply should not end the chat.
             Err(e) => eprintln!("{name} could not answer: {e}"),
         }
     }
 
-    if let Err(e) = summarise_session(brain, memory, config, &session, exchanges).await {
+    let current = config.with_current_notes(config_file);
+    if let Err(e) = summarise_session(brain, memory, &current, &session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
     Ok(())

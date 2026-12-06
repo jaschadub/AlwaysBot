@@ -686,8 +686,21 @@ alwaysbot notes list
 ```
 
 Before each reply the bot searches the connected folders for notes that match
-what you said and gives the brain up to three short excerpts. It reads `.md`,
+what you said and gives the brain up to three short excerpts. The brain is
+also told every time that it can read your notes, how many there are and the
+titles of the five most recently changed ones, so "can you see my notes?"
+gets a truthful answer even when no note matches. It reads `.md`,
 `.markdown` and `.txt` files and skips hidden folders such as `.obsidian`.
+
+A face, pet or chat that is already running picks up a newly connected folder
+with your next message. `alwaysbot notes list` and `alwaysbot doctor` say
+whether each folder can be read and how many notes it holds.
+
+With the Symbiont brain, `notes add` (and `symbiont init`) also lets
+Symbiont's read-only file tools (`list_files`, `grep_files`, `read_file`)
+see the folders, under `/workspace/notes/<folder name>`, through
+`[sandbox.roots] source_roots` in `symbiont.toml`. Entries you add there
+yourself are kept. Restart `symbi up` after connecting or removing a folder.
 
 With `--write`, the bot mirrors what it remembers into an `AlwaysBot` folder
 inside the vault: facts in `AlwaysBot/Memory.md` and one journal file per day
