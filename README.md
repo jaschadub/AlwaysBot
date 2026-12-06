@@ -183,6 +183,35 @@ alwaysbot memory forget 3
 alwaysbot memory wipe --yes
 ```
 
+You can also just say it: "remember that I take my coffee black", or "forget
+what I said about coffee".
+
+### Your notes as memory (Obsidian and friends)
+
+Connect any folder of Markdown files: an Obsidian vault, a Logseq graph, a
+file-based wiki, or plain notes.
+
+```sh
+alwaysbot notes add ~/Notes            # the bot may look things up there
+alwaysbot notes add ~/Notes --write    # ...and keep its own memory there too
+alwaysbot notes search sourdough starter
+alwaysbot notes list
+```
+
+Before each reply the bot searches the connected folders for notes that match
+what you said and gives the brain up to three short excerpts. It reads `.md`,
+`.markdown` and `.txt` files and skips hidden folders such as `.obsidian`.
+
+With `--write`, the bot mirrors what it remembers into an `AlwaysBot` folder
+inside the vault: facts in `AlwaysBot/Memory.md` and one journal file per day
+in `AlwaysBot/Journal/`. They are ordinary notes you can read and link to.
+The bot never changes any other file in the vault. It does not read edits you
+make in that folder back into its memory yet; use `alwaysbot memory` or just
+tell it.
+
+The search is by keywords, not meaning, and note text reaches whichever brain
+you use, so connect only folders you are happy to share with that model.
+
 ## Configuration
 
 Everything lives in one folder: `~/.config/alwaysbot`, or `$ALWAYSBOT_HOME`.

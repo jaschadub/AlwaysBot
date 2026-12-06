@@ -4,6 +4,7 @@
 //!
 //! * `[happy]` (any [`Mood`] name) sets the face's expression.
 //! * `[remember: likes green tea]` asks to store a fact in memory.
+//! * `[forget: green tea]` asks to drop matching facts from memory.
 //! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick.
 //!
 //! The parser strips the tags and cuts the remaining text into sentences, so
@@ -22,6 +23,8 @@ pub enum ReplyEvent {
     Sentence(String),
     /// A fact the brain wants to keep across sessions.
     Remember(String),
+    /// Words describing a fact the user wants forgotten.
+    Forget(String),
     /// A trick for the bot to perform.
     Trick(Trick),
 }
@@ -94,6 +97,13 @@ impl ReplyParser {
             let fact = value.trim();
             if !fact.is_empty() {
                 out.push(ReplyEvent::Remember(fact.to_string()));
+            }
+            return true;
+        }
+        if key.eq_ignore_ascii_case("forget") {
+            let what = value.trim();
+            if !what.is_empty() {
+                out.push(ReplyEvent::Forget(what.to_string()));
             }
             return true;
         }
@@ -219,6 +229,18 @@ mod tests {
                 ReplyEvent::Mood(Mood::Excited),
                 ReplyEvent::Trick(Trick::Spin),
                 s("Wheee!"),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_forget_tags() {
+        assert_eq!(
+            parse_all("[neutral] Consider it gone. [forget: green tea] [forget:  ]"),
+            vec![
+                ReplyEvent::Mood(Mood::Neutral),
+                s("Consider it gone."),
+                ReplyEvent::Forget("green tea".to_string()),
             ]
         );
     }

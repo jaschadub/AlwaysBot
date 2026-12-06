@@ -35,7 +35,7 @@ async fn say(
             print!("{sentence} ");
             let _ = std::io::stdout().flush();
         }
-        ReplyEvent::Remember(_) | ReplyEvent::Trick(_) => {}
+        ReplyEvent::Remember(_) | ReplyEvent::Forget(_) | ReplyEvent::Trick(_) => {}
     })
     .await?;
     if started {
@@ -44,6 +44,7 @@ async fn say(
     for event in &events {
         match event {
             ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
+            ReplyEvent::Forget(what) => println!("  (forgot: {what})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
             ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
         }
@@ -89,7 +90,7 @@ pub async fn interactive(brain: &dyn Brain, memory: &Memory, config: &Config) ->
         }
     }
 
-    if let Err(e) = summarise_session(brain, memory, &session, exchanges).await {
+    if let Err(e) = summarise_session(brain, memory, config, &session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
     Ok(())
