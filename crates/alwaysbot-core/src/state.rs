@@ -44,6 +44,8 @@ pub enum Event {
     IdleTimeout,
     /// The user cancelled whatever is going on.
     Cancel,
+    /// The user clicked the bot or typed to it: a sleeping bot wakes up.
+    Touched,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,6 +188,10 @@ impl Machine {
                 self.state = S::Sleeping;
                 Vec::new()
             }
+            (S::Sleeping, E::Touched) => {
+                self.state = S::Idle;
+                Vec::new()
+            }
 
             (S::Listening, E::Cancel) => {
                 self.state = S::Idle;
@@ -319,6 +325,17 @@ mod tests {
         assert_eq!(m.state(), State::Sleeping);
         assert_eq!(m.mood(), Some(Mood::Asleep));
         m.on(Event::WakeWord);
+        assert_eq!(m.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_touch_wakes_a_sleeping_bot_and_nothing_else() {
+        let mut m = Machine::new(false);
+        m.on(Event::IdleTimeout);
+        assert!(m.on(Event::Touched).is_empty());
+        assert_eq!(m.state(), State::Idle);
+        m.on(Event::WakeWord);
+        assert!(m.on(Event::Touched).is_empty());
         assert_eq!(m.state(), State::Listening);
     }
 }

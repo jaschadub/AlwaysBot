@@ -397,6 +397,13 @@ impl VoiceLink {
         self.apply(outputs);
     }
 
+    /// The user clicked the bot or typed to it: wakes it if it nodded off,
+    /// and starts its idle time again.
+    pub fn nudge(&mut self) {
+        let outputs = self.core.event(Event::Touched);
+        self.apply(outputs);
+    }
+
     /// Listens right now, without the wake word.
     pub fn push_to_talk(&mut self) {
         let outputs = self.core.event(Event::PushToTalk);

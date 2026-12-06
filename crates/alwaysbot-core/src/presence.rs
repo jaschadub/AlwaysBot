@@ -96,7 +96,8 @@ impl Presence {
     /// The user did something: a key, a click. Wakes the bot with a start if
     /// it had nodded off.
     pub fn touch(&mut self) {
-        if self.activity == Activity::Idle && self.idle_ticks >= ASLEEP_AFTER {
+        let asleep = self.idle_ticks >= ASLEEP_AFTER || self.voice_state() == Some(State::Sleeping);
+        if self.activity == Activity::Idle && asleep {
             self.startle_ticks = STARTLE_TICKS;
         }
         self.idle_ticks = 0;
@@ -310,6 +311,14 @@ mod tests {
         assert_eq!(bot.mood(), Mood::Asleep);
         bot.set_composing(true);
         assert_eq!(bot.mood(), Mood::Listening);
+    }
+
+    #[test]
+    fn a_touch_startles_a_bot_whose_voice_side_sleeps() {
+        let mut bot = Presence::new();
+        bot.set_voice(Some(view(State::Sleeping)));
+        bot.touch();
+        assert_eq!(bot.mood(), Mood::Surprised);
     }
 
     #[test]
