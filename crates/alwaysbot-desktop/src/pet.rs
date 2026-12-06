@@ -1,0 +1,600 @@
+//! Pet mode: instead of the fixed face, the bot roams the screen with a
+//! body, walking on the floor and on top of windows, and stops to talk when
+//! clicked or spoken to.
+//!
+//! The pet lives in a small see-through window that the app moves around
+//! with it, with room above or below for the chat. Only the pet and its
+//! chat take clicks; the rest of the window lets them through. A window the
+//! size of the screen would be simpler but costs far more to draw. On
+//! Wayland the window sits on the desktop's overlay layer (see
+//! `alwaysbot-layer`), the only way an app may place its own window there;
+//! on X11 it is an ordinary window kept on top.
+//!
+//! How the pet moves is decided in `alwaysbot_core::roam`, on a thread of
+//! its own here, and the page only draws it.
+
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::time::{Duration, Instant};
+
+use alwaysbot_core::roam::{Mind, Pet, PetView, Rect, Scene, PET_HEIGHT, STEPS_PER_SECOND};
+use gtk::prelude::Cast;
+use tauri::{
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
+
+use crate::desk::{self, Desk, X11Screen};
+use crate::Area;
+
+pub const LABEL: &str = "pet";
+
+const STEP: Duration = Duration::from_millis(1000 / STEPS_PER_SECOND as u64);
+/// How often to look where the windows are.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// The pet's window: wide enough for the chat, tall enough for the pet and
+/// a speech bubble while it roams, and for the whole chat when open.
+const BOX_WIDTH: f64 = 320.0;
+const ROAMING_HEIGHT: f64 = 280.0;
+const CHATTING_HEIGHT: f64 = 470.0;
+/// Room above the pet's head for its antenna.
+const HEADROOM: i32 = 8;
+
+/// Where the pet's window is on the screen and how big, in whole logical
+/// pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Frame {
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+    /// No room above the pet: the chat goes below it.
+    pub below: bool,
+}
+
+impl Frame {
+    /// A window around the pet whose feet are at `x`, `y` on a screen this
+    /// big. The pet stands at the bottom, under room for the chat, unless it
+    /// is too close to the top of the screen; then it stands at the top.
+    pub fn around(x: i32, y: i32, screen: (f64, f64), chatting: bool) -> Self {
+        let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
+        let width = (BOX_WIDTH as i32).min(screen_width.max(1));
+        let height = (if chatting {
+            CHATTING_HEIGHT
+        } else {
+            ROAMING_HEIGHT
+        } as i32)
+            .min(screen_height.max(1));
+        let left = (x - width / 2).clamp(0, (screen_width - width).max(0));
+        let below = y - height < 0;
+        let top = if below {
+            (y - PET_HEIGHT as i32 - HEADROOM).clamp(0, (screen_height - height).max(0))
+        } else {
+            y - height
+        };
+        Self {
+            left,
+            top,
+            width,
+            height,
+            below,
+        }
+    }
+}
+
+/// What the page is told: the pet in the window's own coordinates, and the
+/// window's place.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    pub pet: PetView,
+    pub frame: Frame,
+}
+
+/// What the pet's thread hears about.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Input {
+    /// The pet window is up; start moving. Carries the screen's size as far
+    /// as the toolkit knows it, and the X11 screen when on X11.
+    Start {
+        screen: (f64, f64),
+        x11: Option<X11Screen>,
+    },
+    /// The pet window is gone; stop.
+    Stop,
+    /// The user picked the pet up, carries it, let it go: screen points.
+    Grab {
+        x: f64,
+        y: f64,
+    },
+    Carry {
+        x: f64,
+        y: f64,
+    },
+    Drop,
+    /// The chat bubble's place in the pet's window, while it shows.
+    Panel(Option<Area>),
+    /// The pet's chat is open.
+    Chat(bool),
+    /// What the rest of the bot is doing, and the trick it started, if any.
+    Bot {
+        asleep: bool,
+        busy: bool,
+        trick: Option<&'static str>,
+    },
+}
+
+/// The way to the pet's thread.
+pub struct PetLink(Sender<Input>);
+
+impl PetLink {
+    pub fn tell(&self, input: Input) {
+        // A closed channel means the app is shutting down.
+        let _ = self.0.send(input);
+    }
+}
+
+pub fn spawn(app: AppHandle) -> PetLink {
+    let (sender, receiver) = channel();
+    std::thread::spawn(move || run(app, receiver));
+    PetLink(sender)
+}
+
+/// Which parts of the pet window take clicks.
+#[derive(Debug, Clone, PartialEq)]
+enum Shape {
+    /// All of it, while the pet is being carried.
+    Everything,
+    /// Only these areas; none at all when the list is empty.
+    Only(Vec<Rect>),
+}
+
+#[derive(Default)]
+struct Roaming {
+    scene: Scene,
+    pet: Option<Pet>,
+    desk: Option<Box<dyn Desk>>,
+    active: bool,
+    chat: bool,
+    asleep: bool,
+    busy: bool,
+    trick: Option<&'static str>,
+    panel: Option<Area>,
+    shown: Option<Shown>,
+    shape: Option<Shape>,
+}
+
+impl Roaming {
+    fn mind(&self) -> Mind {
+        if self.chat || self.busy {
+            Mind::Attending
+        } else if self.asleep {
+            Mind::Sleepy
+        } else {
+            Mind::Free
+        }
+    }
+
+    fn hear(&mut self, input: Input) {
+        match input {
+            Input::Start { screen, x11 } => {
+                if self.desk.is_none() {
+                    let found = desk::find(crate::control::on_wayland(), x11);
+                    eprintln!("Pet mode: finding windows through {}.", found.name());
+                    self.desk = Some(found);
+                }
+                if self.scene.width <= 0.0 {
+                    (self.scene.width, self.scene.height) = screen;
+                }
+                self.active = true;
+            }
+            Input::Stop => {
+                self.active = false;
+                self.shown = None;
+                self.shape = None;
+            }
+            Input::Grab { x, y } => {
+                if let Some(pet) = &mut self.pet {
+                    pet.grab(x, y);
+                }
+            }
+            Input::Carry { x, y } => {
+                if let Some(pet) = &mut self.pet {
+                    pet.carry(x, y);
+                }
+            }
+            Input::Drop => {
+                if let Some(pet) = &mut self.pet {
+                    pet.drop_down();
+                }
+            }
+            Input::Panel(area) => self.panel = area,
+            Input::Chat(open) => self.chat = open,
+            Input::Bot {
+                asleep,
+                busy,
+                trick,
+            } => {
+                self.asleep = asleep;
+                self.busy = busy;
+                // A trick starts once, however often the face is redrawn.
+                if trick.is_some() && trick != self.trick {
+                    if let (Some(pet), Some(name)) = (&mut self.pet, trick) {
+                        pet.perform(name);
+                    }
+                }
+                self.trick = trick;
+            }
+        }
+    }
+
+    fn look(&mut self) {
+        let Some(sighting) = self.desk.as_mut().and_then(|desk| desk.look()) else {
+            return;
+        };
+        self.scene.windows = sighting.windows;
+        self.scene.fullscreen = sighting.fullscreen;
+        self.scene.floor_margin = sighting.floor_margin;
+        if let Some((width, height)) = sighting.screen {
+            self.scene.width = width;
+            self.scene.height = height;
+        }
+    }
+
+    fn step(&mut self) -> Option<Shown> {
+        if self.scene.width <= 0.0 {
+            return None;
+        }
+        let mind = self.mind();
+        let scene = &self.scene;
+        let pet = self.pet.get_or_insert_with(|| Pet::new(scene, seed()));
+        let view = pet.step(scene, mind);
+        let frame = Frame::around(view.x, view.y, (scene.width, scene.height), self.chat);
+        Some(Shown {
+            pet: PetView {
+                x: view.x - frame.left,
+                y: view.y - frame.top,
+                ..view
+            },
+            frame,
+        })
+    }
+
+    fn wanted_shape(&self, shown: &Shown) -> Shape {
+        if shown.pet.act == "held" {
+            return Shape::Everything;
+        }
+        if shown.pet.hidden {
+            return Shape::Only(Vec::new());
+        }
+        let pet = shown.pet.area();
+        let mut areas = vec![pet];
+        if let Some(panel) = self.panel {
+            let panel = Rect::new(panel.x, panel.y, panel.width, panel.height);
+            areas.push(panel);
+            areas.extend(bridge(pet, panel));
+        }
+        Shape::Only(areas)
+    }
+}
+
+/// The strip between the pet and its chat. Without it the pointer crosses
+/// a gap on its way to the chat, and a desktop where focus follows the mouse
+/// hands the keyboard to the window underneath.
+fn bridge(pet: Rect, panel: Rect) -> Option<Rect> {
+    let (top, bottom) = if panel.y + panel.height <= pet.y {
+        (panel.y + panel.height, pet.y)
+    } else if panel.y >= pet.y + pet.height {
+        (pet.y + pet.height, panel.y)
+    } else {
+        return None;
+    };
+    Some(Rect::new(pet.x, top, pet.width, bottom - top))
+}
+
+fn seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(1, |d| d.as_nanos() as u64)
+}
+
+fn run(app: AppHandle, inputs: Receiver<Input>) {
+    let mut roaming = Roaming::default();
+    let mut next_step = Instant::now();
+    let mut next_look = Instant::now();
+    loop {
+        // Asleep until the pet window opens; then a step every 50 ms. A step
+        // is a little arithmetic; the window only hears of it when the pet
+        // looks different.
+        let input = if roaming.active {
+            match inputs.recv_timeout(next_step.saturating_duration_since(Instant::now())) {
+                Ok(input) => Some(input),
+                Err(RecvTimeoutError::Timeout) => None,
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        } else {
+            match inputs.recv() {
+                Ok(input) => Some(input),
+                Err(_) => return,
+            }
+        };
+        if let Some(input) = input {
+            let carried = matches!(input, Input::Carry { .. });
+            roaming.hear(input);
+            // Follow the mouse at once rather than at the next step.
+            if !carried {
+                continue;
+            }
+        } else {
+            let now = Instant::now();
+            if now >= next_look {
+                roaming.look();
+                next_look = now + LOOK_EVERY;
+            }
+            next_step = now + STEP;
+        }
+        if !roaming.active {
+            continue;
+        }
+        let Some(shown) = roaming.step() else {
+            continue;
+        };
+        let Some(window) = app.get_webview_window(LABEL) else {
+            continue;
+        };
+        let last_frame = roaming.shown.as_ref().map(|shown| shown.frame);
+        if last_frame != Some(shown.frame) {
+            place(&window, last_frame, shown.frame);
+        }
+        if roaming.shown.as_ref() != Some(&shown) {
+            let _ = app.emit_to(LABEL, "pet", &shown);
+        }
+        let shape = roaming.wanted_shape(&shown);
+        if roaming.shape.as_ref() != Some(&shape) {
+            set_shape(&window, shape.clone());
+            roaming.shape = Some(shape);
+        }
+        roaming.shown = Some(shown);
+    }
+}
+
+/// Moves and sizes the pet's window.
+fn place(window: &WebviewWindow, last: Option<Frame>, frame: Frame) {
+    let resized = last.is_none_or(|last| (last.width, last.height) != (frame.width, frame.height));
+    if !crate::control::on_wayland() {
+        if resized {
+            let _ = crate::fix_size(window, (f64::from(frame.width), f64::from(frame.height)));
+        }
+        let _ = window.set_position(LogicalPosition::new(
+            f64::from(frame.left),
+            f64::from(frame.top),
+        ));
+        return;
+    }
+    // A layer window takes the size GTK asks for, and its place from its
+    // margins.
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        let Ok(gtk_window) = target.gtk_window() else {
+            return;
+        };
+        if resized {
+            gtk_window.set_size_request(frame.width, frame.height);
+            gtk_window.resize(frame.width, frame.height);
+        }
+        let _ = alwaysbot_layer::move_to(gtk_window.upcast_ref(), frame.left, frame.top);
+    });
+}
+
+/// Lets clicks through everywhere except where the pet and its chat are.
+fn set_shape(window: &WebviewWindow, shape: Shape) {
+    use gtk::cairo::{RectangleInt, Region};
+    use gtk::prelude::WidgetExt;
+
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(gtk_window) = target.gtk_window() else {
+            return;
+        };
+        match shape {
+            Shape::Everything => gtk_window.input_shape_combine_region(None),
+            Shape::Only(areas) => {
+                let rectangles: Vec<RectangleInt> = areas
+                    .iter()
+                    .map(|area| {
+                        RectangleInt::new(
+                            area.x.floor() as i32,
+                            area.y.floor() as i32,
+                            area.width.ceil() as i32 + 1,
+                            area.height.ceil() as i32 + 1,
+                        )
+                    })
+                    .collect();
+                let region = Region::create_rectangles(&rectangles);
+                gtk_window.input_shape_combine_region(Some(&region));
+            }
+        }
+    });
+}
+
+/// The size of the screen the pet starts on, in logical pixels, and on X11
+/// where that screen is.
+fn screen_of(app: &AppHandle, wayland: bool) -> Result<((f64, f64), Option<X11Screen>), String> {
+    let monitor = match app.primary_monitor().map_err(|e| e.to_string())? {
+        Some(monitor) => monitor,
+        None => app
+            .available_monitors()
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .next()
+            .ok_or("no screen was found")?,
+    };
+    let scale = monitor.scale_factor();
+    let (position, size) = (monitor.position(), monitor.size());
+    let logical = (
+        f64::from(size.width) / scale,
+        f64::from(size.height) / scale,
+    );
+    let x11 = (!wayland).then_some(X11Screen {
+        x: f64::from(position.x),
+        y: f64::from(position.y),
+        scale,
+    });
+    Ok((logical, x11))
+}
+
+/// Opens the pet's window, or shows it again. `failed` is called with the
+/// reason when this desktop cannot have it.
+pub fn open(
+    app: &AppHandle,
+    title: &str,
+    failed: impl FnOnce(String) + Send + 'static,
+) -> Result<(), String> {
+    let wayland = crate::control::on_wayland();
+    let (screen, x11) = screen_of(app, wayland)?;
+    let link = app.state::<PetLink>();
+    if let Some(window) = app.get_webview_window(LABEL) {
+        window.show().map_err(|e| e.to_string())?;
+        link.tell(Input::Start { screen, x11 });
+        return Ok(());
+    }
+    let size = LogicalSize::new(BOX_WIDTH, ROAMING_HEIGHT);
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("pet.html".into()))
+        .title(title)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .resizable(true)
+        .focused(false)
+        .visible(false)
+        .inner_size(size.width, size.height)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let app = app.clone();
+    let target = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let shown = (|| {
+                if wayland {
+                    let gtk_window = target.gtk_window().map_err(|e| e.to_string())?;
+                    alwaysbot_layer::make_layer(gtk_window.upcast_ref(), "alwaysbot-pet")?;
+                }
+                target.show().map_err(|e| e.to_string())
+            })();
+            match shown {
+                Ok(()) => app.state::<PetLink>().tell(Input::Start { screen, x11 }),
+                Err(reason) => {
+                    let _ = target.destroy();
+                    failed(reason);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+pub fn close(app: &AppHandle) {
+    app.state::<PetLink>().tell(Input::Stop);
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.hide();
+    }
+}
+
+#[tauri::command]
+pub fn pet_grab(link: State<'_, PetLink>, x: f64, y: f64) {
+    link.tell(Input::Grab { x, y });
+}
+
+#[tauri::command]
+pub fn pet_carry(link: State<'_, PetLink>, x: f64, y: f64) {
+    link.tell(Input::Carry { x, y });
+}
+
+#[tauri::command]
+pub fn pet_drop(link: State<'_, PetLink>) {
+    link.tell(Input::Drop);
+}
+
+#[tauri::command]
+pub fn pet_panel(link: State<'_, PetLink>, area: Option<Area>) {
+    link.tell(Input::Panel(area));
+}
+
+#[tauri::command]
+pub fn pet_chat(link: State<'_, PetLink>, open: bool) {
+    link.tell(Input::Chat(open));
+}
+
+/// Remembers whether the bot starts as a pet. Kept in a file of its own so
+/// the configuration file stays readable by builds without pet mode.
+pub fn remember(home: &std::path::Path, on: bool) {
+    let file = home.join("desktop-mode");
+    let _ = std::fs::write(file, if on { "pet\n" } else { "face\n" });
+}
+
+pub fn remembered(home: &std::path::Path) -> bool {
+    std::fs::read_to_string(home.join("desktop-mode")).is_ok_and(|mode| mode.trim() == "pet")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: (f64, f64) = (1920.0, 1080.0);
+
+    #[test]
+    fn the_gap_between_pet_and_chat_takes_clicks_too() {
+        let pet = Rect::new(122.0, 176.0, 76.0, 104.0);
+        let above = Rect::new(10.0, 20.0, 300.0, 148.0);
+        assert_eq!(bridge(pet, above), Some(Rect::new(122.0, 168.0, 76.0, 8.0)));
+        let below = Rect::new(10.0, 288.0, 300.0, 150.0);
+        assert_eq!(bridge(pet, below), Some(Rect::new(122.0, 280.0, 76.0, 8.0)));
+        assert_eq!(bridge(pet, Rect::new(0.0, 200.0, 10.0, 10.0)), None);
+    }
+
+    #[test]
+    fn the_mode_is_remembered() {
+        let home = tempfile::tempdir().unwrap();
+        assert!(!remembered(home.path()));
+        remember(home.path(), true);
+        assert!(remembered(home.path()));
+        remember(home.path(), false);
+        assert!(!remembered(home.path()));
+    }
+
+    #[test]
+    fn the_window_sits_over_the_pet_with_room_above() {
+        let frame = Frame::around(1000, 1080, SCREEN, false);
+        assert_eq!(
+            frame,
+            Frame {
+                left: 840,
+                top: 800,
+                width: 320,
+                height: 280,
+                below: false
+            }
+        );
+        // Opening the chat makes room above.
+        let frame = Frame::around(1000, 1080, SCREEN, true);
+        assert_eq!((frame.top, frame.height, frame.below), (610, 470, false));
+    }
+
+    #[test]
+    fn the_window_stays_on_the_screen() {
+        let frame = Frame::around(10, 1080, SCREEN, false);
+        assert_eq!(frame.left, 0);
+        let frame = Frame::around(1915, 1080, SCREEN, false);
+        assert_eq!(frame.left, 1600);
+    }
+
+    #[test]
+    fn near_the_top_the_chat_goes_below_the_pet() {
+        let frame = Frame::around(500, 300, SCREEN, true);
+        assert!(frame.below);
+        assert_eq!(frame.top, 300 - PET_HEIGHT as i32 - HEADROOM);
+        assert!(frame.top + frame.height <= 1080);
+    }
+}

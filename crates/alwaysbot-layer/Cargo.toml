@@ -1,0 +1,23 @@
+[package]
+name = "alwaysbot-layer"
+description = "Puts a GTK window on a Wayland desktop's overlay layer, when the desktop has one"
+version.workspace = true
+edition.workspace = true
+rust-version = "1.92"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The same GTK the desktop window uses.
+gtk = "0.19"
+libloading = "0.8"
+
+# The one crate that may use `unsafe`: it calls into the gtk-layer-shell C
+# library, which has no Rust binding for this GTK version. Everything else
+# in the workspace forbids it.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

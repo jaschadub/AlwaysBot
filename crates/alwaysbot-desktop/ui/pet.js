@@ -1,0 +1,287 @@
+// Pet mode's side of the window: draws the pet where Rust says it is and
+// passes on what the user does. Where the pet goes and what it does is
+// decided in Rust (alwaysbot_core::roam); moods come from the same engine as
+// the face's window.
+
+(() => {
+  "use strict";
+
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+
+  const PET_WIDTH = 76;
+  const PET_HEIGHT = 104;
+  const GAP = 8;
+
+  const pet = document.getElementById("pet");
+  const face = document.getElementById("face");
+  const extra = document.getElementById("extra");
+  const panel = document.getElementById("panel");
+  const nameLabel = document.getElementById("name");
+  const doing = document.getElementById("doing");
+  const log = document.getElementById("log");
+  const say = document.getElementById("say");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const sendButton = document.getElementById("send");
+  const talkButton = document.getElementById("talk");
+  const muteButton = document.getElementById("mute");
+  const dndButton = document.getElementById("dnd");
+
+  const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
+  const KEEP_LINES = 8;
+  const BUBBLE_SECONDS = 8;
+
+  let view = null;
+  // The engine's last face; the pet's own act can override its mood.
+  let bot = null;
+  let busy = false;
+  let stoppable = false;
+  let chatOpen = false;
+  let speaking = false;
+  let bubbleTimer = null;
+  let streaming = null;
+  let lastPanel = "";
+
+  const call = (command, args) =>
+    invoke(command, args).catch((error) => console.error(command, error));
+
+  // ---- Where things are. The window moves with the pet; `view` has the
+  // pet's place in the window and the window's place on the screen.
+
+  function place(next) {
+    view = next;
+    pet.hidden = next.hidden;
+    drawFace();
+    pet.style.transform = `translate(${next.x - PET_WIDTH / 2}px, ${next.y - PET_HEIGHT}px)`;
+    placePanel();
+  }
+
+  // The chat sits above the pet, or below it near the top of the screen;
+  // the window was made the right size for it.
+  function placePanel() {
+    const showing = !panel.hidden && view && !view.hidden;
+    if (!showing) {
+      report(null);
+      return;
+    }
+    const width = panel.offsetWidth;
+    const height = panel.offsetHeight;
+    const x = Math.max(0, Math.min(view.x - width / 2, window.innerWidth - width));
+    const y = view.frame.below ? view.y + GAP : view.y - PET_HEIGHT - GAP - height;
+    panel.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+    report({ x: Math.round(x), y: Math.round(y), width, height });
+  }
+
+  // Tells Rust where the panel is, so that it takes clicks there.
+  function report(area) {
+    const key = JSON.stringify(area);
+    if (key === lastPanel) return;
+    lastPanel = key;
+    call("pet_panel", { area });
+  }
+
+  function showPanel() {
+    panel.classList.toggle("bubble-only", !chatOpen);
+    panel.hidden = !(chatOpen || speaking);
+    placePanel();
+  }
+
+  // ---- Chat
+
+  function openChat() {
+    if (chatOpen) return;
+    chatOpen = true;
+    clearTimeout(bubbleTimer);
+    call("pet_chat", { open: true });
+    call("touch");
+    showPanel();
+    input.focus();
+  }
+
+  function closeChat() {
+    if (!chatOpen) return;
+    chatOpen = false;
+    call("pet_chat", { open: false });
+    showPanel();
+  }
+
+  function addLine(kind, text) {
+    const item = document.createElement("li");
+    item.className = kind;
+    item.textContent = text;
+    log.append(item);
+    while (log.children.length > KEEP_LINES) log.firstElementChild.remove();
+    log.scrollTop = log.scrollHeight;
+    return item;
+  }
+
+  function showBubble() {
+    speaking = true;
+    clearTimeout(bubbleTimer);
+    showPanel();
+  }
+
+  function fadeBubble() {
+    clearTimeout(bubbleTimer);
+    bubbleTimer = setTimeout(() => {
+      speaking = false;
+      showPanel();
+    }, BUBBLE_SECONDS * 1000);
+  }
+
+  function showChat(event) {
+    switch (event.kind) {
+      case "you":
+        streaming = null;
+        say.textContent = "";
+        addLine("you", event.text);
+        break;
+      case "bot":
+        if (streaming) {
+          streaming.textContent += ` ${event.text}`;
+        } else {
+          streaming = addLine("bot", event.text);
+        }
+        say.textContent = streaming.textContent;
+        say.scrollTop = say.scrollHeight;
+        log.scrollTop = log.scrollHeight;
+        showBubble();
+        break;
+      case "note":
+        streaming = null;
+        addLine("note", `(${event.text})`);
+        break;
+      case "done":
+        streaming = null;
+        fadeBubble();
+        break;
+    }
+    placePanel();
+  }
+
+  function drawFace() {
+    // Falling, being carried or performing shows on the face, whatever the
+    // mood. The body does the tricks; only a wink is the face's own.
+    const own = view?.mood;
+    const mood = own ?? bot?.mood ?? "neutral";
+    const classes = [`mood-${mood}`];
+    if (!own && bot?.talking) classes.push("talking");
+    if (bot?.trick === "wink") classes.push("trick-wink");
+    const wanted = classes.join(" ");
+    // Leaving the classes alone keeps a running trick from starting over.
+    if (face.className !== wanted) face.className = wanted;
+    if (view) {
+      const trick = view.trick ? ` trick-${view.trick}` : "";
+      const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick}`;
+      if (pet.className !== wantedPet) pet.className = wantedPet;
+    }
+    extra.textContent = EXTRAS[mood] ?? "";
+  }
+
+  function showFace(next) {
+    bot = next;
+    drawFace();
+    nameLabel.textContent = next.name;
+    document.title = next.name;
+    const muted = Boolean(next.voice?.muted);
+    doing.textContent = next.dnd
+      ? `· do not disturb (${next.dnd})`
+      : `· ${next.doing}${muted ? " · mic off" : ""}`;
+    talkButton.hidden = !next.voice;
+    muteButton.hidden = !next.voice;
+    muteButton.setAttribute("aria-pressed", String(muted));
+    if (next.voice) talkButton.title = `Talk now (or say "${next.voice.wake_phrase}")`;
+    dndButton.setAttribute("aria-pressed", String(Boolean(next.dnd)));
+    busy = next.busy;
+    stoppable = next.stoppable;
+    sendButton.textContent = busy ? "Stop" : "Send";
+  }
+
+  // ---- The mouse: a click opens the chat, a drag carries the pet.
+
+  let press = null;
+  const onScreen = (x, y) => ({ x: x + view.frame.left, y: y + view.frame.top });
+  let carryFrame = 0;
+  let carryTo = null;
+
+  pet.addEventListener("mousedown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    press = { x: event.clientX, y: event.clientY, moved: false };
+  });
+
+  document.addEventListener("mousemove", (event) => {
+    if (!press) return;
+    if (!press.moved) {
+      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4) return;
+      press.moved = true;
+      call("pet_grab", onScreen(press.x, press.y));
+    }
+    carryTo = onScreen(event.clientX, event.clientY);
+    if (!carryFrame) {
+      carryFrame = requestAnimationFrame(() => {
+        carryFrame = 0;
+        if (carryTo) call("pet_carry", carryTo);
+      });
+    }
+  });
+
+  document.addEventListener("mouseup", () => {
+    if (!press) return;
+    const moved = press.moved;
+    press = null;
+    if (moved) {
+      call("pet_drop");
+    } else if (chatOpen) {
+      closeChat();
+    } else {
+      openChat();
+    }
+  });
+
+  // ---- Controls
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (busy) {
+      call("cancel");
+      return;
+    }
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    call("send", { text });
+  });
+
+  let wasComposing = false;
+  input.addEventListener("input", () => {
+    const composing = input.value.length > 0;
+    if (composing !== wasComposing) {
+      wasComposing = composing;
+      call("composing", { on: composing });
+    }
+  });
+
+  talkButton.addEventListener("click", () => call("talk"));
+  muteButton.addEventListener("click", () => call("toggle_mute"));
+  dndButton.addEventListener("click", () => call("toggle_dnd"));
+  document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  document.getElementById("window").addEventListener("click", () => call("set_pet", { on: false }));
+  document.getElementById("close").addEventListener("click", closeChat);
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (busy || stoppable) call("cancel");
+    else closeChat();
+  });
+
+  new ResizeObserver(placePanel).observe(panel);
+
+  listen("pet", (event) => place(event.payload));
+  listen("face", (event) => showFace(event.payload));
+  listen("chat", (event) => showChat(event.payload));
+  listen("open-chat", openChat);
+
+  call("refresh");
+})();
