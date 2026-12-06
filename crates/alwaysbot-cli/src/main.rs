@@ -2,6 +2,7 @@
 
 mod chat;
 mod doctor;
+mod face;
 mod paths;
 mod scaffold;
 mod voice;
@@ -55,6 +56,8 @@ enum Command {
         /// Send one message and exit; without it an interactive chat starts
         message: Vec<String>,
     },
+    /// Show the bot's face in the terminal, with a chat that opens as you type
+    Face,
     /// Talk to your bot out loud: wake word, microphone and speakers
     Listen,
     /// Teach the bot its wake word from your own voice
@@ -529,6 +532,11 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             } else {
                 chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
+        }
+        Command::Face => {
+            let memory = Memory::open(&paths.memory())?;
+            let brain = alwaysbot_brain::build(&config.brain);
+            face::run(&paths, &config, brain.as_ref(), &memory).await?;
         }
         Command::Listen => {
             let memory = Memory::open(&paths.memory())?;
