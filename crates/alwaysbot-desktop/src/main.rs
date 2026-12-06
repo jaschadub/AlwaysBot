@@ -6,6 +6,7 @@ mod desk;
 mod engine;
 mod pet;
 mod settings;
+mod theme;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -140,6 +141,15 @@ fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String
             gtk_window.input_shape_combine_region(Some(&region));
         })
         .map_err(|e| e.to_string())
+}
+
+/// Light or dark, following the desktop.
+struct CurrentTheme(std::sync::Mutex<theme::Theme>);
+
+/// The look the pages should have now; later changes come as `theme` events.
+#[tauri::command]
+fn current_theme(theme: State<'_, CurrentTheme>) -> theme::Theme {
+    *theme.0.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// What this desktop does not let the app do, in words for the user.
@@ -525,6 +535,16 @@ fn main() {
                     eprintln!("{line}");
                 }
                 app.manage(notices);
+                let handle = app.handle().clone();
+                let now = theme::watch(move |theme| {
+                    *handle
+                        .state::<CurrentTheme>()
+                        .0
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = theme;
+                    let _ = handle.emit("theme", theme);
+                });
+                app.manage(CurrentTheme(std::sync::Mutex::new(now)));
                 if start_as_pet {
                     set_pet_mode(app.handle(), true);
                 }
@@ -551,7 +571,8 @@ fn main() {
                 pet::pet_carry,
                 pet::pet_drop,
                 pet::pet_panel,
-                pet::pet_chat
+                pet::pet_chat,
+                current_theme
             ])
             .run(tauri::generate_context!());
     if let Err(e) = result {

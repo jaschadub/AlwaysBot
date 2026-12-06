@@ -6,6 +6,7 @@
   --dim: #8a90a0;
   --accent: #5fd6e6;
   --bad: #ff8a8a;
+  --field: #14161c;
   color-scheme: dark;
   font-family: system-ui, "Segoe UI", "Noto Sans", sans-serif;
   font-size: 14px;
@@ -69,7 +70,7 @@ textarea {
   padding: 8px 10px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #14161c;
+  background: var(--field);
   color: var(--text);
   font: inherit;
 }
@@ -172,4 +173,17 @@ footer {
 fieldset[hidden],
 div[hidden] {
   display: none;
+}
+
+/* Light desktops (see theme.js). */
+:root[data-theme="light"] {
+  --bg: #f3f4f8;
+  --panel: #ffffff;
+  --line: #d3d7e0;
+  --text: #1d2130;
+  --dim: #5d6474;
+  --accent: #128596;
+  --bad: #c62828;
+  --field: #ffffff;
+  color-scheme: light;
 }

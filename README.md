@@ -182,6 +182,13 @@ face: three more buttons appear for talking right now, switching the
 microphone off and stopping, and the tray gains a microphone switch. Start it
 with `--no-voice` to keep it silent.
 
+The face, its chat and the settings are light or dark as your desktop is
+set, and follow a change at once. The choice is read from the GNOME interface
+settings (`color-scheme`, else a GTK theme with "dark" in its name), which
+Ubuntu's Appearance settings write; elsewhere set it with `gsettings set
+org.gnome.desktop.interface color-scheme prefer-light` (or `prefer-dark`).
+With nothing chosen it stays dark.
+
 Only the head, its caption and the speech bubble take clicks; the see-through
 area around them lets clicks through to the window underneath.
 

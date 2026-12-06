@@ -455,7 +455,7 @@ body.pet-page {
 #pet.trick-dance .rig {
   animation:
     sway 0.5s ease-in-out 0s 4,
-    hop 0.5s ease-out 2s 4,
+    leap 0.5s ease-out 2s 4,
     twirl 1s ease-in-out 4s 2,
     bop 0.5s ease-in-out 6s 4;
 }
@@ -505,7 +505,7 @@ body.pet-page {
   transform: rotate(-100deg);
 }
 #pet.trick-bounce .rig {
-  animation: hop 0.5s ease-out 0s 6;
+  animation: leap 0.5s ease-out 0s 6;
 }
 #pet.trick-bounce .arm.left {
   animation: flap 0.25s ease-in-out 0s 12;
@@ -549,7 +549,7 @@ body.pet-page {
     transform: translate(5px, -2px) rotate(7deg);
   }
 }
-@keyframes hop {
+@keyframes leap {
   0%,
   100% {
     transform: scale(1.06, 0.92);
@@ -714,6 +714,33 @@ body.pet-page {
   50% {
     transform: rotate(130deg);
   }
+}
+
+/* Light desktops (see theme.js): a pale robot with grey joints. */
+:root[data-theme="light"] #pet {
+  --dark: #eef1f6;
+  --metal: #b9bfcb;
+}
+:root[data-theme="light"] #pet .head,
+:root[data-theme="light"] #pet .torso {
+  box-shadow: 0 1px 5px rgb(0 0 0 / 28%);
+}
+:root[data-theme="light"] #pet .light,
+:root[data-theme="light"] #pet .antenna::after,
+:root[data-theme="light"] #pet .notes span {
+  filter: brightness(0.8) saturate(1.5);
+}
+:root[data-theme="light"] #pet .leg::after {
+  background: #9aa1ae;
+}
+:root[data-theme="light"] #panel {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+}
+:root[data-theme="light"] #tools button {
+  background: rgb(0 0 0 / 6%);
+}
+:root[data-theme="light"] #tools button:hover {
+  background: rgb(0 0 0 / 12%);
 }
 
 @media (prefers-reduced-motion: reduce) {
