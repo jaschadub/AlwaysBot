@@ -5,6 +5,10 @@ across sessions, can stay quiet when you ask, and runs inside
 [Symbiont](https://symbiont.dev) so you decide what it may touch on your
 machine.
 
+<p align="center">
+  <img src="docs/images/hero.png" width="900" alt="AlwaysBot's face window in the dark and light looks, with a happy face and its last answer underneath, and the bot as a desktop pet: the robot and Ferris the crab, each with a speech bubble">
+</p>
+
 > **Status: early.** The brains, memory, do-not-disturb, personality and text
 > chat work today, and the bot has a face in the terminal and in a small
 > desktop window, which can also leave it and roam your screen as a
@@ -230,6 +234,20 @@ tricks, driven by the same behaviour as the terminal face.
   echo cancelling, the hotkey and quiet hours. Saving takes effect at once; everything else stays in the
   configuration file.
 
+<p align="center">
+  <img src="docs/images/chat.png" width="560" alt="The face window opened into a chat, in the dark and the light look: questions about the weather and a fact to remember, with the bot's answers">
+</p>
+
+Every mood, drawn by the same behaviour as the terminal face:
+
+<p align="center">
+  <img src="docs/images/face-moods.png" width="840" alt="The face window in each mood: neutral, happy, excited, listening, thinking, surprised, confused, sad, angry, sleepy, asleep with do-not-disturb on, and neutral in the light look">
+</p>
+
+<p align="center">
+  <img src="docs/images/settings.png" width="700" alt="The settings window: name, personality, location and easter eggs; which brain answers and its fallback, the model, the tools preset and the voice">
+</p>
+
 Building it needs Rust 1.92 or newer and the WebKitGTK libraries (Debian/Ubuntu:
 `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`).
 Once [voice](#voice) is set up the window hears and speaks like the terminal
@@ -306,6 +324,10 @@ full screen. Click it to talk (it stops and turns to you, and its answers
 show in a bubble above it); drag it to carry it somewhere else. Voice works
 as with the window.
 
+<p align="center">
+  <img src="docs/images/pet-dance.gif" width="480" alt="The robot and Ferris the crab doing their dance with music notes">
+</p>
+
 Switch it on and off from the tray ("Pet mode on/off"), with
 `alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
 chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
@@ -324,6 +346,14 @@ The pet is the robot by default; choose another look in the settings window
 ("Pet", with a moving preview) or with `alwaysbot character use ferris`.
 AlwaysBot ships with the robot and Ferris, the Rust crab, who walks sideways
 and snips its claws. `alwaysbot character list` shows them all.
+
+<p align="center">
+  <img src="docs/images/pet-poses.png" width="900" alt="The robot in the dark look and Ferris in the light look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">
+</p>
+
+<p align="center">
+  <img src="docs/images/character-picker.png" width="360" alt="The Pet section of the settings window with Ferris chosen and a moving preview of it">
+</p>
 
 Make your own: a character pack is a folder with a `character.toml` and a few
 pictures, one per moving part (body, arms or claws, legs). AlwaysBot moves
@@ -540,6 +570,10 @@ The question shows in the desktop face's chat with **Allow** and **Deny**
 buttons, along with what the model wants to send:
 
 > Pixel wants to use set_light (room: kitchen). Allow it?
+
+<p align="center">
+  <img src="docs/images/ask-first.png" width="560" alt="The chat in the dark and light look with a question from the bot, wanting to use set_light for the kitchen, and Allow and Deny buttons">
+</p>
 
 Answer with a button, by typing yes or no, or out loud: with a voice the bot
 says "May I use set light? Say yes or no." and listens once it has said it.
