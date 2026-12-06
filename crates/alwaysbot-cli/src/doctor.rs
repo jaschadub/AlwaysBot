@@ -280,7 +280,8 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         assert!(listening(&format!("http://127.0.0.1:{port}/v1")));
         drop(listener);
-        assert!(!listening(&format!("http://127.0.0.1:{port}/v1")));
+        // Not the port just freed: another test may be handed it at once.
+        assert!(!listening("http://127.0.0.1:1/v1"));
         assert!(!listening("not a url"));
     }
 
