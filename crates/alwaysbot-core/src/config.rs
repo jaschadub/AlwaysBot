@@ -222,9 +222,13 @@ impl BrainConfig {
     }
 
     /// Gives a coding agent whose table names no command, only a model,
-    /// its usual command.
+    /// its usual command, and brings a command saved as an earlier default
+    /// up to date.
     fn fill_commands(&mut self) {
         let usual = BrainConfig::default();
+        if self.claude_code.command == OLD_CLAUDE_CODE_COMMAND {
+            self.claude_code.command = usual.claude_code.command.clone();
+        }
         for kind in BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent()) {
             let agent = self.cli_agent_mut(kind).expect("cli brain kind");
             if agent.command.is_empty() {
@@ -418,6 +422,18 @@ const CODEX_MODELS: [AgentModel; 3] = [
 /// Cursor's models depend on the plan, so only its own choice is offered.
 const CURSOR_MODELS: [AgentModel; 1] = [model("", "Cursor's own default")];
 
+/// Claude Code's default command before it replaced Claude Code's own
+/// instructions. Files that still hold it get the current one.
+const OLD_CLAUDE_CODE_COMMAND: [&str; 7] = [
+    "claude",
+    "-p",
+    "{prompt}",
+    "--append-system-prompt",
+    "{system}",
+    "--output-format",
+    "text",
+];
+
 impl CliAgentConfig {
     fn from_args(args: &[&str], model: &str) -> Self {
         Self {
@@ -432,7 +448,9 @@ impl CliAgentConfig {
                 "claude",
                 "-p",
                 "{prompt}",
-                "--append-system-prompt",
+                // Replaces Claude Code's own instructions, so the bot does
+                // not answer as a coding assistant.
+                "--system-prompt",
                 "{system}",
                 "--output-format",
                 "text",
@@ -868,6 +886,36 @@ mod tests {
         "#;
         let config: Config = toml::from_str(text).unwrap();
         assert_eq!(config.brain.model(BrainKind::ClaudeCode), "");
+    }
+
+    #[test]
+    fn an_old_claude_code_command_is_brought_up_to_date() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let old = r#"
+            [brain.claude_code]
+            command = ["claude", "-p", "{prompt}", "--append-system-prompt", "{system}", "--output-format", "text"]
+        "#;
+        std::fs::write(&path, old).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(
+            config.brain.claude_code.command,
+            CliAgentConfig::claude_code().command
+        );
+        assert!(config
+            .brain
+            .claude_code
+            .command
+            .contains(&"--system-prompt".to_string()));
+
+        // A command the user changed is theirs.
+        let own = "[brain.claude_code]\ncommand = [\"claude\", \"-p\", \"{prompt}\"]\n";
+        std::fs::write(&path, own).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(
+            config.brain.claude_code.command,
+            ["claude", "-p", "{prompt}"]
+        );
     }
 
     #[test]

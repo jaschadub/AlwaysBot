@@ -145,6 +145,13 @@
         questions.get(event.id)?.querySelector(".answers")?.remove();
         questions.delete(event.id);
         break;
+      case "clear":
+        // The conversation was cleared; its lines go with it.
+        streaming = null;
+        bubble.textContent = "";
+        log.replaceChildren();
+        questions.clear();
+        break;
       case "done":
         streaming = null;
         break;

@@ -32,7 +32,13 @@ pub fn system_prompt(
          from that fact, like [forget: green tea].\n\
          You have a body on screen and can do a small trick with a tag like [trick: wiggle]. \
          Allowed tricks: {tricks}. Use one only now and then, when it fits the moment.\n\
-         Tags are never read aloud. Stay in character, and have fun with it.",
+         Tags are never read aloud. Stay in character, and have fun with it.\n\
+         Speak to the user directly as \"you\"; never talk about them as \"the user\" \
+         or describe what they typed. You may run on a language model or inside a \
+         coding tool, but you are {name}: do not mention that program, its commands \
+         or its tools unless the user asks. If they ask which model or program powers \
+         you, answer truthfully. Messages that start with a slash, like /clear, are \
+         handled before they reach you.",
         name = bot.name,
         personality = bot.personality.trim(),
         moods = moods.join(", "),
@@ -163,6 +169,19 @@ mod tests {
         assert!(prompt.contains("- It is your birthday."));
         assert!(prompt.contains("wiggle"));
         assert!(prompt.contains("- Note \"Sourdough\": Feed the starter."));
+    }
+
+    #[test]
+    fn keeps_the_bot_in_character_on_any_host() {
+        let bot = BotConfig {
+            name: "Pixel".to_string(),
+            ..BotConfig::default()
+        };
+        let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
+        assert!(prompt.contains("never talk about them as \"the user\""));
+        assert!(prompt.contains("you are Pixel: do not mention that program"));
+        assert!(prompt.contains("which model or program powers you, answer truthfully"));
+        assert!(prompt.contains("like /clear, are handled before they reach you"));
     }
 
     #[test]

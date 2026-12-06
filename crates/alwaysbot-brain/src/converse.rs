@@ -2,6 +2,7 @@
 //! memory, stream the brain's reply through the parser, and store the result.
 
 use alwaysbot_core::clock;
+use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
@@ -31,6 +32,9 @@ pub enum TurnError {
 /// `on_event` receives each mood, sentence and remembered fact as soon as the
 /// stream produces it, so a front end can speak while the brain still writes.
 /// The exchange is stored only when the brain succeeds.
+///
+/// A chat command such as `/clear` (see [`commands`]) is handled here and
+/// never reaches the brain; it is not stored either.
 pub async fn take_turn(
     brain: &dyn Brain,
     memory: &Memory,
@@ -49,6 +53,19 @@ pub async fn take_turn(
     };
     let mut parser = ReplyParser::new();
     let mut events = Vec::new();
+
+    if let Some(command) = commands::parse(user_text) {
+        let cleared = match command {
+            Command::Clear => memory.clear_conversation()?,
+            Command::Help | Command::Unknown(_) => 0,
+        };
+        let reply = commands::reply(&command, cleared);
+        for event in parser.push(&reply).into_iter().chain(parser.finish()) {
+            on_event(&event);
+            events.push(event);
+        }
+        return Ok(events);
+    }
 
     let egg = config
         .bot
@@ -69,6 +86,12 @@ pub async fn take_turn(
         // The clock comes first: every brain knows the time without a tool.
         let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
         day.extend(clock::place_note(&config.bot.location));
+        // While the history does not reach back past a clear, the brain is
+        // told about it, so "was it cleared?" gets a true answer.
+        let full = config.memory.history_turns.saturating_mul(2);
+        if let Some(at) = memory.cleared_at()?.filter(|_| history.len() < full) {
+            day.push(commands::cleared_note(&at.with_timezone(&Local), &now));
+        }
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {
@@ -168,12 +191,17 @@ pub async fn summarise_session(
     if exchanges < 2 {
         return Ok(false);
     }
+    let history = memory.recent_turns(exchanges)?;
+    // A /clear in the session may have left too little to sum up.
+    if history.len() < 4 {
+        return Ok(false);
+    }
     let request = BrainRequest {
         system: "You write one or two plain sentences that summarise a conversation between \
                  a user and their desktop companion, for the companion's own memory. \
                  No tags, no preamble."
             .to_string(),
-        history: memory.recent_turns(exchanges)?,
+        history,
         user: "Summarise our conversation above.".to_string(),
     };
     let (sink, _chunks) = unbounded_channel();
@@ -286,6 +314,90 @@ mod tests {
         let result = take_turn(&brain, &memory, &config, "s1", "Do a barrel roll!", |_| {}).await;
         assert!(result.is_err());
         assert_eq!(brain.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn clear_is_handled_without_the_brain_and_the_brain_hears_of_it() {
+        let brain = Scripted::new(&["[happy] Hi Sam."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "I'm Sam", |_| {})
+            .await
+            .unwrap();
+        memory.remember("name is Sam").unwrap();
+
+        let events = take_turn(&brain, &memory, &config, "s1", "/clear", |_| {})
+            .await
+            .unwrap();
+        assert_eq!(events[0], ReplyEvent::Mood(Mood::Happy));
+        assert!(spoken_text(&events).contains("I cleared our conversation"));
+        assert_eq!(
+            brain.seen.lock().unwrap().len(),
+            1,
+            "the brain never saw /clear"
+        );
+        assert!(memory.recent_turns(10).unwrap().is_empty());
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+
+        // The next turn starts fresh, and the brain knows why.
+        take_turn(&brain, &memory, &config, "s1", "was it cleared?", |_| {})
+            .await
+            .unwrap();
+        let requests = brain.seen.lock().unwrap();
+        assert!(requests[1].history.is_empty());
+        assert!(requests[1].system.contains("cleared your conversation at"));
+        assert!(requests[1].system.contains("- name is Sam"));
+    }
+
+    #[tokio::test]
+    async fn the_clear_drops_out_of_the_prompt_once_the_history_is_full() {
+        let brain = Scripted::new(&["[happy] Sure."]);
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+        config.memory.history_turns = 1;
+        take_turn(&brain, &memory, &config, "s1", "/clear", |_| {})
+            .await
+            .unwrap();
+        for text in ["one", "two"] {
+            take_turn(&brain, &memory, &config, "s1", text, |_| {})
+                .await
+                .unwrap();
+        }
+        let requests = brain.seen.lock().unwrap();
+        assert!(requests[0].system.contains("cleared your conversation"));
+        assert!(!requests[1].system.contains("cleared your conversation"));
+    }
+
+    #[tokio::test]
+    async fn help_and_unknown_commands_are_answered_locally() {
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let help = take_turn(&brain, &memory, &config, "s1", "/help", |_| {})
+            .await
+            .unwrap();
+        assert!(spoken_text(&help).contains("/clear"));
+        let unknown = take_turn(&brain, &memory, &config, "s1", "/compact", |_| {})
+            .await
+            .unwrap();
+        assert_eq!(unknown[0], ReplyEvent::Mood(Mood::Confused));
+        assert!(spoken_text(&unknown).contains("/help"));
+        assert!(brain.seen.lock().unwrap().is_empty());
+        // Commands are not part of the conversation.
+        assert!(memory.recent_turns(5).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_session_cleared_near_its_end_is_not_summarised() {
+        let brain = Scripted::new(&["[neutral] We talked."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        memory.add_turn("s1", Role::User, "hi").unwrap();
+        memory.add_turn("s1", Role::Bot, "hello").unwrap();
+        assert!(!summarise_session(&brain, &memory, &config, "s1", 3)
+            .await
+            .unwrap());
+        assert!(brain.seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -433,6 +545,10 @@ mod tests {
         let brain = Scripted::new(&["[neutral] We talked about tea."]);
         let memory = Memory::in_memory().unwrap();
         let config = Config::default();
+        for i in 0..3 {
+            memory.add_turn("s1", Role::User, &format!("q{i}")).unwrap();
+            memory.add_turn("s1", Role::Bot, &format!("a{i}")).unwrap();
+        }
         assert!(!summarise_session(&brain, &memory, &config, "s1", 1)
             .await
             .unwrap());
