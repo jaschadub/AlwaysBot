@@ -7,6 +7,7 @@ mod echotest;
 mod face;
 mod paths;
 mod scaffold;
+mod setup;
 mod tools;
 mod voice;
 
@@ -320,7 +321,7 @@ fn ask(question: &str, default: &str) -> Result<String> {
     Ok(if answer.is_empty() { default } else { answer }.to_string())
 }
 
-fn init(
+async fn init(
     paths: &Paths,
     mut config: Config,
     name: Option<String>,
@@ -358,8 +359,11 @@ fn init(
     if config.bot.born.is_none() {
         config.bot.born = Some(Local::now().date_naive());
     }
+    let mut todo = Vec::new();
     if let Some(kind) = brain {
         set_brain(&mut config, kind, None, false);
+    } else if first_setup {
+        todo = setup::choose_local_model(&mut config, interactive).await?;
     }
     config.save(&paths.config())?;
 
@@ -374,7 +378,21 @@ fn init(
     {
         println!("Next: `alwaysbot symbiont init`, then `alwaysbot doctor`.");
     } else {
-        println!("Next: `alwaysbot chat`.");
+        for line in &todo {
+            println!("{line}");
+        }
+        let then = if todo.is_empty() {
+            "Next"
+        } else {
+            "After that"
+        };
+        println!("{then}: `alwaysbot chat`.");
+        if config.brain.kind == BrainKind::Direct && first_setup {
+            println!(
+                "For tools such as the weather, under permissions you control: \
+                 `alwaysbot brain set symbiont`, then `alwaysbot symbiont init`."
+            );
+        }
     }
     Ok(())
 }
@@ -860,7 +878,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             persona,
             personality,
             brain,
-        } => init(&paths, config, name, persona, personality, brain)?,
+        } => init(&paths, config, name, persona, personality, brain).await?,
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);

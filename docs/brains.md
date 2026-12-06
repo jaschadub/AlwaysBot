@@ -17,8 +17,8 @@ you ─► AlwaysBot (name, memory, do-not-disturb, moods)
 
 | Brain | What it is | Where the thinking happens | Tools |
 |---|---|---|---|
-| `symbiont` (default) | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md) |
-| `direct` | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, or a cloud API | No |
+| `symbiont` | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md) |
+| `direct` (default) | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, or a cloud API | No |
 | `claude-code` | The `claude` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
 | `codex` | The `codex` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
 | `cursor` | The `cursor-agent` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
@@ -27,6 +27,10 @@ For a bot that never leaves your machine, use `direct` or `symbiont` with a
 local model; see [Running fully local](local.md).
 
 ## A local model, no Symbiont
+
+This is what a new install uses. The desktop's [first start](install.md#first-start)
+and `alwaysbot init` find the models already on your computer (Ollama,
+LM Studio, llama.cpp, vLLM, Jan) and point the bot at one. By hand:
 
 ```sh
 ollama pull gemma4:12b
@@ -59,7 +63,7 @@ The `direct` brain speaks to any OpenAI-compatible endpoint. Point
 environment variable that holds your key in `api_key_env` (the key itself
 never goes in the configuration file).
 
-## Symbiont (the default)
+## Symbiont
 
 Requires [`symbi`](https://github.com/ThirdKeyAI/symbiont) 3.0 and its Linux
 Landlock prerequisites (`symbi doctor` checks them).

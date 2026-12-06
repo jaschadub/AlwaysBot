@@ -8,8 +8,8 @@ name = "Pixel"
 personality = "You are curious, warm and a little playful."
 
 [brain]
-kind = "symbiont"
-fallback = "direct"     # optional: used when the main brain cannot be reached
+kind = "direct"         # the default for a new install; "symbiont" adds tools
+fallback = "claude-code" # optional: used when the main brain cannot be reached
 
 [brain.direct]
 base_url = "http://127.0.0.1:11434/v1"
@@ -23,7 +23,7 @@ model = "haiku"         # "" leaves it to the agent; a command may place it with
 A fallback is only used when the main brain cannot be reached at all. A request
 that Symbiont refused is never retried on another brain.
 
-`alwaysbot init` writes this file, the desktop settings window edits the
+`alwaysbot init` or the desktop's [first start](install.md#first-start) writes this file, the desktop settings window edits the
 settings people change most, and `alwaysbot doctor` checks it. The pages on
 [voice](voice.md#tuning), [brains](brains.md), [tools](tools.md),
 [memory and notes](memory.md) and [do-not-disturb](personality.md#do-not-disturb)

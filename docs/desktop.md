@@ -19,8 +19,9 @@ tricks, driven by the same behaviour as the terminal face.
   it opens into a chat. Esc closes it again, or stops a reply that is taking
   too long.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
-- The tray icon brings it back, opens the chat, switches do-not-disturb and
-  quits.
+- The tray icon brings it back, opens the chat, switches do-not-disturb,
+  finds a model on this computer (the [first start](install.md#first-start)
+  window) and quits.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with

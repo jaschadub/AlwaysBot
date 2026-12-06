@@ -7,6 +7,7 @@ mod engine;
 mod icon;
 mod pet;
 mod settings;
+mod setup;
 mod theme;
 
 use alwaysbot_core::paths::Paths;
@@ -267,6 +268,63 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Whether the welcome window was opened because this is the first start.
+struct FirstRun(bool);
+
+#[tauri::command]
+async fn setup_scan(first: State<'_, FirstRun>) -> Result<setup::SetupPage, String> {
+    let first_run = first.0;
+    let (_, config) = load_config()?;
+    Ok(setup::page(&config, first_run).await)
+}
+
+/// Downloads a model through Ollama, sending `setup-download` events as it
+/// goes.
+#[tauri::command]
+async fn setup_download(app: AppHandle, base_url: String, model: String) -> Result<(), String> {
+    setup::download(&base_url, &model, |progress| {
+        let _ = app.emit_to("setup", "setup-download", progress);
+    })
+    .await
+}
+
+#[tauri::command]
+async fn setup_hello(name: String, base_url: String, model: String) -> Result<String, String> {
+    setup::hello(&name, &base_url, &model).await
+}
+
+/// Saves the picks, restarts the engine with them and opens the chat.
+#[tauri::command]
+fn setup_finish(app: AppHandle, choice: setup::SetupChoice) -> Result<(), String> {
+    let (paths, mut config) = load_config()?;
+    setup::apply(&mut config, &choice, chrono::Local::now().date_naive())?;
+    config.save(&paths.config()).map_err(|e| e.to_string())?;
+    app.state::<Link>().tell(Command::Reload);
+    if let Some(window) = app.get_webview_window("setup") {
+        let _ = window.close();
+    }
+    open_chat(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_setup(app: AppHandle) -> Result<(), String> {
+    show_setup(&app).map_err(|e| e.to_string())
+}
+
+fn show_setup(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("setup") {
+        window.show()?;
+        return window.set_focus();
+    }
+    WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()))
+        .title("Welcome to AlwaysBot")
+        .inner_size(520.0, 640.0)
+        .min_inner_size(400.0, 460.0)
+        .build()?;
+    Ok(())
+}
+
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
@@ -387,8 +445,12 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &pet, &settings, &quit])?;
+    let menu = Menu::with_items(
+        app,
+        &[&show, &chat, &dnd, &mute, &pet, &settings, &setup, &quit],
+    )?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY)
         .tooltip(name)
@@ -402,6 +464,11 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
+                }
+            }
+            "setup" => {
+                if let Err(e) = show_setup(app) {
+                    eprintln!("The setup window could not be opened: {e}");
                 }
             }
             // The engine saves the chat's summary, then the app exits.
@@ -505,7 +572,9 @@ fn main() {
         tauri::Builder::default()
             .setup(move |app| {
                 let paths = Paths::discover()?;
+                let first_run = Config::is_first_run(&paths.config());
                 let config = Config::load(&paths.config())?;
+                app.manage(FirstRun(first_run));
                 let name = config.bot.name.clone();
                 let keys = config.voice.hotkey.clone();
 
@@ -587,6 +656,9 @@ fn main() {
                 if start_as_pet {
                     set_pet_mode(app.handle(), true);
                 }
+                if first_run {
+                    show_setup(app.handle())?;
+                }
                 Ok(())
             })
             .invoke_handler(tauri::generate_handler![
@@ -606,6 +678,11 @@ fn main() {
                 get_settings,
                 save_settings,
                 open_settings,
+                setup_scan,
+                setup_download,
+                setup_hello,
+                setup_finish,
+                open_setup,
                 set_pet,
                 pet::pet_grab,
                 pet::pet_carry,

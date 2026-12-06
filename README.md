@@ -61,10 +61,12 @@ building from source). On Ubuntu, with a local model from
 
 ```sh
 sudo apt install ./AlwaysBot_0.3.0-alpha_amd64.deb
-ollama pull gemma4:12b
-alwaysbot init --name Pixel --brain direct   # name it, use the local model
-alwaysbot-desktop                            # its face, with a chat
 ```
+
+Open AlwaysBot from your app launcher. On the first start it looks for
+models on your computer, offers to download one if there are none, says
+hello with the one you pick and opens the chat
+([First start](docs/install.md#first-start)).
 
 Then give it a voice, all of it local:
 
@@ -81,7 +83,7 @@ alwaysbot wake train    # say "hey Pixel" a few times
 alwaysbot doctor        # checks everything and says what is missing
 ```
 
-Restart `alwaysbot-desktop`, say "hey Pixel", and talk. Cut in whenever you
+Restart AlwaysBot, say "hey Pixel", and talk. Cut in whenever you
 like.
 
 ## Documentation
