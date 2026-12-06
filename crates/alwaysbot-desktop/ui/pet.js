@@ -9,9 +9,11 @@
   const { invoke } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
 
-  const PET_WIDTH = 76;
-  const PET_HEIGHT = 104;
   const GAP = 8;
+  // The pet's size and its pack's classes come with the character.
+  let petWidth = 76;
+  let petHeight = 104;
+  let packClasses = "";
 
   const pet = document.getElementById("pet");
   const face = document.getElementById("face");
@@ -55,7 +57,7 @@
     view = next;
     pet.hidden = next.hidden;
     drawFace();
-    pet.style.transform = `translate(${next.x - PET_WIDTH / 2}px, ${next.y - PET_HEIGHT}px)`;
+    pet.style.transform = `translate(${next.x - petWidth / 2}px, ${next.y - petHeight}px)`;
     placePanel();
   }
 
@@ -70,7 +72,7 @@
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     const x = Math.max(0, Math.min(view.x - width / 2, window.innerWidth - width));
-    const y = view.frame.below ? view.y + GAP : view.y - PET_HEIGHT - GAP - height;
+    const y = view.frame.below ? view.y + GAP : view.y - petHeight - GAP - height;
     panel.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     report({ x: Math.round(x), y: Math.round(y), width, height });
   }
@@ -203,10 +205,19 @@
     if (face.className !== wanted) face.className = wanted;
     if (view) {
       const trick = view.trick ? ` trick-${view.trick}` : "";
-      const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick}`;
+      const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
     }
     extra.textContent = EXTRAS[mood] ?? "";
+  }
+
+  // The chosen character pack, read and checked in Rust.
+  function useCharacter(spec) {
+    packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
+    petWidth = spec.width;
+    petHeight = spec.height;
+    pet.className = "";
+    if (view) place(view);
   }
 
   function showFace(next) {
@@ -310,10 +321,14 @@
 
   new ResizeObserver(placePanel).observe(panel);
 
+  listen("character", (event) => useCharacter(event.payload));
   listen("pet", (event) => place(event.payload));
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", openChat);
 
-  call("refresh");
+  invoke("character")
+    .then(useCharacter)
+    .catch((error) => console.error("character", error))
+    .finally(() => call("refresh"));
 })();

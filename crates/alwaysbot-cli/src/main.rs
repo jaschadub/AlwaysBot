@@ -1,5 +1,6 @@
 //! The `alwaysbot` command line.
 
+mod character;
 mod chat;
 mod doctor;
 mod face;
@@ -114,8 +115,32 @@ enum Command {
         #[command(subcommand)]
         action: Option<ApprovalsAction>,
     },
+    /// The pet's look: list character packs, check one, choose one
+    Character {
+        #[command(subcommand)]
+        action: CharacterAction,
+    },
     /// Check that everything the bot needs is in place
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum CharacterAction {
+    /// Show the characters to choose from
+    List,
+    /// Check a character pack folder before using or sharing it
+    Check { folder: PathBuf },
+    /// Write a page that shows a pack as the pet window draws it
+    Preview {
+        folder: PathBuf,
+        /// Where to write the page
+        #[arg(long, default_value = "character-preview.html")]
+        out: PathBuf,
+    },
+    /// Choose the pet's character, by the name `character list` shows
+    Use { name: String },
+    /// Print the folder for your own character packs
+    Folder,
 }
 
 #[derive(Subcommand)]
@@ -774,6 +799,24 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Symbiont { action } => symbiont(&paths, &config, action)?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
         Command::Approvals { action } => approvals(&config, action).await?,
+        Command::Character { action } => match action {
+            CharacterAction::List => character::list(&paths, &config),
+            CharacterAction::Check { folder } => {
+                if !character::check(&folder) {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            CharacterAction::Preview { folder, out } => {
+                if !character::preview(&folder, &out)? {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            CharacterAction::Use { name } => {
+                let mut config = config;
+                character::choose(&paths, &mut config, &name)?;
+            }
+            CharacterAction::Folder => character::folder(&paths)?,
+        },
         Command::Doctor => {
             let report = doctor::run(&paths, &config).await;
             println!("{}", report.summary());

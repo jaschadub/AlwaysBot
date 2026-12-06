@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use alwaysbot_core::character;
 use alwaysbot_core::config::{BrainKind, Config, VoiceEngine};
 use alwaysbot_core::dnd::QuietHours;
 use alwaysbot_core::paths::Paths;
@@ -44,6 +45,9 @@ pub struct Settings {
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
+    /// The pet's character pack.
+    #[serde(default)]
+    pub character: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -95,6 +99,14 @@ pub struct Choices {
     pub languages: Vec<Choice>,
     /// The permissions presets; empty when there is no Symbiont project.
     pub permissions: Vec<Choice>,
+    /// The character packs: built-in ones, then the user's.
+    pub characters: Vec<Choice>,
+    /// For each pack, who made it and under what licence.
+    pub character_details: Vec<Choice>,
+    /// The folder for the user's own packs, and packs there that failed
+    /// their checks, with why.
+    pub characters_folder: String,
+    pub broken_characters: Vec<Choice>,
 }
 
 /// Kokoro's English voices, for when no server is running to ask.
@@ -335,6 +347,64 @@ pub fn apply_permissions(paths: &Paths, chosen: &str) -> Result<bool, String> {
     Ok(true)
 }
 
+/// A line about a pack: what it is, who made it and its licence.
+fn character_detail(pack: &character::Pack) -> String {
+    let manifest = &pack.manifest;
+    let mut line = manifest.description.trim().to_string();
+    if !line.is_empty() && !line.ends_with('.') {
+        line.push('.');
+    }
+    if !line.is_empty() {
+        line.push(' ');
+    }
+    line.push_str(&format!(
+        "By {}, {}.",
+        manifest.author.trim(),
+        manifest.license.trim()
+    ));
+    line
+}
+
+struct CharacterChoices {
+    choices: Vec<Choice>,
+    details: Vec<Choice>,
+    broken: Vec<Choice>,
+}
+
+fn character_choices(paths: &Paths, current: &str) -> CharacterChoices {
+    let (packs, broken) = character::available(paths);
+    let details = packs
+        .iter()
+        .map(|pack| Choice::new(&pack.id, character_detail(pack)))
+        .collect();
+    let choices = packs
+        .iter()
+        .map(|pack| {
+            let mine = if pack.built_in { "" } else { " (yours)" };
+            Choice::new(&pack.id, format!("{}{mine}", pack.manifest.name))
+        })
+        .collect();
+    let broken = broken
+        .into_iter()
+        .map(|broken| {
+            let name = broken
+                .folder
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Choice::new(name, broken.problems.to_string())
+        })
+        .collect();
+    let choices = with_current(choices, current, || {
+        format!("{current} (missing; the robot shows instead)")
+    });
+    CharacterChoices {
+        choices,
+        details,
+        broken,
+    }
+}
+
 /// The `.onnx` files in a folder, sorted.
 fn onnx_files(folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
@@ -364,6 +434,7 @@ impl Choices {
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default();
         let devices = alwaysbot_audio::devices::list();
+        let characters = character_choices(paths, &config.bot.character);
         Self {
             brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
             voice_engines: VoiceEngine::ALL.iter().map(|e| e.as_str()).collect(),
@@ -393,6 +464,10 @@ impl Choices {
             sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
             permissions: permission_choices(&paths.symbiont()),
+            characters: characters.choices,
+            character_details: characters.details,
+            characters_folder: character::user_folder(paths).to_string_lossy().into_owned(),
+            broken_characters: characters.broken,
         }
     }
 }
@@ -443,6 +518,7 @@ impl Settings {
             talk_over: config.voice.talk_over,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
+            character: config.bot.character.clone(),
             permissions: String::new(),
         }
     }
@@ -508,6 +584,14 @@ impl Settings {
         next.voice.hotkey = self.hotkey.trim().to_string();
 
         next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
+
+        let character = self.character.trim();
+        if !character.is_empty() {
+            if !character::id_ok(character) {
+                return Err(format!("'{character}' is not a character pack's name"));
+            }
+            next.bot.character = character.to_string();
+        }
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;

@@ -24,6 +24,7 @@
     "hotkey",
     "quiet_hours",
     "permissions",
+    "character",
   ];
   const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over"];
   const BRAINS = {
@@ -94,6 +95,55 @@
     byId("wake_value").textContent = Number(threshold.value).toFixed(2);
   }
 
+  // ---- The character picker and its preview. The preview is a page of
+  // its own (preview.html) that gets the pack by message.
+  const preview = byId("character_preview");
+  let previewReady = false;
+  let previewSpec = null;
+  let aboutCharacter = new Map();
+
+  function sendPreview() {
+    if (!previewReady || !previewSpec) return;
+    const theme = document.documentElement.dataset.theme ?? "dark";
+    // The pack is no secret; "*" because the app's pages may have an opaque
+    // origin. Replies are trusted by where they come from, not by origin.
+    preview.contentWindow.postMessage({ spec: previewSpec, theme }, "*");
+  }
+
+  function showCharacter() {
+    const id = byId("character").value;
+    byId("character_about").textContent = aboutCharacter.get(id) ?? "";
+    invoke("character", { id })
+      .then((spec) => {
+        previewSpec = spec;
+        sendPreview();
+      })
+      .catch((error) => console.error("character", error));
+  }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== preview.contentWindow) return;
+    if (event.data?.ready) {
+      previewReady = true;
+      sendPreview();
+    }
+  });
+  new MutationObserver(sendPreview).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+
+  function fillCharacters(choices) {
+    addChoices(byId("character"), choices.characters);
+    aboutCharacter = new Map(choices.character_details.map((d) => [d.value, d.label]));
+    byId("characters_folder").textContent = choices.characters_folder;
+    const broken = byId("broken_characters");
+    broken.textContent = choices.broken_characters
+      .map((pack) => `${pack.value} was left out: ${pack.label}`)
+      .join("\n");
+    broken.hidden = choices.broken_characters.length === 0;
+  }
+
   function fill(page) {
     personas = page.choices.personas;
     addOptions(byId("brain"), page.choices.brains, BRAINS);
@@ -105,6 +155,7 @@
     addChoices(byId("speakers"), page.choices.speakers);
     addChoices(byId("language"), page.choices.languages);
     addChoices(byId("permissions"), page.choices.permissions);
+    fillCharacters(page.choices);
     byId("permissions_row").hidden = page.choices.permissions.length === 0;
     byId("voice_hint").textContent = page.choices.voices_from_server
       ? "These are the voices your speech server has."
@@ -130,6 +181,7 @@
     showDirect();
     showVoices();
     showThreshold();
+    showCharacter();
   }
 
   function read() {
@@ -147,6 +199,7 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
+  byId("character").addEventListener("change", showCharacter);
   byId("brain").addEventListener("change", showDirect);
   byId("fallback").addEventListener("change", showDirect);
   threshold.addEventListener("input", showThreshold);

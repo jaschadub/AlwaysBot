@@ -62,6 +62,9 @@ pub struct BotConfig {
     /// The bot is told with every request, so "what's the weather" needs no
     /// place. Empty tells it nothing.
     pub location: String,
+    /// What the pet looks like when it roams the screen: the folder name of
+    /// a character pack (see `alwaysbot character list`).
+    pub character: String,
 }
 
 impl Default for BotConfig {
@@ -76,6 +79,7 @@ impl Default for BotConfig {
             born: None,
             easter_eggs: true,
             location: String::new(),
+            character: crate::character::DEFAULT.to_string(),
         }
     }
 }

@@ -1,0 +1,193 @@
+# AlwaysBot's own robot: the face on a screen, a small metal body. Drawn
+# with plain coloured shapes, so it needs no image files.
+format = 1
+name = "Robot"
+description = "The original AlwaysBot: a screen face on a small metal body."
+author = "AlwaysBot contributors"
+license = "Apache-2.0"
+width = 76
+height = 104
+mirror = true
+sit = "legs-forward"
+
+[colors]
+shell = "#16181f"
+metal = "#2a2e3a"
+foot = "#16181f"
+blush = "#ff8fc8"
+
+[colors.light]
+shell = "#eef1f6"
+metal = "#b9bfcb"
+foot = "#9aa1ae"
+
+[face]
+part = "head"
+x = 0
+y = 0
+width = 72
+height = 52
+screen = true
+
+# Parts are drawn in this order: later parts cover earlier ones.
+
+[[parts]]
+name = "leg-left"
+role = "leg"
+side = "left"
+x = 24
+y = 86
+width = 9
+height = 18
+pivot = [4.5, 2]
+fill = "metal"
+radius = "4px"
+edge = true
+
+[[parts]]
+name = "foot-left"
+parent = "leg-left"
+role = "foot"
+x = -1
+y = 14
+width = 13
+height = 5
+fill = "foot"
+radius = "3px 5px 2px 2px"
+
+[[parts]]
+name = "leg-right"
+role = "leg"
+side = "right"
+x = 43
+y = 86
+width = 9
+height = 18
+pivot = [4.5, 2]
+fill = "metal"
+radius = "4px"
+edge = true
+
+[[parts]]
+name = "foot-right"
+parent = "leg-right"
+role = "foot"
+x = -1
+y = 14
+width = 13
+height = 5
+fill = "foot"
+radius = "3px 5px 2px 2px"
+
+[[parts]]
+name = "arm-left"
+role = "arm"
+side = "left"
+x = 11
+y = 65
+width = 7
+height = 21
+pivot = [3.5, 3]
+fill = "metal"
+radius = "4px"
+edge = true
+
+[[parts]]
+name = "arm-right"
+role = "arm"
+side = "right"
+x = 58
+y = 65
+width = 7
+height = 21
+pivot = [3.5, 3]
+fill = "metal"
+radius = "4px"
+edge = true
+
+[[parts]]
+name = "torso"
+role = "torso"
+x = 18
+y = 63
+width = 40
+height = 25
+fill = "shell"
+radius = "10px 10px 12px 12px"
+shadow = true
+
+[[parts]]
+name = "chest-light"
+parent = "torso"
+role = "light"
+x = 15
+y = 8
+width = 10
+height = 6
+fill = "eye"
+radius = "3px"
+
+[[parts]]
+name = "neck"
+role = "neck"
+x = 33
+y = 59
+width = 10
+height = 5
+fill = "metal"
+
+[[parts]]
+name = "antenna"
+role = "antenna"
+x = 36
+y = 0
+width = 4
+height = 9
+pivot = [2, 9]
+fill = "metal"
+
+[[parts]]
+name = "antenna-tip"
+parent = "antenna"
+role = "bulb"
+x = -3
+y = -4
+width = 10
+height = 10
+fill = "eye"
+radius = "50%"
+glow = true
+
+[[parts]]
+name = "head"
+role = "head"
+x = 2
+y = 8
+width = 72
+height = 52
+pivot = [36, 52]
+fill = "shell"
+radius = "12px"
+shadow = true
+
+[[parts]]
+name = "cheek-left"
+parent = "head"
+role = "cheek"
+x = 9
+y = 31
+width = 10
+height = 5
+fill = "blush"
+radius = "50%"
+
+[[parts]]
+name = "cheek-right"
+parent = "head"
+role = "cheek"
+x = 53
+y = 31
+width = 10
+height = 5
+fill = "blush"
+radius = "50%"

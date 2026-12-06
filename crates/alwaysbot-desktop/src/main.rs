@@ -227,12 +227,21 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
 
 /// Saves the settings and restarts the bot's engine with them.
 #[tauri::command]
-fn save_settings(link: State<'_, Link>, settings: Settings) -> Result<bool, String> {
+fn save_settings(
+    app: AppHandle,
+    link: State<'_, Link>,
+    settings: Settings,
+) -> Result<bool, String> {
     let (paths, mut config) = load_config()?;
+    let before_character = config.bot.character.clone();
     settings.apply(&mut config)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
+    let new_character = before_character != config.bot.character;
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);
+    if new_character {
+        pet::show_character(&app, &paths, &config.bot.character);
+    }
     Ok(switched)
 }
 
@@ -505,6 +514,8 @@ fn main() {
                 app.manage(PetMode(std::sync::Mutex::new(false)));
                 app.manage(pet::spawn(app.handle().clone()));
                 let start_as_pet = pet::remembered(&paths.home);
+                let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
+                app.state::<PetLink>().tell(Input::Character(pack.size()));
 
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -581,6 +592,7 @@ fn main() {
                 pet::pet_drop,
                 pet::pet_panel,
                 pet::pet_chat,
+                pet::character,
                 current_theme
             ])
             .run(tauri::generate_context!());

@@ -187,3 +187,14 @@ div[hidden] {
   --field: #ffffff;
   color-scheme: light;
 }
+
+#character_preview {
+  width: 100%;
+  height: 150px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+}
+#broken_characters {
+  white-space: pre-line;
+}

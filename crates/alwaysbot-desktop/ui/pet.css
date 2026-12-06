@@ -1,6 +1,9 @@
 /* Pet mode: the bot's face on a small body, drawn inside a see-through
-   window that covers the screen. Rust says where the pet stands and what it
-   does (act-*); this only animates it. The face itself is style.css's. */
+   window that moves with it. Rust says where the pet stands and what it
+   does (act-*); this only animates it. The body comes from a character pack
+   (character.js builds it): every part is a box with a role class (head,
+   arm, leg, claw...) and the animations below go by role, so any pack
+   walks, falls and dances. The face itself is style.css's. */
 
 body.pet-page {
   position: relative;
@@ -9,13 +12,10 @@ body.pet-page {
 }
 
 #pet {
-  --metal: #2a2e3a;
-  --dark: #16181f;
+  --edge: rgb(255 255 255 / 55%);
   position: absolute;
   left: 0;
   top: 0;
-  width: 76px;
-  height: 104px;
   cursor: grab;
   will-change: transform;
   transition: transform 50ms linear;
@@ -36,144 +36,117 @@ body.pet-page {
   transform-origin: 50% 100%;
 }
 
-/* Everything below the head turns with the way the pet faces. */
+/* Everything but the head turns with the way the pet faces, unless the
+   pack walks sideways. */
 #pet .body {
   position: absolute;
   inset: 0;
   transform-origin: 50% 100%;
 }
-#pet.left .body {
+#pet.left:not(.no-mirror) .body {
   transform: scaleX(-1);
 }
 
-#pet .head {
+/* A part: placed, sized and coloured by its pack. */
+#pet .part {
   position: absolute;
-  left: 2px;
-  top: 8px;
-  width: 72px;
-  height: 52px;
-  border-radius: 12px;
-  background: var(--dark);
-  box-shadow: 0 1px 6px rgb(0 0 0 / 45%);
-  overflow: hidden;
-  transform-origin: 50% 100%;
-  transition: transform 0.3s ease;
 }
-/* The full-size face from the window, scaled down onto the small head. */
-#pet #face {
-  inset: auto;
-  left: 0;
-  top: 0;
-  width: 208px;
-  height: 150px;
-  transform: scale(0.3462);
-  transform-origin: 0 0;
-}
-
-#pet .antenna {
+#pet .part > .art {
   position: absolute;
-  left: 36px;
-  top: 0;
-  width: 4px;
-  height: 9px;
-  background: var(--metal);
-  transform-origin: 50% 100%;
+  inset: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  pointer-events: none;
 }
-#pet .antenna::after {
-  content: "";
-  position: absolute;
-  left: -3px;
-  top: -4px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
+#pet .filled {
+  background-color: var(--fill);
+}
+:root[data-theme="light"] #pet .filled {
+  background-color: var(--fill-light);
+}
+#pet .eye-fill {
   background: var(--eye);
+}
+#pet .glow {
   box-shadow: 0 0 6px var(--eye);
 }
-
-#pet .neck {
-  position: absolute;
-  left: 33px;
-  top: 59px;
-  width: 10px;
-  height: 5px;
-  background: var(--metal);
+/* A thin edge so the pet stays visible on backgrounds as dark as itself. */
+#pet .shadow {
+  box-shadow:
+    0 0 0 1.5px var(--edge),
+    0 1px 6px rgb(0 0 0 / 45%);
 }
-
-#pet .torso {
-  position: absolute;
-  left: 18px;
-  top: 63px;
-  width: 40px;
-  height: 25px;
-  border-radius: 10px 10px 12px 12px;
-  background: var(--dark);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+#pet .edge {
+  box-shadow: 0 0 0 1px var(--edge);
+}
+#pet .art.flip {
+  transform: scaleX(-1);
 }
 #pet .light {
-  position: absolute;
-  left: 15px;
-  top: 8px;
-  width: 10px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--eye);
   opacity: 0.85;
 }
+#pet .head {
+  transition: transform 0.3s ease;
+}
+#pet:not(.bare-face) .head {
+  overflow: hidden;
+}
 
-#pet .arm,
-#pet .leg {
-  position: absolute;
-  border-radius: 4px;
-  background: var(--metal);
+/* The full-size face from the window, scaled onto the pack's face area. */
+#pet #face {
+  inset: auto;
+  transform-origin: 0 0;
 }
-#pet .arm {
-  top: 65px;
-  width: 7px;
-  height: 21px;
-  transform-origin: 50% 3px;
+/* Faces drawn straight onto the body: no glow, the pack's eye colour. */
+#pet.fixed-eyes #face {
+  --eye: var(--fixed-eye);
 }
-#pet .arm.left {
-  left: 11px;
+#pet.bare-face .eye {
+  box-shadow: none;
 }
-#pet .arm.right {
-  left: 58px;
+#pet.round-eyes .eye {
+  border-radius: 50%;
 }
-#pet .leg {
-  top: 86px;
-  width: 9px;
-  height: 18px;
-  transform-origin: 50% 2px;
+/* A small open smile, for faces drawn on the body. */
+#pet.bare-face #face.mood-neutral .mouth {
+  width: 30px;
+  height: 12px;
+  border-radius: 2px 2px 16px 16px;
 }
-#pet .leg.left {
-  left: 24px;
+#pet.glint .eye {
+  position: relative;
 }
-#pet .leg.right {
-  left: 43px;
-}
-/* Feet. */
-#pet .leg::after {
+#pet.glint .eye::after {
   content: "";
   position: absolute;
-  left: -1px;
-  bottom: -1px;
-  width: 13px;
-  height: 5px;
-  border-radius: 3px 5px 2px 2px;
-  background: var(--dark);
+  right: 18%;
+  top: 14%;
+  width: 34%;
+  height: 26%;
+  border-radius: 50%;
+  background: #fff;
+}
+#pet.glint #face.mood-asleep .eye::after,
+#pet.glint #face.mood-sleepy .eye::after,
+#pet.glint #face.mood-happy .eye::after {
+  display: none;
 }
 
-/* Walking: legs and arms swing, the body bobs. */
+/* Walking: legs and arms swing, the body bobs. The right side runs half a
+   step behind the left (the keyframes are symmetric, so "reverse" would
+   move both sides together). A part's --phase, from its pack, shifts it
+   further, so a crab's legs can ripple. */
 #pet.act-walk .leg.left,
 #pet.act-climb .leg.left {
-  animation: swing 0.5s ease-in-out infinite;
+  animation: swing 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
 #pet.act-walk .leg.right,
 #pet.act-climb .leg.right {
-  animation: swing 0.5s ease-in-out infinite reverse;
+  animation: swing 0.5s ease-in-out calc((var(--phase, 0) - 0.5) * 0.5s) infinite;
 }
 #pet.act-walk .arm.left {
-  animation: swing 0.5s ease-in-out infinite reverse;
+  animation: swing 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-walk .arm.right {
   animation: swing 0.5s ease-in-out infinite;
@@ -194,11 +167,11 @@ body.pet-page {
 }
 #pet.act-fall .leg.left,
 #pet.act-held .leg.left {
-  animation: flail 0.3s ease-in-out infinite alternate;
+  animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate;
 }
 #pet.act-fall .leg.right,
 #pet.act-held .leg.right {
-  animation: flail 0.3s ease-in-out infinite alternate-reverse;
+  animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate-reverse;
 }
 
 /* Landing: a little squash. */
@@ -212,7 +185,7 @@ body.pet-page {
   animation: reach 0.5s ease-in-out infinite;
 }
 #pet.act-climb .arm.right {
-  animation: reach 0.5s ease-in-out infinite reverse;
+  animation: reach 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-climb .head {
   transform: rotate(-8deg);
@@ -248,11 +221,87 @@ body.pet-page {
   animation: breathe 3s ease-in-out infinite;
 }
 
+/* Packs that sit by crouching (sit = "crouch"): legs fold under, the rest
+   sinks down onto them. */
+#pet.sit-crouch.act-sit .leg,
+#pet.sit-crouch.act-sleep .leg {
+  z-index: auto;
+  transform: scaleY(0.5);
+}
+#pet.sit-crouch.act-sit .part:not(.leg),
+#pet.sit-crouch.act-sleep .part:not(.leg) {
+  translate: 0 var(--crouch, 8px);
+}
+#pet.sit-crouch.act-sleep .head {
+  transform: none;
+}
+#pet.sit-crouch.act-sleep .claw {
+  transform: rotate(var(--tuck, 0deg));
+}
+
 /* Paying attention: a small wave, then still. */
-#pet.act-attend .arm.right {
+#pet.act-attend .arm.right,
+#pet.act-attend .claw.right {
   animation: wave 0.6s ease-in-out 2;
 }
 
+/* Claws: raised arms, drawn pointing up. They snip while walking, wave
+   when carried and dance in their own way. */
+#pet .claw.left {
+  --snip: -1;
+}
+#pet .claw.right {
+  --snip: 1;
+}
+#pet.act-walk .claw,
+#pet.act-climb .claw {
+  animation: snip 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
+}
+#pet.act-fall .claw,
+#pet.act-held .claw {
+  animation: snap 0.3s ease-in-out infinite alternate;
+}
+#pet.act-attend .claw.right {
+  animation-name: claw-wave;
+}
+#pet.trick-dance .claw,
+#pet.trick-bounce .claw,
+#pet.trick-wink .claw.right {
+  animation: claw-wave 0.5s ease-in-out 0s 16;
+}
+#pet.trick-dance .claw.right {
+  animation-delay: -0.25s;
+}
+#pet.trick-spin .claw {
+  transform: rotate(calc(var(--snip) * 25deg));
+}
+
+@keyframes snip {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(calc(var(--snip) * 12deg));
+  }
+}
+@keyframes snap {
+  from {
+    transform: rotate(calc(var(--snip) * 8deg));
+  }
+  to {
+    transform: rotate(calc(var(--snip) * 30deg));
+  }
+}
+@keyframes claw-wave {
+  0%,
+  100% {
+    transform: rotate(calc(var(--snip) * 5deg)) translateY(0);
+  }
+  50% {
+    transform: rotate(calc(var(--snip) * 28deg)) translateY(-4px);
+  }
+}
 @keyframes swing {
   0%,
   100% {
@@ -398,20 +447,8 @@ body.pet-page {
 
 /* Blushing cheeks when it is pleased with itself. */
 #pet .cheek {
-  position: absolute;
-  top: 31px;
-  width: 10px;
-  height: 5px;
-  border-radius: 50%;
-  background: #ff8fc8;
   opacity: 0;
   transition: opacity 0.3s ease;
-}
-#pet .cheek.left {
-  left: 9px;
-}
-#pet .cheek.right {
-  right: 9px;
 }
 #pet.mood-happy .cheek,
 #pet.mood-excited .cheek,
@@ -431,21 +468,21 @@ body.pet-page {
 }
 #pet .notes span {
   position: absolute;
-  bottom: 70px;
+  bottom: calc(100% - 34px);
   color: var(--eye);
   font-size: 15px;
   opacity: 0;
   animation: note 1.5s ease-out infinite;
 }
 #pet .notes span:nth-child(1) {
-  left: -6px;
+  left: -8%;
 }
 #pet .notes span:nth-child(2) {
-  left: 70px;
+  left: 92%;
   animation-delay: 0.5s;
 }
 #pet .notes span:nth-child(3) {
-  left: 34px;
+  left: 45%;
   animation-delay: 1s;
 }
 
@@ -511,7 +548,7 @@ body.pet-page {
   animation: flap 0.25s ease-in-out 0s 12;
 }
 #pet.trick-bounce .arm.right {
-  animation: flap 0.25s ease-in-out 0s 12 reverse;
+  animation: flap 0.25s ease-in-out 0s 12;
   scale: -1 1;
 }
 #pet.trick-wiggle .rig {
@@ -716,22 +753,19 @@ body.pet-page {
   }
 }
 
-/* Light desktops (see theme.js): a pale robot with grey joints. */
+/* Light desktops (see theme.js): packs give each part a light colour;
+   shadows get softer and glowing parts a little darker. */
 :root[data-theme="light"] #pet {
-  --dark: #eef1f6;
-  --metal: #b9bfcb;
+  --edge: rgb(30 34 44 / 45%);
 }
-:root[data-theme="light"] #pet .head,
-:root[data-theme="light"] #pet .torso {
-  box-shadow: 0 1px 5px rgb(0 0 0 / 28%);
+:root[data-theme="light"] #pet .shadow {
+  box-shadow:
+    0 0 0 1.5px var(--edge),
+    0 1px 5px rgb(0 0 0 / 28%);
 }
-:root[data-theme="light"] #pet .light,
-:root[data-theme="light"] #pet .antenna::after,
+:root[data-theme="light"] #pet .eye-fill,
 :root[data-theme="light"] #pet .notes span {
   filter: brightness(0.8) saturate(1.5);
-}
-:root[data-theme="light"] #pet .leg::after {
-  background: #9aa1ae;
 }
 :root[data-theme="light"] #panel {
   box-shadow: 0 2px 10px rgb(0 0 0 / 22%);

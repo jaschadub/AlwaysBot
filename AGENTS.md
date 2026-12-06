@@ -22,6 +22,7 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. Pet mode: `pet.rs` (window and loop), `desk.rs` (where other windows are), `ui/pet.*`. |
 | `crates/alwaysbot-layer` | Puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time. The only crate allowed `unsafe`. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
+| `characters/` | Character packs for the pet, built into the program (`alwaysbot-core/build.rs`), with the guide to making one (`SKILL.md`). |
 
 ## Build and check
 
@@ -224,6 +225,17 @@ Check current model listings before changing the default; they move fast.
   chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
+- Characters: the pet's body comes from a character pack
+  (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
+  builds it from plain data). Parts are boxes with a role class, and
+  `pet.css` animates by role, so new moves go there and work for every pack.
+  Packs stay data only: fixed manifest fields, colours and radii checked
+  before they reach a style, pictures as data: images (the page's CSP allows
+  `img-src data:`), SVG checked for scripts and outside links, size limits.
+  The pet's size comes from its pack (`roam::Size`). A new built-in pack is
+  a folder in `characters/`; its test checks every one. Look at a change
+  with `alwaysbot character preview <folder>` in a browser
+  (`?act=walk&theme=light&at=250` gives a still).
 
 ## Packaging and releases
 
