@@ -4,6 +4,7 @@
 mod control;
 mod desk;
 mod engine;
+mod icon;
 mod pet;
 mod settings;
 mod theme;
@@ -364,6 +365,18 @@ fn open_chat(app: &AppHandle) {
     }
 }
 
+/// The tray icon's id, for changing its picture with the desktop's look.
+const TRAY: &str = "main";
+
+/// Draws the tray icon for a look.
+fn tray_icon(app: &tauri::AppHandle, theme: theme::Theme) {
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        if let Err(e) = tray.set_icon(Some(icon::image(theme))) {
+            eprintln!("The tray icon could not be changed: {e}");
+        }
+    }
+}
+
 fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show or hide", true, None::<&str>)?;
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
@@ -374,7 +387,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &pet, &settings, &quit])?;
 
-    let mut tray = TrayIconBuilder::new()
+    let mut tray = TrayIconBuilder::with_id(TRAY)
         .tooltip(name)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -562,7 +575,9 @@ fn main() {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner()) = theme;
                     let _ = handle.emit("theme", theme);
+                    tray_icon(&handle, theme);
                 });
+                tray_icon(app.handle(), now);
                 app.manage(CurrentTheme(std::sync::Mutex::new(now)));
                 if start_as_pet {
                     set_pet_mode(app.handle(), true);
