@@ -15,15 +15,17 @@ open source under Apache-2.0 and the repository is public.
 
 | Path | Purpose |
 |---|---|
-| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs, the face drawing. No I/O beyond files. |
+| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs, the face's behaviour (`presence.rs`) and its text drawing. No I/O beyond files. |
 | `crates/alwaysbot-brain` | The `Brain` trait, backends (Symbiont, OpenAI-compatible, coding-agent CLIs), fallback, shared turn logic. |
 | `crates/alwaysbot-audio` | Speech detection, voice loop core, wake word, speech recognition, speech output. Real engines sit behind cargo features. |
 | `crates/alwaysbot-cli` | The `alwaysbot` command line, including the terminal face (`face.rs`). |
+| `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 
 ## Build and check
 
-System packages (Debian/Ubuntu names): `libasound2-dev cmake clang`.
+System packages (Debian/Ubuntu names): `libasound2-dev cmake clang`, and for
+the desktop window `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`.
 
 ```sh
 cargo fmt --all
@@ -54,6 +56,10 @@ Use a throwaway home so your own setup is untouched:
    open the chat, Tab to close it, Ctrl+D for do-not-disturb, and leave it
    alone for a few minutes to see it nod off. `cargo run --locked -p
    alwaysbot-core --example faces` prints every mood.
+   `cargo run --locked -p alwaysbot-desktop` opens the same face as a
+   window: drag it, type to open the chat, Esc to close, try the moon button
+   and the tray menu. Without a desktop, `xvfb-run` plus a screenshot shows
+   that it starts; the tray needs a session bus.
 2. **Inside Symbiont** (needs `symbi` 3.0 and its Landlock prerequisites):
    ```sh
    cargo run --locked -- brain set symbiont
@@ -113,6 +119,12 @@ Check current model listings before changing the default; they move fast.
   front end keeps its state in `App` (no terminal, no brain) and its event
   loop takes any key stream and backend, so both are tested without a
   terminal. A new mood or trick needs a drawing there.
+- How the bot behaves (mood, moving mouth, drowsiness, tricks) is decided in
+  `alwaysbot-core/src/presence.rs` and nowhere else; front ends only draw it.
+  The desktop window's JavaScript holds no behaviour: Rust sends `face` and
+  `chat` events and the page shows them. Its crate has its own, newer
+  `rust-version` because Tauri needs it. Keep the page free of inline
+  scripts and styles (the content security policy forbids them).
 - Front ends with their own event loop get voice through `VoiceLink`
   (`alwaysbot-cli/src/voice.rs`): it owns the wake word, recording, speech
   recognition and speech output but never the brain, and is built from trait
@@ -136,8 +148,8 @@ Check current model listings before changing the default; they move fast.
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
-voice, and the voice loop itself (new, little tested on real hardware).
+voice, the desktop window with chat and tray (text only so far), and the
+voice loop itself (new, little tested on real hardware).
 
-Next: the face as a desktop window (Tauri v2, reusing the terminal face's
-behaviour, with tray and settings), coding agents as Symbiont managed
+Next: voice and settings in the desktop window, packaging, coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.

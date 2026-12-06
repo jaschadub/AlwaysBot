@@ -1,6 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["crates/alwaysbot-audio", "crates/alwaysbot-core", "crates/alwaysbot-brain", "crates/alwaysbot-cli"]
+members = [
+    "crates/alwaysbot-audio",
+    "crates/alwaysbot-core",
+    "crates/alwaysbot-brain",
+    "crates/alwaysbot-cli",
+    "crates/alwaysbot-desktop",
+]
 
 [workspace.package]
 version = "0.1.0"
