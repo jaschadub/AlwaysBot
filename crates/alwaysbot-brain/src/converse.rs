@@ -5,6 +5,7 @@ use alwaysbot_core::clock;
 use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
+use alwaysbot_core::forgetting::{self, Target};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::system_prompt;
@@ -53,10 +54,23 @@ pub async fn take_turn(
     };
     let mut parser = ReplyParser::new();
     let mut events = Vec::new();
+    let private = memory.private()?;
+    // Nothing is saved in a private conversation, so a fact the brain asks
+    // to keep is not shown as remembered.
+    let mut on_event = |event: &ReplyEvent| {
+        if !(private && matches!(event, ReplyEvent::Remember(_))) {
+            on_event(event);
+        }
+    };
 
     if let Some(command) = commands::parse(user_text) {
         let cleared = match command {
             Command::Clear => memory.clear_conversation()?,
+            Command::Private => {
+                let on = !memory.private()?;
+                memory.set_private(on)?;
+                usize::from(on)
+            }
             Command::Help | Command::Unknown(_) => 0,
         };
         let reply = commands::reply(&command, cleared);
@@ -91,6 +105,9 @@ pub async fn take_turn(
         let full = config.memory.history_turns.saturating_mul(2);
         if let Some(at) = memory.cleared_at()?.filter(|_| history.len() < full) {
             day.push(commands::cleared_note(&at.with_timezone(&Local), &now));
+        }
+        if private {
+            day.push(commands::PRIVATE_NOTE.to_string());
         }
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
@@ -138,13 +155,20 @@ pub async fn take_turn(
         events.push(event);
     }
 
-    memory.add_turn(session, Role::User, user_text)?;
+    let source = memory.add_turn(session, Role::User, user_text)?;
     memory.add_turn(session, Role::Bot, &spoken_text(&events))?;
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
+    let mut notes_after = Vec::new();
     for event in &events {
         match event {
+            ReplyEvent::Remember(_) if private => {
+                let note = "not saved: this conversation is private".to_string();
+                if !notes_after.contains(&note) {
+                    notes_after.push(note);
+                }
+            }
             ReplyEvent::Remember(fact) => {
-                if memory.remember(fact)? {
+                if memory.remember_from(fact, source)? {
                     for vault in writable() {
                         // The vault is a mirror; a failed write must not
                         // lose the reply.
@@ -153,14 +177,27 @@ pub async fn take_turn(
                 }
             }
             ReplyEvent::Forget(what) => {
-                for fact in memory.forget_matching(what)? {
-                    for vault in writable() {
-                        let _ = notes::remove_fact(vault, &fact.text);
-                    }
-                }
+                // Runs after this exchange was stored, so the request to
+                // forget, which repeats the thing, goes too. The note says
+                // what was really removed, whatever the brain claimed.
+                let report = forgetting::forget(
+                    memory,
+                    &config.memory.vaults,
+                    Target::Described(what),
+                    true,
+                )?;
+                notes_after.push(report.describe());
             }
-            ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) | ReplyEvent::Trick(_) => {}
+            ReplyEvent::Mood(_)
+            | ReplyEvent::Sentence(_)
+            | ReplyEvent::Trick(_)
+            | ReplyEvent::Note(_) => {}
         }
+    }
+    for text in notes_after {
+        let event = ReplyEvent::Note(text);
+        on_event(&event);
+        events.push(event);
     }
     Ok(events)
 }
@@ -188,7 +225,8 @@ pub async fn summarise_session(
     session: &str,
     exchanges: usize,
 ) -> Result<bool, TurnError> {
-    if exchanges < 2 {
+    // A private conversation leaves no summary behind.
+    if exchanges < 2 || memory.private()? {
         return Ok(false);
     }
     let history = memory.recent_turns(exchanges)?;
@@ -472,6 +510,105 @@ mod tests {
                 == 1
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn forgetting_takes_out_the_conversation_and_says_what_went() {
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let brain = Scripted::new(&["[happy] Black it is. [remember: takes coffee black]"]);
+        take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "I take my coffee black",
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+
+        let brain = Scripted::new(&["[neutral] Consider it gone. [forget: coffee black]"]);
+        let mut shown = Vec::new();
+        let events = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "forget how I take my coffee black",
+            |event| shown.push(event.clone()),
+        )
+        .await
+        .unwrap();
+        assert!(memory.facts(5).unwrap().is_empty());
+        let note = ReplyEvent::Note(
+            "forgot “takes coffee black”; also removed it from 3 saved messages".to_string(),
+        );
+        assert_eq!(events.last(), Some(&note));
+        assert_eq!(shown.last(), Some(&note));
+        // Nothing of it reaches the brain again.
+        for turn in memory.recent_turns(10).unwrap() {
+            assert!(!turn.text.contains("coffee"), "{}", turn.text);
+        }
+
+        // Asking for something that was never saved gets a true answer.
+        let brain = Scripted::new(&["[neutral] Done. [forget: sourdough]"]);
+        let events = take_turn(&brain, &memory, &config, "s1", "forget my bread", |_| {})
+            .await
+            .unwrap();
+        assert_eq!(
+            events.last(),
+            Some(&ReplyEvent::Note(
+                "nothing saved matched “sourdough”, so there was nothing to forget".to_string()
+            ))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_private_conversation_saves_nothing() {
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let brain = Scripted::new(&["[happy] Hi Sam. [remember: name is Sam]"]);
+        take_turn(&brain, &memory, &config, "s1", "hello", |_| {})
+            .await
+            .unwrap();
+        let events = take_turn(&brain, &memory, &config, "s1", "/private", |_| {})
+            .await
+            .unwrap();
+        assert!(spoken_text(&events).contains("won't save anything"));
+        assert!(memory.private().unwrap());
+
+        let mut shown = Vec::new();
+        let brain = Scripted::new(&["[happy] Noted. [remember: likes jazz]"]);
+        let events = take_turn(&brain, &memory, &config, "s1", "I like jazz", |event| {
+            shown.push(event.clone())
+        })
+        .await
+        .unwrap();
+        assert!(!shown.iter().any(|e| matches!(e, ReplyEvent::Remember(_))));
+        assert_eq!(
+            events.last(),
+            Some(&ReplyEvent::Note(
+                "not saved: this conversation is private".to_string()
+            ))
+        );
+        let system = brain.seen.lock().unwrap()[0].system.clone();
+        assert!(system.contains("This conversation is private"));
+        // The bot still follows the private conversation while it lasts...
+        assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
+        assert_eq!(memory.turn_count().unwrap(), 2);
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+        assert!(!summarise_session(&brain, &memory, &config, "s1", 3)
+            .await
+            .unwrap());
+
+        // ...and ending it drops what was said.
+        take_turn(&brain, &memory, &config, "s1", "/private", |_| {})
+            .await
+            .unwrap();
+        assert!(!memory.private().unwrap());
+        assert_eq!(memory.recent_turns(10).unwrap().len(), 2);
     }
 
     #[tokio::test]

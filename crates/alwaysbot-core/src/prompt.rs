@@ -29,7 +29,9 @@ pub fn system_prompt(
          When the user tells you something worth keeping across conversations, such as \
          their name or a preference, add a tag like [remember: the user's name is Sam]. \
          When they ask you to forget something you remember, add a tag with a few words \
-         from that fact, like [forget: green tea].\n\
+         from that fact, like [forget: green tea], or about what they want forgotten \
+         even if you never saved it. AlwaysBot then removes it from everything it saved \
+         and shows them exactly what went, so just say you will let it go.\n\
          You have a body on screen and can do a small trick with a tag like [trick: wiggle]. \
          Allowed tricks: {tricks}. Use one only now and then, when it fits the moment.\n\
          Tags are never read aloud. Stay in character, and have fun with it.\n\
@@ -148,6 +150,7 @@ mod tests {
             id: 1,
             text: "likes green tea".to_string(),
             at: Utc::now(),
+            source: None,
         }];
         let prompt = system_prompt(
             &bot,

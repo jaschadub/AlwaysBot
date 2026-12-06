@@ -19,8 +19,9 @@ tricks, driven by the same behaviour as the terminal face.
   it opens into a chat. Esc closes it again, or stops a reply that is taking
   too long.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
-- The tray icon brings it back, opens the chat, switches do-not-disturb and
-  quits.
+- The tray icon brings it back, opens the chat, switches do-not-disturb, the
+  microphone and a [private conversation](memory.md#private-conversation),
+  and quits.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with
@@ -110,3 +111,11 @@ moving while it talks. Typed questions are answered out loud as well.
 `alwaysbot face --no-voice` keeps it silent; `alwaysbot face --voice` insists
 on voice and says what is missing. Do-not-disturb turns the wake word and the
 voice off but leaves typing alone.
+
+Switching the microphone off really closes it: the bot lets go of the device,
+so your desktop's microphone indicator goes out, and it stays off after a
+restart until you switch it on again (the choice is kept in `mic.json` next
+to the configuration). Do-not-disturb closes the microphone too, because
+there is no wake word to listen for; push-to-talk opens it just for that one
+question. `alwaysbot listen`, the voice loop on its own, has no mute: it
+holds the microphone while it runs, so stop it to let go.

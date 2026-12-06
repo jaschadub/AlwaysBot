@@ -159,7 +159,8 @@ impl Session<'_> {
                 ReplyEvent::Mood(mood) => println!("  ({mood})"),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
                 ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
-                ReplyEvent::Forget(what) => println!("  (forgot: {what})"),
+                ReplyEvent::Forget(_) => {}
+                ReplyEvent::Note(text) => println!("  ({text})"),
             },
         )
         .await;

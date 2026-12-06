@@ -232,7 +232,9 @@ impl App {
                 }
             },
             ReplyEvent::Remember(fact) => self.note(format!("remembered: {fact}")),
-            ReplyEvent::Forget(what) => self.note(format!("forgot: {what}")),
+            // What was really forgotten comes as a note once it is done.
+            ReplyEvent::Forget(_) => {}
+            ReplyEvent::Note(text) => self.note(text.clone()),
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
         }
     }
@@ -618,6 +620,9 @@ async fn event_loop<B: Backend>(
     };
 
     loop {
+        if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
+            app.note(trouble);
+        }
         app.set_voice(voice.as_ref().map(VoiceLink::view), &wake_phrase);
         terminal.draw(|frame| app.draw(frame))?;
         // The user spoke up or asked to talk while a reply was on its way:
