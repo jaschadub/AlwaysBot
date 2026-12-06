@@ -155,7 +155,10 @@ Check current model listings before changing the default; they move fast.
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
-  and date never need a tool.
+  and date never need a tool. Each user message sent to a brain, including
+  those in the history, starts with when it was sent (`sent_mark`), so the
+  model does not copy a time from an earlier answer; memory stores the plain
+  words.
 - Tools exist only inside Symbiont. A web tool is a manifest in
   `symbiont/tools/` plus a capability under `[outbound]` in the project's
   `symbiont.toml` (`symbiont/outbound.toml` holds the built-in ones;
