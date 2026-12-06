@@ -508,9 +508,17 @@ pub async fn run(
                     break;
                 }
                 Some(Command::Refresh) => shown = None,
-                Some(Command::Touch) => presence.touch(),
+                Some(Command::Touch) => {
+                    presence.touch();
+                    if let Some(link) = voice.as_mut() {
+                        link.nudge();
+                    }
+                }
                 Some(Command::Composing(on)) => {
                     presence.touch();
+                    if let Some(link) = voice.as_mut() {
+                        link.nudge();
+                    }
                     presence.set_composing(on);
                 }
                 Some(Command::ToggleDnd) => {
