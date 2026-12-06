@@ -11,6 +11,8 @@ body.pet-page {
 #pet {
   --metal: #2a2e3a;
   --dark: #16181f;
+  /* A thin edge so the pet stays visible on backgrounds as dark as itself. */
+  --edge: rgb(255 255 255 / 55%);
   position: absolute;
   left: 0;
   top: 0;
@@ -54,7 +56,9 @@ body.pet-page {
   height: 52px;
   border-radius: 12px;
   background: var(--dark);
-  box-shadow: 0 1px 6px rgb(0 0 0 / 45%);
+  box-shadow:
+    0 0 0 1.5px var(--edge),
+    0 1px 6px rgb(0 0 0 / 45%);
   overflow: hidden;
   transform-origin: 50% 100%;
   transition: transform 0.3s ease;
@@ -108,7 +112,9 @@ body.pet-page {
   height: 25px;
   border-radius: 10px 10px 12px 12px;
   background: var(--dark);
-  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+  box-shadow:
+    0 0 0 1.5px var(--edge),
+    0 1px 4px rgb(0 0 0 / 45%);
 }
 #pet .light {
   position: absolute;
@@ -126,6 +132,7 @@ body.pet-page {
   position: absolute;
   border-radius: 4px;
   background: var(--metal);
+  box-shadow: 0 0 0 1px var(--edge);
 }
 #pet .arm {
   top: 65px;
@@ -170,10 +177,12 @@ body.pet-page {
 }
 #pet.act-walk .leg.right,
 #pet.act-climb .leg.right {
-  animation: swing 0.5s ease-in-out infinite reverse;
+  /* Half a step behind the other side: the keyframes are symmetric, so
+     "reverse" would move both sides together. */
+  animation: swing 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-walk .arm.left {
-  animation: swing 0.5s ease-in-out infinite reverse;
+  animation: swing 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-walk .arm.right {
   animation: swing 0.5s ease-in-out infinite;
@@ -212,7 +221,7 @@ body.pet-page {
   animation: reach 0.5s ease-in-out infinite;
 }
 #pet.act-climb .arm.right {
-  animation: reach 0.5s ease-in-out infinite reverse;
+  animation: reach 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-climb .head {
   transform: rotate(-8deg);
@@ -511,7 +520,7 @@ body.pet-page {
   animation: flap 0.25s ease-in-out 0s 12;
 }
 #pet.trick-bounce .arm.right {
-  animation: flap 0.25s ease-in-out 0s 12 reverse;
+  animation: flap 0.25s ease-in-out 0s 12;
   scale: -1 1;
 }
 #pet.trick-wiggle .rig {
@@ -720,10 +729,13 @@ body.pet-page {
 :root[data-theme="light"] #pet {
   --dark: #eef1f6;
   --metal: #b9bfcb;
+  --edge: rgb(30 34 44 / 45%);
 }
 :root[data-theme="light"] #pet .head,
 :root[data-theme="light"] #pet .torso {
-  box-shadow: 0 1px 5px rgb(0 0 0 / 28%);
+  box-shadow:
+    0 0 0 1.5px var(--edge),
+    0 1px 5px rgb(0 0 0 / 28%);
 }
 :root[data-theme="light"] #pet .light,
 :root[data-theme="light"] #pet .antenna::after,
