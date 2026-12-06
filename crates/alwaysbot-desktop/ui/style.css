@@ -447,6 +447,9 @@ body {
   line-height: 1;
   cursor: pointer;
 }
+#buttons button[hidden] {
+  display: none;
+}
 #buttons button:hover {
   background: rgb(255 255 255 / 18%);
 }

@@ -37,6 +37,16 @@ fn cancel(link: State<'_, Link>) {
 }
 
 #[tauri::command]
+fn talk(link: State<'_, Link>) {
+    link.tell(Command::Talk);
+}
+
+#[tauri::command]
+fn toggle_mute(link: State<'_, Link>) {
+    link.tell(Command::ToggleMute);
+}
+
+#[tauri::command]
 fn toggle_dnd(link: State<'_, Link>) {
     link.tell(Command::ToggleDnd);
 }
@@ -98,8 +108,9 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show or hide", true, None::<&str>)?;
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
     let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
+    let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &quit])?;
 
     let mut tray = TrayIconBuilder::new()
         .tooltip(name)
@@ -108,6 +119,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "show" => show_or_hide(app),
             "chat" => open_chat(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
+            "mute" => app.state::<Link>().tell(Command::ToggleMute),
             // The engine saves the chat's summary, then the app exits.
             "quit" => app.state::<Link>().tell(Command::Quit),
             _ => {}
@@ -119,46 +131,85 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-fn main() {
-    let result = tauri::Builder::default()
-        .setup(|app| {
-            let paths = Paths::discover()?;
-            let config = Config::load(&paths.config())?;
-            let name = config.bot.name.clone();
+/// Makes the bot listen when the hotkey is pressed in any window. A hotkey
+/// that cannot be had (taken, or no support on this desktop) is no reason
+/// not to start.
+fn hotkey(app: &tauri::App, keys: &str) {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-            let (commands_in, commands) = unbounded_channel();
-            app.manage(Link(commands_in));
-
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                engine::run_blocking(paths, config, commands, move |update| match update {
-                    Update::Face(view) => {
-                        let _ = handle.emit("face", view);
-                    }
-                    Update::Chat(event) => {
-                        let _ = handle.emit("chat", event);
-                    }
-                    Update::Stopped => handle.exit(0),
-                });
-            });
-
-            if let Some(window) = main_window(app.handle()) {
-                let _ = window.set_title(&name);
+    if keys.trim().is_empty() {
+        return;
+    }
+    let plugin = tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                app.state::<Link>().tell(Command::Talk);
             }
-            tray(app, &name)?;
-            Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            send,
-            cancel,
-            toggle_dnd,
-            touch,
-            composing,
-            refresh,
-            set_expanded,
-            hide
-        ])
-        .run(tauri::generate_context!());
+        .build();
+    let registered = app
+        .handle()
+        .plugin(plugin)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            app.global_shortcut()
+                .register(keys.trim())
+                .map_err(|e| e.to_string())
+        });
+    if let Err(e) = registered {
+        eprintln!("The hotkey \"{keys}\" is not available: {e}");
+    }
+}
+
+fn main() {
+    let result =
+        tauri::Builder::default()
+            .setup(|app| {
+                let paths = Paths::discover()?;
+                let config = Config::load(&paths.config())?;
+                let name = config.bot.name.clone();
+                let keys = config.voice.hotkey.clone();
+
+                let with_voice = !std::env::args().any(|arg| arg == "--no-voice");
+
+                let (commands_in, commands) = unbounded_channel();
+                app.manage(Link(commands_in));
+
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    engine::run_blocking(paths, config, with_voice, commands, move |update| {
+                        match update {
+                            Update::Face(view) => {
+                                let _ = handle.emit("face", view);
+                            }
+                            Update::Chat(event) => {
+                                let _ = handle.emit("chat", event);
+                            }
+                            Update::Stopped => handle.exit(0),
+                        }
+                    });
+                });
+
+                if let Some(window) = main_window(app.handle()) {
+                    let _ = window.set_title(&name);
+                }
+                tray(app, &name)?;
+                hotkey(app, &keys);
+                Ok(())
+            })
+            .invoke_handler(tauri::generate_handler![
+                send,
+                cancel,
+                talk,
+                toggle_mute,
+                toggle_dnd,
+                touch,
+                composing,
+                refresh,
+                set_expanded,
+                hide
+            ])
+            .run(tauri::generate_context!());
     if let Err(e) = result {
         eprintln!("AlwaysBot could not start its window: {e}");
         std::process::exit(1);

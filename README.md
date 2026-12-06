@@ -154,16 +154,46 @@ tricks, driven by the same behaviour as the terminal face.
 
 Building it needs the WebKitGTK libraries (Debian/Ubuntu:
 `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`).
-The window is text only so far: no wake word or speech yet, and no settings
-window. Use `alwaysbot init` and the configuration file for those.
+Once [voice](#voice) is set up the window hears and speaks like the terminal
+face: three more buttons appear for talking right now, switching the
+microphone off and stopping, and the tray gains a microphone switch. Start it
+with `--no-voice` to keep it silent.
 
 ## Voice
 
 Everything runs on your machine: [rustpotter](https://github.com/GiviMAD/rustpotter)
 for the wake word, [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for
-speech recognition and [Piper](https://github.com/rhasspy/piper) for speech.
+speech recognition, and for the bot's own voice either
+[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) or
+[Piper](https://github.com/rhasspy/piper).
 
-1. Get a Whisper model and a Piper voice, and install the `piper` program:
+### Which voice
+
+| Voice | Sounds | Needs |
+|---|---|---|
+| Kokoro | Natural, the best you can run at home today | A local speech server and a reasonably fast processor or any GPU |
+| Piper | Clear but plainly synthetic | Almost nothing; fine on old laptops and small boards |
+
+The bot uses Kokoro whenever a speech server answers and Piper otherwise
+(`voice.engine = "auto"`). Set `engine` to `"server"` or `"piper"` to pin one.
+
+Kokoro runs in a speech server with an OpenAI-style `/v1/audio/speech`
+endpoint. [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) is one:
+
+```sh
+docker run -p 8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest   # or the -gpu image
+```
+
+That is all; the defaults under `[voice.server]` match it. Pick another voice
+with `voice = "am_michael"` (the server lists them at `/v1/audio/voices`), and
+point `url`, `model` and `sample_rate` elsewhere to use any other server that
+speaks the same protocol. If replies come out slowly on your machine, switch
+to Piper.
+
+### Setting up
+
+1. Get a Whisper model. For Piper also get a voice and install the `piper`
+   program (skip those two downloads when you use Kokoro):
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
    curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
@@ -182,9 +212,24 @@ speech recognition and [Piper](https://github.com/rhasspy/piper) for speech.
 
 Say the wake phrase, wait for the chime and speak. After each reply the bot
 keeps listening for a few seconds so you can go on without the wake phrase.
-Saying the wake phrase while it talks interrupts it. Pressing Enter starts
-listening without the wake phrase. `alwaysbot devices` lists microphones and
+Pressing Enter starts listening without the wake phrase. `alwaysbot devices` lists microphones and
 speakers; pick one with `voice.input_device` / `voice.output_device`.
+
+### Interrupting
+
+You never have to wait for the bot to finish. Any of these cuts it off, also
+while it is still thinking, and it listens to you instead:
+
+- say the wake phrase,
+- press Ctrl+L in the terminal face, or the microphone button on the desktop
+  face,
+- press the hotkey, Ctrl+Alt+Space, from any window while the desktop face
+  runs (`voice.hotkey`; empty turns it off; some Wayland desktops do not allow
+  global hotkeys).
+
+Esc, or the stop button, just makes it quiet without listening. Interrupting
+by simply talking over it, with no wake phrase, is not there yet: the bot
+would hear itself through the speakers.
 
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
 the bot wakes by accident, lower `speech_level` if it does not hear you, and

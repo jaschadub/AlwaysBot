@@ -198,6 +198,16 @@ impl VoiceLink {
         }
     }
 
+    /// Whether the bot is recording what the user says right now.
+    pub fn listening(&self) -> bool {
+        self.core.machine().state() == State::Listening
+    }
+
+    /// Whether an utterance is being turned into a reply.
+    pub fn thinking(&self) -> bool {
+        self.core.machine().state() == State::Thinking
+    }
+
     fn speaks(&self) -> bool {
         !self.muted && self.core.machine().may_speak()
     }

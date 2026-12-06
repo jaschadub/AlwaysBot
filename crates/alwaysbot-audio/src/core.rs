@@ -58,9 +58,9 @@ impl VoiceCore {
                     }
                 }
             }
-            // The brain is busy; nothing said now can be acted on.
-            State::Thinking => Vec::new(),
-            State::Idle | State::Sleeping | State::Speaking => {
+            // While the brain is busy or the bot talks, only the wake word
+            // gets through: it interrupts.
+            State::Idle | State::Sleeping | State::Thinking | State::Speaking => {
                 let heard = self.wake.process(frame);
                 if heard {
                     return self.event(Event::WakeWord);
@@ -199,11 +199,28 @@ mod tests {
         assert!(utterance.len() >= 5 * FRAME);
         assert_eq!(core.machine().state(), State::Thinking);
 
-        // While thinking, even the wake word is ignored.
-        assert!(core.feed(&wake_word()).is_empty());
+        // While thinking, ordinary sound is ignored.
+        assert!(core.feed(&vec![0.5; FRAME]).is_empty());
         core.event(Event::ReplyStarted);
         assert!(core.event(Event::ReplyFinished).is_empty());
         assert_eq!(core.machine().state(), State::Idle);
+    }
+
+    #[test]
+    fn the_wake_word_interrupts_thinking() {
+        let mut core = core(false);
+        core.feed(&wake_word());
+        speak(&mut core);
+        assert_eq!(core.machine().state(), State::Thinking);
+        assert_eq!(
+            core.feed(&wake_word()),
+            [
+                CoreOutput::Effect(Effect::StopSpeaking),
+                CoreOutput::Effect(Effect::Chime),
+                CoreOutput::Effect(Effect::StartCapture)
+            ]
+        );
+        assert_eq!(core.machine().state(), State::Listening);
     }
 
     #[test]

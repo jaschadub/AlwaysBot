@@ -246,6 +246,12 @@ impl App {
         self.note("stopped".to_string());
     }
 
+    /// The user cut the reply short to say something else.
+    pub fn on_interrupted(&mut self) {
+        self.presence.cancelled();
+        self.note("interrupted".to_string());
+    }
+
     pub fn on_tick(&mut self) {
         self.presence.tick();
     }
@@ -605,6 +611,21 @@ async fn event_loop<B: Backend>(
     loop {
         app.set_voice(voice.as_ref().map(VoiceLink::view), &wake_phrase);
         terminal.draw(|frame| app.draw(frame))?;
+        // The user spoke up or asked to talk while a reply was on its way:
+        // that reply is dropped, whatever it was going to say.
+        if voice.as_ref().is_some_and(VoiceLink::listening) && (turn.is_some() || hearing.is_some())
+        {
+            if let Some(hearing) = hearing.take() {
+                hearing.abort();
+            }
+            if turn.take().is_some() {
+                while events.try_recv().is_ok() {}
+                app.on_interrupted();
+            }
+            spoken_turn = false;
+            continue;
+        }
+
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
@@ -650,7 +671,7 @@ async fn event_loop<B: Backend>(
                 hearing = None;
                 let Some(link) = voice.as_mut() else { continue };
                 match heard {
-                    Ok(text) if !text.trim().is_empty() && turn.is_none() => {
+                    Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         app.on_heard(text.trim());
                         turn = Some(ask(text.trim().to_string()));
                         spoken_turn = true;
@@ -706,7 +727,13 @@ async fn event_loop<B: Backend>(
                         }
                         app.set_dnd(dnd);
                     }
-                    Action::Send(text) => turn = Some(ask(text)),
+                    Action::Send(text) => {
+                        if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
+                            // A typed message takes over from listening.
+                            link.hush();
+                        }
+                        turn = Some(ask(text));
+                    }
                 }
             }
         }

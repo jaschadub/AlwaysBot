@@ -77,7 +77,9 @@ Use a throwaway home so your own setup is untouched:
    model and a Piper voice; see the README): `doctor`, then `wake train`,
    then `listen`. `face` picks voice up by itself once those files
    exist (`face --voice` explains what is missing): check the wake word, a
-   spoken answer, Ctrl+L, Ctrl+O and Esc while it talks.
+   spoken answer, Ctrl+L, Ctrl+O and Esc while it talks. For Kokoro start
+   a speech server (README, "Which voice"); `doctor` says which engine will
+   speak.
 
 `alwaysbot doctor` reports what is missing at every level.
 
@@ -126,10 +128,16 @@ Check current model listings before changing the default; they move fast.
   `rust-version` because Tauri needs it. Keep the page free of inline
   scripts and styles (the content security policy forbids them).
 - Front ends with their own event loop get voice through `VoiceLink`
-  (`alwaysbot-cli/src/voice.rs`): it owns the wake word, recording, speech
+  (`alwaysbot-audio/src/link.rs`): it owns the wake word, recording, speech
   recognition and speech output but never the brain, and is built from trait
-  objects so tests run it with fakes. `alwaysbot listen` still has its own
-  loop.
+  objects so tests run it with the stand-ins in `alwaysbot_audio::testing`.
+  `alwaysbot listen` still has its own loop.
+- Interrupting: the state machine goes back to listening on the wake word or
+  push-to-talk even while thinking or speaking. A front end that sees the
+  link listening while a reply is in flight drops that reply. Keep both
+  halves when touching either.
+- Speech engines implement `Synth`. The speech server client must not use a
+  proxy for a server on this machine.
 - Do not copy code from other projects without checking the license.
 
 ## Git

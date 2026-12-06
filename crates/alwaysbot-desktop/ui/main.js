@@ -20,10 +20,14 @@
   const toggle = document.getElementById("toggle");
   const dndButton = document.getElementById("dnd");
   const hideButton = document.getElementById("hide");
+  const stopButton = document.getElementById("stop");
+  const talkButton = document.getElementById("talk");
+  const muteButton = document.getElementById("mute");
 
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
 
   let busy = false;
+  let stoppable = false;
   let expanded = false;
   // The chat entry the reply is streaming into.
   let streaming = null;
@@ -42,7 +46,21 @@
     extra.textContent = EXTRAS[view.mood] ?? "";
     nameLabel.textContent = view.name;
     document.title = view.name;
-    doing.textContent = view.dnd ? `· do not disturb (${view.dnd})` : `· ${view.doing}`;
+    const muted = Boolean(view.voice?.muted);
+    doing.textContent = view.dnd
+      ? `· do not disturb (${view.dnd})`
+      : `· ${view.doing}${muted ? " · mic off" : ""}`;
+
+    // Voice controls only make sense when the bot can hear and speak.
+    talkButton.hidden = !view.voice;
+    muteButton.hidden = !view.voice;
+    muteButton.setAttribute("aria-pressed", String(muted));
+    muteButton.title = muted ? "Microphone on" : "Microphone off";
+    if (view.voice) {
+      talkButton.title = `Talk now (or say "${view.voice.wake_phrase}")`;
+    }
+    stopButton.hidden = !view.stoppable;
+    stoppable = view.stoppable;
     dndButton.setAttribute("aria-pressed", String(Boolean(view.dnd)));
 
     busy = view.busy;
@@ -104,6 +122,9 @@
     setExpanded(!expanded);
   });
   dndButton.addEventListener("click", () => call("toggle_dnd"));
+  stopButton.addEventListener("click", () => call("cancel"));
+  talkButton.addEventListener("click", () => call("talk"));
+  muteButton.addEventListener("click", () => call("toggle_mute"));
   hideButton.addEventListener("click", () => call("hide"));
   face.addEventListener("mousedown", () => call("touch"));
   face.addEventListener("dblclick", () => setExpanded(!expanded));
@@ -131,7 +152,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (busy) call("cancel");
+      if (busy || stoppable) call("cancel");
       else setExpanded(false);
       return;
     }

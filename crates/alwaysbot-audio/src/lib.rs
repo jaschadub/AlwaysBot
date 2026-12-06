@@ -20,6 +20,8 @@ pub mod piper;
 mod resample;
 pub mod server;
 mod speech;
+#[doc(hidden)]
+pub mod testing;
 mod vad;
 #[cfg(feature = "wake-rustpotter")]
 pub mod wake;

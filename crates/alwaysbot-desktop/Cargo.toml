@@ -17,11 +17,13 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+alwaysbot-audio = { path = "../alwaysbot-audio" }
 alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }
 anyhow.workspace = true
 serde.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
 tokio.workspace = true
 uuid.workspace = true
 

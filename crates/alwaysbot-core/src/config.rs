@@ -382,6 +382,9 @@ pub struct VoiceConfig {
     pub engine: VoiceEngine,
     /// The speech server, for the `server` and `auto` engines.
     pub server: SpeechServerConfig,
+    /// A key combination that makes the bot listen at once, from any
+    /// window, and interrupts it if it is talking. Empty for none.
+    pub hotkey: String,
     /// The Piper program used for speech output.
     pub piper: String,
     /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
@@ -412,6 +415,7 @@ impl Default for VoiceConfig {
             language: "en".to_string(),
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
+            hotkey: "ctrl+alt+space".to_string(),
             piper: "piper".to_string(),
             voice_model: None,
             speech_level: 0.02,
