@@ -30,33 +30,8 @@ pub const TOOLS: [(&str, &str); 5] = [
     ),
 ];
 
-/// The file a preset is written to. Symbiont loads every `.cedar` file in
-/// `policies/`, so this one is ours to overwrite.
-const POLICY_FILE: &str = "policies/alwaysbot.cedar";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
-pub enum Preset {
-    /// The bot may use every installed tool.
-    Open,
-    /// The bot may only talk.
-    Locked,
-}
-
-impl Preset {
-    fn policy(self) -> &'static str {
-        match self {
-            Preset::Open => include_str!("../../../symbiont/policies/open.cedar"),
-            Preset::Locked => include_str!("../../../symbiont/policies/locked.cedar"),
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Preset::Open => "open",
-            Preset::Locked => "locked",
-        }
-    }
-}
+pub use alwaysbot_core::permissions::Preset;
+use alwaysbot_core::permissions::{self, POLICY_FILE};
 
 /// Runs `symbi init` for a minimal Landlock project in `dir`. Symbiont writes
 /// its own configuration, default policy and master key.
@@ -99,21 +74,22 @@ pub fn write_bot_files(dir: &Path, preset: Preset) -> Result<Vec<PathBuf>> {
     if !dir.join(POLICY_FILE).exists() {
         set_preset(dir, preset)?;
         written.push(PathBuf::from(POLICY_FILE));
+    } else if let Some(current) = current_preset(dir) {
+        // New tools get the approval flag the preset in use asks for.
+        set_preset(dir, current)?;
     }
     Ok(written)
 }
 
-/// Overwrites the bot's policy file with a preset.
-pub fn set_preset(dir: &Path, preset: Preset) -> Result<()> {
-    write_file(&dir.join(POLICY_FILE), preset.policy())
+/// Writes a preset's policy and sets every tool's approval flag to match.
+/// Returns the tools whose flag changed.
+pub fn set_preset(dir: &Path, preset: Preset) -> Result<Vec<String>> {
+    Ok(permissions::apply(dir, preset)?)
 }
 
 /// Which preset the policy file currently holds, if it is an unmodified one.
 pub fn current_preset(dir: &Path) -> Option<Preset> {
-    let text = fs::read_to_string(dir.join(POLICY_FILE)).ok()?;
-    [Preset::Open, Preset::Locked]
-        .into_iter()
-        .find(|preset| preset.policy() == text)
+    permissions::current(dir)
 }
 
 fn write_file(path: &Path, content: &str) -> Result<()> {
@@ -154,20 +130,24 @@ mod tests {
         assert_eq!(current_preset(dir.path()), Some(Preset::Locked));
         fs::write(
             dir.path().join(POLICY_FILE),
-            "permit(principal, action, resource);",
+            "permit(principal, action == Action::\"tool_call::weather\", resource);",
         )
         .unwrap();
         assert_eq!(current_preset(dir.path()), None);
     }
 
     #[test]
-    fn locked_preset_permits_no_tools() {
-        let locked = Preset::Locked.policy();
-        let rules: Vec<_> = locked
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//") && !line.trim().is_empty())
-            .collect();
-        assert_eq!(rules.len(), 2);
-        assert!(rules.iter().all(|rule| !rule.contains("tool_call")));
+    fn ask_first_marks_every_installed_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        write_bot_files(dir.path(), Preset::Ask).unwrap();
+        for (name, _) in TOOLS {
+            let text = fs::read_to_string(dir.path().join("tools").join(name)).unwrap();
+            assert!(text.contains("human_approval = true"), "{name}");
+        }
+        set_preset(dir.path(), Preset::Open).unwrap();
+        for (name, original) in TOOLS {
+            let text = fs::read_to_string(dir.path().join("tools").join(name)).unwrap();
+            assert_eq!(text, original, "{name}");
+        }
     }
 }

@@ -96,10 +96,14 @@ alwaysbot symbiont init        # creates the project with the bot's agent, tools
 
 cd "$(alwaysbot symbiont path)"
 export ALWAYSBOT_SYMBIONT_TOKEN="$(openssl rand -hex 24)"
-symbi up --http.token "$ALWAYSBOT_SYMBIONT_TOKEN"
+export ALWAYSBOT_SYMBIONT_API_TOKEN="$(openssl rand -hex 24)"
+SYMBIONT_API_TOKEN="$ALWAYSBOT_SYMBIONT_API_TOKEN" symbi up --http.token "$ALWAYSBOT_SYMBIONT_TOKEN"
 ```
 
-Then, in another terminal with the same `ALWAYSBOT_SYMBIONT_TOKEN`:
+The first token lets AlwaysBot talk to the bot's agent; the second lets it
+answer tool calls that wait for your approval (see
+[Permissions](#permissions)). Then, in another terminal with both variables
+set the same way:
 
 ```sh
 alwaysbot chat
@@ -417,16 +421,53 @@ off with `easter_eggs = false` under `[bot]`.
 ## Permissions
 
 What the bot may do is a Cedar policy in the Symbiont project, not code.
+Pick a preset with a command or under "Tools" in the desktop settings:
 
 ```sh
-alwaysbot symbiont permissions open     # every installed tool (first-version default)
+alwaysbot symbiont permissions open     # tools that only read run; tools that change something ask first (default)
+alwaysbot symbiont permissions ask      # every tool asks first
 alwaysbot symbiont permissions locked   # talk only
+alwaysbot symbiont permissions          # which one is on
 ```
 
-The presets overwrite `policies/alwaysbot.cedar`. Put your own rules in another
-`.cedar` file next to it; a `forbid` always wins. The starter tools read, list
-and search files in folders you share through `[sandbox.roots]` in
-`symbiont.toml`. Every tool call lands in Symbiont's audit journal.
+Restart `symbi up` after switching. The presets overwrite
+`policies/alwaysbot.cedar`. Put your own rules in another `.cedar` file next
+to it; a `forbid` always wins. The starter tools read, list and search files
+in folders you share through `[sandbox.roots]` in `symbiont.toml`. Every tool
+call lands in Symbiont's audit journal.
+
+**Asking first.** A tool that changes something (any web call but `GET`)
+always asks, whatever the preset. Under `ask` every tool does. Symbiont
+itself holds such a call until you answer, so the bot cannot skip the
+question: the tool's manifest carries `human_approval = true`, and the `ask`
+policy refuses any tool call that arrives without an approval, even one
+whose manifest was added by hand without the flag.
+
+The question shows in the desktop face's chat with **Allow** and **Deny**
+buttons, along with what the model wants to send:
+
+> Pixel wants to use set_light (room: kitchen). Allow it?
+
+Answer with a button, by typing yes or no, or out loud: with a voice the bot
+says "May I use set light? Say yes or no." and listens once it has said it.
+It speaks only the tool's name, never what the model filled in, so a reply
+cannot make the bot say "yes" to itself. Anything that sounds like no is a
+no, an unclear answer is not taken, and no answer within a minute
+(`ask_seconds` under `[brain.symbiont]`) counts as no. Under `locked` held
+calls are turned down without asking.
+
+From a terminal, `alwaysbot approvals` lists what waits, and
+`alwaysbot approvals allow <id>` or `deny <id>` answers. The terminal face and
+`alwaysbot chat` do not ask yet; answer from a second terminal or use the
+desktop face.
+
+AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
+port 8080), which needs the token `symbi up` was started with in
+`SYMBIONT_API_TOKEN`; AlwaysBot reads it from `ALWAYSBOT_SYMBIONT_API_TOKEN`
+(`api_token_env`). Without it nothing can be approved and such calls are
+refused once Symbiont's own wait (two minutes) runs out. That token can
+approve anything held, so keep it like a password. A tool may never point
+at the runtime itself; `tools add-api` refuses its addresses.
 
 ## Time, weather and web APIs
 
@@ -462,6 +503,17 @@ alwaysbot tools add-api stock_quote \
 Restart `symbi up` (with `STOCK_API_KEY` set in its environment) and the bot
 can use it. `alwaysbot tools remove stock_quote` takes it away again.
 
+**A tool that changes something** takes `--method` and, for a body, JSON with
+the arguments inside its strings. It asks you before every call:
+
+```sh
+alwaysbot tools add-api light_on --local --method POST \
+  --url "http://192.168.1.20:8123/api/services/light/turn_on" \
+  --body '{"entity_id": "light.{room}"}' \
+  --description "Switch on the light in one room." \
+  --key-env HOME_ASSISTANT_TOKEN
+```
+
 How this is kept tight:
 
 - Each web tool is bound to **one address**: one host, one path, a `GET`
@@ -482,9 +534,10 @@ How this is kept tight:
   may be called and how much it may send and receive.
 - What the model fills in is checked before anything is sent: an argument
   is one word of letters, digits and `._~-` unless you mark it as free text
-  with `--text`, and free text can only go in the query.
-- Tools added this way only **read** (`GET`). Tools that change things
-  should ask you first; that is on the roadmap.
+  with `--text`, and free text can only go in the query or the body. In a
+  body, arguments must sit inside JSON strings, where Symbiont escapes them.
+- Tools read (`GET`) unless you give `--method`. Any other method means the
+  tool **asks you first**, every time, in every preset.
 - On top of all this the [permissions](#permissions) decide whether a tool
   may run at all: `locked` turns every tool off, and a `forbid` line turns
   off one.
@@ -584,8 +637,8 @@ that Symbiont refused is never retried on another brain.
 - Voice polish: echo handling, a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
-- Tools that change things (switch a light, add a note), behind an "ask first"
-  approval.
+- Asking first from the terminal face and `alwaysbot chat`, not only the
+  desktop face.
 - macOS and Windows.
 
 ## Development

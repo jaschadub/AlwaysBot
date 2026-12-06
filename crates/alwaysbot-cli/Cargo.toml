@@ -12,6 +12,7 @@ name = "alwaysbot"
 path = "src/main.rs"
 
 [dependencies]
+serde_json.workspace = true
 alwaysbot-audio = { path = "../alwaysbot-audio" }
 alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }

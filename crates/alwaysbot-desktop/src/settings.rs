@@ -8,6 +8,7 @@ use std::str::FromStr;
 use alwaysbot_core::config::{BrainKind, Config, VoiceEngine};
 use alwaysbot_core::dnd::QuietHours;
 use alwaysbot_core::paths::Paths;
+use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::persona::Persona;
 use serde::{Deserialize, Serialize};
 
@@ -39,7 +40,15 @@ pub struct Settings {
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
+    /// The permissions preset of the Symbiont project: a preset's name,
+    /// `custom` for a policy edited by hand, or empty when there is no
+    /// project yet. Not part of the configuration file.
+    #[serde(default)]
+    pub permissions: String,
 }
+
+/// What the permissions picker shows for a hand-edited policy.
+pub const CUSTOM_PERMISSIONS: &str = "custom";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct PersonaChoice {
@@ -80,6 +89,8 @@ pub struct Choices {
     /// The sound server that decides which devices are used, when one runs.
     pub sound_server: Option<&'static str>,
     pub languages: Vec<Choice>,
+    /// The permissions presets; empty when there is no Symbiont project.
+    pub permissions: Vec<Choice>,
 }
 
 /// Kokoro's English voices, for when no server is running to ask.
@@ -270,6 +281,56 @@ fn language_choices(current: &str) -> Vec<Choice> {
     with_current(choices, current, || current.to_string())
 }
 
+fn permission_choices(project: &Path) -> Vec<Choice> {
+    if !project.join("symbiont.toml").exists() {
+        return Vec::new();
+    }
+    let label = |preset: Preset| {
+        let name = match preset {
+            Preset::Open => "Open",
+            Preset::Ask => "Ask first",
+            Preset::Locked => "Locked",
+        };
+        format!("{name}: {}", preset.describe())
+    };
+    let choices = Preset::ALL
+        .into_iter()
+        .map(|preset| Choice::new(preset.name(), label(preset)))
+        .collect();
+    let current = permissions::current(project).map_or(CUSTOM_PERMISSIONS, Preset::name);
+    with_current(choices, current, || {
+        "Your own policy (policies/alwaysbot.cedar was edited)".to_string()
+    })
+}
+
+/// The permissions in the Symbiont project, as the picker names them.
+pub fn current_permissions(paths: &Paths) -> String {
+    let project = paths.symbiont();
+    if !project.join("symbiont.toml").exists() {
+        return String::new();
+    }
+    permissions::current(&project)
+        .map_or(CUSTOM_PERMISSIONS, Preset::name)
+        .to_string()
+}
+
+/// Switches the Symbiont project to the chosen preset when it changed.
+/// Returns whether it did. A hand-edited policy stays as it is until a
+/// preset is chosen.
+pub fn apply_permissions(paths: &Paths, chosen: &str) -> Result<bool, String> {
+    let chosen = chosen.trim();
+    if chosen.is_empty() || chosen == CUSTOM_PERMISSIONS || chosen == current_permissions(paths) {
+        return Ok(false);
+    }
+    let preset = Preset::from_str(chosen).map_err(|e| e.to_string())?;
+    let project = paths.symbiont();
+    if !project.join("symbiont.toml").exists() {
+        return Err("there is no Symbiont project yet; run `alwaysbot symbiont init`".to_string());
+    }
+    permissions::apply(&project, preset).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
 /// The `.onnx` files in a folder, sorted.
 fn onnx_files(folder: &Path) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
@@ -327,6 +388,7 @@ impl Choices {
             ),
             sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
+            permissions: permission_choices(&paths.symbiont()),
         }
     }
 }
@@ -375,7 +437,14 @@ impl Settings {
             wake_threshold: config.voice.wake_threshold,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
+            permissions: String::new(),
         }
+    }
+
+    /// Adds what lives outside the configuration file.
+    pub fn with_permissions(mut self, paths: &Paths) -> Self {
+        self.permissions = current_permissions(paths);
+        self
     }
 
     /// Writes the settings into `config`. Nothing is changed when any of
@@ -634,5 +703,38 @@ mod tests {
         assert_eq!(choices.voices.len(), USUAL_VOICES.len());
         assert_eq!(choices.piper_voices.len(), 1);
         assert_eq!(choices.microphones[0].label, "System default");
+    }
+
+    #[test]
+    fn the_permissions_picker_switches_the_symbiont_project() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        // No project yet: nothing to pick, nothing changes.
+        assert!(permission_choices(&paths.symbiont()).is_empty());
+        assert_eq!(current_permissions(&paths), "");
+        assert!(!apply_permissions(&paths, "").unwrap());
+        assert!(apply_permissions(&paths, "ask").is_err());
+
+        let project = paths.symbiont();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("symbiont.toml"), "").unwrap();
+        permissions::apply(&project, Preset::Open).unwrap();
+        assert_eq!(permission_choices(&project).len(), 3);
+        assert!(apply_permissions(&paths, "ask").unwrap());
+        assert_eq!(current_permissions(&paths), "ask");
+        assert!(!apply_permissions(&paths, "ask").unwrap());
+
+        std::fs::write(
+            project.join(permissions::POLICY_FILE),
+            "permit(principal, action, resource);\nforbid(principal, action, resource);",
+        )
+        .unwrap();
+        assert_eq!(current_permissions(&paths), CUSTOM_PERMISSIONS);
+        assert_eq!(permission_choices(&project).len(), 4);
+        // Saving other settings leaves a hand-edited policy alone.
+        assert!(!apply_permissions(&paths, CUSTOM_PERMISSIONS).unwrap());
+        assert!(apply_permissions(&paths, "everything").is_err());
     }
 }

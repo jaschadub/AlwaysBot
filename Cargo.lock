@@ -87,6 +87,7 @@ dependencies = [
  "crossterm",
  "futures-util",
  "ratatui",
+ "serde_json",
  "tempfile",
  "tokio",
  "toml 0.8.23",
@@ -140,6 +141,7 @@ dependencies = [
  "tempfile",
  "thiserror 1.0.69",
  "toml 0.8.23",
+ "toml_edit 0.22.27",
 ]
 
 [[package]]

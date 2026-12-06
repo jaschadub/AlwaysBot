@@ -23,6 +23,7 @@
     "language",
     "hotkey",
     "quiet_hours",
+    "permissions",
   ];
   const CHECKS = ["easter_eggs", "follow_up"];
   const BRAINS = {
@@ -103,6 +104,8 @@
     addChoices(byId("microphone"), page.choices.microphones);
     addChoices(byId("speakers"), page.choices.speakers);
     addChoices(byId("language"), page.choices.languages);
+    addChoices(byId("permissions"), page.choices.permissions);
+    byId("permissions_row").hidden = page.choices.permissions.length === 0;
     byId("voice_hint").textContent = page.choices.voices_from_server
       ? "These are the voices your speech server has."
       : "The speech server is not running, so these are Kokoro's usual English voices.";
@@ -153,8 +156,8 @@
     event.preventDefault();
     save.disabled = true;
     try {
-      await invoke("save_settings", { settings: read() });
-      say("Saved.");
+      const switched = await invoke("save_settings", { settings: read() });
+      say(switched ? "Saved. Restart Symbiont for the new permissions." : "Saved.");
     } catch (error) {
       say(`Not saved: ${error}`, true);
     } finally {

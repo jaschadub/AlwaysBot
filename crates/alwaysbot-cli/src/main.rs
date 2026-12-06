@@ -109,6 +109,11 @@ enum Command {
         #[command(subcommand)]
         action: ToolsAction,
     },
+    /// Tool calls that wait for your yes or no: list, allow or deny them
+    Approvals {
+        #[command(subcommand)]
+        action: Option<ApprovalsAction>,
+    },
     /// Check that everything the bot needs is in place
     Doctor,
 }
@@ -189,17 +194,25 @@ enum BrainAction {
 enum SymbiontAction {
     /// Create the Symbiont project with the bot's agent, tools and policy
     Init {
-        /// Permissions to start with
-        #[arg(long, value_enum, default_value = "open")]
+        /// Permissions to start with: open, ask or locked
+        #[arg(long, default_value = "open")]
         permissions: Preset,
     },
-    /// Switch the bot's permissions preset
-    Permissions {
-        #[arg(value_enum)]
-        preset: Preset,
-    },
+    /// Switch the bot's permissions: open (tools that change something ask
+    /// first), ask (every tool asks first) or locked (no tools)
+    Permissions { preset: Option<Preset> },
     /// Print where the Symbiont project lives
     Path,
+}
+
+#[derive(Subcommand)]
+enum ApprovalsAction {
+    /// Show the tool calls that wait for an answer (the default)
+    List,
+    /// Let a waiting tool call run, by the id `approvals` shows
+    Allow { id: String },
+    /// Turn a waiting tool call down
+    Deny { id: String },
 }
 
 #[derive(Subcommand)]
@@ -241,6 +254,14 @@ enum ToolsAction {
         /// given by its number (http://127.0.0.1:8123). Off by default
         #[arg(long)]
         local: bool,
+        /// GET (the default) only reads. POST, PUT, PATCH or DELETE change
+        /// something, so the bot asks you before every call
+        #[arg(long, default_value = "GET")]
+        method: String,
+        /// JSON to send, with {argument} inside its strings.
+        /// Example: --body '{"entity_id": "light.{room}"}'
+        #[arg(long)]
+        body: Option<String>,
     },
     /// Remove a tool and what it was allowed to reach
     Remove { name: String },
@@ -533,7 +554,7 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
     Ok(())
 }
 
-fn tools_command(paths: &Paths, action: ToolsAction) -> Result<()> {
+fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<()> {
     let dir = paths.symbiont();
     const RESTART: &str = "Restart `symbi up` for it to take effect.";
     match action {
@@ -543,8 +564,9 @@ fn tools_command(paths: &Paths, action: ToolsAction) -> Result<()> {
                 println!("No tools yet. `alwaysbot symbiont init` installs the usual ones.");
             }
             for tool in tools {
+                let asks = if tool.asks { "\n  asks you first" } else { "" };
                 println!(
-                    "{}\n  {}\n  reaches: {}",
+                    "{}\n  {}\n  reaches: {}{asks}",
                     tool.name, tool.description, tool.reach
                 );
             }
@@ -562,7 +584,10 @@ fn tools_command(paths: &Paths, action: ToolsAction) -> Result<()> {
             prefix,
             text,
             local,
+            method,
+            body,
         } => {
+            let symbiont = &config.brain.symbiont;
             let api = tools::NewApi {
                 name,
                 url,
@@ -572,12 +597,21 @@ fn tools_command(paths: &Paths, action: ToolsAction) -> Result<()> {
                 prefix,
                 text_args: text,
                 local,
+                method,
+                body,
+                reserved: vec![symbiont.url.clone(), symbiont.api_url.clone()],
             };
             let plan = tools::add_api(&dir, &api)?;
             println!(
-                "Added the tool {}. It may send GET requests to {}{} and nowhere else.",
-                api.name, plan.origin, plan.path_prefix
+                "Added the tool {}. It may send {} requests to {}{} and nowhere else.",
+                api.name, plan.method, plan.origin, plan.path_prefix
             );
+            if plan.method != "GET" {
+                println!(
+                    "It changes something, so the bot asks you before every call, whatever \
+                     the permissions."
+                );
+            }
             if !plan.args.is_empty() {
                 println!("The bot fills in: {}.", plan.args.join(", "));
             }
@@ -595,6 +629,35 @@ fn tools_command(paths: &Paths, action: ToolsAction) -> Result<()> {
             } else {
                 bail!("there is no tool called {name}; `alwaysbot tools list` shows them");
             }
+        }
+    }
+    Ok(())
+}
+
+async fn approvals(config: &Config, action: Option<ApprovalsAction>) -> Result<()> {
+    use alwaysbot_brain::Gatekeeper as _;
+    let gate = alwaysbot_brain::SymbiontGate::new(&config.brain.symbiont);
+    match action.unwrap_or(ApprovalsAction::List) {
+        ApprovalsAction::List => {
+            let held = gate.held().await.map_err(anyhow::Error::msg)?;
+            if held.is_empty() {
+                println!("Nothing waits for an answer.");
+            }
+            for call in held {
+                println!(
+                    "{}\n  {}",
+                    call.id,
+                    alwaysbot_core::approval::question(&config.bot.name, &call)
+                );
+            }
+        }
+        ApprovalsAction::Allow { id } => {
+            gate.decide(&id, true).await.map_err(anyhow::Error::msg)?;
+            println!("Allowed.");
+        }
+        ApprovalsAction::Deny { id } => {
+            gate.decide(&id, false).await.map_err(anyhow::Error::msg)?;
+            println!("Turned down.");
         }
     }
     Ok(())
@@ -625,20 +688,40 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
             } else {
                 println!("Symbiont project ready in {}", dir.display());
             }
+            let symbiont = &config.brain.symbiont;
             println!(
-                "Start the runtime there with:\n  symbi up --http.token \"${}\"",
-                config.brain.symbiont.token_env
+                "Start the runtime there with:\n  SYMBIONT_API_TOKEN=\"${}\" symbi up --http.token \"${}\"\n\
+                 Both variables must hold a secret of your own, such as `openssl rand -hex 24`, \
+                 and be set where AlwaysBot runs too: the second lets it ask you before a tool runs.",
+                symbiont.api_token_env, symbiont.token_env
             );
         }
-        SymbiontAction::Permissions { preset } => {
+        SymbiontAction::Permissions { preset: None } => match scaffold::current_preset(&dir) {
+            Some(preset) => println!("Permissions: {} ({}).", preset.name(), preset.describe()),
+            None if dir.join("symbiont.toml").exists() => println!(
+                "Permissions: your own policy (policies/alwaysbot.cedar was edited). \
+                 Choose open, ask or locked to replace it."
+            ),
+            None => println!("No Symbiont project yet; run `alwaysbot symbiont init` first."),
+        },
+        SymbiontAction::Permissions {
+            preset: Some(preset),
+        } => {
             if !dir.join("symbiont.toml").exists() {
                 bail!("no Symbiont project yet; run `alwaysbot symbiont init` first");
             }
             scaffold::set_preset(&dir, preset)?;
             println!(
-                "Permissions set to {}. Restart `symbi up` for it to take effect.",
-                preset.name()
+                "Permissions set to {}: {}. Restart `symbi up` for it to take effect.",
+                preset.name(),
+                preset.describe()
             );
+            if preset.asks() {
+                println!(
+                    "The bot asks in the desktop face (buttons, typing or voice); \
+                     `alwaysbot approvals` answers from a terminal."
+                );
+            }
         }
         SymbiontAction::Path => println!("{}", dir.display()),
     }
@@ -689,7 +772,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
         Command::Symbiont { action } => symbiont(&paths, &config, action)?,
-        Command::Tools { action } => tools_command(&paths, action)?,
+        Command::Tools { action } => tools_command(&paths, &config, action)?,
+        Command::Approvals { action } => approvals(&config, action).await?,
         Command::Doctor => {
             let report = doctor::run(&paths, &config).await;
             println!("{}", report.summary());

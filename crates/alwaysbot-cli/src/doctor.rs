@@ -88,7 +88,11 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
                 report.problem("no Symbiont project yet; run `alwaysbot symbiont init`");
             } else {
                 match scaffold::current_preset(symbiont_dir) {
-                    Some(preset) => report.ok(&format!("permissions preset: {}", preset.name())),
+                    Some(preset) => report.ok(&format!(
+                        "permissions: {} ({})",
+                        preset.name(),
+                        preset.describe()
+                    )),
                     None => report.note("permissions: custom policy"),
                 }
             }
@@ -106,6 +110,13 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
                 report.note(&format!(
                     "{} is not set; requests are sent without a token",
                     symbiont.token_env
+                ));
+            }
+            if std::env::var(&symbiont.api_token_env).map_or(true, |t| t.is_empty()) {
+                report.note(&format!(
+                    "{} is not set, so the bot cannot ask you before a tool runs and such \
+                     calls are turned down; set it to the SYMBIONT_API_TOKEN `symbi up` runs with",
+                    symbiont.api_token_env
                 ));
             }
         }
