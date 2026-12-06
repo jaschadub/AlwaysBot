@@ -103,7 +103,8 @@ like.
 | [Personality and do-not-disturb](docs/personality.md) | Personas, moods, easter eggs, quiet hours |
 | [Configuration](docs/configuration.md) | The configuration file |
 | [Troubleshooting](docs/troubleshooting.md) | When it is silent, slow or deaf |
-| [Development](docs/development.md) | Building, checks, crates and roadmap |
+| [Development](docs/development.md) | Building, checks and crates |
+| [Roadmap](docs/roadmap.md) | Where AlwaysBot is going next |
 
 ## How it fits together
 
