@@ -38,7 +38,7 @@
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
   // the whole window is in use.
-  const SOLID = ["head", "caption", "bubble"].map((id) => document.getElementById(id));
+  const SOLID = ["head", "buttons", "caption", "bubble"].map((id) => document.getElementById(id));
   let lastAreas = "";
   function updateClickAreas() {
     const areas = expanded
@@ -137,6 +137,30 @@
       log.scrollTop = log.scrollHeight;
     }
   }
+
+  // The buttons show while the pointer is in use over the window and go
+  // away by themselves a moment later. A timer does the hiding because not
+  // every desktop tells a window that the pointer has left it.
+  const CONTROLS_MS = 3000;
+  let controlsTimer = 0;
+  function hideControls() {
+    clearTimeout(controlsTimer);
+    app.classList.remove("controls");
+    updateClickAreas();
+  }
+  function showControls() {
+    clearTimeout(controlsTimer);
+    controlsTimer = setTimeout(hideControls, CONTROLS_MS);
+    if (!app.classList.contains("controls")) {
+      app.classList.add("controls");
+      updateClickAreas();
+    }
+  }
+  for (const kind of ["pointermove", "pointerdown", "focusin", "keydown"]) {
+    document.addEventListener(kind, showControls);
+  }
+  document.documentElement.addEventListener("pointerleave", hideControls);
+  window.addEventListener("blur", hideControls);
 
   toggle.addEventListener("click", () => {
     call("touch");

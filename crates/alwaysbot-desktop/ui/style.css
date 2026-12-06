@@ -420,24 +420,28 @@ body {
   }
 }
 
-/* Small controls that appear on the head. */
+/* Small controls in a row under the head, clear of the face. While the chat
+   is closed they show only while the pointer is being used over the window
+   (the page adds `controls`) and take the caption's place. */
 #buttons {
-  position: absolute;
-  right: 8px;
-  bottom: 6px;
-  display: flex;
+  flex: none;
+  display: none;
   gap: 4px;
-  opacity: 0;
-  transition: opacity 0.15s ease;
+  margin: 2px 0 0;
+  padding: 3px 6px;
+  border-radius: 12px;
+  background: rgb(22 24 31 / 92%);
 }
-#head:hover #buttons,
-#buttons:focus-within,
+#app.controls #buttons,
 #app.expanded #buttons {
-  opacity: 1;
+  display: flex;
+}
+#app.collapsed.controls #caption {
+  display: none;
 }
 #buttons button {
-  width: 26px;
-  height: 26px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 8px;
