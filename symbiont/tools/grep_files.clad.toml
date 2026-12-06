@@ -1,0 +1,21 @@
+# Searches files in the folders the user shared with the bot
+# ([sandbox.roots] source_roots in symbiont.toml).
+
+[tool]
+name = "grep_files"
+version = "1.0.0"
+description = "Search regular files below the folders the user shared for a literal string, without following symlinks. Reports incomplete searches."
+timeout_seconds = 10
+
+[args.needle]
+position = 1
+required = true
+type = "literal_text"
+pattern = "(?s).{1,1024}"
+description = "Literal UTF-8 text, at most 1024 bytes"
+
+[source]
+operation = "grep_files"
+
+[output]
+format = "json"

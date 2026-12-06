@@ -1,0 +1,17 @@
+//! Core building blocks for AlwaysBot: configuration, the interaction state
+//! machine, do-not-disturb, persistent memory and reply parsing.
+//!
+//! Nothing in this crate touches audio, the network or a window, so it can be
+//! tested headless and reused by any front end.
+
+pub mod config;
+pub mod dnd;
+pub mod memory;
+pub mod mood;
+pub mod prompt;
+pub mod reply;
+pub mod state;
+
+pub use config::Config;
+pub use memory::Memory;
+pub use mood::Mood;
