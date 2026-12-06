@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::Brain;
-use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
-use alwaysbot_core::face::{self, Pose, TRICK_TICKS};
+use alwaysbot_core::dnd;
+use alwaysbot_core::face::{self, Pose};
+use alwaysbot_core::presence::{Activity, Presence, VoiceView, TICKS_PER_SECOND};
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::state::State;
-use alwaysbot_core::{Config, Memory, Mood, Trick};
+use alwaysbot_core::{Config, Memory, Mood};
 use anyhow::{bail, Context, Result};
-use chrono::{Local, Utc};
 use crossterm::event::{Event, EventStream, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use futures_util::{Stream, StreamExt};
 use ratatui::backend::Backend;
@@ -28,31 +28,16 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use uuid::Uuid;
 
 use crate::paths::Paths;
-use crate::voice::{VoiceInput, VoiceLink, VoiceView};
+use crate::voice::{VoiceInput, VoiceLink};
 
 /// How often the face moves.
-const TICK: Duration = Duration::from_millis(100);
-const TICKS_PER_SECOND: u64 = 10;
-/// How long a reply's mood stays on the face after the reply.
-const MOOD_TICKS: u32 = 8 * TICKS_PER_SECOND as u32;
-/// With nobody typing, the bot gets drowsy and then nods off.
-const SLEEPY_AFTER: u64 = 2 * 60 * TICKS_PER_SECOND;
-const ASLEEP_AFTER: u64 = 5 * 60 * TICKS_PER_SECOND;
-/// How long the bot looks startled when a key wakes it.
-const STARTLE_TICKS: u32 = 8;
+const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
 /// How often do-not-disturb is read again, so a change made elsewhere shows.
 const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
 /// Lines of the last reply shown under the face while the chat is closed.
 const BUBBLE_LINES: usize = 4;
 /// Room for the key hints, which wrap in a narrow window.
 const HINT_LINES: u16 = 2;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Activity {
-    Idle,
-    Thinking,
-    Speaking,
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Who {
@@ -94,18 +79,10 @@ pub struct App {
     streaming: bool,
     /// Lines scrolled up from the newest message.
     scroll_back: usize,
-    activity: Activity,
-    reply_mood: Mood,
-    mood_ticks: u32,
-    talk_ticks: u32,
-    startle_ticks: u32,
-    trick: Option<(Trick, u32)>,
+    /// Mood, mouth and drowsiness.
+    presence: Presence,
     dnd: Option<String>,
-    /// The voice side, when the face can hear and speak.
-    voice: Option<VoiceView>,
     wake_phrase: String,
-    idle_ticks: u64,
-    tick: u64,
 }
 
 impl App {
@@ -117,40 +94,32 @@ impl App {
             transcript: Vec::new(),
             streaming: false,
             scroll_back: 0,
-            activity: Activity::Idle,
-            reply_mood: Mood::Neutral,
-            mood_ticks: 0,
-            talk_ticks: 0,
-            startle_ticks: 0,
-            trick: None,
+            presence: Presence::new(),
             dnd: None,
-            voice: None,
             wake_phrase: String::new(),
-            idle_ticks: 0,
-            // Start between blinks so the first frame has open eyes.
-            tick: 10,
         }
     }
 
     /// Sets why do-not-disturb is active, or `None` when it is off.
     pub fn set_dnd(&mut self, reason: Option<String>) {
+        self.presence.set_dnd(reason.is_some());
         self.dnd = reason;
     }
 
     /// Shows what the voice side is doing. `None` means the face is text only.
     pub fn set_voice(&mut self, voice: Option<VoiceView>, wake_phrase: &str) {
-        if voice.is_some_and(|v| !matches!(v.state, State::Idle | State::Sleeping)) {
-            // Talking keeps the bot awake just like typing does.
-            self.idle_ticks = 0;
-        }
         if self.wake_phrase != wake_phrase {
             self.wake_phrase = wake_phrase.to_string();
         }
-        self.voice = voice;
+        self.presence.set_voice(voice);
     }
 
-    fn voice_state(&self) -> Option<State> {
-        self.voice.map(|v| v.state)
+    fn voice(&self) -> Option<VoiceView> {
+        self.presence.voice()
+    }
+
+    fn activity(&self) -> Activity {
+        self.presence.activity()
     }
 
     /// Adds something the user said out loud and starts waiting for the reply.
@@ -161,7 +130,7 @@ impl App {
             who: Who::You,
             text: text.to_string(),
         });
-        self.activity = Activity::Thinking;
+        self.presence.asked();
     }
 
     fn note(&mut self, text: String) {
@@ -172,16 +141,14 @@ impl App {
         });
     }
 
-    fn asleep_from_idling(&self) -> bool {
-        self.activity == Activity::Idle && self.idle_ticks >= ASLEEP_AFTER
+    pub fn handle_key(&mut self, key: KeyEvent) -> Action {
+        self.presence.touch();
+        let action = self.key_action(key);
+        self.presence.set_composing(!self.input.is_empty());
+        action
     }
 
-    pub fn handle_key(&mut self, key: KeyEvent) -> Action {
-        if self.asleep_from_idling() {
-            self.startle_ticks = STARTLE_TICKS;
-        }
-        self.idle_ticks = 0;
-
+    fn key_action(&mut self, key: KeyEvent) -> Action {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
             KeyCode::Char('c' | 'q') if ctrl => return Action::Quit,
@@ -190,10 +157,10 @@ impl App {
             KeyCode::Char('o') if ctrl => return Action::ToggleMute,
             KeyCode::Tab => self.expanded = !self.expanded,
             KeyCode::Esc => {
-                if self.activity == Activity::Thinking {
+                if self.activity() == Activity::Thinking {
                     return Action::Cancel;
                 }
-                let voice_busy = self.voice.is_some_and(|v| {
+                let voice_busy = self.voice().is_some_and(|v| {
                     v.speaking || matches!(v.state, State::Listening | State::Speaking)
                 });
                 if voice_busy {
@@ -225,7 +192,7 @@ impl App {
         if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
             return Action::Quit;
         }
-        if self.activity != Activity::Idle {
+        if self.activity() != Activity::Idle {
             // One reply at a time; the text stays in the box until then.
             return Action::None;
         }
@@ -237,124 +204,68 @@ impl App {
             who: Who::You,
             text: text.clone(),
         });
-        self.activity = Activity::Thinking;
+        self.presence.asked();
         Action::Send(text)
     }
 
     /// Shows one piece of the reply as it arrives.
     pub fn on_reply(&mut self, event: &ReplyEvent) {
+        self.presence.on_reply(event);
         match event {
-            ReplyEvent::Mood(mood) => {
-                self.reply_mood = *mood;
-                self.mood_ticks = MOOD_TICKS;
-            }
-            ReplyEvent::Sentence(sentence) => {
-                self.activity = Activity::Speaking;
-                self.mood_ticks = MOOD_TICKS;
-                let words = sentence.split_whitespace().count() as u32;
-                self.talk_ticks = (self.talk_ticks + words * 2).clamp(6, 80);
-                match self.transcript.last_mut() {
-                    Some(last) if self.streaming => {
-                        last.text.push(' ');
-                        last.text.push_str(sentence);
-                    }
-                    _ => {
-                        self.streaming = true;
-                        self.transcript.push(Entry {
-                            who: Who::Bot,
-                            text: sentence.clone(),
-                        });
-                    }
+            ReplyEvent::Mood(_) => {}
+            ReplyEvent::Sentence(sentence) => match self.transcript.last_mut() {
+                Some(last) if self.streaming => {
+                    last.text.push(' ');
+                    last.text.push_str(sentence);
                 }
-            }
+                _ => {
+                    self.streaming = true;
+                    self.transcript.push(Entry {
+                        who: Who::Bot,
+                        text: sentence.clone(),
+                    });
+                }
+            },
             ReplyEvent::Remember(fact) => self.note(format!("remembered: {fact}")),
             ReplyEvent::Forget(what) => self.note(format!("forgot: {what}")),
-            ReplyEvent::Trick(trick) => {
-                self.trick = Some((*trick, 0));
-                self.note(format!("{} does a {trick}", self.name));
-            }
+            ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
         }
     }
 
     /// The reply is complete, or it failed with `error`.
     pub fn on_turn_done(&mut self, error: Option<String>) {
-        self.activity = Activity::Idle;
+        self.presence.finished(error.is_none());
         self.streaming = false;
         if let Some(error) = error {
-            self.reply_mood = Mood::Sad;
-            self.mood_ticks = MOOD_TICKS;
             self.note(format!("{} could not answer: {error}", self.name));
         }
     }
 
     pub fn on_cancelled(&mut self) {
-        self.activity = Activity::Idle;
+        self.presence.cancelled();
         self.note("stopped".to_string());
     }
 
     pub fn on_tick(&mut self) {
-        self.tick += 1;
-        if self.activity == Activity::Idle {
-            self.idle_ticks += 1;
-        }
-        self.mood_ticks = self.mood_ticks.saturating_sub(1);
-        self.talk_ticks = self.talk_ticks.saturating_sub(1);
-        self.startle_ticks = self.startle_ticks.saturating_sub(1);
-        self.trick = self
-            .trick
-            .map(|(trick, at)| (trick, at + 1))
-            .filter(|(_, at)| *at < TRICK_TICKS);
+        self.presence.tick();
     }
 
+    #[cfg(test)]
     fn mood(&self) -> Mood {
-        if self.startle_ticks > 0 {
-            Mood::Surprised
-        } else if self.voice_state() == Some(State::Listening) {
-            Mood::Listening
-        } else if self.activity == Activity::Thinking || self.voice_state() == Some(State::Thinking)
-        {
-            Mood::Thinking
-        } else if self.activity == Activity::Speaking || self.mood_ticks > 0 {
-            self.reply_mood
-        } else if !self.input.is_empty() {
-            Mood::Listening
-        } else if self.dnd.is_some()
-            || self.idle_ticks >= ASLEEP_AFTER
-            || self.voice_state() == Some(State::Sleeping)
-        {
-            Mood::Asleep
-        } else if self.idle_ticks >= SLEEPY_AFTER {
-            Mood::Sleepy
-        } else {
-            Mood::Neutral
-        }
+        self.presence.mood()
     }
 
     fn pose(&self) -> Pose {
-        Pose {
-            mood: self.mood(),
-            trick: self.trick,
-            talking: match self.voice {
-                // With a voice, the mouth moves exactly while it speaks.
-                Some(voice) if voice.speaks => voice.speaking,
-                _ => self.talk_ticks > 0,
-            },
-            tick: self.tick,
-        }
+        self.presence.pose()
     }
 
     fn caption(&self) -> Line<'static> {
-        let doing = match self.activity {
-            Activity::Thinking => "thinking".to_string(),
-            Activity::Speaking => "talking".to_string(),
-            Activity::Idle if self.pose().talking => "talking".to_string(),
-            Activity::Idle => self.mood().to_string(),
-        };
+        let doing = self.presence.doing();
         let mut spans = vec![
             Span::styled(self.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
             Span::styled(format!(" · {doing}"), Style::new().fg(Color::DarkGray)),
         ];
-        if self.voice.is_some_and(|v| v.muted) {
+        if self.voice().is_some_and(|v| v.muted) {
             spans.push(Span::styled(" · mic off", Style::new().fg(Color::Yellow)));
         }
         if let Some(reason) = &self.dnd {
@@ -368,11 +279,11 @@ impl App {
 
     fn hint(&self) -> String {
         let mut parts = Vec::new();
-        if self.activity == Activity::Thinking {
+        if self.activity() == Activity::Thinking {
             parts.push("Esc stop".to_string());
         } else if self.expanded {
             parts.push("Enter send · Tab hide chat · PgUp/PgDn scroll".to_string());
-        } else if self.voice.is_some_and(|v| !v.muted) && self.dnd.is_none() {
+        } else if self.voice().is_some_and(|v| !v.muted) && self.dnd.is_none() {
             parts.push(format!(
                 "Say \"{}\" or type · Tab open chat",
                 self.wake_phrase
@@ -380,7 +291,7 @@ impl App {
         } else {
             parts.push("Type to chat · Tab open chat".to_string());
         }
-        if let Some(voice) = self.voice {
+        if let Some(voice) = self.voice() {
             parts.push("Ctrl+L talk now".to_string());
             parts.push(
                 if voice.muted {
@@ -600,38 +511,12 @@ fn tail(text: &str, width: usize) -> &str {
 
 /// Why do-not-disturb is active right now, in a few words.
 fn dnd_reason(paths: &Paths, config: &Config) -> Option<String> {
-    let now = Local::now();
-    let reason = active_reason(
-        &DndSwitch::load(&paths.dnd()),
-        &config.dnd.quiet_hours,
-        now.with_timezone(&Utc),
-        now.time(),
-    )?;
-    Some(match reason {
-        DndReason::Manual { until: None } => "until you turn it off".to_string(),
-        DndReason::Manual { until: Some(until) } => {
-            format!("until {}", until.with_timezone(&Local).format("%H:%M"))
-        }
-        DndReason::QuietHours(hours) => format!("quiet hours {}-{}", hours.start, hours.end),
-    })
+    dnd::reason_now(&paths.dnd(), &config.dnd.quiet_hours).map(|reason| reason.short())
 }
 
 /// Flips the manual do-not-disturb switch that the command line also uses.
 fn toggle_dnd(paths: &Paths) -> std::io::Result<()> {
-    let path = paths.dnd();
-    let now = Local::now();
-    let manual = active_reason(
-        &DndSwitch::load(&path),
-        &[],
-        now.with_timezone(&Utc),
-        now.time(),
-    )
-    .is_some();
-    if manual {
-        DndSwitch::off().save(&path)
-    } else {
-        DndSwitch::on(None).save(&path)
-    }
+    dnd::toggle(&paths.dnd())
 }
 
 type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), TurnError>> + 'a>>;
@@ -723,7 +608,7 @@ async fn event_loop<B: Backend>(
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
-                if app.tick % DND_REFRESH_TICKS == 0 {
+                if app.presence.ticks() % DND_REFRESH_TICKS == 0 {
                     let dnd = dnd_reason(paths, config);
                     if let Some(link) = voice.as_mut() {
                         link.set_dnd(dnd.is_some());
@@ -900,6 +785,8 @@ pub async fn run(
 mod tests {
     use super::*;
     use alwaysbot_brain::{BrainError, BrainRequest};
+    use alwaysbot_core::presence::{ASLEEP_AFTER, MOOD_TICKS, SLEEPY_AFTER};
+    use alwaysbot_core::Trick;
     use ratatui::backend::TestBackend;
     use tokio::sync::mpsc::UnboundedSender;
 
@@ -1005,7 +892,7 @@ mod tests {
 
         assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
         assert_eq!(memory.facts(10).unwrap().len(), 1);
-        assert!(DndSwitch::load(&paths.dnd()).on);
+        assert!(dnd::DndSwitch::load(&paths.dnd()).on);
     }
 
     fn key(code: KeyCode) -> KeyEvent {

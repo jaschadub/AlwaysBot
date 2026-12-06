@@ -1,0 +1,166 @@
+//! AlwaysBot's face as a small window that floats on the desktop and opens
+//! into a chat.
+
+mod engine;
+
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::Config;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+use crate::engine::{Command, Update};
+
+/// The window with only the face, and with the chat open.
+const FACE_SIZE: (f64, f64) = (240.0, 250.0);
+const CHAT_SIZE: (f64, f64) = (360.0, 600.0);
+
+/// The way to the engine.
+struct Link(UnboundedSender<Command>);
+
+impl Link {
+    fn tell(&self, command: Command) {
+        // A closed channel means the app is shutting down.
+        let _ = self.0.send(command);
+    }
+}
+
+#[tauri::command]
+fn send(link: State<'_, Link>, text: String) {
+    link.tell(Command::Send(text));
+}
+
+#[tauri::command]
+fn cancel(link: State<'_, Link>) {
+    link.tell(Command::Cancel);
+}
+
+#[tauri::command]
+fn toggle_dnd(link: State<'_, Link>) {
+    link.tell(Command::ToggleDnd);
+}
+
+#[tauri::command]
+fn touch(link: State<'_, Link>) {
+    link.tell(Command::Touch);
+}
+
+#[tauri::command]
+fn composing(link: State<'_, Link>, on: bool) {
+    link.tell(Command::Composing(on));
+}
+
+#[tauri::command]
+fn refresh(link: State<'_, Link>) {
+    link.tell(Command::Refresh);
+}
+
+/// Grows the window for the chat or shrinks it back to the face.
+#[tauri::command]
+fn set_expanded(window: WebviewWindow, expanded: bool) -> Result<(), String> {
+    let (width, height) = if expanded { CHAT_SIZE } else { FACE_SIZE };
+    window
+        .set_size(LogicalSize::new(width, height))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn hide(window: WebviewWindow) -> Result<(), String> {
+    window.hide().map_err(|e| e.to_string())
+}
+
+fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    app.get_webview_window("main")
+}
+
+fn show_or_hide(app: &AppHandle) {
+    let Some(window) = main_window(app) else {
+        return;
+    };
+    if window.is_visible().unwrap_or(false) {
+        let _ = window.hide();
+    } else {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn open_chat(app: &AppHandle) {
+    if let Some(window) = main_window(app) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+    let _ = app.emit("open-chat", ());
+}
+
+fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
+    let show = MenuItem::with_id(app, "show", "Show or hide", true, None::<&str>)?;
+    let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
+    let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &quit])?;
+
+    let mut tray = TrayIconBuilder::new()
+        .tooltip(name)
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "show" => show_or_hide(app),
+            "chat" => open_chat(app),
+            "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
+            // The engine saves the chat's summary, then the app exits.
+            "quit" => app.state::<Link>().tell(Command::Quit),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.build(app)?;
+    Ok(())
+}
+
+fn main() {
+    let result = tauri::Builder::default()
+        .setup(|app| {
+            let paths = Paths::discover()?;
+            let config = Config::load(&paths.config())?;
+            let name = config.bot.name.clone();
+
+            let (commands_in, commands) = unbounded_channel();
+            app.manage(Link(commands_in));
+
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                engine::run_blocking(paths, config, commands, move |update| match update {
+                    Update::Face(view) => {
+                        let _ = handle.emit("face", view);
+                    }
+                    Update::Chat(event) => {
+                        let _ = handle.emit("chat", event);
+                    }
+                    Update::Stopped => handle.exit(0),
+                });
+            });
+
+            if let Some(window) = main_window(app.handle()) {
+                let _ = window.set_title(&name);
+            }
+            tray(app, &name)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            send,
+            cancel,
+            toggle_dnd,
+            touch,
+            composing,
+            refresh,
+            set_expanded,
+            hide
+        ])
+        .run(tauri::generate_context!());
+    if let Err(e) = result {
+        eprintln!("AlwaysBot could not start its window: {e}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,152 @@
+// The window's side of AlwaysBot: draws what the engine says and passes on
+// what the user does. All behaviour (moods, timing, memory) lives in Rust.
+
+(() => {
+  "use strict";
+
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+
+  const app = document.getElementById("app");
+  const face = document.getElementById("face");
+  const extra = document.getElementById("extra");
+  const nameLabel = document.getElementById("name");
+  const doing = document.getElementById("doing");
+  const bubble = document.getElementById("bubble");
+  const log = document.getElementById("log");
+  const form = document.getElementById("form");
+  const input = document.getElementById("input");
+  const sendButton = document.getElementById("send");
+  const toggle = document.getElementById("toggle");
+  const dndButton = document.getElementById("dnd");
+  const hideButton = document.getElementById("hide");
+
+  const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
+
+  let busy = false;
+  let expanded = false;
+  // The chat entry the reply is streaming into.
+  let streaming = null;
+
+  const call = (command, args) =>
+    invoke(command, args).catch((error) => console.error(command, error));
+
+  function showFace(view) {
+    const classes = [`mood-${view.mood}`];
+    if (view.talking) classes.push("talking");
+    if (view.trick) classes.push(`trick-${view.trick}`);
+    const wanted = classes.join(" ");
+    // Leaving the classes alone keeps a running trick from starting over.
+    if (face.className !== wanted) face.className = wanted;
+
+    extra.textContent = EXTRAS[view.mood] ?? "";
+    nameLabel.textContent = view.name;
+    document.title = view.name;
+    doing.textContent = view.dnd ? `· do not disturb (${view.dnd})` : `· ${view.doing}`;
+    dndButton.setAttribute("aria-pressed", String(Boolean(view.dnd)));
+
+    busy = view.busy;
+    sendButton.textContent = busy ? "Stop" : "Send";
+  }
+
+  function addLine(kind, text) {
+    const item = document.createElement("li");
+    item.className = kind;
+    item.textContent = text;
+    log.append(item);
+    log.scrollTop = log.scrollHeight;
+    return item;
+  }
+
+  function showChat(event) {
+    switch (event.kind) {
+      case "you":
+        streaming = null;
+        bubble.textContent = "";
+        addLine("you", event.text);
+        break;
+      case "bot":
+        if (streaming) {
+          streaming.textContent += ` ${event.text}`;
+          log.scrollTop = log.scrollHeight;
+        } else {
+          streaming = addLine("bot", event.text);
+        }
+        bubble.textContent = streaming.textContent;
+        bubble.scrollTop = bubble.scrollHeight;
+        break;
+      case "note":
+        streaming = null;
+        addLine("note", `(${event.text})`);
+        break;
+      case "done":
+        streaming = null;
+        break;
+    }
+  }
+
+  function setExpanded(open) {
+    if (expanded === open) return;
+    expanded = open;
+    app.classList.toggle("expanded", open);
+    app.classList.toggle("collapsed", !open);
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.title = open ? "Close chat" : "Open chat";
+    call("set_expanded", { expanded: open });
+    if (open) {
+      input.focus();
+      log.scrollTop = log.scrollHeight;
+    }
+  }
+
+  toggle.addEventListener("click", () => {
+    call("touch");
+    setExpanded(!expanded);
+  });
+  dndButton.addEventListener("click", () => call("toggle_dnd"));
+  hideButton.addEventListener("click", () => call("hide"));
+  face.addEventListener("mousedown", () => call("touch"));
+  face.addEventListener("dblclick", () => setExpanded(!expanded));
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (busy) {
+      call("cancel");
+      return;
+    }
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    call("send", { text });
+  });
+
+  let wasComposing = false;
+  input.addEventListener("input", () => {
+    const composing = input.value.length > 0;
+    if (composing !== wasComposing) {
+      wasComposing = composing;
+      call("composing", { on: composing });
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (busy) call("cancel");
+      else setExpanded(false);
+      return;
+    }
+    // Typing anywhere opens the chat and lands in the message box.
+    const printable = event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (printable && document.activeElement !== input) {
+      setExpanded(true);
+      input.focus();
+    }
+  });
+
+  listen("face", (event) => showFace(event.payload));
+  listen("chat", (event) => showChat(event.payload));
+  listen("open-chat", () => setExpanded(true));
+
+  // Ask for the face now that someone is listening.
+  call("refresh");
+})();

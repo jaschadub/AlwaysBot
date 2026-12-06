@@ -16,6 +16,7 @@ use alwaysbot_audio::{
 use alwaysbot_brain::converse::take_turn;
 use alwaysbot_brain::Brain;
 use alwaysbot_core::dnd::{active_reason, DndSwitch};
+use alwaysbot_core::presence::VoiceView;
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::state::{Effect, Event, State};
 use alwaysbot_core::{Config, Memory};
@@ -247,18 +248,6 @@ pub enum VoiceInput {
     /// Audio from the microphone.
     Frame(Vec<f32>),
     Speech(SpeechEvent),
-}
-
-/// What a front end shows about the voice side.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VoiceView {
-    pub state: State,
-    /// The microphone is off and replies are not spoken.
-    pub muted: bool,
-    /// Whether replies are spoken at the moment (not muted, no do-not-disturb).
-    pub speaks: bool,
-    /// Whether the bot is saying something right now.
-    pub speaking: bool,
 }
 
 /// Voice for a front end that has its own event loop, such as the face: the

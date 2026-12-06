@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AlwaysBot</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main id="app" class="collapsed">
+      <section id="head" data-tauri-drag-region title="Drag to move">
+        <div id="face" class="mood-neutral" data-tauri-drag-region>
+          <div class="extra" id="extra" aria-hidden="true"></div>
+          <div class="eyes" data-tauri-drag-region>
+            <div class="eye left"></div>
+            <div class="eye right"></div>
+          </div>
+          <div class="mouth"></div>
+        </div>
+        <div id="buttons">
+          <button id="dnd" type="button" title="Do not disturb" aria-pressed="false">
+            <span aria-hidden="true">☾</span>
+          </button>
+          <button id="toggle" type="button" title="Open chat" aria-expanded="false">
+            <span aria-hidden="true">💬</span>
+          </button>
+          <button id="hide" type="button" title="Hide (bring back from the tray)">
+            <span aria-hidden="true">–</span>
+          </button>
+        </div>
+      </section>
+      <p id="caption"><strong id="name">AlwaysBot</strong> <span id="doing"></span></p>
+      <p id="bubble" aria-live="polite"></p>
+      <section id="chat" aria-label="Chat">
+        <ol id="log" aria-live="polite"></ol>
+        <form id="form" autocomplete="off">
+          <input id="input" type="text" placeholder="Say something" aria-label="Message" />
+          <button id="send" type="submit">Send</button>
+        </form>
+      </section>
+    </main>
+    <script src="main.js"></script>
+  </body>
+</html>

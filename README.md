@@ -6,9 +6,10 @@ across sessions, can stay quiet when you ask, and runs inside
 machine.
 
 > **Status: early.** The brains, memory, do-not-disturb, personality and text
-> chat work today, and the bot has a face in the terminal. Voice (wake word,
+> chat work today, and the bot has a face in the terminal and in a small
+> desktop window. Voice (wake word,
 > speech recognition, speech output) is built but new and little tested on
-> real hardware. A desktop window for the face is next.
+> real hardware.
 > See [Roadmap](#roadmap).
 
 ## How it fits together
@@ -133,6 +134,28 @@ moving while it talks. Typed questions are answered out loud as well.
 `alwaysbot face --no-voice` keeps it silent; `alwaysbot face --voice` insists
 on voice and says what is missing. Do-not-disturb turns the wake word and the
 voice off but leaves typing alone.
+
+### On the desktop
+
+```sh
+cargo run --release -p alwaysbot-desktop
+```
+
+The same face as a small window that stays on top of your other windows:
+no frame, just the head. Drag it where you like. It shows the same moods and
+tricks, driven by the same behaviour as the terminal face.
+
+- Start typing, double-click the face or press the speech-bubble button and
+  it opens into a chat. Esc closes it again, or stops a reply that is taking
+  too long.
+- The moon button turns do-not-disturb on and off; the dash hides the window.
+- The tray icon brings it back, opens the chat, switches do-not-disturb and
+  quits.
+
+Building it needs the WebKitGTK libraries (Debian/Ubuntu:
+`libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`).
+The window is text only so far: no wake word or speech yet, and no settings
+window. Use `alwaysbot init` and the configuration file for those.
 
 ## Voice
 
@@ -282,8 +305,8 @@ that Symbiont refused is never retried on another brain.
 
 ## Roadmap
 
-- The face as a small always-on-top desktop window, with a tray menu and a
-  settings window.
+- Voice and a settings window for the desktop face, and packages to install
+  it from.
 - Voice polish: echo handling, a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
@@ -303,7 +326,8 @@ cargo test --workspace
 | `alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs |
 | `alwaysbot-audio` | Speech detection, the voice loop core, wake word, speech recognition, speech output |
 | `alwaysbot-brain` | The `Brain` trait, its backends and the shared turn logic |
-| `alwaysbot` (`crates/alwaysbot-cli`) | The command line |
+| `alwaysbot` (`crates/alwaysbot-cli`) | The command line and the terminal face |
+| `alwaysbot-desktop` | The face as a desktop window (Tauri), with its plain HTML/CSS/JS in `ui/` |
 | `symbiont/` | The agent, tools and policy presets installed into the Symbiont project |
 
 ## Credits

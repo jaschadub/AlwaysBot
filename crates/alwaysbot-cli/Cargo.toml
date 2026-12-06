@@ -19,7 +19,6 @@ anyhow.workspace = true
 chrono.workspace = true
 clap.workspace = true
 crossterm.workspace = true
-directories.workspace = true
 futures-util.workspace = true
 ratatui.workspace = true
 tokio.workspace = true
