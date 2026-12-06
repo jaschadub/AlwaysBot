@@ -143,6 +143,17 @@ Check current model listings before changing the default; they move fast.
   halves when touching either.
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
+- The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
+  and date never need a tool.
+- Tools exist only inside Symbiont. A web tool is a manifest in
+  `symbiont/tools/` plus a capability under `[outbound]` in the project's
+  `symbiont.toml` (`symbiont/outbound.toml` holds the built-in ones;
+  `alwaysbot-cli/src/tools.rs` adds the user's). Keep each capability as
+  narrow as the tool needs: one origin, one method, one path prefix, listed
+  query keys, small limits. Never add a tool that takes a URL or host as an
+  argument, never put a key in a manifest, and keep private addresses behind
+  the explicit `--local`. Check manifests with `symbi tools validate` (as a
+  non-root user; root fails Symbiont's Landlock check).
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -180,8 +191,9 @@ Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
 voice, the desktop window with chat, tray, voice and settings, Kokoro through
 a local speech server next to Piper, interrupting by wake word, button and
-hotkey, and the voice loop itself (all voice is little tested on real
+hotkey, the clock in every prompt, weather and user-added web APIs as
+narrowly scoped Symbiont tools, and the voice loop itself (all voice is little tested on real
 hardware).
 
-Next: packaging, open-microphone interrupting with echo cancellation, coding agents as Symbiont managed
+Next: tools that change things behind an "ask first" approval, packaging, open-microphone interrupting with echo cancellation, coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.

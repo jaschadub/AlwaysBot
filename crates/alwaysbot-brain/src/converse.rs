@@ -1,6 +1,7 @@
 //! One conversational turn, shared by every front end: build the request from
 //! memory, stream the brain's reply through the parser, and store the result.
 
+use alwaysbot_core::clock;
 use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
 use alwaysbot_core::memory::{Memory, MemoryError, Role};
@@ -63,7 +64,10 @@ pub async fn take_turn(
         let facts = memory.facts(config.memory.max_facts)?;
         let summaries = memory.summaries(SUMMARIES_IN_PROMPT)?;
         let first_conversation = history.is_empty() && summaries.is_empty();
-        let day = day_notes(&eggs, first_conversation);
+        // The clock comes first: every brain knows the time without a tool.
+        let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
+        day.extend(clock::place_note(&config.bot.location));
+        day.extend(day_notes(&eggs, first_conversation));
         let excerpts = notes::search(
             &config.memory.vaults,
             user_text,
@@ -272,6 +276,9 @@ mod tests {
             .unwrap();
         let requests = brain.seen.lock().unwrap();
         assert!(requests[0].system.contains("very first conversation"));
+        // Every request carries the clock, so no brain has to guess the time.
+        assert!(requests[0].system.contains("Right now:\n- It is "));
+        assert!(requests[1].system.contains("(UTC"));
         assert!(!requests[1].system.contains("very first conversation"));
     }
 

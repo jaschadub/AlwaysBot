@@ -10,6 +10,7 @@
   const TEXT = [
     "name",
     "personality",
+    "location",
     "brain",
     "fallback",
     "direct_url",

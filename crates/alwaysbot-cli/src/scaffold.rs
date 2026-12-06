@@ -7,7 +7,7 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 
 const AGENT: &str = include_str!("../../../symbiont/agents/alwaysbot.symbi");
-const TOOLS: [(&str, &str); 3] = [
+pub const TOOLS: [(&str, &str); 5] = [
     (
         "list_files.clad.toml",
         include_str!("../../../symbiont/tools/list_files.clad.toml"),
@@ -19,6 +19,14 @@ const TOOLS: [(&str, &str); 3] = [
     (
         "grep_files.clad.toml",
         include_str!("../../../symbiont/tools/grep_files.clad.toml"),
+    ),
+    (
+        "find_place.clad.toml",
+        include_str!("../../../symbiont/tools/find_place.clad.toml"),
+    ),
+    (
+        "weather.clad.toml",
+        include_str!("../../../symbiont/tools/weather.clad.toml"),
     ),
 ];
 
@@ -124,7 +132,7 @@ mod tests {
     fn writes_agent_tools_and_policy_once() {
         let dir = tempfile::tempdir().unwrap();
         let written = write_bot_files(dir.path(), Preset::Open).unwrap();
-        assert_eq!(written.len(), 5);
+        assert_eq!(written.len(), 7);
         assert!(dir.path().join("agents/alwaysbot.symbi").exists());
         assert!(dir.path().join("tools/read_file.clad.toml").exists());
         assert_eq!(current_preset(dir.path()), Some(Preset::Open));

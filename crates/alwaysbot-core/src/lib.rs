@@ -4,6 +4,7 @@
 //! Nothing in this crate touches audio, the network or a window, so it can be
 //! tested headless and reused by any front end.
 
+pub mod clock;
 pub mod config;
 pub mod dnd;
 pub mod eggs;

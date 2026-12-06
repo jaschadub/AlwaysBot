@@ -23,6 +23,13 @@
         </select>
         <textarea id="personality" rows="5" aria-label="Personality, in your own words"></textarea>
 
+        <label for="location">Where you are</label>
+        <input id="location" type="text" maxlength="80" placeholder="Lisbon, Portugal" />
+        <p class="hint">
+          Optional. The bot is told with every request, so "what's the weather?" needs no place.
+          It goes to whichever model answers.
+        </p>
+
         <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs</label>
       </fieldset>
 

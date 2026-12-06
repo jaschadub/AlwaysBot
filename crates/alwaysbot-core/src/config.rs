@@ -58,6 +58,10 @@ pub struct BotConfig {
     pub born: Option<NaiveDate>,
     /// Answer a few playful requests on its own, such as "flip a coin".
     pub easter_eggs: bool,
+    /// Where the user is, in their own words, such as "Lisbon, Portugal".
+    /// The bot is told with every request, so "what's the weather" needs no
+    /// place. Empty tells it nothing.
+    pub location: String,
 }
 
 impl Default for BotConfig {
@@ -71,6 +75,7 @@ impl Default for BotConfig {
             follow_up: true,
             born: None,
             easter_eggs: true,
+            location: String::new(),
         }
     }
 }
@@ -539,6 +544,12 @@ impl Config {
 
     pub fn validate(&self) -> Result<(), ConfigError> {
         validate_name(&self.bot.name)?;
+        let location = &self.bot.location;
+        if location.chars().count() > 80 || location.chars().any(char::is_control) {
+            return Err(ConfigError::Invalid(
+                "bot.location must be one short line, such as \"Lisbon, Portugal\"".to_string(),
+            ));
+        }
         if self.brain.fallback == Some(self.brain.kind) {
             return Err(ConfigError::Invalid(
                 "the fallback brain must differ from the main brain".to_string(),
