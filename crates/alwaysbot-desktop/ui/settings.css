@@ -157,3 +157,19 @@ footer {
   opacity: 0.6;
   cursor: default;
 }
+
+/* Something this desktop does not let the app do. */
+.notice {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-left: 3px solid #c9a227;
+  border-radius: 6px;
+  background: rgb(201 162 39 / 12%);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.notice[hidden],
+fieldset[hidden],
+div[hidden] {
+  display: none;
+}

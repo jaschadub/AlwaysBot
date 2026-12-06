@@ -157,6 +157,23 @@ Check current model listings before changing the default; they move fast.
 - The repository is public. Keep personal details, tokens, private paths and
   email addresses out of commits, issues and pull requests.
 
+## Desktop window notes
+
+- The face window is resizable in name only: its smallest and largest size
+  are both set to the size wanted (`fix_size` in the desktop crate). A GTK
+  window marked not resizable ignores later size changes and takes its
+  content's natural size, which made the window far too large on Wayland.
+- `set_click_areas` sets the GTK input shape from the page's visible parts,
+  so the see-through area lets clicks through.
+- `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
+  --talk` and friends reach the running face, and a second start shows the
+  first. On Wayland the app does not register the global hotkey (it would
+  never fire) and says so in the chat and the settings.
+- Audio device probing runs with the process's error output switched off
+  (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
+- Tested on X11 under a virtual display only. Wayland behaviour comes from
+  user reports.
+
 ## Status and roadmap
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,

@@ -35,6 +35,23 @@
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
 
+  // Only the parts that can be seen take clicks; the see-through rest of the
+  // window lets them through to whatever is underneath. With the chat open
+  // the whole window is in use.
+  const SOLID = ["head", "caption", "bubble"].map((id) => document.getElementById(id));
+  let lastAreas = "";
+  function updateClickAreas() {
+    const areas = expanded
+      ? []
+      : SOLID.map((part) => part.getBoundingClientRect())
+          .filter((box) => box.width > 0 && box.height > 0)
+          .map((box) => ({ x: box.x, y: box.y, width: box.width, height: box.height }));
+    const key = JSON.stringify(areas);
+    if (key === lastAreas) return;
+    lastAreas = key;
+    call("set_click_areas", { areas });
+  }
+
   function showFace(view) {
     const classes = [`mood-${view.mood}`];
     if (view.talking) classes.push("talking");
@@ -65,6 +82,7 @@
 
     busy = view.busy;
     sendButton.textContent = busy ? "Stop" : "Send";
+    updateClickAreas();
   }
 
   function addLine(kind, text) {
@@ -110,6 +128,9 @@
     app.classList.toggle("collapsed", !open);
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open ? "Close chat" : "Open chat";
+    // Growing: take clicks everywhere first. Shrinking: the areas follow
+    // once the page has settled at its new size.
+    if (open) updateClickAreas();
     call("set_expanded", { expanded: open });
     if (open) {
       input.focus();
@@ -165,10 +186,22 @@
     }
   });
 
+  new ResizeObserver(updateClickAreas).observe(document.body);
+  for (const part of SOLID) new ResizeObserver(updateClickAreas).observe(part);
+  window.addEventListener("resize", updateClickAreas);
+
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", () => setExpanded(true));
 
+  // Things this desktop does not let the app do, said once in the chat.
+  invoke("startup_notes")
+    .then((notes) => {
+      for (const note of notes) addLine("note", `(${note})`);
+    })
+    .catch((error) => console.error("startup_notes", error));
+
   // Ask for the face now that someone is listening.
   call("refresh");
+  updateClickAreas();
 })();

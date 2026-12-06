@@ -23,7 +23,7 @@ use async_trait::async_trait;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub use cli_agent::CliAgentBrain;
-pub use direct::DirectBrain;
+pub use direct::{model_status, DirectBrain, ModelStatus};
 pub use fallback::FallbackBrain;
 pub use symbiont::SymbiontBrain;
 

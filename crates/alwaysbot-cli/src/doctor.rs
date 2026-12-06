@@ -4,13 +4,19 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use alwaysbot_core::config::{BrainKind, Config};
+use alwaysbot_brain::ModelStatus;
+use alwaysbot_core::config::{BrainKind, Config, DirectConfig, VoiceEngine};
 
 use crate::paths::Paths;
 use crate::scaffold;
 
-struct Report {
-    problems: usize,
+/// What the checks found.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Report {
+    /// Things that stop the bot from answering at all.
+    pub problems: usize,
+    /// Things that stop voice from working. Text chat works without them.
+    pub voice_gaps: usize,
 }
 
 impl Report {
@@ -20,6 +26,26 @@ impl Report {
 
     fn note(&mut self, what: &str) {
         println!("  note     {what}");
+    }
+
+    /// Something voice cannot work without.
+    fn gap(&mut self, what: &str) {
+        self.voice_gaps += 1;
+        println!("  missing  {what}");
+    }
+
+    /// One line that says how things stand.
+    pub fn summary(&self) -> String {
+        match (self.problems, self.voice_gaps) {
+            (0, 0) => "Everything looks good.".to_string(),
+            (0, _) => "Text chat is ready. Voice is not ready yet: see the lines marked \
+                       `missing` above."
+                .to_string(),
+            (problems, 0) => format!("{problems} problem(s) found."),
+            (problems, _) => {
+                format!("{problems} problem(s) found, and voice is not ready yet.")
+            }
+        }
     }
 
     fn problem(&mut self, what: &str) {
@@ -50,7 +76,7 @@ fn listening(url: &str) -> bool {
     addrs.any(|addr| std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok())
 }
 
-fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symbiont_dir: &Path) {
+async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symbiont_dir: &Path) {
     match kind {
         BrainKind::Symbiont => {
             if !installed("symbi") {
@@ -90,6 +116,7 @@ fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symbiont_d
                     "model endpoint is listening at {}",
                     direct.base_url
                 ));
+                check_model(report, alwaysbot_brain::model_status(direct).await, direct);
             } else {
                 report.problem(&format!("nothing is listening at {}", direct.base_url));
             }
@@ -115,9 +142,87 @@ fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symbiont_d
     }
 }
 
-/// Prints a health report and returns how many problems it found.
-pub fn run(paths: &Paths, config: &Config) -> usize {
-    let mut report = Report { problems: 0 };
+fn check_model(report: &mut Report, status: ModelStatus, direct: &DirectConfig) {
+    let model = &direct.model;
+    match status {
+        ModelStatus::Available => report.ok(&format!("model {model} is available")),
+        ModelStatus::Missing { available } => {
+            let mut what = format!("model {model} is not available at {}", direct.base_url);
+            if is_ollama(&direct.base_url) {
+                what.push_str(&format!("; download it with `ollama pull {model}`"));
+            }
+            if available.is_empty() {
+                what.push_str(" (the endpoint has no models yet)");
+            } else {
+                let shown: Vec<&str> = available.iter().take(6).map(String::as_str).collect();
+                what.push_str(&format!(
+                    ", or set brain.direct.model to one it has: {}",
+                    shown.join(", ")
+                ));
+            }
+            report.problem(&what);
+        }
+        ModelStatus::Unknown(why) => report.note(&format!(
+            "could not check that model {model} is available ({why})"
+        )),
+    }
+}
+
+/// Ollama's usual port; only used to word the advice.
+fn is_ollama(base_url: &str) -> bool {
+    base_url.contains(":11434")
+}
+
+/// Checks whatever speaks, and says plainly when nothing can.
+fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
+    let voice = &config.voice;
+    let server = &voice.server;
+    let server_answers =
+        voice.engine != VoiceEngine::Piper && alwaysbot_audio::server::reachable(server);
+    if server_answers {
+        report.ok(&format!(
+            "voice: speech server at {} ({}, {})",
+            server.url, server.model, server.voice
+        ));
+        return;
+    }
+    if voice.engine == VoiceEngine::Server {
+        report.gap(&format!(
+            "no speech server answers at {}, so the bot cannot speak; start it \
+             (see the README) or set voice.engine to auto or piper",
+            server.url
+        ));
+        return;
+    }
+    if voice.engine == VoiceEngine::Auto {
+        report.note(&format!(
+            "no speech server answers at {}; Piper is the fallback",
+            server.url
+        ));
+    }
+    let program_ok = installed(&voice.piper);
+    let model = paths.voice_model(config);
+    let model_ok = model.exists();
+    if program_ok && model_ok {
+        report.ok(&format!("voice: Piper (`{}`)", voice.piper));
+        return;
+    }
+    let mut lacking = Vec::new();
+    if !program_ok {
+        lacking.push(format!("`{}` is not installed", voice.piper));
+    }
+    if !model_ok {
+        lacking.push(format!("there is no Piper voice at {}", model.display()));
+    }
+    report.gap(&format!(
+        "the bot cannot speak: {} (see \"Voice\" in the README)",
+        lacking.join(" and ")
+    ));
+}
+
+/// Prints a health report and returns what it found.
+pub async fn run(paths: &Paths, config: &Config) -> Report {
+    let mut report = Report::default();
 
     println!("Files in {}", paths.home.display());
     if paths.config().exists() {
@@ -127,63 +232,42 @@ pub fn run(paths: &Paths, config: &Config) -> usize {
     }
 
     println!("Main brain: {}", config.brain.kind.as_str());
-    check_brain(&mut report, config, config.brain.kind, &paths.symbiont());
+    check_brain(&mut report, config, config.brain.kind, &paths.symbiont()).await;
     if let Some(fallback) = config.brain.fallback {
         println!("Fallback brain: {}", fallback.as_str());
-        check_brain(&mut report, config, fallback, &paths.symbiont());
+        check_brain(&mut report, config, fallback, &paths.symbiont()).await;
     }
 
-    // Voice is optional: text chat works without it, so gaps are notes.
-    println!("Voice (needed for `alwaysbot listen`)");
+    // Voice is optional: text chat works without it, so what is missing
+    // is not a problem, but it is never reported as fine either.
+    println!("Voice (needed to talk with the bot)");
     let wake = paths.wake_model(config);
     if wake.exists() {
         report.ok(&format!("wake word for \"{}\"", config.bot.wake_phrase()));
     } else {
-        report.note("no wake word yet; run `alwaysbot wake train`");
+        report.gap("no wake word yet; run `alwaysbot wake train`");
     }
     let stt = paths.stt_model(config);
     if stt.exists() {
         report.ok("speech recognition model");
     } else {
-        report.note(&format!(
+        report.gap(&format!(
             "no speech recognition model at {} (see the README)",
             stt.display()
         ));
     }
-    match alwaysbot_audio::speech_engine(paths, config) {
-        Ok(alwaysbot_audio::SpeechEngine::Server) => {
-            let server = &config.voice.server;
-            if alwaysbot_audio::server::reachable(server) {
-                report.ok(&format!(
-                    "voice: speech server at {} ({}, {})",
-                    server.url, server.model, server.voice
-                ));
-            } else {
-                report.note(&format!("no speech server answers at {}", server.url));
-            }
-        }
-        Ok(alwaysbot_audio::SpeechEngine::Piper) => {
-            report.ok("voice: Piper");
-            if installed(&config.voice.piper) {
-                report.ok(&format!("`{}` is installed", config.voice.piper));
-            } else {
-                report.note(&format!("`{}` is not installed", config.voice.piper));
-            }
-        }
-        Err(missing) => report.note(&missing),
+    check_speech(&mut report, paths, config);
+    let devices = alwaysbot_audio::devices::list();
+    match devices.inputs.first() {
+        Some(first) => report.ok(&format!("microphone ({})", first.label)),
+        None => report.gap("no microphone found"),
     }
-    if alwaysbot_audio::devices::input_names().is_empty() {
-        report.note("no microphone found");
-    } else {
-        report.ok("microphone");
-    }
-    if alwaysbot_audio::devices::output_names().is_empty() {
-        report.note("no speakers found");
-    } else {
-        report.ok("speakers");
+    match devices.outputs.first() {
+        Some(first) => report.ok(&format!("speakers ({})", first.label)),
+        None => report.gap("no speakers found"),
     }
 
-    report.problems
+    report
 }
 
 #[cfg(test)]
@@ -198,5 +282,55 @@ mod tests {
         drop(listener);
         assert!(!listening(&format!("http://127.0.0.1:{port}/v1")));
         assert!(!listening("not a url"));
+    }
+
+    #[test]
+    fn a_missing_model_is_a_problem() {
+        let direct = DirectConfig::default();
+        let mut report = Report::default();
+        check_model(&mut report, ModelStatus::Available, &direct);
+        check_model(&mut report, ModelStatus::Unknown("no list".into()), &direct);
+        assert_eq!(report.problems, 0);
+        let missing = ModelStatus::Missing {
+            available: vec!["llama3:latest".to_string()],
+        };
+        check_model(&mut report, missing, &direct);
+        assert_eq!(report.problems, 1);
+    }
+
+    #[test]
+    fn the_summary_never_calls_a_silent_bot_fine() {
+        let summary = |problems, voice_gaps| {
+            Report {
+                problems,
+                voice_gaps,
+            }
+            .summary()
+        };
+        assert_eq!(summary(0, 0), "Everything looks good.");
+        assert!(summary(0, 2).contains("Voice is not ready"));
+        assert!(!summary(0, 2).contains("good"));
+        assert!(summary(1, 0).contains("1 problem"));
+        assert!(summary(2, 1).contains("voice is not ready"));
+    }
+
+    #[test]
+    fn a_voice_that_cannot_speak_is_reported_as_missing() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.voice.engine = VoiceEngine::Piper;
+        config.voice.piper = "alwaysbot-no-such-piper".to_string();
+        let mut report = Report::default();
+        check_speech(&mut report, &paths, &config);
+        assert_eq!(report.voice_gaps, 1);
+
+        config.voice.engine = VoiceEngine::Server;
+        config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        let mut report = Report::default();
+        check_speech(&mut report, &paths, &config);
+        assert_eq!(report.voice_gaps, 1);
     }
 }

@@ -16,48 +16,230 @@ fn device_error(e: impl std::fmt::Display) -> AudioError {
     AudioError::Device(e.to_string())
 }
 
-/// Names of the microphones the system offers.
-pub fn input_names() -> Vec<String> {
-    cpal::default_host()
-        .input_devices()
-        .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
-        .unwrap_or_default()
+/// Runs `work` with the process's error output switched off.
+///
+/// Looking through ALSA's devices tries plugins that are often not usable
+/// (JACK, OSS, dmix on a busy card), and their libraries print each failure
+/// themselves. None of that is a failure of ours: real errors come back as
+/// values. Set `ALWAYSBOT_AUDIO_DEBUG=1` to see the output anyway.
+fn quietly<T>(work: impl FnOnce() -> T) -> T {
+    if std::env::var_os("ALWAYSBOT_AUDIO_DEBUG").is_some_and(|v| !v.is_empty()) {
+        return work();
+    }
+    let _silence = gag::Gag::stderr().ok();
+    work()
 }
 
-/// Names of the speakers the system offers.
+/// A microphone or a set of speakers the user can pick.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioDevice {
+    /// What goes into `voice.input_device` or `voice.output_device`. Empty
+    /// for the system default, which is what leaving the setting out means.
+    pub name: String,
+    /// A name a person recognises, such as "USB Webcam".
+    pub label: String,
+}
+
+/// The devices worth choosing from, the system default first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Devices {
+    pub inputs: Vec<AudioDevice>,
+    pub outputs: Vec<AudioDevice>,
+}
+
+pub const SYSTEM_DEFAULT: &str = "System default";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Capture,
+    Playback,
+}
+
+/// Reads `/proc/asound/cards`: the card number, its short id and its name.
+///
+/// ```text
+///  1 [Webcam         ]: USB-Audio - USB Webcam
+/// ```
+fn parse_cards(text: &str) -> Vec<(u32, String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (number, rest) = line.trim_start().split_once(" [")?;
+            let (id, rest) = rest.split_once("]:")?;
+            let (_driver, name) = rest.split_once(" - ")?;
+            Some((
+                number.trim().parse().ok()?,
+                id.trim().to_string(),
+                name.trim().to_string(),
+            ))
+        })
+        .collect()
+}
+
+/// Reads `/proc/asound/pcm`: card number, device number, the device's name,
+/// and whether it records and plays.
+///
+/// ```text
+/// 00-03: HDMI 0 : HDMI 0 : playback 1
+/// ```
+fn parse_pcms(text: &str) -> Vec<(u32, u32, String, bool, bool)> {
+    text.lines()
+        .filter_map(|line| {
+            let (address, rest) = line.split_once(':')?;
+            let (card, device) = address.trim().split_once('-')?;
+            let fields: Vec<&str> = rest.split(" : ").map(str::trim).collect();
+            let name = fields.get(1).or(fields.first())?.to_string();
+            Some((
+                card.parse().ok()?,
+                device.parse().ok()?,
+                name,
+                fields.iter().any(|f| f.starts_with("capture")),
+                fields.iter().any(|f| f.starts_with("playback")),
+            ))
+        })
+        .collect()
+}
+
+/// The sound cards' devices under names people recognise.
+fn hardware(cards: &str, pcms: &str, direction: Direction) -> Vec<AudioDevice> {
+    let cards = parse_cards(cards);
+    let pcms: Vec<_> = parse_pcms(pcms)
+        .into_iter()
+        .filter(|(_, _, _, capture, playback)| match direction {
+            Direction::Capture => *capture,
+            Direction::Playback => *playback,
+        })
+        .collect();
+    let mut devices = Vec::new();
+    for (number, id, card_name) in &cards {
+        let own: Vec<_> = pcms.iter().filter(|pcm| pcm.0 == *number).collect();
+        for (_, device, pcm_name, _, _) in &own {
+            let label = if own.len() == 1 || pcm_name.is_empty() || pcm_name == card_name {
+                card_name.clone()
+            } else {
+                format!("{card_name}, {pcm_name}")
+            };
+            devices.push(AudioDevice {
+                name: format!("plughw:CARD={id},DEV={device}"),
+                label,
+            });
+        }
+    }
+    devices
+}
+
+fn read_proc(file: &str) -> String {
+    std::fs::read_to_string(format!("/proc/asound/{file}")).unwrap_or_default()
+}
+
+fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
+    let found = hardware(&read_proc("cards"), &read_proc("pcm"), direction);
+    if found.is_empty() && !any_raw {
+        return Vec::new();
+    }
+    let mut devices = vec![AudioDevice {
+        name: String::new(),
+        label: SYSTEM_DEFAULT.to_string(),
+    }];
+    devices.extend(found);
+    devices
+}
+
+/// The microphones and speakers worth choosing from. The first entry of
+/// each list is the system default; a list is empty when there is no sound
+/// hardware at all.
+pub fn list() -> Devices {
+    let inputs = choices(Direction::Capture, false);
+    let outputs = choices(Direction::Playback, false);
+    // Sound that does not come from a sound card (Bluetooth, a network
+    // sink) only shows up through the sound system itself.
+    Devices {
+        inputs: if inputs.is_empty() {
+            choices(Direction::Capture, !input_names().is_empty())
+        } else {
+            inputs
+        },
+        outputs: if outputs.is_empty() {
+            choices(Direction::Playback, !output_names().is_empty())
+        } else {
+            outputs
+        },
+    }
+}
+
+/// Every microphone name ALSA offers, as ALSA spells them.
+pub fn input_names() -> Vec<String> {
+    quietly(|| {
+        cpal::default_host()
+            .input_devices()
+            .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// Every speaker name ALSA offers, as ALSA spells them.
 pub fn output_names() -> Vec<String> {
-    cpal::default_host()
-        .output_devices()
-        .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
-        .unwrap_or_default()
+    quietly(|| {
+        cpal::default_host()
+            .output_devices()
+            .map(|devices| devices.filter_map(|d| d.name().ok()).collect())
+            .unwrap_or_default()
+    })
+}
+
+/// Turns what the user wrote into ALSA's name: a label from [`list`] such
+/// as "USB Webcam" (in any letter case), or ALSA's name as it is. `None`
+/// means the system default.
+fn resolve(wanted: Option<&str>, listed: &[AudioDevice]) -> Option<String> {
+    let wanted = wanted?.trim();
+    if wanted.is_empty() || wanted.eq_ignore_ascii_case(SYSTEM_DEFAULT) {
+        return None;
+    }
+    let by_label = listed
+        .iter()
+        .find(|device| !device.name.is_empty() && device.label.eq_ignore_ascii_case(wanted));
+    Some(by_label.map_or_else(|| wanted.to_string(), |device| device.name.clone()))
+}
+
+fn not_found(kind: &str, wanted: &str) -> AudioError {
+    AudioError::Device(format!(
+        "{kind} \"{wanted}\" is not connected, or another program is using it. \
+         `alwaysbot devices` lists what there is; leave the setting out to use \
+         the system default"
+    ))
 }
 
 fn find_input(name: Option<&str>) -> Result<Device, AudioError> {
-    let host = cpal::default_host();
-    match name {
-        None => host
-            .default_input_device()
-            .ok_or_else(|| AudioError::Device("no microphone found".to_string())),
-        Some(name) => host
-            .input_devices()
-            .map_err(device_error)?
-            .find(|d| d.name().is_ok_and(|n| n == name))
-            .ok_or_else(|| AudioError::Device(format!("no microphone called \"{name}\""))),
-    }
+    let listed = choices(Direction::Capture, false);
+    quietly(|| {
+        let host = cpal::default_host();
+        match resolve(name, &listed) {
+            None => host
+                .default_input_device()
+                .ok_or_else(|| AudioError::Device("no microphone found".to_string())),
+            Some(wanted) => host
+                .input_devices()
+                .map_err(device_error)?
+                .find(|d| d.name().is_ok_and(|n| n == wanted))
+                .ok_or_else(|| not_found("the microphone", name.unwrap_or(&wanted))),
+        }
+    })
 }
 
 fn find_output(name: Option<&str>) -> Result<Device, AudioError> {
-    let host = cpal::default_host();
-    match name {
-        None => host
-            .default_output_device()
-            .ok_or_else(|| AudioError::Device("no speakers found".to_string())),
-        Some(name) => host
-            .output_devices()
-            .map_err(device_error)?
-            .find(|d| d.name().is_ok_and(|n| n == name))
-            .ok_or_else(|| AudioError::Device(format!("no speakers called \"{name}\""))),
-    }
+    let listed = choices(Direction::Playback, false);
+    quietly(|| {
+        let host = cpal::default_host();
+        match resolve(name, &listed) {
+            None => host
+                .default_output_device()
+                .ok_or_else(|| AudioError::Device("no speakers found".to_string())),
+            Some(wanted) => host
+                .output_devices()
+                .map_err(device_error)?
+                .find(|d| d.name().is_ok_and(|n| n == wanted))
+                .ok_or_else(|| not_found("the speakers", name.unwrap_or(&wanted))),
+        }
+    })
 }
 
 /// A running microphone capture. Dropping it stops the capture.
@@ -70,7 +252,7 @@ impl Microphone {
     /// the returned value is dropped.
     pub fn open(name: Option<&str>, frames: Sender<Vec<f32>>) -> Result<Self, AudioError> {
         let device = find_input(name)?;
-        let supported = device.default_input_config().map_err(device_error)?;
+        let supported = quietly(|| device.default_input_config()).map_err(device_error)?;
         let format = supported.sample_format();
         let config: StreamConfig = supported.into();
         let mut resampler = Resampler::new(config.sample_rate.0, config.channels, SAMPLE_RATE);
@@ -82,7 +264,7 @@ impl Microphone {
         };
         let on_error = |e| eprintln!("microphone error: {e}");
 
-        let stream = match format {
+        let stream = quietly(|| match format {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
                 move |data: &[f32], _: &_| deliver(data),
@@ -110,28 +292,30 @@ impl Microphone {
                 on_error,
                 None,
             ),
-            other => {
-                return Err(AudioError::Device(format!(
-                    "the microphone uses an unsupported sample format ({other:?})"
-                )))
-            }
-        }
+            other => Err(cpal::BuildStreamError::BackendSpecific {
+                err: cpal::BackendSpecificError {
+                    description: format!(
+                        "the microphone uses an unsupported sample format ({other:?})"
+                    ),
+                },
+            }),
+        })
         .map_err(device_error)?;
-        stream.play().map_err(device_error)?;
+        quietly(|| stream.play()).map_err(device_error)?;
         Ok(Self { _stream: stream })
     }
 }
 
 /// Plays synthesised speech on the speakers.
 pub struct SpeakerPlayer {
-    device_name: Option<String>,
+    device: Device,
 }
 
 impl SpeakerPlayer {
     pub fn new(device_name: Option<String>) -> Result<Self, AudioError> {
-        // Fail early when there is nothing to play on.
-        find_output(device_name.as_deref())?;
-        Ok(Self { device_name })
+        // Found once: looking for a device by name tries every device.
+        let device = find_output(device_name.as_deref())?;
+        Ok(Self { device })
     }
 }
 
@@ -140,8 +324,8 @@ impl Player for SpeakerPlayer {
         if audio.samples.is_empty() {
             return Ok(());
         }
-        let device = find_output(self.device_name.as_deref())?;
-        let supported = device.default_output_config().map_err(device_error)?;
+        let device = &self.device;
+        let supported = quietly(|| device.default_output_config()).map_err(device_error)?;
         if supported.sample_format() != SampleFormat::F32 {
             return Err(AudioError::Device(format!(
                 "the speakers use an unsupported sample format ({:?})",
@@ -163,8 +347,8 @@ impl Player for SpeakerPlayer {
         let position = Arc::new(Mutex::new(0usize));
         let done = Arc::new(AtomicBool::new(false));
         let (cursor, finished) = (Arc::clone(&position), Arc::clone(&done));
-        let stream = device
-            .build_output_stream(
+        let stream = quietly(|| {
+            device.build_output_stream(
                 &config,
                 move |out: &mut [f32], _: &_| {
                     let mut at = cursor.lock().unwrap_or_else(|e| e.into_inner());
@@ -180,8 +364,9 @@ impl Player for SpeakerPlayer {
                 |e| eprintln!("speaker error: {e}"),
                 None,
             )
-            .map_err(device_error)?;
-        stream.play().map_err(device_error)?;
+        })
+        .map_err(device_error)?;
+        quietly(|| stream.play()).map_err(device_error)?;
 
         // Wait for the end, a stop request, or a stalled device.
         let deadline = std::time::Instant::now() + Duration::from_secs_f32(seconds + 2.0);
@@ -200,6 +385,64 @@ pub use crate::speech::chime;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CARDS: &str = "\
+ 0 [PCH            ]: HDA-Intel - HDA Intel PCH
+                      HDA Intel PCH at 0xf7f10000 irq 33
+ 1 [Webcam         ]: USB-Audio - USB Webcam
+                      Example USB Webcam at usb-0000:00:14.0-2, high speed
+";
+    const PCMS: &str = "\
+00-00: ALC892 Analog : ALC892 Analog : playback 1 : capture 1
+00-01: ALC892 Digital : ALC892 Digital : playback 1
+00-03: HDMI 0 : HDMI 0 : playback 1
+01-00: USB Audio : USB Audio : capture 1
+";
+
+    fn device(name: &str, label: &str) -> AudioDevice {
+        AudioDevice {
+            name: name.to_string(),
+            label: label.to_string(),
+        }
+    }
+
+    #[test]
+    fn sound_cards_get_readable_names() {
+        assert_eq!(
+            hardware(CARDS, PCMS, Direction::Capture),
+            vec![
+                device("plughw:CARD=PCH,DEV=0", "HDA Intel PCH"),
+                device("plughw:CARD=Webcam,DEV=0", "USB Webcam"),
+            ]
+        );
+        assert_eq!(
+            hardware(CARDS, PCMS, Direction::Playback),
+            vec![
+                device("plughw:CARD=PCH,DEV=0", "HDA Intel PCH, ALC892 Analog"),
+                device("plughw:CARD=PCH,DEV=1", "HDA Intel PCH, ALC892 Digital"),
+                device("plughw:CARD=PCH,DEV=3", "HDA Intel PCH, HDMI 0"),
+            ]
+        );
+        assert!(hardware("", "", Direction::Capture).is_empty());
+        assert!(hardware("nonsense", "more: nonsense", Direction::Playback).is_empty());
+    }
+
+    #[test]
+    fn a_device_can_be_named_the_readable_way() {
+        let listed = hardware(CARDS, PCMS, Direction::Capture);
+        let resolved = |wanted| resolve(Some(wanted), &listed);
+        assert_eq!(
+            resolved("usb webcam").as_deref(),
+            Some("plughw:CARD=Webcam,DEV=0")
+        );
+        assert_eq!(
+            resolved("hw:CARD=Webcam,DEV=0").as_deref(),
+            Some("hw:CARD=Webcam,DEV=0")
+        );
+        assert_eq!(resolved(""), None);
+        assert_eq!(resolved("System default"), None);
+        assert_eq!(resolve(None, &listed), None);
+    }
 
     #[test]
     fn an_unknown_device_name_is_an_error() {

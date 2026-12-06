@@ -206,6 +206,17 @@ impl Default for SymbiontConfig {
     }
 }
 
+/// Writes a number the way it was typed: 0.7, not 0.699999988079071. The
+/// values are kept in single precision, which a file format with double
+/// precision would otherwise spell out digit by digit.
+fn tidy<S: serde::Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
+    let shortest = value
+        .to_string()
+        .parse::<f64>()
+        .unwrap_or(f64::from(*value));
+    serializer.serialize_f64(shortest)
+}
+
 /// An OpenAI-compatible chat completions endpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -215,6 +226,7 @@ pub struct DirectConfig {
     pub model: String,
     /// Environment variable holding the API key. Leave empty for local models.
     pub api_key_env: String,
+    #[serde(serialize_with = "tidy")]
     pub temperature: f32,
 }
 
@@ -339,6 +351,7 @@ pub struct SpeechServerConfig {
     /// The voice's name on the server.
     pub voice: String,
     /// Speaking speed; 1 is normal.
+    #[serde(serialize_with = "tidy")]
     pub speed: f32,
     /// Sample rate of the raw audio the server returns.
     pub sample_rate: u32,
@@ -372,6 +385,7 @@ pub struct VoiceConfig {
     pub wake_model: Option<PathBuf>,
     /// How sure the wake word detector must be, 0 to 1. Raise it if the bot
     /// wakes by accident, lower it if it ignores you.
+    #[serde(serialize_with = "tidy")]
     pub wake_threshold: f32,
     /// Whisper model file (ggml). Defaults to `models/ggml-base.en.bin` in
     /// AlwaysBot's folder.
@@ -391,16 +405,22 @@ pub struct VoiceConfig {
     /// AlwaysBot's folder.
     pub voice_model: Option<PathBuf>,
     /// Loudness (0 to 1) above which sound counts as speech.
+    #[serde(serialize_with = "tidy")]
     pub speech_level: f32,
     /// Pause that ends what the user is saying.
+    #[serde(serialize_with = "tidy")]
     pub silence_seconds: f32,
     /// Longest single request.
+    #[serde(serialize_with = "tidy")]
     pub max_listen_seconds: f32,
     /// How long the bot waits for the user to start after the wake word.
+    #[serde(serialize_with = "tidy")]
     pub wait_seconds: f32,
     /// How long the bot keeps listening after its own reply.
+    #[serde(serialize_with = "tidy")]
     pub follow_up_seconds: f32,
     /// Idle time after which the bot falls asleep; 0 means never.
+    #[serde(serialize_with = "tidy")]
     pub sleep_after_minutes: f32,
 }
 
@@ -670,5 +690,16 @@ mod tests {
             BrainKind::ClaudeCode
         );
         assert!("gpt".parse::<BrainKind>().is_err());
+    }
+    #[test]
+    fn numbers_are_saved_the_way_they_were_typed() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(text.contains("temperature = 0.7\n"), "{text}");
+        assert!(text.contains("speech_level = 0.02\n"), "{text}");
+        assert!(text.contains("silence_seconds = 0.8\n"), "{text}");
+        assert!(!text.contains("99999"), "{text}");
+        assert!(!text.contains("00000"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back, Config::default());
     }
 }

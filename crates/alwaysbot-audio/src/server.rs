@@ -72,6 +72,49 @@ pub fn reachable(config: &SpeechServerConfig) -> bool {
     addresses.any(|address| TcpStream::connect_timeout(&address, PROBE_TIMEOUT).is_ok())
 }
 
+/// Where a server with a speech endpoint at `speech_url` lists its voices:
+/// `/v1/audio/voices` next to `/v1/audio/speech`.
+fn voices_url(speech_url: &str) -> Option<String> {
+    let base = speech_url.trim_end_matches('/').strip_suffix("/speech")?;
+    Some(format!("{base}/voices"))
+}
+
+/// The voice ids in a server's answer: `{"voices": ["af_heart", ...]}`, or
+/// entries with an `id` or a `name`.
+fn voice_ids(answer: &serde_json::Value) -> Vec<String> {
+    let entries = answer["voices"]
+        .as_array()
+        .or_else(|| answer["data"].as_array())
+        .or_else(|| answer.as_array());
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            entry
+                .as_str()
+                .or_else(|| entry["id"].as_str())
+                .or_else(|| entry["name"].as_str())
+        })
+        .map(str::to_string)
+        .collect()
+}
+
+/// Asks the speech server which voices it has. `None` when it does not
+/// answer or has no such list.
+pub fn voices(config: &SpeechServerConfig) -> Option<Vec<String>> {
+    let url = voices_url(&config.url)?;
+    if !reachable(config) {
+        return None;
+    }
+    let mut builder = reqwest::blocking::Client::builder().timeout(Duration::from_secs(3));
+    if is_local(&url) {
+        builder = builder.no_proxy();
+    }
+    let answer: serde_json::Value = builder.build().ok()?.get(&url).send().ok()?.json().ok()?;
+    let ids = voice_ids(&answer);
+    (!ids.is_empty()).then_some(ids)
+}
+
 impl ServerSynth {
     pub fn new(config: &SpeechServerConfig) -> Result<Self, AudioError> {
         let mut builder = reqwest::blocking::Client::builder().timeout(REQUEST_TIMEOUT);
@@ -286,5 +329,22 @@ mod tests {
         assert!(is_local("http://localhost/x"));
         assert!(is_local("http://[::1]:8880/"));
         assert!(!is_local("https://tts.example.com/v1/audio/speech"));
+    }
+    #[test]
+    fn voices_are_listed_next_to_the_speech_endpoint() {
+        assert_eq!(
+            voices_url("http://127.0.0.1:8880/v1/audio/speech").as_deref(),
+            Some("http://127.0.0.1:8880/v1/audio/voices")
+        );
+        assert_eq!(voices_url("http://127.0.0.1:8880/tts"), None);
+    }
+
+    #[test]
+    fn voice_lists_come_in_several_shapes() {
+        let plain = serde_json::json!({"voices": ["af_heart", "bm_george"]});
+        assert_eq!(voice_ids(&plain), ["af_heart", "bm_george"]);
+        let objects = serde_json::json!({"voices": [{"id": "af_heart"}, {"name": "x"}]});
+        assert_eq!(voice_ids(&objects), ["af_heart", "x"]);
+        assert!(voice_ids(&serde_json::json!({"error": "no"})).is_empty());
     }
 }

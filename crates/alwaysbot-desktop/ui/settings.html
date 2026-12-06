@@ -46,10 +46,33 @@
         <legend>Voice</legend>
         <label for="voice_engine">Speaks with</label>
         <select id="voice_engine"></select>
-        <label for="voice_name">Voice on the speech server</label>
-        <input id="voice_name" type="text" />
+        <div id="server_voice">
+          <label for="voice_name">Voice</label>
+          <select id="voice_name"></select>
+          <p class="hint" id="voice_hint"></p>
+        </div>
+        <div id="piper_voice_row">
+          <label for="piper_voice">Piper voice</label>
+          <select id="piper_voice"></select>
+          <p class="hint">
+            Voices are the <code>.onnx</code> files in the <code>models</code> folder next to the
+            configuration file.
+          </p>
+        </div>
+        <label for="microphone">Microphone</label>
+        <select id="microphone"></select>
+        <label for="speakers">Speakers</label>
+        <select id="speakers"></select>
+        <p class="hint">
+          The system default follows your desktop's sound settings and is usually the right
+          choice.
+        </p>
         <label for="language">Language you speak</label>
-        <input id="language" type="text" maxlength="8" />
+        <select id="language"></select>
+        <p class="hint">
+          Other languages than English need a speech recognition model that is not English-only
+          (a file without <code>.en</code> in its name).
+        </p>
         <label for="wake_threshold">
           Wake word strictness <output id="wake_value" for="wake_threshold"></output>
         </label>
@@ -60,7 +83,16 @@
         </label>
         <label for="hotkey">Hotkey to talk or interrupt</label>
         <input id="hotkey" type="text" placeholder="none" />
-        <p class="hint">A new hotkey works after AlwaysBot is restarted.</p>
+        <p class="hint">
+          A new hotkey works after AlwaysBot is restarted. A key bound to
+          <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
+        </p>
+        <p class="notice" id="hotkey_notice" hidden></p>
+      </fieldset>
+
+      <fieldset id="desktop_notes" hidden>
+        <legend>This desktop</legend>
+        <p class="notice" id="window_notice"></p>
       </fieldset>
 
       <fieldset>

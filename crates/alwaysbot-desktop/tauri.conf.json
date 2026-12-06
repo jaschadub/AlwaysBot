@@ -13,10 +13,15 @@
         "title": "AlwaysBot",
         "width": 240,
         "height": 250,
+        "minWidth": 240,
+        "minHeight": 250,
+        "maxWidth": 240,
+        "maxHeight": 250,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
-        "resizable": false,
+        "resizable": true,
+        "maximizable": false,
         "skipTaskbar": true,
         "shadow": false
       }

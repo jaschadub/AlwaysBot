@@ -16,6 +16,9 @@
     "direct_model",
     "voice_engine",
     "voice_name",
+    "piper_voice",
+    "microphone",
+    "speakers",
     "language",
     "hotkey",
     "quiet_hours",
@@ -30,7 +33,7 @@
   };
   const ENGINES = {
     auto: "Kokoro when its server runs, otherwise Piper",
-    server: "Speech server (Kokoro)",
+    server: "Kokoro (speech server)",
     piper: "Piper",
   };
 
@@ -56,6 +59,30 @@
     }
   }
 
+  function addChoices(select, choices) {
+    for (const choice of choices) {
+      const option = document.createElement("option");
+      option.value = choice.value;
+      option.textContent = choice.label;
+      select.append(option);
+    }
+  }
+
+  // Each engine has its own voices; show the ones that can be heard.
+  function showVoices() {
+    const engine = byId("voice_engine").value;
+    byId("server_voice").hidden = engine === "piper";
+    byId("piper_voice_row").hidden = engine === "server";
+  }
+
+  function showNotices(notices) {
+    const hotkey = byId("hotkey_notice");
+    hotkey.textContent = notices.hotkey ?? "";
+    hotkey.hidden = !notices.hotkey;
+    byId("window_notice").textContent = notices.window ?? "";
+    byId("desktop_notes").hidden = !notices.window;
+  }
+
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
@@ -70,6 +97,15 @@
     addOptions(byId("brain"), page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
+    addChoices(byId("voice_name"), page.choices.voices);
+    addChoices(byId("piper_voice"), page.choices.piper_voices);
+    addChoices(byId("microphone"), page.choices.microphones);
+    addChoices(byId("speakers"), page.choices.speakers);
+    addChoices(byId("language"), page.choices.languages);
+    byId("voice_hint").textContent = page.choices.voices_from_server
+      ? "These are the voices your speech server has."
+      : "The speech server is not running, so these are Kokoro's usual English voices.";
+    showNotices(page.notices);
     for (const choice of personas) {
       const option = document.createElement("option");
       option.value = choice.name;
@@ -83,6 +119,7 @@
     const current = personas.find((p) => p.personality === page.settings.personality);
     persona.value = current ? current.name : "";
     showDirect();
+    showVoices();
     showThreshold();
   }
 
@@ -100,6 +137,7 @@
   personality.addEventListener("input", () => {
     persona.value = "";
   });
+  byId("voice_engine").addEventListener("change", showVoices);
   byId("brain").addEventListener("change", showDirect);
   byId("fallback").addEventListener("change", showDirect);
   threshold.addEventListener("input", showThreshold);
