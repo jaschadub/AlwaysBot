@@ -3,6 +3,7 @@
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
+use alwaysbot_core::config::VoiceEngine;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::presence::VoiceView;
 use alwaysbot_core::state::{Effect, Event, State};
@@ -20,13 +21,54 @@ use crate::{
 /// own "I'm listening" sound.
 const CHIME_GUARD_SECONDS: f32 = 0.35;
 
-/// The paths of the three files voice needs, with what each one is and how
-/// to get it.
-fn voice_files(
-    paths: &Paths,
-    config: &Config,
-) -> [(std::path::PathBuf, &'static str, &'static str); 3] {
-    [
+/// Which engine will speak, once [`VoiceEngine::Auto`] is settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechEngine {
+    Server,
+    Piper,
+}
+
+/// Picks the engine that speaks. `auto` prefers a running speech server and
+/// falls back to Piper. The error says what is missing and how to get it.
+pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, String> {
+    let voice = &config.voice;
+    let piper_voice = paths.voice_model(config);
+    match voice.engine {
+        VoiceEngine::Server => Ok(SpeechEngine::Server),
+        VoiceEngine::Piper if piper_voice.exists() => Ok(SpeechEngine::Piper),
+        VoiceEngine::Piper => Err(format!(
+            "The voice is missing at {}. Download a Piper voice (see the README) \
+             or set voice.voice_model.",
+            piper_voice.display()
+        )),
+        VoiceEngine::Auto if crate::server::reachable(&voice.server) => Ok(SpeechEngine::Server),
+        VoiceEngine::Auto if piper_voice.exists() => Ok(SpeechEngine::Piper),
+        VoiceEngine::Auto => Err(format!(
+            "There is no voice: no speech server answers at {} and no Piper voice is at {}. \
+             Start a Kokoro speech server or download a Piper voice (see the README).",
+            voice.server.url,
+            piper_voice.display()
+        )),
+    }
+}
+
+/// Builds the engine [`speech_engine`] picks.
+pub fn open_synth(paths: &Paths, config: &Config) -> Result<Box<dyn Synth>, AudioError> {
+    match speech_engine(paths, config).map_err(AudioError::Missing)? {
+        SpeechEngine::Server => Ok(Box::new(crate::server::ServerSynth::new(
+            &config.voice.server,
+        )?)),
+        SpeechEngine::Piper => Ok(Box::new(crate::piper::PiperSynth::new(
+            &config.voice.piper,
+            &paths.voice_model(config),
+        )?)),
+    }
+}
+
+/// Says which of the things voice needs is missing and how to get it, or
+/// `None` when all are in place.
+pub fn missing_voice_file(paths: &Paths, config: &Config) -> Option<String> {
+    let files = [
         (
             paths.wake_model(config),
             "The wake word",
@@ -37,21 +79,12 @@ fn voice_files(
             "The speech recognition model",
             "Download a ggml Whisper model (see the README) or set voice.stt_model.",
         ),
-        (
-            paths.voice_model(config),
-            "The voice",
-            "Download a Piper voice (see the README) or set voice.voice_model.",
-        ),
-    ]
-}
-
-/// Says which of the files voice needs is missing and how to get it, or
-/// `None` when all are in place.
-pub fn missing_voice_file(paths: &Paths, config: &Config) -> Option<String> {
-    voice_files(paths, config)
+    ];
+    files
         .into_iter()
         .find(|(path, _, _)| !path.exists())
         .map(|(path, what, how)| format!("{what} is missing at {}. {how}", path.display()))
+        .or_else(|| speech_engine(paths, config).err())
 }
 
 /// Something the voice side has to react to.
@@ -100,12 +133,12 @@ impl VoiceLink {
             crate::wake::RustpotterWake::load(&paths.wake_model(config), voice.wake_threshold)?;
         let transcriber =
             crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
-        let synth = crate::piper::PiperSynth::new(&voice.piper, &paths.voice_model(config))?;
+        let synth = open_synth(paths, config)?;
         let player = SpeakerPlayer::new(voice.output_device.clone())?;
         let (mut link, inputs) = Self::from_parts(
             Box::new(wake),
             Box::new(transcriber),
-            Box::new(synth),
+            synth,
             Box::new(player),
             config,
         );

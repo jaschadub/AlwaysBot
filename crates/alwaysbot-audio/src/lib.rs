@@ -18,6 +18,7 @@ pub mod devices;
 mod link;
 pub mod piper;
 mod resample;
+pub mod server;
 mod speech;
 mod vad;
 #[cfg(feature = "wake-rustpotter")]
@@ -27,7 +28,9 @@ pub mod wav;
 pub mod whisper;
 
 pub use crate::core::{CoreOutput, VoiceCore};
-pub use link::{missing_voice_file, VoiceInput, VoiceLink};
+pub use link::{
+    missing_voice_file, open_synth, speech_engine, SpeechEngine, VoiceInput, VoiceLink,
+};
 pub use resample::Resampler;
 pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth};
 pub use vad::{rms, Recorder, RecorderSettings, RecorderStatus};

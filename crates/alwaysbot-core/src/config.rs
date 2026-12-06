@@ -303,6 +303,62 @@ impl Default for MemoryConfig {
     }
 }
 
+/// What turns the bot's replies into sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VoiceEngine {
+    /// The speech server when it is running, otherwise Piper.
+    #[default]
+    Auto,
+    /// A local speech server with an OpenAI-style `/v1/audio/speech`
+    /// endpoint, such as one that serves Kokoro. The best-sounding choice.
+    Server,
+    /// The Piper program. Light enough for any machine.
+    Piper,
+}
+
+impl VoiceEngine {
+    pub const ALL: [VoiceEngine; 3] = [VoiceEngine::Auto, VoiceEngine::Server, VoiceEngine::Piper];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VoiceEngine::Auto => "auto",
+            VoiceEngine::Server => "server",
+            VoiceEngine::Piper => "piper",
+        }
+    }
+}
+
+/// A local speech server. The defaults fit Kokoro-FastAPI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpeechServerConfig {
+    /// Full address of the speech endpoint.
+    pub url: String,
+    pub model: String,
+    /// The voice's name on the server.
+    pub voice: String,
+    /// Speaking speed; 1 is normal.
+    pub speed: f32,
+    /// Sample rate of the raw audio the server returns.
+    pub sample_rate: u32,
+    /// Environment variable that holds an API key, for servers that want one.
+    pub api_key_env: Option<String>,
+}
+
+impl Default for SpeechServerConfig {
+    fn default() -> Self {
+        Self {
+            url: "http://127.0.0.1:8880/v1/audio/speech".to_string(),
+            model: "kokoro".to_string(),
+            voice: "af_heart".to_string(),
+            speed: 1.0,
+            sample_rate: 24_000,
+            api_key_env: None,
+        }
+    }
+}
+
 /// Microphone, wake word, speech recognition and speech output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -322,6 +378,10 @@ pub struct VoiceConfig {
     pub stt_model: Option<PathBuf>,
     /// Language spoken to the bot, as a two-letter code.
     pub language: String,
+    /// What speaks the replies.
+    pub engine: VoiceEngine,
+    /// The speech server, for the `server` and `auto` engines.
+    pub server: SpeechServerConfig,
     /// The Piper program used for speech output.
     pub piper: String,
     /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
@@ -350,6 +410,8 @@ impl Default for VoiceConfig {
             wake_threshold: 0.5,
             stt_model: None,
             language: "en".to_string(),
+            engine: VoiceEngine::Auto,
+            server: SpeechServerConfig::default(),
             piper: "piper".to_string(),
             voice_model: None,
             speech_level: 0.02,
@@ -386,6 +448,21 @@ impl VoiceConfig {
                     "voice.{name} must be between 0 and 1"
                 )));
             }
+        }
+        if !(self.server.speed.is_finite() && (0.25..=4.0).contains(&self.server.speed)) {
+            return Err(ConfigError::Invalid(
+                "voice.server.speed must be between 0.25 and 4".to_string(),
+            ));
+        }
+        if !(8_000..=96_000).contains(&self.server.sample_rate) {
+            return Err(ConfigError::Invalid(
+                "voice.server.sample_rate must be between 8000 and 96000".to_string(),
+            ));
+        }
+        if !(self.server.url.starts_with("http://") || self.server.url.starts_with("https://")) {
+            return Err(ConfigError::Invalid(
+                "voice.server.url must start with http:// or https://".to_string(),
+            ));
         }
         let not_negative = [
             ("follow_up_seconds", self.follow_up_seconds),

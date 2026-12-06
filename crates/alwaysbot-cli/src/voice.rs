@@ -6,12 +6,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use alwaysbot_audio::devices::{chime, Microphone, SpeakerPlayer};
-use alwaysbot_audio::piper::PiperSynth;
 use alwaysbot_audio::wake::{self, RustpotterWake, MIN_RECORDINGS};
 use alwaysbot_audio::whisper::WhisperTranscriber;
 use alwaysbot_audio::{
-    missing_voice_file, CoreOutput, Recorder, RecorderSettings, RecorderStatus, SpeechEvent,
-    SpeechQueue, Transcriber, VoiceCore, SAMPLE_RATE,
+    missing_voice_file, open_synth, CoreOutput, Recorder, RecorderSettings, RecorderStatus,
+    SpeechEvent, SpeechQueue, Transcriber, VoiceCore, SAMPLE_RATE,
 };
 use alwaysbot_brain::converse::take_turn;
 use alwaysbot_brain::Brain;
@@ -221,17 +220,16 @@ pub async fn listen(
     }
     let wake_path = paths.wake_model(config);
     let stt_path = paths.stt_model(config);
-    let voice_path = paths.voice_model(config);
 
     let wake = RustpotterWake::load(&wake_path, voice.wake_threshold)?;
     let transcriber = WhisperTranscriber::load(&stt_path, &voice.language)?;
-    let synth = PiperSynth::new(&voice.piper, &voice_path)?;
+    let synth = open_synth(paths, config)?;
     let player = SpeakerPlayer::new(voice.output_device.clone())?;
 
     let (inputs_tx, mut inputs) = unbounded_channel::<Input>();
 
     let (speech_tx, speech_rx) = channel();
-    let speech = SpeechQueue::start(Box::new(synth), Box::new(player), speech_tx);
+    let speech = SpeechQueue::start(synth, Box::new(player), speech_tx);
     let forward = inputs_tx.clone();
     std::thread::spawn(move || {
         for event in speech_rx {

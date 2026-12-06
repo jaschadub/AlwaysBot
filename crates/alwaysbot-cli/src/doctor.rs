@@ -150,16 +150,27 @@ pub fn run(paths: &Paths, config: &Config) -> usize {
             stt.display()
         ));
     }
-    let voice = paths.voice_model(config);
-    if voice.exists() {
-        report.ok("voice");
-    } else {
-        report.note(&format!("no voice at {} (see the README)", voice.display()));
-    }
-    if installed(&config.voice.piper) {
-        report.ok(&format!("`{}` is installed", config.voice.piper));
-    } else {
-        report.note(&format!("`{}` is not installed", config.voice.piper));
+    match alwaysbot_audio::speech_engine(paths, config) {
+        Ok(alwaysbot_audio::SpeechEngine::Server) => {
+            let server = &config.voice.server;
+            if alwaysbot_audio::server::reachable(server) {
+                report.ok(&format!(
+                    "voice: speech server at {} ({}, {})",
+                    server.url, server.model, server.voice
+                ));
+            } else {
+                report.note(&format!("no speech server answers at {}", server.url));
+            }
+        }
+        Ok(alwaysbot_audio::SpeechEngine::Piper) => {
+            report.ok("voice: Piper");
+            if installed(&config.voice.piper) {
+                report.ok(&format!("`{}` is installed", config.voice.piper));
+            } else {
+                report.note(&format!("`{}` is not installed", config.voice.piper));
+            }
+        }
+        Err(missing) => report.note(&missing),
     }
     if alwaysbot_audio::devices::input_names().is_empty() {
         report.note("no microphone found");
