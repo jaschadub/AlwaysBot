@@ -1,0 +1,9 @@
+/* The settings window's character preview: the pet on a small stage. */
+body.preview-page {
+  width: 100vw;
+  height: 100vh;
+}
+.preview-page #pet {
+  cursor: default;
+  transition: none;
+}

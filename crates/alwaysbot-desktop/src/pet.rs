@@ -16,7 +16,9 @@
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
-use alwaysbot_core::roam::{Mind, Pet, PetView, Rect, Scene, PET_HEIGHT, STEPS_PER_SECOND};
+use alwaysbot_core::character::{self, Spec};
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::roam::{Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND};
 use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
@@ -53,10 +55,10 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// A window around the pet whose feet are at `x`, `y` on a screen this
-    /// big. The pet stands at the bottom, under room for the chat, unless it
+    /// A window around a pet this tall whose feet are at `x`, `y` on a
+    /// screen this big. The pet stands at the bottom, under room for the chat, unless it
     /// is too close to the top of the screen; then it stands at the top.
-    pub fn around(x: i32, y: i32, screen: (f64, f64), chatting: bool) -> Self {
+    pub fn around(x: i32, y: i32, pet_height: f64, screen: (f64, f64), chatting: bool) -> Self {
         let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
         let width = (BOX_WIDTH as i32).min(screen_width.max(1));
         let height = (if chatting {
@@ -68,7 +70,7 @@ impl Frame {
         let left = (x - width / 2).clamp(0, (screen_width - width).max(0));
         let below = y - height < 0;
         let top = if below {
-            (y - PET_HEIGHT as i32 - HEADROOM).clamp(0, (screen_height - height).max(0))
+            (y - pet_height.round() as i32 - HEADROOM).clamp(0, (screen_height - height).max(0))
         } else {
             y - height
         };
@@ -84,7 +86,7 @@ impl Frame {
 
 /// What the page is told: the pet in the window's own coordinates, and the
 /// window's place.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Shown {
     #[serde(flatten)]
     pub pet: PetView,
@@ -116,6 +118,8 @@ pub enum Input {
     Panel(Option<Area>),
     /// The pet's chat is open.
     Chat(bool),
+    /// The user picked a character of this size.
+    Character(Size),
     /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
@@ -153,6 +157,7 @@ enum Shape {
 struct Roaming {
     scene: Scene,
     pet: Option<Pet>,
+    size: Size,
     desk: Option<Box<dyn Desk>>,
     active: bool,
     chat: bool,
@@ -210,6 +215,12 @@ impl Roaming {
             }
             Input::Panel(area) => self.panel = area,
             Input::Chat(open) => self.chat = open,
+            Input::Character(size) => {
+                self.size = size;
+                if let Some(pet) = &mut self.pet {
+                    pet.resize(size);
+                }
+            }
             Input::Bot {
                 asleep,
                 busy,
@@ -247,9 +258,18 @@ impl Roaming {
         }
         let mind = self.mind();
         let scene = &self.scene;
-        let pet = self.pet.get_or_insert_with(|| Pet::new(scene, seed()));
+        let size = self.size;
+        let pet = self
+            .pet
+            .get_or_insert_with(|| Pet::sized(scene, seed(), size));
         let view = pet.step(scene, mind);
-        let frame = Frame::around(view.x, view.y, (scene.width, scene.height), self.chat);
+        let frame = Frame::around(
+            view.x,
+            view.y,
+            size.height,
+            (scene.width, scene.height),
+            self.chat,
+        );
         Some(Shown {
             pet: PetView {
                 x: view.x - frame.left,
@@ -502,6 +522,26 @@ pub fn close(app: &AppHandle) {
     }
 }
 
+/// The chosen character, or `id` for a preview, as the page draws it. The
+/// pet's own page asks without an id; its size goes to the pet's thread.
+#[tauri::command]
+pub fn character(link: State<'_, PetLink>, id: Option<String>) -> Result<Spec, String> {
+    let (paths, config) = crate::load_config()?;
+    let preview = id.is_some();
+    let pack = character::chosen(&paths, id.as_deref().unwrap_or(&config.bot.character));
+    if !preview {
+        link.tell(Input::Character(pack.size()));
+    }
+    Ok(pack.spec())
+}
+
+/// Shows the character in `config` on the pet, after the settings changed.
+pub fn show_character(app: &AppHandle, paths: &Paths, id: &str) {
+    let pack = character::chosen(paths, id);
+    app.state::<PetLink>().tell(Input::Character(pack.size()));
+    let _ = app.emit_to(LABEL, "character", pack.spec());
+}
+
 #[tauri::command]
 pub fn pet_grab(link: State<'_, PetLink>, x: f64, y: f64) {
     link.tell(Input::Grab { x, y });
@@ -566,7 +606,7 @@ mod tests {
 
     #[test]
     fn the_window_sits_over_the_pet_with_room_above() {
-        let frame = Frame::around(1000, 1080, SCREEN, false);
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, false);
         assert_eq!(
             frame,
             Frame {
@@ -578,23 +618,23 @@ mod tests {
             }
         );
         // Opening the chat makes room above.
-        let frame = Frame::around(1000, 1080, SCREEN, true);
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, true);
         assert_eq!((frame.top, frame.height, frame.below), (610, 470, false));
     }
 
     #[test]
     fn the_window_stays_on_the_screen() {
-        let frame = Frame::around(10, 1080, SCREEN, false);
+        let frame = Frame::around(10, 1080, Size::ROBOT.height, SCREEN, false);
         assert_eq!(frame.left, 0);
-        let frame = Frame::around(1915, 1080, SCREEN, false);
+        let frame = Frame::around(1915, 1080, Size::ROBOT.height, SCREEN, false);
         assert_eq!(frame.left, 1600);
     }
 
     #[test]
     fn near_the_top_the_chat_goes_below_the_pet() {
-        let frame = Frame::around(500, 300, SCREEN, true);
+        let frame = Frame::around(500, 300, Size::ROBOT.height, SCREEN, true);
         assert!(frame.below);
-        assert_eq!(frame.top, 300 - PET_HEIGHT as i32 - HEADROOM);
+        assert_eq!(frame.top, 300 - Size::ROBOT.height as i32 - HEADROOM);
         assert!(frame.top + frame.height <= 1080);
     }
 }

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Character preview</title>
+    <style>
+/*STYLE*/
+    </style>
+    <style>
+      html, body { overflow: auto; user-select: auto; }
+      body.preview { margin: 0; padding: 12px; font: 14px system-ui, sans-serif; }
+      :root[data-theme="dark"] body.preview { background: #262a36; color: #e8eaf0; }
+      :root[data-theme="light"] body.preview { background: #e8ebf0; color: #1e222c; }
+      #stage { position: relative; width: 240px; height: 200px; outline: 1px dashed rgb(128 128 128 / 50%); }
+      #stage #pet { transition: none; }
+      #pet.outline { outline: 1px solid rgb(255 0 128 / 70%); }
+      #controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+      #help { max-width: 640px; opacity: 0.8; }
+    </style>
+  </head>
+  <body class="preview">
+    <div id="controls">
+      <label>Act <select id="act"></select></label>
+      <label>Mood <select id="mood"></select></label>
+      <label>Trick <select id="trick"></select></label>
+      <label>Facing <select id="facing"><option>right</option><option>left</option></select></label>
+      <label>Look <select id="theme"><option>dark</option><option>light</option></select></label>
+      <label><input id="talking" type="checkbox" /> Talking</label>
+      <label><input id="box" type="checkbox" /> Show the box</label>
+    </div>
+    <div id="stage">
+      <div id="pet" class="act-stand right mood-neutral">
+        <div id="face" class="mood-neutral">
+          <div class="extra" id="extra" aria-hidden="true"></div>
+          <div class="eyes"><div class="eye left"></div><div class="eye right"></div></div>
+          <div class="mouth"></div>
+        </div>
+        <div class="notes" aria-hidden="true"><span>♪</span><span>♫</span><span>♪</span></div>
+      </div>
+    </div>
+    <p id="help">
+      Pick an act and mood to see the pack as AlwaysBot draws it. For a still
+      picture, open this page with a query such as
+      <code>?act=walk&amp;mood=happy&amp;theme=light&amp;at=250</code>: <code>at</code>
+      pauses every animation that many milliseconds in.
+    </p>
+    <script>
+/*SCRIPT*/
+    </script>
+    <script>
+      window.SPEC = /*SPEC*/;
+    </script>
+    <script>
+      (() => {
+        "use strict";
+        const ACTS = ["stand", "walk", "sit", "sleep", "fall", "land", "climb", "attend", "held", "perform"];
+        const MOODS = ["neutral", "happy", "excited", "sad", "angry", "surprised", "confused", "sleepy", "asleep", "listening", "thinking"];
+        const TRICKS = ["", "dance", "spin", "bounce", "wiggle", "wink"];
+        const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
+        const byId = (id) => document.getElementById(id);
+        const pet = byId("pet");
+        const face = byId("face");
+        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", TRICKS]]) {
+          for (const value of values) {
+            const option = document.createElement("option");
+            option.value = value;
+            option.textContent = value || "none";
+            byId(id).append(option);
+          }
+        }
+        const query = new URLSearchParams(location.search);
+        for (const id of ["act", "mood", "trick", "facing", "theme"]) {
+          if (query.has(id)) byId(id).value = query.get(id);
+        }
+        byId("talking").checked = query.get("talking") === "1";
+        byId("box").checked = query.get("box") === "1";
+        const spec = window.SPEC;
+        const packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
+        const stage = byId("stage");
+        pet.style.transform = `translate(${(240 - spec.width) / 2}px, ${200 - spec.height - 10}px)`;
+        function draw() {
+          document.documentElement.dataset.theme = byId("theme").value;
+          const act = byId("act").value;
+          const mood = byId("mood").value;
+          const trick = byId("trick").value;
+          const classes = [`act-${act}`, byId("facing").value, `mood-${mood}`];
+          if (trick) classes.push(`trick-${trick}`);
+          if (byId("box").checked) classes.push("outline");
+          pet.className = `${classes.join(" ")} ${packClasses}`.trim();
+          face.className = `mood-${mood}${byId("talking").checked ? " talking" : ""}`;
+          byId("extra").textContent = EXTRAS[mood] ?? "";
+        }
+        for (const id of ["act", "mood", "trick", "facing", "theme", "talking", "box"]) {
+          byId(id).addEventListener("change", draw);
+        }
+        draw();
+        if (query.has("at")) {
+          const at = Number(query.get("at"));
+          requestAnimationFrame(() => {
+            for (const animation of document.getAnimations()) {
+              animation.pause();
+              animation.currentTime = at;
+            }
+            document.body.dataset.ready = "yes";
+          });
+        } else {
+          document.body.dataset.ready = "yes";
+        }
+        stage.title = `${spec.name}: ${spec.width}x${spec.height}`;
+      })();
+    </script>
+  </body>
+</html>

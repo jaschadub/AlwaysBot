@@ -318,6 +318,24 @@ above the pet, or below it when the pet is near the top of the screen, and
 stays open until you close it or click the pet again. The pet follows the
 desktop's light or dark setting like the window does.
 
+#### Characters
+
+The pet is the robot by default; choose another look in the settings window
+("Pet", with a moving preview) or with `alwaysbot character use ferris`.
+AlwaysBot ships with the robot and Ferris, the Rust crab, who walks sideways
+and snips its claws. `alwaysbot character list` shows them all.
+
+Make your own: a character pack is a folder with a `character.toml` and a few
+pictures, one per moving part (body, arms or claws, legs). AlwaysBot moves
+the parts and draws the bot's face onto the body, so every mood and trick
+works. Put it in the folder `alwaysbot character folder` prints;
+`alwaysbot character check <folder>` checks it and
+`alwaysbot character preview <folder>` writes a page that shows it moving.
+[characters/SKILL.md](characters/SKILL.md) is the step-by-step guide (a
+coding agent can follow it to make a pack from a picture), and
+[characters/README.md](characters/README.md) says how to send one in. Packs
+are pictures and settings only; nothing in one is ever run.
+
 To try it on Ubuntu with Hyprland:
 
 ```sh
@@ -706,7 +724,8 @@ that Symbiont refused is never retried on another brain.
 ## Roadmap
 
 - Packages in a package repository, so updates come by themselves.
-- Pet mode: more tricks and moves, and checked on more desktops.
+- Pet mode: more tricks and moves, and checked on more desktops. The
+  chosen character in the face's window too, not only when roaming.
 - Voice polish: a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.

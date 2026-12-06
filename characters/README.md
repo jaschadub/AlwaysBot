@@ -1,0 +1,53 @@
+# Character packs
+
+How the pet looks when AlwaysBot roams the screen. Each folder here is a
+pack that ships with AlwaysBot; people add their own under `characters/` in
+AlwaysBot's folder (`alwaysbot character folder` prints where) and choose
+one in the settings window or with `alwaysbot character use <name>`.
+
+| Pack | What it is |
+|---|---|
+| `robot` | The original: a screen face on a small metal body. The default. |
+| `ferris` | Ferris the crab, the Rust mascot. Walks sideways. |
+
+## What a pack is
+
+A folder, named in lowercase letters, digits and dashes, holding:
+
+- `character.toml`, the manifest: name, author, licence, the pet's size,
+  where the face goes, and a list of parts;
+- the pictures the parts use: `.svg`, `.png` or `.webp`;
+- optionally `README.md`, `LICENSE` and `preview.png`, which stay in the
+  repository and are not built into the program.
+
+Packs are data only. AlwaysBot never runs anything from a pack: the
+manifest is read into fixed fields and checked, pictures are shown as
+images, SVG files with scripts, event attributes or links outside the
+picture are refused, and files are kept small (256 KB each, 1 MB for a
+pack). The pet's animations belong to AlwaysBot and go by each part's role,
+so a pack only draws.
+
+[SKILL.md](SKILL.md) walks through making a pack step by step, including
+every field. It is written so a coding agent can follow it too.
+
+## Checking a pack
+
+```sh
+alwaysbot character check path/to/pack      # the same checks as loading
+alwaysbot character preview path/to/pack     # a page that shows it moving
+```
+
+## Sending one in
+
+1. Make the pack and check it (above). Look at it in the preview page in
+   both looks (dark and light) and in each act.
+2. Add the folder here, with a `README.md` that says who drew it and under
+   what licence. Only art you made yourself or that is released under a
+   licence that allows it (CC0, CC BY, Apache-2.0, MIT and the like); say
+   where it came from in `source`. No logos or characters owned by someone
+   else without their permission.
+3. Add a `preview.png` (the preview page's stage, idle, is enough) and a
+   row to the table above.
+4. Run `cargo test --locked -p alwaysbot-core character`: every pack in
+   this folder is built in and must pass its checks.
+5. Open a pull request.

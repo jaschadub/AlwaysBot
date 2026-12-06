@@ -8,9 +8,26 @@
 //! as a [`Scene`], call [`Pet::step`] [`STEPS_PER_SECOND`] times a second and
 //! draw the [`PetView`] it returns.
 
-/// The space the pet takes up, in the screen's logical pixels.
-pub const PET_WIDTH: f64 = 76.0;
-pub const PET_HEIGHT: f64 = 104.0;
+/// The space the pet takes up, in the screen's logical pixels. Each
+/// character pack has its own; the robot's is the default.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct Size {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Size {
+    pub const ROBOT: Size = Size {
+        width: 76.0,
+        height: 104.0,
+    };
+}
+
+impl Default for Size {
+    fn default() -> Self {
+        Self::ROBOT
+    }
+}
 
 pub const STEPS_PER_SECOND: u32 = 20;
 const STEP: f64 = 1.0 / STEPS_PER_SECOND as f64;
@@ -23,8 +40,9 @@ const MAX_FALL_SPEED: f64 = 1100.0;
 /// so the pet steps over the gaps between tiled windows.
 const STRIDE: f64 = 28.0;
 const SAME_HEIGHT: f64 = 4.0;
-/// A window top narrower than this is no place to stand.
-const NARROWEST_LEDGE: f64 = PET_WIDTH * 0.6;
+/// A window top narrower than this share of the pet's width is no place to
+/// stand.
+const NARROWEST_LEDGE: f64 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -94,14 +112,14 @@ impl Ledge {
 }
 
 impl Scene {
-    pub fn floor(&self) -> f64 {
-        (self.height - self.floor_margin).max(PET_HEIGHT)
+    pub fn floor(&self, pet: Size) -> f64 {
+        (self.height - self.floor_margin).max(pet.height)
     }
 
     /// The floor first, then the parts of window tops that no window higher
     /// in the stack covers.
-    pub fn ledges(&self) -> Vec<Ledge> {
-        let floor = self.floor();
+    pub fn ledges(&self, pet: Size) -> Vec<Ledge> {
+        let floor = self.floor(pet);
         let mut ledges = vec![Ledge {
             from: 0.0,
             to: self.width,
@@ -112,7 +130,7 @@ impl Scene {
             let rect = window.rect;
             let y = rect.y;
             // The pet would stick out above the screen, or the top is the floor.
-            if y < PET_HEIGHT || y > floor - 8.0 {
+            if y < pet.height || y > floor - 8.0 {
                 continue;
             }
             let mut spans = vec![(rect.x.max(0.0), rect.right().min(self.width))];
@@ -128,7 +146,7 @@ impl Scene {
             ledges.extend(
                 spans
                     .into_iter()
-                    .filter(|(from, to)| to - from >= NARROWEST_LEDGE)
+                    .filter(|(from, to)| to - from >= NARROWEST_LEDGE * pet.width)
                     .map(|(from, to)| Ledge {
                         from,
                         to,
@@ -206,7 +224,7 @@ impl Act {
 }
 
 /// Where to draw the pet and what it is doing.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PetView {
     /// The middle of its feet, in whole logical pixels.
     pub x: i32,
@@ -222,16 +240,19 @@ pub struct PetView {
     pub mood: Option<&'static str>,
     /// The trick being performed, such as "dance".
     pub trick: Option<&'static str>,
+    /// The pet's size, from its character pack.
+    #[serde(skip)]
+    pub size: Size,
 }
 
 impl PetView {
     /// The area the pet covers, for working out where clicks land.
     pub fn area(&self) -> Rect {
         Rect::new(
-            f64::from(self.x) - PET_WIDTH / 2.0,
-            f64::from(self.y) - PET_HEIGHT,
-            PET_WIDTH,
-            PET_HEIGHT,
+            f64::from(self.x) - self.size.width / 2.0,
+            f64::from(self.y) - self.size.height,
+            self.size.width,
+            self.size.height,
         )
     }
 }
@@ -255,15 +276,21 @@ pub struct Pet {
     hidden: bool,
     trick: Option<&'static str>,
     random: u64,
+    size: Size,
 }
 
 impl Pet {
     /// A pet that drops in from the top of the screen. `seed` makes its
     /// choices; any number other than zero does.
     pub fn new(scene: &Scene, seed: u64) -> Self {
+        Self::sized(scene, seed, Size::default())
+    }
+
+    /// The same, for a character of another size.
+    pub fn sized(scene: &Scene, seed: u64, size: Size) -> Self {
         Self {
-            x: (scene.width * 0.3).max(PET_WIDTH),
-            y: PET_HEIGHT,
+            x: (scene.width * 0.3).max(size.width),
+            y: size.height,
             fall_speed: 0.0,
             act: Act::Fall,
             facing: 1.0,
@@ -274,7 +301,25 @@ impl Pet {
             hidden: false,
             trick: None,
             random: seed.max(1),
+            size,
         }
+    }
+
+    /// Takes on another character's size, for example after the user picked
+    /// a new one. The feet stay where they are; the pet looks for footing
+    /// again.
+    pub fn resize(&mut self, size: Size) {
+        if size == self.size {
+            return;
+        }
+        self.size = size;
+        if self.act != Act::Held {
+            self.start_falling();
+        }
+    }
+
+    pub fn size(&self) -> Size {
+        self.size
     }
 
     pub fn view(&self) -> PetView {
@@ -291,6 +336,7 @@ impl Pet {
                 _ => None,
             },
             trick: (self.act == Act::Perform).then_some(self.trick).flatten(),
+            size: self.size,
         }
     }
 
@@ -336,9 +382,9 @@ impl Pet {
         if self.hidden || self.act == Act::Held || scene.width <= 0.0 {
             return self.view();
         }
-        let half = PET_WIDTH / 2.0;
+        let half = self.size.width / 2.0;
         self.x = self.x.clamp(half, (scene.width - half).max(half));
-        let ledges = scene.ledges();
+        let ledges = scene.ledges(self.size);
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
             Act::Climb => self.climb(&ledges, scene),
@@ -369,7 +415,7 @@ impl Pet {
             .filter(|ledge| ledge.holds(self.x) && ledge.y >= before && ledge.y <= self.y)
             .min_by(|a, b| a.y.total_cmp(&b.y))
             .copied()
-            .or_else(|| (self.y >= scene.floor()).then(|| ledges[0]));
+            .or_else(|| (self.y >= scene.floor(self.size)).then(|| ledges[0]));
         if let Some(ledge) = landing {
             self.stand_on(ledge, scene);
             self.fall_speed = 0.0;
@@ -393,7 +439,7 @@ impl Pet {
             };
             if self.y <= top.y {
                 self.goal = None;
-                self.x = (self.x + self.facing * PET_WIDTH / 2.0).clamp(top.from, top.to);
+                self.x = (self.x + self.facing * self.size.width / 2.0).clamp(top.from, top.to);
                 self.stand_on(top, scene);
                 self.act = Act::Land;
                 self.left = STEPS_PER_SECOND / 2;
@@ -401,13 +447,15 @@ impl Pet {
             return;
         }
         self.left = self.left.saturating_sub(1);
-        if self.left == 0 || self.y - PET_HEIGHT <= 0.0 {
+        if self.left == 0 || self.y - self.size.height <= 0.0 {
             // Let go and drop, facing away from the wall.
             self.facing = -self.facing;
             self.x += self.facing * 6.0;
             self.start_falling();
         }
-        self.x = self.x.clamp(PET_WIDTH / 2.0, scene.width - PET_WIDTH / 2.0);
+        self.x = self
+            .x
+            .clamp(self.size.width / 2.0, scene.width - self.size.width / 2.0);
     }
 
     /// The ledge the pet stands on, where it is now. A window that was
@@ -416,7 +464,7 @@ impl Pet {
         let Some((ledge, last_x)) = self.footing else {
             // Somehow on the ground without footing: the floor will do if
             // the pet is on it.
-            return ((self.y - scene.floor()).abs() < 1.0).then(|| ledges[0]);
+            return ((self.y - scene.floor(self.size)).abs() < 1.0).then(|| ledges[0]);
         };
         let Some(id) = ledge.window else {
             return Some(ledges[0]);
@@ -492,7 +540,7 @@ impl Pet {
                 return;
             }
         }
-        let half = PET_WIDTH / 2.0;
+        let half = self.size.width / 2.0;
         let at_wall = self.x <= half || self.x >= scene.width - half;
         if at_wall {
             self.x = self.x.clamp(half, scene.width - half);
@@ -533,7 +581,8 @@ impl Pet {
             let id = top.window?;
             let rect = scene.windows.iter().find(|w| w.id == id)?.rect;
             // Within reach: the window comes down to about where the feet are.
-            let reachable = top.y < self.y - 10.0 && rect.bottom() >= self.y - PET_HEIGHT / 2.0;
+            let reachable =
+                top.y < self.y - 10.0 && rect.bottom() >= self.y - self.size.height / 2.0;
             let edge = if self.facing > 0.0 { top.from } else { top.to };
             let crossed = (before - edge) * (self.x - edge) <= 0.0 && before != edge;
             // Only a real side of the window, not a gap cut out by another.
@@ -624,7 +673,7 @@ mod tests {
             floor_margin: 40.0,
             ..screen(vec![])
         };
-        let ledges = scene.ledges();
+        let ledges = scene.ledges(Size::ROBOT);
         assert_eq!(ledges.len(), 1);
         assert_eq!(ledges[0].y, 1040.0);
         assert_eq!(ledges[0].window, None);
@@ -637,7 +686,7 @@ mod tests {
             window(2, 400.0, 200.0, 200.0, 400.0),
         ]);
         let tops: Vec<(f64, f64, f64)> = scene
-            .ledges()
+            .ledges(Size::ROBOT)
             .iter()
             .filter(|l| l.window == Some(1))
             .map(|l| (l.from, l.to, l.y))
@@ -652,7 +701,7 @@ mod tests {
             window(2, 0.0, 400.0, 20.0, 100.0),
             window(3, 1900.0, 500.0, 400.0, 100.0),
         ]);
-        assert_eq!(scene.ledges().len(), 1);
+        assert_eq!(scene.ledges(Size::ROBOT).len(), 1);
     }
 
     #[test]
@@ -702,7 +751,10 @@ mod tests {
         for _ in 0..(30 * 60 * STEPS_PER_SECOND) {
             let view = pet.step(&scene, Mind::Free);
             assert!(view.x >= 38 && view.x <= 1882, "{view:?}");
-            assert!(view.y >= PET_HEIGHT as i32 && view.y <= 1080, "{view:?}");
+            assert!(
+                view.y >= Size::ROBOT.height as i32 && view.y <= 1080,
+                "{view:?}"
+            );
             acts.insert(view.act);
             places.insert(view.y);
         }
@@ -714,6 +766,45 @@ mod tests {
             places.contains(&500) && places.contains(&300) && places.contains(&1080),
             "{places:?}"
         );
+    }
+
+    #[test]
+    fn a_wide_low_character_keeps_to_its_own_size() {
+        let crab = Size {
+            width: 112.0,
+            height: 72.0,
+        };
+        let scene = screen(vec![window(1, 200.0, 80.0, 700.0, 500.0)]);
+        let mut pet = Pet::sized(&scene, 7, crab);
+        let mut tops = std::collections::BTreeSet::new();
+        for _ in 0..(10 * 60 * STEPS_PER_SECOND) {
+            let view = pet.step(&scene, Mind::Free);
+            assert!(view.x >= 56 && view.x <= 1864, "{view:?}");
+            assert!(view.y >= 72, "{view:?}");
+            assert_eq!(view.area().width, 112.0);
+            tops.insert(view.y);
+        }
+        // A window top 80 pixels down has room for the crab, not the robot.
+        assert!(tops.contains(&80), "{tops:?}");
+        assert!(scene
+            .ledges(Size::ROBOT)
+            .iter()
+            .all(|ledge| ledge.y != 80.0));
+    }
+
+    #[test]
+    fn a_new_size_sends_it_looking_for_footing() {
+        let scene = screen(Vec::new());
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Free, 200);
+        pet.resize(Size {
+            width: 112.0,
+            height: 72.0,
+        });
+        assert_eq!(pet.view().act, "fall");
+        let view = run(&mut pet, &scene, Mind::Free, 100);
+        assert_eq!(view.y, 1080);
+        assert_eq!(pet.size().height, 72.0);
     }
 
     #[test]
@@ -768,7 +859,7 @@ mod tests {
         let mut pet = Pet::new(&scene, 3);
         run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
         pet.act = Act::Climb;
-        pet.x = PET_WIDTH / 2.0;
+        pet.x = Size::ROBOT.width / 2.0;
         pet.facing = -1.0;
         pet.left = 2 * STEPS_PER_SECOND;
         let up = run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);

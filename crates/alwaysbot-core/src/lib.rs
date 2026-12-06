@@ -5,6 +5,7 @@
 //! tested headless and reused by any front end.
 
 pub mod approval;
+pub mod character;
 pub mod clock;
 pub mod config;
 pub mod dnd;

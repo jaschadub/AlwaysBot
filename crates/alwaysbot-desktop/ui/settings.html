@@ -34,6 +34,25 @@
       </fieldset>
 
       <fieldset>
+        <legend>Pet</legend>
+        <label for="character">Character</label>
+        <select id="character"></select>
+        <iframe
+          id="character_preview"
+          src="preview.html"
+          title="How the character looks"
+          tabindex="-1"
+        ></iframe>
+        <p class="hint" id="character_about"></p>
+        <p class="hint">
+          How the bot looks in pet mode. To add your own, put a character pack in
+          <code id="characters_folder"></code> and open the settings again. See
+          <code>characters/SKILL.md</code> in AlwaysBot's repository for how to make one.
+        </p>
+        <p class="notice" id="broken_characters" hidden></p>
+      </fieldset>
+
+      <fieldset>
         <legend>Brain</legend>
         <label for="brain">Who answers</label>
         <select id="brain"></select>
