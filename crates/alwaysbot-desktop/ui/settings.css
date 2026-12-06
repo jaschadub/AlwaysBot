@@ -108,7 +108,8 @@ code {
   font-size: 12px;
 }
 
-#direct {
+#direct,
+.agent-model {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -171,6 +172,7 @@ footer {
 }
 .notice[hidden],
 fieldset[hidden],
+input[hidden],
 div[hidden] {
   display: none;
 }

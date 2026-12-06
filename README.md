@@ -167,6 +167,26 @@ Symbiont picks its model from its usual environment variables. For a local
 Ollama: `OPENAI_API_KEY=ollama`, `OPENAI_BASE_URL=http://localhost:11434/v1`,
 `CHAT_MODEL=gemma4:12b`.
 
+### With a coding agent
+
+Claude Code, Codex and Cursor answer through their own command lines
+(`claude`, `codex`, `cursor-agent`), signed in as you. Each request starts the
+agent once, so a quick model matters more than a clever one:
+
+```sh
+alwaysbot init --name Pixel --brain claude-code
+alwaysbot brain model sonnet                      # Claude Code: haiku (default), sonnet or opus
+alwaysbot brain model --brain codex gpt-6.1-terra # any model name the agent knows
+alwaysbot brain model --brain codex --agent-default
+```
+
+The model goes to the agent as `--model <name>`. Claude Code defaults to
+`haiku`, its fastest model; its aliases `haiku`, `sonnet` and `opus` always
+mean the newest of each. Codex and Cursor use their own default unless you
+pick one. The settings window has the same choice under "Brain", with
+"Another model…" for names it does not list. `alwaysbot doctor` shows the
+model in use.
+
 ## The face
 
 ```sh
@@ -763,6 +783,9 @@ fallback = "direct"     # optional: used when the main brain cannot be reached
 base_url = "http://127.0.0.1:11434/v1"
 model = "gemma4:12b"
 api_key_env = ""        # name of the environment variable holding an API key
+
+[brain.claude_code]
+model = "haiku"         # "" leaves it to the agent; a command may place it with {model}
 ```
 
 A fallback is only used when the main brain cannot be reached at all. A request

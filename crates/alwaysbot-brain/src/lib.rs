@@ -114,7 +114,12 @@ fn build_one(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
         BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout)),
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.cli_agent(kind).expect("cli brain kind");
-            Box::new(CliAgentBrain::new(kind.as_str(), agent, timeout))
+            Box::new(CliAgentBrain::new(
+                kind.as_str(),
+                agent,
+                config.model(kind),
+                timeout,
+            ))
         }
     }
 }

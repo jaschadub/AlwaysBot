@@ -128,6 +128,35 @@ impl BrainKind {
             BrainKind::Cursor => "cursor",
         }
     }
+
+    /// The model AlwaysBot asks a coding agent for when the configuration
+    /// names none. Claude Code gets its fastest model, since a spoken chat
+    /// wants a quick answer; the others are left to choose, as they have no
+    /// name for "the fast one" that stays valid.
+    pub fn default_model(self) -> &'static str {
+        match self {
+            BrainKind::ClaudeCode => "haiku",
+            _ => "",
+        }
+    }
+
+    /// Models the settings window offers for a coding agent. Any other name
+    /// can be typed in.
+    pub fn suggested_models(self) -> &'static [AgentModel] {
+        match self {
+            BrainKind::ClaudeCode => &CLAUDE_CODE_MODELS,
+            BrainKind::Codex => &CODEX_MODELS,
+            BrainKind::Cursor => &CURSOR_MODELS,
+            BrainKind::Symbiont | BrainKind::Direct => &[],
+        }
+    }
+
+    pub fn is_cli_agent(self) -> bool {
+        matches!(
+            self,
+            BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor
+        )
+    }
 }
 
 impl std::str::FromStr for BrainKind {
@@ -186,6 +215,78 @@ impl BrainConfig {
             BrainKind::Cursor => Some(&self.cursor),
             BrainKind::Symbiont | BrainKind::Direct => None,
         }
+    }
+
+    /// Gives a coding agent whose table names no command, only a model,
+    /// its usual command.
+    fn fill_commands(&mut self) {
+        let usual = BrainConfig::default();
+        for kind in BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent()) {
+            let agent = self.cli_agent_mut(kind).expect("cli brain kind");
+            if agent.command.is_empty() {
+                agent.command = usual
+                    .cli_agent(kind)
+                    .expect("cli brain kind")
+                    .command
+                    .clone();
+            }
+        }
+    }
+
+    pub fn cli_agent_mut(&mut self, kind: BrainKind) -> Option<&mut CliAgentConfig> {
+        match kind {
+            BrainKind::ClaudeCode => Some(&mut self.claude_code),
+            BrainKind::Codex => Some(&mut self.codex),
+            BrainKind::Cursor => Some(&mut self.cursor),
+            BrainKind::Symbiont | BrainKind::Direct => None,
+        }
+    }
+
+    /// The model a coding agent is asked for: the configured one, or
+    /// AlwaysBot's default for that agent when the file names none. An
+    /// empty string leaves the choice to the agent. Empty for brains that
+    /// are not coding agents.
+    pub fn model(&self, kind: BrainKind) -> &str {
+        self.cli_agent(kind)
+            .and_then(|agent| agent.model.as_deref())
+            .unwrap_or_else(|| kind.default_model())
+            .trim()
+    }
+
+    /// Sets a coding agent's model after checking it. Setting what is
+    /// already in use changes nothing, so the file stays as it was.
+    pub fn set_model(&mut self, kind: BrainKind, name: &str) -> Result<(), ConfigError> {
+        let name = name.trim();
+        validate_model(name)?;
+        if self.model(kind) == name {
+            return Ok(());
+        }
+        let agent = self.cli_agent_mut(kind).ok_or_else(|| {
+            ConfigError::Invalid(format!(
+                "the {} brain has no model setting here",
+                kind.as_str()
+            ))
+        })?;
+        agent.model = Some(name.to_string());
+        Ok(())
+    }
+}
+
+/// A model name goes to the agent as one argument. It must not look like an
+/// option, so a name cannot switch on something else in the agent.
+pub fn validate_model(name: &str) -> Result<(), ConfigError> {
+    let fine = name.len() <= 100
+        && !name.starts_with('-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-:/[]@".contains(c));
+    if fine {
+        Ok(())
+    } else {
+        Err(ConfigError::Invalid(format!(
+            "'{name}' is not a model name; use letters, digits and . _ - : / [ ] @, \
+             not starting with -"
+        )))
     }
 }
 
@@ -266,37 +367,88 @@ impl Default for DirectConfig {
 /// `command` is the program and its arguments. `{prompt}` is replaced by the
 /// user's request and `{system}` by the bot's instructions. Without a
 /// `{system}` placeholder the instructions are put in front of the prompt.
+///
+/// `model` picks the agent's model: it is passed as `--model <name>` after
+/// the command, or wherever the command has a `{model}` placeholder. An
+/// empty name leaves the choice to the agent. Without the line, AlwaysBot's
+/// default for that agent applies ([`BrainConfig::model`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CliAgentConfig {
+    /// Left out, the agent's usual command is used.
+    #[serde(default)]
     pub command: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
 }
 
+/// A model a coding agent offers, for pickers: the name passed to the agent
+/// and what people read. An empty name means the agent's own default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentModel {
+    pub name: &'static str,
+    pub label: &'static str,
+}
+
+const fn model(name: &'static str, label: &'static str) -> AgentModel {
+    AgentModel { name, label }
+}
+
+/// Claude Code takes the aliases `haiku`, `sonnet` and `opus`, which follow
+/// the newest model of each kind, so this list does not go out of date.
+const CLAUDE_CODE_MODELS: [AgentModel; 4] = [
+    model("haiku", "Haiku: fastest, good for chatting"),
+    model("sonnet", "Sonnet: smarter, a little slower"),
+    model("opus", "Opus: smartest, slowest"),
+    model("", "Claude Code's own default"),
+];
+
+/// Codex has no aliases; these are the model names its documentation lists
+/// as quick. Others are typed in by hand.
+const CODEX_MODELS: [AgentModel; 3] = [
+    model("", "Codex's own default"),
+    model("gpt-6.1-terra", "GPT-6.1 Terra: fast"),
+    model("gpt-6-luna", "GPT-6 Luna: quickest, for simple things"),
+];
+
+/// Cursor's models depend on the plan, so only its own choice is offered.
+const CURSOR_MODELS: [AgentModel; 1] = [model("", "Cursor's own default")];
+
 impl CliAgentConfig {
-    fn from_args(args: &[&str]) -> Self {
+    fn from_args(args: &[&str], model: &str) -> Self {
         Self {
             command: args.iter().map(|a| (*a).to_string()).collect(),
+            model: Some(model.to_string()),
         }
     }
 
     pub fn claude_code() -> Self {
-        Self::from_args(&[
-            "claude",
-            "-p",
-            "{prompt}",
-            "--append-system-prompt",
-            "{system}",
-            "--output-format",
-            "text",
-        ])
+        Self::from_args(
+            &[
+                "claude",
+                "-p",
+                "{prompt}",
+                "--append-system-prompt",
+                "{system}",
+                "--output-format",
+                "text",
+            ],
+            BrainKind::ClaudeCode.default_model(),
+        )
     }
 
     pub fn codex() -> Self {
-        Self::from_args(&["codex", "exec", "--skip-git-repo-check", "{prompt}"])
+        Self::from_args(
+            &["codex", "exec", "--skip-git-repo-check", "{prompt}"],
+            BrainKind::Codex.default_model(),
+        )
     }
 
     pub fn cursor() -> Self {
-        Self::from_args(&["cursor-agent", "-p", "{prompt}", "--output-format", "text"])
+        Self::from_args(
+            &["cursor-agent", "-p", "{prompt}", "--output-format", "text"],
+            BrainKind::Cursor.default_model(),
+        )
     }
 }
 
@@ -575,10 +727,11 @@ impl Config {
                 })
             }
         };
-        let config: Config = toml::from_str(&text).map_err(|source| ConfigError::Parse {
+        let mut config: Config = toml::from_str(&text).map_err(|source| ConfigError::Parse {
             path: path.display().to_string(),
             source,
         })?;
+        config.brain.fill_commands();
         config.validate()?;
         Ok(config)
     }
@@ -617,6 +770,12 @@ impl Config {
                     kind.as_str()
                 )));
             }
+            validate_model(self.brain.model(kind)).map_err(|e| {
+                ConfigError::Invalid(format!(
+                    "brain.{}.model: {e}",
+                    kind.as_str().replace('-', "_")
+                ))
+            })?;
         }
         if !(10..=600).contains(&self.brain.symbiont.ask_seconds) {
             return Err(ConfigError::Invalid(
@@ -668,6 +827,89 @@ mod tests {
         let config = Config::load(&dir.path().join("config.toml")).unwrap();
         assert_eq!(config, Config::default());
         assert_eq!(config.bot.wake_phrase(), "hey buddy");
+    }
+
+    #[test]
+    fn coding_agents_get_a_model() {
+        let brain = BrainConfig::default();
+        assert_eq!(brain.model(BrainKind::ClaudeCode), "haiku");
+        assert_eq!(brain.model(BrainKind::Codex), "");
+        assert_eq!(brain.model(BrainKind::Cursor), "");
+        assert_eq!(brain.model(BrainKind::Direct), "");
+        for kind in BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent()) {
+            let models = kind.suggested_models();
+            assert!(models.iter().any(|m| m.name == kind.default_model()));
+            for model in models {
+                validate_model(model.name).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_without_a_model_uses_the_fast_default() {
+        let text = r#"
+            [brain]
+            kind = "claude-code"
+            [brain.claude_code]
+            command = ["claude", "-p", "{prompt}"]
+        "#;
+        let config: Config = toml::from_str(text).unwrap();
+        assert_eq!(config.brain.claude_code.model, None);
+        assert_eq!(config.brain.model(BrainKind::ClaudeCode), "haiku");
+
+        let text = r#"
+            [brain.claude_code]
+            command = ["claude", "-p", "{prompt}"]
+            model = ""
+        "#;
+        let config: Config = toml::from_str(text).unwrap();
+        assert_eq!(config.brain.model(BrainKind::ClaudeCode), "");
+    }
+
+    #[test]
+    fn a_table_with_only_a_model_keeps_the_usual_command() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[brain.codex]\nmodel = \"gpt-6-luna\"\n").unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.brain.codex.command, CliAgentConfig::codex().command);
+        assert_eq!(config.brain.model(BrainKind::Codex), "gpt-6-luna");
+    }
+
+    #[test]
+    fn setting_a_model() {
+        let mut brain = BrainConfig::default();
+        brain.set_model(BrainKind::ClaudeCode, " sonnet ").unwrap();
+        assert_eq!(brain.model(BrainKind::ClaudeCode), "sonnet");
+        brain.set_model(BrainKind::Codex, "gpt-6.1-terra").unwrap();
+        assert_eq!(brain.codex.model.as_deref(), Some("gpt-6.1-terra"));
+        brain
+            .set_model(BrainKind::ClaudeCode, "sonnet[1m]")
+            .unwrap();
+
+        let before = brain.clone();
+        for bad in ["--dangerously-skip-permissions", "two words", "a;b", "a\nb"] {
+            assert!(
+                brain.set_model(BrainKind::ClaudeCode, bad).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(brain.set_model(BrainKind::Direct, "x").is_err());
+        assert_eq!(brain, before);
+
+        // Choosing what is in use already leaves an older file as it was.
+        let mut old = BrainConfig::default();
+        old.claude_code.model = None;
+        old.set_model(BrainKind::ClaudeCode, "haiku").unwrap();
+        assert_eq!(old.claude_code.model, None);
+    }
+
+    #[test]
+    fn a_bad_model_in_the_file_is_reported() {
+        let mut config = Config::default();
+        config.brain.codex.model = Some("-x".to_string());
+        let error = config.validate().unwrap_err().to_string();
+        assert!(error.contains("brain.codex.model"), "{error}");
     }
 
     #[test]

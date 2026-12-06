@@ -213,6 +213,22 @@ enum BrainAction {
         #[arg(long)]
         no_fallback: bool,
     },
+    /// Choose the model a coding agent brain uses, such as haiku or sonnet
+    /// for Claude Code
+    Model {
+        /// The model's name, as the agent knows it
+        #[arg(
+            required_unless_present = "agent_default",
+            conflicts_with = "agent_default"
+        )]
+        name: Option<String>,
+        /// The coding agent to set it for; the main brain when left out
+        #[arg(long)]
+        brain: Option<BrainKind>,
+        /// Leave the choice to the agent
+        #[arg(long)]
+        agent_default: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -583,19 +599,72 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
 }
 
 fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
-    if let BrainAction::Set {
-        kind,
-        fallback,
-        no_fallback,
-    } = action
-    {
-        set_brain(&mut config, kind, fallback, no_fallback);
-        config.save(&paths.config())?;
+    let mut changed_model = None;
+    match action {
+        BrainAction::Show => {}
+        BrainAction::Set {
+            kind,
+            fallback,
+            no_fallback,
+        } => {
+            set_brain(&mut config, kind, fallback, no_fallback);
+            config.save(&paths.config())?;
+        }
+        BrainAction::Model {
+            name,
+            brain,
+            agent_default,
+        } => {
+            let kind = brain.unwrap_or(config.brain.kind);
+            if !kind.is_cli_agent() {
+                bail!(
+                    "{} is not a coding agent; name one with --brain claude-code, codex or cursor{}",
+                    kind.as_str(),
+                    if kind == BrainKind::Direct {
+                        ", or set brain.direct.model in the configuration file"
+                    } else {
+                        ""
+                    }
+                );
+            }
+            let name = if agent_default {
+                String::new()
+            } else {
+                name.unwrap_or_default()
+            };
+            config.brain.set_model(kind, &name)?;
+            config.save(&paths.config())?;
+            changed_model = Some(kind);
+        }
     }
     let fallback = config.brain.fallback.map_or("none", BrainKind::as_str);
     println!("Main brain: {}", config.brain.kind.as_str());
     println!("Fallback brain: {fallback}");
+    let mut shown = Vec::new();
+    for kind in [
+        Some(config.brain.kind),
+        config.brain.fallback,
+        changed_model,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|kind| kind.is_cli_agent())
+    {
+        if shown.contains(&kind) {
+            continue;
+        }
+        shown.push(kind);
+        println!("{} model: {}", kind.as_str(), model_label(&config, kind));
+    }
     Ok(())
+}
+
+/// The model a coding agent brain uses, for people to read.
+fn model_label(config: &Config, kind: BrainKind) -> String {
+    match config.brain.model(kind) {
+        "" => "the agent's own default".to_string(),
+        name => name.to_string(),
+    }
 }
 
 fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<()> {

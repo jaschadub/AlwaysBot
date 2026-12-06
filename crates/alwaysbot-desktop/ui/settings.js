@@ -26,6 +26,14 @@
     "permissions",
     "character",
   ];
+  // Coding agent brains with a model picker: the brain's name and the
+  // element ids' prefix. The picker's last entry reveals a text box.
+  const AGENTS = {
+    "claude-code": "claude_code",
+    codex: "codex",
+    cursor: "cursor",
+  };
+  const OTHER = "-other"; // no model name starts with -
   const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over"];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
@@ -89,6 +97,37 @@
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
+  }
+
+  function showAgentModels() {
+    const used = [byId("brain").value, byId("fallback").value];
+    for (const [brain, key] of Object.entries(AGENTS)) {
+      byId(`${key}_row`).hidden = !used.includes(brain);
+    }
+  }
+
+  function showModelBox(key) {
+    byId(`${key}_model`).hidden = byId(`${key}_pick`).value !== OTHER;
+  }
+
+  // Fills an agent's picker and points it at the model in use; a model
+  // that is not in the list shows in the text box.
+  function fillModels(key, choices, current) {
+    const pick = byId(`${key}_pick`);
+    addChoices(pick, [...choices, { value: OTHER, label: "Another model…" }]);
+    const listed = choices.some((choice) => choice.value === current);
+    pick.value = listed ? current : OTHER;
+    byId(`${key}_model`).value = listed ? "" : current;
+    showModelBox(key);
+    pick.addEventListener("change", () => {
+      showModelBox(key);
+      if (pick.value === OTHER) byId(`${key}_model`).focus();
+    });
+  }
+
+  function readModel(key) {
+    const pick = byId(`${key}_pick`).value;
+    return pick === OTHER ? byId(`${key}_model`).value : pick;
   }
 
   function showThreshold() {
@@ -178,7 +217,11 @@
     threshold.value = page.settings.wake_threshold;
     const current = personas.find((p) => p.personality === page.settings.personality);
     persona.value = current ? current.name : "";
+    for (const key of Object.values(AGENTS)) {
+      fillModels(key, page.choices[`${key}_models`], page.settings[`${key}_model`]);
+    }
     showDirect();
+    showAgentModels();
     showVoices();
     showThreshold();
     showCharacter();
@@ -188,6 +231,7 @@
     const settings = { wake_threshold: Number(threshold.value) };
     for (const id of TEXT) settings[id] = byId(id).value;
     for (const id of CHECKS) settings[id] = byId(id).checked;
+    for (const key of Object.values(AGENTS)) settings[`${key}_model`] = readModel(key);
     return settings;
   }
 
@@ -200,8 +244,12 @@
   });
   byId("voice_engine").addEventListener("change", showVoices);
   byId("character").addEventListener("change", showCharacter);
-  byId("brain").addEventListener("change", showDirect);
-  byId("fallback").addEventListener("change", showDirect);
+  for (const id of ["brain", "fallback"]) {
+    byId(id).addEventListener("change", () => {
+      showDirect();
+      showAgentModels();
+    });
+  }
   threshold.addEventListener("input", showThreshold);
   form.addEventListener("input", () => say(""));
 

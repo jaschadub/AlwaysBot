@@ -28,6 +28,14 @@ pub struct Settings {
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
+    /// The model each coding agent brain asks for; empty for the agent's
+    /// own default.
+    #[serde(default)]
+    pub claude_code_model: String,
+    #[serde(default)]
+    pub codex_model: String,
+    #[serde(default)]
+    pub cursor_model: String,
     pub voice_engine: String,
     /// The voice's name on the speech server.
     pub voice_name: String,
@@ -85,6 +93,10 @@ impl Choice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Choices {
     pub brains: Vec<&'static str>,
+    /// Models offered for each coding agent brain. Others can be typed in.
+    pub claude_code_models: Vec<Choice>,
+    pub codex_models: Vec<Choice>,
+    pub cursor_models: Vec<Choice>,
     pub voice_engines: Vec<&'static str>,
     pub personas: Vec<PersonaChoice>,
     /// Voices of the speech server.
@@ -107,6 +119,14 @@ pub struct Choices {
     /// their checks, with why.
     pub characters_folder: String,
     pub broken_characters: Vec<Choice>,
+}
+
+/// The models offered for a coding agent.
+fn model_choices(kind: BrainKind) -> Vec<Choice> {
+    kind.suggested_models()
+        .iter()
+        .map(|model| Choice::new(model.name, model.label))
+        .collect()
 }
 
 /// Kokoro's English voices, for when no server is running to ask.
@@ -437,6 +457,9 @@ impl Choices {
         let characters = character_choices(paths, &config.bot.character);
         Self {
             brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
+            claude_code_models: model_choices(BrainKind::ClaudeCode),
+            codex_models: model_choices(BrainKind::Codex),
+            cursor_models: model_choices(BrainKind::Cursor),
             voice_engines: VoiceEngine::ALL.iter().map(|e| e.as_str()).collect(),
             personas: Persona::ALL
                 .iter()
@@ -502,6 +525,9 @@ impl Settings {
                 .unwrap_or_default(),
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
+            claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
+            codex_model: config.brain.model(BrainKind::Codex).to_string(),
+            cursor_model: config.brain.model(BrainKind::Cursor).to_string(),
             voice_engine: config.voice.engine.as_str().to_string(),
             voice_name: config.voice.server.voice.clone(),
             piper_voice: config
@@ -559,6 +585,15 @@ impl Settings {
             return Err("the model name is empty".to_string());
         }
         next.brain.direct.model = model.to_string();
+        for (kind, model) in [
+            (BrainKind::ClaudeCode, &self.claude_code_model),
+            (BrainKind::Codex, &self.codex_model),
+            (BrainKind::Cursor, &self.cursor_model),
+        ] {
+            next.brain
+                .set_model(kind, model)
+                .map_err(|e| format!("{} model: {e}", kind.as_str()))?;
+        }
 
         next.voice.engine = VoiceEngine::ALL
             .into_iter()
@@ -647,6 +682,8 @@ mod tests {
         settings.brain = "direct".to_string();
         settings.fallback = "claude-code".to_string();
         settings.direct_model = "gemma4:e4b".to_string();
+        settings.claude_code_model = "sonnet".to_string();
+        settings.cursor_model = " my-model ".to_string();
         settings.voice_engine = "piper".to_string();
         settings.voice_name = "am_michael".to_string();
         settings.microphone = "plughw:CARD=Webcam,DEV=0".to_string();
@@ -663,6 +700,9 @@ mod tests {
         assert_eq!(config.brain.kind, BrainKind::Direct);
         assert_eq!(config.brain.fallback, Some(BrainKind::ClaudeCode));
         assert_eq!(config.brain.direct.model, "gemma4:e4b");
+        assert_eq!(config.brain.model(BrainKind::ClaudeCode), "sonnet");
+        assert_eq!(config.brain.model(BrainKind::Codex), "");
+        assert_eq!(config.brain.model(BrainKind::Cursor), "my-model");
         assert_eq!(config.voice.engine, VoiceEngine::Piper);
         assert_eq!(config.voice.server.voice, "am_michael");
         assert_eq!(
@@ -698,6 +738,11 @@ mod tests {
         reject(|s| s.brain = "telepathy".to_string(), "unknown brain");
         reject(|s| s.fallback = s.brain.clone(), "fallback");
         reject(|s| s.direct_url = "localhost:11434".to_string(), "http://");
+        reject(|s| s.codex_model = "--yolo".to_string(), "codex model");
+        reject(
+            |s| s.claude_code_model = "two words".to_string(),
+            "model name",
+        );
         reject(|s| s.voice_engine = "opera".to_string(), "voice engine");
         reject(|s| s.wake_threshold = 1.5, "wake_threshold");
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");
@@ -793,6 +838,9 @@ mod tests {
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
         let choices = Choices::gather(&paths, &config);
         assert_eq!(choices.brains.len(), BrainKind::ALL.len());
+        assert_eq!(choices.claude_code_models[0].value, "haiku");
+        assert!(choices.codex_models.iter().any(|m| m.value.is_empty()));
+        assert!(choices.cursor_models.iter().any(|m| m.value.is_empty()));
         assert!(choices.voice_engines.contains(&"auto"));
         assert!(choices.personas.iter().any(|p| p.name == "grumpy"));
         assert!(!choices.voices_from_server);

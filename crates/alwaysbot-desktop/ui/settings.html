@@ -66,6 +66,48 @@
           <label for="direct_model">Model</label>
           <input id="direct_model" type="text" />
         </div>
+        <div id="claude_code_row" class="agent-model" hidden>
+          <label for="claude_code_pick">Claude Code model</label>
+          <select id="claude_code_pick"></select>
+          <input
+            id="claude_code_model"
+            type="text"
+            maxlength="100"
+            spellcheck="false"
+            aria-label="Claude Code model name"
+            placeholder="model name"
+            hidden
+          />
+          <p class="hint">Haiku answers fastest, which suits chatting and talking. Sonnet and Opus think harder and take longer.</p>
+        </div>
+        <div id="codex_row" class="agent-model" hidden>
+          <label for="codex_pick">Codex model</label>
+          <select id="codex_pick"></select>
+          <input
+            id="codex_model"
+            type="text"
+            maxlength="100"
+            spellcheck="false"
+            aria-label="Codex model name"
+            placeholder="model name"
+            hidden
+          />
+          <p class="hint">Codex has no short names for its models. Pick one here, or type any model Codex knows under “Another model”.</p>
+        </div>
+        <div id="cursor_row" class="agent-model" hidden>
+          <label for="cursor_pick">Cursor model</label>
+          <select id="cursor_pick"></select>
+          <input
+            id="cursor_model"
+            type="text"
+            maxlength="100"
+            spellcheck="false"
+            aria-label="Cursor model name"
+            placeholder="model name"
+            hidden
+          />
+          <p class="hint">Which models Cursor offers depends on your plan; type one under “Another model”.</p>
+        </div>
         <div id="permissions_row">
           <label for="permissions">Tools</label>
           <select id="permissions"></select>
