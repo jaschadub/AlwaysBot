@@ -70,10 +70,14 @@ Use a throwaway home so your own setup is untouched:
    OPENAI_API_KEY=ollama OPENAI_BASE_URL=http://localhost:11434/v1 CHAT_MODEL=gemma4:12b \
      symbi up --http.token "$ALWAYSBOT_SYMBIONT_TOKEN"
    ```
-   Chat from a second terminal with the same token. Switch to
-   `symbiont permissions locked`, restart `symbi up`, and check that tool use
-   is refused. Pass the token value itself; `--http.token env:NAME` is not
-   resolved by `symbi up`.
+   Start it with `SYMBIONT_API_TOKEN="$ALWAYSBOT_SYMBIONT_API_TOKEN"` too, so
+   approvals work. Chat from a second terminal with the same tokens. Switch
+   to `symbiont permissions locked`, restart `symbi up`, and check that tool
+   use is refused. Switch to `ask`, restart, and check that a tool call shows
+   up in `alwaysbot approvals` and runs only after `approvals allow <id>`.
+   Pass the token value itself; `--http.token env:NAME` is not resolved by
+   `symbi up`. Without a model at hand, any small OpenAI-compatible stand-in
+   that answers with a `tool_calls` message drives the same path.
 3. **Voice** (needs a microphone, speakers, the `piper` program, a Whisper
    model and a Piper voice; see the README): `doctor`, then `wake train`,
    then `listen`. `face` picks voice up by itself once those files
@@ -165,6 +169,15 @@ Check current model listings before changing the default; they move fast.
   argument, never put a key in a manifest, and keep private addresses behind
   the explicit `--local`. Check manifests with `symbi tools validate` (as a
   non-root user; root fails Symbiont's Landlock check).
+- Asking first: Symbiont holds a tool call whose manifest has
+  `human_approval = true` and serves the waiting calls at
+  `/api/v1/approvals` on its runtime API. `alwaysbot-core/src/permissions.rs`
+  owns the presets: it writes the policy and sets that flag on every
+  manifest (always on for tools that change something, on for all under
+  `ask`). `approval.rs` words the question and reads the answer;
+  `alwaysbot-brain/src/approvals.rs` talks to the runtime API; the desktop
+  engine polls it while a reply is on its way. Never speak model-chosen text
+  in the question, and never let a tool reach the runtime's own ports.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -237,8 +250,10 @@ voice, the desktop window with chat, tray, voice and settings, Kokoro through
 a local speech server next to Piper, interrupting by wake word, button,
 hotkey and by talking over the bot with echo cancelling, signed Linux
 packages, the clock in every prompt, weather and user-added web APIs as
-narrowly scoped Symbiont tools, and the voice loop itself (all voice is little tested on real
-hardware).
+narrowly scoped Symbiont tools, permissions presets with "ask first"
+approval (desktop face and `alwaysbot approvals`), tools that change things
+behind that approval, and the voice loop itself (all voice is little tested
+on real hardware).
 
-Next: tools that change things behind an "ask first" approval, coding agents as Symbiont managed
-agents, an "ask first" permissions preset, more tools for local services.
+Next: coding agents as Symbiont managed agents, asking first in the terminal
+face, more tools for local services.

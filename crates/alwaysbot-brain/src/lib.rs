@@ -9,6 +9,7 @@
 //! * [`CliAgentBrain`]: a coding agent's command line (Claude Code, Codex,
 //!   Cursor).
 
+pub mod approvals;
 mod cli_agent;
 pub mod converse;
 mod direct;
@@ -22,6 +23,7 @@ use alwaysbot_core::memory::{Role, Turn};
 use async_trait::async_trait;
 use tokio::sync::mpsc::UnboundedSender;
 
+pub use approvals::{gatekeeper, Gatekeeper, SymbiontGate};
 pub use cli_agent::CliAgentBrain;
 pub use direct::{model_status, DirectBrain, ModelStatus};
 pub use fallback::FallbackBrain;
@@ -104,7 +106,11 @@ pub trait Brain: Send + Sync {
 fn build_one(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
     let timeout = Duration::from_secs(config.timeout_seconds);
     match kind {
-        BrainKind::Symbiont => Box::new(SymbiontBrain::new(&config.symbiont, timeout)),
+        // A tool call may wait for the user's answer on top of the reply.
+        BrainKind::Symbiont => Box::new(SymbiontBrain::new(
+            &config.symbiont,
+            timeout + Duration::from_secs(config.symbiont.ask_seconds),
+        )),
         BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout)),
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.cli_agent(kind).expect("cli brain kind");

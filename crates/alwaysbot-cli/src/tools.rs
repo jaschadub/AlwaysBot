@@ -12,6 +12,7 @@ use std::fs;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 
+use alwaysbot_core::permissions::{self, Preset};
 use anyhow::{bail, Context, Result};
 use toml_edit::{value, Array, DocumentMut, Item, Table};
 use url::{Host, Url};
@@ -43,12 +44,49 @@ pub struct NewApi {
     pub text_args: Vec<String>,
     /// The address is on this computer or the home network.
     pub local: bool,
+    /// The HTTP method. Anything but GET changes something, so the tool
+    /// asks the user before every call, whatever the permissions preset.
+    pub method: String,
+    /// A JSON body with `{argument}` placeholders inside its strings, for
+    /// POST, PUT and PATCH.
+    pub body: Option<String>,
+    /// Addresses the bot must never reach, such as the Symbiont runtime's
+    /// own API, where tool calls are approved.
+    pub reserved: Vec<String>,
+}
+
+/// Methods a tool may use. HEAD and OPTIONS are left out: nobody needs them
+/// for a tool, and fewer choices are fewer surprises.
+const METHODS: [&str; 5] = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/// The `{names}` in a JSON body. Braces of the JSON itself are not
+/// placeholders; only `{` + a name + `}` is, as Symbiont reads it.
+fn body_placeholders(body: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut rest = body;
+    while let Some(open) = rest.find('{') {
+        let after = &rest[open + 1..];
+        let length = after
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .unwrap_or(after.len());
+        if length > 0 && after[length..].starts_with('}') {
+            let name = after[..length].to_string();
+            if !names.contains(&name) {
+                names.push(name);
+            }
+            rest = &after[length + 1..];
+        } else {
+            rest = after;
+        }
+    }
+    names
 }
 
 /// What `add_api` worked out, ready to be written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
     pub manifest: String,
+    pub method: String,
     pub origin: String,
     pub path_prefix: String,
     pub query_keys: Vec<String>,
@@ -121,6 +159,20 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
         );
     }
 
+    let method = api.method.trim().to_ascii_uppercase();
+    let method = if method.is_empty() {
+        "GET".to_string()
+    } else {
+        method
+    };
+    if !METHODS.contains(&method.as_str()) {
+        bail!("--method must be one of GET, POST, PUT, PATCH or DELETE");
+    }
+    let changes = method != "GET";
+    if api.body.is_some() && !matches!(method.as_str(), "POST" | "PUT" | "PATCH") {
+        bail!("--body goes with --method POST, PUT or PATCH");
+    }
+
     let (address, query) = match api.url.split_once('?') {
         Some((address, query)) => (address, Some(query)),
         None => (api.url.as_str(), None),
@@ -179,6 +231,14 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
         }
     }
     let origin = parsed.origin().ascii_serialization();
+    if api.reserved.iter().any(|reserved| {
+        Url::parse(reserved).is_ok_and(|url| url.origin().ascii_serialization() == origin)
+    }) {
+        bail!(
+            "{origin} is the Symbiont runtime the bot runs in; a tool there could answer its \
+             own approval requests"
+        );
+    }
 
     // The path up to the first argument, cut back to a whole segment.
     let path_args = placeholders(path)?;
@@ -219,8 +279,33 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
         query_args.extend(names);
     }
 
+    let mut body_args = Vec::new();
+    if let Some(body) = &api.body {
+        if body.len() > 2048 {
+            bail!("--body is too long; keep it under 2 KB");
+        }
+        body_args = body_placeholders(body);
+        for name in &body_args {
+            if !is_identifier(name, 32) {
+                bail!("`{{{name}}}` in the body is not a usable argument name; use lowercase letters, digits and _");
+            }
+        }
+        // Arguments must sit inside JSON strings, where Symbiont escapes
+        // them: anywhere else a value could change the body's shape.
+        let mut probe = body.clone();
+        for name in &body_args {
+            probe = probe.replace(&format!("{{{name}}}"), "x");
+        }
+        if serde_json::from_str::<serde_json::Value>(&probe).is_err() {
+            bail!(
+                "--body must be JSON with each {{argument}} inside quotes, such as \
+                 '{{\"state\": \"{{state}}\"}}'"
+            );
+        }
+    }
+
     let mut args = path_args;
-    for name in query_args {
+    for name in query_args.into_iter().chain(body_args.iter().cloned()) {
         if !args.contains(&name) {
             args.push(name);
         }
@@ -230,7 +315,7 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
             bail!("--text {name}: the address has no {{{name}}}");
         }
         if path.contains(&format!("{{{name}}}")) {
-            bail!("--text {name}: free text can only go in the query, not in the path");
+            bail!("--text {name}: free text can only go in the query or the body, not in the path");
         }
     }
 
@@ -259,12 +344,27 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
     let _ = writeln!(
         manifest,
         "# Added with `alwaysbot tools add-api`. This tool can reach one address only:\n\
-         # {origin}{path_prefix} with a GET request (capability \"{name}\" in symbiont.toml).\n\n\
-         [tool]\nname = \"{name}\"\nversion = \"1.0.0\"\ndescription = {description}\n\
-         timeout_seconds = 20\nrisk_tier = \"low\"",
+         # {origin}{path_prefix} with a {method} request (capability \"{name}\" in symbiont.toml).",
+        name = api.name,
+    );
+    if changes {
+        let _ = writeln!(
+            manifest,
+            "# It changes something, so Symbiont holds every call until you say yes\n\
+             # (human_approval), whatever the permissions preset."
+        );
+    }
+    let _ = writeln!(
+        manifest,
+        "\n[tool]\nname = \"{name}\"\nversion = \"1.0.0\"\ndescription = {description}\n\
+         timeout_seconds = 20\nrisk_tier = \"{risk}\"",
         name = api.name,
         description = toml_edit::value(description).to_string().trim(),
+        risk = if changes { "medium" } else { "low" },
     );
+    if changes {
+        let _ = writeln!(manifest, "human_approval = true");
+    }
     for (position, name) in args.iter().enumerate() {
         let (kind, pattern) = if api.text_args.contains(name) {
             ("literal_text", TEXT_PATTERN)
@@ -280,14 +380,34 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
     }
     let _ = writeln!(
         manifest,
-        "\n[http]\ncapability = \"{}\"\nmethod = \"GET\"\nurl = {}\nsuccess_status = [200]\n\n\
-         [output]\nformat = \"json\"\nmax_bytes = 65536",
+        "\n[http]\ncapability = \"{}\"\nmethod = \"{method}\"\nurl = {}",
         api.name,
         toml_edit::value(api.url.as_str()).to_string().trim(),
     );
+    if let Some(body) = &api.body {
+        let _ = writeln!(
+            manifest,
+            "body_template = {}",
+            toml_edit::value(body.as_str()).to_string().trim()
+        );
+    }
+    let success = if changes {
+        "[200, 201, 202, 204]"
+    } else {
+        "[200]"
+    };
+    let _ = writeln!(manifest, "success_status = {success}");
+    if api.body.is_some() {
+        let _ = writeln!(
+            manifest,
+            "\n[http.headers]\ncontent-type = \"application/json\""
+        );
+    }
+    let _ = writeln!(manifest, "\n[output]\nformat = \"json\"\nmax_bytes = 65536");
 
     Ok(Plan {
         manifest,
+        method,
         origin,
         path_prefix,
         query_keys,
@@ -368,7 +488,7 @@ pub fn add_api(project: &Path, api: &NewApi) -> Result<Plan> {
     let mut capability = Table::new();
     capability["tool"] = value(&api.name);
     capability["origin"] = value(&plan.origin);
-    capability["method"] = value("GET");
+    capability["method"] = value(&plan.method);
     capability["path_prefix"] = value(&plan.path_prefix);
     if api.local {
         capability["private_origin"] = value(true);
@@ -397,6 +517,10 @@ pub fn add_api(project: &Path, api: &NewApi) -> Result<Plan> {
     fs::write(&manifest, &plan.manifest)
         .with_context(|| format!("could not write {}", manifest.display()))?;
     write_project(project, &document)?;
+    // Under "ask first" a new tool asks too, like every other.
+    if permissions::current(project) == Some(Preset::Ask) {
+        permissions::sync_manifests(project, true)?;
+    }
     Ok(plan)
 }
 
@@ -435,6 +559,8 @@ pub struct Listed {
     pub description: String,
     /// What it may reach, in words.
     pub reach: String,
+    /// Every call waits for the user's yes.
+    pub asks: bool,
 }
 
 /// The tools in the project, by name.
@@ -514,10 +640,15 @@ pub fn list(project: &Path) -> Result<Vec<Listed>> {
         } else {
             "a program on this computer (see its manifest)".to_string()
         };
+        let asks = tool
+            .and_then(|tool| tool.get("human_approval"))
+            .and_then(Item::as_bool)
+            .unwrap_or(false);
         tools.push(Listed {
             name,
             description: text(tool.and_then(|tool| tool.get("description"))),
             reach,
+            asks,
         });
     }
     tools.sort_by(|a, b| a.name.cmp(&b.name));
@@ -733,5 +864,100 @@ mod tests {
             sorted.1.sort_unstable();
             assert_eq!(sorted.0, sorted.1, "{name}");
         }
+    }
+
+    #[test]
+    fn a_tool_that_changes_things_always_asks_first() {
+        let mut light = api(
+            "set_light",
+            "http://127.0.0.1:8123/api/services/light/{action}",
+        );
+        light.local = true;
+        light.method = "post".to_string();
+        light.body = Some(r#"{"entity_id": "light.{room}"}"#.to_string());
+        let plan = plan(&light).unwrap();
+        assert_eq!(plan.method, "POST");
+        assert_eq!(plan.args, ["action", "room"]);
+        assert!(plan.manifest.contains("human_approval = true"));
+        assert!(plan.manifest.contains("risk_tier = \"medium\""));
+        assert!(plan.manifest.contains("method = \"POST\""));
+        assert!(plan
+            .manifest
+            .contains(r#"body_template = '{"entity_id": "light.{room}"}'"#));
+        assert!(plan
+            .manifest
+            .contains("content-type = \"application/json\""));
+        let manifest = plan.manifest.parse::<DocumentMut>().unwrap();
+        assert!(permissions::changes_things(&manifest));
+
+        let dir = project();
+        add_api(dir.path(), &light).unwrap();
+        let document = read_project(dir.path()).unwrap();
+        assert_eq!(
+            document["outbound"]["capabilities"]["set_light"]["method"].as_str(),
+            Some("POST")
+        );
+        let listed = list(dir.path()).unwrap();
+        assert!(listed
+            .iter()
+            .any(|tool| tool.name == "set_light" && tool.asks));
+
+        // Leaving "ask first" does not take the flag off it.
+        permissions::apply(dir.path(), Preset::Ask).unwrap();
+        permissions::apply(dir.path(), Preset::Open).unwrap();
+        let text = fs::read_to_string(manifest_path(dir.path(), "set_light")).unwrap();
+        assert!(text.contains("human_approval = true"));
+    }
+
+    #[test]
+    fn bodies_keep_arguments_inside_strings() {
+        let mut call = api("notify", "https://ntfy.example.com/alerts");
+        call.method = "POST".to_string();
+        for bad in [
+            r#"{"level": {level}}"#,
+            r#"{"a": "{x}""#,
+            r#"{"a": "{Bad}"}"#,
+        ] {
+            call.body = Some(bad.to_string());
+            assert!(plan(&call).is_err(), "{bad}");
+        }
+        call.body = Some(r#"{"message": "{message}", "tags": ["bot"]}"#.to_string());
+        call.text_args = vec!["message".to_string()];
+        let plan = plan(&call).unwrap();
+        assert!(plan.manifest.contains("[args.message]"));
+        assert!(plan.manifest.contains("type = \"literal_text\""));
+
+        let mut get = api("lookup", "https://api.example.com/v1/lookup");
+        get.body = Some("{}".to_string());
+        assert!(super::plan(&get).is_err(), "a GET has no body");
+        get.body = None;
+        get.method = "TRACE".to_string();
+        assert!(super::plan(&get).is_err());
+    }
+
+    #[test]
+    fn the_runtime_itself_is_off_limits() {
+        let mut approve = api(
+            "approve",
+            "http://127.0.0.1:8080/api/v1/approvals/{id}/approve",
+        );
+        approve.local = true;
+        approve.method = "POST".to_string();
+        approve.reserved = vec!["http://127.0.0.1:8080".to_string()];
+        let error = plan(&approve).unwrap_err().to_string();
+        assert!(error.contains("approval"), "{error}");
+    }
+
+    #[test]
+    fn under_ask_first_a_new_tool_asks_too() {
+        let dir = project();
+        permissions::apply(dir.path(), Preset::Ask).unwrap();
+        add_api(
+            dir.path(),
+            &api("quote", "https://api.example.com/v1/quote/{symbol}"),
+        )
+        .unwrap();
+        let text = fs::read_to_string(manifest_path(dir.path(), "quote")).unwrap();
+        assert!(text.contains("human_approval = true"));
     }
 }

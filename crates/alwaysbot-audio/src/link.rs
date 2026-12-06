@@ -130,6 +130,9 @@ pub struct VoiceLink {
     /// Samples still to ignore after the chime.
     guard_samples: usize,
     speaking: bool,
+    /// Start listening once the current speech ends: the bot asked a
+    /// question and waits for the answer.
+    listen_after: bool,
     muted: bool,
     /// Things the user should be told about how voice came up, such as a
     /// device that was replaced by the system default.
@@ -233,6 +236,7 @@ impl VoiceLink {
             inputs,
             guard_samples: 0,
             speaking: false,
+            listen_after: false,
             muted: false,
             notes: Vec::new(),
             _microphone: None,
@@ -311,7 +315,11 @@ impl VoiceLink {
             VoiceInput::Speech(SpeechEvent::Idle) => {
                 self.speaking = false;
                 self.core.set_playing(false);
-                if self.core.machine().state() == State::Speaking {
+                if std::mem::take(&mut self.listen_after) {
+                    // The question is out; the microphone opens only now,
+                    // so the bot cannot answer itself.
+                    self.core.event(Event::PushToTalk)
+                } else if self.core.machine().state() == State::Speaking {
                     self.core.event(Event::ReplyFinished)
                 } else {
                     Vec::new()
@@ -338,6 +346,25 @@ impl VoiceLink {
             self.core.set_playing(true);
             self.speech.say(sentence);
         }
+    }
+
+    /// Asks the user something and listens for the answer once the question
+    /// was said. Without a voice to say it, it listens straight away.
+    pub fn ask(&mut self, question: &str) {
+        if self.speaks() {
+            self.speaking = true;
+            self.listen_after = true;
+            self.core.set_playing(true);
+            self.speech.say(question);
+            self.speech.finish_reply();
+        } else {
+            self.push_to_talk();
+        }
+    }
+
+    /// The question is settled; do not start listening for its answer.
+    pub fn stop_asking(&mut self) {
+        self.listen_after = false;
     }
 
     /// The brain finished a reply, or failed to. `spoken` says whether the
@@ -378,6 +405,7 @@ impl VoiceLink {
 
     /// Stops what is being said or recorded.
     pub fn hush(&mut self) {
+        self.listen_after = false;
         self.cut_off();
         let outputs = self.core.event(Event::Cancel);
         self.apply(outputs);

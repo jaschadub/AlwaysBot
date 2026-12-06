@@ -1,0 +1,296 @@
+//! Tool calls that wait for the user's answer.
+//!
+//! Symbiont holds a call that needs approval in its escalation queue until
+//! someone decides or the time runs out, which counts as no. While a reply
+//! is on its way, the front end asks a [`Gatekeeper`] what is held, puts it
+//! to the user and passes the answer back. [`SymbiontGate`] does this through
+//! the runtime API (`GET /api/v1/approvals`, `POST .../approve` or `.../deny`),
+//! which needs the token `symbi up` was started with in `SYMBIONT_API_TOKEN`.
+
+use std::time::Duration;
+
+use alwaysbot_core::approval::Held;
+use alwaysbot_core::config::{BrainConfig, BrainKind, SymbiontConfig};
+use async_trait::async_trait;
+use serde_json::{json, Value};
+
+/// Something that knows which tool calls wait for an answer and takes it.
+#[async_trait]
+pub trait Gatekeeper: Send + Sync {
+    /// The calls waiting now.
+    async fn held(&self) -> Result<Vec<Held>, String>;
+    /// Lets the call run, or turns it down.
+    async fn decide(&self, id: &str, allow: bool) -> Result<(), String>;
+}
+
+/// Symbiont's approval queue, through its runtime API.
+pub struct SymbiontGate {
+    client: reqwest::Client,
+    base: String,
+    token_env: String,
+}
+
+impl SymbiontGate {
+    pub fn new(config: &SymbiontConfig) -> Self {
+        Self {
+            // The runtime is on this machine; a proxy must not see the token.
+            client: reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap_or_default(),
+            base: config.api_url.trim_end_matches('/').to_string(),
+            token_env: config.api_token_env.clone(),
+        }
+    }
+
+    fn token(&self) -> Result<String, String> {
+        std::env::var(&self.token_env)
+            .ok()
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| {
+                format!(
+                    "set {} to the SYMBIONT_API_TOKEN that `symbi up` was started with, \
+                     so the bot can ask you before a tool runs",
+                    self.token_env
+                )
+            })
+    }
+
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+        let response = request
+            .bearer_auth(self.token()?)
+            .send()
+            .await
+            .map_err(|e| format!("the runtime API at {} did not answer: {e}", self.base))?;
+        let status = response.status();
+        if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
+            return Err(format!(
+                "the runtime API refused the token in {}; it must match SYMBIONT_API_TOKEN \
+                 where `symbi up` runs",
+                self.token_env
+            ));
+        }
+        Ok(response)
+    }
+}
+
+/// Builds the gatekeeper for the configured brain: only a Symbiont brain
+/// has tools, so only it can have calls waiting.
+pub fn gatekeeper(config: &BrainConfig) -> Option<Box<dyn Gatekeeper>> {
+    (config.kind == BrainKind::Symbiont)
+        .then(|| Box::new(SymbiontGate::new(&config.symbiont)) as Box<dyn Gatekeeper>)
+}
+
+/// Text for one argument value: strings as they are, anything else as JSON.
+fn shown(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// Reads one entry of Symbiont's list of held actions. Only tool calls that
+/// still wait are kept.
+pub fn parse_held(entry: &Value) -> Option<Held> {
+    if entry["kind"].as_str()? != "tool_call" {
+        return None;
+    }
+    if entry["status"]
+        .as_str()
+        .is_some_and(|status| status != "pending")
+    {
+        return None;
+    }
+    let id = entry["id"].as_str()?.to_string();
+    let invocation = &entry["context_snapshot"]["invocation"];
+    let tool = invocation["action"]["name"]
+        .as_str()
+        .or_else(|| invocation["action"]["ToolCall"]["name"].as_str())
+        .or_else(|| entry["summary"].as_str()?.strip_prefix("tool_call "))
+        .unwrap_or("a tool")
+        .trim()
+        .to_string();
+    let mut arguments = Vec::new();
+    match &invocation["arguments"] {
+        Value::Object(map) => {
+            for (name, value) in map {
+                arguments.push((name.clone(), shown(value)));
+            }
+        }
+        Value::Null => {}
+        other => arguments.push(("arguments".to_string(), shown(other))),
+    }
+    Some(Held {
+        id,
+        tool,
+        arguments,
+    })
+}
+
+#[async_trait]
+impl Gatekeeper for SymbiontGate {
+    async fn held(&self) -> Result<Vec<Held>, String> {
+        let response = self
+            .send(self.client.get(format!("{}/api/v1/approvals", self.base)))
+            .await?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "the runtime API answered {} when asked for waiting tool calls",
+                response.status()
+            ));
+        }
+        let list: Value = response
+            .json()
+            .await
+            .map_err(|e| format!("the runtime API sent something unreadable: {e}"))?;
+        Ok(list
+            .as_array()
+            .map(|entries| entries.iter().filter_map(parse_held).collect())
+            .unwrap_or_default())
+    }
+
+    async fn decide(&self, id: &str, allow: bool) -> Result<(), String> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(format!("`{id}` is not an approval id"));
+        }
+        let verb = if allow { "approve" } else { "deny" };
+        let reason = if allow {
+            "allowed by the user"
+        } else {
+            "turned down by the user"
+        };
+        let response = self
+            .send(
+                self.client
+                    .post(format!("{}/api/v1/approvals/{id}/{verb}", self.base))
+                    .json(&json!({ "reason": reason })),
+            )
+            .await?;
+        match response.status().as_u16() {
+            200..=299 => Ok(()),
+            404 | 410 => Err("that request is gone: it ran out of time or was answered".into()),
+            409 => Err("that request was already answered".into()),
+            status => Err(format!("the runtime API answered {status}")),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wiremock::matchers::{body_json, header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    /// The shape Symbiont 3.0 sends for a held tool call.
+    fn entry() -> Value {
+        json!({
+            "id": "6f1c2d1e-3a7b-4c55-9a0e-1b2c3d4e5f60",
+            "agent_id": "alwaysbot",
+            "kind": "tool_call",
+            "summary": "tool_call set_light",
+            "reason": "exact-call human approval required",
+            "context_snapshot": {
+                "approval_id": "9a0e1b2c-0000-0000-0000-000000000000",
+                "invocation": {
+                    "fingerprint": "abc",
+                    "action": {"ToolCall": {"call_id": "c1", "name": "set_light", "arguments": "{}"}},
+                    "arguments": {"room": "kitchen", "on": true},
+                    "contract": null,
+                    "resolved": null
+                },
+                "iteration": 1
+            },
+            "created_at": "2026-12-06T10:00:00Z",
+            "expires_at": "2026-12-06T10:02:00Z",
+            "status": "pending"
+        })
+    }
+
+    #[test]
+    fn reads_a_held_tool_call() {
+        let held = parse_held(&entry()).unwrap();
+        assert_eq!(held.id, "6f1c2d1e-3a7b-4c55-9a0e-1b2c3d4e5f60");
+        assert_eq!(held.tool, "set_light");
+        assert!(held.arguments.contains(&("room".into(), "kitchen".into())));
+        assert!(held.arguments.contains(&("on".into(), "true".into())));
+    }
+
+    #[test]
+    fn falls_back_to_the_summary_and_skips_other_kinds() {
+        let mut bare = entry();
+        bare["context_snapshot"] = Value::Null;
+        let held = parse_held(&bare).unwrap();
+        assert_eq!(held.tool, "set_light");
+        assert!(held.arguments.is_empty());
+
+        let mut schedule = entry();
+        schedule["kind"] = json!("schedule");
+        assert!(parse_held(&schedule).is_none());
+        let mut done = entry();
+        done["status"] = json!("approved");
+        assert!(parse_held(&done).is_none());
+    }
+
+    fn gate(server: &MockServer, token_env: &str) -> SymbiontGate {
+        let config = SymbiontConfig {
+            api_url: server.uri(),
+            api_token_env: token_env.to_string(),
+            ..SymbiontConfig::default()
+        };
+        SymbiontGate::new(&config)
+    }
+
+    #[tokio::test]
+    async fn lists_and_answers_through_the_runtime_api() {
+        std::env::set_var("ALWAYSBOT_TEST_API_TOKEN_OK", "adm1n");
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/approvals"))
+            .and(header("Authorization", "Bearer adm1n"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!([entry()])))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/api/v1/approvals/6f1c2d1e-3a7b-4c55-9a0e-1b2c3d4e5f60/deny",
+            ))
+            .and(body_json(json!({"reason": "turned down by the user"})))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/approvals/gone-1/approve"))
+            .respond_with(ResponseTemplate::new(410))
+            .mount(&server)
+            .await;
+
+        let gate = gate(&server, "ALWAYSBOT_TEST_API_TOKEN_OK");
+        let held = gate.held().await.unwrap();
+        assert_eq!(held.len(), 1);
+        gate.decide(&held[0].id, false).await.unwrap();
+        let gone = gate.decide("gone-1", true).await.unwrap_err();
+        assert!(gone.contains("gone"), "{gone}");
+        assert!(gate.decide("../agents", true).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn says_what_to_set_without_a_token() {
+        let server = MockServer::start().await;
+        let error = gate(&server, "ALWAYSBOT_TEST_API_TOKEN_UNSET")
+            .held()
+            .await
+            .unwrap_err();
+        assert!(error.contains("ALWAYSBOT_TEST_API_TOKEN_UNSET"), "{error}");
+        assert!(error.contains("SYMBIONT_API_TOKEN"), "{error}");
+    }
+
+    #[test]
+    fn only_a_symbiont_brain_has_a_gatekeeper() {
+        let mut config = BrainConfig::default();
+        assert!(gatekeeper(&config).is_some());
+        config.kind = BrainKind::Direct;
+        assert!(gatekeeper(&config).is_none());
+    }
+}

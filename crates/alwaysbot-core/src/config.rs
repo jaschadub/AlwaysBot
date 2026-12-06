@@ -196,8 +196,16 @@ pub struct SymbiontConfig {
     /// Environment variable holding the bearer token that was passed to
     /// `symbi up --http.token`.
     pub token_env: String,
-    /// Base URL of the runtime API, used for health checks.
+    /// Base URL of the runtime API, used for health checks and for
+    /// answering tool calls that wait for approval.
     pub api_url: String,
+    /// Environment variable holding the runtime API's token: the value
+    /// `symbi up` was started with in `SYMBIONT_API_TOKEN`. Without it the
+    /// bot cannot ask before a tool runs, and such calls are refused.
+    pub api_token_env: String,
+    /// Seconds the bot waits for an answer before a held tool call counts as
+    /// refused.
+    pub ask_seconds: u64,
 }
 
 impl Default for SymbiontConfig {
@@ -207,6 +215,8 @@ impl Default for SymbiontConfig {
             path: "/webhook".to_string(),
             token_env: "ALWAYSBOT_SYMBIONT_TOKEN".to_string(),
             api_url: "http://127.0.0.1:8080".to_string(),
+            api_token_env: "ALWAYSBOT_SYMBIONT_API_TOKEN".to_string(),
+            ask_seconds: 60,
         }
     }
 }
@@ -578,6 +588,11 @@ impl Config {
                     kind.as_str()
                 )));
             }
+        }
+        if !(10..=600).contains(&self.brain.symbiont.ask_seconds) {
+            return Err(ConfigError::Invalid(
+                "brain.symbiont.ask_seconds must be between 10 and 600".to_string(),
+            ));
         }
         for hours in &self.dnd.quiet_hours {
             hours.validate().map_err(ConfigError::Invalid)?;

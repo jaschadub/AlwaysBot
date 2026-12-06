@@ -43,6 +43,11 @@ fn send(link: State<'_, Link>, text: String) {
 }
 
 #[tauri::command]
+fn answer(link: State<'_, Link>, id: String, allow: bool) {
+    link.tell(Command::Answer { id, allow });
+}
+
+#[tauri::command]
 fn cancel(link: State<'_, Link>) {
     link.tell(Command::Cancel);
 }
@@ -209,7 +214,9 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
         let (paths, config) = load_config()?;
         let choices = Choices::gather(&paths, &config);
         Ok(SettingsPage {
-            settings: Settings::from_config(&config).matched_to(&choices),
+            settings: Settings::from_config(&config)
+                .matched_to(&choices)
+                .with_permissions(&paths),
             choices,
             notices,
         })
@@ -220,12 +227,13 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
 
 /// Saves the settings and restarts the bot's engine with them.
 #[tauri::command]
-fn save_settings(link: State<'_, Link>, settings: Settings) -> Result<(), String> {
+fn save_settings(link: State<'_, Link>, settings: Settings) -> Result<bool, String> {
     let (paths, mut config) = load_config()?;
     settings.apply(&mut config)?;
+    let switched = settings::apply_permissions(&paths, &settings.permissions)?;
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);
-    Ok(())
+    Ok(switched)
 }
 
 #[tauri::command]
@@ -552,6 +560,7 @@ fn main() {
             })
             .invoke_handler(tauri::generate_handler![
                 send,
+                answer,
                 cancel,
                 talk,
                 toggle_mute,

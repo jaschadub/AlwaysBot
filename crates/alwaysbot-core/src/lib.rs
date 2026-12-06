@@ -4,6 +4,7 @@
 //! Nothing in this crate touches audio, the network or a window, so it can be
 //! tested headless and reused by any front end.
 
+pub mod approval;
 pub mod clock;
 pub mod config;
 pub mod dnd;
@@ -13,6 +14,7 @@ pub mod memory;
 pub mod mood;
 pub mod notes;
 pub mod paths;
+pub mod permissions;
 pub mod persona;
 pub mod presence;
 pub mod prompt;

@@ -41,6 +41,8 @@
   let speaking = false;
   let bubbleTimer = null;
   let streaming = null;
+  // Questions about tool calls that wait for a yes or no, by id.
+  const questions = new Map();
   let lastPanel = "";
 
   const call = (command, args) =>
@@ -106,6 +108,25 @@
     showPanel();
   }
 
+  // A question with Allow and Deny buttons. The text is set as text, never
+  // as markup: it holds what the model asked for.
+  function askLine(id, text) {
+    const item = addLine("ask", text);
+    const answers = document.createElement("div");
+    answers.className = "answers";
+    for (const [label, allow] of [["Allow", true], ["Deny", false]]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.className = allow ? "allow" : "deny";
+      button.addEventListener("click", () => call("answer", { id, allow }));
+      answers.append(button);
+    }
+    item.append(answers);
+    questions.set(id, item);
+    log.scrollTop = log.scrollHeight;
+  }
+
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
@@ -151,6 +172,15 @@
       case "note":
         streaming = null;
         addLine("note", `(${event.text})`);
+        break;
+      case "ask":
+        streaming = null;
+        askLine(event.id, event.text);
+        openChat();
+        break;
+      case "asked":
+        questions.get(event.id)?.querySelector(".answers")?.remove();
+        questions.delete(event.id);
         break;
       case "done":
         streaming = null;
@@ -244,7 +274,9 @@
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (busy) {
+    // While a question waits, what is typed is the answer.
+    const answering = questions.size > 0 && input.value.trim() !== "";
+    if (busy && !answering) {
       call("cancel");
       return;
     }

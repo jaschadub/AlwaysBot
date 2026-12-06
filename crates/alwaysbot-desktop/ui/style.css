@@ -654,3 +654,34 @@ input:focus-visible {
     animation: none !important;
   }
 }
+
+#log li.ask {
+  align-self: stretch;
+  max-width: none;
+  border: 1px solid #c9a227;
+  background: #3a3322;
+}
+#log li.ask .answers {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+#log li.ask button {
+  flex: 1;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+#log li.ask button.allow {
+  background: #2f7a4a;
+}
+#log li.ask button.deny {
+  background: #8a3434;
+}
+:root[data-theme="light"] #log li.ask {
+  background: #fbf3d9;
+  color: #2a2e3a;
+}
