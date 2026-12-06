@@ -195,37 +195,11 @@ impl Player for SpeakerPlayer {
     }
 }
 
-/// A short rising two-note sound that says "I'm listening".
-pub fn chime() -> Pcm {
-    let rate = 22_050u32;
-    let mut samples = Vec::new();
-    for pitch in [660.0f32, 990.0] {
-        let len = rate as usize / 12;
-        for n in 0..len {
-            let t = n as f32 / rate as f32;
-            let fade = (n as f32 / len as f32 * std::f32::consts::PI).sin();
-            let value = (t * pitch * std::f32::consts::TAU).sin() * fade * 0.25;
-            samples.push((value * f32::from(i16::MAX)) as i16);
-        }
-    }
-    Pcm {
-        samples,
-        sample_rate: rate,
-    }
-}
+pub use crate::speech::chime;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_chime_is_short_and_not_clipped() {
-        let chime = chime();
-        let seconds = chime.samples.len() as f32 / chime.sample_rate as f32;
-        assert!((0.1..0.3).contains(&seconds));
-        assert!(chime.samples.iter().all(|s| s.unsigned_abs() < 10_000));
-        assert_eq!(chime.samples[0], 0);
-    }
 
     #[test]
     fn an_unknown_device_name_is_an_error() {

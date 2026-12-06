@@ -102,6 +102,7 @@ dependencies = [
  "rustpotter",
  "serde_json",
  "thiserror 1.0.69",
+ "tokio",
  "whisper-rs",
 ]
 

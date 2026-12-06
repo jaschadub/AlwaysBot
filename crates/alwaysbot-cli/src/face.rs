@@ -28,7 +28,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use uuid::Uuid;
 
 use crate::paths::Paths;
-use crate::voice::{VoiceInput, VoiceLink};
+use alwaysbot_audio::{VoiceInput, VoiceLink};
 
 /// How often the face moves.
 const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
@@ -741,7 +741,7 @@ fn open_voice(paths: &Paths, config: &Config, mode: VoiceMode) -> Result<Option<
         }
         VoiceMode::On => {
             println!("Getting the voice ready...");
-            VoiceLink::open(paths, config).map(Some)
+            Ok(Some(VoiceLink::open(paths, config)?))
         }
     }
 }
