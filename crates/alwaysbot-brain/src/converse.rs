@@ -15,6 +15,8 @@ use crate::{Brain, BrainError, BrainRequest};
 
 /// How many session summaries are sent along with each request.
 const SUMMARIES_IN_PROMPT: usize = 5;
+/// How many titles of recently changed notes the brain is shown.
+const RECENT_NOTES_IN_PROMPT: usize = 5;
 
 #[derive(Debug, thiserror::Error)]
 pub enum TurnError {
@@ -68,14 +70,22 @@ pub async fn take_turn(
         let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
         day.extend(clock::place_note(&config.bot.location));
         day.extend(day_notes(&eggs, first_conversation));
-        let excerpts = notes::search(
-            &config.memory.vaults,
-            user_text,
-            config.memory.note_excerpts,
-            config.memory.note_excerpt_chars,
-        );
+        let vaults = &config.memory.vaults;
+        let found = (!vaults.is_empty()).then(|| {
+            notes::look_up(
+                vaults,
+                user_text,
+                config.memory.note_excerpts,
+                config.memory.note_excerpt_chars,
+                RECENT_NOTES_IN_PROMPT,
+            )
+        });
+        let (shelf, excerpts) = match &found {
+            Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
+            None => (None, &[][..]),
+        };
         let request = BrainRequest {
-            system: system_prompt(&config.bot, &facts, &summaries, &day, &excerpts),
+            system: system_prompt(&config.bot, &facts, &summaries, &day, shelf, excerpts),
             history,
             // The time of this message sits right next to it, so the brain
             // does not take the time from an earlier answer in the history.
@@ -322,6 +332,7 @@ mod tests {
         .unwrap();
         let system = brain.seen.lock().unwrap()[0].system.clone();
         assert!(system.contains("Note \"Sourdough\": Feed the starter every 12 hours."));
+        assert!(system.contains("you have read access to one folder of the user's notes"));
         let mirror = dir.join("AlwaysBot").join("Memory.md");
         assert!(std::fs::read_to_string(&mirror)
             .unwrap()
@@ -429,5 +440,50 @@ mod tests {
             .await
             .unwrap());
         assert_eq!(memory.summaries(5).unwrap(), ["We talked about tea."]);
+    }
+
+    #[tokio::test]
+    async fn a_general_question_about_notes_still_tells_the_brain_it_can_see_them() {
+        let dir = tempfile_dir("general");
+        std::fs::write(dir.join("Garden.md"), "Plant tomatoes in May.").unwrap();
+        let mut config = Config::default();
+        config.memory.vaults.push(notes::Vault {
+            path: dir.clone(),
+            write: false,
+        });
+        let memory = Memory::in_memory().unwrap();
+        let brain = Scripted::new(&["[happy] Yes."]);
+        take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "can you access my data?",
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let system = brain.seen.lock().unwrap()[0].system.clone();
+        assert!(system.contains("you have read access to one folder of the user's notes"));
+        assert!(system.contains("holding 1 note."));
+        assert!(system.contains("Recently changed notes: \"Garden\"."));
+        assert!(system.contains("never say you have no access"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        // Without vaults nothing about notes is said.
+        let brain = Scripted::new(&["[happy] Hi."]);
+        take_turn(&brain, &memory, &Config::default(), "s1", "hi", |_| {})
+            .await
+            .unwrap();
+        assert!(!brain.seen.lock().unwrap()[0]
+            .system
+            .contains("user's notes"));
+    }
+
+    fn tempfile_dir(name: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("alwaysbot-vault-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 }

@@ -1,5 +1,6 @@
 //! User configuration, stored as TOML.
 
+use std::borrow::Cow;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -538,6 +539,30 @@ impl VoiceConfig {
 }
 
 impl Config {
+    /// This configuration with the note vaults as `path` lists them now.
+    ///
+    /// Front ends that stay up for hours call this before each turn, so a
+    /// vault connected with `alwaysbot notes add` is used from the next
+    /// message on, without a restart. A file that cannot be read keeps the
+    /// vaults as they were.
+    pub fn with_current_notes(&self, path: &Path) -> Cow<'_, Config> {
+        let Ok(fresh) = Config::load(path) else {
+            return Cow::Borrowed(self);
+        };
+        let (now, was) = (&fresh.memory, &self.memory);
+        if now.vaults == was.vaults
+            && now.note_excerpts == was.note_excerpts
+            && now.note_excerpt_chars == was.note_excerpt_chars
+        {
+            return Cow::Borrowed(self);
+        }
+        let mut config = self.clone();
+        config.memory.vaults = fresh.memory.vaults;
+        config.memory.note_excerpts = fresh.memory.note_excerpts;
+        config.memory.note_excerpt_chars = fresh.memory.note_excerpt_chars;
+        Cow::Owned(config)
+    }
+
     /// Loads the configuration, or the defaults when the file does not exist.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
         let text = match fs::read_to_string(path) {
@@ -750,5 +775,35 @@ mod tests {
         assert!(!text.contains("00000"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back, Config::default());
+    }
+
+    #[test]
+    fn picks_up_vaults_added_while_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut running = Config::default();
+        running.bot.name = "Pixel".to_string();
+        running.save(&path).unwrap();
+        assert!(matches!(
+            running.with_current_notes(&path),
+            Cow::Borrowed(_)
+        ));
+
+        // `alwaysbot notes add` changes the file, and also another setting.
+        let mut on_disk = running.clone();
+        on_disk.memory.vaults.push(Vault {
+            path: dir.path().to_path_buf(),
+            write: true,
+        });
+        on_disk.bot.name = "Nova".to_string();
+        on_disk.save(&path).unwrap();
+        let current = running.with_current_notes(&path);
+        assert_eq!(current.memory.vaults, on_disk.memory.vaults);
+        // Only the note settings change; the rest waits for a restart.
+        assert_eq!(current.bot.name, "Pixel");
+
+        // A broken file keeps what is running.
+        fs::write(&path, "not = [valid").unwrap();
+        assert!(running.with_current_notes(&path).memory.vaults.is_empty());
     }
 }

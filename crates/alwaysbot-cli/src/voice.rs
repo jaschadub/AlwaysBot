@@ -139,10 +139,12 @@ impl Session<'_> {
         let name = &self.config.bot.name;
         let may_speak = self.core.machine().may_speak();
         let speech = &self.speech;
+        // A vault connected while listening counts from now on.
+        let config = self.config.with_current_notes(&self.paths.config());
         let result = take_turn(
             self.brain,
             self.memory,
-            self.config,
+            &config,
             &self.session,
             &text,
             |event| match event {

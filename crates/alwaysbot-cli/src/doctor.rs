@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use alwaysbot_brain::ModelStatus;
 use alwaysbot_core::config::{BrainKind, Config, DirectConfig, VoiceEngine};
+use alwaysbot_core::notes::{self, Access};
 
 use crate::paths::Paths;
 use crate::scaffold;
+use crate::tools;
 
 /// What the checks found.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +53,83 @@ impl Report {
     fn problem(&mut self, what: &str) {
         self.problems += 1;
         println!("  PROBLEM  {what}");
+    }
+}
+
+/// One line on whether the bot can read a vault.
+pub fn describe_access(access: &Access) -> String {
+    match access {
+        Access::Readable { notes: 0, .. } => {
+            "readable, but it holds no notes (.md, .markdown or .txt files)".to_string()
+        }
+        Access::Readable { notes: 1, .. } => {
+            "readable: 1 note, searched before every reply".to_string()
+        }
+        Access::Readable {
+            notes,
+            capped: false,
+        } => format!("readable: {notes} notes, searched before every reply"),
+        Access::Readable {
+            notes,
+            capped: true,
+        } => format!(
+            "readable: more than {notes} notes; the first {notes} are searched before every reply"
+        ),
+        Access::Missing => "not found: the folder is gone or was moved".to_string(),
+        Access::Unreadable(why) => format!("cannot be read: {why}"),
+    }
+}
+
+/// Whether the vaults can be read and where they are used.
+fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path) {
+    let vaults = &config.memory.vaults;
+    if vaults.is_empty() {
+        report.note("no note folders connected; add one with `alwaysbot notes add <folder>`");
+        return;
+    }
+    let uses_symbiont = config.brain.kind == BrainKind::Symbiont
+        || config.brain.fallback == Some(BrainKind::Symbiont);
+    let shared = uses_symbiont
+        .then(|| tools::source_roots(symbiont_dir))
+        .flatten();
+    for vault in vaults {
+        let place = vault.path.display();
+        let access = notes::access(vault);
+        let line = format!("{place}: {}", describe_access(&access));
+        match access {
+            Access::Readable { notes: 0, .. } => report.note(&line),
+            Access::Readable { .. } => report.ok(&line),
+            Access::Missing | Access::Unreadable(_) => report.problem(&line),
+        }
+        if !vault.path.is_dir() {
+            continue;
+        }
+        if vault.write {
+            report.ok(&format!(
+                "{place}: remembered facts and summaries are written to its {} folder",
+                notes::BOT_FOLDER
+            ));
+        }
+        if let Some(shared) = &shared {
+            let prefix = format!("{place}:");
+            if shared
+                .iter()
+                .any(|entry| notes::is_sandbox_root(entry) && entry.starts_with(&prefix))
+            {
+                report.ok(&format!(
+                    "{place}: Symbiont's file tools may read it (restart `symbi up` after a change)"
+                ));
+            } else if notes::shareable(vault) {
+                report.note(&format!(
+                    "{place}: Symbiont's file tools cannot read it yet; run \
+                     `alwaysbot symbiont init` and restart `symbi up`"
+                ));
+            } else {
+                report.note(&format!(
+                    "{place}: Symbiont's file tools cannot read a path with a colon in it"
+                ));
+            }
+        }
     }
 }
 
@@ -249,6 +328,9 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         check_brain(&mut report, config, fallback, &paths.symbiont()).await;
     }
 
+    println!("Notes");
+    check_notes(&mut report, config, &paths.symbiont());
+
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either.
     println!("Voice (needed to talk with the bot)");
@@ -366,5 +448,27 @@ mod tests {
         let mut report = Report::default();
         check_speech(&mut report, &paths, &config);
         assert_eq!(report.voice_gaps, 1);
+    }
+
+    #[test]
+    fn says_plainly_whether_a_vault_is_read() {
+        let line = |access| describe_access(&access);
+        assert_eq!(
+            line(Access::Readable {
+                notes: 12,
+                capped: false
+            }),
+            "readable: 12 notes, searched before every reply"
+        );
+        assert!(line(Access::Readable {
+            notes: 0,
+            capped: false
+        })
+        .contains("holds no notes"));
+        assert!(line(Access::Missing).starts_with("not found"));
+        assert_eq!(
+            line(Access::Unreadable("Permission denied".to_string())),
+            "cannot be read: Permission denied"
+        );
     }
 }
