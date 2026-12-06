@@ -62,6 +62,17 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
           mkdir dist
           cp target/release/bundle/deb/*.deb dist/
+          # A pre-release such as 0.3.0-alpha must sort before 0.3.0. The
+          # bundler keeps the hyphen in the .deb version, where dpkg reads it
+          # as a package revision and sorts it after 0.3.0, so write it as
+          # 0.3.0~alpha there (the .rpm already does this).
+          if [[ "$version" == *-* ]]; then
+            deb=$(ls dist/*.deb)
+            dpkg-deb -R "$deb" deb-root
+            sed -i "s/^Version: .*/Version: ${version/-/\~}/" deb-root/DEBIAN/control
+            dpkg-deb --root-owner-group -Zgzip -b deb-root "$deb"
+            dpkg-deb -f "$deb" Package Version
+          fi
           cp target/release/bundle/rpm/*.rpm dist/
           cp target/release/bundle/appimage/*.AppImage dist/
           tarball="alwaysbot-${version}-linux-x86_64"

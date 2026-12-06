@@ -50,7 +50,7 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 On Ubuntu:
 
 ```sh
-sudo apt install ./AlwaysBot_0.1.0_amd64.deb
+sudo apt install ./AlwaysBot_0.3.0-alpha_amd64.deb
 alwaysbot init
 alwaysbot-desktop
 ```
@@ -75,9 +75,9 @@ key, and recorded in the public Sigstore transparency log. To check a file
 before installing it, with the version you downloaded:
 
 ```sh
-cosign verify-blob AlwaysBot_0.1.0_amd64.deb \
-  --bundle AlwaysBot_0.1.0_amd64.deb.sigstore.json \
-  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.1.0" \
+cosign verify-blob AlwaysBot_0.3.0-alpha_amd64.deb \
+  --bundle AlwaysBot_0.3.0-alpha_amd64.deb.sigstore.json \
+  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.3.0-alpha" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
