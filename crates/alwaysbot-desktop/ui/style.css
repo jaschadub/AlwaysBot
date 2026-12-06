@@ -595,6 +595,56 @@ input:focus-visible {
   cursor: pointer;
 }
 
+/* Light desktops (see theme.js): a pale head and panels, and the eyes a
+   little deeper so every mood's colour still reads on them. */
+:root[data-theme="light"] {
+  --head: #eef1f6;
+  --panel: #f8f9fc;
+  --text: #1d2130;
+  --dim: #5d6474;
+  --accent: #128596;
+  color-scheme: light;
+}
+:root[data-theme="light"] .eyes,
+:root[data-theme="light"] .mouth,
+:root[data-theme="light"] .extra {
+  filter: brightness(0.8) saturate(1.5);
+}
+:root[data-theme="light"] #head {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+}
+:root[data-theme="light"] #buttons,
+:root[data-theme="light"] #caption,
+:root[data-theme="light"] #bubble {
+  background: rgb(248 249 252 / 94%);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 15%);
+}
+:root[data-theme="light"] #buttons button {
+  background: rgb(0 0 0 / 6%);
+}
+:root[data-theme="light"] #buttons button:hover {
+  background: rgb(0 0 0 / 12%);
+}
+:root[data-theme="light"] #chat {
+  box-shadow: 0 2px 10px rgb(0 0 0 / 20%);
+}
+:root[data-theme="light"] #log li.you {
+  background: #cfeef2;
+}
+:root[data-theme="light"] #log li.bot {
+  background: #e7e9ef;
+}
+:root[data-theme="light"] #input,
+:root[data-theme="light"] #settings {
+  border-color: #cfd3dc;
+}
+:root[data-theme="light"] #input {
+  background: #ffffff;
+}
+:root[data-theme="light"] #send {
+  color: #ffffff;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .eye,
   .eyes,
