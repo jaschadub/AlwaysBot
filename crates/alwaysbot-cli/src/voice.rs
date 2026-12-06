@@ -139,10 +139,12 @@ impl Session<'_> {
         let name = &self.config.bot.name;
         let may_speak = self.core.machine().may_speak();
         let speech = &self.speech;
-        // A vault connected while listening counts from now on.
-        let config = self.config.with_current_notes(&self.paths.config());
+        // A vault connected or a model chosen while listening counts from
+        // now on.
+        let config = self.config.with_live_changes(&self.paths.config());
+        let brain = alwaysbot_brain::for_turn(self.brain, &self.config.brain, &config.brain);
         let result = take_turn(
-            self.brain,
+            brain.get(),
             self.memory,
             &config,
             &self.session,

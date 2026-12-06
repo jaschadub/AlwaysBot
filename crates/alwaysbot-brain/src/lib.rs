@@ -124,6 +124,42 @@ fn build_one(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
     }
 }
 
+/// The brain for one turn: the running one, or a new one built from `now`
+/// when a coding agent in use was given another model since the running
+/// brain was built from `built`.
+pub enum TurnBrain<'a> {
+    Running(&'a dyn Brain),
+    Fresh(Box<dyn Brain>),
+}
+
+impl TurnBrain<'_> {
+    pub fn get(&self) -> &dyn Brain {
+        match self {
+            TurnBrain::Running(brain) => *brain,
+            TurnBrain::Fresh(brain) => brain.as_ref(),
+        }
+    }
+}
+
+/// Picks the brain for a turn; see [`TurnBrain`]. Only the models are
+/// compared: which brain answers changes with a restart.
+pub fn for_turn<'a>(
+    running: &'a dyn Brain,
+    built: &BrainConfig,
+    now: &BrainConfig,
+) -> TurnBrain<'a> {
+    let in_use = [Some(built.kind), built.fallback];
+    let changed = in_use
+        .into_iter()
+        .flatten()
+        .any(|kind| kind.is_cli_agent() && built.model(kind) != now.model(kind));
+    if changed {
+        TurnBrain::Fresh(build(now))
+    } else {
+        TurnBrain::Running(running)
+    }
+}
+
 /// Builds the configured brain, wrapped with its fallback when one is set.
 pub fn build(config: &BrainConfig) -> Box<dyn Brain> {
     let primary = build_one(config, config.kind);
@@ -184,5 +220,30 @@ mod tests {
         assert_eq!(build(&config).name(), "symbiont");
         config.kind = BrainKind::Codex;
         assert_eq!(build(&config).name(), "codex");
+    }
+
+    #[test]
+    fn a_new_model_gets_a_new_brain_for_the_turn() {
+        let built = BrainConfig {
+            kind: BrainKind::ClaudeCode,
+            ..Default::default()
+        };
+        let running = build(&built);
+        let same = for_turn(running.as_ref(), &built, &built.clone());
+        assert!(matches!(same, TurnBrain::Running(_)));
+
+        let mut now = built.clone();
+        now.set_model(BrainKind::ClaudeCode, "sonnet").unwrap();
+        let fresh = for_turn(running.as_ref(), &built, &now);
+        assert!(matches!(fresh, TurnBrain::Fresh(_)));
+        assert_eq!(fresh.get().name(), "claude-code");
+
+        // A model for an agent that is not in use changes nothing.
+        let mut other = built.clone();
+        other.set_model(BrainKind::Codex, "gpt-6-luna").unwrap();
+        assert!(matches!(
+            for_turn(running.as_ref(), &built, &other),
+            TurnBrain::Running(_)
+        ));
     }
 }

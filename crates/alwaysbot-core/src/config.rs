@@ -695,28 +695,48 @@ impl VoiceConfig {
 }
 
 impl Config {
-    /// This configuration with the note vaults as `path` lists them now.
+    /// This configuration with what may change while the bot runs taken
+    /// from `path` as it is now: the note vaults and the coding agents'
+    /// models.
     ///
     /// Front ends that stay up for hours call this before each turn, so a
-    /// vault connected with `alwaysbot notes add` is used from the next
-    /// message on, without a restart. A file that cannot be read keeps the
-    /// vaults as they were.
-    pub fn with_current_notes(&self, path: &Path) -> Cow<'_, Config> {
+    /// vault connected with `alwaysbot notes add`, or a model chosen with
+    /// `alwaysbot brain model`, is used from the next message on, without a
+    /// restart. A file that cannot be read keeps everything as it was.
+    pub fn with_live_changes(&self, path: &Path) -> Cow<'_, Config> {
         let Ok(fresh) = Config::load(path) else {
             return Cow::Borrowed(self);
         };
         let (now, was) = (&fresh.memory, &self.memory);
-        if now.vaults == was.vaults
+        let same_notes = now.vaults == was.vaults
             && now.note_excerpts == was.note_excerpts
-            && now.note_excerpt_chars == was.note_excerpt_chars
-        {
+            && now.note_excerpt_chars == was.note_excerpt_chars;
+        let agents = BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent());
+        let same_models = agents
+            .clone()
+            .all(|kind| fresh.brain.model(kind) == self.brain.model(kind));
+        if same_notes && same_models {
             return Cow::Borrowed(self);
         }
         let mut config = self.clone();
+        for kind in agents {
+            let model = fresh.cli_agent_model(kind);
+            config
+                .brain
+                .cli_agent_mut(kind)
+                .expect("cli brain kind")
+                .model = model;
+        }
         config.memory.vaults = fresh.memory.vaults;
         config.memory.note_excerpts = fresh.memory.note_excerpts;
         config.memory.note_excerpt_chars = fresh.memory.note_excerpt_chars;
         Cow::Owned(config)
+    }
+
+    fn cli_agent_model(&self, kind: BrainKind) -> Option<String> {
+        self.brain
+            .cli_agent(kind)
+            .and_then(|agent| agent.model.clone())
     }
 
     /// Loads the configuration, or the defaults when the file does not exist.
@@ -1024,16 +1044,49 @@ mod tests {
     }
 
     #[test]
+    fn picks_up_a_model_chosen_while_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let running = Config::default();
+        running.save(&path).unwrap();
+
+        let mut on_disk = running.clone();
+        on_disk
+            .brain
+            .set_model(BrainKind::ClaudeCode, "sonnet")
+            .unwrap();
+        on_disk.brain.kind = BrainKind::Codex;
+        on_disk.save(&path).unwrap();
+        let current = running.with_live_changes(&path);
+        assert_eq!(current.brain.model(BrainKind::ClaudeCode), "sonnet");
+        // Which brain answers waits for a restart.
+        assert_eq!(current.brain.kind, running.brain.kind);
+    }
+
+    #[test]
+    fn an_older_file_without_models_asks_claude_code_for_haiku() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        // The brain part of a file written before models could be chosen.
+        let mut old = toml::to_string_pretty(&Config::default()).unwrap();
+        old = old
+            .replace("model = \"haiku\"\n", "")
+            .replace("model = \"\"\n", "");
+        assert!(!old.contains("model = \"haiku\""), "{old}");
+        fs::write(&path, old).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.brain.claude_code.model, None);
+        assert_eq!(config.brain.model(BrainKind::ClaudeCode), "haiku");
+    }
+
+    #[test]
     fn picks_up_vaults_added_while_running() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         let mut running = Config::default();
         running.bot.name = "Pixel".to_string();
         running.save(&path).unwrap();
-        assert!(matches!(
-            running.with_current_notes(&path),
-            Cow::Borrowed(_)
-        ));
+        assert!(matches!(running.with_live_changes(&path), Cow::Borrowed(_)));
 
         // `alwaysbot notes add` changes the file, and also another setting.
         let mut on_disk = running.clone();
@@ -1043,13 +1096,13 @@ mod tests {
         });
         on_disk.bot.name = "Nova".to_string();
         on_disk.save(&path).unwrap();
-        let current = running.with_current_notes(&path);
+        let current = running.with_live_changes(&path);
         assert_eq!(current.memory.vaults, on_disk.memory.vaults);
         // Only the note settings change; the rest waits for a restart.
         assert_eq!(current.bot.name, "Pixel");
 
         // A broken file keeps what is running.
         fs::write(&path, "not = [valid").unwrap();
-        assert!(running.with_current_notes(&path).memory.vaults.is_empty());
+        assert!(running.with_live_changes(&path).memory.vaults.is_empty());
     }
 }
