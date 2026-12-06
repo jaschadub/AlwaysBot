@@ -340,6 +340,13 @@ above the pet, or below it when the pet is near the top of the screen, and
 stays open until you close it or click the pet again. The pet follows the
 desktop's light or dark setting like the window does.
 
+How active it is is up to you: the "How active" slider in the settings
+window's Pet section (or `pet_activity = 1` to `5` under `[bot]` in the
+configuration) goes from calm, which mostly sits and naps, to lively, which
+roams, climbs and now and then shows off a trick on its own. The middle is
+the default. A calmer pet also costs less CPU, since a pet that sits still
+needs no drawing.
+
 #### Characters
 
 The pet is the robot by default; choose another look in the settings window

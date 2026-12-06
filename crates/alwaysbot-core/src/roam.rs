@@ -29,6 +29,39 @@ impl Default for Size {
     }
 }
 
+/// How lively the pet is, from 1 (mostly sits, rarely wanders) to 5 (roams,
+/// climbs and shows off a trick now and then). 3 is the default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Liveliness(u8);
+
+impl Liveliness {
+    pub const CALMEST: u8 = 1;
+    pub const LIVELIEST: u8 = 5;
+
+    /// Any number; out of range ones are brought to the nearest end.
+    pub fn new(level: u8) -> Self {
+        Self(level.clamp(Self::CALMEST, Self::LIVELIEST))
+    }
+
+    pub fn level(self) -> u8 {
+        self.0
+    }
+
+    /// Picks the entry for this level from five, calmest first.
+    fn pick<T: Copy>(self, by_level: [T; 5]) -> T {
+        by_level[usize::from(self.0 - 1)]
+    }
+}
+
+impl Default for Liveliness {
+    fn default() -> Self {
+        Self(3)
+    }
+}
+
+/// Tricks the pet may show off on its own when it is very lively.
+const OWN_TRICKS: [&str; 4] = ["spin", "bounce", "wiggle", "dance"];
+
 pub const STEPS_PER_SECOND: u32 = 20;
 const STEP: f64 = 1.0 / STEPS_PER_SECOND as f64;
 
@@ -277,6 +310,7 @@ pub struct Pet {
     trick: Option<&'static str>,
     random: u64,
     size: Size,
+    liveliness: Liveliness,
 }
 
 impl Pet {
@@ -302,7 +336,13 @@ impl Pet {
             trick: None,
             random: seed.max(1),
             size,
+            liveliness: Liveliness::default(),
         }
+    }
+
+    /// Makes the pet calmer or livelier from its next choice on.
+    pub fn set_liveliness(&mut self, liveliness: Liveliness) {
+        self.liveliness = liveliness;
     }
 
     /// Takes on another character's size, for example after the user picked
@@ -532,7 +572,7 @@ impl Pet {
         let before = self.x;
         self.x += self.facing * WALK_SPEED * STEP;
         if let Some(side) = self.window_side(before, ledges, scene) {
-            if self.chance(50) {
+            if self.chance(self.liveliness.pick([10, 25, 50, 65, 80])) {
                 self.x = side.0;
                 self.goal = Some(side.1);
                 self.footing = None;
@@ -544,11 +584,13 @@ impl Pet {
         let at_wall = self.x <= half || self.x >= scene.width - half;
         if at_wall {
             self.x = self.x.clamp(half, scene.width - half);
-            if ledge.window.is_none() && self.chance(40) {
+            let climb = self.liveliness.pick([5, 20, 40, 55, 70]);
+            let hop = self.liveliness.pick([20, 35, 50, 60, 70]);
+            if ledge.window.is_none() && self.chance(climb) {
                 self.act = Act::Climb;
                 self.footing = None;
                 self.left = self.between(2, 6) * STEPS_PER_SECOND;
-            } else if ledge.window.is_some() && self.chance(50) {
+            } else if ledge.window.is_some() && self.chance(hop) {
                 // A window top that runs to the edge of the screen: hop down.
                 self.start_falling();
             } else {
@@ -596,17 +638,29 @@ impl Pet {
     }
 
     fn decide(&mut self) {
+        let lively = self.liveliness;
+        let show_off = lively.pick([0, 0, 0, 4, 8]);
+        if show_off > 0 && self.chance(show_off) {
+            let trick = OWN_TRICKS[self.between(0, OWN_TRICKS.len() as u32 - 1) as usize];
+            self.perform(trick);
+            return;
+        }
+        // Out of 100: this many walk, then this many stand; the rest sit.
+        let walks = lively.pick([15, 30, 55, 65, 75]);
+        let stands = lively.pick([30, 30, 25, 23, 19]);
         let roll = self.between(0, 99);
-        let (act, seconds) = match roll {
-            0..=54 => {
-                // Mostly keep going the same way.
-                if self.chance(35) {
-                    self.facing = -self.facing;
-                }
-                (Act::Walk, self.between(2, 7))
+        let (act, seconds) = if roll < walks {
+            // Mostly keep going the same way.
+            if self.chance(35) {
+                self.facing = -self.facing;
             }
-            55..=79 => (Act::Stand, self.between(1, 4)),
-            _ => (Act::Sit, self.between(4, 12)),
+            let (low, high) = lively.pick([(1, 3), (2, 5), (2, 7), (3, 8), (4, 10)]);
+            (Act::Walk, self.between(low, high))
+        } else if roll < walks + stands {
+            (Act::Stand, self.between(1, 4))
+        } else {
+            let (low, high) = lively.pick([(15, 40), (8, 20), (4, 12), (3, 8), (2, 5)]);
+            (Act::Sit, self.between(low, high))
         };
         self.act = act;
         self.left = seconds * STEPS_PER_SECOND;
@@ -737,6 +791,41 @@ mod tests {
         assert_eq!(pet.step(&scene, Mind::Attending).act, "fall");
         let landed = run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
         assert_eq!(landed.y, 1080);
+    }
+
+    /// Steps a pet for 30 simulated minutes; how many steps it spent on
+    /// each act.
+    fn day_of(lively: u8) -> std::collections::BTreeMap<&'static str, u32> {
+        let scene = screen(vec![window(1, 200.0, 500.0, 700.0, 500.0)]);
+        let mut pet = Pet::new(&scene, 7);
+        pet.set_liveliness(Liveliness::new(lively));
+        let mut time = std::collections::BTreeMap::new();
+        for _ in 0..(30 * 60 * STEPS_PER_SECOND) {
+            *time.entry(pet.step(&scene, Mind::Free).act).or_default() += 1;
+        }
+        time
+    }
+
+    #[test]
+    fn a_calm_pet_sits_more_and_a_lively_one_moves_more() {
+        let calm = day_of(1);
+        let usual = day_of(3);
+        let lively = day_of(5);
+        let moving = |t: &std::collections::BTreeMap<&str, u32>| {
+            t.get("walk").copied().unwrap_or(0) + t.get("climb").copied().unwrap_or(0)
+        };
+        assert!(calm["sit"] > usual["sit"] && usual["sit"] > lively["sit"]);
+        assert!(moving(&calm) < moving(&usual) && moving(&usual) < moving(&lively));
+        // Only a very lively pet shows off on its own.
+        assert!(!calm.contains_key("perform") && !usual.contains_key("perform"));
+        assert!(lively.contains_key("perform"), "{lively:?}");
+    }
+
+    #[test]
+    fn liveliness_stays_in_range() {
+        assert_eq!(Liveliness::new(0).level(), 1);
+        assert_eq!(Liveliness::new(9).level(), 5);
+        assert_eq!(Liveliness::default().level(), 3);
     }
 
     #[test]
