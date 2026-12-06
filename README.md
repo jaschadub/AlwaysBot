@@ -528,9 +528,18 @@ echo: it knows what it plays and takes that sound out of what the microphone
 hears, with the echo canceller from WebRTC (AEC3) built in, so nothing needs
 setting up. The wake word hears through it too. With a headset, or when your
 desktop already cancels echo, turn `voice.echo_cancel` off (also in the
-settings). If the bot stops by itself while talking, raise
-`voice.talk_over_level` (0.04 by default); if it ignores you, lower it.
-`alwaysbot doctor` says whether talking over is on.
+settings).
+
+`alwaysbot echo-test` measures how well it works in your room: the bot
+talks twice, once while you stay quiet and once while you talk over it, and
+the test prints how loud its echo is before and after cancelling, how loud
+your voice is, whether the bot would stop, and a `voice.talk_over_level` to
+use if the current one does not fit (0.02 by default; the bar also rises by
+itself with echo that is left over). If the bot stops by itself, raise it; if
+it ignores you, lower it. To watch it live, start the face from a terminal
+with `ALWAYSBOT_VOICE_DEBUG=1`: twice a second while the bot talks it prints
+the loudest sound heard, the echo left, the level needed and how long you
+have been talking. `alwaysbot doctor` says whether talking over is on.
 
 PipeWire can also cancel echo for the whole desktop, which helps calls in
 other programs too. Load its module and make its devices the default:

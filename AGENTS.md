@@ -155,7 +155,12 @@ Check current model listings before changing the default; they move fast.
   talking while the bot's voice plays, decided in `VoiceCore`). A front end
   that sees the link listening while a reply is in flight drops that reply.
   Keep both halves when touching either. Front ends with their own loop
-  tell the core when the voice plays (`set_playing`).
+  tell the core when the voice plays (`set_playing`); talking over counts
+  whenever it plays, also while the machine is still thinking because the
+  rest of a spoken reply is coming. `talkover.rs` decides what counts: a
+  level above both `talk_over_level` and three times the echo left over,
+  which it follows. `ALWAYSBOT_VOICE_DEBUG=1` prints its readout, and
+  `alwaysbot echo-test` (`alwaysbot-cli/src/echotest.rs`) measures a room.
 - Echo cancelling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC

@@ -1006,6 +1006,65 @@ mod tests {
         assert_ne!(last.mood, "listening");
     }
 
+    /// What the microphone hears when the user talks over the bot.
+    fn talk_over(microphone: &UnboundedSender<VoiceInput>) {
+        let frames = std::iter::repeat_n(vec![0.0; FRAME], 3)
+            .chain(std::iter::repeat_n(vec![0.3; FRAME], 5));
+        for frame in frames {
+            microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+        }
+    }
+
+    /// Says one sentence, then takes its time with the rest.
+    struct SlowSecond;
+
+    #[async_trait::async_trait]
+    impl Brain for SlowSecond {
+        fn name(&self) -> &str {
+            "slow"
+        }
+
+        async fn reply(
+            &self,
+            _request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            let _ = sink.send("One. ".to_string());
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            let _ = sink.send("Two.".to_string());
+            Ok("One. Two.".to_string())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn talking_over_a_spoken_reply_still_coming_stops_it() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, "stop", Duration::from_secs(2));
+        let updates = play_with(&bench, &SlowSecond, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            // The bot says "One." while the brain is still on "Two.".
+            talk_over(&microphone);
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Cancel).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        assert_eq!(synth.said(), ["One."]);
+        let faces = faces(&updates);
+        let talking = faces.iter().position(|f| f.talking).unwrap();
+        assert!(faces[talking..].iter().any(|f| f.mood == "listening"));
+        assert!(chat(&updates).contains(&ChatEvent::Note {
+            text: "interrupted".to_string()
+        }));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn just_talking_over_the_bot_stops_it() {
         let bench = bench();
@@ -1015,13 +1074,9 @@ mod tests {
             send.send(Command::Send("count for me".to_string()))
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(300)).await;
-            // Half a second of the user talking, no wake word.
-            for _ in 0..5 {
-                microphone
-                    .send(VoiceInput::Frame(vec![0.3; FRAME]))
-                    .ok()
-                    .unwrap();
-            }
+            // A quiet moment, then half a second of the user talking, no
+            // wake word.
+            talk_over(&microphone);
             tokio::time::sleep(Duration::from_millis(400)).await;
             send.send(Command::Cancel).unwrap();
             tokio::time::sleep(Duration::from_millis(200)).await;

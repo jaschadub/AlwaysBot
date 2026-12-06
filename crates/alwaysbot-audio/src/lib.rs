@@ -21,6 +21,7 @@ pub mod piper;
 mod resample;
 pub mod server;
 mod speech;
+pub mod talkover;
 #[doc(hidden)]
 pub mod testing;
 mod vad;
@@ -31,7 +32,7 @@ pub mod wav;
 pub mod whisper;
 
 pub use crate::core::{CoreOutput, VoiceCore};
-pub use echo::{echo_canceller, EchoCanceller, EchoTap};
+pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
     missing_voice_file, open_synth, speech_engine, talk_over_allowed, SpeechEngine, VoiceInput,
     VoiceLink,

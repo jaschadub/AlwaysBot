@@ -27,8 +27,8 @@ pub enum Event {
     /// The user asked to talk by hand (double-click, hotkey, tray).
     PushToTalk,
     /// The user started talking while the bot's voice was playing. That
-    /// can also be the answer to a typed question, while the machine is
-    /// idle.
+    /// can be while the rest of the reply is still coming (thinking), or
+    /// the answer to a typed question (idle).
     TalkOver,
     /// The user finished an utterance and it was transcribed.
     SpeechCaptured,
@@ -152,7 +152,7 @@ impl Machine {
 
             // Talking over the bot: it stops and records what the user is
             // already saying. No chime, it would land in the recording.
-            (S::Speaking | S::Idle, E::TalkOver) if !self.dnd && !self.mic_off => {
+            (S::Speaking | S::Thinking | S::Idle, E::TalkOver) if !self.dnd && !self.mic_off => {
                 self.state = S::Listening;
                 vec![Effect::StopSpeaking, Effect::StartCapture]
             }
@@ -233,13 +233,19 @@ mod tests {
     }
 
     #[test]
-    fn talking_over_the_bot_is_ignored_while_listening_or_thinking() {
+    fn talking_over_the_bot_stops_it_but_not_while_listening() {
         let mut m = Machine::new(false);
         m.on(Event::PushToTalk);
         assert!(m.on(Event::TalkOver).is_empty());
+        assert_eq!(m.state(), State::Listening);
         m.on(Event::SpeechCaptured);
-        assert!(m.on(Event::TalkOver).is_empty());
-        assert_eq!(m.state(), State::Thinking);
+        // The first sentences play while the rest of the reply is coming.
+        assert_eq!(
+            m.on(Event::TalkOver),
+            [Effect::StopSpeaking, Effect::StartCapture]
+        );
+        assert_eq!(m.state(), State::Listening);
+        m.on(Event::SpeechCaptured);
         m.on(Event::ReplyStarted);
         assert_eq!(
             m.on(Event::TalkOver),

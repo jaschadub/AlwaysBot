@@ -49,12 +49,25 @@ impl EchoTap {
     }
 }
 
+/// What the canceller found out about the room, when it knows.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct EchoStats {
+    /// How late the echo reaches the microphone.
+    pub delay_ms: Option<i32>,
+    /// How much quieter the canceller made the echo, in dB.
+    pub reduction_db: Option<f64>,
+}
+
 /// Removes played sound from recorded sound.
 pub trait EchoCanceller: Send {
     /// `recorded` and `played` are the same length and were taken at the
     /// same moment. Returns cleaned audio; it may lag behind by part of a
     /// frame, so its length can differ from the input's.
     fn process(&mut self, recorded: &[f32], played: &[f32]) -> Vec<f32>;
+
+    fn stats(&self) -> EchoStats {
+        EchoStats::default()
+    }
 }
 
 /// Ten milliseconds at 16 kHz: the step the canceller works in.
@@ -148,6 +161,14 @@ impl EchoCanceller for WebRtcEcho {
         }
         out
     }
+
+    fn stats(&self) -> EchoStats {
+        let stats = self.processor.statistics();
+        EchoStats {
+            delay_ms: stats.delay_ms,
+            reduction_db: stats.echo_return_loss_enhancement,
+        }
+    }
 }
 
 /// The echo canceller this build has, if any.
@@ -238,8 +259,9 @@ mod tests {
                 0.0
             }
         };
-        // The user speaks (a 300 Hz tone) during the last two seconds.
-        let user = |i: usize| (i as f32 / rate as f32 * 300.0 * std::f32::consts::TAU).sin() * 0.2;
+        // The user speaks quietly (a 300 Hz tone, a third of the echo's
+        // level, as into a webcam across the desk) in the last two seconds.
+        let user = |i: usize| (i as f32 / rate as f32 * 300.0 * std::f32::consts::TAU).sin() * 0.04;
 
         let mut canceller = WebRtcEcho::new();
         let mut cleaned = Vec::new();
@@ -253,6 +275,20 @@ mod tests {
             cleaned.extend(canceller.process(&recorded, &played[start..start + frame]));
         }
         assert_eq!(cleaned.len(), raw.len());
+
+        // Talking over: the bot's own echo never stops it, from the very
+        // first word, and the user does.
+        let mut detector = crate::talkover::TalkOverDetector::new(0.02);
+        let stopped_at = cleaned
+            .chunks(STEP)
+            .position(|frame| detector.push(frame).is_some())
+            .map(|frame| frame * STEP);
+        let stopped_at = stopped_at.expect("the user's voice never stopped the bot");
+        assert!(
+            (rate * 6..rate * 7).contains(&stopped_at),
+            "{delay_ms} ms: stopped at {:.2} s",
+            stopped_at as f32 / rate as f32
+        );
 
         // Echo alone, after the canceller has had four seconds to learn.
         let echo_only = rate * 4..rate * 6;
