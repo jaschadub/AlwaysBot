@@ -3,6 +3,7 @@
 mod character;
 mod chat;
 mod doctor;
+mod echotest;
 mod face;
 mod paths;
 mod scaffold;
@@ -74,6 +75,8 @@ enum Command {
         #[command(subcommand)]
         action: WakeAction,
     },
+    /// Measure how well talking over the bot works in this room
+    EchoTest,
     /// List the microphones and speakers the bot can use
     Devices {
         /// Also list every name ALSA offers (hw:, plughw:, dmix: and so on)
@@ -885,6 +888,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Wake {
             action: WakeAction::Train { recordings },
         } => voice::train_wake_word(&paths, &config, recordings)?,
+        Command::EchoTest => echotest::run(&paths, &config)?,
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, action)?,

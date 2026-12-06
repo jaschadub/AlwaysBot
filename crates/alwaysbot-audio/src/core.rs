@@ -5,22 +5,9 @@
 use alwaysbot_core::config::VoiceConfig;
 use alwaysbot_core::state::{Effect, Event, Machine, State};
 
-use crate::vad::{rms, Recorder, RecorderSettings, RecorderStatus};
+use crate::talkover::TalkOverDetector;
+use crate::vad::{Recorder, RecorderSettings, RecorderStatus};
 use crate::{WakeDetector, SAMPLE_RATE};
-
-/// How long the user has to talk over the bot before it stops. Shorter
-/// would stop it for a cough or a door.
-const TALK_OVER_SECONDS: f32 = 0.3;
-/// Time after the reply starts in which talking over it does not count yet,
-/// so the echo canceller can settle on the first words.
-const TALK_OVER_HOLD_SECONDS: f32 = 0.3;
-/// Audio kept while the bot speaks, so the start of what the user said
-/// when they talked over it is part of the recording.
-const TALK_OVER_KEEP_SECONDS: f32 = 0.8;
-
-fn samples(seconds: f32) -> usize {
-    (seconds * SAMPLE_RATE as f32) as usize
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CoreOutput {
@@ -41,18 +28,21 @@ pub struct VoiceCore {
     talk_over: bool,
     /// Whether the bot's voice is coming out of the speakers.
     playing: bool,
-    /// Samples heard since the bot started speaking.
-    speaking_samples: usize,
-    /// How much of the recent sound was the user talking; loud frames add,
-    /// quiet ones take away, so short pauses between words do not reset it.
-    talk_samples: usize,
-    /// The last moments of sound while the bot speaks.
-    recent: Vec<f32>,
+    /// Hears the user talking while the bot's voice plays.
+    detector: TalkOverDetector,
+    /// Print what the detector hears (`ALWAYSBOT_VOICE_DEBUG=1`).
+    debug: bool,
+}
+
+/// Whether `ALWAYSBOT_VOICE_DEBUG` asks for the talk-over readout.
+fn debug_wanted() -> bool {
+    std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 impl VoiceCore {
     pub fn new(wake: Box<dyn WakeDetector>, settings: VoiceConfig, follow_up: bool) -> Self {
         let follow_up = follow_up && settings.follow_up_seconds > 0.0;
+        let level = settings.talk_over_level;
         Self {
             machine: Machine::new(follow_up),
             wake,
@@ -61,10 +51,14 @@ impl VoiceCore {
             settings,
             recorder: None,
             idle_samples: 0,
-            speaking_samples: 0,
-            talk_samples: 0,
-            recent: Vec::new(),
+            detector: TalkOverDetector::new(level),
+            debug: debug_wanted(),
         }
+    }
+
+    /// Prints what the detector hears twice a second, for tuning.
+    pub fn set_debug(&mut self, on: bool) {
+        self.debug = on;
     }
 
     /// Turns interrupting by talking over the bot on or off, for example
@@ -78,9 +72,10 @@ impl VoiceCore {
         self.talk_over
     }
 
-    /// Tells the core whether a reply is being spoken. Talking over the
-    /// bot only counts while it is; a typed question answered out loud
-    /// counts too.
+    /// Tells the core whether the bot's voice is playing. Talking over the
+    /// bot only counts while it is: also while the rest of a spoken reply
+    /// is still coming from the brain, and for a typed question answered
+    /// out loud.
     pub fn set_playing(&mut self, playing: bool) {
         self.playing = playing;
         if !self.listens_for_talk_over() {
@@ -91,36 +86,31 @@ impl VoiceCore {
     fn listens_for_talk_over(&self) -> bool {
         self.talk_over
             && self.playing
-            && matches!(self.machine.state(), State::Speaking | State::Idle)
+            && matches!(
+                self.machine.state(),
+                State::Speaking | State::Thinking | State::Idle
+            )
     }
 
     fn forget_talk_over(&mut self) {
-        self.speaking_samples = 0;
-        self.talk_samples = 0;
-        self.recent.clear();
+        self.detector.reset();
     }
 
     /// Listens for the user talking over the bot while it speaks.
     fn hear_talk_over(&mut self, frame: &[f32]) -> Option<Vec<CoreOutput>> {
-        self.speaking_samples += frame.len();
-        self.recent.extend_from_slice(frame);
-        let keep = samples(TALK_OVER_KEEP_SECONDS);
-        if self.recent.len() > keep {
-            let extra = self.recent.len() - keep;
-            self.recent.drain(..extra);
+        let heard = self.detector.push(frame);
+        if self.debug {
+            if let Some(report) = self.detector.report() {
+                eprintln!(
+                    "talk-over: loudest {:.3}, echo left {:.3}, needs {:.3}, talking {:.1} s of 0.3",
+                    report.peak, report.leftover, report.threshold, report.talk_seconds
+                );
+            }
         }
-        if self.speaking_samples < samples(TALK_OVER_HOLD_SECONDS) {
-            return None;
+        let heard = heard?;
+        if self.debug {
+            eprintln!("talk-over: heard you, stopping");
         }
-        if rms(frame) >= self.settings.talk_over_level {
-            self.talk_samples += frame.len();
-        } else {
-            self.talk_samples = self.talk_samples.saturating_sub(frame.len());
-        }
-        if self.talk_samples < samples(TALK_OVER_SECONDS) {
-            return None;
-        }
-        let heard = std::mem::take(&mut self.recent);
         let out = self.event(Event::TalkOver);
         if let Some(recorder) = self.recorder.as_mut() {
             // What the user already said starts the recording.
@@ -440,7 +430,10 @@ mod tests {
         // voice plays.
         let mut idle = core(false);
         idle.set_playing(true);
-        for _ in 0..5 {
+        for _ in 0..3 {
+            idle.feed(&quiet());
+        }
+        for _ in 0..3 {
             idle.feed(&loud());
         }
         assert_eq!(idle.machine().state(), State::Listening);

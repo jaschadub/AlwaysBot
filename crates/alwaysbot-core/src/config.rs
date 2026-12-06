@@ -605,8 +605,10 @@ pub struct VoiceConfig {
     /// Start talking while the bot speaks and it stops to listen, without
     /// the wake word. Needs echo cancellation or a headset.
     pub talk_over: bool,
-    /// How loud (0 to 1) talking over the bot has to be. Raise it if the
-    /// bot stops by itself, lower it if it does not stop for you.
+    /// How loud (0 to 1) talking over the bot has to be at least; the bar
+    /// rises by itself with echo that is left. Raise it if the bot stops by
+    /// itself, lower it if it does not stop for you. `alwaysbot echo-test`
+    /// measures a good value.
     #[serde(serialize_with = "tidy")]
     pub talk_over_level: f32,
 }
@@ -633,7 +635,7 @@ impl Default for VoiceConfig {
             sleep_after_minutes: 10.0,
             echo_cancel: true,
             talk_over: true,
-            talk_over_level: 0.04,
+            talk_over_level: 0.02,
         }
     }
 }
@@ -1016,7 +1018,7 @@ mod tests {
         assert!(text.contains("temperature = 0.7\n"), "{text}");
         assert!(text.contains("speech_level = 0.02\n"), "{text}");
         assert!(text.contains("silence_seconds = 0.8\n"), "{text}");
-        assert!(text.contains("talk_over_level = 0.04\n"), "{text}");
+        assert!(text.contains("talk_over_level = 0.02\n"), "{text}");
         assert!(!text.contains("99999"), "{text}");
         assert!(!text.contains("00000"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();
