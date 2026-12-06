@@ -105,6 +105,11 @@
     byId("voice_hint").textContent = page.choices.voices_from_server
       ? "These are the voices your speech server has."
       : "The speech server is not running, so these are Kokoro's usual English voices.";
+    if (page.choices.sound_server) {
+      byId("devices_hint").textContent =
+        `${page.choices.sound_server} shares the sound devices between programs, so it decides ` +
+        "which microphone and speakers are used. Choose them in your desktop's sound settings.";
+    }
     showNotices(page.notices);
     for (const choice of personas) {
       const option = document.createElement("option");

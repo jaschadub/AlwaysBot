@@ -262,6 +262,15 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         Some(first) => report.ok(&format!("microphone ({})", first.label)),
         None => report.gap("no microphone found"),
     }
+    if let (Some(server), true) = (
+        devices.sound_server,
+        config.voice.input_device.is_some() || config.voice.output_device.is_some(),
+    ) {
+        report.note(&format!(
+            "the configuration names a sound device directly, which {server} usually keeps \
+             busy; the default is used when it cannot be had (see `alwaysbot devices`)"
+        ));
+    }
     match devices.outputs.first() {
         Some(first) => report.ok(&format!("speakers ({})", first.label)),
         None => report.gap("no speakers found"),
