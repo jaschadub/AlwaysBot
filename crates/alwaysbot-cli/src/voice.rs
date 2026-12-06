@@ -9,8 +9,9 @@ use alwaysbot_audio::devices::{chime, Microphone, SpeakerPlayer};
 use alwaysbot_audio::wake::{self, RustpotterWake, MIN_RECORDINGS};
 use alwaysbot_audio::whisper::WhisperTranscriber;
 use alwaysbot_audio::{
-    missing_voice_file, open_synth, CoreOutput, Recorder, RecorderSettings, RecorderStatus,
-    SpeechEvent, SpeechQueue, Transcriber, VoiceCore, SAMPLE_RATE,
+    echo_canceller, missing_voice_file, open_synth, talk_over_allowed, CoreOutput, EchoTap,
+    Recorder, RecorderSettings, RecorderStatus, SpeechEvent, SpeechQueue, Transcriber, VoiceCore,
+    SAMPLE_RATE,
 };
 use alwaysbot_brain::converse::take_turn;
 use alwaysbot_brain::Brain;
@@ -90,6 +91,7 @@ impl Session<'_> {
                     // The flush lets later audio, such as the chime, through.
                     self.speech.stop();
                     self.speech.finish_reply();
+                    self.core.set_playing(false);
                 }
                 CoreOutput::Effect(Effect::StartCapture | Effect::StopCapture) => {}
                 CoreOutput::Utterance(samples) => {
@@ -164,6 +166,7 @@ impl Session<'_> {
                 if may_speak {
                     // `SpeechEvent::Idle` ends the reply once it was spoken.
                     self.speech.finish_reply();
+                    self.core.set_playing(true);
                 } else {
                     out.extend(self.core.event(Event::ReplyFinished));
                 }
@@ -188,6 +191,7 @@ impl Session<'_> {
                 self.core.feed(&frame)
             }
             Input::Speech(SpeechEvent::Idle) => {
+                self.core.set_playing(false);
                 if self.core.machine().state() == State::Speaking {
                     self.core.event(Event::ReplyFinished)
                 } else {
@@ -224,7 +228,20 @@ pub async fn listen(
     let wake = RustpotterWake::load(&wake_path, voice.wake_threshold)?;
     let transcriber = WhisperTranscriber::load(&stt_path, &voice.language)?;
     let synth = open_synth(paths, config)?;
-    let player = SpeakerPlayer::new(voice.output_device.clone())?;
+    let canceller = if voice.echo_cancel {
+        echo_canceller()
+    } else {
+        None
+    };
+    let (talk_over, talk_over_note) = talk_over_allowed(voice, canceller.is_some());
+    if let Some(note) = &talk_over_note {
+        eprintln!("{note}");
+    }
+    let tap = EchoTap::new();
+    let mut player = SpeakerPlayer::new(voice.output_device.clone())?;
+    if canceller.is_some() {
+        player = player.with_echo_tap(tap.clone());
+    }
     if let Some(note) = &player.note {
         eprintln!("{note}");
     }
@@ -243,7 +260,8 @@ pub async fn listen(
     });
 
     let (frames_tx, frames_rx) = channel();
-    let _microphone = Microphone::open(voice.input_device.as_deref(), frames_tx)
+    let echo = canceller.map(|canceller| (tap, canceller));
+    let _microphone = Microphone::open(voice.input_device.as_deref(), frames_tx, echo)
         .context("could not open the microphone")?;
     if let Some(note) = &_microphone.note {
         eprintln!("{note}");
@@ -290,6 +308,7 @@ pub async fn listen(
         session: Uuid::new_v4().to_string(),
         guard_samples: 0,
     };
+    session.core.set_talk_over(talk_over);
     println!(
         "{} is listening through the {} brain. Say \"{}\", or press Enter to talk. Ctrl-C quits.",
         config.bot.name,
@@ -336,7 +355,7 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
         }
 
         let (frames_tx, frames_rx) = channel();
-        let microphone = Microphone::open(config.voice.input_device.as_deref(), frames_tx)
+        let microphone = Microphone::open(config.voice.input_device.as_deref(), frames_tx, None)
             .context("could not open the microphone")?;
         if let Some(note) = &microphone.note {
             eprintln!("{note}");

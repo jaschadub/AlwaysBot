@@ -87,6 +87,31 @@ pub fn missing_voice_file(paths: &Paths, config: &Config) -> Option<String> {
         .or_else(|| speech_engine(paths, config).err())
 }
 
+/// Whether talking over the bot may interrupt it, and what to tell the
+/// user if it may not. With `echo_cancel` on but no canceller to do it, the
+/// bot would hear itself through the speakers and stop at every reply.
+/// With `echo_cancel` off the user has said a headset or the desktop's
+/// sound system keeps the bot's voice out of the microphone.
+pub fn talk_over_allowed(
+    voice: &alwaysbot_core::config::VoiceConfig,
+    have_canceller: bool,
+) -> (bool, Option<String>) {
+    if !voice.talk_over {
+        return (false, None);
+    }
+    if voice.echo_cancel && !have_canceller {
+        return (
+            false,
+            Some(
+                "This build has no echo canceller, so talking over the bot is off. \
+                 With a headset, turn echo cancelling off in the settings to use it."
+                    .to_string(),
+            ),
+        );
+    }
+    (true, None)
+}
+
 /// Something the voice side has to react to.
 pub enum VoiceInput {
     /// Audio from the microphone.
@@ -143,8 +168,19 @@ impl VoiceLink {
         let transcriber =
             crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
         let synth = open_synth(paths, config)?;
-        let player = SpeakerPlayer::new(voice.output_device.clone())?;
+        let canceller = if voice.echo_cancel {
+            crate::echo::echo_canceller()
+        } else {
+            None
+        };
+        let (talk_over, talk_over_note) = talk_over_allowed(voice, canceller.is_some());
+        let tap = crate::EchoTap::new();
+        let mut player = SpeakerPlayer::new(voice.output_device.clone())?;
+        if canceller.is_some() {
+            player = player.with_echo_tap(tap.clone());
+        }
         let mut notes: Vec<String> = player.note.clone().into_iter().collect();
+        notes.extend(talk_over_note);
         let (mut link, inputs) = Self::from_parts(
             Box::new(wake),
             Box::new(transcriber),
@@ -154,7 +190,9 @@ impl VoiceLink {
         );
 
         let (frames_tx, frames_rx) = channel();
-        let microphone = Microphone::open(voice.input_device.as_deref(), frames_tx)?;
+        let echo = canceller.map(|canceller| (tap, canceller));
+        let microphone = Microphone::open(voice.input_device.as_deref(), frames_tx, echo)?;
+        link.core.set_talk_over(talk_over);
         std::thread::spawn(move || {
             for frame in frames_rx {
                 if inputs.send(VoiceInput::Frame(frame)).is_err() {
@@ -234,6 +272,7 @@ impl VoiceLink {
     fn cut_off(&mut self) {
         self.speech.stop();
         self.speech.finish_reply();
+        self.core.set_playing(false);
     }
 
     /// Carries out what the state machine asked for. Returns an utterance
@@ -271,6 +310,7 @@ impl VoiceLink {
             }
             VoiceInput::Speech(SpeechEvent::Idle) => {
                 self.speaking = false;
+                self.core.set_playing(false);
                 if self.core.machine().state() == State::Speaking {
                     self.core.event(Event::ReplyFinished)
                 } else {
@@ -295,6 +335,7 @@ impl VoiceLink {
     pub fn say(&mut self, sentence: &str) {
         if self.speaks() {
             self.speaking = true;
+            self.core.set_playing(true);
             self.speech.say(sentence);
         }
     }
@@ -359,5 +400,33 @@ impl VoiceLink {
             self.cut_off();
         }
         self.muted
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alwaysbot_core::config::VoiceConfig;
+
+    #[test]
+    fn talking_over_needs_a_canceller_unless_the_user_says_otherwise() {
+        let voice = VoiceConfig::default();
+        assert_eq!(talk_over_allowed(&voice, true), (true, None));
+        let (allowed, note) = talk_over_allowed(&voice, false);
+        assert!(!allowed);
+        assert!(note.unwrap().contains("headset"));
+
+        // A headset, or the desktop cancels echo itself.
+        let headset = VoiceConfig {
+            echo_cancel: false,
+            ..VoiceConfig::default()
+        };
+        assert_eq!(talk_over_allowed(&headset, false), (true, None));
+
+        let off = VoiceConfig {
+            talk_over: false,
+            ..VoiceConfig::default()
+        };
+        assert_eq!(talk_over_allowed(&off, true), (false, None));
     }
 }

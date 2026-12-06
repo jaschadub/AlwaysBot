@@ -15,6 +15,7 @@
 mod core;
 #[cfg(feature = "devices")]
 pub mod devices;
+pub mod echo;
 mod link;
 pub mod piper;
 mod resample;
@@ -30,8 +31,10 @@ pub mod wav;
 pub mod whisper;
 
 pub use crate::core::{CoreOutput, VoiceCore};
+pub use echo::{echo_canceller, EchoCanceller, EchoTap};
 pub use link::{
-    missing_voice_file, open_synth, speech_engine, SpeechEngine, VoiceInput, VoiceLink,
+    missing_voice_file, open_synth, speech_engine, talk_over_allowed, SpeechEngine, VoiceInput,
+    VoiceLink,
 };
 pub use resample::Resampler;
 pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth};

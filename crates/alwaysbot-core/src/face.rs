@@ -147,7 +147,7 @@ fn motion(trick: Option<(Trick, u32)>, mood: Mood, tick: u64) -> Motion {
     };
     let Some((trick, at)) = trick.filter(|(_, at)| *at < TRICK_TICKS) else {
         // Excitement shows as a little hop even without a trick.
-        if mood == Mood::Excited && tick / 2 % 2 == 0 {
+        if mood == Mood::Excited && (tick / 2).is_multiple_of(2) {
             motion.dy = -1;
         }
         return motion;

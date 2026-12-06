@@ -629,7 +629,7 @@ async fn event_loop<B: Backend>(
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
-                if app.presence.ticks() % DND_REFRESH_TICKS == 0 {
+                if app.presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     let dnd = dnd_reason(paths, config);
                     if let Some(link) = voice.as_mut() {
                         link.set_dnd(dnd.is_some());
