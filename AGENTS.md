@@ -127,6 +127,11 @@ Check current model listings before changing the default; they move fast.
   `chat` events and the page shows them. Its crate has its own, newer
   `rust-version` because Tauri needs it. Keep the page free of inline
   scripts and styles (the content security policy forbids them).
+- The settings window edits a small, flat view of the configuration
+  (`alwaysbot-desktop/src/settings.rs`). Checking happens in Rust, a bad
+  value changes nothing, and saving restarts the engine with the file as it
+  is on disk. A new setting needs a field there, in `ui/settings.html` and in
+  the lists at the top of `ui/settings.js`.
 - Front ends with their own event loop get voice through `VoiceLink`
   (`alwaysbot-audio/src/link.rs`): it owns the wake word, recording, speech
   recognition and speech output but never the brain, and is built from trait
@@ -156,8 +161,10 @@ Check current model listings before changing the default; they move fast.
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
-voice, the desktop window with chat and tray (text only so far), and the
-voice loop itself (new, little tested on real hardware).
+voice, the desktop window with chat, tray, voice and settings, Kokoro through
+a local speech server next to Piper, interrupting by wake word, button and
+hotkey, and the voice loop itself (all voice is little tested on real
+hardware).
 
-Next: voice and settings in the desktop window, packaging, coding agents as Symbiont managed
+Next: packaging, open-microphone interrupting with echo cancellation, coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.

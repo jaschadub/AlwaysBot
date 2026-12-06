@@ -122,6 +122,7 @@
     setExpanded(!expanded);
   });
   dndButton.addEventListener("click", () => call("toggle_dnd"));
+  document.getElementById("settings").addEventListener("click", () => call("open_settings"));
   stopButton.addEventListener("click", () => call("cancel"));
   talkButton.addEventListener("click", () => call("talk"));
   muteButton.addEventListener("click", () => call("toggle_mute"));

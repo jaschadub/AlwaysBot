@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AlwaysBot settings</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <form id="form" autocomplete="off" novalidate>
+      <fieldset>
+        <legend>Your bot</legend>
+        <label for="name">Name</label>
+        <input id="name" type="text" maxlength="32" required />
+        <p class="hint">
+          The wake phrase follows the name. After renaming, teach it again with
+          <code>alwaysbot wake train</code>.
+        </p>
+
+        <label for="persona">Personality</label>
+        <select id="persona">
+          <option value="">Keep what is written below</option>
+        </select>
+        <textarea id="personality" rows="5" aria-label="Personality, in your own words"></textarea>
+
+        <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Brain</legend>
+        <label for="brain">Who answers</label>
+        <select id="brain"></select>
+        <label for="fallback">If that one is not running</label>
+        <select id="fallback">
+          <option value="">Nobody; say so</option>
+        </select>
+        <div id="direct">
+          <label for="direct_url">Model address</label>
+          <input id="direct_url" type="url" />
+          <label for="direct_model">Model</label>
+          <input id="direct_model" type="text" />
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Voice</legend>
+        <label for="voice_engine">Speaks with</label>
+        <select id="voice_engine"></select>
+        <label for="voice_name">Voice on the speech server</label>
+        <input id="voice_name" type="text" />
+        <label for="language">Language you speak</label>
+        <input id="language" type="text" maxlength="8" />
+        <label for="wake_threshold">
+          Wake word strictness <output id="wake_value" for="wake_threshold"></output>
+        </label>
+        <input id="wake_threshold" type="range" min="0" max="1" step="0.05" />
+        <p class="hint">Higher if it wakes by accident, lower if it ignores you.</p>
+        <label class="check">
+          <input id="follow_up" type="checkbox" /> Keep listening after a reply
+        </label>
+        <label for="hotkey">Hotkey to talk or interrupt</label>
+        <input id="hotkey" type="text" placeholder="none" />
+        <p class="hint">A new hotkey works after AlwaysBot is restarted.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Do not disturb</legend>
+        <label for="quiet_hours">Quiet hours, every day</label>
+        <input id="quiet_hours" type="text" placeholder="22:00-07:00, 13:00-14:00" />
+      </fieldset>
+
+      <footer>
+        <p id="status" role="status" aria-live="polite"></p>
+        <button id="save" type="submit">Save</button>
+      </footer>
+    </form>
+    <script src="settings.js"></script>
+  </body>
+</html>

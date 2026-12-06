@@ -40,6 +40,8 @@ pub enum Command {
     Composing(bool),
     /// Send the face again; the window just opened.
     Refresh,
+    /// The configuration changed; start over with the new one.
+    Reload,
     Quit,
 }
 
@@ -167,17 +169,25 @@ fn deliver(
     }
 }
 
-/// Runs until [`Command::Quit`] or until every sender is gone, then saves a
-/// summary of the chat and reports [`Update::Stopped`].
+/// Why the engine came to an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Quit,
+    /// It should start again with the configuration as it is now.
+    Reload,
+}
+
+/// Runs until [`Command::Quit`], [`Command::Reload`] or until every sender
+/// is gone, then saves a summary of the chat.
 pub async fn run(
     paths: &Paths,
     config: &Config,
     brain: &dyn Brain,
     memory: &Memory,
     mut voice: Option<VoiceLink>,
-    mut commands: UnboundedReceiver<Command>,
+    commands: &mut UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
-) {
+) -> Ended {
     let name = config.bot.name.clone();
     let session = Uuid::new_v4().to_string();
     let session = session.as_str();
@@ -207,6 +217,7 @@ pub async fn run(
     let mut ticker = tokio::time::interval(TICK);
     let mut exchanges = 0;
     let mut shown: Option<FaceView> = None;
+    let mut ended = Ended::Quit;
 
     loop {
         let voice_view = voice.as_ref().map(VoiceLink::view);
@@ -317,6 +328,10 @@ pub async fn run(
             }
             command = commands.recv() => match command {
                 None | Some(Command::Quit) => break,
+                Some(Command::Reload) => {
+                    ended = Ended::Reload;
+                    break;
+                }
                 Some(Command::Refresh) => shown = None,
                 Some(Command::Touch) => presence.touch(),
                 Some(Command::Composing(on)) => {
@@ -390,15 +405,16 @@ pub async fn run(
     if let Err(e) = summarise_session(brain, memory, config, session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
-    emit(Update::Stopped);
+    ended
 }
 
-/// Opens the memory, builds the brain and runs the engine on this thread.
+/// Opens the memory and runs the engine on this thread, starting it again
+/// with fresh configuration whenever it asks for that.
 pub fn run_blocking(
     paths: Paths,
-    config: Config,
+    mut config: Config,
     with_voice: bool,
-    commands: UnboundedReceiver<Command>,
+    mut commands: UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
 ) {
     let started = (|| -> anyhow::Result<_> {
@@ -418,30 +434,48 @@ pub fn run_blocking(
             return;
         }
     };
-    let brain = alwaysbot_brain::build(&config.brain);
-    // Voice joins in by itself once everything it needs is in place.
-    let voice = if with_voice && VoiceLink::ready(&paths, &config) {
-        match VoiceLink::open(&paths, &config) {
-            Ok(link) => Some(link),
-            Err(e) => {
-                emit(Update::Chat(ChatEvent::Note {
-                    text: format!("voice is off for now: {e}"),
-                }));
-                None
+
+    loop {
+        let brain = alwaysbot_brain::build(&config.brain);
+        // Voice joins in by itself once everything it needs is in place.
+        let voice = if with_voice && VoiceLink::ready(&paths, &config) {
+            match VoiceLink::open(&paths, &config) {
+                Ok(link) => Some(link),
+                Err(e) => {
+                    emit(Update::Chat(ChatEvent::Note {
+                        text: format!("voice is off for now: {e}"),
+                    }));
+                    None
+                }
             }
+        } else {
+            None
+        };
+        let ended = runtime.block_on(run(
+            &paths,
+            &config,
+            brain.as_ref(),
+            &memory,
+            voice,
+            &mut commands,
+            &mut emit,
+        ));
+        if ended == Ended::Quit {
+            break;
         }
-    } else {
-        None
-    };
-    runtime.block_on(run(
-        &paths,
-        &config,
-        brain.as_ref(),
-        &memory,
-        voice,
-        commands,
-        emit,
-    ));
+        match Config::load(&paths.config()) {
+            Ok(fresh) => {
+                config = fresh;
+                emit(Update::Chat(ChatEvent::Note {
+                    text: "settings saved".to_string(),
+                }));
+            }
+            Err(e) => emit(Update::Chat(ChatEvent::Note {
+                text: format!("the new settings could not be read, keeping the old ones: {e}"),
+            })),
+        }
+    }
+    emit(Update::Stopped);
 }
 
 #[cfg(test)]
@@ -535,7 +569,7 @@ mod tests {
         F: FnOnce(UnboundedSender<Command>) -> Fut,
         Fut: Future<Output = ()>,
     {
-        let (send, commands) = unbounded_channel();
+        let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
         let engine = run(
             &bench.paths,
@@ -543,10 +577,16 @@ mod tests {
             brain,
             &bench.memory,
             voice,
-            commands,
+            &mut commands,
             |update| updates.push(update),
         );
-        tokio::join!(engine, script(send));
+        let (ended, ()) = tokio::join!(engine, script(send));
+        updates.push(match ended {
+            Ended::Quit => Update::Stopped,
+            Ended::Reload => Update::Chat(ChatEvent::Note {
+                text: "reload".to_string(),
+            }),
+        });
         updates
     }
 
@@ -726,6 +766,21 @@ mod tests {
         assert!(!last.busy);
         assert_eq!(last.mood, "listening");
         assert!(bench.memory.recent_turns(10).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reload_ends_the_run_so_it_can_start_over() {
+        let bench = bench();
+        let updates = play(&bench, &Stuck, |send| async move {
+            send.send(Command::Reload).unwrap();
+        })
+        .await;
+        assert_eq!(
+            updates.last(),
+            Some(&Update::Chat(ChatEvent::Note {
+                text: "reload".to_string()
+            }))
+        );
     }
 
     #[tokio::test]

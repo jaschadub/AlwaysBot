@@ -2,15 +2,20 @@
 //! into a chat.
 
 mod engine;
+mod settings;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
+};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::engine::{Command, Update};
+use crate::settings::{Choices, Settings};
 
 /// The window with only the face, and with the chat open.
 const FACE_SIZE: (f64, f64) = (240.0, 250.0);
@@ -80,6 +85,56 @@ fn hide(window: WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
 }
 
+/// What the settings window shows when it opens.
+#[derive(serde::Serialize)]
+struct SettingsPage {
+    settings: Settings,
+    choices: Choices,
+}
+
+fn load_config() -> Result<(Paths, Config), String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+    Ok((paths, config))
+}
+
+#[tauri::command]
+fn get_settings() -> Result<SettingsPage, String> {
+    let (_, config) = load_config()?;
+    Ok(SettingsPage {
+        settings: Settings::from_config(&config),
+        choices: Choices::all(),
+    })
+}
+
+/// Saves the settings and restarts the bot's engine with them.
+#[tauri::command]
+fn save_settings(link: State<'_, Link>, settings: Settings) -> Result<(), String> {
+    let (paths, mut config) = load_config()?;
+    settings.apply(&mut config)?;
+    config.save(&paths.config()).map_err(|e| e.to_string())?;
+    link.tell(Command::Reload);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle) -> Result<(), String> {
+    show_settings(&app).map_err(|e| e.to_string())
+}
+
+fn show_settings(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("settings") {
+        window.show()?;
+        return window.set_focus();
+    }
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("AlwaysBot settings")
+        .inner_size(480.0, 700.0)
+        .min_inner_size(380.0, 420.0)
+        .build()?;
+    Ok(())
+}
+
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
@@ -109,8 +164,9 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
     let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
     let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &settings, &quit])?;
 
     let mut tray = TrayIconBuilder::new()
         .tooltip(name)
@@ -120,6 +176,11 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "chat" => open_chat(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
+            "settings" => {
+                if let Err(e) = show_settings(app) {
+                    eprintln!("The settings window could not be opened: {e}");
+                }
+            }
             // The engine saves the chat's summary, then the app exits.
             "quit" => app.state::<Link>().tell(Command::Quit),
             _ => {}
@@ -207,7 +268,10 @@ fn main() {
                 composing,
                 refresh,
                 set_expanded,
-                hide
+                hide,
+                get_settings,
+                save_settings,
+                open_settings
             ])
             .run(tauri::generate_context!());
     if let Err(e) = result {

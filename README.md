@@ -151,6 +151,11 @@ tricks, driven by the same behaviour as the terminal face.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
 - The tray icon brings it back, opens the chat, switches do-not-disturb and
   quits.
+- Settings (tray menu, or the gear next to the message box) cover what people
+  change most: name and personality, which brain answers and its fallback,
+  the model, the voice, the wake word's strictness, the hotkey and quiet
+  hours. Saving takes effect at once; everything else stays in the
+  configuration file.
 
 Building it needs the WebKitGTK libraries (Debian/Ubuntu:
 `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`).
@@ -350,8 +355,9 @@ that Symbiont refused is never retried on another brain.
 
 ## Roadmap
 
-- Voice and a settings window for the desktop face, and packages to install
-  it from.
+- Packages to install the desktop face from.
+- Interrupting by just talking over the bot, with echo cancellation so it
+  does not hear itself.
 - Voice polish: echo handling, a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
