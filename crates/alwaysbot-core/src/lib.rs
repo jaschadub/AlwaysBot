@@ -17,6 +17,7 @@ pub mod persona;
 pub mod presence;
 pub mod prompt;
 pub mod reply;
+pub mod roam;
 pub mod state;
 
 pub use config::Config;

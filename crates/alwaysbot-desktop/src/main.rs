@@ -2,7 +2,9 @@
 //! into a chat.
 
 mod control;
+mod desk;
 mod engine;
+mod pet;
 mod settings;
 
 use alwaysbot_core::paths::Paths;
@@ -17,6 +19,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::control::{Invocation, Signal};
 use crate::engine::{Command, Update};
+use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
 
 /// The window with only the face, and with the chat open.
@@ -96,7 +99,7 @@ fn set_expanded(window: WebviewWindow, expanded: bool) -> Result<(), String> {
 }
 
 /// A part of the window, in the page's own units.
-#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Deserialize)]
 struct Area {
     x: f64,
     y: f64,
@@ -237,8 +240,85 @@ fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window("main")
 }
 
+/// Whether the bot roams the screen as a pet rather than sitting in its
+/// window.
+struct PetMode(std::sync::Mutex<bool>);
+
+fn in_pet_mode(app: &AppHandle) -> bool {
+    *app.state::<PetMode>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// The window the bot is in now.
+fn bot_window(app: &AppHandle) -> Option<WebviewWindow> {
+    if in_pet_mode(app) {
+        app.get_webview_window(pet::LABEL)
+    } else {
+        main_window(app)
+    }
+}
+
+/// Switches between the face in its window and the pet that roams.
+fn set_pet_mode(app: &AppHandle, on: bool) {
+    let home = Paths::discover().map(|paths| paths.home).ok();
+    let remember = move |on: bool| {
+        if let Some(home) = &home {
+            pet::remember(home, on);
+        }
+    };
+    if !on {
+        *app.state::<PetMode>()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = false;
+        pet::close(app);
+        if let Some(window) = main_window(app) {
+            let _ = window.show();
+        }
+        remember(false);
+        return;
+    }
+    let title = load_config()
+        .map(|(_, config)| config.bot.name)
+        .unwrap_or_else(|_| "AlwaysBot".to_string());
+    let handle = app.clone();
+    let failed = move |reason: String| {
+        *handle
+            .state::<PetMode>()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = false;
+        if let Some(window) = main_window(&handle) {
+            let _ = window.show();
+        }
+        let text = format!("pet mode is not available here: {reason}");
+        eprintln!("{text}");
+        let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
+    };
+    *app.state::<PetMode>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = true;
+    match pet::open(app, &title, failed.clone()) {
+        Ok(()) => {
+            if let Some(window) = main_window(app) {
+                let _ = window.hide();
+            }
+            remember(true);
+        }
+        Err(reason) => failed(reason),
+    }
+}
+
+#[tauri::command]
+fn set_pet(app: AppHandle, on: bool) {
+    set_pet_mode(&app, on);
+}
+
 fn show_or_hide(app: &AppHandle) {
-    let Some(window) = main_window(app) else {
+    let Some(window) = bot_window(app) else {
         return;
     };
     if window.is_visible().unwrap_or(false) {
@@ -250,11 +330,11 @@ fn show_or_hide(app: &AppHandle) {
 }
 
 fn open_chat(app: &AppHandle) {
-    if let Some(window) = main_window(app) {
+    if let Some(window) = bot_window(app) {
         let _ = window.show();
         let _ = window.set_focus();
+        let _ = app.emit_to(window.label(), "open-chat", ());
     }
-    let _ = app.emit("open-chat", ());
 }
 
 fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
@@ -262,9 +342,10 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
     let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
     let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
+    let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &settings, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &pet, &settings, &quit])?;
 
     let mut tray = TrayIconBuilder::new()
         .tooltip(name)
@@ -274,6 +355,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "chat" => open_chat(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
+            "pet" => set_pet_mode(app, !in_pet_mode(app)),
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
@@ -334,8 +416,12 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::Talk => app.state::<Link>().tell(Command::Talk),
         Signal::ToggleMute => app.state::<Link>().tell(Command::ToggleMute),
         Signal::ToggleDnd => app.state::<Link>().tell(Command::ToggleDnd),
+        Signal::TogglePet => {
+            let handle = app.clone();
+            let _ = app.run_on_main_thread(move || set_pet_mode(&handle, !in_pet_mode(&handle)));
+        }
         Signal::Show => {
-            if let Some(window) = main_window(app) {
+            if let Some(window) = bot_window(app) {
                 let _ = window.show();
                 let _ = window.set_focus();
             }
@@ -398,12 +484,19 @@ fn main() {
 
                 let (commands_in, commands) = unbounded_channel();
                 app.manage(Link(commands_in));
+                app.manage(PetMode(std::sync::Mutex::new(false)));
+                app.manage(pet::spawn(app.handle().clone()));
+                let start_as_pet = pet::remembered(&paths.home);
 
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     engine::run_blocking(paths, config, with_voice, commands, move |update| {
                         match update {
                             Update::Face(view) => {
+                                handle.state::<PetLink>().tell(Input::Bot {
+                                    asleep: view.mood == "asleep",
+                                    busy: view.busy || view.talking || view.stoppable,
+                                });
                                 let _ = handle.emit("face", view);
                             }
                             Update::Chat(event) => {
@@ -431,6 +524,9 @@ fn main() {
                     eprintln!("{line}");
                 }
                 app.manage(notices);
+                if start_as_pet {
+                    set_pet_mode(app.handle(), true);
+                }
                 Ok(())
             })
             .invoke_handler(tauri::generate_handler![
@@ -448,7 +544,13 @@ fn main() {
                 hide,
                 get_settings,
                 save_settings,
-                open_settings
+                open_settings,
+                set_pet,
+                pet::pet_grab,
+                pet::pet_carry,
+                pet::pet_drop,
+                pet::pet_panel,
+                pet::pet_chat
             ])
             .run(tauri::generate_context!());
     if let Err(e) = result {

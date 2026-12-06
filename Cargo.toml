@@ -6,6 +6,7 @@ members = [
     "crates/alwaysbot-brain",
     "crates/alwaysbot-cli",
     "crates/alwaysbot-desktop",
+    "crates/alwaysbot-layer",
 ]
 
 [workspace.package]

@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AlwaysBot</title>
+    <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="pet.css" />
+  </head>
+  <body class="pet-page">
+    <div id="pet" class="act-fall right mood-neutral" title="Click to talk, drag to carry">
+      <div class="body">
+        <div class="leg left"></div>
+        <div class="leg right"></div>
+        <div class="arm left"></div>
+        <div class="arm right"></div>
+        <div class="torso"><div class="light"></div></div>
+        <div class="neck"></div>
+      </div>
+      <div class="antenna"></div>
+      <div class="head">
+        <div id="face" class="mood-neutral">
+          <div class="extra" id="extra" aria-hidden="true"></div>
+          <div class="eyes">
+            <div class="eye left"></div>
+            <div class="eye right"></div>
+          </div>
+          <div class="mouth"></div>
+        </div>
+      </div>
+    </div>
+    <section id="panel" hidden aria-label="Chat">
+      <p id="status"><strong id="name">AlwaysBot</strong> <span id="doing"></span></p>
+      <ol id="log" aria-live="polite"></ol>
+      <p id="say" aria-live="polite"></p>
+      <form id="form" autocomplete="off">
+        <input id="input" type="text" placeholder="Say something" aria-label="Message" />
+        <button id="send" type="submit">Send</button>
+      </form>
+      <div id="tools">
+        <button id="talk" type="button" title="Talk now" hidden><span aria-hidden="true">🎤</span></button>
+        <button id="mute" type="button" title="Microphone off" aria-pressed="false" hidden>
+          <span aria-hidden="true">🔇</span>
+        </button>
+        <button id="dnd" type="button" title="Do not disturb" aria-pressed="false">
+          <span aria-hidden="true">☾</span>
+        </button>
+        <button id="settings" type="button" title="Settings"><span aria-hidden="true">⚙</span></button>
+        <button id="window" type="button" title="Back to the window (pet mode off)">
+          <span aria-hidden="true">▣</span>
+        </button>
+        <button id="close" type="button" title="Close (Esc)"><span aria-hidden="true">✕</span></button>
+      </div>
+    </section>
+    <script src="pet.js"></script>
+  </body>
+</html>

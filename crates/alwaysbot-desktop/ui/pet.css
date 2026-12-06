@@ -1,0 +1,398 @@
+/* Pet mode: the bot's face on a small body, drawn inside a see-through
+   window that covers the screen. Rust says where the pet stands and what it
+   does (act-*); this only animates it. The face itself is style.css's. */
+
+body.pet-page {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+}
+
+#pet {
+  --metal: #2a2e3a;
+  --dark: #16181f;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 76px;
+  height: 104px;
+  cursor: grab;
+  will-change: transform;
+  transition: transform 50ms linear;
+}
+#pet[hidden],
+#panel[hidden] {
+  display: none;
+}
+#pet.act-held {
+  cursor: grabbing;
+  transition: none;
+}
+
+/* Everything below the head turns with the way the pet faces. */
+#pet .body {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+}
+#pet.left .body {
+  transform: scaleX(-1);
+}
+
+#pet .head {
+  position: absolute;
+  left: 2px;
+  top: 8px;
+  width: 72px;
+  height: 52px;
+  border-radius: 12px;
+  background: var(--dark);
+  box-shadow: 0 1px 6px rgb(0 0 0 / 45%);
+  overflow: hidden;
+  transform-origin: 50% 100%;
+  transition: transform 0.3s ease;
+}
+/* The full-size face from the window, scaled down onto the small head. */
+#pet #face {
+  inset: auto;
+  left: 0;
+  top: 0;
+  width: 208px;
+  height: 150px;
+  transform: scale(0.3462);
+  transform-origin: 0 0;
+}
+
+#pet .antenna {
+  position: absolute;
+  left: 36px;
+  top: 0;
+  width: 4px;
+  height: 9px;
+  background: var(--metal);
+  transform-origin: 50% 100%;
+}
+#pet .antenna::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--eye);
+  box-shadow: 0 0 6px var(--eye);
+}
+
+#pet .neck {
+  position: absolute;
+  left: 33px;
+  top: 59px;
+  width: 10px;
+  height: 5px;
+  background: var(--metal);
+}
+
+#pet .torso {
+  position: absolute;
+  left: 18px;
+  top: 63px;
+  width: 40px;
+  height: 25px;
+  border-radius: 10px 10px 12px 12px;
+  background: var(--dark);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 45%);
+}
+#pet .light {
+  position: absolute;
+  left: 15px;
+  top: 8px;
+  width: 10px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--eye);
+  opacity: 0.85;
+}
+
+#pet .arm,
+#pet .leg {
+  position: absolute;
+  border-radius: 4px;
+  background: var(--metal);
+}
+#pet .arm {
+  top: 65px;
+  width: 7px;
+  height: 21px;
+  transform-origin: 50% 3px;
+}
+#pet .arm.left {
+  left: 11px;
+}
+#pet .arm.right {
+  left: 58px;
+}
+#pet .leg {
+  top: 86px;
+  width: 9px;
+  height: 18px;
+  transform-origin: 50% 2px;
+}
+#pet .leg.left {
+  left: 24px;
+}
+#pet .leg.right {
+  left: 43px;
+}
+/* Feet. */
+#pet .leg::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  bottom: -1px;
+  width: 13px;
+  height: 5px;
+  border-radius: 3px 5px 2px 2px;
+  background: var(--dark);
+}
+
+/* Walking: legs and arms swing, the body bobs. */
+#pet.act-walk .leg.left,
+#pet.act-climb .leg.left {
+  animation: swing 0.5s ease-in-out infinite;
+}
+#pet.act-walk .leg.right,
+#pet.act-climb .leg.right {
+  animation: swing 0.5s ease-in-out infinite reverse;
+}
+#pet.act-walk .arm.left {
+  animation: swing 0.5s ease-in-out infinite reverse;
+}
+#pet.act-walk .arm.right {
+  animation: swing 0.5s ease-in-out infinite;
+}
+#pet.act-walk .head,
+#pet.act-walk .antenna {
+  animation: bob 0.25s ease-in-out infinite alternate;
+}
+
+/* Falling and being carried: arms up, legs flailing. */
+#pet.act-fall .arm.left,
+#pet.act-held .arm.left {
+  transform: rotate(120deg);
+}
+#pet.act-fall .arm.right,
+#pet.act-held .arm.right {
+  transform: rotate(-120deg);
+}
+#pet.act-fall .leg.left,
+#pet.act-held .leg.left {
+  animation: flail 0.3s ease-in-out infinite alternate;
+}
+#pet.act-fall .leg.right,
+#pet.act-held .leg.right {
+  animation: flail 0.3s ease-in-out infinite alternate-reverse;
+}
+
+/* Landing: a little squash. */
+#pet.act-land .body,
+#pet.act-land .head {
+  animation: squash 0.4s ease-out;
+}
+
+/* Climbing: hands over hands, facing the wall. */
+#pet.act-climb .arm.left {
+  animation: reach 0.5s ease-in-out infinite;
+}
+#pet.act-climb .arm.right {
+  animation: reach 0.5s ease-in-out infinite reverse;
+}
+#pet.act-climb .head {
+  transform: rotate(-8deg);
+}
+#pet.left.act-climb .head {
+  transform: rotate(8deg);
+}
+
+/* Sitting and sleeping: legs out in front, a bit lower. */
+#pet.act-sit .leg,
+#pet.act-sleep .leg {
+  z-index: 1;
+  transform: translate(4px, 7px) rotate(-75deg);
+}
+#pet.act-sit .torso,
+#pet.act-sit .arm,
+#pet.act-sit .neck,
+#pet.act-sleep .torso,
+#pet.act-sleep .arm,
+#pet.act-sleep .neck {
+  translate: 0 8px;
+}
+#pet.act-sit .head,
+#pet.act-sit .antenna,
+#pet.act-sleep .head,
+#pet.act-sleep .antenna {
+  translate: 0 8px;
+}
+#pet.act-sleep .head {
+  transform: rotate(9deg);
+}
+#pet.act-sleep .light {
+  animation: breathe 3s ease-in-out infinite;
+}
+
+/* Paying attention: a small wave, then still. */
+#pet.act-attend .arm.right {
+  animation: wave 0.6s ease-in-out 2;
+}
+
+@keyframes swing {
+  0%,
+  100% {
+    transform: rotate(24deg);
+  }
+  50% {
+    transform: rotate(-24deg);
+  }
+}
+@keyframes bob {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: 0 -2px;
+  }
+}
+@keyframes flail {
+  from {
+    transform: rotate(18deg);
+  }
+  to {
+    transform: rotate(-18deg);
+  }
+}
+@keyframes squash {
+  0% {
+    transform: scale(1.08, 0.86);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes reach {
+  0%,
+  100% {
+    transform: rotate(170deg);
+  }
+  50% {
+    transform: rotate(130deg);
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.8;
+  }
+}
+@keyframes wave {
+  0%,
+  100% {
+    transform: rotate(-150deg);
+  }
+  50% {
+    transform: rotate(-120deg);
+  }
+}
+
+/* The chat, next to the pet. */
+#panel {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 300px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 45%);
+}
+/* Only the speech bubble while the chat is closed. */
+#panel.bubble-only {
+  width: auto;
+  max-width: 300px;
+  padding: 6px 10px;
+}
+#panel.bubble-only #status,
+#panel.bubble-only #log,
+#panel.bubble-only #form,
+#panel.bubble-only #tools {
+  display: none;
+}
+#status {
+  margin: 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+#status strong {
+  color: var(--text);
+}
+#panel #log {
+  flex: none;
+  max-height: 200px;
+}
+#panel #log:empty {
+  display: none;
+}
+#say {
+  margin: 0;
+  max-height: 140px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+#say:empty {
+  display: none;
+}
+#panel:not(.bubble-only) #say {
+  display: none;
+}
+#tools {
+  display: flex;
+  gap: 4px;
+  justify-content: flex-end;
+}
+#tools button {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 8%);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+#tools button[hidden] {
+  display: none;
+}
+#tools button:hover {
+  background: rgb(255 255 255 / 18%);
+}
+#tools button[aria-pressed="true"] {
+  background: #c9a227;
+  color: #16181f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #pet,
+  #pet * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

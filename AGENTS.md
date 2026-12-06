@@ -19,7 +19,8 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-brain` | The `Brain` trait, backends (Symbiont, OpenAI-compatible, coding-agent CLIs), fallback, shared turn logic. |
 | `crates/alwaysbot-audio` | Speech detection, voice loop core, wake word, speech recognition, speech output. Real engines sit behind cargo features. |
 | `crates/alwaysbot-cli` | The `alwaysbot` command line, including the terminal face (`face.rs`). |
-| `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. |
+| `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. Pet mode: `pet.rs` (window and loop), `desk.rs` (where other windows are), `ui/pet.*`. |
+| `crates/alwaysbot-layer` | Puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time. The only crate allowed `unsafe`. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 
 ## Build and check
@@ -99,7 +100,8 @@ Check current model listings before changing the default; they move fast.
 
 ## Conventions
 
-- Rust, edition 2021, `unsafe` forbidden, clippy clean with `-D warnings`.
+- Rust, edition 2021, `unsafe` forbidden (except in `alwaysbot-layer`, which
+  only wraps C calls), clippy clean with `-D warnings`.
 - Keep logic testable without hardware or network: pure code in
   `alwaysbot-core` and behind traits in the other crates, with real engines
   as thin adapters. New behaviour comes with unit tests.
@@ -184,6 +186,16 @@ Check current model listings before changing the default; they move fast.
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behaviour comes from
   user reports.
+- Pet mode (experimental): how the pet moves is `alwaysbot-core/src/roam.rs`
+  (pure, tested); `pet.rs` steps it 20 times a second on its own thread and
+  moves a small window with it (a window the size of the screen cost several
+  times the CPU when drawn without a GPU). On Wayland that window is a
+  layer-shell surface placed by its margins; on X11 an ordinary window that
+  is moved. `desk.rs` reads window positions from Hyprland's socket, Sway's
+  IPC or X11 properties. Clicks pass through everything but the pet and its
+  chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
+  sway` plus `grim`) shows the pet and its walking on windows; pointer input
+  does not reach WebKit there, so clicking and dragging are untested.
 
 ## Status and roadmap
 
