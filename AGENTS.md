@@ -22,6 +22,7 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. Pet mode: `pet.rs` (window and loop), `desk.rs` (where other windows are), `ui/pet.*`. |
 | `crates/alwaysbot-layer` | Puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time. The only crate allowed `unsafe`. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
+| `docs/` | User documentation, one page per subject, linked from the README; screenshots in `docs/images/`. |
 | `characters/` | Character packs for the pet, built into the program (`alwaysbot-core/build.rs`), with the guide to making one (`SKILL.md`). |
 
 ## Build and check
@@ -80,11 +81,11 @@ Use a throwaway home so your own setup is untouched:
    `symbi up`. Without a model at hand, any small OpenAI-compatible stand-in
    that answers with a `tool_calls` message drives the same path.
 3. **Voice** (needs a microphone, speakers, the `piper` program, a Whisper
-   model and a Piper voice; see the README): `doctor`, then `wake train`,
+   model and a Piper voice; see `docs/voice.md`): `doctor`, then `wake train`,
    then `listen`. `face` picks voice up by itself once those files
    exist (`face --voice` explains what is missing): check the wake word, a
    spoken answer, Ctrl+L, Ctrl+O and Esc while it talks. For Kokoro start
-   a speech server (README, "Which voice"); `doctor` says which engine will
+   a speech server (`docs/voice.md`, "Which voice"); `doctor` says which engine will
    speak.
 
 `alwaysbot doctor` reports what is missing at every level.
@@ -92,7 +93,7 @@ Use a throwaway home so your own setup is untouched:
 ## Local models
 
 The default local model is `gemma4:12b` (`[brain.direct] model`). Guidance
-for other machines, also in the README:
+for other machines, also in `docs/brains.md`:
 
 | Machine | Model |
 |---|---|

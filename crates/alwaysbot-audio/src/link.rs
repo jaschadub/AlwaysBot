@@ -37,7 +37,7 @@ pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, Str
         VoiceEngine::Server => Ok(SpeechEngine::Server),
         VoiceEngine::Piper if piper_voice.exists() => Ok(SpeechEngine::Piper),
         VoiceEngine::Piper => Err(format!(
-            "The voice is missing at {}. Download a Piper voice (see the README) \
+            "The voice is missing at {}. Download a Piper voice (see docs/voice.md) \
              or set voice.voice_model.",
             piper_voice.display()
         )),
@@ -45,7 +45,7 @@ pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, Str
         VoiceEngine::Auto if piper_voice.exists() => Ok(SpeechEngine::Piper),
         VoiceEngine::Auto => Err(format!(
             "There is no voice: no speech server answers at {} and no Piper voice is at {}. \
-             Start a Kokoro speech server or download a Piper voice (see the README).",
+             Start a Kokoro speech server or download a Piper voice (see docs/voice.md).",
             voice.server.url,
             piper_voice.display()
         )),
@@ -77,7 +77,7 @@ pub fn missing_voice_file(paths: &Paths, config: &Config) -> Option<String> {
         (
             paths.stt_model(config),
             "The speech recognition model",
-            "Download a ggml Whisper model (see the README) or set voice.stt_model.",
+            "Download a ggml Whisper model (see docs/voice.md) or set voice.stt_model.",
         ),
     ];
     files

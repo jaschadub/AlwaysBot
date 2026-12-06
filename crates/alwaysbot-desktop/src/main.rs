@@ -179,8 +179,8 @@ const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of i
     hotkey is not active. Bind a key to `alwaysbot-desktop --talk` in your desktop's shortcut \
     settings instead; it does the same.";
 const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay on top, so \
-    the face cannot keep itself there. The README lists the window rules that do it \
-    (see \"Wayland\").";
+    the face cannot keep itself there. docs/wayland.md in the AlwaysBot repository lists \
+    the window rules that do it.";
 
 /// What the chat should mention once, such as a hotkey that is not active.
 #[tauri::command]
