@@ -4,11 +4,11 @@
 use alwaysbot_core::clock;
 use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
-use alwaysbot_core::memory::{Memory, MemoryError, Role};
+use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::system_prompt;
 use alwaysbot_core::reply::{spoken_text, ReplyEvent, ReplyParser};
-use chrono::{Local, Timelike};
+use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{Brain, BrainError, BrainRequest};
@@ -60,7 +60,7 @@ pub async fn take_turn(
             events.push(event);
         }
     } else {
-        let history = memory.recent_turns(config.memory.history_turns)?;
+        let history = stamped(memory.recent_turns(config.memory.history_turns)?, &now);
         let facts = memory.facts(config.memory.max_facts)?;
         let summaries = memory.summaries(SUMMARIES_IN_PROMPT)?;
         let first_conversation = history.is_empty() && summaries.is_empty();
@@ -77,7 +77,9 @@ pub async fn take_turn(
         let request = BrainRequest {
             system: system_prompt(&config.bot, &facts, &summaries, &day, &excerpts),
             history,
-            user: user_text.to_string(),
+            // The time of this message sits right next to it, so the brain
+            // does not take the time from an earlier answer in the history.
+            user: format!("{} {user_text}", clock::sent_mark(&now, &now)),
         };
 
         let (sink, mut chunks) = unbounded_channel::<String>();
@@ -128,6 +130,19 @@ pub async fn take_turn(
         }
     }
     Ok(events)
+}
+
+/// Puts the time each user message was sent in front of it. Only the request
+/// sees these marks; memory keeps the words as they were said.
+fn stamped(mut history: Vec<Turn>, now: &DateTime<Local>) -> Vec<Turn> {
+    for turn in &mut history {
+        // A turn whose time could not be read has none to show.
+        if turn.role == Role::User && turn.at.timestamp() != 0 {
+            let at = turn.at.with_timezone(&Local);
+            turn.text = format!("{} {}", clock::sent_mark(&at, now), turn.text);
+        }
+    }
+    history
 }
 
 /// Asks the brain for a short summary of a finished session and stores it.
@@ -334,6 +349,63 @@ mod tests {
                 == 1
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn every_turn_carries_the_current_time_next_to_the_message() {
+        let brain = Scripted::new(&["[happy] It is 20:05."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "what time is it?", |_| {})
+            .await
+            .unwrap();
+        take_turn(&brain, &memory, &config, "s1", "and now?", |_| {})
+            .await
+            .unwrap();
+
+        let requests = brain.seen.lock().unwrap();
+        let second = &requests[1];
+        // The new message is marked with the time it was sent ...
+        assert!(second.user.starts_with("(sent "), "{}", second.user);
+        assert!(second.user.ends_with(") and now?"), "{}", second.user);
+        // ... and so is the earlier question, while the bot's old answer is
+        // left as it was, so the brain can tell that it is stale.
+        assert!(second.history[0].text.starts_with("(sent "));
+        assert!(second.history[0].text.ends_with(") what time is it?"));
+        assert_eq!(second.history[1].text, "It is 20:05.");
+        assert!(second.system.contains("out of date now"));
+        // Memory keeps the words as they were said.
+        assert_eq!(memory.recent_turns(5).unwrap()[2].text, "and now?");
+    }
+
+    #[test]
+    fn earlier_messages_show_when_they_were_sent() {
+        let now = Local::now();
+        let three_minutes_ago = now - chrono::Duration::minutes(3);
+        let turn = |role, text: &str, at: DateTime<Local>| Turn {
+            role,
+            text: text.to_string(),
+            at: at.with_timezone(&chrono::Utc),
+        };
+        let history = stamped(
+            vec![
+                turn(Role::User, "what time is it?", three_minutes_ago),
+                turn(Role::Bot, "It is noon.", three_minutes_ago),
+                Turn {
+                    role: Role::User,
+                    text: "no time known".to_string(),
+                    at: Default::default(),
+                },
+            ],
+            &now,
+        );
+        let expected = format!(
+            "{} what time is it?",
+            clock::sent_mark(&three_minutes_ago, &now)
+        );
+        assert_eq!(history[0].text, expected);
+        assert_eq!(history[1].text, "It is noon.");
+        assert_eq!(history[2].text, "no time known");
     }
 
     #[tokio::test]

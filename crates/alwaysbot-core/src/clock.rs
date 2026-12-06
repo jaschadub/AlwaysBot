@@ -51,9 +51,27 @@ where
     let zone = zone.map(|zone| format!(", {zone}")).unwrap_or_default();
     format!(
         "It is {}{zone}). Go by this for anything about the time or the date; \
-         it is the user's clock.",
-        now.format("%A, %-d %B %Y, %H:%M (UTC%:z")
+         it is the user's clock. Any time said earlier in the conversation or in \
+         your memory is out of date now, so never repeat one. Each of the user's \
+         messages starts with when it was sent, like (sent {}); do not write that \
+         yourself.",
+        now.format("%A, %-d %B %Y, %H:%M (UTC%:z"),
+        now.format("%H:%M"),
     )
+}
+
+/// The mark put in front of a user message sent `at`, so the bot sees how
+/// much time passed between messages and does not repeat an old time. The
+/// day is named only when it is not today.
+pub fn sent_mark<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+where
+    Tz::Offset: Display,
+{
+    if at.date_naive() == now.date_naive() {
+        format!("(sent {})", at.format("%H:%M"))
+    } else {
+        format!("(sent {})", at.format("%a %-d %b, %H:%M"))
+    }
 }
 
 /// One line that tells the bot where the user is, when they said so in the
@@ -71,7 +89,7 @@ pub fn place_note(location: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::FixedOffset;
+    use chrono::{FixedOffset, Utc};
 
     #[test]
     fn says_the_day_the_time_and_the_zone() {
@@ -87,6 +105,23 @@ mod tests {
         assert!(
             now_note(&now, None).starts_with("It is Friday, 1 January 2027, 00:00 (UTC-08:00).")
         );
+    }
+
+    #[test]
+    fn the_note_says_older_times_are_stale() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 6, 20, 8, 0).unwrap();
+        let note = now_note(&now, None);
+        assert!(note.contains("out of date now"), "{note}");
+        assert!(note.contains("like (sent 20:08)"), "{note}");
+    }
+
+    #[test]
+    fn marks_when_a_message_was_sent() {
+        let now = Utc.with_ymd_and_hms(2026, 12, 6, 20, 8, 0).unwrap();
+        let earlier = Utc.with_ymd_and_hms(2026, 12, 6, 20, 5, 0).unwrap();
+        assert_eq!(sent_mark(&earlier, &now), "(sent 20:05)");
+        let yesterday = Utc.with_ymd_and_hms(2026, 12, 5, 9, 30, 0).unwrap();
+        assert_eq!(sent_mark(&yesterday, &now), "(sent Sat 5 Dec, 09:30)");
     }
 
     #[test]
