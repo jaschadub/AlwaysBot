@@ -35,10 +35,60 @@ AlwaysBot is the body. The brain is pluggable:
 | `codex` | The `codex` command line | Whatever the agent allows |
 | `cursor` | The `cursor-agent` command line | Whatever the agent allows |
 
+## Install
+
+Each [release](https://github.com/jaschadub/AlwaysBot/releases) has
+ready-built packages for 64-bit x86 Linux, so you do not need Rust:
+
+| File | For |
+|---|---|
+| `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
+| `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
+| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only. |
+| `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [On the desktop](#on-the-desktop) (the runtime ones, without `-dev`). |
+
+On Ubuntu:
+
+```sh
+sudo apt install ./AlwaysBot_0.1.0_amd64.deb
+alwaysbot init
+alwaysbot-desktop
+```
+
+The package is called `always-bot` (`sudo apt remove always-bot` takes it
+away again). It pulls in what the window and sound need, and recommends
+`libgtk-layer-shell0` for [pet mode](#pet-mode-experimental) on Wayland.
+The desktop face is in your app launcher as AlwaysBot. Voice still needs
+its models, see [Voice](#voice).
+
+The speech recognition built into the packages needs a processor with AVX2
+(Intel since 2013, AMD since 2015). On an older one, build from source.
+
+The packages are built by the release workflow in this repository and are
+not on a package server yet, so updates come from the releases page.
+
+### Checking a download
+
+Every file comes with a `.sigstore.json` file: a [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+signature made by this repository's release workflow, with no long-lived
+key, and recorded in the public Sigstore transparency log. To check a file
+before installing it, with the version you downloaded:
+
+```sh
+cosign verify-blob AlwaysBot_0.1.0_amd64.deb \
+  --bundle AlwaysBot_0.1.0_amd64.deb.sigstore.json \
+  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.1.0" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+`Verified OK` means the file was built by that workflow from that tag and
+has not changed since. `SHA256SUMS` is signed the same way; once it is
+checked, `sha256sum -c --ignore-missing SHA256SUMS` checks the rest.
+
 ## Quick start
 
-Requires Rust 1.82 or newer for the command line program and the terminal
-face; the [desktop face](#on-the-desktop) needs Rust 1.92. Linux is the
+To build from source instead of [installing a package](#install), you need
+Rust 1.82 or newer for the command line program and the terminal face; the [desktop face](#on-the-desktop) needs Rust 1.92. Linux is the
 supported platform for now. The build needs ALSA headers, CMake and Clang:
 
 ```sh
@@ -630,7 +680,7 @@ that Symbiont refused is never retried on another brain.
 
 ## Roadmap
 
-- Packages to install the desktop face from.
+- Packages in a package repository, so updates come by themselves.
 - Pet mode: more tricks and moves, and checked on more desktops.
 - Interrupting by just talking over the bot, with echo cancellation so it
   does not hear itself.
