@@ -254,12 +254,29 @@ impl Roaming {
         if shown.pet.hidden {
             return Shape::Only(Vec::new());
         }
-        let mut areas = vec![shown.pet.area()];
+        let pet = shown.pet.area();
+        let mut areas = vec![pet];
         if let Some(panel) = self.panel {
-            areas.push(Rect::new(panel.x, panel.y, panel.width, panel.height));
+            let panel = Rect::new(panel.x, panel.y, panel.width, panel.height);
+            areas.push(panel);
+            areas.extend(bridge(pet, panel));
         }
         Shape::Only(areas)
     }
+}
+
+/// The strip between the pet and its chat. Without it the pointer crosses
+/// a gap on its way to the chat, and a desktop where focus follows the mouse
+/// hands the keyboard to the window underneath.
+fn bridge(pet: Rect, panel: Rect) -> Option<Rect> {
+    let (top, bottom) = if panel.y + panel.height <= pet.y {
+        (panel.y + panel.height, pet.y)
+    } else if panel.y >= pet.y + pet.height {
+        (pet.y + pet.height, panel.y)
+    } else {
+        return None;
+    };
+    Some(Rect::new(pet.x, top, pet.width, bottom - top))
 }
 
 fn seed() -> u64 {
@@ -513,6 +530,16 @@ mod tests {
     use super::*;
 
     const SCREEN: (f64, f64) = (1920.0, 1080.0);
+
+    #[test]
+    fn the_gap_between_pet_and_chat_takes_clicks_too() {
+        let pet = Rect::new(122.0, 176.0, 76.0, 104.0);
+        let above = Rect::new(10.0, 20.0, 300.0, 148.0);
+        assert_eq!(bridge(pet, above), Some(Rect::new(122.0, 168.0, 76.0, 8.0)));
+        let below = Rect::new(10.0, 288.0, 300.0, 150.0);
+        assert_eq!(bridge(pet, below), Some(Rect::new(122.0, 280.0, 76.0, 8.0)));
+        assert_eq!(bridge(pet, Rect::new(0.0, 200.0, 10.0, 10.0)), None);
+    }
 
     #[test]
     fn the_mode_is_remembered() {

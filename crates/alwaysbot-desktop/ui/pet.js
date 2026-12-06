@@ -263,11 +263,6 @@
     else closeChat();
   });
 
-  // Clicking somewhere else on the desktop puts an empty chat away.
-  window.addEventListener("blur", () => {
-    if (chatOpen && !input.value) closeChat();
-  });
-
   new ResizeObserver(placePanel).observe(panel);
 
   listen("pet", (event) => place(event.payload));
