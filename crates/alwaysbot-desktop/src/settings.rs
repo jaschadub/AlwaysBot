@@ -56,11 +56,18 @@ pub struct Settings {
     /// The pet's character pack.
     #[serde(default)]
     pub character: String,
+    /// How lively the pet is, 1 (calm) to 5 (lively).
+    #[serde(default = "usual_liveliness")]
+    pub pet_activity: u8,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+}
+
+fn usual_liveliness() -> u8 {
+    alwaysbot_core::roam::Liveliness::default().level()
 }
 
 /// What the permissions picker shows for a hand-edited policy.
@@ -545,6 +552,7 @@ impl Settings {
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
+            pet_activity: config.bot.pet_activity,
             permissions: String::new(),
         }
     }
@@ -627,6 +635,15 @@ impl Settings {
             }
             next.bot.character = character.to_string();
         }
+        use alwaysbot_core::roam::Liveliness;
+        if !(Liveliness::CALMEST..=Liveliness::LIVELIEST).contains(&self.pet_activity) {
+            return Err(format!(
+                "the pet's activity must be from {} to {}",
+                Liveliness::CALMEST,
+                Liveliness::LIVELIEST
+            ));
+        }
+        next.bot.pet_activity = self.pet_activity;
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -745,6 +762,8 @@ mod tests {
         );
         reject(|s| s.voice_engine = "opera".to_string(), "voice engine");
         reject(|s| s.wake_threshold = 1.5, "wake_threshold");
+        reject(|s| s.pet_activity = 0, "activity");
+        reject(|s| s.pet_activity = 6, "activity");
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");
         reject(|s| s.quiet_hours = "25:00-07:00".to_string(), "time of day");
     }

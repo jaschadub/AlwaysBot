@@ -54,6 +54,8 @@
   const persona = byId("persona");
   const personality = byId("personality");
   const threshold = byId("wake_threshold");
+  const activity = byId("pet_activity");
+  const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
 
   function say(text, bad = false) {
@@ -132,6 +134,10 @@
 
   function showThreshold() {
     byId("wake_value").textContent = Number(threshold.value).toFixed(2);
+  }
+
+  function showActivity() {
+    byId("pet_activity_value").textContent = ACTIVITY[Number(activity.value) - 1] ?? "";
   }
 
   // ---- The character picker and its preview. The preview is a page of
@@ -215,6 +221,7 @@
     for (const id of TEXT) byId(id).value = page.settings[id];
     for (const id of CHECKS) byId(id).checked = page.settings[id];
     threshold.value = page.settings.wake_threshold;
+    activity.value = page.settings.pet_activity;
     const current = personas.find((p) => p.personality === page.settings.personality);
     persona.value = current ? current.name : "";
     for (const key of Object.values(AGENTS)) {
@@ -224,11 +231,15 @@
     showAgentModels();
     showVoices();
     showThreshold();
+    showActivity();
     showCharacter();
   }
 
   function read() {
-    const settings = { wake_threshold: Number(threshold.value) };
+    const settings = {
+      wake_threshold: Number(threshold.value),
+      pet_activity: Number(activity.value),
+    };
     for (const id of TEXT) settings[id] = byId(id).value;
     for (const id of CHECKS) settings[id] = byId(id).checked;
     for (const key of Object.values(AGENTS)) settings[`${key}_model`] = readModel(key);
@@ -251,6 +262,7 @@
     });
   }
   threshold.addEventListener("input", showThreshold);
+  activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
 
   form.addEventListener("submit", async (event) => {

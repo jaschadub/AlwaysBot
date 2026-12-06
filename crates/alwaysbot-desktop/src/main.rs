@@ -4,6 +4,7 @@
 mod control;
 mod desk;
 mod engine;
+mod icon;
 mod pet;
 mod settings;
 mod theme;
@@ -22,6 +23,7 @@ use crate::control::{Invocation, Signal};
 use crate::engine::{Command, Update};
 use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
+use alwaysbot_core::roam::Liveliness;
 
 /// The window with only the face, and with the chat open.
 const FACE_SIZE: (f64, f64) = (240.0, 250.0);
@@ -242,6 +244,8 @@ fn save_settings(
     if new_character {
         pet::show_character(&app, &paths, &config.bot.character);
     }
+    app.state::<PetLink>()
+        .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
     Ok(switched)
 }
 
@@ -364,6 +368,18 @@ fn open_chat(app: &AppHandle) {
     }
 }
 
+/// The tray icon's id, for changing its picture with the desktop's look.
+const TRAY: &str = "main";
+
+/// Draws the tray icon for a look.
+fn tray_icon(app: &tauri::AppHandle, theme: theme::Theme) {
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        if let Err(e) = tray.set_icon(Some(icon::image(theme))) {
+            eprintln!("The tray icon could not be changed: {e}");
+        }
+    }
+}
+
 fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show or hide", true, None::<&str>)?;
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
@@ -374,7 +390,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &pet, &settings, &quit])?;
 
-    let mut tray = TrayIconBuilder::new()
+    let mut tray = TrayIconBuilder::with_id(TRAY)
         .tooltip(name)
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
@@ -516,6 +532,8 @@ fn main() {
                 let start_as_pet = pet::remembered(&paths.home);
                 let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
                 app.state::<PetLink>().tell(Input::Character(pack.size()));
+                app.state::<PetLink>()
+                    .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
 
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -562,7 +580,9 @@ fn main() {
                         .lock()
                         .unwrap_or_else(|e| e.into_inner()) = theme;
                     let _ = handle.emit("theme", theme);
+                    tray_icon(&handle, theme);
                 });
+                tray_icon(app.handle(), now);
                 app.manage(CurrentTheme(std::sync::Mutex::new(now)));
                 if start_as_pet {
                     set_pet_mode(app.handle(), true);
