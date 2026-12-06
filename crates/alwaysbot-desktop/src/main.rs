@@ -496,6 +496,7 @@ fn main() {
                                 handle.state::<PetLink>().tell(Input::Bot {
                                     asleep: view.mood == "asleep",
                                     busy: view.busy || view.talking || view.stoppable,
+                                    trick: view.trick,
                                 });
                                 let _ = handle.emit("face", view);
                             }

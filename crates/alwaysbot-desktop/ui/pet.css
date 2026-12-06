@@ -29,6 +29,13 @@ body.pet-page {
   transition: none;
 }
 
+/* All of the pet, so tricks can move it as one piece. */
+#pet .rig {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 100%;
+}
+
 /* Everything below the head turns with the way the pet faces. */
 #pet .body {
   position: absolute;
@@ -387,6 +394,326 @@ body.pet-page {
 #tools button[aria-pressed="true"] {
   background: #c9a227;
   color: #16181f;
+}
+
+/* Blushing cheeks when it is pleased with itself. */
+#pet .cheek {
+  position: absolute;
+  top: 31px;
+  width: 10px;
+  height: 5px;
+  border-radius: 50%;
+  background: #ff8fc8;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+#pet .cheek.left {
+  left: 9px;
+}
+#pet .cheek.right {
+  right: 9px;
+}
+#pet.mood-happy .cheek,
+#pet.mood-excited .cheek,
+#pet.act-perform .cheek {
+  opacity: 0.75;
+}
+
+/* Music notes, only while it dances. */
+#pet .notes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  display: none;
+}
+#pet.trick-dance .notes {
+  display: block;
+}
+#pet .notes span {
+  position: absolute;
+  bottom: 70px;
+  color: var(--eye);
+  font-size: 15px;
+  opacity: 0;
+  animation: note 1.5s ease-out infinite;
+}
+#pet .notes span:nth-child(1) {
+  left: -6px;
+}
+#pet .notes span:nth-child(2) {
+  left: 70px;
+  animation-delay: 0.5s;
+}
+#pet .notes span:nth-child(3) {
+  left: 34px;
+  animation-delay: 1s;
+}
+
+/* The dance: eight seconds in four moves. A sway with hands in the air,
+   hops with kicks, a twirl, then robot arms and a ta-da. Each move is its
+   own animation that waits for the one before. */
+#pet.trick-dance .rig {
+  animation:
+    sway 0.5s ease-in-out 0s 4,
+    hop 0.5s ease-out 2s 4,
+    twirl 1s ease-in-out 4s 2,
+    bop 0.5s ease-in-out 6s 4;
+}
+#pet.trick-dance .arm.left {
+  animation:
+    raise-wave-left 0.5s ease-in-out 0s 4,
+    arms-out-left 0.5s ease-out 2s 4,
+    arms-up-left 1s linear 4s 2,
+    robot-left 1s steps(1) 6s 2;
+}
+#pet.trick-dance .arm.right {
+  animation:
+    raise-wave-right 0.5s ease-in-out 0s 4,
+    arms-out-right 0.5s ease-out 2s 4,
+    arms-up-right 1s linear 4s 2,
+    robot-right 1s steps(1) 6s 2;
+}
+#pet.trick-dance .leg.left {
+  animation:
+    tap 0.5s ease-in-out 0s 4,
+    kick 1s ease-out 2s 2,
+    stomp 0.5s ease-in-out 6s 4;
+}
+#pet.trick-dance .leg.right {
+  animation:
+    tap 0.5s ease-in-out 0.25s 4,
+    kick 1s ease-out 2.5s 2,
+    stomp 0.5s ease-in-out 6.25s 4;
+}
+#pet.trick-dance .head {
+  animation:
+    tilt 0.5s ease-in-out 0s 4,
+    tilt 1s ease-in-out 6s 2;
+}
+#pet.trick-dance .antenna {
+  animation: boing 0.25s ease-in-out 0s 32;
+}
+
+/* The other tricks, done with the whole body. */
+#pet.trick-spin .rig {
+  animation: twirl 0.75s ease-in-out 0s 4;
+}
+#pet.trick-spin .arm.left {
+  transform: rotate(100deg);
+}
+#pet.trick-spin .arm.right {
+  transform: rotate(-100deg);
+}
+#pet.trick-bounce .rig {
+  animation: hop 0.5s ease-out 0s 6;
+}
+#pet.trick-bounce .arm.left {
+  animation: flap 0.25s ease-in-out 0s 12;
+}
+#pet.trick-bounce .arm.right {
+  animation: flap 0.25s ease-in-out 0s 12 reverse;
+  scale: -1 1;
+}
+#pet.trick-wiggle .rig {
+  animation: shimmy 0.25s ease-in-out 0s 12;
+}
+#pet.trick-wink .arm.right {
+  animation: wave 0.6s ease-in-out 0s 4;
+}
+
+@keyframes note {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) rotate(-10deg);
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(6px, -46px) rotate(12deg);
+  }
+}
+@keyframes sway {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translate(-5px, -2px) rotate(-7deg);
+  }
+  50% {
+    transform: translateY(1px);
+  }
+  75% {
+    transform: translate(5px, -2px) rotate(7deg);
+  }
+}
+@keyframes hop {
+  0%,
+  100% {
+    transform: scale(1.06, 0.92);
+  }
+  45% {
+    transform: translateY(-18px) scale(0.96, 1.05);
+  }
+}
+@keyframes twirl {
+  from {
+    transform: rotateY(0deg);
+  }
+  to {
+    transform: rotateY(360deg);
+  }
+}
+@keyframes bop {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: translateY(3px) scaleY(0.96);
+  }
+}
+@keyframes shimmy {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes raise-wave-left {
+  0%,
+  100% {
+    transform: rotate(135deg);
+  }
+  50% {
+    transform: rotate(100deg);
+  }
+}
+@keyframes raise-wave-right {
+  0%,
+  100% {
+    transform: rotate(-100deg);
+  }
+  50% {
+    transform: rotate(-135deg);
+  }
+}
+@keyframes arms-out-left {
+  0%,
+  100% {
+    transform: rotate(60deg);
+  }
+  45% {
+    transform: rotate(120deg);
+  }
+}
+@keyframes arms-out-right {
+  0%,
+  100% {
+    transform: rotate(-60deg);
+  }
+  45% {
+    transform: rotate(-120deg);
+  }
+}
+@keyframes arms-up-left {
+  from,
+  to {
+    transform: rotate(165deg);
+  }
+}
+@keyframes arms-up-right {
+  from,
+  to {
+    transform: rotate(-165deg);
+  }
+}
+@keyframes robot-left {
+  0% {
+    transform: rotate(90deg);
+  }
+  25% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(90deg);
+  }
+  75% {
+    transform: rotate(160deg);
+  }
+}
+@keyframes robot-right {
+  0% {
+    transform: rotate(0deg);
+  }
+  25% {
+    transform: rotate(-90deg);
+  }
+  50% {
+    transform: rotate(-160deg);
+  }
+  75% {
+    transform: rotate(-90deg);
+  }
+}
+@keyframes tap {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: translateY(-4px) rotate(-12deg);
+  }
+}
+@keyframes kick {
+  0%,
+  50%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: rotate(-55deg);
+  }
+}
+@keyframes stomp {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+@keyframes tilt {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(6deg);
+  }
+}
+@keyframes boing {
+  0%,
+  100% {
+    transform: rotate(-12deg);
+  }
+  50% {
+    transform: rotate(12deg);
+  }
+}
+@keyframes flap {
+  0%,
+  100% {
+    transform: rotate(60deg);
+  }
+  50% {
+    transform: rotate(130deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

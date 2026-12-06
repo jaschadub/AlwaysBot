@@ -180,6 +180,8 @@ enum Act {
     Attend,
     /// Being carried by the mouse.
     Held,
+    /// Doing a trick, such as a dance.
+    Perform,
 }
 
 impl Act {
@@ -194,6 +196,7 @@ impl Act {
             Act::Climb => "climb",
             Act::Attend => "attend",
             Act::Held => "held",
+            Act::Perform => "perform",
         }
     }
 
@@ -208,12 +211,17 @@ pub struct PetView {
     /// The middle of its feet, in whole logical pixels.
     pub x: i32,
     pub y: i32,
-    /// stand, walk, sit, sleep, fall, land, climb, attend or held.
+    /// stand, walk, sit, sleep, fall, land, climb, attend, held or perform.
     pub act: &'static str,
     /// "left" or "right".
     pub facing: &'static str,
     /// Out of sight, for example while a window is full screen.
     pub hidden: bool,
+    /// The face the pet pulls while this lasts, over the bot's own mood:
+    /// startled while falling, delighted while carried.
+    pub mood: Option<&'static str>,
+    /// The trick being performed, such as "dance".
+    pub trick: Option<&'static str>,
 }
 
 impl PetView {
@@ -245,6 +253,7 @@ pub struct Pet {
     goal: Option<Ledge>,
     grip: (f64, f64),
     hidden: bool,
+    trick: Option<&'static str>,
     random: u64,
 }
 
@@ -263,6 +272,7 @@ impl Pet {
             goal: None,
             grip: (0.0, 0.0),
             hidden: false,
+            trick: None,
             random: seed.max(1),
         }
     }
@@ -274,7 +284,27 @@ impl Pet {
             act: self.act.name(),
             facing: if self.facing < 0.0 { "left" } else { "right" },
             hidden: self.hidden,
+            mood: match self.act {
+                Act::Fall => Some("surprised"),
+                Act::Held => Some("excited"),
+                Act::Perform => Some("happy"),
+                _ => None,
+            },
+            trick: (self.act == Act::Perform).then_some(self.trick).flatten(),
         }
+    }
+
+    /// Starts a trick, such as "dance", when the pet has its feet on
+    /// something; in the air it has other worries. A dance lasts a while,
+    /// other tricks a moment.
+    pub fn perform(&mut self, trick: &'static str) {
+        if !self.act.grounded() {
+            return;
+        }
+        let seconds = if trick == "dance" { 8 } else { 3 };
+        self.act = Act::Perform;
+        self.trick = Some(trick);
+        self.left = seconds * STEPS_PER_SECOND;
     }
 
     /// The user picked the pet up at this point.
@@ -408,6 +438,17 @@ impl Pet {
             return;
         };
         self.stand_on(ledge, scene);
+
+        // A trick runs to its end, whatever else is going on.
+        if self.act == Act::Perform {
+            self.left = self.left.saturating_sub(1);
+            if self.left == 0 {
+                self.trick = None;
+                self.act = Act::Stand;
+                self.left = STEPS_PER_SECOND;
+            }
+            return;
+        }
 
         match mind {
             Mind::Attending => {
@@ -751,8 +792,29 @@ mod tests {
             (held.x, held.y, held.act),
             (start.x + 300, start.y - 400, "held")
         );
+        assert_eq!(held.mood, Some("excited"));
         pet.drop_down();
+        let falling = pet.step(&scene, Mind::Free);
+        assert_eq!((falling.act, falling.mood), ("fall", Some("surprised")));
+        let landed = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert_eq!(landed.mood, None);
+    }
+
+    #[test]
+    fn it_dances_to_the_end_and_not_in_the_air() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        pet.perform("dance");
         assert_eq!(pet.step(&scene, Mind::Free).act, "fall");
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.perform("dance");
+        let dancing = run(&mut pet, &scene, Mind::Attending, 7 * STEPS_PER_SECOND);
+        assert_eq!(
+            (dancing.act, dancing.trick, dancing.mood),
+            ("perform", Some("dance"), Some("happy"))
+        );
+        let done = run(&mut pet, &scene, Mind::Attending, STEPS_PER_SECOND + 1);
+        assert_eq!((done.act, done.trick), ("attend", None));
     }
 
     #[test]

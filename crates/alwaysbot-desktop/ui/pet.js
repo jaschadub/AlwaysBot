@@ -33,7 +33,8 @@
   const BUBBLE_SECONDS = 8;
 
   let view = null;
-  let mood = "neutral";
+  // The engine's last face; the pet's own act can override its mood.
+  let bot = null;
   let busy = false;
   let stoppable = false;
   let chatOpen = false;
@@ -51,7 +52,7 @@
   function place(next) {
     view = next;
     pet.hidden = next.hidden;
-    pet.className = `act-${next.act} ${next.facing} mood-${mood}`;
+    drawFace();
     pet.style.transform = `translate(${next.x - PET_WIDTH / 2}px, ${next.y - PET_HEIGHT}px)`;
     placePanel();
   }
@@ -159,16 +160,28 @@
     placePanel();
   }
 
-  function showFace(next) {
-    mood = next.mood;
-    const classes = [`mood-${next.mood}`];
-    if (next.talking) classes.push("talking");
-    if (next.trick) classes.push(`trick-${next.trick}`);
+  function drawFace() {
+    // Falling, being carried or performing shows on the face, whatever the
+    // mood. The body does the tricks; only a wink is the face's own.
+    const own = view?.mood;
+    const mood = own ?? bot?.mood ?? "neutral";
+    const classes = [`mood-${mood}`];
+    if (!own && bot?.talking) classes.push("talking");
+    if (bot?.trick === "wink") classes.push("trick-wink");
     const wanted = classes.join(" ");
+    // Leaving the classes alone keeps a running trick from starting over.
     if (face.className !== wanted) face.className = wanted;
-    if (view) pet.className = `act-${view.act} ${view.facing} mood-${mood}`;
+    if (view) {
+      const trick = view.trick ? ` trick-${view.trick}` : "";
+      const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick}`;
+      if (pet.className !== wantedPet) pet.className = wantedPet;
+    }
+    extra.textContent = EXTRAS[mood] ?? "";
+  }
 
-    extra.textContent = EXTRAS[next.mood] ?? "";
+  function showFace(next) {
+    bot = next;
+    drawFace();
     nameLabel.textContent = next.name;
     document.title = next.name;
     const muted = Boolean(next.voice?.muted);

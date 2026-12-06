@@ -116,10 +116,11 @@ pub enum Input {
     Panel(Option<Area>),
     /// The pet's chat is open.
     Chat(bool),
-    /// What the rest of the bot is doing.
+    /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
         busy: bool,
+        trick: Option<&'static str>,
     },
 }
 
@@ -157,6 +158,7 @@ struct Roaming {
     chat: bool,
     asleep: bool,
     busy: bool,
+    trick: Option<&'static str>,
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
@@ -208,9 +210,20 @@ impl Roaming {
             }
             Input::Panel(area) => self.panel = area,
             Input::Chat(open) => self.chat = open,
-            Input::Bot { asleep, busy } => {
+            Input::Bot {
+                asleep,
+                busy,
+                trick,
+            } => {
                 self.asleep = asleep;
                 self.busy = busy;
+                // A trick starts once, however often the face is redrawn.
+                if trick.is_some() && trick != self.trick {
+                    if let (Some(pet), Some(name)) = (&mut self.pet, trick) {
+                        pet.perform(name);
+                    }
+                }
+                self.trick = trick;
             }
         }
     }
