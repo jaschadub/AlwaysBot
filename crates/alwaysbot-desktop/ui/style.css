@@ -1,6 +1,7 @@
 :root {
   --eye: #5fd6e6;
   --head: #16181f;
+  --edge: rgb(255 255 255 / 55%);
   --panel: #1d2029;
   --text: #e8eaf0;
   --dim: #8a90a0;
@@ -41,7 +42,11 @@ body {
   height: 150px;
   border-radius: 28px;
   background: var(--head);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 45%);
+  /* A thin edge so the head stays visible on backgrounds as dark (or as
+     light) as itself. */
+  box-shadow:
+    0 0 0 2px var(--edge),
+    0 2px 10px rgb(0 0 0 / 45%);
   cursor: grab;
 }
 
@@ -603,6 +608,7 @@ input:focus-visible {
   --text: #1d2130;
   --dim: #5d6474;
   --accent: #128596;
+  --edge: rgb(30 34 44 / 45%);
   color-scheme: light;
 }
 :root[data-theme="light"] .eyes,
@@ -611,7 +617,9 @@ input:focus-visible {
   filter: brightness(0.8) saturate(1.5);
 }
 :root[data-theme="light"] #head {
-  box-shadow: 0 2px 10px rgb(0 0 0 / 22%);
+  box-shadow:
+    0 0 0 2px var(--edge),
+    0 2px 10px rgb(0 0 0 / 22%);
 }
 :root[data-theme="light"] #buttons,
 :root[data-theme="light"] #caption,
