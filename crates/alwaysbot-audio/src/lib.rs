@@ -15,9 +15,13 @@
 mod core;
 #[cfg(feature = "devices")]
 pub mod devices;
+mod link;
 pub mod piper;
 mod resample;
+pub mod server;
 mod speech;
+#[doc(hidden)]
+pub mod testing;
 mod vad;
 #[cfg(feature = "wake-rustpotter")]
 pub mod wake;
@@ -26,8 +30,11 @@ pub mod wav;
 pub mod whisper;
 
 pub use crate::core::{CoreOutput, VoiceCore};
+pub use link::{
+    missing_voice_file, open_synth, speech_engine, SpeechEngine, VoiceInput, VoiceLink,
+};
 pub use resample::Resampler;
-pub use speech::{Pcm, Player, SpeechEvent, SpeechQueue, Synth};
+pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth};
 pub use vad::{rms, Recorder, RecorderSettings, RecorderStatus};
 
 /// Sample rate of all captured audio.
@@ -43,6 +50,9 @@ pub enum AudioError {
     Transcribe(String),
     #[error("speech output problem: {0}")]
     Speak(String),
+    /// A file voice needs is not there; the text says how to get it.
+    #[error("{0}")]
+    Missing(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }

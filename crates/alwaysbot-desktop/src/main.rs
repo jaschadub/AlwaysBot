@@ -1,16 +1,23 @@
 //! AlwaysBot's face as a small window that floats on the desktop and opens
 //! into a chat.
 
+mod control;
 mod engine;
+mod settings;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, LogicalSize, Manager, State, WebviewWindow};
+use tauri::{
+    AppHandle, Emitter, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder, WindowSizeConstraints,
+};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
+use crate::control::{Invocation, Signal};
 use crate::engine::{Command, Update};
+use crate::settings::{Choices, Settings};
 
 /// The window with only the face, and with the chat open.
 const FACE_SIZE: (f64, f64) = (240.0, 250.0);
@@ -37,6 +44,16 @@ fn cancel(link: State<'_, Link>) {
 }
 
 #[tauri::command]
+fn talk(link: State<'_, Link>) {
+    link.tell(Command::Talk);
+}
+
+#[tauri::command]
+fn toggle_mute(link: State<'_, Link>) {
+    link.tell(Command::ToggleMute);
+}
+
+#[tauri::command]
 fn toggle_dnd(link: State<'_, Link>) {
     link.tell(Command::ToggleDnd);
 }
@@ -56,18 +73,164 @@ fn refresh(link: State<'_, Link>) {
     link.tell(Command::Refresh);
 }
 
+/// Gives the window exactly this size. The smallest and largest size it may
+/// have are both set to it: that is what keeps the window from being
+/// stretched, and what makes tiling desktops let it float. (A window that is
+/// merely marked as not resizable ignores every later change of size.)
+fn fix_size(window: &WebviewWindow, (width, height): (f64, f64)) -> tauri::Result<()> {
+    let side = |length: f64| Some(tauri::LogicalUnit::new(length).into());
+    window.set_size_constraints(WindowSizeConstraints {
+        min_width: side(width),
+        min_height: side(height),
+        max_width: side(width),
+        max_height: side(height),
+    })?;
+    window.set_size(LogicalSize::new(width, height))
+}
+
 /// Grows the window for the chat or shrinks it back to the face.
 #[tauri::command]
 fn set_expanded(window: WebviewWindow, expanded: bool) -> Result<(), String> {
-    let (width, height) = if expanded { CHAT_SIZE } else { FACE_SIZE };
+    let size = if expanded { CHAT_SIZE } else { FACE_SIZE };
+    fix_size(&window, size).map_err(|e| e.to_string())
+}
+
+/// A part of the window, in the page's own units.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+struct Area {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// Says which parts of the window take clicks. Everything else, the
+/// see-through area around the head, lets them through to whatever is
+/// underneath. An empty list means the whole window takes clicks.
+#[tauri::command]
+fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String> {
+    use gtk::cairo::{RectangleInt, Region};
+    use gtk::prelude::WidgetExt;
+
+    let target = window.clone();
     window
-        .set_size(LogicalSize::new(width, height))
+        .run_on_main_thread(move || {
+            let Ok(gtk_window) = target.gtk_window() else {
+                return;
+            };
+            if areas.is_empty() {
+                gtk_window.input_shape_combine_region(None);
+                return;
+            }
+            let rectangles: Vec<RectangleInt> = areas
+                .iter()
+                .map(|area| {
+                    RectangleInt::new(
+                        area.x.floor() as i32,
+                        area.y.floor() as i32,
+                        area.width.ceil() as i32 + 1,
+                        area.height.ceil() as i32 + 1,
+                    )
+                })
+                .collect();
+            let region = Region::create_rectangles(&rectangles);
+            gtk_window.input_shape_combine_region(Some(&region));
+        })
         .map_err(|e| e.to_string())
+}
+
+/// What this desktop does not let the app do, in words for the user.
+#[derive(Debug, Clone, Default, serde::Serialize)]
+struct Notices {
+    /// Why the hotkey is not active, when it is not.
+    hotkey: Option<String>,
+    /// What the user has to arrange with the desktop for the window.
+    window: Option<String>,
+}
+
+impl Notices {
+    /// The lines the chat shows once after the start.
+    fn lines(&self) -> Vec<String> {
+        self.hotkey.iter().chain(&self.window).cloned().collect()
+    }
+}
+
+const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of its own, so the \
+    hotkey is not active. Bind a key to `alwaysbot-desktop --talk` in your desktop's shortcut \
+    settings instead; it does the same.";
+const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay on top, so \
+    the face cannot keep itself there. The README lists the window rules that do it \
+    (see \"Wayland\").";
+
+/// What the chat should mention once, such as a hotkey that is not active.
+#[tauri::command]
+fn startup_notes(notices: State<'_, Notices>) -> Vec<String> {
+    notices.lines()
 }
 
 #[tauri::command]
 fn hide(window: WebviewWindow) -> Result<(), String> {
     window.hide().map_err(|e| e.to_string())
+}
+
+/// What the settings window shows when it opens.
+#[derive(serde::Serialize)]
+struct SettingsPage {
+    settings: Settings,
+    choices: Choices,
+    notices: Notices,
+}
+
+fn load_config() -> Result<(Paths, Config), String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+    Ok((paths, config))
+}
+
+/// Looking for devices and voices can take a moment, so it happens off the
+/// window's thread.
+#[tauri::command]
+async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, String> {
+    let notices = notices.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (paths, config) = load_config()?;
+        let choices = Choices::gather(&paths, &config);
+        Ok(SettingsPage {
+            settings: Settings::from_config(&config).matched_to(&choices),
+            choices,
+            notices,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Saves the settings and restarts the bot's engine with them.
+#[tauri::command]
+fn save_settings(link: State<'_, Link>, settings: Settings) -> Result<(), String> {
+    let (paths, mut config) = load_config()?;
+    settings.apply(&mut config)?;
+    config.save(&paths.config()).map_err(|e| e.to_string())?;
+    link.tell(Command::Reload);
+    Ok(())
+}
+
+#[tauri::command]
+fn open_settings(app: AppHandle) -> Result<(), String> {
+    show_settings(&app).map_err(|e| e.to_string())
+}
+
+fn show_settings(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window("settings") {
+        window.show()?;
+        return window.set_focus();
+    }
+    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+        .title("AlwaysBot settings")
+        .inner_size(480.0, 700.0)
+        .min_inner_size(380.0, 420.0)
+        .build()?;
+    Ok(())
 }
 
 fn main_window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -98,8 +261,10 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show or hide", true, None::<&str>)?;
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
     let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
+    let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &quit])?;
+    let menu = Menu::with_items(app, &[&show, &chat, &dnd, &mute, &settings, &quit])?;
 
     let mut tray = TrayIconBuilder::new()
         .tooltip(name)
@@ -108,6 +273,12 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "show" => show_or_hide(app),
             "chat" => open_chat(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
+            "mute" => app.state::<Link>().tell(Command::ToggleMute),
+            "settings" => {
+                if let Err(e) = show_settings(app) {
+                    eprintln!("The settings window could not be opened: {e}");
+                }
+            }
             // The engine saves the chat's summary, then the app exits.
             "quit" => app.state::<Link>().tell(Command::Quit),
             _ => {}
@@ -119,46 +290,167 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-fn main() {
-    let result = tauri::Builder::default()
-        .setup(|app| {
-            let paths = Paths::discover()?;
-            let config = Config::load(&paths.config())?;
-            let name = config.bot.name.clone();
+/// Makes the bot listen when the hotkey is pressed in any window. Returns
+/// why the hotkey is not active when it could not be had; that is no reason
+/// not to start, but the user is told.
+fn hotkey(app: &tauri::App, keys: &str, wayland: bool) -> Option<String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-            let (commands_in, commands) = unbounded_channel();
-            app.manage(Link(commands_in));
-
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                engine::run_blocking(paths, config, commands, move |update| match update {
-                    Update::Face(view) => {
-                        let _ = handle.emit("face", view);
-                    }
-                    Update::Chat(event) => {
-                        let _ = handle.emit("chat", event);
-                    }
-                    Update::Stopped => handle.exit(0),
-                });
-            });
-
-            if let Some(window) = main_window(app.handle()) {
-                let _ = window.set_title(&name);
+    let keys = keys.trim();
+    if keys.is_empty() {
+        return None;
+    }
+    if wayland {
+        // Registering would report success and then never fire.
+        return Some(WAYLAND_HOTKEY.to_string());
+    }
+    let plugin = tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, _shortcut, event| {
+            if event.state() == ShortcutState::Pressed {
+                app.state::<Link>().tell(Command::Talk);
             }
-            tray(app, &name)?;
-            Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            send,
-            cancel,
-            toggle_dnd,
-            touch,
-            composing,
-            refresh,
-            set_expanded,
-            hide
-        ])
-        .run(tauri::generate_context!());
+        .build();
+    app.handle()
+        .plugin(plugin)
+        .map_err(|e| e.to_string())
+        .and_then(|()| {
+            app.global_shortcut()
+                .register(keys)
+                .map_err(|e| e.to_string())
+        })
+        .err()
+        .map(|e| {
+            format!(
+                "The hotkey {keys} is not active: {e}. Choose another one, or bind a key to \
+                 `alwaysbot-desktop --talk` in your desktop's shortcut settings."
+            )
+        })
+}
+
+/// Does what another `alwaysbot-desktop --talk` (or the like) asked for.
+fn obey(app: &AppHandle, signal: Signal) {
+    match signal {
+        Signal::Talk => app.state::<Link>().tell(Command::Talk),
+        Signal::ToggleMute => app.state::<Link>().tell(Command::ToggleMute),
+        Signal::ToggleDnd => app.state::<Link>().tell(Command::ToggleDnd),
+        Signal::Show => {
+            if let Some(window) = main_window(app) {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }
+        Signal::Chat => open_chat(app),
+    }
+}
+
+/// Passes a request on to the face that is running.
+fn tell_running_face(signal: Signal) -> Result<(), String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    control::send(&control::socket_path(&paths), signal).map_err(|_| {
+        "AlwaysBot's face is not running; start it with `alwaysbot-desktop`".to_string()
+    })
+}
+
+fn main() {
+    let with_voice = match control::parse_args(std::env::args().skip(1)) {
+        Ok(Invocation::Run { voice }) => voice,
+        Ok(Invocation::Help) => {
+            println!("{}", control::USAGE);
+            return;
+        }
+        Ok(Invocation::Tell(signal)) => {
+            if let Err(e) = tell_running_face(signal) {
+                eprintln!("{e}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        Err(e) => {
+            eprintln!("{e}\n\n{}", control::USAGE);
+            std::process::exit(2);
+        }
+    };
+
+    let result =
+        tauri::Builder::default()
+            .setup(move |app| {
+                let paths = Paths::discover()?;
+                let config = Config::load(&paths.config())?;
+                let name = config.bot.name.clone();
+                let keys = config.voice.hotkey.clone();
+
+                // Requests from `alwaysbot-desktop --talk` and the like. A
+                // face that already runs is shown instead of starting twice.
+                let socket = control::socket_path(&paths);
+                let handle = app.handle().clone();
+                match control::serve(&socket, move |signal| obey(&handle, signal)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                        let _ = control::send(&socket, Signal::Show);
+                        eprintln!("{name} is already running; showing that one.");
+                        std::process::exit(0);
+                    }
+                    Err(e) => {
+                        eprintln!("Requests such as `alwaysbot-desktop --talk` will not work: {e}")
+                    }
+                }
+
+                let (commands_in, commands) = unbounded_channel();
+                app.manage(Link(commands_in));
+
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    engine::run_blocking(paths, config, with_voice, commands, move |update| {
+                        match update {
+                            Update::Face(view) => {
+                                let _ = handle.emit("face", view);
+                            }
+                            Update::Chat(event) => {
+                                let _ = handle.emit("chat", event);
+                            }
+                            Update::Stopped => {
+                                let _ = std::fs::remove_file(&socket);
+                                handle.exit(0);
+                            }
+                        }
+                    });
+                });
+
+                if let Some(window) = main_window(app.handle()) {
+                    let _ = window.set_title(&name);
+                    let _ = fix_size(&window, FACE_SIZE);
+                }
+                tray(app, &name)?;
+                let wayland = control::on_wayland();
+                let notices = Notices {
+                    hotkey: hotkey(app, &keys, wayland),
+                    window: wayland.then(|| WAYLAND_WINDOW.to_string()),
+                };
+                for line in notices.lines() {
+                    eprintln!("{line}");
+                }
+                app.manage(notices);
+                Ok(())
+            })
+            .invoke_handler(tauri::generate_handler![
+                send,
+                cancel,
+                talk,
+                toggle_mute,
+                toggle_dnd,
+                touch,
+                composing,
+                refresh,
+                set_expanded,
+                set_click_areas,
+                startup_notes,
+                hide,
+                get_settings,
+                save_settings,
+                open_settings
+            ])
+            .run(tauri::generate_context!());
     if let Err(e) = result {
         eprintln!("AlwaysBot could not start its window: {e}");
         std::process::exit(1);

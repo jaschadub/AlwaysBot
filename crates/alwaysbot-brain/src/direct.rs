@@ -110,6 +110,71 @@ impl DirectBrain {
     }
 }
 
+/// Whether the configured model can be used at the endpoint.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ModelStatus {
+    /// The endpoint lists the model.
+    Available,
+    /// The endpoint answered with its models and this one is not among them.
+    Missing { available: Vec<String> },
+    /// The endpoint gave no usable list, so nothing can be said.
+    Unknown(String),
+}
+
+/// Asks the endpoint which models it has and looks for the configured one.
+///
+/// A model server that is listening can still lack the model, and then every
+/// chat request fails. This check finds that before the first chat does.
+pub async fn model_status(config: &DirectConfig) -> ModelStatus {
+    let url = format!("{}/models", config.base_url.trim_end_matches('/'));
+    let mut http = reqwest::Client::new()
+        .get(&url)
+        .timeout(Duration::from_secs(5));
+    if !config.api_key_env.is_empty() {
+        if let Some(key) = std::env::var(&config.api_key_env)
+            .ok()
+            .filter(|key| !key.is_empty())
+        {
+            http = http.bearer_auth(key);
+        }
+    }
+    let response = match http.send().await {
+        Ok(response) => response,
+        Err(error) => return ModelStatus::Unknown(format!("{url} did not answer: {error}")),
+    };
+    if !response.status().is_success() {
+        return ModelStatus::Unknown(format!("{url} answered {}", response.status()));
+    }
+    let Ok(listing) = response.json::<Value>().await else {
+        return ModelStatus::Unknown(format!("{url} did not answer with a model list"));
+    };
+    let Some(models) = listing["data"].as_array() else {
+        return ModelStatus::Unknown(format!("{url} did not answer with a model list"));
+    };
+    let available: Vec<String> = models
+        .iter()
+        .filter_map(|model| model["id"].as_str())
+        .map(str::to_string)
+        .collect();
+    if available.iter().any(|id| same_model(id, &config.model)) {
+        ModelStatus::Available
+    } else {
+        ModelStatus::Missing { available }
+    }
+}
+
+/// Ollama treats a name without a tag as `name:latest`.
+fn same_model(listed: &str, wanted: &str) -> bool {
+    let full = |name: &str| {
+        if name.rsplit('/').next().unwrap_or(name).contains(':') {
+            name.to_string()
+        } else {
+            format!("{name}:latest")
+        }
+    };
+    listed == wanted || full(listed) == full(wanted)
+}
+
 /// Extracts the text of one server-sent event line, if it carries any.
 fn delta_text(line: &str) -> Option<String> {
     let data = line.trim().strip_prefix("data:")?.trim();
@@ -227,6 +292,59 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, BrainError::Failed { .. }));
         assert!(error.to_string().contains("model not found"));
+    }
+
+    #[test]
+    fn a_missing_tag_means_latest() {
+        assert!(same_model("gemma4:12b", "gemma4:12b"));
+        assert!(same_model("llama3:latest", "llama3"));
+        assert!(same_model("llama3", "llama3:latest"));
+        assert!(!same_model("gemma4:4b", "gemma4:12b"));
+        assert!(!same_model("gemma4:latest", "gemma4:12b"));
+        assert!(same_model("org/model", "org/model"));
+    }
+
+    async fn status_with(listing: Value, model: &str) -> ModelStatus {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/models"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(listing))
+            .mount(&server)
+            .await;
+        let config = DirectConfig {
+            base_url: format!("{}/v1", server.uri()),
+            model: model.to_string(),
+            api_key_env: String::new(),
+            ..DirectConfig::default()
+        };
+        model_status(&config).await
+    }
+
+    #[tokio::test]
+    async fn finds_a_model_the_endpoint_lists() {
+        let listing = json!({"data": [{"id": "llama3:latest"}, {"id": "gemma4:12b"}]});
+        assert_eq!(
+            status_with(listing.clone(), "gemma4:12b").await,
+            ModelStatus::Available
+        );
+        assert_eq!(status_with(listing, "llama3").await, ModelStatus::Available);
+    }
+
+    #[tokio::test]
+    async fn notices_a_model_that_is_not_downloaded() {
+        let listing = json!({"data": [{"id": "llama3:latest"}]});
+        assert_eq!(
+            status_with(listing, "gemma4:12b").await,
+            ModelStatus::Missing {
+                available: vec!["llama3:latest".to_string()]
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn an_endpoint_without_a_list_is_unknown() {
+        let status = status_with(json!({"error": "nope"}), "gemma4:12b").await;
+        assert!(matches!(status, ModelStatus::Unknown(_)));
     }
 
     #[tokio::test]

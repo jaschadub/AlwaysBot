@@ -1,0 +1,350 @@
+//! Voice for a front end that has its own event loop.
+
+use std::sync::mpsc::channel;
+use std::sync::{Arc, Mutex};
+
+use alwaysbot_core::config::VoiceEngine;
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::presence::VoiceView;
+use alwaysbot_core::state::{Effect, Event, State};
+use alwaysbot_core::Config;
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::task::JoinHandle;
+
+use crate::speech::chime;
+use crate::{
+    AudioError, CoreOutput, Player, SpeechEvent, SpeechQueue, Synth, Transcriber, VoiceCore,
+    WakeDetector, SAMPLE_RATE,
+};
+
+/// Microphone audio ignored after the chime, so the bot does not record its
+/// own "I'm listening" sound.
+const CHIME_GUARD_SECONDS: f32 = 0.35;
+
+/// Which engine will speak, once [`VoiceEngine::Auto`] is settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechEngine {
+    Server,
+    Piper,
+}
+
+/// Picks the engine that speaks. `auto` prefers a running speech server and
+/// falls back to Piper. The error says what is missing and how to get it.
+pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, String> {
+    let voice = &config.voice;
+    let piper_voice = paths.voice_model(config);
+    match voice.engine {
+        VoiceEngine::Server => Ok(SpeechEngine::Server),
+        VoiceEngine::Piper if piper_voice.exists() => Ok(SpeechEngine::Piper),
+        VoiceEngine::Piper => Err(format!(
+            "The voice is missing at {}. Download a Piper voice (see the README) \
+             or set voice.voice_model.",
+            piper_voice.display()
+        )),
+        VoiceEngine::Auto if crate::server::reachable(&voice.server) => Ok(SpeechEngine::Server),
+        VoiceEngine::Auto if piper_voice.exists() => Ok(SpeechEngine::Piper),
+        VoiceEngine::Auto => Err(format!(
+            "There is no voice: no speech server answers at {} and no Piper voice is at {}. \
+             Start a Kokoro speech server or download a Piper voice (see the README).",
+            voice.server.url,
+            piper_voice.display()
+        )),
+    }
+}
+
+/// Builds the engine [`speech_engine`] picks.
+pub fn open_synth(paths: &Paths, config: &Config) -> Result<Box<dyn Synth>, AudioError> {
+    match speech_engine(paths, config).map_err(AudioError::Missing)? {
+        SpeechEngine::Server => Ok(Box::new(crate::server::ServerSynth::new(
+            &config.voice.server,
+        )?)),
+        SpeechEngine::Piper => Ok(Box::new(crate::piper::PiperSynth::new(
+            &config.voice.piper,
+            &paths.voice_model(config),
+        )?)),
+    }
+}
+
+/// Says which of the things voice needs is missing and how to get it, or
+/// `None` when all are in place.
+pub fn missing_voice_file(paths: &Paths, config: &Config) -> Option<String> {
+    let files = [
+        (
+            paths.wake_model(config),
+            "The wake word",
+            "Create it with `alwaysbot wake train`.",
+        ),
+        (
+            paths.stt_model(config),
+            "The speech recognition model",
+            "Download a ggml Whisper model (see the README) or set voice.stt_model.",
+        ),
+    ];
+    files
+        .into_iter()
+        .find(|(path, _, _)| !path.exists())
+        .map(|(path, what, how)| format!("{what} is missing at {}. {how}", path.display()))
+        .or_else(|| speech_engine(paths, config).err())
+}
+
+/// Something the voice side has to react to.
+pub enum VoiceInput {
+    /// Audio from the microphone.
+    Frame(Vec<f32>),
+    Speech(SpeechEvent),
+}
+
+/// Voice for a front end that has its own event loop, such as the face: the
+/// wake word, recording, speech recognition and speech output, without the
+/// brain. The front end feeds it inputs and tells it how each reply went.
+pub struct VoiceLink {
+    core: VoiceCore,
+    speech: SpeechQueue,
+    transcriber: Arc<Mutex<Box<dyn Transcriber>>>,
+    inputs: UnboundedReceiver<VoiceInput>,
+    /// Samples still to ignore after the chime.
+    guard_samples: usize,
+    speaking: bool,
+    muted: bool,
+    /// Keeps the microphone open for as long as the link lives.
+    _microphone: Option<Box<dyn std::any::Any>>,
+}
+
+impl VoiceLink {
+    /// Whether every file voice needs is in place.
+    pub fn ready(paths: &Paths, config: &Config) -> bool {
+        missing_voice_file(paths, config).is_none()
+    }
+
+    /// Loads the models and opens the microphone and speakers.
+    #[cfg(all(
+        feature = "devices",
+        feature = "wake-rustpotter",
+        feature = "stt-whisper"
+    ))]
+    pub fn open(paths: &Paths, config: &Config) -> Result<Self, AudioError> {
+        use crate::devices::{Microphone, SpeakerPlayer};
+
+        let voice = &config.voice;
+        if let Some(missing) = missing_voice_file(paths, config) {
+            return Err(AudioError::Missing(missing));
+        }
+        let wake =
+            crate::wake::RustpotterWake::load(&paths.wake_model(config), voice.wake_threshold)?;
+        let transcriber =
+            crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
+        let synth = open_synth(paths, config)?;
+        let player = SpeakerPlayer::new(voice.output_device.clone())?;
+        let (mut link, inputs) = Self::from_parts(
+            Box::new(wake),
+            Box::new(transcriber),
+            synth,
+            Box::new(player),
+            config,
+        );
+
+        let (frames_tx, frames_rx) = channel();
+        let microphone = Microphone::open(voice.input_device.as_deref(), frames_tx)?;
+        std::thread::spawn(move || {
+            for frame in frames_rx {
+                if inputs.send(VoiceInput::Frame(frame)).is_err() {
+                    break;
+                }
+            }
+        });
+        link._microphone = Some(Box::new(microphone));
+        Ok(link)
+    }
+
+    /// Builds the link from its engines. Microphone audio goes into the
+    /// returned sender.
+    pub fn from_parts(
+        wake: Box<dyn WakeDetector>,
+        transcriber: Box<dyn Transcriber>,
+        synth: Box<dyn Synth>,
+        player: Box<dyn Player>,
+        config: &Config,
+    ) -> (Self, UnboundedSender<VoiceInput>) {
+        let (inputs_tx, inputs) = unbounded_channel();
+        let (speech_tx, speech_rx) = channel();
+        let speech = SpeechQueue::start(synth, player, speech_tx);
+        let forward = inputs_tx.clone();
+        std::thread::spawn(move || {
+            for event in speech_rx {
+                if forward.send(VoiceInput::Speech(event)).is_err() {
+                    break;
+                }
+            }
+        });
+        let link = Self {
+            core: VoiceCore::new(wake, config.voice.clone(), config.bot.follow_up),
+            speech,
+            transcriber: Arc::new(Mutex::new(transcriber)),
+            inputs,
+            guard_samples: 0,
+            speaking: false,
+            muted: false,
+            _microphone: None,
+        };
+        (link, inputs_tx)
+    }
+
+    pub fn view(&self) -> VoiceView {
+        VoiceView {
+            state: self.core.machine().state(),
+            muted: self.muted,
+            speaks: self.speaks(),
+            speaking: self.speaking,
+        }
+    }
+
+    /// Whether the bot is recording what the user says right now.
+    pub fn listening(&self) -> bool {
+        self.core.machine().state() == State::Listening
+    }
+
+    /// Whether an utterance is being turned into a reply.
+    pub fn thinking(&self) -> bool {
+        self.core.machine().state() == State::Thinking
+    }
+
+    fn speaks(&self) -> bool {
+        !self.muted && self.core.machine().may_speak()
+    }
+
+    /// The next input, or `None` once every source has gone away.
+    pub async fn next(&mut self) -> Option<VoiceInput> {
+        self.inputs.recv().await
+    }
+
+    /// Stops talking at once. The flush lets later audio through again.
+    fn cut_off(&mut self) {
+        self.speech.stop();
+        self.speech.finish_reply();
+    }
+
+    /// Carries out what the state machine asked for. Returns an utterance
+    /// the user just finished, if there is one.
+    fn apply(&mut self, outputs: Vec<CoreOutput>) -> Option<Vec<f32>> {
+        let mut utterance = None;
+        for output in outputs {
+            match output {
+                CoreOutput::Effect(Effect::Chime) => {
+                    // The user wants to talk: whatever is being said stops.
+                    self.cut_off();
+                    if self.speaks() {
+                        self.speech.play(chime());
+                        self.guard_samples = (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
+                    }
+                }
+                CoreOutput::Effect(Effect::StopSpeaking) => self.cut_off(),
+                CoreOutput::Effect(Effect::StartCapture | Effect::StopCapture) => {}
+                CoreOutput::Utterance(samples) => utterance = Some(samples),
+            }
+        }
+        utterance
+    }
+
+    /// Handles one input. Returns what the user said once they finished, to
+    /// be passed to [`VoiceLink::transcribe`].
+    pub fn feed(&mut self, input: VoiceInput) -> Option<Vec<f32>> {
+        let outputs = match input {
+            VoiceInput::Frame(frame) => {
+                if self.guard_samples > 0 {
+                    self.guard_samples = self.guard_samples.saturating_sub(frame.len());
+                    return None;
+                }
+                self.core.feed(&frame)
+            }
+            VoiceInput::Speech(SpeechEvent::Idle) => {
+                self.speaking = false;
+                if self.core.machine().state() == State::Speaking {
+                    self.core.event(Event::ReplyFinished)
+                } else {
+                    Vec::new()
+                }
+            }
+            VoiceInput::Speech(SpeechEvent::Failed(_)) => Vec::new(),
+        };
+        self.apply(outputs)
+    }
+
+    /// Turns an utterance into text, off the event loop.
+    pub fn transcribe(&self, samples: Vec<f32>) -> JoinHandle<Result<String, AudioError>> {
+        let transcriber = Arc::clone(&self.transcriber);
+        tokio::task::spawn_blocking(move || {
+            let mut transcriber = transcriber.lock().unwrap_or_else(|e| e.into_inner());
+            transcriber.transcribe(&samples)
+        })
+    }
+
+    /// Speaks one sentence of a reply, unless the bot has to stay quiet.
+    pub fn say(&mut self, sentence: &str) {
+        if self.speaks() {
+            self.speaking = true;
+            self.speech.say(sentence);
+        }
+    }
+
+    /// The brain finished a reply, or failed to. `spoken` says whether the
+    /// question came in through the microphone.
+    pub fn reply_done(&mut self, ok: bool, spoken: bool) {
+        if !ok {
+            self.cut_off();
+            if spoken {
+                let outputs = self.core.event(Event::ReplyFailed);
+                self.apply(outputs);
+            }
+            return;
+        }
+        if spoken {
+            let outputs = self.core.event(Event::ReplyStarted);
+            self.apply(outputs);
+        }
+        if self.speaking {
+            // `SpeechEvent::Idle` ends the reply once it was spoken.
+            self.speech.finish_reply();
+        } else if spoken {
+            let outputs = self.core.event(Event::ReplyFinished);
+            self.apply(outputs);
+        }
+    }
+
+    /// Nothing could be made of what the user said.
+    pub fn not_understood(&mut self) {
+        let outputs = self.core.event(Event::ReplyFailed);
+        self.apply(outputs);
+    }
+
+    /// Listens right now, without the wake word.
+    pub fn push_to_talk(&mut self) {
+        let outputs = self.core.event(Event::PushToTalk);
+        self.apply(outputs);
+    }
+
+    /// Stops what is being said or recorded.
+    pub fn hush(&mut self) {
+        self.cut_off();
+        let outputs = self.core.event(Event::Cancel);
+        self.apply(outputs);
+    }
+
+    pub fn set_dnd(&mut self, on: bool) {
+        let outputs = self.core.set_dnd(on);
+        self.apply(outputs);
+        if on && self.speaking {
+            self.cut_off();
+        }
+    }
+
+    /// Turns the microphone and the bot's voice off, or on again.
+    pub fn toggle_mute(&mut self) -> bool {
+        self.muted = !self.muted;
+        let outputs = self.core.set_mic_off(self.muted);
+        self.apply(outputs);
+        if self.muted {
+            self.cut_off();
+        }
+        self.muted
+    }
+}

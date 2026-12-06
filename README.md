@@ -36,8 +36,9 @@ AlwaysBot is the body. The brain is pluggable:
 
 ## Quick start
 
-Requires Rust 1.82 or newer. Linux is the supported platform for now. The
-build needs ALSA headers, CMake and Clang:
+Requires Rust 1.82 or newer for the command line program and the terminal
+face; the [desktop face](#on-the-desktop) needs Rust 1.92. Linux is the
+supported platform for now. The build needs ALSA headers, CMake and Clang:
 
 ```sh
 sudo apt install libasound2-dev cmake clang     # Debian/Ubuntu names
@@ -49,6 +50,14 @@ alwaysbot chat                 # talk to it in the terminal
 alwaysbot face                 # or give it a face
 ```
 
+`init` asks for the bot's name. Without an answer (or without a terminal) the
+bot is called Buddy and wakes to "hey buddy"; `--name` picks another, and the
+examples below call theirs Pixel.
+
+`doctor` ends with one of three verdicts: everything is in place, text chat
+is ready but voice is not (the lines marked `missing` say what to get), or
+there are problems that stop the bot from answering at all.
+
 ### With a local model, no Symbiont
 
 ```sh
@@ -58,7 +67,8 @@ alwaysbot chat
 ```
 
 The default local model is `gemma4:12b` (about 8 GB to download, supports
-tools). Change it under `[brain.direct]` in the configuration:
+tools). `alwaysbot doctor` tells you when the configured model has not been
+pulled yet. Change it under `[brain.direct]` in the configuration:
 
 | Your machine | Model |
 |---|---|
@@ -66,6 +76,13 @@ tools). Change it under `[brain.direct]` in the configuration:
 | 8 GB GPU or a 16 GB laptop | `gemma4:e4b` |
 | 12 GB GPU or more (default) | `gemma4:12b` |
 | 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
+
+Ollama unloads a model after five idle minutes, so the first reply after a
+break can take a minute while it loads again. To keep it in memory, set
+`OLLAMA_KEEP_ALIVE=-1` for the Ollama server (or a duration such as `2h`).
+With the systemd service: `sudo systemctl edit ollama`, add
+`Environment="OLLAMA_KEEP_ALIVE=-1"` under `[Service]`, then
+`sudo systemctl restart ollama`.
 
 ### Inside Symbiont
 
@@ -151,19 +168,119 @@ tricks, driven by the same behaviour as the terminal face.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
 - The tray icon brings it back, opens the chat, switches do-not-disturb and
   quits.
+- Settings (tray menu, or the gear next to the message box) cover what people
+  change most: name and personality, which brain answers and its fallback,
+  the model, the voice, microphone and speakers (picked from lists with
+  readable names), the wake word's strictness, the hotkey and quiet
+  hours. Saving takes effect at once; everything else stays in the
+  configuration file.
 
-Building it needs the WebKitGTK libraries (Debian/Ubuntu:
+Building it needs Rust 1.92 or newer and the WebKitGTK libraries (Debian/Ubuntu:
 `libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`).
-The window is text only so far: no wake word or speech yet, and no settings
-window. Use `alwaysbot init` and the configuration file for those.
+Once [voice](#voice) is set up the window hears and speaks like the terminal
+face: three more buttons appear for talking right now, switching the
+microphone off and stopping, and the tray gains a microphone switch. Start it
+with `--no-voice` to keep it silent.
+
+Only the head, its caption and the speech bubble take clicks; the see-through
+area around them lets clicks through to the window underneath.
+
+A face that is running can be reached from outside, for key binds and
+scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
+`--show` and `--chat`. Starting it a second time shows the one that runs.
+
+### Wayland
+
+Wayland gives the desktop, not the app, the say over two things the face
+would like to do itself. The face tells you so in its chat and its settings
+instead of failing quietly, and here is what to do about each.
+
+**Staying on top.** The window asks to float (it has a fixed size, which
+tiling desktops take as the cue), but whether it stays above other windows,
+on every workspace, without blur or a border, is for the desktop to decide.
+On Hyprland 0.53 or newer, with your bot's name in place of Buddy:
+
+```ini
+windowrule = float on, pin on, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Buddy)$
+```
+
+On Hyprland up to 0.52:
+
+```ini
+windowrulev2 = float, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = pin, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = noblur, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = noshadow, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+windowrulev2 = noborder, class:^(alwaysbot-desktop)$, title:^(Buddy)$
+```
+
+The title keeps the rules off the settings window. `hyprctl clients` shows
+the class and title your system reports, should they differ. On GNOME the
+window menu (Alt+Space) has "Always on Top"; KDE has window rules under
+System Settings; Sway has `for_window [app_id="alwaysbot-desktop"] floating enable, sticky enable`.
+
+**The hotkey.** Wayland does not let an app register a global hotkey, so
+`voice.hotkey` is not active there. Bind a key in the desktop instead. On
+Hyprland:
+
+```ini
+bind = CTRL ALT, space, exec, alwaysbot-desktop --talk
+```
+
+**Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
+realized window` and `libayatana-appindicator is deprecated` come from the
+window and tray libraries, on every start, and mean nothing is wrong. Audio
+libraries no longer print their own device probing; set
+`ALWAYSBOT_AUDIO_DEBUG=1` to see it when you are chasing a sound problem.
 
 ## Voice
 
 Everything runs on your machine: [rustpotter](https://github.com/GiviMAD/rustpotter)
 for the wake word, [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for
-speech recognition and [Piper](https://github.com/rhasspy/piper) for speech.
+speech recognition, and for the bot's own voice either
+[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) or
+[Piper](https://github.com/rhasspy/piper).
 
-1. Get a Whisper model and a Piper voice, and install the `piper` program:
+### Which voice
+
+| Voice | Sounds | Needs |
+|---|---|---|
+| Kokoro | Natural, the best you can run at home today | A local speech server and a reasonably fast processor or any GPU |
+| Piper | Clear but plainly synthetic | Almost nothing; fine on old laptops and small boards |
+
+The bot uses Kokoro whenever a speech server answers and Piper otherwise
+(`voice.engine = "auto"`). Set `engine` to `"server"` or `"piper"` to pin one.
+
+Kokoro runs in a speech server with an OpenAI-style `/v1/audio/speech`
+endpoint. [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) is one:
+
+```sh
+docker run -d --restart unless-stopped --name kokoro \
+  -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest   # or the -gpu image
+```
+
+`127.0.0.1:` keeps the server reachable from this computer only (without it,
+Docker opens the port to your whole network), `-d` runs it in the background
+and the restart policy brings it back after a reboot.
+
+That is all; the defaults under `[voice.server]` match it. Pick another voice
+in the desktop face's settings, or with `voice = "am_michael"` (the server
+lists them at `/v1/audio/voices`), and
+point `url`, `model` and `sample_rate` elsewhere to use any other server that
+speaks the same protocol. If replies come out slowly on your machine, switch
+to Piper.
+
+### Setting up
+
+1. Get a Whisper model. For Piper also install the `piper` program and get
+   a voice (skip both when you only use Kokoro, but then the bot is silent
+   whenever the speech server is not running):
+   ```sh
+   pipx install piper-tts         # or: pip install piper-tts; Arch has piper-tts in the AUR
+   piper --help                   # the program must be on your PATH under this name
+   ```
+   If yours has another name or place, set `voice.piper` to it. Then the
+   models:
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
    curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
@@ -182,9 +299,35 @@ speech recognition and [Piper](https://github.com/rhasspy/piper) for speech.
 
 Say the wake phrase, wait for the chime and speak. After each reply the bot
 keeps listening for a few seconds so you can go on without the wake phrase.
-Saying the wake phrase while it talks interrupts it. Pressing Enter starts
-listening without the wake phrase. `alwaysbot devices` lists microphones and
-speakers; pick one with `voice.input_device` / `voice.output_device`.
+Pressing Enter starts listening without the wake phrase.
+
+The bot uses the system's default microphone and speakers, which follow your
+desktop's sound settings; with PipeWire or PulseAudio that is usually what
+you want. To pin a device, `alwaysbot devices` lists them under readable
+names and shows the line to put under `[voice]`, such as
+`input_device = "USB Webcam"`; the desktop face's settings have the same
+list. A sound card that the sound server is using at that moment can be busy
+when it is addressed directly, in which case stay with the default and pick
+the device in your desktop's sound settings. `alwaysbot devices --all` prints
+every name ALSA offers, for the rare case that you need one of those.
+
+### Interrupting
+
+You never have to wait for the bot to finish. Any of these cuts it off, also
+while it is still thinking, and it listens to you instead:
+
+- say the wake phrase,
+- press Ctrl+L in the terminal face, or the microphone button on the desktop
+  face,
+- press the hotkey, Ctrl+Alt+Space, from any window while the desktop face
+  runs (`voice.hotkey`; empty turns it off). This works on X11 only,
+- run `alwaysbot-desktop --talk`, which tells the running face to listen.
+  Bind a key to it in your desktop's shortcut settings and you have a talk
+  key that works everywhere, [Wayland](#wayland) included.
+
+Esc, or the stop button, just makes it quiet without listening. Interrupting
+by simply talking over it, with no wake phrase, is not there yet: the bot
+would hear itself through the speakers.
 
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
 the bot wakes by accident, lower `speech_level` if it does not hear you, and
@@ -305,8 +448,9 @@ that Symbiont refused is never retried on another brain.
 
 ## Roadmap
 
-- Voice and a settings window for the desktop face, and packages to install
-  it from.
+- Packages to install the desktop face from.
+- Interrupting by just talking over the bot, with echo cancellation so it
+  does not hear itself.
 - Voice polish: echo handling, a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.

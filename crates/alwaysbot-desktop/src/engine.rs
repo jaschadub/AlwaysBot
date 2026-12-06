@@ -6,12 +6,14 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
+use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::Brain;
 use alwaysbot_core::dnd;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::presence::{Activity, Presence, TICKS_PER_SECOND};
 use alwaysbot_core::reply::ReplyEvent;
+use alwaysbot_core::state::State;
 use alwaysbot_core::{Config, Memory};
 use serde::Serialize;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
@@ -25,8 +27,12 @@ const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Send(String),
-    /// Stop waiting for the reply.
+    /// Stop waiting for the reply, or stop talking and listening.
     Cancel,
+    /// Listen now, without the wake word. Interrupts the bot if it talks.
+    Talk,
+    /// Turn the microphone and the bot's voice off, or on again.
+    ToggleMute,
     ToggleDnd,
     /// The user clicked or pressed a key.
     Touch,
@@ -34,6 +40,8 @@ pub enum Command {
     Composing(bool),
     /// Send the face again; the window just opened.
     Refresh,
+    /// The configuration changed; start over with the new one.
+    Reload,
     Quit,
 }
 
@@ -51,6 +59,18 @@ pub struct FaceView {
     pub dnd: Option<String>,
     /// A reply is on its way; no new message can be sent.
     pub busy: bool,
+    /// There is something to stop: a reply, speech or listening.
+    pub stoppable: bool,
+    /// The voice side, when the bot can hear and speak.
+    pub voice: Option<VoiceFace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct VoiceFace {
+    /// The microphone and the bot's voice are off.
+    pub muted: bool,
+    /// What to say to wake the bot.
+    pub wake_phrase: String,
 }
 
 /// One line for the chat.
@@ -90,6 +110,31 @@ async fn finished(turn: &mut Option<Turn<'_>>) -> Result<(), TurnError> {
     }
 }
 
+type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
+
+/// Waits for the next thing the voice side has to handle, or forever when
+/// the window is text only.
+async fn voice_input(voice: &mut Option<VoiceLink>) -> VoiceInput {
+    if let Some(link) = voice {
+        if let Some(input) = link.next().await {
+            return input;
+        }
+    }
+    std::future::pending().await
+}
+
+/// Waits for speech recognition to finish, or forever when nothing was said.
+async fn understood(hearing: &mut Option<Hearing>) -> Result<String, String> {
+    match hearing {
+        Some(hearing) => match hearing.await {
+            Ok(Ok(text)) => Ok(text),
+            Ok(Err(e)) => Err(e.to_string()),
+            Err(e) => Err(e.to_string()),
+        },
+        None => std::future::pending().await,
+    }
+}
+
 fn dnd_reason(paths: &Paths, config: &Config) -> Option<String> {
     dnd::reason_now(&paths.dnd(), &config.dnd.quiet_hours).map(|reason| reason.short())
 }
@@ -105,30 +150,80 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
     }
 }
 
-/// Runs until [`Command::Quit`] or until every sender is gone, then saves a
-/// summary of the chat and reports [`Update::Stopped`].
+const NO_VOICE: &str = "voice is not set up; `alwaysbot doctor` says what is missing";
+
+/// Shows a piece of the reply and, with a voice, says it.
+fn deliver(
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    event: &ReplyEvent,
+    emit: &mut impl FnMut(Update),
+) {
+    presence.on_reply(event);
+    if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
+        link.say(sentence);
+    }
+    if let Some(line) = chat_line(name, event) {
+        emit(Update::Chat(line));
+    }
+}
+
+/// Why the engine came to an end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ended {
+    Quit,
+    /// It should start again with the configuration as it is now.
+    Reload,
+}
+
+/// Runs until [`Command::Quit`], [`Command::Reload`] or until every sender
+/// is gone, then saves a summary of the chat.
 pub async fn run(
     paths: &Paths,
     config: &Config,
     brain: &dyn Brain,
     memory: &Memory,
-    mut commands: UnboundedReceiver<Command>,
+    mut voice: Option<VoiceLink>,
+    commands: &mut UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
-) {
+) -> Ended {
     let name = config.bot.name.clone();
     let session = Uuid::new_v4().to_string();
     let session = session.as_str();
     let mut presence = Presence::new();
     let mut dnd = dnd_reason(paths, config);
     presence.set_dnd(dnd.is_some());
+    if let Some(link) = voice.as_mut() {
+        link.set_dnd(dnd.is_some());
+    }
+    let wake_phrase = config.bot.wake_phrase();
 
     let (events_in, mut events) = unbounded_channel::<ReplyEvent>();
     let mut turn: Option<Turn<'_>> = None;
+    // Whether the running reply answers something said out loud.
+    let mut spoken_turn = false;
+    let mut hearing: Option<Hearing> = None;
+    let ask = |text: String| -> Turn<'_> {
+        let sink = events_in.clone();
+        Box::pin(async move {
+            take_turn(brain, memory, config, session, &text, |event| {
+                let _ = sink.send(event.clone());
+            })
+            .await
+            .map(|_| ())
+        })
+    };
     let mut ticker = tokio::time::interval(TICK);
     let mut exchanges = 0;
     let mut shown: Option<FaceView> = None;
+    let mut ended = Ended::Quit;
 
     loop {
+        let voice_view = voice.as_ref().map(VoiceLink::view);
+        presence.set_voice(voice_view);
+        let voice_busy = voice_view
+            .is_some_and(|v| v.speaking || matches!(v.state, State::Listening | State::Speaking));
         let view = FaceView {
             name: name.clone(),
             mood: presence.mood().as_str(),
@@ -137,10 +232,34 @@ pub async fn run(
             doing: presence.doing(),
             dnd: dnd.clone(),
             busy: presence.activity() != Activity::Idle,
+            stoppable: turn.is_some() || voice_busy,
+            voice: voice_view.map(|v| VoiceFace {
+                muted: v.muted,
+                wake_phrase: wake_phrase.clone(),
+            }),
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
             shown = Some(view);
+        }
+
+        // The user spoke up or asked to talk while a reply was on its way:
+        // that reply is dropped, whatever it was going to say.
+        if voice.as_ref().is_some_and(VoiceLink::listening) && (turn.is_some() || hearing.is_some())
+        {
+            if let Some(hearing) = hearing.take() {
+                hearing.abort();
+            }
+            if turn.take().is_some() {
+                while events.try_recv().is_ok() {}
+                presence.cancelled();
+                emit(Update::Chat(ChatEvent::Note {
+                    text: "interrupted".to_string(),
+                }));
+                emit(Update::Chat(ChatEvent::Done));
+            }
+            spoken_turn = false;
+            continue;
         }
 
         tokio::select! {
@@ -149,23 +268,24 @@ pub async fn run(
                 if presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     dnd = dnd_reason(paths, config);
                     presence.set_dnd(dnd.is_some());
+                    if let Some(link) = voice.as_mut() {
+                        link.set_dnd(dnd.is_some());
+                    }
                 }
             }
             Some(event) = events.recv() => {
-                presence.on_reply(&event);
-                if let Some(line) = chat_line(&name, &event) {
-                    emit(Update::Chat(line));
-                }
+                deliver(&name, &mut presence, &mut voice, &event, &mut emit);
             }
             result = finished(&mut turn) => {
                 turn = None;
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
-                    presence.on_reply(&event);
-                    if let Some(line) = chat_line(&name, &event) {
-                        emit(Update::Chat(line));
-                    }
+                    deliver(&name, &mut presence, &mut voice, &event, &mut emit);
                 }
+                if let Some(link) = voice.as_mut() {
+                    link.reply_done(result.is_ok(), spoken_turn);
+                }
+                spoken_turn = false;
                 presence.finished(result.is_ok());
                 match result {
                     Ok(()) => exchanges += 1,
@@ -175,8 +295,43 @@ pub async fn run(
                 }
                 emit(Update::Chat(ChatEvent::Done));
             }
+            input = voice_input(&mut voice) => {
+                let Some(link) = voice.as_mut() else { continue };
+                if let Some(samples) = link.feed(input) {
+                    if turn.is_some() || hearing.is_some() {
+                        // One reply at a time, however the question arrives.
+                        link.not_understood();
+                    } else {
+                        hearing = Some(link.transcribe(samples));
+                    }
+                }
+            }
+            heard = understood(&mut hearing) => {
+                hearing = None;
+                let Some(link) = voice.as_mut() else { continue };
+                match heard {
+                    Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
+                        let text = text.trim().to_string();
+                        presence.asked();
+                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                        turn = Some(ask(text));
+                        spoken_turn = true;
+                    }
+                    Ok(_) => link.not_understood(),
+                    Err(e) => {
+                        link.not_understood();
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: format!("could not understand that: {e}"),
+                        }));
+                    }
+                }
+            }
             command = commands.recv() => match command {
                 None | Some(Command::Quit) => break,
+                Some(Command::Reload) => {
+                    ended = Ended::Reload;
+                    break;
+                }
                 Some(Command::Refresh) => shown = None,
                 Some(Command::Touch) => presence.touch(),
                 Some(Command::Composing(on)) => {
@@ -191,10 +346,36 @@ pub async fn run(
                     }
                     dnd = dnd_reason(paths, config);
                     presence.set_dnd(dnd.is_some());
+                    if let Some(link) = voice.as_mut() {
+                        link.set_dnd(dnd.is_some());
+                    }
                 }
+                Some(Command::Talk) => match voice.as_mut() {
+                    Some(link) => {
+                        presence.touch();
+                        link.push_to_talk();
+                    }
+                    None => emit(Update::Chat(ChatEvent::Note { text: NO_VOICE.to_string() })),
+                },
+                Some(Command::ToggleMute) => match voice.as_mut() {
+                    Some(link) => {
+                        link.toggle_mute();
+                    }
+                    None => emit(Update::Chat(ChatEvent::Note { text: NO_VOICE.to_string() })),
+                },
                 Some(Command::Cancel) => {
+                    if turn.is_none() {
+                        // Nothing to wait for; stop talking or listening.
+                        if let Some(link) = voice.as_mut() {
+                            link.hush();
+                        }
+                    }
                     if turn.take().is_some() {
                         while events.try_recv().is_ok() {}
+                        if let Some(link) = voice.as_mut() {
+                            link.reply_done(false, spoken_turn);
+                        }
+                        spoken_turn = false;
                         presence.cancelled();
                         emit(Update::Chat(ChatEvent::Note { text: "stopped".to_string() }));
                         emit(Update::Chat(ChatEvent::Done));
@@ -206,18 +387,15 @@ pub async fn run(
                     if text.is_empty() || turn.is_some() {
                         continue;
                     }
+                    if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
+                        // A typed message takes over from listening.
+                        link.hush();
+                    }
                     presence.touch();
                     presence.set_composing(false);
                     presence.asked();
                     emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                    let sink = events_in.clone();
-                    turn = Some(Box::pin(async move {
-                        take_turn(brain, memory, config, session, &text, |event| {
-                            let _ = sink.send(event.clone());
-                        })
-                        .await
-                        .map(|_| ())
-                    }));
+                    turn = Some(ask(text));
                 }
             }
         }
@@ -227,14 +405,16 @@ pub async fn run(
     if let Err(e) = summarise_session(brain, memory, config, session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
-    emit(Update::Stopped);
+    ended
 }
 
-/// Opens the memory, builds the brain and runs the engine on this thread.
+/// Opens the memory and runs the engine on this thread, starting it again
+/// with fresh configuration whenever it asks for that.
 pub fn run_blocking(
     paths: Paths,
-    config: Config,
-    commands: UnboundedReceiver<Command>,
+    mut config: Config,
+    with_voice: bool,
+    mut commands: UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
 ) {
     let started = (|| -> anyhow::Result<_> {
@@ -254,20 +434,56 @@ pub fn run_blocking(
             return;
         }
     };
-    let brain = alwaysbot_brain::build(&config.brain);
-    runtime.block_on(run(
-        &paths,
-        &config,
-        brain.as_ref(),
-        &memory,
-        commands,
-        emit,
-    ));
+
+    loop {
+        let brain = alwaysbot_brain::build(&config.brain);
+        // Voice joins in by itself once everything it needs is in place.
+        let voice = if with_voice && VoiceLink::ready(&paths, &config) {
+            match VoiceLink::open(&paths, &config) {
+                Ok(link) => Some(link),
+                Err(e) => {
+                    emit(Update::Chat(ChatEvent::Note {
+                        text: format!("voice is off for now: {e}"),
+                    }));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let ended = runtime.block_on(run(
+            &paths,
+            &config,
+            brain.as_ref(),
+            &memory,
+            voice,
+            &mut commands,
+            &mut emit,
+        ));
+        if ended == Ended::Quit {
+            break;
+        }
+        match Config::load(&paths.config()) {
+            Ok(fresh) => {
+                config = fresh;
+                emit(Update::Chat(ChatEvent::Note {
+                    text: "settings saved".to_string(),
+                }));
+            }
+            Err(e) => emit(Update::Chat(ChatEvent::Note {
+                text: format!("the new settings could not be read, keeping the old ones: {e}"),
+            })),
+        }
+    }
+    emit(Update::Stopped);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alwaysbot_audio::testing::{
+        spoken_request, FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth,
+    };
     use alwaysbot_brain::{BrainError, BrainRequest};
     use tokio::sync::mpsc::UnboundedSender;
 
@@ -340,17 +556,37 @@ mod tests {
         F: FnOnce(UnboundedSender<Command>) -> Fut,
         Fut: Future<Output = ()>,
     {
-        let (send, commands) = unbounded_channel();
+        play_with(bench, brain, None, script).await
+    }
+
+    async fn play_with<F, Fut>(
+        bench: &Bench,
+        brain: &dyn Brain,
+        voice: Option<VoiceLink>,
+        script: F,
+    ) -> Vec<Update>
+    where
+        F: FnOnce(UnboundedSender<Command>) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
         let engine = run(
             &bench.paths,
             &bench.config,
             brain,
             &bench.memory,
-            commands,
+            voice,
+            &mut commands,
             |update| updates.push(update),
         );
-        tokio::join!(engine, script(send));
+        let (ended, ()) = tokio::join!(engine, script(send));
+        updates.push(match ended {
+            Ended::Quit => Update::Stopped,
+            Ended::Reload => Update::Chat(ChatEvent::Note {
+                text: "reload".to_string(),
+            }),
+        });
         updates
     }
 
@@ -422,6 +658,129 @@ mod tests {
 
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
         assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
+    }
+
+    fn link(
+        bench: &Bench,
+        heard: &'static str,
+        sentence_takes: Duration,
+    ) -> (VoiceLink, UnboundedSender<VoiceInput>, RecordingSynth) {
+        let synth = RecordingSynth::default();
+        let (link, microphone) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(FixedTranscriber(heard)),
+            Box::new(synth.clone()),
+            Box::new(PausingPlayer(sentence_takes)),
+            &bench.config,
+        );
+        (link, microphone, synth)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_spoken_question_is_answered_out_loud() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, " good morning ", Duration::ZERO);
+        let brain = Scripted(&["[happy] Hello there! ", "I am glad you stopped by."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            send.send(Command::ToggleMute).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        let chat = chat(&updates);
+        assert_eq!(
+            chat[0],
+            ChatEvent::You {
+                text: "good morning".to_string()
+            }
+        );
+        assert_eq!(chat.last(), Some(&ChatEvent::Done));
+        assert_eq!(synth.said(), ["Hello there!", "I am glad you stopped by."]);
+
+        let faces = faces(&updates);
+        let voice = faces[0].voice.as_ref().unwrap();
+        assert_eq!(voice.wake_phrase, "hey pixel");
+        assert!(!voice.muted);
+        assert!(faces.iter().any(|f| f.mood == "listening" && f.stoppable));
+        assert!(faces.iter().any(|f| f.mood == "thinking"));
+        assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
+        assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn talking_over_the_bot_cuts_the_reply_short() {
+        let bench = bench();
+        // Each sentence takes a second to say, so the bot is still on the
+        // first one when the user asks to talk.
+        let (link, _microphone, synth) = link(&bench, "never mind", Duration::from_secs(1));
+        let brain = Scripted(&["One. ", "Two. ", "Three."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Send("count for me".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Talk).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Cancel).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        assert_eq!(synth.said(), ["One."]);
+        let faces = faces(&updates);
+        let talking = faces.iter().position(|f| f.talking).unwrap();
+        let listening = faces.iter().position(|f| f.mood == "listening").unwrap();
+        assert!(talking < listening);
+        // The last command stopped the listening again.
+        let last = faces.last().unwrap();
+        assert!(!last.stoppable);
+        assert_ne!(last.mood, "listening");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn asking_to_talk_drops_a_reply_that_is_still_coming() {
+        let bench = bench();
+        let (link, _microphone, synth) = link(&bench, "never mind", Duration::ZERO);
+        let updates = play_with(&bench, &Stuck, Some(link), |send| async move {
+            send.send(Command::Send("are you there?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Talk).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        assert!(chat(&updates).contains(&ChatEvent::Note {
+            text: "interrupted".to_string()
+        }));
+        assert!(synth.said().is_empty());
+        let last = faces(&updates).last().unwrap().clone();
+        assert!(!last.busy);
+        assert_eq!(last.mood, "listening");
+        assert!(bench.memory.recent_turns(10).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_reload_ends_the_run_so_it_can_start_over() {
+        let bench = bench();
+        let updates = play(&bench, &Stuck, |send| async move {
+            send.send(Command::Reload).unwrap();
+        })
+        .await;
+        assert_eq!(
+            updates.last(),
+            Some(&Update::Chat(ChatEvent::Note {
+                text: "reload".to_string()
+            }))
+        );
     }
 
     #[tokio::test]

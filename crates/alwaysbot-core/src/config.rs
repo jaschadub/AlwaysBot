@@ -206,6 +206,17 @@ impl Default for SymbiontConfig {
     }
 }
 
+/// Writes a number the way it was typed: 0.7, not 0.699999988079071. The
+/// values are kept in single precision, which a file format with double
+/// precision would otherwise spell out digit by digit.
+fn tidy<S: serde::Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
+    let shortest = value
+        .to_string()
+        .parse::<f64>()
+        .unwrap_or(f64::from(*value));
+    serializer.serialize_f64(shortest)
+}
+
 /// An OpenAI-compatible chat completions endpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -215,6 +226,7 @@ pub struct DirectConfig {
     pub model: String,
     /// Environment variable holding the API key. Leave empty for local models.
     pub api_key_env: String,
+    #[serde(serialize_with = "tidy")]
     pub temperature: f32,
 }
 
@@ -303,6 +315,63 @@ impl Default for MemoryConfig {
     }
 }
 
+/// What turns the bot's replies into sound.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VoiceEngine {
+    /// The speech server when it is running, otherwise Piper.
+    #[default]
+    Auto,
+    /// A local speech server with an OpenAI-style `/v1/audio/speech`
+    /// endpoint, such as one that serves Kokoro. The best-sounding choice.
+    Server,
+    /// The Piper program. Light enough for any machine.
+    Piper,
+}
+
+impl VoiceEngine {
+    pub const ALL: [VoiceEngine; 3] = [VoiceEngine::Auto, VoiceEngine::Server, VoiceEngine::Piper];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            VoiceEngine::Auto => "auto",
+            VoiceEngine::Server => "server",
+            VoiceEngine::Piper => "piper",
+        }
+    }
+}
+
+/// A local speech server. The defaults fit Kokoro-FastAPI.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpeechServerConfig {
+    /// Full address of the speech endpoint.
+    pub url: String,
+    pub model: String,
+    /// The voice's name on the server.
+    pub voice: String,
+    /// Speaking speed; 1 is normal.
+    #[serde(serialize_with = "tidy")]
+    pub speed: f32,
+    /// Sample rate of the raw audio the server returns.
+    pub sample_rate: u32,
+    /// Environment variable that holds an API key, for servers that want one.
+    pub api_key_env: Option<String>,
+}
+
+impl Default for SpeechServerConfig {
+    fn default() -> Self {
+        Self {
+            url: "http://127.0.0.1:8880/v1/audio/speech".to_string(),
+            model: "kokoro".to_string(),
+            voice: "af_heart".to_string(),
+            speed: 1.0,
+            sample_rate: 24_000,
+            api_key_env: None,
+        }
+    }
+}
+
 /// Microphone, wake word, speech recognition and speech output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -316,28 +385,42 @@ pub struct VoiceConfig {
     pub wake_model: Option<PathBuf>,
     /// How sure the wake word detector must be, 0 to 1. Raise it if the bot
     /// wakes by accident, lower it if it ignores you.
+    #[serde(serialize_with = "tidy")]
     pub wake_threshold: f32,
     /// Whisper model file (ggml). Defaults to `models/ggml-base.en.bin` in
     /// AlwaysBot's folder.
     pub stt_model: Option<PathBuf>,
     /// Language spoken to the bot, as a two-letter code.
     pub language: String,
+    /// What speaks the replies.
+    pub engine: VoiceEngine,
+    /// The speech server, for the `server` and `auto` engines.
+    pub server: SpeechServerConfig,
+    /// A key combination that makes the bot listen at once, from any
+    /// window, and interrupts it if it is talking. Empty for none.
+    pub hotkey: String,
     /// The Piper program used for speech output.
     pub piper: String,
     /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
     /// AlwaysBot's folder.
     pub voice_model: Option<PathBuf>,
     /// Loudness (0 to 1) above which sound counts as speech.
+    #[serde(serialize_with = "tidy")]
     pub speech_level: f32,
     /// Pause that ends what the user is saying.
+    #[serde(serialize_with = "tidy")]
     pub silence_seconds: f32,
     /// Longest single request.
+    #[serde(serialize_with = "tidy")]
     pub max_listen_seconds: f32,
     /// How long the bot waits for the user to start after the wake word.
+    #[serde(serialize_with = "tidy")]
     pub wait_seconds: f32,
     /// How long the bot keeps listening after its own reply.
+    #[serde(serialize_with = "tidy")]
     pub follow_up_seconds: f32,
     /// Idle time after which the bot falls asleep; 0 means never.
+    #[serde(serialize_with = "tidy")]
     pub sleep_after_minutes: f32,
 }
 
@@ -350,6 +433,9 @@ impl Default for VoiceConfig {
             wake_threshold: 0.5,
             stt_model: None,
             language: "en".to_string(),
+            engine: VoiceEngine::Auto,
+            server: SpeechServerConfig::default(),
+            hotkey: "ctrl+alt+space".to_string(),
             piper: "piper".to_string(),
             voice_model: None,
             speech_level: 0.02,
@@ -386,6 +472,21 @@ impl VoiceConfig {
                     "voice.{name} must be between 0 and 1"
                 )));
             }
+        }
+        if !(self.server.speed.is_finite() && (0.25..=4.0).contains(&self.server.speed)) {
+            return Err(ConfigError::Invalid(
+                "voice.server.speed must be between 0.25 and 4".to_string(),
+            ));
+        }
+        if !(8_000..=96_000).contains(&self.server.sample_rate) {
+            return Err(ConfigError::Invalid(
+                "voice.server.sample_rate must be between 8000 and 96000".to_string(),
+            ));
+        }
+        if !(self.server.url.starts_with("http://") || self.server.url.starts_with("https://")) {
+            return Err(ConfigError::Invalid(
+                "voice.server.url must start with http:// or https://".to_string(),
+            ));
         }
         let not_negative = [
             ("follow_up_seconds", self.follow_up_seconds),
@@ -589,5 +690,16 @@ mod tests {
             BrainKind::ClaudeCode
         );
         assert!("gpt".parse::<BrainKind>().is_err());
+    }
+    #[test]
+    fn numbers_are_saved_the_way_they_were_typed() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(text.contains("temperature = 0.7\n"), "{text}");
+        assert!(text.contains("speech_level = 0.02\n"), "{text}");
+        assert!(text.contains("silence_seconds = 0.8\n"), "{text}");
+        assert!(!text.contains("99999"), "{text}");
+        assert!(!text.contains("00000"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back, Config::default());
     }
 }

@@ -1,0 +1,624 @@
+//! The settings window's view of the configuration: the handful of things
+//! people change, as plain text and switches. Everything else stays as it is
+//! in the configuration file.
+
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+
+use alwaysbot_core::config::{BrainKind, Config, VoiceEngine};
+use alwaysbot_core::dnd::QuietHours;
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::persona::Persona;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Settings {
+    pub name: String,
+    pub personality: String,
+    pub easter_eggs: bool,
+    /// Keep listening after a reply.
+    pub follow_up: bool,
+    pub brain: String,
+    /// The brain to try when the main one is not running; empty for none.
+    pub fallback: String,
+    /// Address and model for the `direct` brain.
+    pub direct_url: String,
+    pub direct_model: String,
+    pub voice_engine: String,
+    /// The voice's name on the speech server.
+    pub voice_name: String,
+    /// The Piper voice file; empty for the default one.
+    pub piper_voice: String,
+    /// Microphone and speakers; empty for the system default.
+    pub microphone: String,
+    pub speakers: String,
+    pub language: String,
+    pub wake_threshold: f32,
+    pub hotkey: String,
+    /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
+    pub quiet_hours: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct PersonaChoice {
+    pub name: &'static str,
+    pub summary: &'static str,
+    pub personality: &'static str,
+}
+
+/// One entry of a picker: what is saved and what the user reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    pub value: String,
+    pub label: String,
+}
+
+impl Choice {
+    fn new(value: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            value: value.into(),
+            label: label.into(),
+        }
+    }
+}
+
+/// What the window's pickers offer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Choices {
+    pub brains: Vec<&'static str>,
+    pub voice_engines: Vec<&'static str>,
+    pub personas: Vec<PersonaChoice>,
+    /// Voices of the speech server.
+    pub voices: Vec<Choice>,
+    /// Whether `voices` came from the running server or is the usual set.
+    pub voices_from_server: bool,
+    pub piper_voices: Vec<Choice>,
+    pub microphones: Vec<Choice>,
+    pub speakers: Vec<Choice>,
+    pub languages: Vec<Choice>,
+}
+
+/// Kokoro's English voices, for when no server is running to ask.
+const USUAL_VOICES: [&str; 28] = [
+    "af_heart",
+    "af_bella",
+    "af_nicole",
+    "af_aoede",
+    "af_kore",
+    "af_sarah",
+    "af_nova",
+    "af_sky",
+    "af_alloy",
+    "af_jessica",
+    "af_river",
+    "am_michael",
+    "am_fenrir",
+    "am_puck",
+    "am_echo",
+    "am_eric",
+    "am_liam",
+    "am_onyx",
+    "am_adam",
+    "am_santa",
+    "bf_emma",
+    "bf_isabella",
+    "bf_alice",
+    "bf_lily",
+    "bm_george",
+    "bm_fable",
+    "bm_lewis",
+    "bm_daniel",
+];
+
+/// Languages Whisper understands that people most often ask for.
+const LANGUAGES: [(&str, &str); 24] = [
+    ("en", "English"),
+    ("de", "German"),
+    ("es", "Spanish"),
+    ("fr", "French"),
+    ("it", "Italian"),
+    ("pt", "Portuguese"),
+    ("nl", "Dutch"),
+    ("sv", "Swedish"),
+    ("da", "Danish"),
+    ("no", "Norwegian"),
+    ("fi", "Finnish"),
+    ("pl", "Polish"),
+    ("cs", "Czech"),
+    ("uk", "Ukrainian"),
+    ("ru", "Russian"),
+    ("tr", "Turkish"),
+    ("el", "Greek"),
+    ("he", "Hebrew"),
+    ("ar", "Arabic"),
+    ("hi", "Hindi"),
+    ("zh", "Chinese"),
+    ("ja", "Japanese"),
+    ("ko", "Korean"),
+    ("id", "Indonesian"),
+];
+
+fn capitalised(word: &str) -> String {
+    let mut letters = word.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+/// A Kokoro voice id as a name: `af_heart` is "Heart (American, female)".
+/// Ids that do not follow Kokoro's pattern are shown as they are.
+pub fn voice_label(id: &str) -> String {
+    let Some((prefix, name)) = id.split_once('_') else {
+        return id.to_string();
+    };
+    let mut letters = prefix.chars();
+    let (Some(language), Some(gender), None) = (letters.next(), letters.next(), letters.next())
+    else {
+        return id.to_string();
+    };
+    let language = match language {
+        'a' => "American",
+        'b' => "British",
+        'e' => "Spanish",
+        'f' => "French",
+        'h' => "Hindi",
+        'i' => "Italian",
+        'j' => "Japanese",
+        'p' => "Portuguese",
+        'z' => "Chinese",
+        _ => return id.to_string(),
+    };
+    let gender = match gender {
+        'f' => "female",
+        'm' => "male",
+        _ => return id.to_string(),
+    };
+    if name.is_empty() {
+        return id.to_string();
+    }
+    let name: Vec<String> = name.split('_').map(capitalised).collect();
+    format!("{} ({language}, {gender})", name.join(" "))
+}
+
+/// A Piper voice file as a name: `en_US-lessac-medium.onnx` is
+/// "Lessac (en_US, medium)".
+pub fn piper_label(file: &Path) -> String {
+    let stem = file
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let parts: Vec<&str> = stem.split('-').collect();
+    match parts.as_slice() {
+        [language, name, quality] if !name.is_empty() => {
+            let name: Vec<String> = name.split('_').map(capitalised).collect();
+            format!("{} ({language}, {quality})", name.join(" "))
+        }
+        _ if stem == "voice" => "Default voice".to_string(),
+        _ => stem,
+    }
+}
+
+/// Makes sure the value in use can be seen in its picker, even when it is
+/// not among the choices found (a device that is unplugged, say).
+fn with_current(
+    mut choices: Vec<Choice>,
+    current: &str,
+    label: impl FnOnce() -> String,
+) -> Vec<Choice> {
+    if !choices.iter().any(|choice| choice.value == current) {
+        choices.push(Choice::new(current, label()));
+    }
+    choices
+}
+
+fn voice_choices(ids: &[String], current: &str) -> Vec<Choice> {
+    let choices = ids
+        .iter()
+        .map(|id| Choice::new(id, voice_label(id)))
+        .collect();
+    with_current(choices, current, || voice_label(current))
+}
+
+fn piper_choices(default: &Path, found: Vec<PathBuf>, current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", piper_label(default))];
+    for file in found {
+        if file != default {
+            choices.push(Choice::new(file.to_string_lossy(), piper_label(&file)));
+        }
+    }
+    with_current(choices, current, || piper_label(Path::new(current)))
+}
+
+fn device_choices(devices: &[alwaysbot_audio::devices::AudioDevice], current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", alwaysbot_audio::devices::SYSTEM_DEFAULT)];
+    choices.extend(
+        devices
+            .iter()
+            .filter(|device| !device.name.is_empty())
+            .map(|device| Choice::new(&device.name, &device.label)),
+    );
+    // The configuration may name a device the readable way.
+    if choices
+        .iter()
+        .any(|choice| choice.label.eq_ignore_ascii_case(current))
+    {
+        return choices;
+    }
+    with_current(choices, current, || format!("{current} (not connected)"))
+}
+
+/// The value a device picker shows for what the configuration holds.
+fn device_value(choices: &[Choice], configured: &str) -> String {
+    choices
+        .iter()
+        .find(|choice| choice.value == configured || choice.label.eq_ignore_ascii_case(configured))
+        .map_or_else(|| configured.to_string(), |choice| choice.value.clone())
+}
+
+fn language_choices(current: &str) -> Vec<Choice> {
+    let choices = LANGUAGES
+        .iter()
+        .map(|(code, name)| Choice::new(*code, *name))
+        .collect();
+    with_current(choices, current, || current.to_string())
+}
+
+/// The `.onnx` files in a folder, sorted.
+fn onnx_files(folder: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "onnx"))
+        .collect();
+    files.sort();
+    files
+}
+
+impl Choices {
+    /// Looks at what this computer offers: its sound devices, the speech
+    /// server's voices and the Piper voices that were downloaded.
+    pub fn gather(paths: &Paths, config: &Config) -> Self {
+        let voice = &config.voice;
+        let from_server = alwaysbot_audio::server::voices(&voice.server);
+        let voices_from_server = from_server.is_some();
+        let ids =
+            from_server.unwrap_or_else(|| USUAL_VOICES.iter().map(|id| id.to_string()).collect());
+        let default_piper = paths.home.join("models").join("voice.onnx");
+        let piper = voice
+            .voice_model
+            .as_ref()
+            .map(|path| path.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let devices = alwaysbot_audio::devices::list();
+        Self {
+            brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
+            voice_engines: VoiceEngine::ALL.iter().map(|e| e.as_str()).collect(),
+            personas: Persona::ALL
+                .iter()
+                .map(|persona| PersonaChoice {
+                    name: persona.as_str(),
+                    summary: persona.summary(),
+                    personality: persona.personality(),
+                })
+                .collect(),
+            voices: voice_choices(&ids, &voice.server.voice),
+            voices_from_server,
+            piper_voices: piper_choices(
+                &default_piper,
+                onnx_files(&paths.home.join("models")),
+                &piper,
+            ),
+            microphones: device_choices(
+                &devices.inputs,
+                voice.input_device.as_deref().unwrap_or_default(),
+            ),
+            speakers: device_choices(
+                &devices.outputs,
+                voice.output_device.as_deref().unwrap_or_default(),
+            ),
+            languages: language_choices(&voice.language),
+        }
+    }
+}
+
+impl Settings {
+    /// Points the device pickers at the entries that stand for what the
+    /// configuration names, which may be a device's readable name.
+    pub fn matched_to(mut self, choices: &Choices) -> Self {
+        self.microphone = device_value(&choices.microphones, &self.microphone);
+        self.speakers = device_value(&choices.speakers, &self.speakers);
+        self
+    }
+
+    pub fn from_config(config: &Config) -> Self {
+        let quiet_hours: Vec<String> = config
+            .dnd
+            .quiet_hours
+            .iter()
+            .map(|hours| format!("{}-{}", hours.start, hours.end))
+            .collect();
+        Self {
+            name: config.bot.name.clone(),
+            personality: config.bot.personality.clone(),
+            easter_eggs: config.bot.easter_eggs,
+            follow_up: config.bot.follow_up,
+            brain: config.brain.kind.as_str().to_string(),
+            fallback: config
+                .brain
+                .fallback
+                .map(|kind| kind.as_str().to_string())
+                .unwrap_or_default(),
+            direct_url: config.brain.direct.base_url.clone(),
+            direct_model: config.brain.direct.model.clone(),
+            voice_engine: config.voice.engine.as_str().to_string(),
+            voice_name: config.voice.server.voice.clone(),
+            piper_voice: config
+                .voice
+                .voice_model
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            microphone: config.voice.input_device.clone().unwrap_or_default(),
+            speakers: config.voice.output_device.clone().unwrap_or_default(),
+            language: config.voice.language.clone(),
+            wake_threshold: config.voice.wake_threshold,
+            hotkey: config.voice.hotkey.clone(),
+            quiet_hours: quiet_hours.join(", "),
+        }
+    }
+
+    /// Writes the settings into `config`. Nothing is changed when any of
+    /// them is not acceptable; the error says which and why.
+    pub fn apply(&self, config: &mut Config) -> Result<(), String> {
+        let mut next = config.clone();
+
+        next.bot.name = self.name.trim().to_string();
+        let personality = self.personality.trim();
+        if personality.is_empty() {
+            return Err("the personality is empty; describe how the bot should behave".to_string());
+        }
+        next.bot.personality = personality.to_string();
+        next.bot.easter_eggs = self.easter_eggs;
+        next.bot.follow_up = self.follow_up;
+
+        next.brain.kind = BrainKind::from_str(&self.brain).map_err(|e| e.to_string())?;
+        next.brain.fallback = match self.fallback.trim() {
+            "" => None,
+            kind => Some(BrainKind::from_str(kind).map_err(|e| e.to_string())?),
+        };
+        let url = self.direct_url.trim();
+        if !(url.starts_with("http://") || url.starts_with("https://")) {
+            return Err("the model address must start with http:// or https://".to_string());
+        }
+        next.brain.direct.base_url = url.to_string();
+        let model = self.direct_model.trim();
+        if model.is_empty() {
+            return Err("the model name is empty".to_string());
+        }
+        next.brain.direct.model = model.to_string();
+
+        next.voice.engine = VoiceEngine::ALL
+            .into_iter()
+            .find(|engine| engine.as_str() == self.voice_engine)
+            .ok_or_else(|| format!("unknown voice engine '{}'", self.voice_engine))?;
+        let voice = self.voice_name.trim();
+        if voice.is_empty() {
+            return Err("the voice name is empty".to_string());
+        }
+        next.voice.server.voice = voice.to_string();
+        let chosen = |text: &str| Some(text.trim().to_string()).filter(|text| !text.is_empty());
+        next.voice.voice_model = chosen(&self.piper_voice).map(PathBuf::from);
+        next.voice.input_device = chosen(&self.microphone);
+        next.voice.output_device = chosen(&self.speakers);
+        let language = self.language.trim();
+        if language.is_empty() {
+            return Err("the language is empty; use a code such as en".to_string());
+        }
+        next.voice.language = language.to_string();
+        next.voice.wake_threshold = self.wake_threshold;
+        next.voice.hotkey = self.hotkey.trim().to_string();
+
+        next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
+
+        next.validate().map_err(|e| e.to_string())?;
+        *config = next;
+        Ok(())
+    }
+}
+
+fn parse_quiet_hours(text: &str) -> Result<Vec<QuietHours>, String> {
+    text.split([',', ';', '\n'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (start, end) = part
+                .split_once('-')
+                .ok_or_else(|| format!("'{part}' is not a period; write it like 22:00-07:00"))?;
+            let hours = QuietHours {
+                start: start.trim().to_string(),
+                end: end.trim().to_string(),
+            };
+            hours.validate()?;
+            Ok(hours)
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_round_trip_through_the_configuration() {
+        let mut config = Config::default();
+        config.dnd.quiet_hours = vec![QuietHours {
+            start: "22:00".to_string(),
+            end: "07:00".to_string(),
+        }];
+        let before = config.clone();
+        let settings = Settings::from_config(&config);
+        assert_eq!(settings.quiet_hours, "22:00-07:00");
+        assert_eq!(settings.fallback, "");
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config, before);
+    }
+
+    #[test]
+    fn changes_reach_the_configuration_and_leave_the_rest_alone() {
+        let mut config = Config::default();
+        config.memory.history_turns = 3;
+        let mut settings = Settings::from_config(&config);
+        settings.name = " Pixel ".to_string();
+        settings.personality = "You are terse.".to_string();
+        settings.brain = "direct".to_string();
+        settings.fallback = "claude-code".to_string();
+        settings.direct_model = "gemma4:e4b".to_string();
+        settings.voice_engine = "piper".to_string();
+        settings.voice_name = "am_michael".to_string();
+        settings.microphone = "plughw:CARD=Webcam,DEV=0".to_string();
+        settings.piper_voice = "/voices/en_GB-alba-medium.onnx".to_string();
+        settings.hotkey = String::new();
+        settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
+        settings.apply(&mut config).unwrap();
+
+        assert_eq!(config.bot.name, "Pixel");
+        assert_eq!(config.bot.personality, "You are terse.");
+        assert_eq!(config.brain.kind, BrainKind::Direct);
+        assert_eq!(config.brain.fallback, Some(BrainKind::ClaudeCode));
+        assert_eq!(config.brain.direct.model, "gemma4:e4b");
+        assert_eq!(config.voice.engine, VoiceEngine::Piper);
+        assert_eq!(config.voice.server.voice, "am_michael");
+        assert_eq!(
+            config.voice.input_device.as_deref(),
+            Some("plughw:CARD=Webcam,DEV=0")
+        );
+        assert_eq!(config.voice.output_device, None);
+        assert_eq!(
+            config.voice.voice_model,
+            Some(PathBuf::from("/voices/en_GB-alba-medium.onnx"))
+        );
+        assert_eq!(config.voice.hotkey, "");
+        assert_eq!(config.dnd.quiet_hours.len(), 2);
+        assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
+        assert_eq!(config.memory.history_turns, 3);
+    }
+
+    #[test]
+    fn a_bad_value_changes_nothing_and_says_why() {
+        let config = Config::default();
+        let reject = |change: fn(&mut Settings), expected: &str| {
+            let mut settings = Settings::from_config(&config);
+            change(&mut settings);
+            let mut edited = config.clone();
+            let error = settings.apply(&mut edited).unwrap_err();
+            assert!(error.contains(expected), "{error}");
+            assert_eq!(edited, config);
+        };
+        reject(|s| s.name = "  ".to_string(), "name");
+        reject(|s| s.personality = String::new(), "personality");
+        reject(|s| s.brain = "telepathy".to_string(), "unknown brain");
+        reject(|s| s.fallback = s.brain.clone(), "fallback");
+        reject(|s| s.direct_url = "localhost:11434".to_string(), "http://");
+        reject(|s| s.voice_engine = "opera".to_string(), "voice engine");
+        reject(|s| s.wake_threshold = 1.5, "wake_threshold");
+        reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");
+        reject(|s| s.quiet_hours = "25:00-07:00".to_string(), "time of day");
+    }
+
+    #[test]
+    fn voices_have_names_people_can_read() {
+        assert_eq!(voice_label("af_heart"), "Heart (American, female)");
+        assert_eq!(voice_label("bm_george"), "George (British, male)");
+        assert_eq!(voice_label("jf_alpha"), "Alpha (Japanese, female)");
+        assert_eq!(voice_label("alloy"), "alloy");
+        assert_eq!(voice_label("my_voice"), "my_voice");
+        assert_eq!(voice_label("xx_"), "xx_");
+        for id in USUAL_VOICES {
+            assert_ne!(voice_label(id), id);
+        }
+        assert_eq!(
+            piper_label(Path::new("/m/en_US-lessac-medium.onnx")),
+            "Lessac (en_US, medium)"
+        );
+        assert_eq!(piper_label(Path::new("/m/voice.onnx")), "Default voice");
+        assert_eq!(piper_label(Path::new("/m/custom.onnx")), "custom");
+    }
+
+    #[test]
+    fn pickers_always_show_the_value_in_use() {
+        let ids = vec!["af_heart".to_string()];
+        let voices = voice_choices(&ids, "zz_custom");
+        assert_eq!(voices.len(), 2);
+        assert_eq!(voices[1], Choice::new("zz_custom", "zz_custom"));
+        assert_eq!(voice_choices(&ids, "af_heart").len(), 1);
+
+        let languages = language_choices("cy");
+        assert_eq!(languages[0], Choice::new("en", "English"));
+        assert_eq!(languages.last().unwrap().value, "cy");
+
+        let default = Path::new("/home/models/voice.onnx");
+        let found = vec![
+            PathBuf::from("/home/models/en_GB-alba-medium.onnx"),
+            default.to_path_buf(),
+        ];
+        let piper = piper_choices(default, found, "");
+        assert_eq!(piper[0], Choice::new("", "Default voice"));
+        assert_eq!(piper[1].label, "Alba (en_GB, medium)");
+        assert_eq!(piper.len(), 2);
+    }
+
+    #[test]
+    fn devices_are_picked_by_readable_name() {
+        use alwaysbot_audio::devices::AudioDevice;
+        let devices = vec![
+            AudioDevice {
+                name: String::new(),
+                label: "System default".to_string(),
+            },
+            AudioDevice {
+                name: "plughw:CARD=Webcam,DEV=0".to_string(),
+                label: "USB Webcam".to_string(),
+            },
+        ];
+        let choices = device_choices(&devices, "");
+        assert_eq!(choices[0], Choice::new("", "System default"));
+        assert_eq!(
+            choices[1],
+            Choice::new("plughw:CARD=Webcam,DEV=0", "USB Webcam")
+        );
+        assert_eq!(choices.len(), 2);
+
+        // A device named the readable way in the file selects its entry.
+        let by_label = device_choices(&devices, "usb webcam");
+        assert_eq!(by_label.len(), 2);
+        assert_eq!(
+            device_value(&by_label, "usb webcam"),
+            "plughw:CARD=Webcam,DEV=0"
+        );
+
+        let gone = device_choices(&devices, "plughw:CARD=Old,DEV=0");
+        assert_eq!(gone[2].label, "plughw:CARD=Old,DEV=0 (not connected)");
+    }
+
+    #[test]
+    fn choices_cover_every_brain_engine_and_persona() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        // Nothing listens here, so the usual voices are offered.
+        config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        let choices = Choices::gather(&paths, &config);
+        assert_eq!(choices.brains.len(), BrainKind::ALL.len());
+        assert!(choices.voice_engines.contains(&"auto"));
+        assert!(choices.personas.iter().any(|p| p.name == "grumpy"));
+        assert!(!choices.voices_from_server);
+        assert_eq!(choices.voices.len(), USUAL_VOICES.len());
+        assert_eq!(choices.piper_voices.len(), 1);
+        assert_eq!(choices.microphones[0].label, "System default");
+    }
+}

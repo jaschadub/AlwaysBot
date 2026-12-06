@@ -447,6 +447,9 @@ body {
   line-height: 1;
   cursor: pointer;
 }
+#buttons button[hidden] {
+  display: none;
+}
 #buttons button:hover {
   background: rgb(255 255 255 / 18%);
 }
@@ -562,6 +565,20 @@ input:focus-visible {
   background: #14161c;
   color: var(--text);
   font: inherit;
+}
+#settings {
+  flex: none;
+  width: 36px;
+  padding: 0;
+  border: 1px solid #343846;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dim);
+  font-size: 16px;
+  cursor: pointer;
+}
+#settings:hover {
+  color: var(--text);
 }
 #send {
   padding: 8px 12px;

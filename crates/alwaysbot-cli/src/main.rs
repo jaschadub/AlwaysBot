@@ -73,7 +73,11 @@ enum Command {
         action: WakeAction,
     },
     /// List the microphones and speakers the bot can use
-    Devices,
+    Devices {
+        /// Also list every name ALSA offers (hw:, plughw:, dmix: and so on)
+        #[arg(long)]
+        all: bool,
+    },
     /// Do not disturb: no wake word, no talking
     Dnd {
         #[command(subcommand)]
@@ -558,31 +562,83 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Wake {
             action: WakeAction::Train { recordings },
         } => voice::train_wake_word(&paths, &config, recordings)?,
-        Command::Devices => {
-            println!("Microphones:");
-            for name in alwaysbot_audio::devices::input_names() {
-                println!("  {name}");
-            }
-            println!("Speakers:");
-            for name in alwaysbot_audio::devices::output_names() {
-                println!("  {name}");
-            }
-        }
+        Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
         Command::Symbiont { action } => symbiont(&paths, &config, action)?,
         Command::Doctor => {
-            let problems = doctor::run(&paths, &config);
-            if problems > 0 {
-                println!("{problems} problem(s) found.");
+            let report = doctor::run(&paths, &config).await;
+            println!("{}", report.summary());
+            if report.problems > 0 {
                 return Ok(ExitCode::FAILURE);
             }
-            println!("Everything looks good.");
         }
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// What `alwaysbot devices` prints.
+fn devices_report(config: &Config, all: bool) -> String {
+    use alwaysbot_audio::devices::{self, AudioDevice};
+    use std::fmt::Write as _;
+
+    fn section(out: &mut String, title: &str, key: &str, list: &[AudioDevice], chosen: &str) {
+        let _ = writeln!(out, "{title}:");
+        if list.is_empty() {
+            let _ = writeln!(out, "  none found");
+        }
+        let width = list.iter().map(|d| d.label.len()).max().unwrap_or(0);
+        for device in list {
+            let current = device.name == chosen || device.label.eq_ignore_ascii_case(chosen);
+            let mark = if current { "*" } else { " " };
+            if device.name.is_empty() {
+                let _ = writeln!(out, "{mark} {}", device.label);
+            } else {
+                let _ = writeln!(
+                    out,
+                    "{mark} {:width$}   {key} = \"{}\"",
+                    device.label, device.label
+                );
+            }
+        }
+    }
+
+    let found = devices::list();
+    let chosen = |setting: &Option<String>| setting.clone().unwrap_or_default();
+    let mut out = String::new();
+    section(
+        &mut out,
+        "Microphones",
+        "input_device",
+        &found.inputs,
+        &chosen(&config.voice.input_device),
+    );
+    section(
+        &mut out,
+        "Speakers",
+        "output_device",
+        &found.outputs,
+        &chosen(&config.voice.output_device),
+    );
+    let _ = writeln!(
+        out,
+        "\n* is in use. The system default follows your desktop's sound settings and is\n\
+         usually the right choice. To pick another, put the line shown next to it under\n\
+         [voice] in the configuration file, or choose it in the desktop face's settings."
+    );
+    if all {
+        let _ = writeln!(out, "\nEvery microphone name ALSA offers:");
+        for name in devices::input_names() {
+            let _ = writeln!(out, "  {name}");
+        }
+        let _ = writeln!(out, "Every speaker name ALSA offers:");
+        for name in devices::output_names() {
+            let _ = writeln!(out, "  {name}");
+        }
+    }
+    out
 }
 
 #[tokio::main]

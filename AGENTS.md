@@ -77,7 +77,9 @@ Use a throwaway home so your own setup is untouched:
    model and a Piper voice; see the README): `doctor`, then `wake train`,
    then `listen`. `face` picks voice up by itself once those files
    exist (`face --voice` explains what is missing): check the wake word, a
-   spoken answer, Ctrl+L, Ctrl+O and Esc while it talks.
+   spoken answer, Ctrl+L, Ctrl+O and Esc while it talks. For Kokoro start
+   a speech server (README, "Which voice"); `doctor` says which engine will
+   speak.
 
 `alwaysbot doctor` reports what is missing at every level.
 
@@ -125,11 +127,22 @@ Check current model listings before changing the default; they move fast.
   `chat` events and the page shows them. Its crate has its own, newer
   `rust-version` because Tauri needs it. Keep the page free of inline
   scripts and styles (the content security policy forbids them).
+- The settings window edits a small, flat view of the configuration
+  (`alwaysbot-desktop/src/settings.rs`). Checking happens in Rust, a bad
+  value changes nothing, and saving restarts the engine with the file as it
+  is on disk. A new setting needs a field there, in `ui/settings.html` and in
+  the lists at the top of `ui/settings.js`.
 - Front ends with their own event loop get voice through `VoiceLink`
-  (`alwaysbot-cli/src/voice.rs`): it owns the wake word, recording, speech
+  (`alwaysbot-audio/src/link.rs`): it owns the wake word, recording, speech
   recognition and speech output but never the brain, and is built from trait
-  objects so tests run it with fakes. `alwaysbot listen` still has its own
-  loop.
+  objects so tests run it with the stand-ins in `alwaysbot_audio::testing`.
+  `alwaysbot listen` still has its own loop.
+- Interrupting: the state machine goes back to listening on the wake word or
+  push-to-talk even while thinking or speaking. A front end that sees the
+  link listening while a reply is in flight drops that reply. Keep both
+  halves when touching either.
+- Speech engines implement `Synth`. The speech server client must not use a
+  proxy for a server on this machine.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -144,12 +157,31 @@ Check current model listings before changing the default; they move fast.
 - The repository is public. Keep personal details, tokens, private paths and
   email addresses out of commits, issues and pull requests.
 
+## Desktop window notes
+
+- The face window is resizable in name only: its smallest and largest size
+  are both set to the size wanted (`fix_size` in the desktop crate). A GTK
+  window marked not resizable ignores later size changes and takes its
+  content's natural size, which made the window far too large on Wayland.
+- `set_click_areas` sets the GTK input shape from the page's visible parts,
+  so the see-through area lets clicks through.
+- `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
+  --talk` and friends reach the running face, and a second start shows the
+  first. On Wayland the app does not register the global hotkey (it would
+  never fire) and says so in the chat and the settings.
+- Audio device probing runs with the process's error output switched off
+  (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
+- Tested on X11 under a virtual display only. Wayland behaviour comes from
+  user reports.
+
 ## Status and roadmap
 
 Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
-voice, the desktop window with chat and tray (text only so far), and the
-voice loop itself (new, little tested on real hardware).
+voice, the desktop window with chat, tray, voice and settings, Kokoro through
+a local speech server next to Piper, interrupting by wake word, button and
+hotkey, and the voice loop itself (all voice is little tested on real
+hardware).
 
-Next: voice and settings in the desktop window, packaging, coding agents as Symbiont managed
+Next: packaging, open-microphone interrupting with echo cancellation, coding agents as Symbiont managed
 agents, an "ask first" permissions preset, more tools for local services.

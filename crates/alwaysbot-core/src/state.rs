@@ -136,8 +136,10 @@ impl Machine {
                 self.state = S::Listening;
                 vec![Effect::Chime, Effect::StartCapture]
             }
-            // Barge-in: talking over the bot interrupts it.
-            (S::Speaking, E::WakeWord | E::PushToTalk) => {
+            // Barge-in: talking over the bot interrupts it, also while the
+            // reply is still being worked out. The front end drops that
+            // reply when it sees the bot listening again.
+            (S::Thinking | S::Speaking, E::WakeWord | E::PushToTalk) => {
                 self.state = S::Listening;
                 vec![Effect::StopSpeaking, Effect::Chime, Effect::StartCapture]
             }
@@ -195,6 +197,23 @@ impl Machine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_wake_word_interrupts_thinking_and_speaking() {
+        for started in [false, true] {
+            let mut m = Machine::new(false);
+            m.on(Event::PushToTalk);
+            m.on(Event::SpeechCaptured);
+            if started {
+                m.on(Event::ReplyStarted);
+            }
+            assert_eq!(
+                m.on(Event::WakeWord),
+                vec![Effect::StopSpeaking, Effect::Chime, Effect::StartCapture]
+            );
+            assert_eq!(m.state(), State::Listening);
+        }
+    }
 
     #[test]
     fn full_turn_with_follow_up() {

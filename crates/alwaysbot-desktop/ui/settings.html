@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AlwaysBot settings</title>
+    <link rel="stylesheet" href="settings.css" />
+  </head>
+  <body>
+    <form id="form" autocomplete="off" novalidate>
+      <fieldset>
+        <legend>Your bot</legend>
+        <label for="name">Name</label>
+        <input id="name" type="text" maxlength="32" required />
+        <p class="hint">
+          The wake phrase follows the name. After renaming, teach it again with
+          <code>alwaysbot wake train</code>.
+        </p>
+
+        <label for="persona">Personality</label>
+        <select id="persona">
+          <option value="">Keep what is written below</option>
+        </select>
+        <textarea id="personality" rows="5" aria-label="Personality, in your own words"></textarea>
+
+        <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs</label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Brain</legend>
+        <label for="brain">Who answers</label>
+        <select id="brain"></select>
+        <label for="fallback">If that one is not running</label>
+        <select id="fallback">
+          <option value="">Nobody; say so</option>
+        </select>
+        <div id="direct">
+          <label for="direct_url">Model address</label>
+          <input id="direct_url" type="url" />
+          <label for="direct_model">Model</label>
+          <input id="direct_model" type="text" />
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Voice</legend>
+        <label for="voice_engine">Speaks with</label>
+        <select id="voice_engine"></select>
+        <div id="server_voice">
+          <label for="voice_name">Voice</label>
+          <select id="voice_name"></select>
+          <p class="hint" id="voice_hint"></p>
+        </div>
+        <div id="piper_voice_row">
+          <label for="piper_voice">Piper voice</label>
+          <select id="piper_voice"></select>
+          <p class="hint">
+            Voices are the <code>.onnx</code> files in the <code>models</code> folder next to the
+            configuration file.
+          </p>
+        </div>
+        <label for="microphone">Microphone</label>
+        <select id="microphone"></select>
+        <label for="speakers">Speakers</label>
+        <select id="speakers"></select>
+        <p class="hint">
+          The system default follows your desktop's sound settings and is usually the right
+          choice.
+        </p>
+        <label for="language">Language you speak</label>
+        <select id="language"></select>
+        <p class="hint">
+          Other languages than English need a speech recognition model that is not English-only
+          (a file without <code>.en</code> in its name).
+        </p>
+        <label for="wake_threshold">
+          Wake word strictness <output id="wake_value" for="wake_threshold"></output>
+        </label>
+        <input id="wake_threshold" type="range" min="0" max="1" step="0.05" />
+        <p class="hint">Higher if it wakes by accident, lower if it ignores you.</p>
+        <label class="check">
+          <input id="follow_up" type="checkbox" /> Keep listening after a reply
+        </label>
+        <label for="hotkey">Hotkey to talk or interrupt</label>
+        <input id="hotkey" type="text" placeholder="none" />
+        <p class="hint">
+          A new hotkey works after AlwaysBot is restarted. A key bound to
+          <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
+        </p>
+        <p class="notice" id="hotkey_notice" hidden></p>
+      </fieldset>
+
+      <fieldset id="desktop_notes" hidden>
+        <legend>This desktop</legend>
+        <p class="notice" id="window_notice"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Do not disturb</legend>
+        <label for="quiet_hours">Quiet hours, every day</label>
+        <input id="quiet_hours" type="text" placeholder="22:00-07:00, 13:00-14:00" />
+      </fieldset>
+
+      <footer>
+        <p id="status" role="status" aria-live="polite"></p>
+        <button id="save" type="submit">Save</button>
+      </footer>
+    </form>
+    <script src="settings.js"></script>
+  </body>
+</html>

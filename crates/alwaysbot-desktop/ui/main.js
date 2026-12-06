@@ -20,16 +20,37 @@
   const toggle = document.getElementById("toggle");
   const dndButton = document.getElementById("dnd");
   const hideButton = document.getElementById("hide");
+  const stopButton = document.getElementById("stop");
+  const talkButton = document.getElementById("talk");
+  const muteButton = document.getElementById("mute");
 
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
 
   let busy = false;
+  let stoppable = false;
   let expanded = false;
   // The chat entry the reply is streaming into.
   let streaming = null;
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
+
+  // Only the parts that can be seen take clicks; the see-through rest of the
+  // window lets them through to whatever is underneath. With the chat open
+  // the whole window is in use.
+  const SOLID = ["head", "caption", "bubble"].map((id) => document.getElementById(id));
+  let lastAreas = "";
+  function updateClickAreas() {
+    const areas = expanded
+      ? []
+      : SOLID.map((part) => part.getBoundingClientRect())
+          .filter((box) => box.width > 0 && box.height > 0)
+          .map((box) => ({ x: box.x, y: box.y, width: box.width, height: box.height }));
+    const key = JSON.stringify(areas);
+    if (key === lastAreas) return;
+    lastAreas = key;
+    call("set_click_areas", { areas });
+  }
 
   function showFace(view) {
     const classes = [`mood-${view.mood}`];
@@ -42,11 +63,26 @@
     extra.textContent = EXTRAS[view.mood] ?? "";
     nameLabel.textContent = view.name;
     document.title = view.name;
-    doing.textContent = view.dnd ? `· do not disturb (${view.dnd})` : `· ${view.doing}`;
+    const muted = Boolean(view.voice?.muted);
+    doing.textContent = view.dnd
+      ? `· do not disturb (${view.dnd})`
+      : `· ${view.doing}${muted ? " · mic off" : ""}`;
+
+    // Voice controls only make sense when the bot can hear and speak.
+    talkButton.hidden = !view.voice;
+    muteButton.hidden = !view.voice;
+    muteButton.setAttribute("aria-pressed", String(muted));
+    muteButton.title = muted ? "Microphone on" : "Microphone off";
+    if (view.voice) {
+      talkButton.title = `Talk now (or say "${view.voice.wake_phrase}")`;
+    }
+    stopButton.hidden = !view.stoppable;
+    stoppable = view.stoppable;
     dndButton.setAttribute("aria-pressed", String(Boolean(view.dnd)));
 
     busy = view.busy;
     sendButton.textContent = busy ? "Stop" : "Send";
+    updateClickAreas();
   }
 
   function addLine(kind, text) {
@@ -92,6 +128,9 @@
     app.classList.toggle("collapsed", !open);
     toggle.setAttribute("aria-expanded", String(open));
     toggle.title = open ? "Close chat" : "Open chat";
+    // Growing: take clicks everywhere first. Shrinking: the areas follow
+    // once the page has settled at its new size.
+    if (open) updateClickAreas();
     call("set_expanded", { expanded: open });
     if (open) {
       input.focus();
@@ -104,6 +143,10 @@
     setExpanded(!expanded);
   });
   dndButton.addEventListener("click", () => call("toggle_dnd"));
+  document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  stopButton.addEventListener("click", () => call("cancel"));
+  talkButton.addEventListener("click", () => call("talk"));
+  muteButton.addEventListener("click", () => call("toggle_mute"));
   hideButton.addEventListener("click", () => call("hide"));
   face.addEventListener("mousedown", () => call("touch"));
   face.addEventListener("dblclick", () => setExpanded(!expanded));
@@ -131,7 +174,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (busy) call("cancel");
+      if (busy || stoppable) call("cancel");
       else setExpanded(false);
       return;
     }
@@ -143,10 +186,22 @@
     }
   });
 
+  new ResizeObserver(updateClickAreas).observe(document.body);
+  for (const part of SOLID) new ResizeObserver(updateClickAreas).observe(part);
+  window.addEventListener("resize", updateClickAreas);
+
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", () => setExpanded(true));
 
+  // Things this desktop does not let the app do, said once in the chat.
+  invoke("startup_notes")
+    .then((notes) => {
+      for (const note of notes) addLine("note", `(${note})`);
+    })
+    .catch((error) => console.error("startup_notes", error));
+
   // Ask for the face now that someone is listening.
   call("refresh");
+  updateClickAreas();
 })();

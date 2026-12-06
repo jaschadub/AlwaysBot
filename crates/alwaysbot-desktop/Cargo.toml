@@ -17,11 +17,15 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+alwaysbot-audio = { path = "../alwaysbot-audio" }
 alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }
 anyhow.workspace = true
+# The same GTK the window toolkit uses, for the click-through area.
+gtk = "0.19"
 serde.workspace = true
 tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
 tokio.workspace = true
 uuid.workspace = true
 
