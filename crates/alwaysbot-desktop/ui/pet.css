@@ -170,10 +170,12 @@ body.pet-page {
 }
 #pet.act-walk .leg.right,
 #pet.act-climb .leg.right {
-  animation: swing 0.5s ease-in-out infinite reverse;
+  /* Half a step behind the other side: the keyframes are symmetric, so
+     "reverse" would move both sides together. */
+  animation: swing 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-walk .arm.left {
-  animation: swing 0.5s ease-in-out infinite reverse;
+  animation: swing 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-walk .arm.right {
   animation: swing 0.5s ease-in-out infinite;
@@ -212,7 +214,7 @@ body.pet-page {
   animation: reach 0.5s ease-in-out infinite;
 }
 #pet.act-climb .arm.right {
-  animation: reach 0.5s ease-in-out infinite reverse;
+  animation: reach 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-climb .head {
   transform: rotate(-8deg);
@@ -511,7 +513,7 @@ body.pet-page {
   animation: flap 0.25s ease-in-out 0s 12;
 }
 #pet.trick-bounce .arm.right {
-  animation: flap 0.25s ease-in-out 0s 12 reverse;
+  animation: flap 0.25s ease-in-out 0s 12;
   scale: -1 1;
 }
 #pet.trick-wiggle .rig {
