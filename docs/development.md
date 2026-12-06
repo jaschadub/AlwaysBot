@@ -20,14 +20,4 @@ cargo test --locked --workspace
 See [AGENTS.md](../AGENTS.md) for the layout in more depth, the conventions
 and how to test by hand.
 
-## Roadmap
-
-- Packages in a package repository, so updates come by themselves.
-- Pet mode: more tricks and moves, and checked on more desktops. The
-  chosen character in the face's window too, not only when roaming.
-- Voice polish: a download helper for models, in-process
-  speech output.
-- Coding agents run as Symbiont managed agents, inside the sandbox.
-- Asking first from the terminal face and `alwaysbot chat`, not only the
-  desktop face.
-- macOS and Windows.
+What comes next is in the [roadmap](roadmap.md).
