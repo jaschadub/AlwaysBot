@@ -8,11 +8,14 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["devices", "wake-rustpotter", "stt-whisper"]
+default = ["devices", "wake-rustpotter", "stt-whisper", "echo-cancel"]
 # Microphone capture and speaker playback.
 devices = ["dep:cpal", "dep:gag"]
 # Wake word detection with rustpotter.
 wake-rustpotter = ["dep:rustpotter"]
+# Echo cancellation (WebRTC AEC3, pure Rust), so the user can talk over
+# the bot on speakers.
+echo-cancel = ["dep:sonora"]
 # Speech recognition with whisper.cpp.
 stt-whisper = ["dep:whisper-rs"]
 
@@ -26,6 +29,7 @@ gag = { version = "1", optional = true }
 rustpotter = { version = "3", optional = true }
 reqwest = { workspace = true, features = ["blocking"] }
 serde_json.workspace = true
+sonora = { version = "0.3", optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }

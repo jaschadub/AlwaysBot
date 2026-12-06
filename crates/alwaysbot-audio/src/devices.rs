@@ -8,6 +8,7 @@ use std::time::Duration;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{Device, SampleFormat, Stream, StreamConfig};
 
+use crate::echo::{EchoCanceller, EchoTap};
 use crate::resample::Resampler;
 use crate::speech::{Pcm, Player};
 use crate::{AudioError, SAMPLE_RATE};
@@ -291,19 +292,51 @@ pub struct Microphone {
     pub note: Option<String>,
 }
 
+/// What the speakers played and the canceller that takes it out of the
+/// microphone's sound.
+pub type Echo = (EchoTap, Box<dyn EchoCanceller>);
+
 impl Microphone {
     /// Opens the microphone and sends mono 16 kHz frames to `frames` until
-    /// the returned value is dropped.
-    pub fn open(name: Option<&str>, frames: Sender<Vec<f32>>) -> Result<Self, AudioError> {
+    /// the returned value is dropped. With `echo`, what the speakers played
+    /// is taken out of the frames first.
+    pub fn open(
+        name: Option<&str>,
+        frames: Sender<Vec<f32>>,
+        echo: Option<Echo>,
+    ) -> Result<Self, AudioError> {
         let (device, note) = find(Direction::Capture, name)?;
         let supported = quietly(|| device.default_input_config()).map_err(device_error)?;
         let format = supported.sample_format();
         let config: StreamConfig = supported.into();
         let mut resampler = Resampler::new(config.sample_rate.0, config.channels, SAMPLE_RATE);
+        let mut send: Box<dyn FnMut(Vec<f32>) + Send> = match echo {
+            None => Box::new(move |frame| {
+                let _ = frames.send(frame);
+            }),
+            Some((tap, mut canceller)) => {
+                // The played sound is matched with the frame here, as it is
+                // recorded; cancelling runs on its own thread, away from the
+                // sound system's callback.
+                let (raw_tx, raw_rx) = std::sync::mpsc::channel::<(Vec<f32>, Vec<f32>)>();
+                std::thread::spawn(move || {
+                    for (recorded, played) in raw_rx {
+                        let clean = canceller.process(&recorded, &played);
+                        if !clean.is_empty() && frames.send(clean).is_err() {
+                            break;
+                        }
+                    }
+                });
+                Box::new(move |frame: Vec<f32>| {
+                    let played = tap.take(frame.len());
+                    let _ = raw_tx.send((frame, played));
+                })
+            }
+        };
         let mut deliver = move |samples: &[f32]| {
             let frame = resampler.process(samples);
             if !frame.is_empty() {
-                let _ = frames.send(frame);
+                send(frame);
             }
         };
         let on_error = |e| eprintln!("microphone error: {e}");
@@ -356,6 +389,8 @@ impl Microphone {
 /// Plays synthesised speech on the speakers.
 pub struct SpeakerPlayer {
     device: Device,
+    /// Gets a copy of everything played, for the echo canceller.
+    tap: Option<EchoTap>,
     /// Set when the named speakers could not be used and the system default
     /// took their place. Show it to the user.
     pub note: Option<String>,
@@ -365,7 +400,17 @@ impl SpeakerPlayer {
     pub fn new(device_name: Option<String>) -> Result<Self, AudioError> {
         // Found once: looking for a device by name tries every device.
         let (device, note) = find(Direction::Playback, device_name.as_deref())?;
-        Ok(Self { device, note })
+        Ok(Self {
+            device,
+            tap: None,
+            note,
+        })
+    }
+
+    /// Hands a copy of everything played to `tap`, for the echo canceller.
+    pub fn with_echo_tap(mut self, tap: EchoTap) -> Self {
+        self.tap = Some(tap);
+        self
     }
 }
 
@@ -393,6 +438,14 @@ impl Player for SpeakerPlayer {
             .collect();
         let mono = Resampler::new(audio.sample_rate, 1, config.sample_rate.0).process(&floats);
         let seconds = mono.len() as f32 / config.sample_rate.0 as f32;
+        // The same sound at the microphone's rate, handed to the tap as the
+        // speakers take it.
+        let tap = self.tap.clone();
+        let reference = match &tap {
+            Some(_) => Resampler::new(audio.sample_rate, 1, SAMPLE_RATE).process(&floats),
+            None => Vec::new(),
+        };
+        let mut tapped = 0usize;
 
         let position = Arc::new(Mutex::new(0usize));
         let done = Arc::new(AtomicBool::new(false));
@@ -406,6 +459,14 @@ impl Player for SpeakerPlayer {
                         let value = mono.get(*at).copied().unwrap_or(0.0);
                         frame.fill(value);
                         *at += 1;
+                    }
+                    if let Some(tap) = &tap {
+                        let upto = ((*at).min(mono.len()) as u64 * reference.len() as u64
+                            / mono.len().max(1) as u64) as usize;
+                        if upto > tapped {
+                            tap.push(&reference[tapped..upto]);
+                            tapped = upto;
+                        }
                     }
                     if *at >= mono.len() {
                         finished.store(true, Ordering::SeqCst);

@@ -26,6 +26,10 @@ pub enum Event {
     WakeWord,
     /// The user asked to talk by hand (double-click, hotkey, tray).
     PushToTalk,
+    /// The user started talking while the bot's voice was playing. That
+    /// can also be the answer to a typed question, while the machine is
+    /// idle.
+    TalkOver,
     /// The user finished an utterance and it was transcribed.
     SpeechCaptured,
     /// Nothing was said while listening.
@@ -144,6 +148,13 @@ impl Machine {
                 vec![Effect::StopSpeaking, Effect::Chime, Effect::StartCapture]
             }
 
+            // Talking over the bot: it stops and records what the user is
+            // already saying. No chime, it would land in the recording.
+            (S::Speaking | S::Idle, E::TalkOver) if !self.dnd && !self.mic_off => {
+                self.state = S::Listening;
+                vec![Effect::StopSpeaking, Effect::StartCapture]
+            }
+
             (S::Listening, E::SpeechCaptured) => {
                 self.state = S::Thinking;
                 vec![Effect::StopCapture]
@@ -213,6 +224,30 @@ mod tests {
             );
             assert_eq!(m.state(), State::Listening);
         }
+    }
+
+    #[test]
+    fn talking_over_the_bot_is_ignored_while_listening_or_thinking() {
+        let mut m = Machine::new(false);
+        m.on(Event::PushToTalk);
+        assert!(m.on(Event::TalkOver).is_empty());
+        m.on(Event::SpeechCaptured);
+        assert!(m.on(Event::TalkOver).is_empty());
+        assert_eq!(m.state(), State::Thinking);
+        m.on(Event::ReplyStarted);
+        assert_eq!(
+            m.on(Event::TalkOver),
+            [Effect::StopSpeaking, Effect::StartCapture]
+        );
+        assert_eq!(m.state(), State::Listening);
+
+        let mut m = Machine::new(false);
+        m.on(Event::PushToTalk);
+        m.on(Event::SpeechCaptured);
+        m.on(Event::ReplyStarted);
+        m.set_mic_off(true);
+        assert!(m.on(Event::TalkOver).is_empty());
+        assert_eq!(m.state(), State::Speaking);
     }
 
     #[test]

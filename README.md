@@ -37,7 +37,7 @@ AlwaysBot is the body. The brain is pluggable:
 
 ## Quick start
 
-Requires Rust 1.82 or newer for the command line program and the terminal
+Requires Rust 1.91 or newer for the command line program and the terminal
 face; the [desktop face](#on-the-desktop) needs Rust 1.92. Linux is the
 supported platform for now. The build needs ALSA headers, CMake and Clang:
 
@@ -172,8 +172,8 @@ tricks, driven by the same behaviour as the terminal face.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with
-  readable names), the wake word's strictness, the hotkey and quiet
-  hours. Saving takes effect at once; everything else stays in the
+  readable names), the wake word's strictness, talking over the bot and
+  echo cancelling, the hotkey and quiet hours. Saving takes effect at once; everything else stays in the
   configuration file.
 
 Building it needs Rust 1.92 or newer and the WebKitGTK libraries (Debian/Ubuntu:
@@ -380,6 +380,9 @@ list. `alwaysbot devices --all` prints every name ALSA offers.
 You never have to wait for the bot to finish. Any of these cuts it off, also
 while it is still thinking, and it listens to you instead:
 
+- just start talking while it speaks (`voice.talk_over`, on by default). It
+  stops and records what you say from your first word, no wake phrase
+  needed,
 - say the wake phrase,
 - press Ctrl+L in the terminal face, or the microphone button on the desktop
   face,
@@ -389,9 +392,31 @@ while it is still thinking, and it listens to you instead:
   Bind a key to it in your desktop's shortcut settings and you have a talk
   key that works everywhere, [Wayland](#wayland) included.
 
-Esc, or the stop button, just makes it quiet without listening. Interrupting
-by simply talking over it, with no wake phrase, is not there yet: the bot
-would hear itself through the speakers.
+Esc, or the stop button, just makes it quiet without listening.
+
+Talking over the bot works on speakers because AlwaysBot cancels its own
+echo: it knows what it plays and takes that sound out of what the microphone
+hears, with the echo canceller from WebRTC (AEC3) built in, so nothing needs
+setting up. The wake word hears through it too. With a headset, or when your
+desktop already cancels echo, turn `voice.echo_cancel` off (also in the
+settings). If the bot stops by itself while talking, raise
+`voice.talk_over_level` (0.04 by default); if it ignores you, lower it.
+`alwaysbot doctor` says whether talking over is on.
+
+PipeWire can also cancel echo for the whole desktop, which helps calls in
+other programs too. Load its module and make its devices the default:
+
+```sh
+pactl load-module module-echo-cancel aec_method=webrtc \
+  source_name=echo_cancel_source sink_name=echo_cancel_sink
+pactl set-default-source echo_cancel_source
+pactl set-default-sink echo_cancel_sink
+```
+
+Then set `echo_cancel = false` under `[voice]` so the echo is not cancelled
+twice. `pactl unload-module module-echo-cancel` undoes it; a file in
+`~/.config/pipewire/pipewire.conf.d/` makes it stay (see PipeWire's
+`module-echo-cancel` documentation).
 
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
 the bot wakes by accident, lower `speech_level` if it does not hear you, and
@@ -579,9 +604,7 @@ that Symbiont refused is never retried on another brain.
 
 - Packages to install the desktop face from.
 - Pet mode: more tricks and moves, and checked on more desktops.
-- Interrupting by just talking over the bot, with echo cancellation so it
-  does not hear itself.
-- Voice polish: echo handling, a download helper for models, in-process
+- Voice polish: a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
 - Tools that change things (switch a light, add a note), behind an "ask first"

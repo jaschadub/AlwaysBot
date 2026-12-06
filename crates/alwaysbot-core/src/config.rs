@@ -427,6 +427,17 @@ pub struct VoiceConfig {
     /// Idle time after which the bot falls asleep; 0 means never.
     #[serde(serialize_with = "tidy")]
     pub sleep_after_minutes: f32,
+    /// Take the bot's own voice out of what the microphone hears, so it
+    /// does not hear itself through the speakers. Turn it off with a
+    /// headset, or when the desktop's sound system cancels echo already.
+    pub echo_cancel: bool,
+    /// Start talking while the bot speaks and it stops to listen, without
+    /// the wake word. Needs echo cancellation or a headset.
+    pub talk_over: bool,
+    /// How loud (0 to 1) talking over the bot has to be. Raise it if the
+    /// bot stops by itself, lower it if it does not stop for you.
+    #[serde(serialize_with = "tidy")]
+    pub talk_over_level: f32,
 }
 
 impl Default for VoiceConfig {
@@ -449,6 +460,9 @@ impl Default for VoiceConfig {
             wait_seconds: 5.0,
             follow_up_seconds: 4.0,
             sleep_after_minutes: 10.0,
+            echo_cancel: true,
+            talk_over: true,
+            talk_over_level: 0.04,
         }
     }
 }
@@ -470,6 +484,7 @@ impl VoiceConfig {
         let unit = [
             ("wake_threshold", self.wake_threshold),
             ("speech_level", self.speech_level),
+            ("talk_over_level", self.talk_over_level),
         ];
         for (name, value) in unit {
             if !(0.0..=1.0).contains(&value) {
@@ -684,6 +699,9 @@ mod tests {
         let mut config = Config::default();
         config.voice.wake_threshold = 1.5;
         assert!(config.validate().is_err());
+        let mut config = Config::default();
+        config.voice.talk_over_level = -0.1;
+        assert!(config.validate().is_err());
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
@@ -708,6 +726,7 @@ mod tests {
         assert!(text.contains("temperature = 0.7\n"), "{text}");
         assert!(text.contains("speech_level = 0.02\n"), "{text}");
         assert!(text.contains("silence_seconds = 0.8\n"), "{text}");
+        assert!(text.contains("talk_over_level = 0.04\n"), "{text}");
         assert!(!text.contains("99999"), "{text}");
         assert!(!text.contains("00000"), "{text}");
         let back: Config = toml::from_str(&text).unwrap();

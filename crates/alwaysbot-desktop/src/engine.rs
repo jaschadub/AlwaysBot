@@ -487,7 +487,7 @@ pub fn run_blocking(
 mod tests {
     use super::*;
     use alwaysbot_audio::testing::{
-        spoken_request, FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth,
+        spoken_request, FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth, FRAME,
     };
     use alwaysbot_brain::{BrainError, BrainRequest};
     use tokio::sync::mpsc::UnboundedSender;
@@ -747,6 +747,61 @@ mod tests {
         let last = faces.last().unwrap();
         assert!(!last.stoppable);
         assert_ne!(last.mood, "listening");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn just_talking_over_the_bot_stops_it() {
+        let bench = bench();
+        let (link, microphone, synth) = link(&bench, "never mind", Duration::from_secs(1));
+        let brain = Scripted(&["One. ", "Two. ", "Three."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Send("count for me".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Half a second of the user talking, no wake word.
+            for _ in 0..5 {
+                microphone
+                    .send(VoiceInput::Frame(vec![0.3; FRAME]))
+                    .ok()
+                    .unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Cancel).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        assert_eq!(synth.said(), ["One."]);
+        let faces = faces(&updates);
+        let talking = faces.iter().position(|f| f.talking).unwrap();
+        let listening = faces.iter().position(|f| f.mood == "listening").unwrap();
+        assert!(talking < listening);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn talking_over_can_be_turned_off() {
+        let mut bench = bench();
+        bench.config.voice.talk_over = false;
+        let (link, microphone, synth) = link(&bench, "never mind", Duration::from_millis(300));
+        let brain = Scripted(&["One. ", "Two. "]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Send("count for me".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            for _ in 0..5 {
+                microphone
+                    .send(VoiceInput::Frame(vec![0.3; FRAME]))
+                    .ok()
+                    .unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(900)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        assert_eq!(synth.said(), ["One.", "Two."]);
+        assert!(!faces(&updates).iter().any(|f| f.mood == "listening"));
     }
 
     #[tokio::test(flavor = "multi_thread")]
