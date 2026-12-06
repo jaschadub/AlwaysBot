@@ -1,0 +1,135 @@
+name: Release
+
+# Builds the Linux packages, signs every file with cosign (keyless, through
+# GitHub's OIDC identity) and, for a version tag, attaches them to a draft
+# GitHub release. Started by hand, it builds and signs the same files and
+# keeps them as a workflow artifact only.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: "2.13.0"
+
+jobs:
+  build:
+    name: Build Linux packages
+    # The oldest supported runner, so the packages run on older glibc too.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install build dependencies
+        run: >
+          sudo apt-get update && sudo apt-get install -y
+          libasound2-dev cmake clang
+          libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+          patchelf libfuse2 rpm file
+
+      # No build cache here on purpose: release files are built from a clean
+      # state only.
+      - name: Build the packages
+        working-directory: crates/alwaysbot-desktop
+        env:
+          # Speech recognition built for any recent x86-64 processor, not
+          # just this runner's.
+          CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
+        # The command line program is built first (beforeBuildCommand in
+        # tauri.conf.json) and goes into the .deb and .rpm as well.
+        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+
+      - name: Collect the files
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir dist
+          cp target/release/bundle/deb/*.deb dist/
+          cp target/release/bundle/rpm/*.rpm dist/
+          cp target/release/bundle/appimage/*.AppImage dist/
+          tarball="alwaysbot-${version}-linux-x86_64"
+          mkdir "$tarball"
+          cp target/release/alwaysbot target/release/alwaysbot-desktop LICENSE README.md "$tarball/"
+          tar -czf "dist/${tarball}.tar.gz" "$tarball"
+          cd dist
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/
+          if-no-files-found: error
+
+  sign:
+    name: Sign and publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      # Only this job, which runs no project code, can get a signing identity
+      # or write the release.
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+
+      - name: Check the checksums
+        working-directory: dist
+        run: sha256sum -c SHA256SUMS
+
+      - uses: sigstore/cosign-installer@v4
+
+      - name: Sign every file
+        working-directory: dist
+        run: |
+          for file in *; do
+            cosign sign-blob --yes --bundle "${file}.sigstore.json" "$file"
+          done
+
+      - name: Verify the signatures
+        working-directory: dist
+        env:
+          IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
+        run: |
+          for file in $(ls | grep -v '\.sigstore\.json$'); do
+            cosign verify-blob "$file" \
+              --bundle "${file}.sigstore.json" \
+              --certificate-identity "$IDENTITY" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages-signed
+          path: dist/
+          if-no-files-found: error
+
+      - name: Attach to a draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/*
+          --repo "$GITHUB_REPOSITORY"
+          --draft --verify-tag --generate-notes
+          --title "AlwaysBot ${GITHUB_REF_NAME#v}"

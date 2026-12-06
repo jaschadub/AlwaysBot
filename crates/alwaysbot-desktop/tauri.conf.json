@@ -3,7 +3,8 @@
   "productName": "AlwaysBot",
   "identifier": "dev.alwaysbot.desktop",
   "build": {
-    "frontendDist": "./ui"
+    "frontendDist": "./ui",
+    "beforeBuildCommand": "cargo build --release --locked -p alwaysbot"
   },
   "app": {
     "withGlobalTauri": true,
@@ -31,7 +32,45 @@
     }
   },
   "bundle": {
-    "active": false,
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.png"]
+    "active": true,
+    "targets": [
+      "deb",
+      "rpm",
+      "appimage"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.png"
+    ],
+    "category": "Utility",
+    "shortDescription": "A local, always-on desktop AI buddy",
+    "longDescription": "AlwaysBot is a small face on your desktop that you can talk to. It answers with a local model, an API or a coding agent, remembers what you tell it, listens for its own name and keeps quiet when asked. Includes the alwaysbot command line program.",
+    "license": "Apache-2.0",
+    "homepage": "https://github.com/jaschadub/AlwaysBot",
+    "linux": {
+      "deb": {
+        "depends": [
+          "libasound2t64 | libasound2"
+        ],
+        "recommends": [
+          "libgtk-layer-shell0"
+        ],
+        "files": {
+          "/usr/bin/alwaysbot": "../../target/release/alwaysbot"
+        }
+      },
+      "rpm": {
+        "depends": [
+          "alsa-lib"
+        ],
+        "recommends": [
+          "gtk-layer-shell"
+        ],
+        "files": {
+          "/usr/bin/alwaysbot": "../../target/release/alwaysbot"
+        }
+      }
+    }
   }
 }
