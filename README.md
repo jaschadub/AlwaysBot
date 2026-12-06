@@ -182,12 +182,19 @@ face: three more buttons appear for talking right now, switching the
 microphone off and stopping, and the tray gains a microphone switch. Start it
 with `--no-voice` to keep it silent.
 
+The face, its chat and the settings are light or dark as your desktop is
+set, and follow a change at once. The choice is read from the GNOME interface
+settings (`color-scheme`, else a GTK theme with "dark" in its name), which
+Ubuntu's Appearance settings write; elsewhere set it with `gsettings set
+org.gnome.desktop.interface color-scheme prefer-light` (or `prefer-dark`).
+With nothing chosen it stays dark.
+
 Only the head, its caption and the speech bubble take clicks; the see-through
 area around them lets clicks through to the window underneath.
 
 A face that is running can be reached from outside, for key binds and
 scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
-`--show` and `--chat`. Starting it a second time shows the one that runs.
+`--show`, `--chat` and `--toggle-pet`. Starting it a second time shows the one that runs.
 
 ### Wayland
 
@@ -232,6 +239,30 @@ realized window` and `libayatana-appindicator is deprecated` come from the
 window and tray libraries, on every start, and mean nothing is wrong. Audio
 libraries no longer print their own device probing; set
 `ALWAYSBOT_AUDIO_DEBUG=1` to see it when you are chasing a sound problem.
+
+### Pet mode (experimental)
+
+The face can also leave its window and roam the screen with a small body,
+like the desktop pets of old: it walks along the bottom of the screen and
+the tops of windows, steps off their ends and falls, climbs the sides of the
+screen and of windows, rides along when you move the window it stands on,
+sits, naps when the bot nods off, and keeps out of sight while something is
+full screen. Click it to talk (it stops and turns to you, and its answers
+show in a bubble above it); drag it to carry it somewhere else. Voice works
+as with the window.
+
+Switch it on and off from the tray ("Pet mode on/off"), with
+`alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
+chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
+
+Where windows are comes from Hyprland, Sway or X11; anywhere else the pet
+keeps to the floor and the screen's sides. On Wayland it needs the
+layer-shell protocol (Hyprland, Sway, KDE Plasma; not GNOME) and the
+`gtk-layer-shell` library (Debian/Ubuntu `libgtk-layer-shell0`, Arch
+`gtk-layer-shell`); without them the face stays in its window and says why.
+On Hyprland the pet is a layer surface with the namespace `alwaysbot-pet`,
+so `layerrule`s can match it; window rules do not. On X11 it needs a
+compositor for the see-through parts.
 
 ## Voice
 

@@ -22,15 +22,18 @@ pub enum Signal {
     Show,
     /// Show the face with the chat open.
     Chat,
+    /// Switch between the face in its window and the pet that roams.
+    TogglePet,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 5] = [
+    pub const ALL: [Signal; 6] = [
         Signal::Talk,
         Signal::ToggleMute,
         Signal::ToggleDnd,
         Signal::Show,
         Signal::Chat,
+        Signal::TogglePet,
     ];
 
     /// The word on the wire, and the flag without its dashes.
@@ -41,6 +44,7 @@ impl Signal {
             Signal::ToggleDnd => "toggle-dnd",
             Signal::Show => "show",
             Signal::Chat => "chat",
+            Signal::TogglePet => "toggle-pet",
         }
     }
 
@@ -66,6 +70,7 @@ AlwaysBot's face as a small desktop window.
 
 Usage: alwaysbot-desktop [--no-voice]
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
+                         | --toggle-pet
 
   --no-voice     start without the microphone and the voice
   --talk         make the running face listen now (or stop talking and listen)
@@ -73,6 +78,7 @@ Usage: alwaysbot-desktop [--no-voice]
   --toggle-dnd   switch do not disturb on or off
   --show         bring the running face back when it is hidden
   --chat         show the running face with its chat open
+  --toggle-pet   switch between the face's window and the pet that roams the screen
 
 The second form talks to a face that is already running. Bind a key to
 `alwaysbot-desktop --talk` in your desktop's shortcut settings to get a

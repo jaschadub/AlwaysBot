@@ -149,16 +149,27 @@ dependencies = [
  "alwaysbot-audio",
  "alwaysbot-brain",
  "alwaysbot-core",
+ "alwaysbot-layer",
  "anyhow",
  "async-trait",
  "gtk",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tempfile",
  "tokio",
  "uuid",
+ "x11rb",
+]
+
+[[package]]
+name = "alwaysbot-layer"
+version = "0.1.0"
+dependencies = [
+ "gtk",
+ "libloading 0.8.9",
 ]
 
 [[package]]

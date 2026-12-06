@@ -1,0 +1,626 @@
+//! Where the other windows are, so the pet can walk on them. Each desktop
+//! says so in its own way: Hyprland through its control socket, X11 through
+//! the window manager's properties. Elsewhere the pet only has the screen's
+//! edges and floor.
+
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use alwaysbot_core::roam::{Rect, Window};
+use serde_json::Value;
+
+/// What a look at the desktop found, in logical pixels from the top left
+/// corner of the screen the pet is on.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Sighting {
+    /// From the bottom of the stack to the top.
+    pub windows: Vec<Window>,
+    pub fullscreen: bool,
+    /// Room taken by a panel at the bottom of the screen.
+    pub floor_margin: f64,
+    /// The screen's size, when the desktop said.
+    pub screen: Option<(f64, f64)>,
+}
+
+pub trait Desk: Send {
+    /// What is on the screen now; `None` when it could not be found out.
+    fn look(&mut self) -> Option<Sighting>;
+    /// A word for the logs: which desktop this is.
+    fn name(&self) -> &'static str;
+}
+
+/// For desktops that tell nothing: the pet keeps to the screen's edges.
+pub struct Blind;
+
+impl Desk for Blind {
+    fn look(&mut self) -> Option<Sighting> {
+        Some(Sighting::default())
+    }
+
+    fn name(&self) -> &'static str {
+        "screen edges only"
+    }
+}
+
+/// Picks the way to see windows on this desktop.
+pub fn find(on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
+    if let Some(hyprland) = Hyprland::find() {
+        return Box::new(hyprland);
+    }
+    if let Some(sway) = Sway::find() {
+        return Box::new(sway);
+    }
+    if !on_wayland {
+        if let Some(screen) = screen {
+            if let Some(x11) = X11::connect(screen) {
+                return Box::new(x11);
+            }
+        }
+    }
+    Box::new(Blind)
+}
+
+// ---------------------------------------------------------------- Hyprland
+
+pub struct Hyprland {
+    socket: PathBuf,
+    own_pid: i64,
+    /// The monitor the pet is on: the one that had focus when it started,
+    /// which is where the desktop puts a new layer window.
+    monitor: Option<String>,
+}
+
+impl Hyprland {
+    pub fn find() -> Option<Self> {
+        let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
+        let mut places = Vec::new();
+        if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR") {
+            places.push(PathBuf::from(runtime).join("hypr"));
+        }
+        places.push(PathBuf::from("/tmp/hypr"));
+        let socket = places
+            .into_iter()
+            .map(|place| place.join(&signature).join(".socket.sock"))
+            .find(|socket| socket.exists())?;
+        Some(Self {
+            socket,
+            own_pid: i64::from(std::process::id()),
+            monitor: None,
+        })
+    }
+
+    fn ask(&self, request: &str) -> std::io::Result<String> {
+        let mut stream = UnixStream::connect(&self.socket)?;
+        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+        stream.set_write_timeout(Some(Duration::from_millis(500)))?;
+        stream.write_all(request.as_bytes())?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        Ok(answer)
+    }
+}
+
+impl Desk for Hyprland {
+    fn look(&mut self) -> Option<Sighting> {
+        let monitors: Value = serde_json::from_str(&self.ask("j/monitors").ok()?).ok()?;
+        let clients: Value = serde_json::from_str(&self.ask("j/clients").ok()?).ok()?;
+        let monitor = pick_monitor(&monitors, self.monitor.as_deref())?;
+        if self.monitor.is_none() {
+            self.monitor = monitor["name"].as_str().map(str::to_string);
+        }
+        Some(hyprland_sighting(monitor, &clients, self.own_pid))
+    }
+
+    fn name(&self) -> &'static str {
+        "Hyprland"
+    }
+}
+
+/// The monitor with this name, or the focused one.
+fn pick_monitor<'a>(monitors: &'a Value, name: Option<&str>) -> Option<&'a Value> {
+    let monitors = monitors.as_array()?;
+    name.and_then(|name| monitors.iter().find(|m| m["name"].as_str() == Some(name)))
+        .or_else(|| {
+            monitors
+                .iter()
+                .find(|m| m["focused"].as_bool() == Some(true))
+        })
+        .or_else(|| monitors.first())
+}
+
+fn number(value: &Value) -> f64 {
+    value.as_f64().unwrap_or(0.0)
+}
+
+/// Hyprland has said `fullscreen` as true or false, and later as a number
+/// where 2 is full screen and 1 maximised.
+fn is_fullscreen(value: &Value) -> bool {
+    value.as_bool().unwrap_or(false) || value.as_i64() == Some(2)
+}
+
+fn hyprland_sighting(monitor: &Value, clients: &Value, own_pid: i64) -> Sighting {
+    let origin = (number(&monitor["x"]), number(&monitor["y"]));
+    // The monitor's size is in device pixels; windows are in logical ones.
+    let scale = monitor["scale"]
+        .as_f64()
+        .filter(|s| *s > 0.0)
+        .unwrap_or(1.0);
+    let turned = monitor["transform"].as_i64().unwrap_or(0) % 2 == 1;
+    let (mut width, mut height) = (number(&monitor["width"]), number(&monitor["height"]));
+    if turned {
+        std::mem::swap(&mut width, &mut height);
+    }
+    let workspace = monitor["activeWorkspace"]["id"].as_i64();
+    let special = monitor["specialWorkspace"]["id"]
+        .as_i64()
+        .filter(|id| *id != 0);
+    let reserved = monitor["reserved"]
+        .as_array()
+        .map(|sides| sides.iter().map(number).collect::<Vec<_>>())
+        .unwrap_or_default();
+
+    let mut seen: Vec<(u8, i64, Window)> = Vec::new();
+    let mut fullscreen = false;
+    for client in clients.as_array().into_iter().flatten() {
+        let on = client["workspace"]["id"].as_i64();
+        let on_special = special.is_some() && on == special;
+        if !(on == workspace || on_special)
+            || client["mapped"].as_bool() == Some(false)
+            || client["hidden"].as_bool() == Some(true)
+            || client["pid"].as_i64() == Some(own_pid)
+        {
+            continue;
+        }
+        if is_fullscreen(&client["fullscreen"]) {
+            fullscreen = true;
+        }
+        let at = &client["at"];
+        let size = &client["size"];
+        let Some(id) = client["address"]
+            .as_str()
+            .and_then(|a| u64::from_str_radix(a.trim_start_matches("0x"), 16).ok())
+        else {
+            continue;
+        };
+        let rect = Rect::new(
+            number(&at[0]) - origin.0,
+            number(&at[1]) - origin.1,
+            number(&size[0]),
+            number(&size[1]),
+        );
+        // Tiled windows lie below floating ones, and among floating ones
+        // the most recently focused is on top. A special workspace covers
+        // the rest.
+        let layer = match (on_special, client["floating"].as_bool() == Some(true)) {
+            (true, _) => 2,
+            (false, true) => 1,
+            (false, false) => 0,
+        };
+        let recency = client["focusHistoryID"].as_i64().unwrap_or(0);
+        seen.push((layer, recency, Window { id, rect }));
+    }
+    // Bottom to top: lower layer first, then the least recently focused.
+    seen.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    Sighting {
+        windows: seen.into_iter().map(|(_, _, window)| window).collect(),
+        fullscreen,
+        floor_margin: reserved.get(3).copied().unwrap_or(0.0),
+        screen: Some((width / scale, height / scale)),
+    }
+}
+
+// -------------------------------------------------------------------- Sway
+
+/// Sway (and i3-compatible Wayland desktops) through the i3 IPC socket.
+pub struct Sway {
+    socket: PathBuf,
+    own_pid: i64,
+    output: Option<String>,
+}
+
+const I3_MAGIC: &[u8] = b"i3-ipc";
+const I3_GET_TREE: u32 = 4;
+
+impl Sway {
+    pub fn find() -> Option<Self> {
+        let socket = PathBuf::from(std::env::var_os("SWAYSOCK")?);
+        socket.exists().then(|| Self {
+            socket,
+            own_pid: i64::from(std::process::id()),
+            output: None,
+        })
+    }
+
+    fn tree(&self) -> std::io::Result<Value> {
+        let mut stream = UnixStream::connect(&self.socket)?;
+        stream.set_read_timeout(Some(Duration::from_millis(500)))?;
+        let mut request = I3_MAGIC.to_vec();
+        request.extend_from_slice(&0u32.to_ne_bytes());
+        request.extend_from_slice(&I3_GET_TREE.to_ne_bytes());
+        stream.write_all(&request)?;
+        let mut header = [0u8; 14];
+        stream.read_exact(&mut header)?;
+        let length = u32::from_ne_bytes([header[6], header[7], header[8], header[9]]);
+        let mut body = vec![0u8; length as usize];
+        stream.read_exact(&mut body)?;
+        serde_json::from_slice(&body).map_err(std::io::Error::other)
+    }
+}
+
+impl Desk for Sway {
+    fn look(&mut self) -> Option<Sighting> {
+        let tree = self.tree().ok()?;
+        let outputs: Vec<&Value> = tree["nodes"]
+            .as_array()?
+            .iter()
+            .filter(|node| node["name"].as_str() != Some("__i3"))
+            .collect();
+        let output = self
+            .output
+            .as_deref()
+            .and_then(|name| outputs.iter().find(|o| o["name"].as_str() == Some(name)))
+            .or_else(|| outputs.iter().find(|o| contains_focus(o)))
+            .or_else(|| outputs.first())
+            .copied()?;
+        if self.output.is_none() {
+            self.output = output["name"].as_str().map(str::to_string);
+        }
+        Some(sway_sighting(output, self.own_pid))
+    }
+
+    fn name(&self) -> &'static str {
+        "Sway"
+    }
+}
+
+fn contains_focus(node: &Value) -> bool {
+    node["focused"].as_bool() == Some(true)
+        || ["nodes", "floating_nodes"].iter().any(|key| {
+            node[*key]
+                .as_array()
+                .is_some_and(|children| children.iter().any(contains_focus))
+        })
+}
+
+fn sway_sighting(output: &Value, own_pid: i64) -> Sighting {
+    let origin = (number(&output["rect"]["x"]), number(&output["rect"]["y"]));
+    let mut tiled = Vec::new();
+    let mut floating = Vec::new();
+    let mut fullscreen = false;
+    for workspace in output["nodes"].as_array().into_iter().flatten() {
+        collect_views(
+            workspace,
+            false,
+            &mut tiled,
+            &mut floating,
+            &mut fullscreen,
+            own_pid,
+        );
+    }
+    let shift = |mut window: Window| {
+        window.rect.x -= origin.0;
+        window.rect.y -= origin.1;
+        window
+    };
+    Sighting {
+        windows: tiled.into_iter().chain(floating).map(shift).collect(),
+        fullscreen,
+        floor_margin: 0.0,
+        screen: Some((
+            number(&output["rect"]["width"]),
+            number(&output["rect"]["height"]),
+        )),
+    }
+}
+
+fn collect_views(
+    node: &Value,
+    floating: bool,
+    tiled_out: &mut Vec<Window>,
+    floating_out: &mut Vec<Window>,
+    fullscreen: &mut bool,
+    own_pid: i64,
+) {
+    let is_view = node["pid"].is_i64() && node["nodes"].as_array().is_none_or(Vec::is_empty);
+    if is_view {
+        if node["visible"].as_bool() != Some(true) || node["pid"].as_i64() == Some(own_pid) {
+            return;
+        }
+        if node["fullscreen_mode"].as_i64().unwrap_or(0) > 0 {
+            *fullscreen = true;
+        }
+        let rect = &node["rect"];
+        // The title bar sits above the window's own area.
+        let title = number(&node["deco_rect"]["height"]);
+        let window = Window {
+            id: node["id"].as_u64().unwrap_or(0),
+            rect: Rect::new(
+                number(&rect["x"]),
+                number(&rect["y"]) - title,
+                number(&rect["width"]),
+                number(&rect["height"]) + title,
+            ),
+        };
+        if floating {
+            floating_out.push(window);
+        } else {
+            tiled_out.push(window);
+        }
+        return;
+    }
+    for child in node["nodes"].as_array().into_iter().flatten() {
+        collect_views(
+            child,
+            floating,
+            tiled_out,
+            floating_out,
+            fullscreen,
+            own_pid,
+        );
+    }
+    for child in node["floating_nodes"].as_array().into_iter().flatten() {
+        collect_views(child, true, tiled_out, floating_out, fullscreen, own_pid);
+    }
+}
+
+// --------------------------------------------------------------------- X11
+
+/// The part of the X screen the pet covers, in X's (physical) pixels, and
+/// how many of those make a logical pixel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct X11Screen {
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+}
+
+pub struct X11 {
+    connection: x11rb::rust_connection::RustConnection,
+    root: u32,
+    screen: X11Screen,
+    atoms: Atoms,
+    own_pid: u32,
+}
+
+x11rb::atom_manager! {
+    Atoms: AtomsCookie {
+        _NET_CLIENT_LIST_STACKING,
+        _NET_CURRENT_DESKTOP,
+        _NET_WM_DESKTOP,
+        _NET_WM_STATE,
+        _NET_WM_STATE_HIDDEN,
+        _NET_WM_STATE_FULLSCREEN,
+        _NET_FRAME_EXTENTS,
+        _NET_WM_PID,
+    }
+}
+
+impl X11 {
+    pub fn connect(screen: X11Screen) -> Option<Self> {
+        use x11rb::connection::Connection;
+        let (connection, number) = x11rb::connect(None).ok()?;
+        let root = connection.setup().roots.get(number)?.root;
+        let atoms = Atoms::new(&connection).ok()?.reply().ok()?;
+        Some(Self {
+            connection,
+            root,
+            screen,
+            atoms,
+            own_pid: std::process::id(),
+        })
+    }
+
+    fn numbers(&self, window: u32, property: u32) -> Vec<u32> {
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+        self.connection
+            .get_property(false, window, property, AtomEnum::ANY, 0, 1024)
+            .ok()
+            .and_then(|cookie| cookie.reply().ok())
+            .and_then(|reply| reply.value32().map(Iterator::collect))
+            .unwrap_or_default()
+    }
+
+    fn frame(&self, window: u32) -> Option<Rect> {
+        use x11rb::protocol::xproto::{ConnectionExt, MapState};
+        let attributes = self
+            .connection
+            .get_window_attributes(window)
+            .ok()?
+            .reply()
+            .ok()?;
+        if attributes.map_state != MapState::VIEWABLE {
+            return None;
+        }
+        let geometry = self.connection.get_geometry(window).ok()?.reply().ok()?;
+        let place = self
+            .connection
+            .translate_coordinates(window, self.root, 0, 0)
+            .ok()?
+            .reply()
+            .ok()?;
+        // Left, right, top, bottom: the window manager's frame around it.
+        let extents = self.numbers(window, self.atoms._NET_FRAME_EXTENTS);
+        let extent = |index: usize| f64::from(extents.get(index).copied().unwrap_or(0));
+        let scale = self.screen.scale;
+        Some(Rect::new(
+            (f64::from(place.dst_x) - extent(0) - self.screen.x) / scale,
+            (f64::from(place.dst_y) - extent(2) - self.screen.y) / scale,
+            (f64::from(geometry.width) + extent(0) + extent(1)) / scale,
+            (f64::from(geometry.height) + extent(2) + extent(3)) / scale,
+        ))
+    }
+}
+
+impl Desk for X11 {
+    fn look(&mut self) -> Option<Sighting> {
+        let stack = self.numbers(self.root, self.atoms._NET_CLIENT_LIST_STACKING);
+        let desktop = self
+            .numbers(self.root, self.atoms._NET_CURRENT_DESKTOP)
+            .first()
+            .copied();
+        let mut sighting = Sighting::default();
+        for window in stack {
+            if self.numbers(window, self.atoms._NET_WM_PID).first() == Some(&self.own_pid) {
+                continue;
+            }
+            let on = self
+                .numbers(window, self.atoms._NET_WM_DESKTOP)
+                .first()
+                .copied();
+            if desktop.is_some() && on.is_some() && on != desktop && on != Some(u32::MAX) {
+                continue;
+            }
+            let state = self.numbers(window, self.atoms._NET_WM_STATE);
+            if state.contains(&self.atoms._NET_WM_STATE_HIDDEN) {
+                continue;
+            }
+            if state.contains(&self.atoms._NET_WM_STATE_FULLSCREEN) {
+                sighting.fullscreen = true;
+            }
+            if let Some(rect) = self.frame(window) {
+                sighting.windows.push(Window {
+                    id: u64::from(window),
+                    rect,
+                });
+            }
+        }
+        Some(sighting)
+    }
+
+    fn name(&self) -> &'static str {
+        "X11"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MONITORS: &str = r#"[
+      {"id":0,"name":"DP-1","x":0,"y":0,"width":2560,"height":1440,"scale":1.0,
+       "focused":false,"activeWorkspace":{"id":1,"name":"1"},
+       "specialWorkspace":{"id":0,"name":""},"reserved":[0,0,0,0]},
+      {"id":1,"name":"HDMI-A-1","x":2560,"y":0,"width":1920,"height":1080,"scale":1.0,
+       "focused":true,"activeWorkspace":{"id":4,"name":"4"},
+       "specialWorkspace":{"id":0,"name":""},"reserved":[0,32,0,40]}
+    ]"#;
+
+    const CLIENTS: &str = r#"[
+      {"address":"0x55d0a1","mapped":true,"hidden":false,"at":[2570,42],"size":[940,1018],
+       "workspace":{"id":4,"name":"4"},"floating":false,"pid":100,"fullscreen":0,
+       "focusHistoryID":1},
+      {"address":"0x55d0a2","mapped":true,"hidden":false,"at":[3520,42],"size":[950,1018],
+       "workspace":{"id":4,"name":"4"},"floating":false,"pid":101,"fullscreen":0,
+       "focusHistoryID":0},
+      {"address":"0x55d0a3","mapped":true,"hidden":false,"at":[2900,300],"size":[600,400],
+       "workspace":{"id":4,"name":"4"},"floating":true,"pid":102,"fullscreen":0,
+       "focusHistoryID":3},
+      {"address":"0x55d0a4","mapped":true,"hidden":false,"at":[100,100],"size":[600,400],
+       "workspace":{"id":1,"name":"1"},"floating":false,"pid":103,"fullscreen":2,
+       "focusHistoryID":2},
+      {"address":"0x55d0a5","mapped":true,"hidden":false,"at":[2600,100],"size":[200,200],
+       "workspace":{"id":4,"name":"4"},"floating":true,"pid":4242,"fullscreen":0,
+       "focusHistoryID":4}
+    ]"#;
+
+    #[test]
+    fn hyprland_windows_on_the_focused_monitor_in_stacking_order() {
+        let monitors: Value = serde_json::from_str(MONITORS).unwrap();
+        let clients: Value = serde_json::from_str(CLIENTS).unwrap();
+        let monitor = pick_monitor(&monitors, None).unwrap();
+        assert_eq!(monitor["name"], "HDMI-A-1");
+        let sighting = hyprland_sighting(monitor, &clients, 4242);
+        let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
+        // Tiled (older focus first), then floating; the other workspace's
+        // full-screen window and our own window are left out.
+        assert_eq!(ids, vec![0x55d0a1, 0x55d0a2, 0x55d0a3]);
+        assert_eq!(
+            sighting.windows[0].rect,
+            Rect::new(10.0, 42.0, 940.0, 1018.0)
+        );
+        assert!(!sighting.fullscreen);
+        assert_eq!(sighting.floor_margin, 40.0);
+        assert_eq!(sighting.screen, Some((1920.0, 1080.0)));
+    }
+
+    #[test]
+    fn hyprland_full_screen_in_either_form() {
+        assert!(is_fullscreen(&Value::Bool(true)));
+        assert!(is_fullscreen(&serde_json::json!(2)));
+        assert!(!is_fullscreen(&serde_json::json!(1)));
+        let monitors: Value = serde_json::from_str(MONITORS).unwrap();
+        let clients: Value = serde_json::from_str(CLIENTS).unwrap();
+        let first = pick_monitor(&monitors, Some("DP-1")).unwrap();
+        assert!(hyprland_sighting(first, &clients, 1).fullscreen);
+    }
+
+    #[test]
+    fn sway_views_that_show_with_floating_ones_on_top() {
+        let output: Value = serde_json::json!({
+            "name": "DP-1", "rect": {"x": 1920, "y": 0, "width": 1920, "height": 1080},
+            "nodes": [{
+                "type": "workspace", "name": "1",
+                "nodes": [
+                    {"id": 10, "pid": 1, "visible": true, "nodes": [], "fullscreen_mode": 0,
+                     "rect": {"x": 1920, "y": 30, "width": 960, "height": 1050},
+                     "deco_rect": {"height": 0}},
+                    {"id": 11, "pid": 2, "visible": false, "nodes": [], "fullscreen_mode": 0,
+                     "rect": {"x": 2880, "y": 30, "width": 960, "height": 1050},
+                     "deco_rect": {"height": 0}}
+                ],
+                "floating_nodes": [
+                    {"id": 12, "pid": 3, "visible": true, "nodes": [], "fullscreen_mode": 0,
+                     "rect": {"x": 2200, "y": 300, "width": 500, "height": 400},
+                     "deco_rect": {"height": 24}},
+                    {"id": 13, "pid": 99, "visible": true, "nodes": [], "fullscreen_mode": 0,
+                     "rect": {"x": 2200, "y": 300, "width": 500, "height": 400},
+                     "deco_rect": {"height": 24}}
+                ]
+            }]
+        });
+        let sighting = sway_sighting(&output, 99);
+        assert_eq!(
+            sighting.windows,
+            vec![
+                Window {
+                    id: 10,
+                    rect: Rect::new(0.0, 30.0, 960.0, 1050.0)
+                },
+                Window {
+                    id: 12,
+                    rect: Rect::new(280.0, 276.0, 500.0, 424.0)
+                },
+            ]
+        );
+        assert!(!sighting.fullscreen);
+    }
+
+    #[test]
+    fn a_hyprland_socket_that_answers() {
+        use std::os::unix::net::UnixListener;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(".socket.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten().take(2) {
+                let mut request = [0u8; 64];
+                let read = stream.read(&mut request).unwrap();
+                let answer = match &request[..read] {
+                    b"j/monitors" => MONITORS,
+                    _ => CLIENTS,
+                };
+                stream.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let mut desk = Hyprland {
+            socket: path,
+            own_pid: 4242,
+            monitor: None,
+        };
+        let sighting = desk.look().unwrap();
+        assert_eq!(sighting.windows.len(), 3);
+        assert_eq!(desk.monitor.as_deref(), Some("HDMI-A-1"));
+    }
+}
