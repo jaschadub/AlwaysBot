@@ -12,6 +12,7 @@ pub mod memory;
 pub mod mood;
 pub mod notes;
 pub mod persona;
+pub mod presence;
 pub mod prompt;
 pub mod reply;
 pub mod state;
