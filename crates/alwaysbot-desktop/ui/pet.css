@@ -80,6 +80,18 @@ body.pet-page {
 #pet .edge {
   box-shadow: 0 0 0 1px var(--edge);
 }
+/* On pictures the edge follows the drawing's outline, not its box. */
+#pet .pictured.shadow,
+#pet .pictured.edge {
+  box-shadow: none;
+}
+#pet .pictured.shadow > .art {
+  filter: drop-shadow(0 0 0.6px var(--edge)) drop-shadow(0 0 0.6px var(--edge))
+    drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
+}
+#pet .pictured.edge > .art {
+  filter: drop-shadow(0 0 0.6px var(--edge)) drop-shadow(0 0 0.6px var(--edge));
+}
 #pet .art.flip {
   transform: scaleX(-1);
 }
@@ -131,6 +143,64 @@ body.pet-page {
 #pet.glint #face.mood-sleepy .eye::after,
 #pet.glint #face.mood-happy .eye::after {
   display: none;
+}
+
+/* Pupils: a dark middle with the eye's colour as a ring round it and a
+   paler rim, while the eyes are open. */
+#pet.pupils #face:not(.mood-happy, .mood-sleepy, .mood-asleep) .eye {
+  background: radial-gradient(
+    circle closest-side,
+    #0b0c10 0 50%,
+    var(--eye) 55% 78%,
+    color-mix(in srgb, var(--eye) 55%, #f3f08c) 84%
+  );
+}
+/* Black eyes cannot glow: they swell a little while listening instead. */
+#pet.fixed-eyes #face.mood-listening .eye {
+  animation-name: swell;
+}
+@keyframes swell {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.1);
+  }
+}
+/* The pack's own mouth colour: the mouth's rules all use --eye. */
+#pet.own-mouth #face .mouth {
+  --eye: var(--mouth);
+}
+:root[data-theme="light"] #pet.own-mouth .mouth {
+  filter: none;
+}
+/* A cat's mouth when calm: two small curves side by side. */
+#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth {
+  position: relative;
+  width: 34px;
+  height: 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::before,
+#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 18px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 4px solid var(--eye);
+  border-top: 0;
+  border-radius: 0 0 10px 10px;
+}
+#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::before {
+  left: 0;
+}
+#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::after {
+  right: 0;
 }
 
 /* Walking: legs and arms swing, the body bobs. The right side runs half a
@@ -360,6 +430,225 @@ body.pet-page {
   }
   50% {
     transform: rotate(-120deg);
+  }
+}
+
+/* Ears (inside the head, drawn behind it). --ear turns each one outwards.
+   They twitch now and then and show the mood. */
+#pet .head {
+  isolation: isolate;
+}
+#pet .ear {
+  z-index: -1;
+  --ear: -1;
+  transition: transform 0.25s ease;
+  animation: twitch 7s ease-in-out infinite;
+}
+#pet .ear.right {
+  --ear: 1;
+  animation-delay: -3.1s;
+}
+#pet.mood-listening .ear,
+#pet.mood-surprised .ear,
+#pet.mood-excited .ear,
+#pet.act-attend .ear {
+  animation: none;
+  transform: scaleY(1.12);
+}
+#pet.mood-sad .ear,
+#pet.mood-sleepy .ear,
+#pet.mood-asleep .ear,
+#pet.act-sleep .ear {
+  animation: none;
+  transform: rotate(calc(var(--ear) * 32deg)) scaleY(0.9);
+}
+#pet.mood-angry .ear {
+  animation: none;
+  transform: rotate(calc(var(--ear) * 55deg)) scaleY(0.8);
+}
+#pet.mood-confused .ear.right {
+  animation: none;
+  transform: rotate(30deg);
+}
+#pet.act-fall .ear,
+#pet.act-held .ear {
+  animation: none;
+  transform: rotate(calc(var(--ear) * 18deg)) scaleY(1.1);
+}
+#pet.trick-dance .ear,
+#pet.trick-bounce .ear {
+  animation: ear-wiggle 0.25s ease-in-out 0s 32 alternate;
+}
+@keyframes twitch {
+  0%,
+  88%,
+  94%,
+  100% {
+    transform: none;
+  }
+  91% {
+    transform: rotate(calc(var(--ear) * 16deg));
+  }
+}
+@keyframes ear-wiggle {
+  from {
+    transform: rotate(calc(var(--ear) * 4deg));
+  }
+  to {
+    transform: rotate(calc(var(--ear) * -10deg));
+  }
+}
+
+/* Tails: draw one rising from its pivot. It sways, and says how the pet
+   feels. */
+#pet .tail {
+  --tail: 0deg;
+  transition: transform 0.3s ease;
+  animation: tail-sway 3.2s ease-in-out infinite;
+}
+#pet.act-walk .tail {
+  animation-duration: 1s;
+}
+#pet.mood-happy .tail,
+#pet.mood-excited .tail,
+#pet.act-perform .tail {
+  animation: wag 0.35s ease-in-out infinite alternate;
+}
+#pet.mood-angry .tail {
+  animation: wag 0.18s ease-in-out infinite alternate;
+}
+#pet.mood-sad .tail,
+#pet.act-climb .tail {
+  --tail: 45deg;
+  animation-duration: 4.5s;
+}
+#pet.mood-surprised .tail,
+#pet.act-fall .tail,
+#pet.act-held .tail {
+  animation: none;
+  transform: rotate(-14deg) scale(1.08);
+}
+#pet.mood-asleep .tail,
+#pet.act-sleep .tail {
+  animation: none;
+  transform: rotate(62deg);
+}
+@keyframes tail-sway {
+  0%,
+  100% {
+    transform: rotate(calc(var(--tail) - 5deg));
+  }
+  50% {
+    transform: rotate(calc(var(--tail) + 7deg));
+  }
+}
+@keyframes wag {
+  from {
+    transform: rotate(-16deg);
+  }
+  to {
+    transform: rotate(14deg);
+  }
+}
+
+/* Standing still, the body shows the mood too: a droop when sad, a hop
+   when surprised, a head tilt when puzzled. Moves on the way, tricks and
+   being carried leave this alone. */
+#pet.act-stand.mood-sad .head,
+#pet.act-stand.mood-sad .antenna {
+  translate: 0 2px;
+}
+#pet.act-stand.mood-sad .arm {
+  transform: rotate(calc(var(--side, 1) * 6deg));
+}
+#pet.act-stand.mood-sad .claw,
+#pet.act-stand.mood-sleepy .claw {
+  transform: rotate(calc(var(--snip) * 30deg));
+}
+#pet.act-stand.mood-angry .claw {
+  animation: snap 0.3s ease-in-out infinite alternate;
+}
+#pet.act-stand.mood-angry .rig {
+  animation: grr 0.12s ease-in-out 0s 8 alternate;
+}
+#pet.act-stand.mood-surprised .rig {
+  animation: startle 0.45s ease-out;
+}
+#pet.act-stand.mood-surprised .arm.left {
+  transform: rotate(40deg);
+}
+#pet.act-stand.mood-surprised .arm.right {
+  transform: rotate(-40deg);
+}
+#pet.act-stand.mood-surprised .claw {
+  transform: rotate(calc(var(--snip) * -10deg)) translateY(-3px);
+}
+#pet.act-stand.mood-excited .rig {
+  animation: hop-small 0.5s ease-in-out infinite;
+}
+#pet.act-stand.mood-excited .claw {
+  animation: claw-wave 0.5s ease-in-out infinite;
+}
+#pet.act-stand.mood-confused .head {
+  transform: rotate(-8deg);
+}
+#pet.act-stand.mood-listening .head {
+  transform: rotate(4deg);
+}
+#pet.act-stand.mood-thinking .head {
+  animation: ponder 2.4s ease-in-out infinite;
+}
+#pet.act-stand.mood-sleepy .head {
+  animation: nod 3s ease-in-out infinite;
+}
+#pet .arm.left {
+  --side: -1;
+}
+@keyframes grr {
+  from {
+    translate: -0.7px 0;
+  }
+  to {
+    translate: 0.7px 0;
+  }
+}
+@keyframes startle {
+  0%,
+  100% {
+    transform: none;
+  }
+  35% {
+    transform: translateY(-7px) scale(0.97, 1.04);
+  }
+}
+@keyframes hop-small {
+  0%,
+  100% {
+    transform: none;
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+@keyframes ponder {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(3deg);
+  }
+}
+@keyframes nod {
+  0%,
+  60%,
+  100% {
+    transform: rotate(0deg);
+    translate: 0 0;
+  }
+  80% {
+    transform: rotate(5deg);
+    translate: 0 2px;
   }
 }
 
@@ -762,6 +1051,12 @@ body.pet-page {
   box-shadow:
     0 0 0 1.5px var(--edge),
     0 1px 5px rgb(0 0 0 / 28%);
+}
+:root[data-theme="light"] #pet .pictured.shadow {
+  box-shadow: none;
+}
+:root[data-theme="light"] #pet .pictured.shadow > .art {
+  filter: drop-shadow(0 0 0.5px var(--edge)) drop-shadow(0 1px 2px rgb(0 0 0 / 25%));
 }
 :root[data-theme="light"] #pet .eye-fill,
 :root[data-theme="light"] #pet .notes span {

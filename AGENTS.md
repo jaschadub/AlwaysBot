@@ -315,7 +315,9 @@ Check current model listings before changing the default; they move fast.
   Packs stay data only: fixed manifest fields, colours and radii checked
   before they reach a style, pictures as data: images (the page's CSP allows
   `img-src data:`), SVG checked for scripts and outside links, size limits.
-  The pet's size comes from its pack (`roam::Size`). A new built-in pack is
+  Moods show on the body too (`pet.css`, "Standing still, the body shows
+  the mood"), by role, for every pack; ears (`ear`, inside the head) and
+  tails have their own moves. The pet's size comes from its pack (`roam::Size`). A new built-in pack is
   a folder in `characters/`; its test checks every one. Look at a change
   with `alwaysbot character preview <folder>` in a browser
   (`?act=walk&theme=light&at=250` gives a still).

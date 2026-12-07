@@ -26,7 +26,7 @@ anywhere.
   models, coding agents and web tools are there if you choose them, and
   off until you do. See [Running fully local](docs/local.md).
 - **A face with moods**, in a small always-on-top window or roaming your
-  screen as a desktop pet: the robot, Ferris the crab, or a
+  screen as a desktop pet: the robot, Ferris the crab, a black kitten, or a
   [character you make](characters/SKILL.md).
 - **Your choice of brain:** a local model, any OpenAI-compatible API, or a
   coding agent you already use (Claude Code, Codex, Cursor).

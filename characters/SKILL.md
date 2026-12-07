@@ -20,7 +20,7 @@ From the reference image or description, decide:
 
 - **Its outline at rest**, standing on the ground, as seen from the front.
 - **Which parts move.** Split it into a body that carries the face plus
-  limbs: arms, claws, legs, an antenna, a tail. Fewer parts are better;
+  limbs: arms, claws, legs, an antenna, ears, a tail. Fewer parts are better;
   four to eight is typical. Anything that does not move can be part of
   the body picture.
 - **Where the face goes**: a flat, calm area of the body where two eyes
@@ -40,8 +40,8 @@ A new drawing "in the style of" a character is still that character.
 ## 2. Pick the size
 
 `width` and `height` are the pet's box in screen pixels, 24 to 160 each.
-The feet stand on the middle of the bottom edge. The robot is 76 x 104 and
-Ferris the crab 112 x 72; stay near that scale so the pet is not much
+The feet stand on the middle of the bottom edge. The robot is 76 x 104,
+Ferris the crab 112 x 72 and the cat 92 x 100; stay near that scale so the pet is not much
 bigger than an icon. Every position below is in these pixels, from the
 box's top left.
 
@@ -53,7 +53,9 @@ Each part has a role, and the role decides how it moves:
 |---|---|
 | `head` | Bobs while walking, tilts when climbing or asleep. Usually carries the face. Never mirrored, so text and eyes stay the right way round. |
 | `antenna` | Sits on the head, wobbles in the dance. Never mirrored. |
-| `torso`, `neck`, `tail`, `extra` | Move with the body. |
+| `torso`, `neck`, `extra` | Move with the body. |
+| `tail` | Moves with the body and shows the mood: sways while standing, swishes while walking, wags when happy or dancing, lashes when angry, droops when sad, curls down while asleep. Draw it rising from its pivot. |
+| `ear` | Put inside the head with `parent`; drawn behind the head so the head covers its base. Twitches now and then, perks up when listening or surprised, droops when sad or sleepy, flattens when angry, wiggles in the dance. Give it a `side`: ears turn outwards. |
 | `arm` | Hangs down from its pivot. Swings while walking, goes up when falling or carried, waves, climbs hand over hand, dances. |
 | `claw` | Held up from its pivot: draw it pointing up. Snips while walking, snaps when carried, waves and dances. |
 | `leg` | Hangs down from its pivot. Swings while walking, flails when falling, folds when sitting. |
@@ -61,6 +63,12 @@ Each part has a role, and the role decides how it moves:
 | `light` | A small light that breathes while asleep. |
 | `bulb` | A glowing tip, such as an antenna's (use `fill = "eye"` and `glow = true`). |
 | `cheek` | Shown only when the bot is happy, excited or performing. |
+
+While the pet stands still, the body shows its mood as well as the face: the
+head droops when sad, tilts when confused or thinking and nods when sleepy;
+the pet jumps when surprised, hops when excited and trembles when angry;
+arms lift in surprise, claws droop, snap or wave. Every pack gets this from
+its roles, so give each moving piece the role that fits it.
 
 Give limbs a `side` (`left` or `right`; the pet's left is on the left of
 the screen when it faces you). The right side moves half a step after the
@@ -125,6 +133,11 @@ screen = false                  # true: glowing eyes on a dark screen (robot)
 eyes = "#000000"                # optional fixed eye colour; else mood colours
 eye_shape = "round"             # or "screen" (rounded rectangles, default)
 glint = true                    # a white highlight in each eye
+rest_eyes = "#8ad13f"           # optional calm eye colour; moods still
+                                #   colour the eyes (ignored with `eyes`)
+pupils = true                   # dark pupils ringed by the eye colour
+mouth = "#ff9fc4"               # optional fixed mouth colour
+mouth_shape = "cat"             # or "line" (default): the calm mouth
 
 [[parts]]                       # listed back to front: later parts cover earlier ones
 name = "leg-left"               # lowercase, unique
@@ -151,7 +164,7 @@ before the body so it covers where they join. A `head` or `antenna` cannot
 have a parent, and is always drawn over the other parts.
 
 Dark parts vanish on dark desktops: give them `shadow = true` or
-`edge = true`, or a light version under `[colors.light]` and check both
+`edge = true` (on a picture the edge follows the drawing's outline), or a light version under `[colors.light]` and check both
 looks.
 
 ## 6. Check it

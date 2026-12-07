@@ -1,6 +1,6 @@
 # Ferris the crab, the Rust mascot, as a desktop pet. Walks sideways, snips
 # its claws and crouches to sit. The face is AlwaysBot's own, drawn straight
-# onto the shell in Ferris's black eyes.
+# onto the shell in Ferris's black eyes, with cheeks that blush.
 format = 1
 name = "Ferris"
 description = "Ferris the crab, the unofficial Rust mascot. Walks sideways."
@@ -13,12 +13,15 @@ mirror = false
 sit = "crouch"
 crouch = 7
 
+[colors]
+blush = "#ffb0c4"
+
 [face]
 part = "shell"
-x = 15
-y = 23
-width = 54
-height = 39
+x = 12
+y = 18
+width = 60
+height = 42
 screen = false
 eyes = "#000000"
 eye_shape = "round"
@@ -106,3 +109,25 @@ y = -2
 width = 84
 height = 60
 pivot = [42, 60]
+
+[[parts]]
+name = "cheek-left"
+parent = "shell"
+role = "cheek"
+x = 18
+y = 41
+width = 9
+height = 4
+fill = "blush"
+radius = "50%"
+
+[[parts]]
+name = "cheek-right"
+parent = "shell"
+role = "cheek"
+x = 57
+y = 41
+width = 9
+height = 4
+fill = "blush"
+radius = "50%"

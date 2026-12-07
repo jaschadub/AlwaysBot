@@ -9,6 +9,7 @@ one in the settings window or with `alwaysbot character use <name>`.
 |---|---|
 | `robot` | The original: a screen face on a small metal body. The default. |
 | `ferris` | Ferris the crab, the Rust mascot. Walks sideways. |
+| `cat` | A little black kitten with big green eyes. Twitches its ears and swishes its tail. |
 
 ## What a pack is
 
