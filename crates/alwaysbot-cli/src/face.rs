@@ -157,7 +157,11 @@ impl App {
             KeyCode::Char('d') if ctrl => return Action::ToggleDnd,
             KeyCode::Char('l') if ctrl => return Action::Talk,
             KeyCode::Char('o') if ctrl => return Action::ToggleMute,
-            KeyCode::Tab => self.expanded = !self.expanded,
+            KeyCode::Tab => {
+                if !self.complete_command() {
+                    self.expanded = !self.expanded;
+                }
+            }
             KeyCode::Esc => {
                 if self.activity() == Activity::Thinking {
                     return Action::Cancel;
@@ -183,6 +187,19 @@ impl App {
             _ => {}
         }
         Action::None
+    }
+
+    /// Fills in the chat command that the typed "/" word starts, when the
+    /// chat is open and one does. Says whether it did.
+    fn complete_command(&mut self) -> bool {
+        if !self.expanded {
+            return false;
+        }
+        let Some(first) = commands::suggest(&self.input).first().copied() else {
+            return false;
+        };
+        self.input = first.name.to_string();
+        true
     }
 
     fn submit(&mut self) -> Action {
@@ -302,6 +319,12 @@ impl App {
         let mut parts = Vec::new();
         if self.activity() == Activity::Thinking {
             parts.push("Esc stop".to_string());
+        } else if self.expanded && !commands::suggest(&self.input).is_empty() {
+            let names: Vec<&str> = commands::suggest(&self.input)
+                .iter()
+                .map(|info| info.name)
+                .collect();
+            parts.push(format!("{} · Tab complete", names.join(" ")));
         } else if self.expanded {
             parts.push("Enter send · Tab hide chat · PgUp/PgDn scroll".to_string());
         } else if self.voice().is_some_and(|v| !v.muted)
@@ -1253,6 +1276,26 @@ mod tests {
         assert!(text.contains("Pixel: Hello! Nice to see you."), "{text}");
         assert!(text.contains("(remembered: likes tea)"), "{text}");
         assert!(text.contains("(Pixel does a spin)"), "{text}");
+    }
+
+    #[test]
+    fn tab_completes_a_slash_command() {
+        let mut app = App::new("Pixel");
+        type_text(&mut app, "/pr");
+        assert!(
+            app.hint().contains("/private · Tab complete"),
+            "{}",
+            app.hint()
+        );
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.input, "/private");
+        assert!(app.expanded, "Tab completed instead of closing the chat");
+        type_text(&mut app, " now");
+        app.handle_key(key(KeyCode::Tab));
+        assert!(
+            !app.expanded,
+            "no command to complete, so Tab closes the chat"
+        );
     }
 
     #[test]

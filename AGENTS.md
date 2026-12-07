@@ -179,7 +179,10 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceller, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
-- Chat commands (`/clear`, `/private`, `/help`; `alwaysbot-core/src/commands.rs`) are
+- Chat commands (`/clear`, `/private`, `/text`, `/help`; `alwaysbot-core/src/commands.rs`) are
+  listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
+  the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
+  terminal face's Tab completion all read it. They are
   answered in `take_turn` before any brain is asked and are not stored.
   `/clear` deletes the conversation log (`Memory::clear_conversation`) and
   keeps facts and summaries; until the history fills up again the prompt

@@ -23,7 +23,8 @@ In any chat (the desktop face, the pet, `alwaysbot face` and `alwaysbot
 chat`), type `/clear` to start the conversation fresh: the bot deletes the
 conversation so far and will not see it again, while the facts it remembers
 and the summaries of earlier sessions stay. Afterwards it knows that it was
-cleared, so "was it cleared?" gets a true answer. `/help` lists the commands.
+cleared, so "was it cleared?" gets a true answer. `/help` lists the commands, and typing `/` shows them
+([Chat commands](desktop.md#chat-commands)).
 These are handled by AlwaysBot itself and never sent to the brain.
 
 ## What forgetting removes

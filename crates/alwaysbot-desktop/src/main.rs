@@ -46,6 +46,12 @@ fn send(link: State<'_, Link>, text: String) {
     link.tell(Command::Send(text));
 }
 
+/// The chat commands, for the suggestion list that opens on "/".
+#[tauri::command]
+fn chat_commands() -> Vec<alwaysbot_core::commands::CommandInfo> {
+    alwaysbot_core::commands::COMMANDS.to_vec()
+}
+
 #[tauri::command]
 fn answer(link: State<'_, Link>, id: String, allow: bool) {
     link.tell(Command::Answer { id, allow });
@@ -737,6 +743,7 @@ fn main() {
             })
             .invoke_handler(tauri::generate_handler![
                 send,
+                chat_commands,
                 answer,
                 cancel,
                 talk,
