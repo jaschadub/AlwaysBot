@@ -1,5 +1,7 @@
 # AlwaysBot
 
+**[alwaysbot.org](https://alwaysbot.org/)** · **[Documentation](https://docs.alwaysbot.org/)** · [Releases](https://github.com/jaschadub/AlwaysBot/releases)
+
 **A desktop buddy you talk to, not type at.** Give it a name, say
 "hey Pixel" and it looks up, listens and answers out loud. Interrupt it
 mid-sentence and it stops and listens, right through your laptop speakers,
@@ -94,6 +96,9 @@ like. Each part works on its own: the Whisper model alone already gives you
 push-to-talk with written answers ([Voice](docs/voice.md#setting-up)).
 
 ## Documentation
+
+The full documentation is at **[docs.alwaysbot.org](https://docs.alwaysbot.org/)**,
+with search. The same pages are in [docs/](docs/README.md):
 
 | | |
 |---|---|
