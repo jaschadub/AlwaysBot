@@ -16,6 +16,7 @@
   let packClasses = "";
 
   const pet = document.getElementById("pet");
+  const rope = document.getElementById("rope");
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
   const panel = document.getElementById("panel");
@@ -71,7 +72,27 @@
     pet.hidden = next.hidden;
     drawFace();
     pet.style.transform = `translate(${next.x - petWidth / 2}px, ${next.y - petHeight}px)`;
+    pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
+    drawRope(next.hidden ? null : next.rope);
     placePanel();
+  }
+
+  // The line from the pet's hand to its hook, as far as it has flown.
+  function drawRope(line) {
+    // An svg element has no `hidden` property; the attribute does it.
+    rope.toggleAttribute("hidden", !line);
+    if (!line) return;
+    const x = line.hand_x + (line.anchor_x - line.hand_x) * line.shot;
+    const y = line.hand_y + (line.anchor_y - line.hand_y) * line.shot;
+    for (const part of rope.querySelectorAll("line")) {
+      part.setAttribute("x1", line.hand_x);
+      part.setAttribute("y1", line.hand_y);
+      part.setAttribute("x2", x);
+      part.setAttribute("y2", y);
+    }
+    const hook = rope.querySelector(".hook");
+    hook.setAttribute("cx", x);
+    hook.setAttribute("cy", y);
   }
 
   // The chat sits above the pet, or below it near the top of the screen;

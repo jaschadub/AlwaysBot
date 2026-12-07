@@ -34,6 +34,9 @@ body.pet-page {
   position: absolute;
   inset: 0;
   transform-origin: 50% 100%;
+  /* Leaning along its line while it hangs from it, about the feet. */
+  rotate: var(--tilt, 0deg);
+  transition: rotate 50ms linear;
 }
 
 /* Everything but the head turns with the way the pet faces, unless the
@@ -206,7 +209,9 @@ body.pet-page {
 /* Out for a walk: a content little smile on a screen face too, so a calm
    stroll reads as cheerful rather than blank. */
 #pet.act-walk:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
-#pet.act-climb:not(.bare-face) #face.mood-neutral:not(.talking) .mouth {
+#pet.act-climb:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
+#pet.act-run:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
+#pet.act-reel:not(.bare-face) #face.mood-neutral:not(.talking) .mouth {
   width: 24px;
   height: 10px;
   box-sizing: border-box;
@@ -221,39 +226,51 @@ body.pet-page {
    move both sides together). A part's --phase, from its pack, shifts it
    further, so a crab's legs can ripple. */
 #pet.act-walk .leg.left,
-#pet.act-climb .leg.left {
+#pet.act-climb .leg.left,
+#pet.act-run .leg.left,
+#pet.act-reel .leg.left {
   animation: swing 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
 #pet.act-walk .leg.right,
-#pet.act-climb .leg.right {
+#pet.act-climb .leg.right,
+#pet.act-run .leg.right,
+#pet.act-reel .leg.right {
   animation: swing 0.5s ease-in-out calc((var(--phase, 0) - 0.5) * 0.5s) infinite;
 }
-#pet.act-walk .arm.left {
+#pet.act-walk .arm.left,
+#pet.act-run .arm.left {
   animation: swing 0.5s ease-in-out -0.25s infinite;
 }
-#pet.act-walk .arm.right {
+#pet.act-walk .arm.right,
+#pet.act-run .arm.right {
   animation: swing 0.5s ease-in-out infinite;
 }
 #pet.act-walk .head,
-#pet.act-walk .antenna {
+#pet.act-walk .antenna,
+#pet.act-run .head,
+#pet.act-run .antenna {
   animation: bob 0.25s ease-in-out infinite alternate;
 }
 
 /* Falling and being carried: arms up, legs flailing. */
 #pet.act-fall .arm.left,
-#pet.act-held .arm.left {
+#pet.act-held .arm.left,
+#pet.act-swing .arm.left {
   transform: rotate(120deg);
 }
 #pet.act-fall .arm.right,
-#pet.act-held .arm.right {
+#pet.act-held .arm.right,
+#pet.act-swing .arm.right {
   transform: rotate(-120deg);
 }
 #pet.act-fall .leg.left,
-#pet.act-held .leg.left {
+#pet.act-held .leg.left,
+#pet.act-swing .leg.left {
   animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate;
 }
 #pet.act-fall .leg.right,
-#pet.act-held .leg.right {
+#pet.act-held .leg.right,
+#pet.act-swing .leg.right {
   animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate-reverse;
 }
 
@@ -264,10 +281,12 @@ body.pet-page {
 }
 
 /* Climbing: hands over hands, facing the wall. */
-#pet.act-climb .arm.left {
+#pet.act-climb .arm.left,
+#pet.act-reel .arm.left {
   animation: reach 0.5s ease-in-out infinite;
 }
-#pet.act-climb .arm.right {
+#pet.act-climb .arm.right,
+#pet.act-reel .arm.right {
   animation: reach 0.5s ease-in-out -0.25s infinite;
 }
 #pet.act-climb .head {
@@ -337,11 +356,14 @@ body.pet-page {
   --snip: 1;
 }
 #pet.act-walk .claw,
-#pet.act-climb .claw {
+#pet.act-climb .claw,
+#pet.act-run .claw,
+#pet.act-reel .claw {
   animation: snip 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
 #pet.act-fall .claw,
-#pet.act-held .claw {
+#pet.act-held .claw,
+#pet.act-swing .claw {
   animation: snap 0.3s ease-in-out infinite alternate;
 }
 #pet.act-attend .claw.right {
@@ -484,7 +506,8 @@ body.pet-page {
   transform: rotate(30deg);
 }
 #pet.act-fall .ear,
-#pet.act-held .ear {
+#pet.act-held .ear,
+#pet.act-swing .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 18deg)) scaleY(1.1);
 }
@@ -519,7 +542,8 @@ body.pet-page {
   transition: transform 0.3s ease;
   animation: tail-sway 3.2s ease-in-out infinite;
 }
-#pet.act-walk .tail {
+#pet.act-walk .tail,
+#pet.act-run .tail {
   animation-duration: 1s;
 }
 #pet.mood-happy .tail,
@@ -531,13 +555,15 @@ body.pet-page {
   animation: wag 0.18s ease-in-out infinite alternate;
 }
 #pet.mood-sad .tail,
-#pet.act-climb .tail {
+#pet.act-climb .tail,
+#pet.act-reel .tail {
   --tail: 45deg;
   animation-duration: 4.5s;
 }
 #pet.mood-surprised .tail,
 #pet.act-fall .tail,
-#pet.act-held .tail {
+#pet.act-held .tail,
+#pet.act-swing .tail {
   animation: none;
   transform: rotate(-14deg) scale(1.08);
 }
@@ -773,7 +799,8 @@ body.pet-page {
   opacity: 0.75;
 }
 /* A faint glow while out for a calm walk. */
-#pet.act-walk.mood-neutral .cheek {
+#pet.act-walk.mood-neutral .cheek,
+#pet.act-run.mood-neutral .cheek {
   opacity: 0.4;
 }
 
@@ -1109,5 +1136,137 @@ body.pet-page {
   #pet * {
     animation: none !important;
     transition: none !important;
+  }
+}
+
+/* ---- Easter eggs on the desktop (roam.rs): laps on an empty desktop, a
+   ta-da after a big drop, and the rope stunt. Keyframe names here start
+   with "egg-", so they never clash with style.css. */
+
+/* Laps: the walk, at a run. */
+#pet.act-run .leg.left,
+#pet.act-run .leg.right,
+#pet.act-run .arm.left,
+#pet.act-run .arm.right,
+#pet.act-run .claw.left,
+#pet.act-run .claw.right {
+  animation-duration: 0.26s;
+}
+#pet.act-run .head,
+#pet.act-run .antenna {
+  animation-duration: 0.13s;
+}
+
+/* Ta-da: arms up, as if it meant to land like that. */
+#pet.act-tada .rig {
+  animation: egg-ta-da 0.6s ease-out;
+}
+#pet.act-tada .arm.left {
+  transform: rotate(155deg);
+}
+#pet.act-tada .arm.right {
+  transform: rotate(-155deg);
+}
+#pet.act-tada .claw {
+  transform: rotate(calc(var(--snip) * -14deg)) translateY(-7px);
+}
+#pet.act-tada .ear {
+  animation: none;
+  transform: rotate(calc(var(--ear) * -10deg)) scaleY(1.1);
+}
+
+/* The rope stunt. Shoot: one arm flings the line up. */
+#pet.act-shoot .arm.right {
+  animation: egg-fling 0.5s ease-out forwards;
+}
+#pet.act-shoot .claw.right {
+  transform: translateY(-8px) rotate(-12deg);
+}
+/* Reel and swing hang from the line: arms up (climb and fall above), and
+   the whole pet leans along it (--tilt on .rig). */
+#pet.act-reel .head {
+  transform: none;
+}
+/* Splat: flattened against the side it bumped into, a little dazed. */
+#pet.act-splat .rig {
+  transform-origin: 100% 60%;
+  animation: egg-splat 1.5s ease-out forwards;
+}
+#pet.left.act-splat .rig {
+  transform-origin: 0% 60%;
+}
+#pet.act-splat .arm.left {
+  transform: rotate(150deg);
+}
+#pet.act-splat .arm.right {
+  transform: rotate(-150deg);
+}
+#pet.act-splat .claw {
+  transform: rotate(calc(var(--snip) * 30deg));
+}
+#pet.act-splat .ear {
+  animation: none;
+  transform: rotate(calc(var(--ear) * 60deg)) scaleY(0.8);
+}
+
+#rope {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#rope[hidden] {
+  display: none;
+}
+#rope line {
+  stroke-linecap: round;
+}
+#rope .shade {
+  stroke: rgb(0 0 0 / 45%);
+  stroke-width: 4.5;
+}
+#rope .cord {
+  stroke: #d9b26f;
+  stroke-width: 2.5;
+}
+#rope .hook {
+  fill: #9aa1ae;
+  stroke: rgb(0 0 0 / 55%);
+  stroke-width: 1.5;
+}
+
+@keyframes egg-ta-da {
+  0% {
+    transform: scale(1.12, 0.84);
+  }
+  45% {
+    transform: translateY(-8px) scale(0.96, 1.05);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes egg-fling {
+  0% {
+    transform: rotate(0deg);
+  }
+  40% {
+    transform: rotate(-60deg);
+  }
+  100% {
+    transform: rotate(-170deg);
+  }
+}
+@keyframes egg-splat {
+  0% {
+    transform: scale(0.6, 1.12);
+  }
+  25% {
+    transform: scale(0.74, 1.05);
+  }
+  100% {
+    transform: scale(0.8, 1.02);
   }
 }
