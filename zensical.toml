@@ -41,11 +41,23 @@ nav = [
   { "alwaysbot.org" = "https://alwaysbot.org/" },
 ]
 extra_css = ["stylesheets/extra.css"]
+extra_javascript = ["javascripts/extra.js"]
 
 [project.theme]
 language = "en"
 logo = "assets/logo.svg"
 favicon = "assets/logo.svg"
+# A flat list: Zensical 0.1.5 ignores a [project.theme.features] table.
+features = [
+  "navigation.tabs",
+  "navigation.sections",
+  "navigation.top",
+  "navigation.footer",
+  "search.suggest",
+  "search.highlight",
+  "content.code.copy",
+  "content.action.edit",
+]
 
 # Dark first, like the bot's own face; colours come from the app (extra.css).
 [[project.theme.palette]]
@@ -61,11 +73,6 @@ primary = "custom"
 accent = "custom"
 toggle.icon = "lucide/moon"
 toggle.name = "Switch to dark mode"
-
-[project.theme.features]
-navigation = ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer"]
-search = ["search.suggest", "search.highlight"]
-content = ["content.code.copy", "content.action.edit"]
 
 [[project.extra.social]]
 icon = "fontawesome/brands/github"
