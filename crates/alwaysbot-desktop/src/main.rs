@@ -54,8 +54,42 @@ fn chat_commands() -> Vec<alwaysbot_core::commands::CommandInfo> {
 }
 
 #[tauri::command]
-fn answer(link: State<'_, Link>, id: String, allow: bool) {
-    link.tell(Command::Answer { id, allow });
+fn answer(link: State<'_, Link>, id: String, allow: bool, always: Option<bool>) {
+    link.tell(Command::Answer {
+        id,
+        allow,
+        always: always.unwrap_or(false),
+    });
+}
+
+/// A tool the user answered "always" or "never" for.
+#[derive(serde::Serialize)]
+struct StandingAnswer {
+    tool: String,
+    allow: bool,
+}
+
+#[tauri::command]
+fn standing_answers() -> Result<Vec<StandingAnswer>, String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let standing = alwaysbot_core::approval::Standing::load(&paths.standing_answers());
+    Ok(standing
+        .tools
+        .into_iter()
+        .map(|(tool, allow)| StandingAnswer { tool, allow })
+        .collect())
+}
+
+/// Forgets "always" or "never" for a tool: it is asked about again.
+#[tauri::command]
+fn forget_standing(tool: String) -> Result<(), String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let path = paths.standing_answers();
+    let mut standing = alwaysbot_core::approval::Standing::load(&path);
+    if standing.forget(&tool) {
+        standing.save(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -793,6 +827,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             send,
+            standing_answers,
+            forget_standing,
             caught,
             choose,
             let_go,

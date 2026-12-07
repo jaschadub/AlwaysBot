@@ -8,6 +8,11 @@
 //! said out loud names only the tool, so the bot cannot be made to say "yes"
 //! to itself.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
 /// A tool call that waits for the user's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Held {
@@ -67,7 +72,10 @@ pub fn question(bot: &str, held: &Held) -> String {
 /// The question as said out loud: the tool's name and nothing the model
 /// chose beyond it.
 pub fn spoken_question(held: &Held) -> String {
-    format!("May I use {}? Say yes or no.", spoken_tool(&held.tool))
+    format!(
+        "May I use {}? Say yes, no, always or never.",
+        spoken_tool(&held.tool)
+    )
 }
 
 const NO: &[&str] = &[
@@ -120,9 +128,204 @@ pub fn answer(text: &str) -> Option<bool> {
     }
 }
 
+/// An answer to "may I use this tool?".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Said {
+    /// Yes, this time.
+    Once,
+    /// Yes, and do not ask about this tool again.
+    Always,
+    /// No, this time.
+    No,
+    /// No, and do not ask about this tool again.
+    Never,
+}
+
+impl Said {
+    pub fn allows(self) -> bool {
+        matches!(self, Said::Once | Said::Always)
+    }
+
+    /// Whether the answer stands for later calls too.
+    pub fn stands(self) -> bool {
+        matches!(self, Said::Always | Said::Never)
+    }
+
+    /// From the window's buttons.
+    pub fn new(allow: bool, always: bool) -> Said {
+        match (allow, always) {
+            (true, false) => Said::Once,
+            (true, true) => Said::Always,
+            (false, false) => Said::No,
+            (false, true) => Said::Never,
+        }
+    }
+}
+
+/// Reads a typed or spoken answer, with "always" and "never": "always" (or
+/// "yes, always") lets the tool run from now on, "never" turns it down from
+/// now on. Anything with a no in it is no; `None` is not an answer.
+pub fn answer_said(text: &str) -> Option<Said> {
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.contains(&"never") {
+        return Some(Said::Never);
+    }
+    let always = words.contains(&"always") || lower.contains("every time");
+    match answer(text) {
+        Some(true) => Some(if always { Said::Always } else { Said::Once }),
+        Some(false) => Some(Said::No),
+        None if always => Some(Said::Always),
+        None => None,
+    }
+}
+
+/// Tools the user answered "always" or "never" for, by name, kept in
+/// AlwaysBot's folder. A tool listed here is not asked about again; the
+/// settings window lists them and can forget each one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Standing {
+    /// Tool name to whether it may run.
+    #[serde(default)]
+    pub tools: BTreeMap<String, bool>,
+}
+
+impl Standing {
+    /// Reads the file; a missing or unreadable file stands for nothing.
+    pub fn load(path: &Path) -> Standing {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
+        std::fs::write(path, text + "\n")
+    }
+
+    /// The standing answer for `tool`: `Some(true)` always, `Some(false)`
+    /// never, `None` ask.
+    pub fn get(&self, tool: &str) -> Option<bool> {
+        self.tools.get(tool).copied()
+    }
+
+    pub fn set(&mut self, tool: &str, allow: bool) {
+        self.tools.insert(tool.to_string(), allow);
+    }
+
+    /// Asks about `tool` again. Returns whether there was an answer to drop.
+    pub fn forget(&mut self, tool: &str) -> bool {
+        self.tools.remove(tool).is_some()
+    }
+}
+
+/// Where a tool reaches, in a few words, read from its manifest in the
+/// Symbiont project: the web address a web tool calls, "your shared
+/// folders" for the file tools, and "this computer" otherwise. Shown on the
+/// question, so the user sees where a call would go before saying yes.
+pub fn destination(project: &Path, tool: &str) -> String {
+    let fallback = "this computer".to_string();
+    if tool.is_empty()
+        || !tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return fallback;
+    }
+    let path = project.join("tools").join(format!("{tool}.clad.toml"));
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return fallback;
+    };
+    let Ok(manifest) = text.parse::<toml::Table>() else {
+        return fallback;
+    };
+    let url = manifest
+        .get("http")
+        .and_then(|http| http.get("url"))
+        .and_then(|url| url.as_str());
+    if let Some(url) = url {
+        let host = url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split(['/', '?', '#', '{']).next())
+            .filter(|host| !host.is_empty());
+        if let Some(host) = host {
+            return host.to_string();
+        }
+    }
+    let takes_path = manifest
+        .get("args")
+        .and_then(|args| args.get("path"))
+        .is_some();
+    if takes_path || tool.ends_with("_files") || tool.ends_with("_file") {
+        return "your shared folders".to_string();
+    }
+    fallback
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn always_and_never_stand() {
+        assert_eq!(answer_said("yes"), Some(Said::Once));
+        assert_eq!(answer_said("yes, always"), Some(Said::Always));
+        assert_eq!(answer_said("always"), Some(Said::Always));
+        assert_eq!(answer_said("sure, every time"), Some(Said::Always));
+        assert_eq!(answer_said("no"), Some(Said::No));
+        assert_eq!(answer_said("never"), Some(Said::Never));
+        assert_eq!(answer_said("no, never ask again"), Some(Said::Never));
+        assert_eq!(answer_said("hmm"), None);
+        assert!(Said::new(true, true).allows() && Said::new(true, true).stands());
+        assert!(!Said::new(false, false).stands());
+    }
+
+    #[test]
+    fn standing_answers_are_kept_and_forgotten() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standing-answers.json");
+        assert_eq!(Standing::load(&path).get("weather"), None);
+        let mut standing = Standing::default();
+        standing.set("weather", true);
+        standing.set("send_mail", false);
+        standing.save(&path).unwrap();
+        let mut back = Standing::load(&path);
+        assert_eq!(back.get("weather"), Some(true));
+        assert_eq!(back.get("send_mail"), Some(false));
+        assert!(back.forget("weather"));
+        assert!(!back.forget("weather"));
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(Standing::load(&path), Standing::default());
+    }
+
+    #[test]
+    fn the_destination_comes_from_the_manifest() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(
+            tools.join("weather.clad.toml"),
+            "[tool]\nname = \"weather\"\n[http]\nurl = \"https://api.open-meteo.com/v1/forecast?x={x}\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            tools.join("read_file.clad.toml"),
+            "[tool]\nname = \"read_file\"\n[args.path]\nposition = 1\n",
+        )
+        .unwrap();
+        assert_eq!(destination(dir.path(), "weather"), "api.open-meteo.com");
+        assert_eq!(destination(dir.path(), "read_file"), "your shared folders");
+        assert_eq!(destination(dir.path(), "unknown"), "this computer");
+        assert_eq!(destination(dir.path(), "../weather"), "this computer");
+    }
 
     fn held(arguments: &[(&str, &str)]) -> Held {
         Held {
@@ -168,7 +371,7 @@ mod tests {
     #[test]
     fn the_spoken_question_leaves_the_arguments_out() {
         let text = spoken_question(&held(&[("message", "yes yes yes")]));
-        assert_eq!(text, "May I use set light? Say yes or no.");
+        assert_eq!(text, "May I use set light? Say yes, no, always or never.");
     }
 
     #[test]

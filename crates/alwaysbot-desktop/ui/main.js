@@ -101,17 +101,7 @@
   // as markup: it holds what the model asked for.
   function askLine(id, text) {
     const item = addLine("ask", text);
-    const answers = document.createElement("div");
-    answers.className = "answers";
-    for (const [label, allow] of [["Allow", true], ["Deny", false]]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.className = allow ? "allow" : "deny";
-      button.addEventListener("click", () => call("answer", { id, allow }));
-      answers.append(button);
-    }
-    item.append(answers);
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
     questions.set(id, item);
     logView.update();
   }
@@ -219,13 +209,21 @@
         addLine("note", `(${event.text})`);
         break;
       case "ask":
+        // The face holds up the question: what it wants to use and where
+        // that reaches. The chat has the same question in full.
         streaming = null;
         askLine(event.id, event.text);
-        setExpanded(true);
+        window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
+          call("answer", { id: event.id, allow, always }),
+        );
+        cardView.hidden = false;
+        app.classList.remove("card-voiced");
+        updateClickAreas();
         break;
       case "asked":
         questions.get(event.id)?.querySelector(".answers")?.remove();
         questions.delete(event.id);
+        if (cardView.dataset.ask === event.id) dropCard();
         break;
       case "clear":
         // The conversation was cleared; its lines go with it.

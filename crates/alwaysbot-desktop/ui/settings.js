@@ -295,7 +295,32 @@
     broken.hidden = choices.broken_characters.length === 0;
   }
 
+  // Tools answered "always" or "never", each with a way to ask again.
+  function fillStanding() {
+    invoke("standing_answers")
+      .then((answers) => {
+        const list = byId("standing");
+        list.replaceChildren();
+        for (const { tool, allow } of answers) {
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          name.textContent = `${tool}: ${allow ? "always runs" : "never runs"}`;
+          const forget = document.createElement("button");
+          forget.type = "button";
+          forget.textContent = "Ask again";
+          forget.addEventListener("click", () =>
+            invoke("forget_standing", { tool }).then(fillStanding).catch((e) => say(String(e), true)),
+          );
+          item.append(name, forget);
+          list.append(item);
+        }
+        byId("standing_row").hidden = answers.length === 0;
+      })
+      .catch((error) => console.error("standing_answers", error));
+  }
+
   function fill(page) {
+    fillStanding();
     personas = page.choices.personas;
     addOptions(byId("brain"), page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);

@@ -50,6 +50,11 @@ browser. Turn it off with "Info Sheet for long answers" in the settings, or
 `info_sheet = false` under `[bot]`; long answers are then said in full and
 kept in the chat. The face window uses the same sheet.
 
+When the bot wants to use a tool that asks first, it holds up a card with
+a key on it, the tool's name and where it reaches, and four answers: **Yes,
+once**, **Always**, **No**, **Never**. Always and never are kept for that
+tool, so it is not asked about again; see [Permissions](permissions.md).
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;

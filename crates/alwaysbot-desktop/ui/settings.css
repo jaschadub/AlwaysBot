@@ -299,3 +299,24 @@ button.secondary {
   font: inherit;
   cursor: pointer;
 }
+
+/* Tools answered "always" or "never". */
+.standing {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.standing li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+.standing button {
+  font: inherit;
+  font-size: 12px;
+}

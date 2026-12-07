@@ -12,7 +12,7 @@ use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn_as, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
-use alwaysbot_core::approval::{self, Held};
+use alwaysbot_core::approval::{self, Held, Said, Standing};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
 use alwaysbot_core::handed::{self, Action, Choice, Handed};
@@ -65,10 +65,12 @@ pub enum Command {
     Touch,
     /// Whether there is text in the message box.
     Composing(bool),
-    /// The user's answer to a tool call that waits for approval.
+    /// The user's answer to a tool call that waits for approval. With
+    /// `always`, the answer stands for the tool from now on.
     Answer {
         id: String,
         allow: bool,
+        always: bool,
     },
     /// Something was dropped on the bot: it catches it and asks what to do.
     Catch(Handed),
@@ -143,10 +145,13 @@ pub enum ChatEvent {
     Note {
         text: String,
     },
-    /// A tool call waits for the user's yes or no.
+    /// A tool call waits for the user's yes or no. `tool` is its name as
+    /// words and `to` where it reaches, such as "api.open-meteo.com".
     Ask {
         id: String,
         text: String,
+        tool: String,
+        to: String,
     },
     /// The question with this id is settled; its buttons go away.
     Asked {
@@ -471,6 +476,33 @@ fn on_call(
         }
     };
     *call = who;
+    emit(Update::Chat(ChatEvent::Note { text }));
+}
+
+/// Settles a held call as the user said. An "always" or "never" is kept for
+/// the tool, so it is not asked about again, and the chat says so.
+fn settle(paths: &Paths, held: &Held, said: Said, emit: &mut impl FnMut(Update)) {
+    emit(Update::Chat(ChatEvent::Asked {
+        id: held.id.clone(),
+    }));
+    if !said.stands() {
+        return;
+    }
+    let path = paths.standing_answers();
+    let mut standing = Standing::load(&path);
+    standing.set(&held.tool, said.allows());
+    let text = match standing.save(&path) {
+        Ok(()) if said.allows() => format!(
+            "{} will run without asking from now on; the settings window can change that",
+            held.tool
+        ),
+        Ok(()) => format!(
+            "{} will be turned down without asking from now on; the settings window can \
+             change that",
+            held.tool
+        ),
+        Err(e) => format!("could not keep that answer for next time: {e}"),
+    };
     emit(Update::Chat(ChatEvent::Note { text }));
 }
 
@@ -840,10 +872,26 @@ pub async fn run(
                         let fresh = held.into_iter().find(|held| !answered.contains(&held.id));
                         if let (Some(held), None, None) = (fresh, asking.as_ref(), deciding.as_ref()) {
                             answered.insert(held.id.clone());
-                            if asks {
+                            let standing = Standing::load(&paths.standing_answers()).get(&held.tool);
+                            if let (true, Some(allow)) = (asks, standing) {
+                                // Answered once and for all earlier.
+                                emit(Update::Chat(ChatEvent::Note {
+                                    text: if allow {
+                                        format!("{name} used {} (you said always)", held.tool)
+                                    } else {
+                                        format!(
+                                            "{name} wanted to use {}; turned down (you said never)",
+                                            held.tool
+                                        )
+                                    },
+                                }));
+                                deciding = Some(decide(held.id, allow));
+                            } else if asks {
                                 emit(Update::Chat(ChatEvent::Ask {
                                     id: held.id.clone(),
                                     text: approval::question(&name, &held),
+                                    tool: approval::spoken_tool(&held.tool),
+                                    to: approval::destination(&paths.symbiont(), &held.tool),
                                 }));
                                 if let Some(link) = voice.as_mut() {
                                     link.ask(&approval::spoken_question(&held));
@@ -965,11 +1013,11 @@ pub async fn run(
                     if !text.is_empty() {
                         emit(Update::Chat(ChatEvent::You { text: text.to_string() }));
                     }
-                    match approval::answer(text) {
-                        Some(allow) if deciding.is_none() => {
+                    match approval::answer_said(text) {
+                        Some(said) if deciding.is_none() => {
                             let held = asking.take().map(|a| a.held).expect("asking");
-                            emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
-                            deciding = Some(decide(held.id, allow));
+                            settle(paths, &held, said, &mut emit);
+                            deciding = Some(decide(held.id, said.allows()));
                             // The talk is spoken now; the reply is said out loud.
                             spoken_turn = true;
                         }
@@ -1192,7 +1240,7 @@ pub async fn run(
                         }
                     }
                 }
-                Some(Command::Answer { id, allow }) => {
+                Some(Command::Answer { id, allow, always }) => {
                     let matches = asking.as_ref().is_some_and(|a| a.held.id == id);
                     if matches && deciding.is_none() {
                         let held = asking.take().map(|a| a.held).expect("asking");
@@ -1202,7 +1250,8 @@ pub async fn run(
                                 link.hush();
                             }
                         }
-                        emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
+                        let said = Said::new(allow, always);
+                        settle(paths, &held, said, &mut emit);
                         deciding = Some(decide(held.id, allow));
                     }
                 }
@@ -1241,8 +1290,8 @@ pub async fn run(
                         continue;
                     }
                     emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                    match approval::answer(&text) {
-                        Some(allow) if deciding.is_none() => {
+                    match approval::answer_said(&text) {
+                        Some(said) if deciding.is_none() => {
                             let held = asking.take().map(|a| a.held).expect("asking");
                             if let Some(link) = voice.as_mut() {
                                 link.stop_asking();
@@ -1250,8 +1299,8 @@ pub async fn run(
                                     link.hush();
                                 }
                             }
-                            emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
-                            deciding = Some(decide(held.id, allow));
+                            settle(paths, &held, said, &mut emit);
+                            deciding = Some(decide(held.id, said.allows()));
                         }
                         _ => emit(Update::Chat(ChatEvent::Note {
                             text: "answer yes or no first".to_string(),
@@ -2578,8 +2627,9 @@ mod tests {
 
     fn asked(updates: &[Update]) -> Option<String> {
         chat(updates).into_iter().find_map(|event| match event {
-            ChatEvent::Ask { id, text } => {
+            ChatEvent::Ask { id, text, to, .. } => {
                 assert_eq!(id, "h-1");
+                assert_eq!(to, "this computer");
                 Some(text)
             }
             _ => None,
@@ -2601,6 +2651,7 @@ mod tests {
                 send.send(Command::Answer {
                     id: "h-1".to_string(),
                     allow: true,
+                    always: false,
                 })
                 .unwrap();
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -2620,6 +2671,52 @@ mod tests {
         }));
         assert!(chat.contains(&ChatEvent::Bot {
             text: "The light is on.".to_string()
+        }));
+    }
+
+    #[tokio::test]
+    async fn always_is_kept_and_the_tool_is_not_asked_about_again() {
+        let bench = bench();
+        let desk = Desk::default();
+        let updates = play_gated(
+            &bench,
+            &Waits(&desk),
+            Some(&desk),
+            None,
+            |send| async move {
+                send.send(Command::Send("light on".to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                send.send(Command::Send("yes, always".to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                send.send(Command::Quit).unwrap();
+            },
+        )
+        .await;
+        assert!(asked(&updates).is_some());
+        assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
+        assert_eq!(
+            Standing::load(&bench.paths.standing_answers()).get("set_light"),
+            Some(true)
+        );
+
+        // Next time it runs without a question.
+        let desk = Desk::default();
+        let updates = play_gated(
+            &bench,
+            &Waits(&desk),
+            Some(&desk),
+            None,
+            |send| async move {
+                send.send(Command::Send("light on".to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                send.send(Command::Quit).unwrap();
+            },
+        )
+        .await;
+        assert!(asked(&updates).is_none());
+        assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
+        assert!(chat(&updates).contains(&ChatEvent::Note {
+            text: "Pixel used set_light (you said always)".to_string()
         }));
     }
 
@@ -2730,7 +2827,10 @@ mod tests {
         .await;
 
         assert!(asked(&updates).is_some());
-        assert_eq!(synth.said()[0], "May I use set light? Say yes or no.");
+        assert_eq!(
+            synth.said()[0],
+            "May I use set light? Say yes, no, always or never."
+        );
         assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
         assert!(chat(&updates).contains(&ChatEvent::You {
             text: "Yes, go ahead.".to_string()
