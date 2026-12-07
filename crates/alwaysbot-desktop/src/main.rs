@@ -636,7 +636,13 @@ fn main() {
             .setup(move |app| {
                 let paths = Paths::discover()?;
                 let first_run = Config::is_first_run(&paths.config());
-                let config = Config::load(&paths.config())?;
+                let (config, unknown) = Config::load_reporting(&paths.config())?;
+                for key in unknown {
+                    eprintln!(
+                        "`{key}` in config.toml is not a setting this AlwaysBot knows; \
+                         it is ignored and kept as it is"
+                    );
+                }
                 app.manage(FirstRun(first_run));
                 let name = config.bot.name.clone();
                 let keys = config.voice.hotkey.clone();
