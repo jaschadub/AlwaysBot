@@ -53,10 +53,14 @@ pub struct Settings {
     pub speakers: String,
     pub language: String,
     pub wake_threshold: f32,
+    /// How long a pause ends what the user says, in seconds.
+    pub pause_seconds: f32,
     /// Take the bot's own voice out of the microphone's sound.
     pub echo_cancel: bool,
     /// Talking over the bot interrupts it.
     pub talk_over: bool,
+    /// Mute while the user is on a call.
+    pub mute_during_calls: bool,
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
@@ -66,11 +70,21 @@ pub struct Settings {
     /// How lively the pet is, 1 (calm) to 5 (lively).
     #[serde(default = "usual_liveliness")]
     pub pet_activity: u8,
+    /// The pet's little surprises: ta-da, fast rides, laps, tricks.
+    #[serde(default = "on")]
+    pub pet_surprises: bool,
+    /// The pet's big stunts across the screen: the rope swing.
+    #[serde(default = "on")]
+    pub pet_stunts: bool,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+}
+
+fn on() -> bool {
+    true
 }
 
 fn usual_liveliness() -> u8 {
@@ -617,13 +631,17 @@ impl Settings {
             speakers: config.voice.output_device.clone().unwrap_or_default(),
             language: config.voice.language.clone(),
             wake_threshold: config.voice.wake_threshold,
+            pause_seconds: config.voice.silence_seconds,
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
+            mute_during_calls: config.voice.mute_during_calls,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
             pet_activity: config.bot.pet_activity,
+            pet_surprises: config.bot.pet_surprises,
+            pet_stunts: config.bot.pet_stunts,
             permissions: String::new(),
         }
     }
@@ -697,8 +715,13 @@ impl Settings {
         }
         next.voice.language = language.to_string();
         next.voice.wake_threshold = self.wake_threshold;
+        if !(0.3..=3.0).contains(&self.pause_seconds) {
+            return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
+        }
+        next.voice.silence_seconds = self.pause_seconds;
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
+        next.voice.mute_during_calls = self.mute_during_calls;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
 
@@ -720,6 +743,8 @@ impl Settings {
             ));
         }
         next.bot.pet_activity = self.pet_activity;
+        next.bot.pet_surprises = self.pet_surprises;
+        next.bot.pet_stunts = self.pet_stunts;
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -762,6 +787,16 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn the_pet_extras_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.pet_surprises && settings.pet_stunts);
+        settings.pet_stunts = false;
+        settings.apply(&mut config).unwrap();
+        assert!(!config.bot.pet_stunts && config.bot.pet_surprises);
     }
 
     #[test]
@@ -811,6 +846,7 @@ mod tests {
         settings.echo_cancel = false;
         settings.text_only = true;
         settings.talk_over = false;
+        settings.mute_during_calls = false;
         settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
         settings.apply(&mut config).unwrap();
 
@@ -839,6 +875,7 @@ mod tests {
         assert!(!config.voice.echo_cancel);
         assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);
+        assert!(!config.voice.mute_during_calls);
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);
@@ -871,6 +908,7 @@ mod tests {
         );
         reject(|s| s.voice_engine = "opera".to_string(), "voice engine");
         reject(|s| s.wake_threshold = 1.5, "wake_threshold");
+        reject(|s| s.pause_seconds = 9.0, "pause before answering");
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");

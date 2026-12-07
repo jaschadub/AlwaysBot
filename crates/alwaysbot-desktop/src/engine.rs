@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use std::collections::HashSet;
 
+use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
@@ -25,6 +26,12 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::mictest;
+use alwaysbot_core::unfinished;
+
+/// How long the bot listens on for the rest of a thought that sounded
+/// unfinished, and how often in a row.
+const LISTEN_ON_SECONDS: f32 = 3.0;
+const MAX_LISTEN_ON: u8 = 2;
 
 const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
 /// How often do-not-disturb is read again, so a change made elsewhere shows.
@@ -32,6 +39,12 @@ const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
 /// How often, while a reply is on its way, the engine looks for tool calls
 /// that wait for the user's answer.
 const HELD_POLL_TICKS: u64 = TICKS_PER_SECOND;
+
+/// How often the call watcher looks, and how long something has to look
+/// like a call before the bot mutes (a browser checking the microphone for
+/// a moment is not a call).
+const CALL_LOOK_EVERY: Duration = Duration::from_secs(3);
+const CALL_START_AFTER: Duration = Duration::from_secs(4);
 
 /// Something the user did in the window or the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +73,11 @@ pub enum Command {
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
     MicTest(bool),
+    /// A call started (`Some`, naming who is on it) or ended (`None`).
+    /// The engine's own call watcher reports through its own channel and
+    /// is handled the same way; tests send this.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Call(Option<String>),
     /// The configuration changed; start over with the new one.
     Reload,
     Quit,
@@ -85,11 +103,15 @@ pub struct FaceView {
     pub voice: Option<VoiceFace>,
     /// The user chose text-only chat: no microphone, no spoken replies.
     pub text_only: bool,
+    /// The user is on a call and the bot muted itself; names the program,
+    /// such as "zoom".
+    pub call: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VoiceFace {
-    /// The microphone and the bot's voice are off.
+    /// The user turned the microphone and the bot's voice off. A call
+    /// mutes too, but shows in [`FaceView::call`] instead.
     pub muted: bool,
     /// What to say to wake the bot; `None` without a trained wake word,
     /// when it listens on the talk button or key only.
@@ -327,6 +349,100 @@ fn switch_text_only(
     true
 }
 
+/// Looks for calls on its own thread while the engine runs, and stops when
+/// it is dropped.
+struct CallWatcher {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    changes: UnboundedReceiver<CallChange>,
+}
+
+impl CallWatcher {
+    fn start(config: &Config) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (send, changes) = unbounded_channel();
+        let ignore = Ignore::new(&config.voice.call_ignore);
+        let end_after = Duration::from_secs_f32(config.voice.call_end_seconds.max(0.0));
+        let stopped = std::sync::Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut watch = CallWatch::new(CALL_START_AFTER, end_after);
+            let mut first = true;
+            while !stopped.load(Ordering::Relaxed) {
+                let probe = calls::probe(&ignore);
+                // A call already running when the bot starts (or restarts
+                // after saving settings) mutes at once.
+                let change = if first {
+                    first = false;
+                    watch.observe_ongoing(std::time::Instant::now(), &probe)
+                } else {
+                    watch.observe(std::time::Instant::now(), &probe)
+                };
+                if let Some(change) = change {
+                    if send.send(change).is_err() {
+                        return;
+                    }
+                }
+                let mut waited = Duration::ZERO;
+                while waited < CALL_LOOK_EVERY && !stopped.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(200));
+                    waited += Duration::from_millis(200);
+                }
+            }
+        });
+        Self { stop, changes }
+    }
+}
+
+impl Drop for CallWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The next call change, or never without a watcher.
+async fn call_change(watcher: &mut Option<CallWatcher>) -> Option<String> {
+    let Some(watcher) = watcher else {
+        return std::future::pending().await;
+    };
+    match watcher.changes.recv().await {
+        Some(CallChange::Started(who)) => Some(who),
+        Some(CallChange::Ended) => None,
+        None => std::future::pending().await,
+    }
+}
+
+/// Mutes for a call or ends that, and tells the chat. `call` follows.
+fn on_call(
+    who: Option<String>,
+    call: &mut Option<String>,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) {
+    let Some(link) = voice.as_mut() else {
+        *call = None;
+        return;
+    };
+    if *call == who {
+        return;
+    }
+    let text = match &who {
+        Some(who) => {
+            link.set_call_muted(true);
+            format!("you're on a call ({who}), so I muted myself until it ends; typing still works")
+        }
+        None => {
+            link.set_call_muted(false);
+            if link.muted_by_user() {
+                "the call is over; the microphone stays off because you muted it".to_string()
+            } else {
+                "the call is over; I'm listening again".to_string()
+            }
+        }
+    };
+    *call = who;
+    emit(Update::Chat(ChatEvent::Note { text }));
+}
+
 /// Why the engine came to an end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -399,6 +515,10 @@ pub async fn run(
     let mut mic_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>> = None;
     let mut mic_throttle = mictest::Throttle::new();
     let mut mic_heard_talking = false;
+    // What the user said before a pause, when it sounded unfinished, and
+    // how often the bot has listened on for the rest.
+    let mut said_so_far: Option<String> = None;
+    let mut listened_on = 0u8;
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
@@ -425,11 +545,35 @@ pub async fn run(
     }
     // Text-only chat was turned off: start again once no reply is running.
     let mut voice_back = false;
+    // The call the bot muted itself for, and what watches for calls. Only
+    // a bot that can hear needs muting.
+    let mut call: Option<String> = None;
+    let mut call_watcher =
+        (voice.is_some() && config.voice.mute_during_calls).then(|| CallWatcher::start(config));
 
     loop {
         if voice_back && turn.is_none() && hearing.is_none() {
             ended = Ended::VoiceBack;
             break;
+        }
+        // The user said the start of a thought and nothing more came: answer
+        // what there is.
+        if said_so_far.is_some()
+            && hearing.is_none()
+            && turn.is_none()
+            && voice
+                .as_ref()
+                .is_none_or(|link| !link.listening() && !link.thinking())
+        {
+            let text = said_so_far.take().unwrap_or_default();
+            listened_on = 0;
+            if !text.is_empty() {
+                presence.asked();
+                emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                turn = Some(ask(text));
+                spoken_turn = false;
+            }
+            continue;
         }
         if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
             emit(Update::Chat(ChatEvent::Note { text: trouble }));
@@ -449,12 +593,13 @@ pub async fn run(
             dnd: dnd.clone(),
             busy: presence.activity() != Activity::Idle,
             stoppable: turn.is_some() || voice_busy,
-            voice: voice_view.map(|v| VoiceFace {
-                muted: v.muted,
+            voice: voice.as_ref().map(|link| VoiceFace {
+                muted: link.muted_by_user(),
                 wake_phrase: hands_free.then(|| wake_phrase.clone()),
                 voiced,
             }),
             text_only,
+            call: call.clone(),
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
@@ -513,6 +658,12 @@ pub async fn run(
             }
             Some(event) = events.recv() => {
                 deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+            }
+            who = call_change(&mut call_watcher) => {
+                if who.is_some() {
+                    said_so_far = None;
+                }
+                on_call(who, &mut call, &mut voice, &mut emit);
             }
             found = settled(&mut polling) => {
                 polling = None;
@@ -665,8 +816,25 @@ pub async fn run(
                     }
                     continue;
                 }
+                let heard = heard.map(|text| match said_so_far.take() {
+                    Some(before) => unfinished::joined(&before, &text),
+                    None => text,
+                });
                 match heard {
+                    // It sounds like the start of a thought ("What is..."):
+                    // listen on for the rest instead of answering a piece.
+                    Ok(text)
+                        if unfinished::sounds_unfinished(&text)
+                            && listened_on < MAX_LISTEN_ON
+                            && turn.is_none()
+                            && link.thinking() =>
+                    {
+                        listened_on += 1;
+                        said_so_far = Some(text.trim().to_string());
+                        link.listen_on(LISTEN_ON_SECONDS);
+                    }
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
+                        listened_on = 0;
                         let text = text.trim().to_string();
                         presence.asked();
                         emit(Update::Chat(ChatEvent::You { text: text.clone() }));
@@ -786,7 +954,21 @@ pub async fn run(
                         link.set_dnd(dnd.is_some());
                     }
                 }
+                Some(Command::Call(who)) => {
+                    if who.is_some() {
+                        said_so_far = None;
+                    }
+                    on_call(who, &mut call, &mut voice, &mut emit);
+                }
                 Some(Command::Talk) => match voice.as_mut() {
+                    Some(_) if call.is_some() => {
+                        presence.touch();
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: "muted while you're on a call; type instead, or turn off \
+                                   \"Mute while I'm on a call\" in the settings"
+                                .to_string(),
+                        }));
+                    }
                     Some(link) => {
                         presence.touch();
                         link.push_to_talk();
@@ -797,7 +979,14 @@ pub async fn run(
                 },
                 Some(Command::ToggleMute) => match voice.as_mut() {
                     Some(link) => {
-                        link.toggle_mute();
+                        let muted = link.toggle_mute();
+                        if !muted && call.is_some() {
+                            emit(Update::Chat(ChatEvent::Note {
+                                text: "still muted while you're on a call; I'll listen \
+                                       again when it ends"
+                                    .to_string(),
+                            }));
+                        }
                     }
                     None => emit(Update::Chat(ChatEvent::Note {
                         text: no_voice(text_only).to_string(),
@@ -835,6 +1024,8 @@ pub async fn run(
                     }
                 }
                 Some(Command::Cancel) => {
+                    said_so_far = None;
+                    listened_on = 0;
                     if let Some(held) = asking.take().map(|a| a.held) {
                         emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
                         if deciding.is_none() {
@@ -882,6 +1073,8 @@ pub async fn run(
                     }
                 }
                 Some(Command::Send(text)) => {
+                    said_so_far = None;
+                    listened_on = 0;
                     let text = text.trim().to_string();
                     // One reply at a time.
                     if text.is_empty() || turn.is_some() {
@@ -930,6 +1123,7 @@ pub async fn run(
             let _ = gate.decide(&held.id, false).await;
         }
     }
+    drop(call_watcher);
     drop(polling);
     drop(deciding);
     drop(turn);
@@ -1089,6 +1283,8 @@ mod tests {
         };
         let mut config = Config::default();
         config.bot.name = "Pixel".to_string();
+        // Tests send calls themselves; never look at the machine's own.
+        config.voice.mute_during_calls = false;
         Bench {
             _home: home,
             paths,
@@ -1311,6 +1507,63 @@ mod tests {
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
     }
 
+    #[tokio::test(flavor = "multi_thread")]
+    async fn on_a_call_the_bot_neither_listens_nor_speaks_and_comes_back_after() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, " good morning ", Duration::ZERO);
+        let brain = Scripted(&["[happy] Typed hello. "]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Call(Some("zoom".to_string()))).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            // What is said on the call is not for the bot.
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            send.send(Command::Talk).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Typing still works, and the answer is only shown.
+            send.send(Command::Send("hello".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Call(None)).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        let chat = chat(&updates);
+        assert!(
+            !chat
+                .iter()
+                .any(|e| matches!(e, ChatEvent::You { text } if text == "good morning")),
+            "{chat:?}"
+        );
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "Typed hello.".to_string()
+        }));
+        assert!(synth.said().is_empty(), "nothing said out loud on a call");
+        let notes: Vec<&str> = chat
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Note { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert!(notes[0].contains("on a call (zoom)"), "{notes:?}");
+        assert!(notes
+            .iter()
+            .any(|n| n.starts_with("muted while you're on a call")));
+        assert!(notes.contains(&"the call is over; I'm listening again"));
+
+        let faces = faces(&updates);
+        assert!(faces
+            .iter()
+            .any(|f| f.call.as_deref() == Some("zoom") && !f.voice.as_ref().unwrap().muted));
+        assert!(!faces.iter().any(|f| f.mood == "listening"));
+        assert_eq!(faces.last().unwrap().call, None);
+    }
+
     fn mic_updates(updates: &[Update]) -> (usize, Vec<mictest::Outcome>) {
         let levels = updates
             .iter()
@@ -1428,6 +1681,93 @@ mod tests {
             matches!(&outcomes[..], [mictest::Outcome::Failed { error }] if error.contains("Whisper")),
             "{outcomes:?}"
         );
+    }
+
+    /// Understands each utterance as the next of the given texts.
+    struct InTurn(std::sync::Mutex<std::collections::VecDeque<&'static str>>);
+
+    impl alwaysbot_audio::Transcriber for InTurn {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, alwaysbot_audio::AudioError> {
+            let mut texts = self.0.lock().unwrap();
+            Ok(texts.pop_front().unwrap_or_default().to_string())
+        }
+    }
+
+    fn turn_link(
+        bench: &Bench,
+        texts: &[&'static str],
+    ) -> (VoiceLink, UnboundedSender<VoiceInput>) {
+        VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(InTurn(std::sync::Mutex::new(
+                texts.iter().copied().collect(),
+            ))),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(Duration::ZERO)),
+            &bench.config,
+        )
+    }
+
+    fn you_said(updates: &[Update]) -> Vec<String> {
+        chat(updates)
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::You { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_thought_with_a_pause_is_answered_whole() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone) = turn_link(&bench, &["What is", "the weather tomorrow?"]);
+        let brain = Scripted(&["Sunny."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // The rest of the thought, after a pause, without the wake word.
+            for frame in spoken_request().into_iter().skip(1) {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(you_said(&updates), ["What is the weather tomorrow?"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fragment_nobody_finishes_is_answered_as_it_is() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone) = turn_link(&bench, &["Tell me about the"]);
+        let brain = Scripted(&["About what?"]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Three seconds of quiet.
+            for _ in 0..31 {
+                microphone
+                    .send(VoiceInput::Frame(vec![0.0; FRAME]))
+                    .ok()
+                    .unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(you_said(&updates), ["Tell me about the"]);
+        assert!(chat(&updates).contains(&ChatEvent::Bot {
+            text: "About what?".to_string()
+        }));
     }
 
     #[tokio::test(flavor = "multi_thread")]

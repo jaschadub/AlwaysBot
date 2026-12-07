@@ -175,6 +175,13 @@ Check current model listings before changing the default; they move fast.
   level above both `talk_over_level` and three times the echo left over,
   which it follows. `ALWAYSBOT_VOICE_DEBUG=1` prints its readout, and
   `alwaysbot echo-test` (`alwaysbot-cli/src/echotest.rs`) measures a room.
+- Ending an utterance: `vad.rs` (`Recorder`) judges speech against the
+  room before it starts and, once it runs, against the recent floor and the
+  user's own slowly followed speech level, so noise starting mid-sentence or
+  a microphone turning itself down does not cut it short. A transcript that
+  sounds unfinished (`alwaysbot-core/src/unfinished.rs`) makes the desktop
+  engine listen on without a chime (`VoiceLink::listen_on`) and join the
+  parts; after two tries or silence it answers what it has.
 - Echo cancelling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC
@@ -211,6 +218,15 @@ Check current model listings before changing the default; they move fast.
   do-not-disturb open only while recording after push-to-talk. Dropping the
   `Microphone` closes the device; `MicOpener` reopens it. Mute is kept in
   `mic.json` (`core/src/mic.rs`); an unreadable file counts as muted.
+- Calls (`alwaysbot-audio/src/calls.rs`): another program recording
+  from a microphone (`pw-dump`, else `pactl`) or holding a camera open
+  (`/proc/*/fd`) is a call; only stream metadata is read, never audio, and
+  the microphone is never opened to find out. `CallWatch` debounces it
+  (seen for 4 s to start, gone for `voice.call_end_seconds` to end). The
+  desktop engine runs the probe on its own thread (`CallWatcher`) and
+  calls `VoiceLink::set_call_muted`, which is separate from the user's
+  saved mute. Other systems get their probe behind `calls::platform`.
+  `alwaysbot calls --watch` shows what it sees.
 - Text-only chat is `voice.text_only` in the configuration
   (`Config::save_text_only`). Front ends never open a `VoiceLink` while it
   is on. `/text` is parsed in `commands.rs` but answered by the front ends

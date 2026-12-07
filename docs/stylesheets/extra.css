@@ -56,3 +56,33 @@
 .md-typeset p[align="center"] {
   text-align: center;
 }
+
+/* Back to top: a round arrow button in the bottom right corner, shown
+   once the page has been scrolled down (javascripts/extra.js). */
+.md-top {
+  top: auto !important;
+  bottom: 1.4rem;
+  left: auto;
+  right: 1.4rem;
+  width: 2.6rem;
+  height: 2.6rem;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 0;
+  color: var(--md-primary-bg-color);
+  background: var(--md-primary-fg-color--light);
+  border: 1px solid var(--md-accent-fg-color);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  transform: translateY(0.6rem) !important;
+}
+.md-top svg { margin: 0; width: 1.2rem; height: 1.2rem; }
+.md-top:hover { background: var(--md-accent-fg-color); color: var(--md-default-bg-color); }
+body.ab-top-shown .md-top {
+  opacity: 1 !important;
+  visibility: visible !important;
+  pointer-events: auto !important;
+  transform: none !important;
+}

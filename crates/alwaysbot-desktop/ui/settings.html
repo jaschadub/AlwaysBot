@@ -30,7 +30,8 @@
           It goes to whichever model answers.
         </p>
 
-        <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs</label>
+        <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs in the chat</label>
+        <p class="hint">Playful requests it answers itself, such as "flip a coin" or "do a barrel roll".</p>
       </fieldset>
 
       <fieldset>
@@ -44,17 +45,22 @@
           tabindex="-1"
         ></iframe>
         <p class="hint" id="character_about"></p>
-        <label for="pet_activity">
-          How active <output id="pet_activity_value" for="pet_activity"></output>
-        </label>
-        <input id="pet_activity" type="range" min="1" max="5" step="1" />
-        <p class="hint">From calm, which mostly sits and naps, to lively, which roams, climbs and shows off tricks on its own. A calmer pet also uses less of the computer.</p>
         <p class="hint">
           How the bot looks in pet mode. To add your own, put a character pack in
           <code id="characters_folder"></code> and open the settings again. See
           <code>characters/SKILL.md</code> in AlwaysBot's repository for how to make one.
         </p>
         <p class="notice" id="broken_characters" hidden></p>
+        <label for="pet_activity">
+          How active <output id="pet_activity_value" for="pet_activity"></output>
+        </label>
+        <input id="pet_activity" type="range" min="1" max="5" step="1" />
+        <p class="hint">From calm, which mostly sits and naps, to lively, which roams, climbs and shows off tricks on its own. A calmer pet also uses less of the computer.</p>
+        <p class="hint">Walking, climbing, falling and napping are always on. These come on top, as often as the activity above allows:</p>
+        <label class="check"><input id="pet_surprises" type="checkbox" /> Little surprises</label>
+        <p class="hint">A ta-da after a big drop, delight at a fast ride on a window, laps on an empty desktop, a trick now and then.</p>
+        <label class="check"><input id="pet_stunts" type="checkbox" /> Big stunts across the screen</label>
+        <p class="hint">Swinging across the screen on a rope. While a stunt lasts, the pet takes a few seconds of extra drawing.</p>
       </fieldset>
 
       <fieldset>
@@ -197,6 +203,14 @@
           Other languages than English need a speech recognition model that is not English-only
           (a file without <code>.en</code> in its name).
         </p>
+        <label for="pause_seconds">
+          Pause before it answers <output id="pause_value" for="pause_seconds"></output>
+        </label>
+        <input id="pause_seconds" type="range" min="0.5" max="2.5" step="0.1" />
+        <p class="hint">
+          Longer if it answers while you are still thinking. A sentence that trails off ("what
+          is…") makes it wait for the rest anyway.
+        </p>
         <label for="wake_threshold">
           Wake word strictness <output id="wake_value" for="wake_threshold"></output>
         </label>
@@ -214,6 +228,13 @@
         <p class="hint">
           Keep echo cancelling on with speakers. Turn it off with a headset, or when your
           desktop's sound settings already cancel echo.
+        </p>
+        <label class="check">
+          <input id="mute_during_calls" type="checkbox" /> Mute while I'm on a call
+        </label>
+        <p class="hint">
+          A call is another program using the microphone or the camera, such as Zoom, Meet or
+          Discord. It listens again a little after the call ends.
         </p>
         <label for="hotkey">Hotkey to talk or interrupt</label>
         <input id="hotkey" type="text" placeholder="none" />

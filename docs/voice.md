@@ -188,6 +188,59 @@ is back instantly, and from do-not-disturb, which follows quiet hours.
 `--no-voice` on `alwaysbot-desktop` or `alwaysbot face` is the same for one
 run only.
 
+## On a call
+
+The desktop face and the pet mute themselves while you are on a call: no
+wake word, no listening, nothing said out loud, so the bot neither hears your
+meeting nor talks into it. Typing to it still works, and its answers are
+shown instead of spoken. About 15 seconds after the call ends it listens
+again by itself. The caption under the face reads "muted for a call", and
+the chat says when it muted and when it came back.
+
+A call is any other program that records from a microphone, or has a camera
+open or takes video (sharing your screen counts): Zoom, Meet or Teams in a
+browser, Discord, Slack huddles, Signal and so on, without a list of names.
+Something has to look like a call for a few seconds before the bot mutes,
+so a browser that only checks the microphone for a moment is ignored.
+
+What it looks at, every three seconds:
+
+- which programs hold a recording stream, read from PipeWire with
+  `pw-dump` (package `pipewire-bin`) or, without it, from the sound server
+  with `pactl` (package `pulseaudio-utils`);
+- which of your programs have a camera (`/dev/video*`) open, read from
+  `/proc`.
+
+That is the same list your desktop's microphone indicator shows. No sound
+from other programs is read, the bot never opens the microphone to find
+out, and none of it goes to the brain or leaves your computer. Not counted:
+AlwaysBot itself, the sound system's own streams (a system-wide echo
+canceller, loopbacks), volume meters such as `pavucontrol`, effects such as
+EasyEffects, and recordings of what the speakers play.
+
+This mute is separate from the microphone switch. It is never saved, and it
+gives back whatever you had before: muted by hand before the call, the bot
+stays muted after it. During a call the talk key and button only tell you
+that it is muted, and unmuting by hand waits for the call to end.
+Do-not-disturb and text-only chat work as before; with text-only chat on
+there is nothing to mute, so calls are not looked for at all.
+
+Check what it sees with `alwaysbot calls` (once) or `alwaysbot calls
+--watch` (says when a call starts and ends); `alwaysbot doctor` says whether
+it can tell at all. Settings, under `[voice]`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `mute_during_calls` | `true` | "Mute while I'm on a call" in the settings window |
+| `call_end_seconds` | `15` | how long after a call it waits before listening again |
+| `call_ignore` | `[]` | programs that are never a call, such as `["obs", "audacity"]`, matched against the program's name |
+
+Only on Linux for now, and only in the desktop app (`alwaysbot face` and
+`alwaysbot listen` do not mute for calls). A program that keeps the
+microphone open all the time, such as a dictation tool, keeps the bot muted:
+add it to `call_ignore`. A call on another device, such as your phone, is
+not noticed; use the microphone switch or do-not-disturb for that.
+
 ## Microphone and speakers
 
 The bot uses the system's default microphone and speakers. With PipeWire or
@@ -208,6 +261,12 @@ readable names and shows the line to put under `[voice]`, such as
 list. `alwaysbot devices --all` prints every name ALSA offers.
 
 ## Tuning
+
+When you pause mid-thought, the bot answers once you have been quiet for
+`silence_seconds` (0.8 by default; "Pause before it answers" in the
+settings). If what it heard trails off, such as "what is…" or "remind me to
+call my", it keeps listening a few more seconds for the rest instead of
+answering the piece, and answers what it has if nothing more comes.
 
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
 the bot wakes by accident, lower `speech_level` if it does not hear you (in a

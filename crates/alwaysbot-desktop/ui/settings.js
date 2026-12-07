@@ -36,7 +36,16 @@
     cursor: "cursor",
   };
   const OTHER = "-other"; // no model name starts with -
-  const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over", "text_only"];
+  const CHECKS = [
+    "easter_eggs",
+    "follow_up",
+    "echo_cancel",
+    "talk_over",
+    "text_only",
+    "mute_during_calls",
+    "pet_surprises",
+    "pet_stunts",
+  ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
     direct: "A model directly (local or API)",
@@ -56,6 +65,7 @@
   const persona = byId("persona");
   const personality = byId("personality");
   const threshold = byId("wake_threshold");
+  const pause = byId("pause_seconds");
   const activity = byId("pet_activity");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
@@ -223,6 +233,10 @@
     return pick === OTHER ? byId(`${key}_model`).value : pick;
   }
 
+  function showPause() {
+    byId("pause_value").textContent = `${Number(pause.value).toFixed(1)} s`;
+  }
+
   function showThreshold() {
     byId("wake_value").textContent = Number(threshold.value).toFixed(2);
   }
@@ -327,6 +341,7 @@
     for (const id of TEXT) byId(id).value = settings[id];
     for (const id of CHECKS) byId(id).checked = settings[id];
     threshold.value = settings.wake_threshold;
+    pause.value = settings.pause_seconds;
     activity.value = settings.pet_activity;
     const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
@@ -336,6 +351,7 @@
     showCloudFallback();
     showVoices();
     showThreshold();
+    showPause();
     showActivity();
     showCharacter();
     showTextOnly();
@@ -349,6 +365,7 @@
   function read() {
     const settings = {
       wake_threshold: Number(threshold.value),
+      pause_seconds: Number(pause.value),
       pet_activity: Number(activity.value),
     };
     for (const id of TEXT) settings[id] = byId(id).value;
@@ -375,6 +392,7 @@
     });
   }
   threshold.addEventListener("input", showThreshold);
+  pause.addEventListener("input", showPause);
   activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
 

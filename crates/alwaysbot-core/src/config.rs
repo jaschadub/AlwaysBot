@@ -70,6 +70,20 @@ pub struct BotConfig {
     /// How lively the pet is, from 1 (calm: mostly sits) to 5 (lively:
     /// roams, climbs and shows off tricks).
     pub pet_activity: u8,
+    /// Little surprises from the pet on its own: a ta-da after a big drop,
+    /// delight at a fast ride on a window, laps on an empty desktop, a
+    /// trick now and then. Walking, climbing and napping are always on.
+    /// Left out of the file while on, so older builds can still read it.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_surprises: bool,
+    /// Big stunts that take the pet across the screen, such as swinging on
+    /// a rope. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_stunts: bool,
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
 }
 
 impl Default for BotConfig {
@@ -86,6 +100,8 @@ impl Default for BotConfig {
             location: String::new(),
             character: crate::character::DEFAULT.to_string(),
             pet_activity: 3,
+            pet_surprises: true,
+            pet_stunts: true,
         }
     }
 }
@@ -753,6 +769,15 @@ pub struct VoiceConfig {
     /// measures a good value.
     #[serde(serialize_with = "tidy")]
     pub talk_over_level: f32,
+    /// Mute the microphone and the bot's voice while the user is on a call,
+    /// noticed by another program using the microphone or the camera.
+    pub mute_during_calls: bool,
+    /// How long after a call ends the bot waits before it listens again.
+    #[serde(serialize_with = "tidy")]
+    pub call_end_seconds: f32,
+    /// Programs that use the microphone or camera without being on a call,
+    /// such as a recorder; matched against the program's name.
+    pub call_ignore: Vec<String>,
 }
 
 impl Default for VoiceConfig {
@@ -779,6 +804,9 @@ impl Default for VoiceConfig {
             echo_cancel: true,
             talk_over: true,
             talk_over_level: 0.02,
+            mute_during_calls: true,
+            call_end_seconds: 15.0,
+            call_ignore: Vec::new(),
         }
     }
 }
@@ -827,6 +855,7 @@ impl VoiceConfig {
         let not_negative = [
             ("follow_up_seconds", self.follow_up_seconds),
             ("sleep_after_minutes", self.sleep_after_minutes),
+            ("call_end_seconds", self.call_end_seconds),
         ];
         for (name, value) in not_negative {
             if !(value.is_finite() && value >= 0.0) {
@@ -1272,6 +1301,21 @@ mod tests {
         brain.kind = BrainKind::Codex;
         brain.fallback = Some(BrainKind::ClaudeCode);
         assert!(!brain.fallback_leaves_home(), "cloud to cloud");
+    }
+
+    #[test]
+    fn pet_extras_are_on_and_left_out_of_the_file_unless_turned_off() {
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert!(config.bot.pet_surprises && config.bot.pet_stunts);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("pet_surprises") && !text.contains("pet_stunts"));
+
+        let mut config = config;
+        config.bot.pet_stunts = false;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("pet_stunts = false") && !text.contains("pet_surprises"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(!back.bot.pet_stunts && back.bot.pet_surprises);
     }
 
     #[test]

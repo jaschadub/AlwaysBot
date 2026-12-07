@@ -28,6 +28,7 @@ pub mod roam;
 pub mod saved;
 pub mod state;
 pub mod symbiont_env;
+pub mod unfinished;
 
 pub use config::Config;
 pub use memory::Memory;
