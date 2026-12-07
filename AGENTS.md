@@ -161,6 +161,10 @@ Check current model listings before changing the default; they move fast.
   `doctor`, the settings window and the front ends all read the same
   `VoiceReadiness`. The microphone test (`miccheck.rs`: meter and one
   utterance) backs `alwaysbot mic-test` and the settings window's button.
+  In the desktop app the engine runs it (`Command::MicTest`) on the face's
+  own `VoiceLink` stream (`start_mic_check`), never on a second capture
+  stream, which ALSA under PipeWire can refuse (`snd_pcm_prepare` I/O
+  error); only without a voice link does it open its own.
 - Interrupting: the state machine goes back to listening on the wake word or
   push-to-talk even while thinking or speaking, and on `TalkOver` (the user
   talking while the bot's voice plays, decided in `VoiceCore`). A front end

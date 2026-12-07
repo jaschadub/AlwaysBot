@@ -142,6 +142,13 @@ pub struct VoiceLink {
     /// question and waits for the answer.
     listen_after: bool,
     muted: bool,
+    /// The microphone test, while it runs. It takes the microphone's
+    /// frames in place of the wake word and recording, so the test uses
+    /// the stream the link already has instead of opening a second one,
+    /// which the sound system may refuse.
+    check: Option<crate::miccheck::MicCheck>,
+    /// What the test found since the front end last asked.
+    check_events: Vec<crate::miccheck::CheckEvent>,
     /// Whether there is a voice to say replies with.
     voiced: bool,
     /// Whether a wake word can start listening.
@@ -327,6 +334,8 @@ impl VoiceLink {
             speaking: false,
             listen_after: false,
             muted: false,
+            check: None,
+            check_events: Vec::new(),
             voiced: true,
             hands_free: true,
             notes: Vec::new(),
@@ -373,6 +382,10 @@ impl VoiceLink {
     fn wants_microphone(&self) -> bool {
         let machine = self.core.machine();
         let state = machine.state();
+        // The test was asked for, so it may open a muted microphone.
+        if self.check.is_some() {
+            return true;
+        }
         if self.muted {
             return false;
         }
@@ -481,6 +494,10 @@ impl VoiceLink {
     /// be passed to [`VoiceLink::transcribe`].
     pub fn feed(&mut self, input: VoiceInput) -> Option<Vec<f32>> {
         let outputs = match input {
+            VoiceInput::Frame(frame) if self.check.is_some() => {
+                self.check_frame(&frame);
+                return None;
+            }
             VoiceInput::Frame(frame) => {
                 if self.guard_samples > 0 {
                     self.guard_samples = self.guard_samples.saturating_sub(frame.len());
@@ -504,6 +521,56 @@ impl VoiceLink {
             VoiceInput::Speech(SpeechEvent::Failed(_)) => Vec::new(),
         };
         self.apply(outputs)
+    }
+
+    /// Starts the microphone test: what is being said or recorded stops,
+    /// and until the test ends the microphone's frames go to it.
+    pub fn start_mic_check(&mut self, wait_seconds: f32) {
+        self.hush();
+        self.check_events.clear();
+        self.check = Some(crate::miccheck::MicCheck::new(
+            self.core.settings(),
+            wait_seconds,
+        ));
+        self.sync_microphone();
+    }
+
+    /// Ends the microphone test early. Returns whether one was running.
+    pub fn stop_mic_check(&mut self) -> bool {
+        let was = self.check.take().is_some();
+        self.check_events.clear();
+        self.sync_microphone();
+        was
+    }
+
+    /// Whether the microphone test runs.
+    pub fn checking_mic(&self) -> bool {
+        self.check.is_some()
+    }
+
+    /// What the microphone test found since the last call.
+    pub fn take_check_events(&mut self) -> Vec<crate::miccheck::CheckEvent> {
+        std::mem::take(&mut self.check_events)
+    }
+
+    fn check_frame(&mut self, frame: &[f32]) {
+        use crate::miccheck::{CheckEvent, MicCheckStatus};
+        let Some(check) = self.check.as_mut() else {
+            return;
+        };
+        let status = check.push(frame);
+        self.check_events.push(CheckEvent::Level {
+            level: check.level(),
+            mark: check.speech_mark(),
+        });
+        let done = match status {
+            MicCheckStatus::Going => return,
+            MicCheckStatus::Heard(samples) => CheckEvent::Heard(samples),
+            MicCheckStatus::NothingHeard => CheckEvent::Nothing(check.advice()),
+        };
+        self.check_events.push(done);
+        self.check = None;
+        self.sync_microphone();
     }
 
     /// Turns an utterance into text, off the event loop.
@@ -750,6 +817,54 @@ mod tests {
         assert!(device.is_open());
         link.hush();
         assert!(!device.is_open());
+    }
+
+    #[tokio::test]
+    async fn the_microphone_test_uses_the_links_own_stream() {
+        use crate::miccheck::CheckEvent;
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        link.core.set_talk_over(false);
+        link.set_abilities(false, true);
+        assert!(!device.is_open());
+
+        link.start_mic_check(1.0);
+        assert!(link.checking_mic());
+        assert!(device.is_open(), "the test opens the link's microphone");
+
+        // The wake word and recording do not see the test's sound.
+        for _ in 0..5 {
+            assert_eq!(link.feed(VoiceInput::Frame(vec![0.3; 1600])), None);
+        }
+        assert!(!link.listening());
+        let mut events = link.take_check_events();
+        assert!(matches!(events[0], CheckEvent::Level { level, .. } if level > 0.5));
+        for _ in 0..10 {
+            link.feed(VoiceInput::Frame(vec![0.0; 1600]));
+        }
+        events.extend(link.take_check_events());
+        assert!(
+            matches!(events.last(), Some(CheckEvent::Heard(samples)) if !samples.is_empty()),
+            "{:?}",
+            events.last().map(|e| matches!(e, CheckEvent::Level { .. }))
+        );
+        assert!(!link.checking_mic());
+        assert!(!device.is_open(), "closed again without a wake word");
+    }
+
+    #[tokio::test]
+    async fn the_microphone_test_stops_at_once_and_opens_a_muted_microphone() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        link.toggle_mute();
+        assert!(!device.is_open());
+        link.start_mic_check(5.0);
+        assert!(device.is_open());
+        assert!(link.stop_mic_check());
+        assert!(!link.checking_mic());
+        assert!(!device.is_open(), "still muted");
+        assert!(link.take_check_events().is_empty());
+        assert!(!link.stop_mic_check());
     }
 
     #[tokio::test]

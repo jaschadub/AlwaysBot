@@ -477,7 +477,10 @@ pub fn mic_test(paths: &Paths, config: &Config, wait: f32) -> Result<()> {
         print!("\r  mic [{}]", meter_line(level, mark, 40));
         let _ = std::io::stdout().flush();
     })
-    .context("the microphone test could not run")?;
+    .context(
+        "the microphone test could not run (if AlwaysBot's face is running, it may hold the \
+         microphone: use the test in its settings, under Voice, or quit it first)",
+    )?;
     println!();
     match heard {
         Heard::Text(text) if text.is_empty() => {

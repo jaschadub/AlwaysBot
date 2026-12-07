@@ -24,6 +24,8 @@ use serde::Serialize;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
+use crate::mictest;
+
 const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
 /// How often do-not-disturb is read again, so a change made elsewhere shows.
 const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
@@ -56,6 +58,8 @@ pub enum Command {
     },
     /// Send the face again; the window just opened.
     Refresh,
+    /// Start the microphone test (`true`) or stop it (`false`).
+    MicTest(bool),
     /// The configuration changed; start over with the new one.
     Reload,
     Quit,
@@ -131,10 +135,14 @@ pub enum ChatEvent {
     Clear,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Update {
     Face(FaceView),
     Chat(ChatEvent),
+    /// The microphone test's meter.
+    MicLevel(mictest::Level),
+    /// How the microphone test ended.
+    MicHeard(mictest::Outcome),
     /// The engine has saved what it had to and is gone.
     Stopped,
 }
@@ -168,6 +176,49 @@ struct Asking {
 }
 
 type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
+
+/// What a microphone test that opened its own stream reports. It runs
+/// when the face has no voice of its own, so nothing else holds the
+/// microphone.
+enum AloneCheck {
+    Level(mictest::Level),
+    Done(mictest::Outcome),
+}
+
+/// Waits for the next report of a test with its own stream, or forever
+/// when there is none.
+async fn alone_report(alone: &mut Option<UnboundedReceiver<AloneCheck>>) -> Option<AloneCheck> {
+    match alone {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Runs the microphone test with a stream of its own, on its own thread.
+fn check_alone(
+    paths: &Paths,
+    config: &Config,
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> UnboundedReceiver<AloneCheck> {
+    let (tx, rx) = unbounded_channel();
+    let (paths, config) = (paths.clone(), config.clone());
+    std::thread::spawn(move || {
+        let mut throttle = mictest::Throttle::new();
+        let result = alwaysbot_audio::miccheck::listen_once(
+            &paths,
+            &config,
+            mictest::WAIT_SECONDS,
+            &stop,
+            |level, mark| {
+                if throttle.due(std::time::Instant::now()) {
+                    let _ = tx.send(AloneCheck::Level(mictest::Level { level, mark }));
+                }
+            },
+        );
+        let _ = tx.send(AloneCheck::Done(mictest::Outcome::from_result(result)));
+    });
+    rx
+}
 
 /// Waits for the next thing the voice side has to handle, or forever when
 /// the window is text only.
@@ -337,6 +388,12 @@ pub async fn run(
     // Whether the running reply answers something said out loud.
     let mut spoken_turn = false;
     let mut hearing: Option<Hearing> = None;
+    // The microphone test: speech recognition of what was said in it, a
+    // test with its own stream, and the meter's pace.
+    let mut mic_hearing: Option<Hearing> = None;
+    let mut mic_alone: Option<UnboundedReceiver<AloneCheck>> = None;
+    let mut mic_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>> = None;
+    let mut mic_throttle = mictest::Throttle::new();
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
@@ -543,7 +600,26 @@ pub async fn run(
             }
             input = voice_input(&mut voice) => {
                 let Some(link) = voice.as_mut() else { continue };
-                if let Some(samples) = link.feed(input) {
+                let utterance = link.feed(input);
+                for event in link.take_check_events() {
+                    use alwaysbot_audio::miccheck::CheckEvent;
+                    match event {
+                        CheckEvent::Level { level, mark } => {
+                            if mic_throttle.due(std::time::Instant::now()) {
+                                emit(Update::MicLevel(mictest::Level { level, mark }));
+                            }
+                        }
+                        CheckEvent::Heard(samples) => {
+                            emit(Update::MicLevel(mictest::Level::QUIET));
+                            mic_hearing = Some(link.transcribe(samples));
+                        }
+                        CheckEvent::Nothing(advice) => {
+                            emit(Update::MicLevel(mictest::Level::QUIET));
+                            emit(Update::MicHeard(mictest::Outcome::Nothing { advice }));
+                        }
+                    }
+                }
+                if let Some(samples) = utterance {
                     if asking.is_some() && hearing.is_none() {
                         hearing = Some(link.transcribe(samples));
                     } else if turn.is_some() || hearing.is_some() {
@@ -598,8 +674,71 @@ pub async fn run(
                     }
                 }
             }
+            heard = understood(&mut mic_hearing) => {
+                mic_hearing = None;
+                emit(Update::MicHeard(mictest::Outcome::from_result(
+                    heard.map(|text| alwaysbot_audio::miccheck::Heard::Text(text.trim().to_string())),
+                )));
+            }
+            report = alone_report(&mut mic_alone) => match report {
+                Some(AloneCheck::Level(level)) => emit(Update::MicLevel(level)),
+                Some(AloneCheck::Done(outcome)) => {
+                    mic_alone = None;
+                    mic_stop = None;
+                    emit(Update::MicLevel(mictest::Level::QUIET));
+                    emit(Update::MicHeard(outcome));
+                }
+                None => {
+                    mic_alone = None;
+                    mic_stop = None;
+                }
+            },
             command = commands.recv() => match command {
                 None | Some(Command::Quit) => break,
+                Some(Command::MicTest(true)) => {
+                    // A test that still runs is replaced.
+                    if let Some(stop) = mic_stop.take() {
+                        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    mic_alone = None;
+                    if let Some(hearing) = mic_hearing.take() {
+                        hearing.abort();
+                    }
+                    match voice.as_mut() {
+                        // The face's own microphone stream: a second one
+                        // can be refused by the sound system.
+                        Some(link) => {
+                            link.start_mic_check(mictest::WAIT_SECONDS);
+                            if let Some(trouble) = link.take_mic_trouble() {
+                                link.stop_mic_check();
+                                emit(Update::MicHeard(mictest::Outcome::Failed { error: trouble }));
+                            }
+                        }
+                        None => {
+                            let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            mic_alone = Some(check_alone(paths, config, stop.clone()));
+                            mic_stop = Some(stop);
+                        }
+                    }
+                }
+                Some(Command::MicTest(false)) => {
+                    if let Some(link) = voice.as_mut() {
+                        link.stop_mic_check();
+                    }
+                    if let Some(stop) = mic_stop.take() {
+                        stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    // Its thread may still be busy opening the device; the
+                    // answer does not wait for it.
+                    mic_alone = None;
+                    if let Some(hearing) = mic_hearing.take() {
+                        hearing.abort();
+                    }
+                    emit(Update::MicLevel(mictest::Level::QUIET));
+                    emit(Update::MicHeard(mictest::Outcome::Nothing {
+                        advice: "Stopped.".to_string(),
+                    }));
+                }
                 Some(Command::Reload) => {
                     ended = Ended::Reload;
                     break;
@@ -1153,6 +1292,100 @@ mod tests {
         assert!(faces.iter().any(|f| f.mood == "thinking"));
         assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    fn mic_updates(updates: &[Update]) -> (usize, Vec<mictest::Outcome>) {
+        let levels = updates
+            .iter()
+            .filter(|u| matches!(u, Update::MicLevel(level) if level.level > 0.0))
+            .count();
+        let outcomes = updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::MicHeard(outcome) => Some(outcome.clone()),
+                _ => None,
+            })
+            .collect();
+        (levels, outcomes)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_microphone_test_runs_on_the_faces_own_stream() {
+        let mut bench = bench();
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, _synth) = link(&bench, " testing one two ", Duration::ZERO);
+        let brain = Scripted(&["Never asked."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::MicTest(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            // Even the wake word only moves the meter during the test.
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let (levels, outcomes) = mic_updates(&updates);
+        assert!(levels > 0);
+        assert_eq!(
+            outcomes,
+            [mictest::Outcome::Heard {
+                text: "testing one two".to_string()
+            }]
+        );
+        assert!(chat(&updates).is_empty(), "nothing went to the brain");
+        assert!(faces(&updates).iter().all(|f| f.mood != "listening"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn stop_ends_the_microphone_test_at_once() {
+        let bench = bench();
+        let (link, microphone, _synth) = link(&bench, "unused", Duration::ZERO);
+        let brain = Scripted(&["Never asked."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::MicTest(true)).unwrap();
+            microphone
+                .send(VoiceInput::Frame(vec![0.3; FRAME]))
+                .ok()
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::MicTest(false)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            // After Stop the microphone serves the wake word again.
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let (_, outcomes) = mic_updates(&updates);
+        assert_eq!(
+            outcomes,
+            [mictest::Outcome::Nothing {
+                advice: "Stopped.".to_string()
+            }]
+        );
+        assert!(faces(&updates).iter().any(|f| f.mood == "listening"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn without_a_voice_the_test_opens_its_own_stream_and_says_what_is_missing() {
+        let bench = bench();
+        let brain = Scripted(&["Never asked."]);
+        let updates = play_with(&bench, &brain, None, |send| async move {
+            send.send(Command::MicTest(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let (_, outcomes) = mic_updates(&updates);
+        // There is no Whisper model in the test's home.
+        assert!(
+            matches!(&outcomes[..], [mictest::Outcome::Failed { error }] if error.contains("Whisper")),
+            "{outcomes:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
