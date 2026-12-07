@@ -356,8 +356,8 @@ mod platform {
 
     pub fn probe(ignore: &Ignore) -> Probe {
         match alwaysbot_layer::macos::recording() {
-            Ok(found) => Probe::Seen(
-                found
+            Ok(found) => {
+                let callers = found
                     .into_iter()
                     .filter_map(|r| {
                         let bundle = r.bundle.unwrap_or_default();
@@ -370,8 +370,12 @@ mod platform {
                             signal: Signal::Microphone,
                         })
                     })
-                    .collect(),
-            ),
+                    .collect();
+                // One app often records from more than one process.
+                let mut seen = Vec::new();
+                merge(&mut seen, callers);
+                Probe::Seen(seen)
+            }
             Err(e) => Probe::Unavailable(e),
         }
     }
