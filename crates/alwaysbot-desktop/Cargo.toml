@@ -20,18 +20,22 @@ tauri-build = { version = "2", features = [] }
 alwaysbot-audio = { path = "../alwaysbot-audio" }
 alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }
-alwaysbot-layer = { path = "../alwaysbot-layer" }
 anyhow.workspace = true
 chrono.workspace = true
-# The same GTK the window toolkit uses, for the click-through area.
-gtk = "0.19"
 serde.workspace = true
 serde_json.workspace = true
-tauri = { version = "2", features = ["tray-icon"] }
+# `macos-private-api` lets the window be see-through on a Mac; it changes
+# nothing elsewhere.
+tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
 tokio.workspace = true
 uuid.workspace = true
 x11rb = "0.13"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+alwaysbot-layer = { path = "../alwaysbot-layer" }
+# The same GTK the window toolkit uses, for the click-through area.
+gtk = "0.19"
 
 [dev-dependencies]
 async-trait.workspace = true

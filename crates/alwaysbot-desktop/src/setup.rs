@@ -23,6 +23,8 @@ pub struct SetupPage {
     pub step: NextStep,
     pub downloads: Vec<Download>,
     pub ollama_install: &'static str,
+    /// The command that starts an installed Ollama.
+    pub ollama_start: &'static str,
     /// Coding agents whose program is installed, as (brain, label).
     pub agents: Vec<(String, String)>,
 }
@@ -88,6 +90,7 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
         step,
         downloads: DOWNLOADS.to_vec(),
         ollama_install: discover::OLLAMA_INSTALL,
+        ollama_start: discover::OLLAMA_START_COMMAND,
         agents: installed_agents(config, discover::on_path),
     }
 }

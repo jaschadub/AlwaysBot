@@ -113,9 +113,10 @@ fn missing_lines(step: &NextStep) -> (Vec<String>, &'static str) {
         ),
         NextStep::StartOllama { download } => (
             vec![
-                "Ollama is installed but not running. Start it: `systemctl start ollama` \
-                 (or `ollama serve`)."
-                    .to_string(),
+                format!(
+                    "Ollama is installed but not running. Start it: {}.",
+                    discover::OLLAMA_START
+                ),
                 format!(
                     "Then download a model ({}, {}): `ollama pull {}`",
                     download.label, download.about, download.model
@@ -193,6 +194,6 @@ mod tests {
         let (lines, _) = missing_lines(&NextStep::StartOllama {
             download: DOWNLOADS[0],
         });
-        assert!(lines[0].contains("systemctl start ollama"));
+        assert!(lines[0].contains(discover::OLLAMA_START));
     }
 }

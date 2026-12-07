@@ -94,7 +94,7 @@
         : "No model found on this computer yet.";
       if (step.step === "start_ollama") {
         byId("install_text").textContent = "Ollama is installed but not running. Start it:";
-        byId("install_command").textContent = "systemctl start ollama";
+        byId("install_command").textContent = page.ollama_start;
       } else {
         byId("install_text").textContent =
           "Ollama runs models on this computer. Install it in a terminal:";

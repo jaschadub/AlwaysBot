@@ -1,13 +1,20 @@
-//! Light or dark, as the desktop is set. Read from the GNOME interface
-//! settings that GTK and most desktops (Ubuntu's included) keep, through
-//! GIO in this process, and followed as they change. When nothing has been
-//! chosen the face stays dark, as it always was.
+//! Light or dark, as the desktop is set, and followed as it changes.
+//!
+//! On Linux it is read from the GNOME interface settings that GTK and most
+//! desktops (Ubuntu's included) keep, through GIO in this process. When
+//! nothing has been chosen the face stays dark, as it always was. On a Mac
+//! the system's appearance is asked from the main window.
 
+#[cfg(target_os = "linux")]
 use std::cell::RefCell;
 
+#[cfg(target_os = "linux")]
 use gtk::gio;
+#[cfg(target_os = "linux")]
 use gtk::prelude::SettingsExt;
+use tauri::AppHandle;
 
+#[cfg(target_os = "linux")]
 const SCHEMA: &str = "org.gnome.desktop.interface";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
@@ -20,6 +27,7 @@ pub enum Theme {
 /// What a desktop's settings say. `color_scheme` is the newer, explicit
 /// choice ("prefer-dark", "prefer-light" or "default"); otherwise a GTK
 /// theme named for darkness counts. Values the user never set are `None`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn pick(color_scheme: Option<&str>, gtk_theme: Option<&str>) -> Theme {
     match color_scheme {
         Some("prefer-dark") => return Theme::Dark,
@@ -33,6 +41,7 @@ pub fn pick(color_scheme: Option<&str>, gtk_theme: Option<&str>) -> Theme {
     }
 }
 
+#[cfg(target_os = "linux")]
 /// A key's value when the user (or their distribution) chose one.
 fn chosen(settings: &gio::Settings, schema: &gio::SettingsSchema, key: &str) -> Option<String> {
     if !schema.has_key(key) {
@@ -47,6 +56,7 @@ fn chosen(settings: &gio::Settings, schema: &gio::SettingsSchema, key: &str) -> 
     (!untouched).then_some(text)
 }
 
+#[cfg(target_os = "linux")]
 fn read(settings: &gio::Settings, schema: &gio::SettingsSchema) -> Theme {
     pick(
         chosen(settings, schema, "color-scheme").as_deref(),
@@ -54,6 +64,7 @@ fn read(settings: &gio::Settings, schema: &gio::SettingsSchema) -> Theme {
     )
 }
 
+#[cfg(target_os = "linux")]
 thread_local! {
     // Keeps the settings object, and with it the change watch, alive.
     static WATCHED: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
@@ -61,7 +72,8 @@ thread_local! {
 
 /// The desktop's choice now, and calls `changed` whenever it changes. Call
 /// it from the GTK thread. Without the GNOME settings the face stays dark.
-pub fn watch(changed: impl Fn(Theme) + 'static) -> Theme {
+#[cfg(target_os = "linux")]
+pub fn watch(_app: &AppHandle, changed: impl Fn(Theme) + 'static) -> Theme {
     let Some(schema) =
         gio::SettingsSchemaSource::default().and_then(|source| source.lookup(SCHEMA, true))
     else {
@@ -81,6 +93,38 @@ pub fn watch(changed: impl Fn(Theme) + 'static) -> Theme {
     });
     WATCHED.with(|watched| *watched.borrow_mut() = Some(settings));
     now
+}
+
+/// The system's appearance now, and calls `changed` whenever it changes.
+/// The main window hears about changes; without it the face stays dark.
+#[cfg(target_os = "macos")]
+pub fn watch(app: &AppHandle, changed: impl Fn(Theme) + Send + Sync + 'static) -> Theme {
+    use tauri::{Manager, WindowEvent};
+
+    let Some(window) = app.get_webview_window("main") else {
+        return Theme::Dark;
+    };
+    let now = from_system(window.theme().ok());
+    let last = std::sync::Mutex::new(now);
+    window.on_window_event(move |event| {
+        if let WindowEvent::ThemeChanged(theme) = event {
+            let theme = from_system(Some(*theme));
+            let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+            if *last != theme {
+                *last = theme;
+                changed(theme);
+            }
+        }
+    });
+    now
+}
+
+#[cfg(target_os = "macos")]
+fn from_system(theme: Option<tauri::Theme>) -> Theme {
+    match theme {
+        Some(tauri::Theme::Light) => Theme::Light,
+        _ => Theme::Dark,
+    }
 }
 
 #[cfg(test)]

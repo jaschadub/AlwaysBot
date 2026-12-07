@@ -136,8 +136,19 @@ pub fn parse_meminfo(text: &str) -> Option<u64> {
 }
 
 /// This computer's memory in bytes, when it can be read.
+#[cfg(not(target_os = "macos"))]
 pub fn total_memory() -> Option<u64> {
     parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// This computer's memory in bytes, as `sysctl hw.memsize` tells it.
+#[cfg(target_os = "macos")]
+pub fn total_memory() -> Option<u64> {
+    let output = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
 }
 
 /// Whether a program can be found on `PATH`.
@@ -263,7 +274,22 @@ pub fn next_step(
 }
 
 /// The command that installs Ollama, from its own site.
+#[cfg(not(target_os = "macos"))]
 pub const OLLAMA_INSTALL: &str = "curl -fsSL https://ollama.com/install.sh | sh";
+/// On a Mac Ollama comes from Homebrew, or as an app from ollama.com.
+#[cfg(target_os = "macos")]
+pub const OLLAMA_INSTALL: &str = "brew install ollama";
+
+/// How to start an Ollama that is installed but not running.
+#[cfg(not(target_os = "macos"))]
+pub const OLLAMA_START: &str = "`systemctl start ollama` (or `ollama serve`)";
+#[cfg(target_os = "macos")]
+pub const OLLAMA_START: &str = "open the Ollama app, or run `ollama serve`";
+/// The command alone, for the welcome window.
+#[cfg(not(target_os = "macos"))]
+pub const OLLAMA_START_COMMAND: &str = "systemctl start ollama";
+#[cfg(target_os = "macos")]
+pub const OLLAMA_START_COMMAND: &str = "ollama serve";
 
 fn client(timeout: Duration) -> reqwest::Client {
     // A proxy would send a question meant for this computer elsewhere.

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>AlwaysBot listens for its name and for what you say to it. What it hears stays on this Mac unless you choose a brain that runs elsewhere.</string>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>

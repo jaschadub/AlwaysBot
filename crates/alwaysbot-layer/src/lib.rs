@@ -9,6 +9,10 @@
 //! linked, so the app still starts where it is not installed; the pet then
 //! says what is missing. Its Rust binding targets an older GTK than the one
 //! the window toolkit uses, so the few calls needed are made here directly.
+//!
+//! Only Linux has any of this; on other systems the crate is empty.
+
+#![cfg(target_os = "linux")]
 
 use std::ffi::{c_char, c_int, c_void, CString};
 use std::sync::OnceLock;

@@ -44,8 +44,12 @@ impl Desk for Blind {
     }
 }
 
-/// Picks the way to see windows on this desktop.
+/// Picks the way to see windows on this desktop. Only Linux desktops are
+/// known so far; elsewhere the pet keeps to the screen's edges.
 pub fn find(on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
+    if !cfg!(target_os = "linux") {
+        return Box::new(Blind);
+    }
     if let Some(hyprland) = Hyprland::find() {
         return Box::new(hyprland);
     }

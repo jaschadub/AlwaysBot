@@ -6,6 +6,7 @@ mod desk;
 mod engine;
 mod icon;
 mod mictest;
+mod native;
 mod pet;
 mod settings;
 mod setup;
@@ -128,34 +129,8 @@ struct Area {
 /// underneath. An empty list means the whole window takes clicks.
 #[tauri::command]
 fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String> {
-    use gtk::cairo::{RectangleInt, Region};
-    use gtk::prelude::WidgetExt;
-
-    let target = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let Ok(gtk_window) = target.gtk_window() else {
-                return;
-            };
-            if areas.is_empty() {
-                gtk_window.input_shape_combine_region(None);
-                return;
-            }
-            let rectangles: Vec<RectangleInt> = areas
-                .iter()
-                .map(|area| {
-                    RectangleInt::new(
-                        area.x.floor() as i32,
-                        area.y.floor() as i32,
-                        area.width.ceil() as i32 + 1,
-                        area.height.ceil() as i32 + 1,
-                    )
-                })
-                .collect();
-            let region = Region::create_rectangles(&rectangles);
-            gtk_window.input_shape_combine_region(Some(&region));
-        })
-        .map_err(|e| e.to_string())
+    let areas = (!areas.is_empty()).then_some(areas);
+    native::set_click_areas(&window, areas).map_err(|e| e.to_string())
 }
 
 /// Light or dark, following the desktop.
@@ -612,6 +587,7 @@ fn tell_running_face(signal: Signal) -> Result<(), String> {
 }
 
 fn main() {
+    native::adopt_login_path();
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
         Ok(Invocation::Run { voice }) => voice,
         Ok(Invocation::Help) => {
@@ -634,6 +610,7 @@ fn main() {
     let result =
         tauri::Builder::default()
             .setup(move |app| {
+                native::prepare_app(app);
                 let paths = Paths::discover()?;
                 let first_run = Config::is_first_run(&paths.config());
                 let (config, unknown) = Config::load_reporting(&paths.config())?;
@@ -717,7 +694,7 @@ fn main() {
                 }
                 app.manage(notices);
                 let handle = app.handle().clone();
-                let now = theme::watch(move |theme| {
+                let now = theme::watch(app.handle(), move |theme| {
                     *handle
                         .state::<CurrentTheme>()
                         .0

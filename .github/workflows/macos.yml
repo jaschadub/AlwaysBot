@@ -1,0 +1,54 @@
+name: macOS
+
+# Builds and tests AlwaysBot on a Mac (Apple silicon), and builds an
+# unsigned app for trying it out. Mac support is in progress on the
+# feat/macos branch.
+
+on:
+  push:
+    branches: [main, feat/macos]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: "2.13.0"
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  app:
+    name: Build the app (unsigned)
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build AlwaysBot.app and the disk image
+        working-directory: crates/alwaysbot-desktop
+        # Unsigned: macOS asks before opening it the first time (see
+        # docs/macos.md).
+        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alwaysbot-macos-arm64
+          path: target/release/bundle/dmg/*.dmg
+          if-no-files-found: error

@@ -169,6 +169,9 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 /// entry: the server holds the cards, and which one is used is chosen in
 /// the desktop's sound settings.
 pub fn list() -> Devices {
+    #[cfg(target_os = "macos")]
+    return core_audio_list();
+    #[cfg(not(target_os = "macos"))]
     let sound_server = sound_server();
     let default_only = |found: Vec<AudioDevice>| -> Vec<AudioDevice> {
         if sound_server.is_some() {
@@ -193,6 +196,31 @@ pub fn list() -> Devices {
             outputs
         }),
         sound_server,
+    }
+}
+
+/// On a Mac every program can share every device, and Core Audio already
+/// names them the way people know them, so each one is offered as it is.
+#[cfg(target_os = "macos")]
+fn core_audio_list() -> Devices {
+    let with_default = |names: Vec<String>| -> Vec<AudioDevice> {
+        if names.is_empty() {
+            return Vec::new();
+        }
+        std::iter::once(AudioDevice {
+            name: String::new(),
+            label: SYSTEM_DEFAULT.to_string(),
+        })
+        .chain(names.into_iter().map(|name| AudioDevice {
+            label: name.clone(),
+            name,
+        }))
+        .collect()
+    };
+    Devices {
+        inputs: with_default(input_names()),
+        outputs: with_default(output_names()),
+        sound_server: None,
     }
 }
 
