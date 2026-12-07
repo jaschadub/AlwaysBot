@@ -9,6 +9,7 @@
 | [The face](desktop.md) | The desktop window, its chat and chat commands, settings, light and dark looks, the terminal face, keys |
 | [Pet mode](pet-mode.md) | The face roaming your screen, characters, making your own |
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |
+| [macOS](macos.md) | Mac support in progress: what works so far, trying the test build, building from source |
 | [Permissions](permissions.md) | The open, ask and locked presets, asking first, approvals |
 | [Time, weather and web APIs](tools.md) | The clock, the weather tool, adding your own API safely |
 | [Memory and notes](memory.md) | What the bot remembers, `/clear`, Obsidian and other notes folders |

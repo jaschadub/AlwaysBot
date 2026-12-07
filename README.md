@@ -104,6 +104,7 @@ push-to-talk with written answers ([Voice](docs/voice.md#setting-up)).
 | [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
 | [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |
+| [macOS](docs/macos.md) | Mac support in progress: what works, trying the test build |
 | [Permissions](docs/permissions.md) | Open, ask and locked presets, approvals |
 | [Time, weather and web APIs](docs/tools.md) | Tools and adding your own API safely |
 | [Memory and notes](docs/memory.md) | What it remembers, `/clear`, Obsidian vaults |
