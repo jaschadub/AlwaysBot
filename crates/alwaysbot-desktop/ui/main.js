@@ -14,6 +14,7 @@
   const doing = document.getElementById("doing");
   const bubble = document.getElementById("bubble");
   const log = document.getElementById("log");
+  const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
   const sendButton = document.getElementById("send");
@@ -105,7 +106,7 @@
     }
     item.append(answers);
     questions.set(id, item);
-    log.scrollTop = log.scrollHeight;
+    logView.update();
   }
 
   function addLine(kind, text) {
@@ -113,7 +114,7 @@
     item.className = kind;
     item.textContent = text;
     log.append(item);
-    log.scrollTop = log.scrollHeight;
+    logView.update();
     return item;
   }
 
@@ -123,11 +124,12 @@
         streaming = null;
         bubble.textContent = "";
         addLine("you", event.text);
+        logView.jump();
         break;
       case "bot":
         if (streaming) {
           streaming.textContent += ` ${event.text}`;
-          log.scrollTop = log.scrollHeight;
+          logView.update();
         } else {
           streaming = addLine("bot", event.text);
         }
@@ -178,7 +180,8 @@
     call("set_expanded", { expanded: open });
     if (open) {
       input.focus();
-      log.scrollTop = log.scrollHeight;
+      // Open at the newest line, where the bot is talking now.
+      logView.jump();
     }
   }
 

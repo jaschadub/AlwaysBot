@@ -22,6 +22,7 @@
   const nameLabel = document.getElementById("name");
   const doing = document.getElementById("doing");
   const log = document.getElementById("log");
+  const logView = window.AlwaysBotFollow.follow(log);
   const say = document.getElementById("say");
   const form = document.getElementById("form");
   const input = document.getElementById("input");
@@ -100,6 +101,8 @@
     call("pet_chat", { open: true });
     call("touch");
     showPanel();
+    // Open at the newest line, where the bot is talking now.
+    logView.jump();
     input.focus();
   }
 
@@ -126,7 +129,7 @@
     }
     item.append(answers);
     questions.set(id, item);
-    log.scrollTop = log.scrollHeight;
+    logView.update();
   }
 
   function addLine(kind, text) {
@@ -135,7 +138,7 @@
     item.textContent = text;
     log.append(item);
     while (log.children.length > KEEP_LINES) log.firstElementChild.remove();
-    log.scrollTop = log.scrollHeight;
+    logView.update();
     return item;
   }
 
@@ -159,6 +162,7 @@
         streaming = null;
         say.textContent = "";
         addLine("you", event.text);
+        logView.jump();
         break;
       case "bot":
         if (streaming) {
@@ -168,7 +172,7 @@
         }
         say.textContent = streaming.textContent;
         say.scrollTop = say.scrollHeight;
-        log.scrollTop = log.scrollHeight;
+        logView.update();
         showBubble();
         break;
       case "note":
