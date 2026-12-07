@@ -126,7 +126,18 @@
   const micResult = byId("mic_result");
   let micRunning = false;
 
-  function showLevel({ level, mark }) {
+  let micHearing = false;
+
+  function showLevel({ level, mark, hearing }) {
+    // Say whether the user is being heard, so Stop is pressed knowingly.
+    if (micRunning && Boolean(hearing) !== micHearing) {
+      micHearing = Boolean(hearing);
+      micResultText(
+        micHearing
+          ? "Hearing you… it stops by itself when you pause, or press Stop when you are done."
+          : "Listening… say a few words. Speech has to reach the line on the bar.",
+      );
+    }
     const percent = Math.round(level * 100);
     byId("mic_level").style.width = `${percent}%`;
     byId("mic_meter").setAttribute("aria-valuenow", String(percent));
@@ -141,6 +152,7 @@
 
   function micDone() {
     micRunning = false;
+    micHearing = false;
     micButton.textContent = "Say something";
   }
 

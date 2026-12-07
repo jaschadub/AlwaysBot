@@ -535,12 +535,14 @@ impl VoiceLink {
         self.sync_microphone();
     }
 
-    /// Ends the microphone test early. Returns whether one was running.
-    pub fn stop_mic_check(&mut self) -> bool {
-        let was = self.check.take().is_some();
+    /// Ends the microphone test now: what was said so far, to be
+    /// transcribed, or what to check when nothing was said. `None` when no
+    /// test was running.
+    pub fn stop_mic_check(&mut self) -> Option<Result<Vec<f32>, String>> {
+        let finished = self.check.take().map(|mut check| check.finish());
         self.check_events.clear();
         self.sync_microphone();
-        was
+        finished
     }
 
     /// Whether the microphone test runs.
@@ -562,6 +564,7 @@ impl VoiceLink {
         self.check_events.push(CheckEvent::Level {
             level: check.level(),
             mark: check.speech_mark(),
+            hearing: check.hearing(),
         });
         let done = match status {
             MicCheckStatus::Going => return,
@@ -860,11 +863,17 @@ mod tests {
         assert!(!device.is_open());
         link.start_mic_check(5.0);
         assert!(device.is_open());
-        assert!(link.stop_mic_check());
+        assert!(link.stop_mic_check().unwrap().is_err(), "nothing was said");
         assert!(!link.checking_mic());
         assert!(!device.is_open(), "still muted");
         assert!(link.take_check_events().is_empty());
-        assert!(!link.stop_mic_check());
+        assert!(link.stop_mic_check().is_none());
+
+        // Stop while talking keeps what was said.
+        link.start_mic_check(5.0);
+        link.feed(VoiceInput::Frame(vec![0.3; 1600]));
+        let said = link.stop_mic_check().unwrap().unwrap();
+        assert!(said.len() >= 1600);
     }
 
     #[tokio::test]

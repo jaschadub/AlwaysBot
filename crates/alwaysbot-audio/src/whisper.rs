@@ -58,7 +58,9 @@ impl Transcriber for WhisperTranscriber {
         params.set_print_timestamps(false);
         params.set_suppress_blank(true);
 
-        state.full(params, samples).map_err(failed)?;
+        // A quiet microphone's speech is often taken for silence.
+        let samples = crate::vad::normalised(samples);
+        state.full(params, &samples).map_err(failed)?;
         let segments = state.full_n_segments().map_err(failed)?;
         let mut text = String::new();
         for segment in 0..segments {

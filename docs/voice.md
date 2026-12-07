@@ -42,7 +42,8 @@ which of these work and what each missing one needs.
    ```
    which shows a live level bar with a mark where sound counts as speech,
    then prints what the bot understood. The settings window has the same
-   test under Voice ("Say something"). Then press the microphone button on
+   test under Voice ("Say something"): it stops by itself when you pause, and Stop
+   ends it with what you said so far. Then press the microphone button on
    the face, Ctrl+L in the terminal face, Enter in `alwaysbot listen`, or a
    key bound to `alwaysbot-desktop --talk` (the way to go on
    [Wayland](wayland.md)). Replies appear as text.
@@ -209,7 +210,9 @@ list. `alwaysbot devices --all` prints every name ALSA offers.
 ## Tuning
 
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
-the bot wakes by accident, lower `speech_level` if it does not hear you, and
+the bot wakes by accident, lower `speech_level` if it does not hear you (in a
+quiet room the bot already lowers it by itself, down to about a fifth, and
+raises quiet recordings before recognising them), and
 set `language` plus a multilingual Whisper model for other languages.
 
 Talking over the bot is new and has so far been checked mostly on recorded
