@@ -52,6 +52,23 @@ pub struct Fact {
     pub id: i64,
     pub text: String,
     pub at: DateTime<Utc>,
+    /// The user's message the fact was learned from, while it is stored.
+    /// Facts saved before sources were kept have none.
+    pub source: Option<i64>,
+}
+
+/// A stored message with its number, for redacting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredTurn {
+    pub id: i64,
+    pub turn: Turn,
+}
+
+/// A stored session summary with its number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSummary {
+    pub id: i64,
+    pub text: String,
 }
 
 pub struct Memory {
@@ -82,10 +99,23 @@ CREATE TABLE IF NOT EXISTS meta (
     key   TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+CREATE TEMP TABLE IF NOT EXISTS private_turns (
+    id      INTEGER PRIMARY KEY AUTOINCREMENT,
+    session TEXT NOT NULL,
+    role    TEXT NOT NULL,
+    text    TEXT NOT NULL,
+    at      TEXT NOT NULL
+);
 ";
+
+/// What a forgotten message is replaced with, so the conversation keeps its
+/// shape and the brain sees that something was taken out.
+pub const REDACTED: &str = "(removed: the user asked me to forget this)";
 
 /// The `meta` key that holds when the conversation was last cleared.
 const CLEARED_AT: &str = "cleared_at";
+/// The `meta` key that is set while the conversation is private.
+const PRIVATE: &str = "private";
 
 fn parse_at(text: String) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(&text)
@@ -110,70 +140,160 @@ impl Memory {
 
     fn init(db: Connection) -> Result<Self, MemoryError> {
         db.execute_batch(SCHEMA)?;
+        // Files from before facts kept their source get the column now.
+        let has_source = db
+            .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = 'source'")?
+            .exists([])?;
+        if !has_source {
+            db.execute_batch("ALTER TABLE facts ADD COLUMN source INTEGER")?;
+        }
         Ok(Self { db })
     }
 
-    pub fn add_turn(&self, session: &str, role: Role, text: &str) -> Result<(), MemoryError> {
+    /// Stores one message and returns its number. While the conversation is
+    /// private it is kept only in this process's memory and never written
+    /// to the file; the number is then `None`.
+    pub fn add_turn(
+        &self,
+        session: &str,
+        role: Role,
+        text: &str,
+    ) -> Result<Option<i64>, MemoryError> {
+        let table = if self.private()? {
+            "private_turns"
+        } else {
+            "turns"
+        };
         self.db.execute(
-            "INSERT INTO turns (session, role, text, at) VALUES (?1, ?2, ?3, ?4)",
+            &format!("INSERT INTO {table} (session, role, text, at) VALUES (?1, ?2, ?3, ?4)"),
             params![session, role.as_str(), text, Utc::now().to_rfc3339()],
         )?;
-        Ok(())
+        Ok((table == "turns").then(|| self.db.last_insert_rowid()))
     }
 
-    /// The last `exchanges` user/bot exchanges across all sessions, oldest
-    /// first, so a restarted bot still knows what was just said.
-    pub fn recent_turns(&self, exchanges: usize) -> Result<Vec<Turn>, MemoryError> {
-        let limit = i64::try_from(exchanges.saturating_mul(2)).unwrap_or(i64::MAX);
-        let mut stmt = self
-            .db
-            .prepare("SELECT role, text, at FROM turns ORDER BY id DESC LIMIT ?1")?;
-        let mut turns = stmt
+    fn query_turns(&self, sql: &str, limit: i64) -> Result<Vec<StoredTurn>, MemoryError> {
+        let mut stmt = self.db.prepare(sql)?;
+        let turns = stmt
             .query_map([limit], |row| {
-                Ok(Turn {
-                    role: Role::from_db(&row.get::<_, String>(0)?),
-                    text: row.get(1)?,
-                    at: parse_at(row.get(2)?),
+                Ok(StoredTurn {
+                    id: row.get(0)?,
+                    turn: Turn {
+                        role: Role::from_db(&row.get::<_, String>(1)?),
+                        text: row.get(2)?,
+                        at: parse_at(row.get(3)?),
+                    },
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
-        turns.reverse();
         Ok(turns)
     }
 
-    /// Stores a fact. Returns `false` when it was already known.
+    /// The last `exchanges` user/bot exchanges across all sessions, oldest
+    /// first, so a restarted bot still knows what was just said. A private
+    /// conversation's messages come last; they are always the newest.
+    pub fn recent_turns(&self, exchanges: usize) -> Result<Vec<Turn>, MemoryError> {
+        let wanted = exchanges.saturating_mul(2);
+        let limit = i64::try_from(wanted).unwrap_or(i64::MAX);
+        let newest_first = |table: &str| {
+            format!("SELECT id, role, text, at FROM {table} ORDER BY id DESC LIMIT ?1")
+        };
+        let mut turns = self.query_turns(&newest_first("private_turns"), limit)?;
+        if turns.len() < wanted {
+            turns.extend(self.query_turns(&newest_first("turns"), limit)?);
+        }
+        turns.truncate(wanted);
+        turns.reverse();
+        Ok(turns.into_iter().map(|stored| stored.turn).collect())
+    }
+
+    /// Every message saved in the file, oldest first.
+    pub fn stored_turns(&self) -> Result<Vec<StoredTurn>, MemoryError> {
+        self.query_turns(
+            "SELECT id, role, text, at FROM turns WHERE ?1 ORDER BY id",
+            1,
+        )
+    }
+
+    /// One saved message, if it is still there.
+    pub fn turn(&self, id: i64) -> Result<Option<Turn>, MemoryError> {
+        Ok(self
+            .query_turns("SELECT id, role, text, at FROM turns WHERE id = ?1", id)?
+            .into_iter()
+            .next()
+            .map(|stored| stored.turn))
+    }
+
+    /// Replaces a saved message's words with [`REDACTED`].
+    pub fn redact_turn(&self, id: i64) -> Result<bool, MemoryError> {
+        Ok(self.db.execute(
+            "UPDATE turns SET text = ?1 WHERE id = ?2 AND text != ?1",
+            params![REDACTED, id],
+        )? > 0)
+    }
+
+    /// How many messages are saved in the file.
+    pub fn turn_count(&self) -> Result<usize, MemoryError> {
+        let count: i64 = self
+            .db
+            .query_row("SELECT COUNT(*) FROM turns", [], |row| row.get(0))?;
+        Ok(usize::try_from(count).unwrap_or(0))
+    }
+
+    /// Stores a fact. Returns `false` when it was already known, or when the
+    /// conversation is private and nothing may be saved.
     pub fn remember(&self, fact: &str) -> Result<bool, MemoryError> {
+        self.remember_from(fact, None)
+    }
+
+    /// Stores a fact learned from the saved message `source`.
+    pub fn remember_from(&self, fact: &str, source: Option<i64>) -> Result<bool, MemoryError> {
         let fact = fact.trim();
-        if fact.is_empty() {
+        if fact.is_empty() || self.private()? {
             return Ok(false);
         }
         let added = self.db.execute(
-            "INSERT OR IGNORE INTO facts (text, at) VALUES (?1, ?2)",
-            params![fact, Utc::now().to_rfc3339()],
+            "INSERT OR IGNORE INTO facts (text, at, source) VALUES (?1, ?2, ?3)",
+            params![fact, Utc::now().to_rfc3339(), source],
         )?;
         Ok(added > 0)
+    }
+
+    fn query_facts(&self, sql: &str, value: i64) -> Result<Vec<Fact>, MemoryError> {
+        let mut stmt = self.db.prepare(sql)?;
+        let facts = stmt
+            .query_map([value], |row| {
+                Ok(Fact {
+                    id: row.get(0)?,
+                    text: row.get(1)?,
+                    at: parse_at(row.get(2)?),
+                    source: row.get(3)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(facts)
     }
 
     /// The most recent `limit` facts, oldest first.
     pub fn facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-        let mut stmt = self
-            .db
-            .prepare("SELECT id, text, at FROM facts ORDER BY id DESC LIMIT ?1")?;
-        let mut facts = stmt
-            .query_map([limit], |row| {
-                Ok(Fact {
-                    id: row.get(0)?,
-                    text: row.get(1)?,
-                    at: parse_at(row.get(2)?),
-                })
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut facts = self.query_facts(
+            "SELECT id, text, at, source FROM facts ORDER BY id DESC LIMIT ?1",
+            limit,
+        )?;
         facts.reverse();
         Ok(facts)
     }
 
-    /// Deletes one fact. Returns `false` when no fact has that id.
+    /// One fact, if there is one with that number.
+    pub fn fact(&self, id: i64) -> Result<Option<Fact>, MemoryError> {
+        Ok(self
+            .query_facts("SELECT id, text, at, source FROM facts WHERE id = ?1", id)?
+            .into_iter()
+            .next())
+    }
+
+    /// Deletes one fact row. Returns `false` when no fact has that id. This
+    /// leaves other copies alone; [`crate::forgetting`] removes those too.
     pub fn forget(&self, id: i64) -> Result<bool, MemoryError> {
         Ok(self.db.execute("DELETE FROM facts WHERE id = ?1", [id])? > 0)
     }
@@ -182,6 +302,16 @@ impl Memory {
     /// matches when it contains `what`, or contains every word of `what`
     /// that is at least three letters long.
     pub fn forget_matching(&self, what: &str) -> Result<Vec<Fact>, MemoryError> {
+        let found = self.matching_facts(what)?;
+        for fact in &found {
+            self.forget(fact.id)?;
+        }
+        Ok(found)
+    }
+
+    /// The facts that `what` describes, as [`Memory::forget_matching`]
+    /// decides, without deleting them.
+    pub fn matching_facts(&self, what: &str) -> Result<Vec<Fact>, MemoryError> {
         let words = |text: &str| -> Vec<String> {
             text.split(|c: char| !c.is_alphanumeric())
                 .filter(|w| w.chars().count() >= 3)
@@ -200,14 +330,17 @@ impl Memory {
             let fact_words = words(&fact.text);
             let all_words = !wanted.is_empty() && wanted.iter().all(|w| fact_words.contains(w));
             if text.contains(&phrase) || all_words {
-                self.forget(fact.id)?;
                 forgotten.push(fact);
             }
         }
         Ok(forgotten)
     }
 
+    /// Saves a session summary, unless the conversation is private.
     pub fn add_summary(&self, session: &str, text: &str) -> Result<(), MemoryError> {
+        if self.private()? {
+            return Ok(());
+        }
         self.db.execute(
             "INSERT INTO summaries (session, text, at) VALUES (?1, ?2, ?3)",
             params![session, text, Utc::now().to_rfc3339()],
@@ -228,33 +361,96 @@ impl Memory {
         Ok(summaries)
     }
 
+    /// Every session summary, oldest first, with its number.
+    pub fn stored_summaries(&self) -> Result<Vec<StoredSummary>, MemoryError> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT id, text FROM summaries ORDER BY id")?;
+        let summaries = stmt
+            .query_map([], |row| {
+                Ok(StoredSummary {
+                    id: row.get(0)?,
+                    text: row.get(1)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(summaries)
+    }
+
+    /// Rewrites a summary, or deletes it when `text` is `None`.
+    pub fn replace_summary(&self, id: i64, text: Option<&str>) -> Result<(), MemoryError> {
+        match text {
+            Some(text) => self.db.execute(
+                "UPDATE summaries SET text = ?1 WHERE id = ?2",
+                params![text, id],
+            )?,
+            None => self
+                .db
+                .execute("DELETE FROM summaries WHERE id = ?1", [id])?,
+        };
+        Ok(())
+    }
+
+    /// Whether the conversation is private: nothing new is saved.
+    pub fn private(&self) -> Result<bool, MemoryError> {
+        Ok(self.meta(PRIVATE)?.is_some())
+    }
+
+    /// Turns the private conversation on or off. It stays on across
+    /// restarts until turned off. Turning it off drops what was said while
+    /// it was on. Returns whether anything changed.
+    pub fn set_private(&self, on: bool) -> Result<bool, MemoryError> {
+        if self.private()? == on {
+            return Ok(false);
+        }
+        if on {
+            self.set_meta(PRIVATE, &Utc::now().to_rfc3339())?;
+        } else {
+            self.db
+                .execute("DELETE FROM meta WHERE key = ?1", [PRIVATE])?;
+            self.db.execute("DELETE FROM private_turns", [])?;
+        }
+        Ok(true)
+    }
+
+    fn meta(&self, key: &str) -> Result<Option<String>, MemoryError> {
+        let mut stmt = self.db.prepare("SELECT value FROM meta WHERE key = ?1")?;
+        let mut rows = stmt.query([key])?;
+        Ok(match rows.next()? {
+            Some(row) => Some(row.get(0)?),
+            None => None,
+        })
+    }
+
+    fn set_meta(&self, key: &str, value: &str) -> Result<(), MemoryError> {
+        self.db.execute(
+            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
     /// Deletes the whole conversation log, so the next turn starts fresh,
     /// and notes when that happened. Facts and session summaries stay.
     /// Returns how many messages were deleted.
     pub fn clear_conversation(&self) -> Result<usize, MemoryError> {
-        let deleted = self.db.execute("DELETE FROM turns", [])?;
-        self.db.execute(
-            "INSERT INTO meta (key, value) VALUES (?1, ?2) \
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            params![CLEARED_AT, Utc::now().to_rfc3339()],
-        )?;
+        let deleted = self.db.execute("DELETE FROM turns", [])?
+            + self.db.execute("DELETE FROM private_turns", [])?;
+        self.set_meta(CLEARED_AT, &Utc::now().to_rfc3339())?;
         Ok(deleted)
     }
 
     /// When the conversation was last cleared, if ever.
     pub fn cleared_at(&self) -> Result<Option<DateTime<Utc>>, MemoryError> {
-        let mut stmt = self.db.prepare("SELECT value FROM meta WHERE key = ?1")?;
-        let mut rows = stmt.query([CLEARED_AT])?;
-        Ok(match rows.next()? {
-            Some(row) => Some(parse_at(row.get(0)?)),
-            None => None,
-        })
+        Ok(self.meta(CLEARED_AT)?.map(parse_at))
     }
 
     /// Erases everything the bot remembers.
     pub fn wipe(&self) -> Result<(), MemoryError> {
         self.db.execute_batch(
-            "DELETE FROM turns; DELETE FROM facts; DELETE FROM summaries; DELETE FROM meta;",
+            "DELETE FROM turns; DELETE FROM private_turns; DELETE FROM facts; \
+             DELETE FROM summaries; DELETE FROM meta;",
         )?;
         Ok(())
     }

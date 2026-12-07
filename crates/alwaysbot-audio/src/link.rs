@@ -117,6 +117,16 @@ pub enum VoiceInput {
     Speech(SpeechEvent),
 }
 
+/// An open microphone: dropping it closes the device.
+pub type OpenMic = Box<dyn std::any::Any>;
+
+/// Opens the microphone so that its frames arrive as [`VoiceInput::Frame`]
+/// on the sender it is given, and returns what keeps it open, with a note
+/// for the user if another device stood in. Dropping it closes the device,
+/// so the desktop's microphone light goes off.
+pub type MicOpener =
+    Box<dyn FnMut(UnboundedSender<VoiceInput>) -> Result<(OpenMic, Option<String>), AudioError>>;
+
 /// Voice for a front end that has its own event loop, such as the face: the
 /// wake word, recording, speech recognition and speech output, without the
 /// brain. The front end feeds it inputs and tells it how each reply went.
@@ -139,8 +149,18 @@ pub struct VoiceLink {
     /// Things the user should be told about how voice came up, such as a
     /// device that was replaced by the system default.
     notes: Vec<String>,
-    /// Keeps the microphone open for as long as the link lives.
-    _microphone: Option<Box<dyn std::any::Any>>,
+    /// Opens the microphone again after a mute; `None` when the frames
+    /// come from elsewhere, as in tests.
+    opener: Option<MicOpener>,
+    /// Keeps the microphone open while it is needed: not while muted, and
+    /// under do-not-disturb only while recording.
+    microphone: Option<OpenMic>,
+    /// Where the mute choice is kept, so it survives a restart.
+    mute_file: Option<std::path::PathBuf>,
+    /// The microphone could not be opened again; tell the user once.
+    mic_trouble: Option<String>,
+    /// A clone of the sender the microphone's frames go to.
+    inputs_tx: UnboundedSender<VoiceInput>,
 }
 
 impl VoiceLink {
@@ -176,6 +196,7 @@ impl VoiceLink {
         if !voiced {
             self.core.set_talk_over(false);
         }
+        self.sync_microphone();
     }
 
     /// Loads the models and opens the microphone and speakers.
@@ -242,20 +263,37 @@ impl VoiceLink {
         );
         link.set_abilities(hands_free, voiced);
 
-        let (frames_tx, frames_rx) = channel();
-        let echo = canceller.map(|canceller| (tap, canceller));
-        let microphone = Microphone::open(voice.input_device.as_deref(), frames_tx, echo)?;
+        drop(inputs);
         link.core.set_talk_over(talk_over && voiced);
-        std::thread::spawn(move || {
-            for frame in frames_rx {
-                if inputs.send(VoiceInput::Frame(frame)).is_err() {
-                    break;
+        let input_device = voice.input_device.clone();
+        let echo_cancel = canceller.is_some();
+        // The first opening uses the canceller made above, later ones make
+        // a fresh one: the microphone takes it along and drops it on close.
+        let mut first_canceller = canceller;
+        let opener: MicOpener = Box::new(move |inputs: UnboundedSender<VoiceInput>| {
+            let (frames_tx, frames_rx) = channel();
+            let canceller = match first_canceller.take() {
+                Some(canceller) => Some(canceller),
+                None if echo_cancel => crate::echo::echo_canceller(),
+                None => None,
+            };
+            let echo = canceller.map(|canceller| (tap.clone(), canceller));
+            let microphone = Microphone::open(input_device.as_deref(), frames_tx, echo)?;
+            let note = microphone.note.clone();
+            std::thread::spawn(move || {
+                for frame in frames_rx {
+                    if inputs.send(VoiceInput::Frame(frame)).is_err() {
+                        break;
+                    }
                 }
-            }
+            });
+            Ok((Box::new(microphone) as OpenMic, note))
         });
-        notes.extend(microphone.note.clone());
         link.notes = notes;
-        link._microphone = Some(Box::new(microphone));
+        let mut link = link.with_microphone(opener, Some(paths.mic()));
+        if let Some(trouble) = link.mic_trouble.take() {
+            return Err(AudioError::Missing(trouble));
+        }
         Ok(link)
     }
 
@@ -280,6 +318,7 @@ impl VoiceLink {
             }
         });
         let link = Self {
+            inputs_tx: inputs_tx.clone(),
             core: VoiceCore::new(wake, config.voice.clone(), config.bot.follow_up),
             speech,
             transcriber: Arc::new(Mutex::new(transcriber)),
@@ -291,9 +330,87 @@ impl VoiceLink {
             voiced: true,
             hands_free: true,
             notes: Vec::new(),
-            _microphone: None,
+            opener: None,
+            microphone: None,
+            mute_file: None,
+            mic_trouble: None,
         };
         (link, inputs_tx)
+    }
+
+    /// Lets the link open and close the microphone itself, through
+    /// `opener`. With `mute_file`, the mute choice is read from it now and
+    /// written to it on every change.
+    pub fn with_microphone(
+        mut self,
+        opener: MicOpener,
+        mute_file: Option<std::path::PathBuf>,
+    ) -> Self {
+        if let Some(file) = &mute_file {
+            self.muted = alwaysbot_core::mic::MicSwitch::load(file).muted;
+            self.core.set_mic_off(self.muted);
+        }
+        self.mute_file = mute_file;
+        self.opener = Some(opener);
+        self.sync_microphone();
+        self
+    }
+
+    /// Whether the microphone device is open right now.
+    pub fn microphone_open(&self) -> bool {
+        self.microphone.is_some()
+    }
+
+    /// Why the microphone could not be opened again, once.
+    pub fn take_mic_trouble(&mut self) -> Option<String> {
+        self.mic_trouble.take()
+    }
+
+    /// Whether the microphone is needed now: never while muted; under
+    /// do-not-disturb, or without a wake word, only while recording after
+    /// push-to-talk (and, without a wake word, while a reply that can be
+    /// talked over is on its way).
+    fn wants_microphone(&self) -> bool {
+        let machine = self.core.machine();
+        let state = machine.state();
+        if self.muted {
+            return false;
+        }
+        if state == State::Listening {
+            return true;
+        }
+        if machine.dnd() {
+            return false;
+        }
+        // Without a wake word there is nothing to listen for between
+        // questions, except the user talking over a spoken reply.
+        self.hands_free
+            || (self.core.talk_over() && matches!(state, State::Thinking | State::Speaking))
+    }
+
+    /// Opens or closes the microphone to match [`Self::wants_microphone`].
+    fn sync_microphone(&mut self) {
+        let wanted = self.wants_microphone();
+        if !wanted {
+            // Dropping it closes the device.
+            self.microphone = None;
+            return;
+        }
+        if self.microphone.is_some() {
+            return;
+        }
+        let Some(opener) = self.opener.as_mut() else {
+            return;
+        };
+        match opener(self.inputs_tx.clone()) {
+            Ok((microphone, note)) => {
+                self.microphone = Some(microphone);
+                if let Some(note) = note.filter(|note| !self.notes.contains(note)) {
+                    self.notes.push(note);
+                }
+            }
+            Err(e) => self.mic_trouble = Some(format!("could not open the microphone: {e}")),
+        }
     }
 
     pub fn view(&self) -> VoiceView {
@@ -356,6 +473,7 @@ impl VoiceLink {
                 CoreOutput::Utterance(samples) => utterance = Some(samples),
             }
         }
+        self.sync_microphone();
         utterance
     }
 
@@ -484,22 +602,173 @@ impl VoiceLink {
         }
     }
 
-    /// Turns the microphone and the bot's voice off, or on again.
+    /// Turns the microphone and the bot's voice off, or on again. Muting
+    /// closes the microphone device; the choice is kept for the next start.
     pub fn toggle_mute(&mut self) -> bool {
-        self.muted = !self.muted;
+        self.set_muted(!self.muted);
+        self.muted
+    }
+
+    /// Mutes or unmutes; see [`Self::toggle_mute`].
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
         let outputs = self.core.set_mic_off(self.muted);
         self.apply(outputs);
         if self.muted {
             self.cut_off();
         }
-        self.muted
+        if let Some(file) = &self.mute_file {
+            let _ = alwaysbot_core::mic::MicSwitch { muted }.save(file);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::{FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth};
     use alwaysbot_core::config::VoiceConfig;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// Counts how often the microphone was opened and how many are open.
+    #[derive(Clone, Default)]
+    struct Device {
+        opened: Arc<AtomicUsize>,
+        open_now: Arc<AtomicUsize>,
+    }
+
+    struct Held(Arc<AtomicUsize>);
+
+    impl Drop for Held {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    impl Device {
+        fn opener(&self) -> MicOpener {
+            let device = self.clone();
+            Box::new(move |_inputs| {
+                device.opened.fetch_add(1, Ordering::SeqCst);
+                device.open_now.fetch_add(1, Ordering::SeqCst);
+                Ok((
+                    Box::new(Held(Arc::clone(&device.open_now))) as OpenMic,
+                    None,
+                ))
+            })
+        }
+
+        fn opened(&self) -> usize {
+            self.opened.load(Ordering::SeqCst)
+        }
+
+        fn is_open(&self) -> bool {
+            self.open_now.load(Ordering::SeqCst) > 0
+        }
+    }
+
+    fn mic_link(device: &Device, mute_file: Option<std::path::PathBuf>) -> VoiceLink {
+        let (link, _inputs) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(FixedTranscriber("hi")),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(std::time::Duration::ZERO)),
+            &Config::default(),
+        );
+        link.with_microphone(device.opener(), mute_file)
+    }
+
+    #[tokio::test]
+    async fn muting_closes_the_microphone_and_unmuting_opens_it() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        assert!(device.is_open() && link.microphone_open());
+
+        assert!(link.toggle_mute());
+        assert!(!device.is_open(), "the device itself is closed");
+        assert!(link.view().muted);
+        // Push-to-talk does nothing while muted, so nothing opens.
+        link.push_to_talk();
+        assert!(!device.is_open());
+
+        assert!(!link.toggle_mute());
+        assert!(device.is_open());
+        assert_eq!(device.opened(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_mute_choice_survives_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mic.json");
+        let device = Device::default();
+        let mut first = mic_link(&device, Some(file.clone()));
+        first.toggle_mute();
+        drop(first);
+
+        let device = Device::default();
+        let mut second = mic_link(&device, Some(file.clone()));
+        assert!(second.view().muted);
+        assert_eq!(
+            device.opened(),
+            0,
+            "a muted start never opens the microphone"
+        );
+        second.toggle_mute();
+        assert!(device.is_open());
+
+        let device = Device::default();
+        let third = mic_link(&device, Some(file));
+        assert!(!third.view().muted);
+        assert!(device.is_open());
+    }
+
+    #[tokio::test]
+    async fn do_not_disturb_opens_the_microphone_only_to_record() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        link.set_dnd(true);
+        assert!(!device.is_open(), "no wake word to listen for");
+
+        link.push_to_talk();
+        assert!(link.listening());
+        assert!(device.is_open());
+        link.hush();
+        assert!(!device.is_open());
+
+        link.set_dnd(false);
+        assert!(device.is_open());
+    }
+
+    #[tokio::test]
+    async fn without_a_wake_word_the_microphone_opens_only_to_record() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        link.core.set_talk_over(false);
+        link.set_abilities(false, true);
+        assert!(!device.is_open(), "nothing to listen for");
+        link.push_to_talk();
+        assert!(device.is_open());
+        link.hush();
+        assert!(!device.is_open());
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_fails_to_open_is_reported() {
+        let (link, _inputs) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(FixedTranscriber("hi")),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(std::time::Duration::ZERO)),
+            &Config::default(),
+        );
+        let mut link = link.with_microphone(
+            Box::new(|_| Err(AudioError::Missing("no microphone".to_string()))),
+            None,
+        );
+        let trouble = link.take_mic_trouble().unwrap();
+        assert!(trouble.contains("no microphone"), "{trouble}");
+        assert!(link.take_mic_trouble().is_none());
+    }
 
     fn link(hands_free: bool, voiced: bool) -> (VoiceLink, crate::testing::RecordingSynth) {
         use crate::testing::{MarkerWake, PausingPlayer, RecordingSynth};

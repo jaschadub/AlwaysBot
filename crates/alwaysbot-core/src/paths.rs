@@ -41,6 +41,11 @@ impl Paths {
         self.home.join("dnd.json")
     }
 
+    /// Whether the user muted the microphone, kept across restarts.
+    pub fn mic(&self) -> PathBuf {
+        self.home.join("mic.json")
+    }
+
     /// The wake word built by `alwaysbot wake train`.
     pub fn wake_model(&self, config: &Config) -> PathBuf {
         config

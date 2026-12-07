@@ -432,6 +432,66 @@ pub fn remove_fact(vault: &Vault, fact: &str) -> std::io::Result<bool> {
     Ok(true)
 }
 
+/// Whether the vault's `Memory.md` still lists `fact`.
+pub fn mirror_has_fact(vault: &Vault, fact: &str) -> bool {
+    let path = vault.path.join(BOT_FOLDER).join("Memory.md");
+    let prefix = format!("- {} (", one_line(fact));
+    fs::read_to_string(path).is_ok_and(|text| text.lines().any(|line| line.starts_with(&prefix)))
+}
+
+/// The bot's own `Memory.md` in the vault.
+pub fn mirror_file(vault: &Vault) -> PathBuf {
+    vault.path.join(BOT_FOLDER).join("Memory.md")
+}
+
+/// Goes through the summaries in the vault's `AlwaysBot/Journal/` files.
+/// `rewrite` gets each summary and returns `None` to keep it, `Some(None)`
+/// to drop it or `Some(Some(text))` to replace it. Files are only changed
+/// when `apply` is set. Returns each file that has (or would have) changed
+/// lines and how many.
+pub fn rewrite_journal(
+    vault: &Vault,
+    apply: bool,
+    rewrite: impl Fn(&str) -> Option<Option<String>>,
+) -> std::io::Result<Vec<(PathBuf, usize)>> {
+    let folder = vault.path.join(BOT_FOLDER).join("Journal");
+    let entries = match fs::read_dir(&folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md") && path.is_file())
+        .collect();
+    files.sort();
+    let mut changed = Vec::new();
+    for path in files {
+        let text = fs::read_to_string(&path)?;
+        let mut count = 0;
+        let mut kept = Vec::new();
+        for line in text.lines() {
+            let rewritten = line.strip_prefix("- ").and_then(&rewrite);
+            match rewritten {
+                None => kept.push(line.to_string()),
+                Some(None) => count += 1,
+                Some(Some(new)) => {
+                    count += 1;
+                    kept.push(format!("- {}", one_line(&new)));
+                }
+            }
+        }
+        if count > 0 {
+            if apply {
+                fs::write(&path, format!("{}\n", kept.join("\n")))?;
+            }
+            changed.push((path, count));
+        }
+    }
+    Ok(changed)
+}
+
 /// Appends a session summary to `AlwaysBot/Journal/<date>.md` in the vault.
 pub fn write_summary(vault: &Vault, summary: &str, today: NaiveDate) -> std::io::Result<()> {
     let path = vault

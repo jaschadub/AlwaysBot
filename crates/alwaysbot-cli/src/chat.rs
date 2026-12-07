@@ -36,7 +36,10 @@ async fn say(
             print!("{sentence} ");
             let _ = std::io::stdout().flush();
         }
-        ReplyEvent::Remember(_) | ReplyEvent::Forget(_) | ReplyEvent::Trick(_) => {}
+        ReplyEvent::Remember(_)
+        | ReplyEvent::Forget(_)
+        | ReplyEvent::Trick(_)
+        | ReplyEvent::Note(_) => {}
     })
     .await?;
     if started {
@@ -45,7 +48,9 @@ async fn say(
     for event in &events {
         match event {
             ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
-            ReplyEvent::Forget(what) => println!("  (forgot: {what})"),
+            // What was really forgotten comes as a note once it is done.
+            ReplyEvent::Forget(_) => {}
+            ReplyEvent::Note(text) => println!("  ({text})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
             ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
         }

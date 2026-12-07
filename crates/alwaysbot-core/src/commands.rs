@@ -13,6 +13,9 @@ use chrono::{DateTime, TimeZone};
 pub enum Command {
     /// Start the conversation fresh. Saved facts and summaries stay.
     Clear,
+    /// Turn the private conversation on or off: while it is on nothing
+    /// new is saved.
+    Private,
     /// List the commands.
     Help,
     /// A slash word the bot does not know, without its slash.
@@ -20,10 +23,14 @@ pub enum Command {
 }
 
 /// The commands `/help` lists, with what each does.
-pub const COMMANDS: [(&str, &str); 2] = [
+pub const COMMANDS: [(&str, &str); 3] = [
     (
         "/clear",
         "starts our conversation fresh; what you asked me to remember stays",
+    ),
+    (
+        "/private",
+        "turns a private conversation on or off; while it is on I save nothing",
     ),
     ("/help", "shows this list"),
 ];
@@ -44,14 +51,25 @@ pub fn parse(text: &str) -> Option<Command> {
     Some(match word.as_str() {
         "clear" | "reset" | "new" => Command::Clear,
         "help" | "commands" => Command::Help,
+        "private" | "incognito" => Command::Private,
         _ => Command::Unknown(word),
     })
 }
 
-/// The bot's own answer to a command, with a mood tag. `cleared` is how many
-/// messages `/clear` removed.
-pub fn reply(command: &Command, cleared: usize) -> String {
+/// The bot's own answer to a command, with a mood tag. `count` is how many
+/// messages `/clear` removed; for `/private` it is 1 when the private
+/// conversation is now on and 0 when it is now off.
+pub fn reply(command: &Command, count: usize) -> String {
+    let cleared = count;
     match command {
+        Command::Private if count > 0 => "[neutral] This conversation is private now. \
+             I won't save anything we say: no conversation log, no facts, no summaries, \
+             nothing in your notes. I still know what was saved before. \
+             Type /private again to end it."
+            .to_string(),
+        Command::Private => "[happy] The private conversation is over and what we said in \
+             it is gone. From now on I save our conversation again."
+            .to_string(),
         Command::Clear if cleared == 0 => "[happy] We were already starting fresh. \
              There was nothing to clear, and what you asked me to remember is still saved."
             .to_string(),
@@ -73,6 +91,13 @@ pub fn reply(command: &Command, cleared: usize) -> String {
         }
     }
 }
+
+/// Tells the bot that this conversation is private, so it does not promise
+/// to remember anything.
+pub const PRIVATE_NOTE: &str = "This conversation is private: AlwaysBot saves nothing \
+    of it, not the messages, not facts, not summaries. Do not use [remember] tags and \
+    do not promise to remember anything. If asked, say the conversation is private and \
+    that /private ends it.";
 
 /// Tells the bot that the user cleared the conversation `at`, so it knows
 /// why it sees nothing older and can say so when asked.
@@ -102,6 +127,7 @@ mod tests {
         assert_eq!(parse("  /CLEAR \n"), Some(Command::Clear));
         assert_eq!(parse("/reset"), Some(Command::Clear));
         assert_eq!(parse("/help"), Some(Command::Help));
+        assert_eq!(parse("/Private"), Some(Command::Private));
         assert_eq!(parse("/?"), None, "only letters, digits, - and _");
         assert_eq!(
             parse("/compact"),
@@ -142,6 +168,9 @@ mod tests {
         assert!(reply(&Command::Help, 0).contains("/clear starts our conversation fresh"));
         let unknown = reply(&Command::Unknown("compact".to_string()), 0);
         assert!(unknown.contains("/compact") && unknown.contains("/help"));
+        assert!(reply(&Command::Private, 1).contains("won't save anything"));
+        assert!(reply(&Command::Private, 0).contains("save our conversation again"));
+        assert!(reply(&Command::Help, 0).contains("/private"));
         for text in [cleared, reply(&Command::Help, 0)] {
             assert!(!text.contains("the user"), "{text}");
         }

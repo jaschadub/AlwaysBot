@@ -28,7 +28,8 @@ problems that stop the bot from answering at all.
 - Do-not-disturb turns the voice off. The moon button, `Ctrl+D` or
   `alwaysbot dnd off` turns it back on; check quiet hours in the
   configuration.
-- The microphone button or `Ctrl+O` may have switched voice off.
+- The microphone button or `Ctrl+O` may have switched voice off. That choice
+  is kept across restarts; press it again to switch voice back on.
 - Without a voice the bot still hears you and answers in writing; `doctor`
   marks spoken replies as `missing`.
 

@@ -191,7 +191,9 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
         ReplyEvent::Mood(_) => None,
         ReplyEvent::Sentence(text) => Some(ChatEvent::Bot { text: text.clone() }),
         ReplyEvent::Remember(fact) => note(format!("remembered: {fact}")),
-        ReplyEvent::Forget(what) => note(format!("forgot: {what}")),
+        // What was really forgotten comes as a note once it is done.
+        ReplyEvent::Forget(_) => None,
+        ReplyEvent::Note(text) => note(text.clone()),
         ReplyEvent::Trick(trick) => note(format!("{name} does a {trick}")),
     }
 }
@@ -298,6 +300,9 @@ pub async fn run(
     let mut ended = Ended::Quit;
 
     loop {
+        if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
+            emit(Update::Chat(ChatEvent::Note { text: trouble }));
+        }
         let voice_view = voice.as_ref().map(VoiceLink::view);
         let hands_free = voice.as_ref().is_some_and(VoiceLink::hands_free);
         let voiced = voice.as_ref().is_some_and(VoiceLink::voiced);

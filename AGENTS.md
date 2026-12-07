@@ -179,7 +179,7 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceller, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
-- Chat commands (`/clear`, `/help`; `alwaysbot-core/src/commands.rs`) are
+- Chat commands (`/clear`, `/private`, `/help`; `alwaysbot-core/src/commands.rs`) are
   answered in `take_turn` before any brain is asked and are not stored.
   `/clear` deletes the conversation log (`Memory::clear_conversation`) and
   keeps facts and summaries; until the history fills up again the prompt
@@ -188,6 +188,23 @@ Check current model listings before changing the default; they move fast.
   character whatever runs it; Claude Code gets it through `--system-prompt`
   in place of its own, and saved files with the old `--append-system-prompt`
   command are brought up to date on load.
+- Forgetting is `alwaysbot-core/src/forgetting.rs`, and every path (the
+  `[forget: x]` tag in `take_turn`, `alwaysbot memory forget`) goes through
+  it: the fact row, the saved messages that mention it or that it came
+  from (`facts.source`; words replaced with `memory::REDACTED`), the
+  matching sentences of summaries, and `Memory.md` and journal lines in
+  writable vaults. The chat's note about it is a `ReplyEvent::Note` made
+  from its report after the fact, never the brain's claim; front ends show
+  `Note` and ignore `Forget`. `saved.rs` is the readable account behind
+  `memory show`.
+- `/private` sets a `meta` flag: messages then go to a TEMP table that
+  lives only as long as the connection, and facts and summaries are not
+  saved. Ending it drops those messages.
+- The microphone is open only while needed (`VoiceLink::sync_microphone`,
+  run after every state change): closed while muted, and under
+  do-not-disturb open only while recording after push-to-talk. Dropping the
+  `Microphone` closes the device; `MicOpener` reopens it. Mute is kept in
+  `mic.json` (`core/src/mic.rs`); an unreadable file counts as muted.
 - Coding agent brains get their model as `--model <name>` after the
   command, or at a `{model}` placeholder (`cli_agent.rs`). `BrainConfig::model`
   decides which: the file's `model`, else `BrainKind::default_model` (Claude
