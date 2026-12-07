@@ -16,6 +16,9 @@ pub enum Command {
     /// Turn the private conversation on or off: while it is on nothing
     /// new is saved.
     Private,
+    /// Switch between text-only chat (no microphone, no spoken replies)
+    /// and voice. The front ends that have a voice handle it themselves.
+    TextOnly,
     /// List the commands.
     Help,
     /// A slash word the bot does not know, without its slash.
@@ -23,7 +26,7 @@ pub enum Command {
 }
 
 /// The commands `/help` lists, with what each does.
-pub const COMMANDS: [(&str, &str); 3] = [
+pub const COMMANDS: [(&str, &str); 4] = [
     (
         "/clear",
         "starts our conversation fresh; what you asked me to remember stays",
@@ -31,6 +34,11 @@ pub const COMMANDS: [(&str, &str); 3] = [
     (
         "/private",
         "turns a private conversation on or off; while it is on I save nothing",
+    ),
+    (
+        "/text",
+        "switches to typing only, with the microphone closed and my replies not spoken, \
+         or back to voice",
     ),
     ("/help", "shows this list"),
 ];
@@ -52,6 +60,7 @@ pub fn parse(text: &str) -> Option<Command> {
         "clear" | "reset" | "new" => Command::Clear,
         "help" | "commands" => Command::Help,
         "private" | "incognito" => Command::Private,
+        "text" | "textonly" | "text-only" | "typing" => Command::TextOnly,
         _ => Command::Unknown(word),
     })
 }
@@ -69,6 +78,13 @@ pub fn reply(command: &Command, count: usize) -> String {
             .to_string(),
         Command::Private => "[happy] The private conversation is over and what we said in \
              it is gone. From now on I save our conversation again."
+            .to_string(),
+        // Only reached where there is no voice to switch, such as
+        // `alwaysbot chat`; the faces and the pet answer it themselves.
+        Command::TextOnly => "[neutral] We are typing here already, so there is nothing to \
+             switch. In the desktop face, the pet and the terminal face, /text turns my \
+             microphone and my voice off or on again; `alwaysbot text-only on` does it \
+             from a terminal."
             .to_string(),
         Command::Clear if cleared == 0 => "[happy] We were already starting fresh. \
              There was nothing to clear, and what you asked me to remember is still saved."
@@ -89,6 +105,23 @@ pub fn reply(command: &Command, count: usize) -> String {
         Command::Unknown(word) => {
             format!("[confused] I don't know /{word}. Type /help to see the commands I understand.")
         }
+    }
+}
+
+/// What a front end with a voice says after switching text-only chat on
+/// or off. `voice_back` says whether voice is coming back right away; it
+/// does not where the voice files are missing or the face was started
+/// without voice.
+pub fn text_only_note(on: bool, voice_back: bool) -> String {
+    match (on, voice_back) {
+        (true, _) => "text-only chat is on: the microphone is closed and replies are not \
+             spoken. Type /text again to turn voice back on."
+            .to_string(),
+        (false, true) => "text-only chat is off: voice is coming back".to_string(),
+        (false, false) => "text-only chat is off; voice comes back once it is set up \
+             (`alwaysbot doctor` says what is missing) and the face was not started \
+             without it"
+            .to_string(),
     }
 }
 
@@ -128,6 +161,8 @@ mod tests {
         assert_eq!(parse("/reset"), Some(Command::Clear));
         assert_eq!(parse("/help"), Some(Command::Help));
         assert_eq!(parse("/Private"), Some(Command::Private));
+        assert_eq!(parse("/text"), Some(Command::TextOnly));
+        assert_eq!(parse("/text-only"), Some(Command::TextOnly));
         assert_eq!(parse("/?"), None, "only letters, digits, - and _");
         assert_eq!(
             parse("/compact"),
@@ -171,6 +206,9 @@ mod tests {
         assert!(reply(&Command::Private, 1).contains("won't save anything"));
         assert!(reply(&Command::Private, 0).contains("save our conversation again"));
         assert!(reply(&Command::Help, 0).contains("/private"));
+        assert!(reply(&Command::Help, 0).contains("/text switches to typing only"));
+        assert!(reply(&Command::TextOnly, 0).contains("alwaysbot text-only on"));
+        assert!(text_only_note(true, false).contains("/text again"));
         for text in [cleared, reply(&Command::Help, 0)] {
             assert!(!text.contains("the user"), "{text}");
         }

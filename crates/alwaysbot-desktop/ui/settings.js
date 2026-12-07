@@ -34,7 +34,7 @@
     cursor: "cursor",
   };
   const OTHER = "-other"; // no model name starts with -
-  const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over"];
+  const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over", "text_only"];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
     direct: "A model directly (local or API)",
@@ -233,6 +233,12 @@
     showThreshold();
     showActivity();
     showCharacter();
+    showTextOnly();
+  }
+
+  // With text only on, the voice's own options do not matter.
+  function showTextOnly() {
+    byId("voice_options").hidden = byId("text_only").checked;
   }
 
   function read() {
@@ -255,6 +261,7 @@
   });
   byId("voice_engine").addEventListener("change", showVoices);
   byId("character").addEventListener("change", showCharacter);
+  byId("text_only").addEventListener("change", showTextOnly);
   for (const id of ["brain", "fallback"]) {
     byId(id).addEventListener("change", () => {
       showDirect();

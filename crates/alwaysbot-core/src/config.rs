@@ -570,6 +570,9 @@ impl Default for SpeechServerConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VoiceConfig {
+    /// Text-only chat: no microphone and no spoken replies, only typing.
+    /// The microphone is never opened and no voice model is loaded.
+    pub text_only: bool,
     /// Microphone name; the system default when unset.
     pub input_device: Option<String>,
     /// Speaker name; the system default when unset.
@@ -634,6 +637,7 @@ pub struct VoiceConfig {
 impl Default for VoiceConfig {
     fn default() -> Self {
         Self {
+            text_only: false,
             input_device: None,
             output_device: None,
             wake_model: None,
@@ -778,6 +782,18 @@ impl Config {
         config.brain.fill_commands();
         config.validate()?;
         Ok(config)
+    }
+
+    /// Turns text-only chat on or off in the configuration file at `path`,
+    /// leaving everything else as it is. Returns whether anything changed.
+    pub fn save_text_only(path: &Path, on: bool) -> Result<bool, ConfigError> {
+        let mut config = Config::load(path)?;
+        if config.voice.text_only == on {
+            return Ok(false);
+        }
+        config.voice.text_only = on;
+        config.save(path)?;
+        Ok(true)
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -1154,5 +1170,24 @@ mod tests {
         // A broken file keeps what is running.
         fs::write(&path, "not = [valid").unwrap();
         assert!(running.with_live_changes(&path).memory.vaults.is_empty());
+    }
+
+    #[test]
+    fn text_only_is_saved_without_touching_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        config.save(&path).unwrap();
+        assert!(!Config::load(&path).unwrap().voice.text_only);
+
+        assert!(Config::save_text_only(&path, true).unwrap());
+        assert!(!Config::save_text_only(&path, true).unwrap(), "already on");
+        let loaded = Config::load(&path).unwrap();
+        assert!(loaded.voice.text_only);
+        assert_eq!(loaded.bot.name, "Pixel");
+
+        assert!(Config::save_text_only(&path, false).unwrap());
+        assert!(!Config::load(&path).unwrap().voice.text_only);
     }
 }

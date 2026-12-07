@@ -47,7 +47,9 @@ Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
 [Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
 face: three more buttons appear for talking right now, switching the
 microphone off and stopping, and the tray gains a microphone switch. Start it
-with `--no-voice` to keep it silent.
+with `--no-voice` to keep it silent this once, or switch to
+[text-only chat](voice.md#text-only-chat) (`/text`, the tray or the settings)
+to keep the microphone closed and the replies unspoken until you switch back.
 
 The face, its chat and the settings are light or dark as your desktop is
 set, and follow a change at once. The choice is read from the GNOME interface
@@ -61,7 +63,8 @@ area around them lets clicks through to the window underneath.
 
 A face that is running can be reached from outside, for key binds and
 scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
-`--show`, `--chat` and `--toggle-pet`. Starting it a second time shows the one that runs.
+`--show`, `--chat`, `--toggle-pet` and `--toggle-text-only` (or
+`--text-only-on` and `--text-only-off`). Starting it a second time shows the one that runs.
 
 On Wayland the desktop, not the app, decides whether the window stays on
 top and whether a global hotkey works; [Wayland](wayland.md) has the window
@@ -109,7 +112,8 @@ moving while it talks. Typed questions are answered out loud as well.
 | Esc | stop talking or listening |
 
 `alwaysbot face --no-voice` keeps it silent; `alwaysbot face --voice` insists
-on voice and says what is missing. Do-not-disturb turns the wake word and the
+on voice and says what is missing. With [text-only chat](voice.md#text-only-chat)
+on, the face starts silent; `/text` in its chat switches it. Do-not-disturb turns the wake word and the
 voice off but leaves typing alone.
 
 Switching the microphone off really closes it: the bot lets go of the device,

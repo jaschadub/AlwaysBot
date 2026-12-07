@@ -84,6 +84,12 @@ enum Command {
         #[arg(long)]
         all: bool,
     },
+    /// Text-only chat: just type, with the microphone closed and replies
+    /// not spoken. Without on or off, says whether it is on
+    TextOnly {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
     /// Do not disturb: no wake word, no talking
     Dnd {
         #[command(subcommand)]
@@ -404,6 +410,57 @@ fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, 
     if config.brain.fallback == Some(kind) {
         config.brain.fallback = None;
     }
+}
+
+/// Turns text-only chat on or off, or says whether it is on. A desktop face
+/// that is running is told, so it closes or opens its microphone at once;
+/// it saves the choice itself.
+fn text_only(paths: &Paths, config: &Config, state: Option<&str>) -> Result<()> {
+    let wanted = match state {
+        Some("on") => Some(true),
+        Some("off") => Some(false),
+        _ => None,
+    };
+    let Some(on) = wanted else {
+        if config.voice.text_only {
+            println!(
+                "Text-only chat is on: the microphone stays closed and replies are not spoken. \
+                 `alwaysbot text-only off` (or /text in a chat) turns voice back on."
+            );
+        } else {
+            println!(
+                "Text-only chat is off; the bot listens and speaks when voice is set up. \
+                 `alwaysbot text-only on` (or /text in a chat) turns that off."
+            );
+        }
+        return Ok(());
+    };
+    let word = if on { "text-only-on" } else { "text-only-off" };
+    if tell_desktop(paths, word) {
+        println!("Told the running desktop face; it saves the choice for the next start too.");
+        return Ok(());
+    }
+    Config::save_text_only(&paths.config(), on)?;
+    if on {
+        println!(
+            "Text-only chat is on: the microphone stays closed and replies are not spoken, \
+             from the next start of the face or the pet."
+        );
+    } else {
+        println!("Text-only chat is off: voice is used again where it is set up.");
+    }
+    Ok(())
+}
+
+/// Hands a one-word request to the desktop face that is running, the way
+/// `alwaysbot-desktop --talk` does. False when no face answers.
+fn tell_desktop(paths: &Paths, word: &str) -> bool {
+    let socket = paths.home.join("desktop.sock");
+    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(socket) else {
+        return false;
+    };
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
+    writeln!(stream, "{word}").is_ok()
 }
 
 fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
@@ -927,13 +984,23 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
             let mode = match (voice, no_voice) {
+                (true, _) if config.voice.text_only => bail!(
+                    "text-only chat is on; turn it off with `alwaysbot text-only off` to use voice"
+                ),
                 (true, _) => face::VoiceMode::On,
                 (_, true) => face::VoiceMode::Off,
+                _ if config.voice.text_only => face::VoiceMode::Off,
                 _ => face::VoiceMode::Auto,
             };
             face::run(&paths, &config, brain.as_ref(), &memory, mode).await?;
         }
         Command::Listen => {
+            if config.voice.text_only {
+                bail!(
+                    "text-only chat is on, so the bot does not listen or speak; \
+                     `alwaysbot text-only off` turns voice back on"
+                );
+            }
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
             voice::listen(&paths, &config, brain.as_ref(), &memory).await?;
@@ -943,6 +1010,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => voice::train_wake_word(&paths, &config, recordings)?,
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
+        Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,

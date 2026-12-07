@@ -128,6 +128,15 @@
 
       <fieldset>
         <legend>Voice</legend>
+        <label class="check">
+          <input id="text_only" type="checkbox" /> Text only: just type, no microphone and no
+          spoken replies
+        </label>
+        <p class="hint">
+          The microphone stays closed and nothing is said out loud, also after a restart.
+          <code>/text</code> in the chat or the tray menu switches it too.
+        </p>
+        <div id="voice_options">
         <label for="voice_engine">Speaks with</label>
         <select id="voice_engine"></select>
         <div id="server_voice">
@@ -182,6 +191,7 @@
           <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
         </p>
         <p class="notice" id="hotkey_notice" hidden></p>
+        </div>
       </fieldset>
 
       <fieldset id="desktop_notes" hidden>

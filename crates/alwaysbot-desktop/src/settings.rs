@@ -36,6 +36,9 @@ pub struct Settings {
     pub codex_model: String,
     #[serde(default)]
     pub cursor_model: String,
+    /// Text-only chat: no microphone and no spoken replies.
+    #[serde(default)]
+    pub text_only: bool,
     pub voice_engine: String,
     /// The voice's name on the speech server.
     pub voice_name: String,
@@ -549,6 +552,7 @@ impl Settings {
             wake_threshold: config.voice.wake_threshold,
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
+            text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
@@ -624,6 +628,7 @@ impl Settings {
         next.voice.wake_threshold = self.wake_threshold;
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
+        next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
 
         next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
@@ -707,6 +712,7 @@ mod tests {
         settings.piper_voice = "/voices/en_GB-alba-medium.onnx".to_string();
         settings.hotkey = String::new();
         settings.echo_cancel = false;
+        settings.text_only = true;
         settings.talk_over = false;
         settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
         settings.apply(&mut config).unwrap();
@@ -733,6 +739,7 @@ mod tests {
         );
         assert_eq!(config.voice.hotkey, "");
         assert!(!config.voice.echo_cancel);
+        assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");

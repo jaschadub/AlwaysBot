@@ -71,7 +71,7 @@ pub async fn take_turn(
                 memory.set_private(on)?;
                 usize::from(on)
             }
-            Command::Help | Command::Unknown(_) => 0,
+            Command::Help | Command::TextOnly | Command::Unknown(_) => 0,
         };
         let reply = commands::reply(&command, cleared);
         for event in parser.push(&reply).into_iter().chain(parser.finish()) {

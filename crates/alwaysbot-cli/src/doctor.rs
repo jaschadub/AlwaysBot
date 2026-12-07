@@ -346,6 +346,12 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either.
     println!("Voice (needed to talk with the bot)");
+    if config.voice.text_only {
+        report.note(
+            "text-only chat is on: the microphone stays closed and replies are not spoken \
+             (`alwaysbot text-only off` turns voice back on)",
+        );
+    }
     let wake = paths.wake_model(config);
     if wake.exists() {
         report.ok(&format!("wake word for \"{}\"", config.bot.wake_phrase()));

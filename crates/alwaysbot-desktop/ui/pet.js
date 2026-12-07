@@ -235,7 +235,7 @@
     const muted = Boolean(next.voice?.muted);
     doing.textContent = next.dnd
       ? `· do not disturb (${next.dnd})`
-      : `· ${next.doing}${muted ? " · mic off" : ""}`;
+      : `· ${next.doing}${muted ? " · mic off" : ""}${next.text_only ? " · text only" : ""}`;
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));
