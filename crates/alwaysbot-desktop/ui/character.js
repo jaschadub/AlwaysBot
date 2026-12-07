@@ -110,5 +110,19 @@
     return classes.join(" ");
   }
 
-  window.AlwaysBotCharacter = { build };
+  // Acts where the pet is up and moving about. A bot that has been left alone
+  // for a while turns sleepy, but a pet strolling along the desktop should
+  // not do it with drooping eyelids: it looks awake while it walks or climbs,
+  // and only shows the sleepy face once it stops. Falling asleep (do not
+  // disturb, or a long time alone) stops the walk first, so closed eyes still
+  // show where they belong.
+  const AWAKE_ACTS = new Set(["walk", "climb"]);
+  const DROWSY = new Set(["sleepy", "asleep"]);
+
+  // The mood the pet shows for an act, given the bot's own mood.
+  function moodFor(act, mood) {
+    return AWAKE_ACTS.has(act) && DROWSY.has(mood) ? "neutral" : mood;
+  }
+
+  window.AlwaysBotCharacter = { build, moodFor };
 })();
