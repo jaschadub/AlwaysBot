@@ -48,9 +48,6 @@ pub struct MicCheck {
     level: f32,
     /// Loudest frame so far, as a loudness.
     peak: f32,
-    /// The loudness that counts as speech, as a meter position.
-    speech_mark: f32,
-    speech_level: f32,
     done: bool,
 }
 
@@ -67,8 +64,6 @@ impl MicCheck {
             }),
             level: 0.0,
             peak: 0.0,
-            speech_mark: meter_level(voice.speech_level),
-            speech_level: voice.speech_level,
             done: false,
         }
     }
@@ -96,9 +91,10 @@ impl MicCheck {
         self.level
     }
 
-    /// Where on the meter sound starts to count as speech.
+    /// Where on the meter sound starts to count as speech. In a quiet room
+    /// it sinks below the configured level (see [`Recorder::threshold`]).
     pub fn speech_mark(&self) -> f32 {
-        self.speech_mark
+        meter_level(self.recorder.threshold())
     }
 
     /// Advice for when nothing was heard, from how loud it got.
@@ -107,12 +103,13 @@ impl MicCheck {
             "The microphone sent only silence. Check that it is not muted and that it is \
              the default input in your sound settings."
                 .to_string()
-        } else if self.peak < self.speech_level {
+        } else if self.peak < self.recorder.threshold() {
             format!(
                 "Sound came in but never loud enough to count as speech (loudest {:.3}, \
                  needs {:.3}). Turn the microphone up in your sound settings, move closer, \
                  or lower voice.speech_level.",
-                self.peak, self.speech_level
+                self.peak,
+                self.recorder.threshold()
             )
         } else {
             "Nothing was said in time. Try again and start speaking right away.".to_string()

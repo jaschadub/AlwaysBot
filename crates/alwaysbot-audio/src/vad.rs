@@ -45,6 +45,36 @@ pub struct Recorder {
     /// Samples seen in total.
     seen: usize,
     heard_speech: bool,
+    /// How loud the room is when nobody speaks: the quietest frames, slowly
+    /// let rise again. `None` before the first frame.
+    noise: Option<f32>,
+}
+
+/// The quietest sound that can count as speech, however quiet the room.
+const MIN_SPEECH_LEVEL: f32 = 0.004;
+
+/// How far above the room's noise speech has to be (about 12 dB).
+const ABOVE_NOISE: f32 = 4.0;
+
+/// How fast the noise estimate may rise per tenth of a second, so it
+/// follows a room that gets louder without taking speech for noise.
+const NOISE_RISE: f32 = 1.05;
+
+/// Makes a quiet recording louder so speech recognition hears it: the
+/// loudest sample is raised to about 0.9, with at most `MAX_GAIN` times
+/// the sound. A webcam's microphone across a desk records speech far
+/// below full scale, which Whisper then often takes for silence.
+pub fn normalised(samples: &[f32]) -> Vec<f32> {
+    const MAX_GAIN: f32 = 20.0;
+    let peak = samples.iter().fold(0.0f32, |peak, s| peak.max(s.abs()));
+    if peak <= 0.0 {
+        return samples.to_vec();
+    }
+    let gain = (0.9 / peak).clamp(1.0, MAX_GAIN);
+    samples
+        .iter()
+        .map(|s| (s * gain).clamp(-1.0, 1.0))
+        .collect()
 }
 
 /// Audio kept from before speech starts, so the first syllable is not cut.
@@ -62,18 +92,44 @@ impl Recorder {
             quiet: 0,
             seen: 0,
             heard_speech: false,
+            noise: None,
         }
+    }
+
+    /// The loudness that counts as speech right now. It is the configured
+    /// `speech_level` at most, and lower in a quiet room, so a quiet
+    /// microphone is still heard: speech has to stand out from the room's
+    /// noise by about 12 dB.
+    pub fn threshold(&self) -> f32 {
+        match self.noise {
+            Some(noise) => (noise * ABOVE_NOISE)
+                .max(MIN_SPEECH_LEVEL)
+                .min(self.settings.speech_level),
+            None => self.settings.speech_level,
+        }
+    }
+
+    fn follow_noise(&mut self, loudness: f32, samples: usize) {
+        let rise = NOISE_RISE.powf(samples as f32 / to_samples(0.1) as f32);
+        self.noise = Some(match self.noise {
+            None => loudness,
+            Some(noise) => loudness.min(noise * rise),
+        });
     }
 
     pub fn push(&mut self, frame: &[f32]) -> RecorderStatus {
         self.seen += frame.len();
         self.samples.extend_from_slice(frame);
 
-        if rms(frame) >= self.settings.speech_level {
+        let loudness = rms(frame);
+        if loudness >= self.threshold() {
             self.heard_speech = true;
             self.quiet = 0;
         } else {
             self.quiet += frame.len();
+        }
+        if loudness < self.threshold() || self.noise.is_none() {
+            self.follow_noise(loudness, frame.len());
         }
 
         if !self.heard_speech {
@@ -171,6 +227,67 @@ mod tests {
             assert!(frames < 100, "the recorder never stopped");
         }
         assert_eq!(frames, 30);
+    }
+
+    fn level(value: f32) -> Vec<f32> {
+        (0..FRAME)
+            .map(|i| if i % 2 == 0 { value } else { -value })
+            .collect()
+    }
+
+    #[test]
+    fn quiet_speech_in_a_quiet_room_counts() {
+        // A webcam microphone across a desk: the room at 0.0015, speech at
+        // 0.012, well under the configured 0.02.
+        let mut recorder = Recorder::new(settings());
+        for _ in 0..3 {
+            assert_eq!(recorder.push(&level(0.0015)), RecorderStatus::Recording);
+        }
+        assert!(recorder.threshold() < 0.012, "{}", recorder.threshold());
+        for _ in 0..5 {
+            assert_eq!(recorder.push(&level(0.012)), RecorderStatus::Recording);
+        }
+        let mut status = RecorderStatus::Recording;
+        for _ in 0..6 {
+            status = recorder.push(&level(0.0015));
+            if status != RecorderStatus::Recording {
+                break;
+            }
+        }
+        assert!(matches!(status, RecorderStatus::Done(_)), "{status:?}");
+    }
+
+    #[test]
+    fn a_noisy_room_does_not_count_as_speech() {
+        // Steady noise just under the configured level never starts a
+        // recording, and the bar never sinks below the noise.
+        let mut recorder = Recorder::new(settings());
+        let mut status = RecorderStatus::Recording;
+        for _ in 0..10 {
+            status = recorder.push(&level(0.015));
+        }
+        assert_eq!(status, RecorderStatus::Silence);
+        assert!((recorder.threshold() - 0.02).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_threshold_never_goes_above_the_setting_or_below_the_floor() {
+        let mut recorder = Recorder::new(settings());
+        assert_eq!(recorder.threshold(), 0.02);
+        recorder.push(&level(0.0));
+        assert_eq!(recorder.threshold(), MIN_SPEECH_LEVEL);
+    }
+
+    #[test]
+    fn quiet_recordings_are_made_louder_within_limits() {
+        let quiet: Vec<f32> = vec![0.03, -0.045, 0.01];
+        let louder = normalised(&quiet);
+        assert!((louder[1] + 0.9).abs() < 1e-5, "{louder:?}");
+        // Very quiet sound is raised at most twenty times.
+        assert!((normalised(&[0.001])[0] - 0.02).abs() < 1e-6);
+        // Loud sound is left alone, silence too.
+        assert_eq!(normalised(&[0.95, -0.5]), vec![0.95, -0.5]);
+        assert_eq!(normalised(&[0.0, 0.0]), vec![0.0, 0.0]);
     }
 
     #[test]

@@ -209,7 +209,9 @@ list. `alwaysbot devices --all` prints every name ALSA offers.
 ## Tuning
 
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
-the bot wakes by accident, lower `speech_level` if it does not hear you, and
+the bot wakes by accident, lower `speech_level` if it does not hear you (in a
+quiet room the bot already lowers it by itself, down to about a fifth, and
+raises quiet recordings before recognising them), and
 set `language` plus a multilingual Whisper model for other languages.
 
 Talking over the bot is new and has so far been checked mostly on recorded
