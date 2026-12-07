@@ -48,9 +48,27 @@ pub struct Recorder {
     /// How loud the room is when nobody speaks: the quietest frames, slowly
     /// let rise again. `None` before the first frame.
     noise: Option<f32>,
-    /// The loudest speech frame so far.
-    speech_peak: f32,
+    /// How loud the user's speech has been, followed slowly, so one loud
+    /// bang (a door, an air conditioner starting) does not change it much.
+    speech_level: Option<f32>,
+    /// Loudness of the recent frames (the last [`FLOOR_SECONDS`]), for the
+    /// quietest of them: the floor under the speech right now.
+    recent: std::collections::VecDeque<(f32, usize)>,
 }
+
+/// How far back the floor under the speech is looked for.
+const FLOOR_SECONDS: f32 = 1.5;
+
+/// During speech, sound has to be this far above the recent floor (about
+/// 8 dB) to count as speech: noise that starts mid-sentence, such as an air
+/// conditioner, raises the floor, so the sentence still ends at its pause.
+const ABOVE_FLOOR: f32 = 2.5;
+
+/// How much the speech level may rise per tenth of a second.
+const SPEECH_RISE: f32 = 1.5;
+
+/// How fast the speech level falls, in seconds.
+const SPEECH_FALL_SECONDS: f32 = 3.0;
 
 /// The quietest sound that can count as speech, however quiet the room.
 const MIN_SPEECH_LEVEL: f32 = 0.004;
@@ -58,10 +76,10 @@ const MIN_SPEECH_LEVEL: f32 = 0.004;
 /// How far above the room's noise speech has to be (about 12 dB).
 const ABOVE_NOISE: f32 = 4.0;
 
-/// Once speech started, sound this far under the loudest speech so far
-/// (about 16 dB) counts as a pause, so a hissing microphone whose hiss is
-/// above `speech_level` still lets a sentence end.
-const PAUSE_UNDER_PEAK: f32 = 1.0 / 6.0;
+/// Once speech started, sound this far under the user's speech level (about
+/// 18 dB) counts as a pause, so a hissing microphone whose hiss is above
+/// `speech_level` still lets a sentence end.
+const PAUSE_UNDER_SPEECH: f32 = 1.0 / 8.0;
 
 /// How fast the noise estimate may rise per tenth of a second, so it
 /// follows a room that gets louder without taking speech for noise.
@@ -100,7 +118,8 @@ impl Recorder {
             seen: 0,
             heard_speech: false,
             noise: None,
-            speech_peak: 0.0,
+            speech_level: None,
+            recent: std::collections::VecDeque::new(),
         }
     }
 
@@ -130,8 +149,66 @@ impl Recorder {
             return None;
         }
         self.heard_speech = false;
-        self.speech_peak = 0.0;
+        self.speech_level = None;
         Some(std::mem::take(&mut self.samples))
+    }
+
+    /// Whether a frame counts as speech. Before speech starts it has to
+    /// pass [`Self::threshold`]. Once the user talks it is judged against
+    /// what is going on now: it has to stand out from the quietest recent
+    /// sound, which rises with noise that starts mid-sentence, and must
+    /// not be far under the user's own speech. It never has to be louder
+    /// than the threshold, so a microphone whose gain drops when a loud
+    /// noise starts still hears the rest of the sentence.
+    fn is_speech(&self, loudness: f32) -> bool {
+        let threshold = self.threshold();
+        let Some(level) = self.speech_level.filter(|_| self.heard_speech) else {
+            return loudness >= threshold;
+        };
+        // The floor only counts while the user's speech stands out from
+        // it; sound that stays at one level is not judged against itself.
+        let over_floor = self.floor() * ABOVE_FLOOR;
+        let over_floor = if over_floor <= level { over_floor } else { 0.0 };
+        let needed = over_floor.max(level * PAUSE_UNDER_SPEECH);
+        loudness >= needed.max(MIN_SPEECH_LEVEL.min(threshold))
+    }
+
+    /// The quietest recent frame before the one being judged; 0 when
+    /// there is none.
+    fn floor(&self) -> f32 {
+        let older = self.recent.len().saturating_sub(1);
+        self.recent
+            .iter()
+            .take(older)
+            .map(|(loudness, _)| *loudness)
+            .reduce(f32::min)
+            .unwrap_or(0.0)
+    }
+
+    fn remember(&mut self, loudness: f32, samples: usize) {
+        self.recent.push_back((loudness, samples));
+        let mut total: usize = self.recent.iter().map(|(_, n)| n).sum();
+        while total > to_samples(FLOOR_SECONDS) && self.recent.len() > 1 {
+            if let Some((_, n)) = self.recent.pop_front() {
+                total -= n;
+            }
+        }
+    }
+
+    /// Follows the user's speech level: up by at most half again per
+    /// tenth of a second, so a bang barely moves it, and down slowly, so
+    /// quieter words and noise between them do not drag it under the noise.
+    fn follow_speech(&mut self, loudness: f32, samples: usize) {
+        let tenths = samples as f32 / to_samples(0.1) as f32;
+        self.speech_level = Some(match self.speech_level {
+            None => loudness,
+            Some(level) if loudness > level => loudness.min(level * SPEECH_RISE.powf(tenths)),
+            Some(level) => {
+                let step =
+                    1.0 - (-(samples as f32) / (SPEECH_FALL_SECONDS * SAMPLE_RATE as f32)).exp();
+                level + (loudness - level) * step
+            }
+        });
     }
 
     fn follow_noise(&mut self, loudness: f32, samples: usize) {
@@ -147,10 +224,10 @@ impl Recorder {
         self.samples.extend_from_slice(frame);
 
         let loudness = rms(frame);
-        let paused = self.heard_speech && loudness < self.speech_peak * PAUSE_UNDER_PEAK;
-        if loudness >= self.threshold() && !paused {
+        self.remember(loudness, frame.len());
+        if self.is_speech(loudness) {
             self.heard_speech = true;
-            self.speech_peak = self.speech_peak.max(loudness);
+            self.follow_speech(loudness, frame.len());
             self.quiet = 0;
         } else {
             self.quiet += frame.len();
@@ -319,6 +396,77 @@ mod tests {
             assert!(frames < 10, "the end was never found");
         };
         assert!(matches!(status, RecorderStatus::Done(_)));
+    }
+
+    /// Speech with short gaps between words, over `noise`.
+    fn talking(recorder: &mut Recorder, tenths: usize, voice: f32, noise: f32) {
+        for i in 0..tenths {
+            let value = if i % 4 == 3 { noise } else { voice + noise };
+            assert_eq!(
+                recorder.push(&level(value)),
+                RecorderStatus::Recording,
+                "cut off at {i}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bang_mid_sentence_does_not_cut_it_short() {
+        let mut recorder = Recorder::new(RecorderSettings {
+            max_seconds: 10.0,
+            ..settings()
+        });
+        recorder.push(&level(0.002));
+        talking(&mut recorder, 10, 0.05, 0.002);
+        // The air conditioner's compressor kicks in with a thump.
+        assert_eq!(recorder.push(&level(0.6)), RecorderStatus::Recording);
+        talking(&mut recorder, 12, 0.05, 0.002);
+    }
+
+    #[test]
+    fn noise_that_starts_mid_sentence_neither_cuts_it_nor_keeps_it_going() {
+        let mut recorder = Recorder::new(RecorderSettings {
+            max_seconds: 10.0,
+            ..settings()
+        });
+        recorder.push(&level(0.002));
+        talking(&mut recorder, 8, 0.05, 0.002);
+        // A steady hum above the configured speech level starts, and the
+        // user goes on talking over it.
+        talking(&mut recorder, 12, 0.05, 0.025);
+        // Then they stop: the hum alone ends the sentence.
+        let mut tenths = 0;
+        let status = loop {
+            tenths += 1;
+            let status = recorder.push(&level(0.025));
+            if status != RecorderStatus::Recording {
+                break status;
+            }
+            assert!(
+                tenths < 10,
+                "the hum kept the recording going: level {:?}, floor {}",
+                recorder.speech_level,
+                recorder.floor()
+            );
+        };
+        let RecorderStatus::Done(samples) = status else {
+            panic!("{status:?}");
+        };
+        assert!(samples.len() >= 20 * FRAME, "everything said is kept");
+    }
+
+    #[test]
+    fn a_microphone_that_turns_itself_down_still_hears_the_rest() {
+        // A webcam microphone lowers its gain when a loud noise starts:
+        // the rest of the sentence comes in at half the level and under
+        // the configured speech level, with the noise turned down too.
+        let mut recorder = Recorder::new(RecorderSettings {
+            max_seconds: 10.0,
+            ..settings()
+        });
+        recorder.push(&level(0.002));
+        talking(&mut recorder, 8, 0.03, 0.002);
+        talking(&mut recorder, 12, 0.015, 0.003);
     }
 
     #[test]
