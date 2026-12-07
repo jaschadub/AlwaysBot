@@ -67,19 +67,18 @@ Use a throwaway home so your own setup is untouched:
 2. **Inside Symbiont** (needs `symbi` 3.0 and its Landlock prerequisites):
    ```sh
    cargo run --locked -- brain set symbiont
-   cargo run --locked -- symbiont init
+   cargo run --locked -- symbiont init     # tokens and the direct brain's local model go into the project's .env
    cd "$(cargo run --locked -q -- symbiont path)" && symbi doctor
-   export ALWAYSBOT_SYMBIONT_TOKEN="$(openssl rand -hex 24)"
-   OPENAI_API_KEY=ollama OPENAI_BASE_URL=http://localhost:11434/v1 CHAT_MODEL=gemma4:12b \
-     symbi up --http.token "$ALWAYSBOT_SYMBIONT_TOKEN"
+   cargo run --locked -- symbiont up       # runs symbi up --http.token env:ALWAYSBOT_SYMBIONT_TOKEN
    ```
-   Start it with `SYMBIONT_API_TOKEN="$ALWAYSBOT_SYMBIONT_API_TOKEN"` too, so
-   approvals work. Chat from a second terminal with the same tokens. Switch
+   Chat from a second terminal; both programs read the tokens from the
+   project's `.env` (`alwaysbot-core/src/symbiont_env.rs`), so nothing needs
+   exporting. Switch
    to `symbiont permissions locked`, restart `symbi up`, and check that tool
    use is refused. Switch to `ask`, restart, and check that a tool call shows
    up in `alwaysbot approvals` and runs only after `approvals allow <id>`.
-   Pass the token value itself; `--http.token env:NAME` is not resolved by
-   `symbi up`. Without a model at hand, any small OpenAI-compatible stand-in
+   `--http.token env:NAME` needs a `symbi` from December 2026 or later.
+   Without a model at hand, any small OpenAI-compatible stand-in
    that answers with a `tool_calls` message drives the same path.
 3. **Voice** (needs a microphone, speakers, the `piper` program, a Whisper
    model and a Piper voice; see `docs/voice.md`): `doctor`, `mic-test`, then

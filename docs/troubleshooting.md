@@ -16,9 +16,34 @@ problems that stop the bot from answering at all.
   server; see [Brains and models](brains.md#a-local-model-no-symbiont).
 - A model too large for your machine answers slowly; pick a smaller one
   from the table in [Brains and models](brains.md).
-- With the Symbiont brain, `symbi up` must be running with the same tokens
-  AlwaysBot has; see [Brains and models](brains.md#symbiont).
+- With the Symbiont brain, `symbi up` must be running and have a model;
+  see the next section.
 - Esc stops a reply that is taking too long.
+
+## Symbiont does not start or does not answer
+
+- **"Failed to bind to 127.0.0.1:8080: Address already in use"**: another
+  program, or an older `symbi up`, has the port. `ss -ltnp 'sport = :8080'`
+  shows which; stop it or move Symbiont to other ports
+  ([Brains and models](brains.md#ports)).
+- **"No LLM API key found in environment, LLM invocation disabled"**: the
+  runtime has no model, so the bot gets no answers. Run
+  `alwaysbot symbiont init` again, or set the model in the project's `.env`
+  ([Brains and models](brains.md#the-projects-env)).
+- **"Failed to start CronScheduler: ... journal directory must be private
+  and runtime-owned"**: Symbiont wants its `.symbiont/` folder readable only
+  by you. `alwaysbot symbiont init` fixes it (or `chmod 700 .symbiont` in the
+  project). Chat works without the scheduler.
+- **"No embedding provider configured; using MOCK"**: harmless for
+  AlwaysBot, which keeps its own memory and does not use Symbiont's search.
+  **"Using OpenAI embedding service ... api.openai.com"** with a local model
+  means Symbiont would send text for its search to OpenAI; run
+  `alwaysbot symbiont init` again, which points it at your local server
+  (`doctor` flags this).
+- **401 or 403 from Symbiont**: the tokens differ. Leave them to the
+  project's `.env`, and `unset ALWAYSBOT_SYMBIONT_TOKEN
+  ALWAYSBOT_SYMBIONT_API_TOKEN SYMBIONT_API_TOKEN` in shells where you
+  exported other values.
 
 ## The bot is silent
 
@@ -85,8 +110,9 @@ how many notes it holds. See [Memory and notes](memory.md).
 ## A tool call is refused
 
 Check the preset with `alwaysbot symbiont permissions`, restart `symbi up`
-after switching, and make sure `ALWAYSBOT_SYMBIONT_API_TOKEN` is set so
-approvals can be answered. See [Permissions](permissions.md).
+after switching, and make sure the runtime API token is in the project's
+`.env` (`alwaysbot symbiont init` puts it there) so approvals can be
+answered. See [Permissions](permissions.md).
 
 Still stuck? Open an [issue](https://github.com/jaschadub/AlwaysBot/issues)
 with the output of `alwaysbot doctor`.

@@ -70,26 +70,83 @@ Landlock prerequisites (`symbi doctor` checks them).
 
 ```sh
 alwaysbot init --name Pixel --brain symbiont
-alwaysbot symbiont init        # creates the project with the bot's agent, tools and policy
-
-cd "$(alwaysbot symbiont path)"
-export ALWAYSBOT_SYMBIONT_TOKEN="$(openssl rand -hex 24)"
-export ALWAYSBOT_SYMBIONT_API_TOKEN="$(openssl rand -hex 24)"
-SYMBIONT_API_TOKEN="$ALWAYSBOT_SYMBIONT_API_TOKEN" symbi up --http.token "$ALWAYSBOT_SYMBIONT_TOKEN"
+alwaysbot symbiont init        # the project, with the bot's agent, tools, policy, tokens and model
+alwaysbot symbiont up          # runs `symbi up` there; leave it running
 ```
 
-The first token lets AlwaysBot talk to the bot's agent; the second lets it
-answer tool calls that wait for your approval (see
-[Permissions](permissions.md)). Then, in another terminal with both variables
-set the same way:
+Then, in another terminal:
 
 ```sh
+alwaysbot doctor
 alwaysbot chat
 ```
 
-Symbiont picks its model from its usual environment variables. For a local
-Ollama: `OPENAI_API_KEY=ollama`, `OPENAI_BASE_URL=http://localhost:11434/v1`,
-`CHAT_MODEL=gemma4:12b`.
+`symbiont init` runs `symbi init` first, which prints Symbiont's own next
+steps; the lines after "AlwaysBot" are AlwaysBot's. Symbiont's "configure
+provider credentials" step is already done for you, as below.
+
+### The project's `.env`
+
+The Symbiont project (`alwaysbot symbiont path`, usually
+`~/.config/alwaysbot/symbiont`) has a `.env` that `symbi up` reads by itself
+when started there. `symbiont init` adds to it, once, without touching what is
+already there:
+
+| Variable | What it is |
+|---|---|
+| `SYMBIONT_API_TOKEN` | The runtime API's token. AlwaysBot needs it to answer tool calls that wait for your approval ([Permissions](permissions.md)). |
+| `ALWAYSBOT_SYMBIONT_TOKEN` | The token for the bot's agent. `alwaysbot symbiont up` passes it as `--http.token env:ALWAYSBOT_SYMBIONT_TOKEN`. |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL` | The model Symbiont answers with. Written only when the `direct` brain's model runs on this computer, such as the Ollama model first start found. |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_API_BASE_URL` | Where Symbiont turns text into embeddings for its own search. Written whenever its model is on this computer: Symbiont reads `OPENAI_API_KEY` for embeddings too, but not `OPENAI_BASE_URL`, so without these it would send that text to OpenAI's service. AlwaysBot does not use Symbiont's search; `ollama pull nomic-embed-text` makes it work, and nothing breaks without it. |
+
+AlwaysBot reads both tokens from the same file, so neither has to be
+exported anywhere; a variable set in the environment still wins, for both
+programs. The file is readable only by you. Keep it out of version control.
+
+To use another model, edit `.env` and restart `symbi up`. For Ollama:
+
+```sh
+OPENAI_API_KEY=local                      # must be set; Ollama ignores it
+OPENAI_BASE_URL=http://127.0.0.1:11434/v1
+CHAT_MODEL=gemma4:12b                     # a name from `ollama list`
+```
+
+Any OpenAI-compatible server works the same way. A cloud model needs its
+real key here (or `OPENROUTER_API_KEY` / `ANTHROPIC_API_KEY` with
+`OPENROUTER_MODEL` / `ANTHROPIC_MODEL`), and a `reach = "cloud"` line under
+`[brain.symbiont]` so AlwaysBot knows where your words go ([Configuration](configuration.md)).
+Without any of these, `symbi up` logs "No LLM API key found" and the bot gets
+no answers; `doctor` says so.
+
+### Ports
+
+`symbi up` takes two ports on 127.0.0.1: 8080 for its runtime API
+(`api_url`) and 8081 for the bot's agent (`url`). If another program has
+one of them, `symbi up` stops with "Address already in use" and
+`alwaysbot doctor` names the port. `ss -ltnp 'sport = :8080'` shows who holds
+it. To move Symbiont instead, change the address in AlwaysBot's
+`config.toml`:
+
+```toml
+[brain.symbiont]
+api_url = "http://127.0.0.1:8090"
+url = "http://127.0.0.1:8091"
+```
+
+`alwaysbot symbiont up` then starts `symbi up --port 8090 --http-port 8091`.
+Starting `symbi up` yourself, pass the same flags.
+
+### Starting `symbi up` yourself
+
+From the project folder:
+
+```sh
+cd "$(alwaysbot symbiont path)"
+symbi up --http.token env:ALWAYSBOT_SYMBIONT_TOKEN
+```
+
+`env:NAME` needs a `symbi` from December 2026 or later; an older one takes
+it as the token itself. With an older one, pass the value from `.env`.
 
 ## A coding agent
 

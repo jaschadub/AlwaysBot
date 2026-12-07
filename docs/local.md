@@ -76,10 +76,9 @@ name, or a `symbi up` given a cloud model, is set with a `reach` line; see
 
 ## Local with Symbiont
 
-The Symbiont brain adds tools and permissions and still runs locally: give
-`symbi up` a local model (`OPENAI_API_KEY=ollama`,
-`OPENAI_BASE_URL=http://localhost:11434/v1`, `CHAT_MODEL=gemma4:12b`; see
-[Brains and models](brains.md#symbiont)).
+The Symbiont brain adds tools and permissions and still runs locally:
+`alwaysbot symbiont init` gives `symbi up` the local model the `direct` brain
+uses, in the project's `.env` (see [Brains and models](brains.md#the-projects-env)).
 
 Its starter tools include `find_place` and `weather`, which ask
 [Open-Meteo](https://open-meteo.com) when you ask about the weather. To keep

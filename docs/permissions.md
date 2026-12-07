@@ -47,8 +47,9 @@ desktop face.
 
 AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
 port 8080), which needs the token `symbi up` was started with in
-`SYMBIONT_API_TOKEN`; AlwaysBot reads it from `ALWAYSBOT_SYMBIONT_API_TOKEN`
-(`api_token_env`). Without it nothing can be approved and such calls are
+`SYMBIONT_API_TOKEN`. `alwaysbot symbiont init` keeps it in the Symbiont
+project's `.env`, where both programs read it; `ALWAYSBOT_SYMBIONT_API_TOKEN`
+(`api_token_env`) in AlwaysBot's environment overrides it. Without it nothing can be approved and such calls are
 refused once Symbiont's own wait (two minutes) runs out. That token can
 approve anything held, so keep it like a password. A tool may never point
 at the runtime itself; `tools add-api` refuses its addresses.
