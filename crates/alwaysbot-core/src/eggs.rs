@@ -104,6 +104,13 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 "[excited] [trick: spin] Whoa. The desktop is still turning.",
             ])
             .to_string(),
+        "swing" | "do a swing" | "swing across" | "tarzan" | "rappel" | "grappling hook"
+        | "grapple" => ctx
+            .pick(&[
+                "[excited] [trick: swing] Hold on to something!",
+                "[excited] [trick: swing] Stand back. I've been practising this.",
+            ])
+            .to_string(),
         "dance" | "do a dance" | "dance for me" | "do a little dance" => {
             "[happy] [trick: dance] I thought you'd never ask.".to_string()
         }
@@ -226,6 +233,15 @@ mod tests {
             let reply = local_reply(said, &ctx(0)).unwrap();
             assert!(reply.contains("[trick: spin]"), "{said}");
         }
+    }
+
+    #[test]
+    fn asking_for_a_swing_starts_the_rope_stunt() {
+        for said in ["Tarzan!", "hey Pixel, do a swing", "swing"] {
+            let reply = local_reply(said, &ctx(1)).unwrap();
+            assert!(reply.contains("[trick: swing]"), "{said}");
+        }
+        assert_eq!(local_reply("swing by the shop later", &ctx(0)), None);
     }
 
     #[test]

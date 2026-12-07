@@ -76,6 +76,28 @@ const SAME_HEIGHT: f64 = 4.0;
 /// A window top narrower than this share of the pet's width is no place to
 /// stand.
 const NARROWEST_LEDGE: f64 = 0.6;
+/// Running laps on an empty desktop.
+const RUN_SPEED: f64 = 150.0;
+/// A drop at least this high may end in a proud "ta-da" pose.
+const BIG_DROP: f64 = 380.0;
+/// A window that jumps at least this far between two looks while the pet
+/// stands on it is being dragged about fast: the pet enjoys the ride.
+const FAST_RIDE: f64 = 60.0;
+
+// The rope stunt: the pet shoots a line up to the top of the screen, hauls
+// itself up it, swings across and bumps into the far side.
+/// How long the line takes to reach the top.
+const SHOOT_STEPS: u32 = STEPS_PER_SECOND / 2;
+/// How long the pet takes to lean along the line once it starts hauling.
+const LEAN_STEPS: u32 = STEPS_PER_SECOND * 2 / 5;
+/// How fast the pet hauls itself up the line.
+const REEL_SPEED: f64 = 320.0;
+/// How far above the floor the lowest point of the swing passes.
+const SWING_CLEARANCE: f64 = 24.0;
+/// A little push off at the start, in radians a second.
+const PUSH: f64 = 0.35;
+/// How long the pet stays stuck to the side it bumped into.
+const SPLAT_STEPS: u32 = STEPS_PER_SECOND * 3 / 2;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -126,6 +148,9 @@ pub struct Scene {
     /// A window fills the screen, such as a film or a game: the pet keeps
     /// out of sight until it is gone.
     pub fullscreen: bool,
+    /// The desktop tells where its windows are. Without this, no windows
+    /// does not mean an empty desktop.
+    pub sees_windows: bool,
 }
 
 /// Somewhere the pet can stand.
@@ -233,6 +258,18 @@ enum Act {
     Held,
     /// Doing a trick, such as a dance.
     Perform,
+    /// Running laps along an empty desktop.
+    Run,
+    /// Arms up after a big drop, as if it meant to do that.
+    Tada,
+    /// The rope stunt: the line flies up to the top of the screen,
+    Shoot,
+    /// the pet hauls itself up it,
+    Reel,
+    /// swings across
+    Swing,
+    /// and bumps into the far side, where it sticks for a moment.
+    Splat,
 }
 
 impl Act {
@@ -248,11 +285,62 @@ impl Act {
             Act::Attend => "attend",
             Act::Held => "held",
             Act::Perform => "perform",
+            Act::Run => "run",
+            Act::Tada => "tada",
+            Act::Shoot => "shoot",
+            Act::Reel => "reel",
+            Act::Swing => "swing",
+            Act::Splat => "splat",
         }
     }
 
     fn grounded(self) -> bool {
-        !matches!(self, Act::Fall | Act::Climb | Act::Held)
+        !matches!(self, Act::Fall | Act::Climb | Act::Held) && !self.on_the_rope()
+    }
+
+    fn on_the_rope(self) -> bool {
+        matches!(self, Act::Shoot | Act::Reel | Act::Swing | Act::Splat)
+    }
+}
+
+/// The pet's line during the rope stunt.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rope {
+    /// Where the line is hooked, at the top of the screen.
+    anchor: (f64, f64),
+    /// From the hook to the pet's feet once it has hauled itself up.
+    length: f64,
+    /// Of the line, from straight down; more is further right. Radians.
+    angle: f64,
+    /// How fast the angle changes, in radians a second.
+    spin: f64,
+    /// Where the feet are when the pet meets the far side.
+    wall: f64,
+    /// All the room the stunt takes, from start to end.
+    stage: Rect,
+}
+
+/// The line, for drawing: from the hook to the pet's hand.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct RopeView {
+    pub anchor_x: i32,
+    pub anchor_y: i32,
+    pub hand_x: i32,
+    pub hand_y: i32,
+    /// How much of the way up the line has flown, 0 to 1.
+    pub shot: f32,
+}
+
+impl RopeView {
+    /// The same line, moved by this much.
+    pub fn shifted(self, dx: i32, dy: i32) -> Self {
+        Self {
+            anchor_x: self.anchor_x + dx,
+            anchor_y: self.anchor_y + dy,
+            hand_x: self.hand_x + dx,
+            hand_y: self.hand_y + dy,
+            ..self
+        }
     }
 }
 
@@ -273,9 +361,18 @@ pub struct PetView {
     pub mood: Option<&'static str>,
     /// The trick being performed, such as "dance".
     pub trick: Option<&'static str>,
+    /// The line during the rope stunt.
+    pub rope: Option<RopeView>,
+    /// How far the pet leans, in degrees clockwise about its feet, while it
+    /// hangs from its line.
+    pub tilt: f32,
     /// The pet's size, from its character pack.
     #[serde(skip)]
     pub size: Size,
+    /// All the room the current stunt takes, on the screen; the window
+    /// showing the pet should cover it until the stunt is over.
+    #[serde(skip)]
+    pub stage: Option<Rect>,
 }
 
 impl PetView {
@@ -311,6 +408,13 @@ pub struct Pet {
     random: u64,
     size: Size,
     liveliness: Liveliness,
+    /// Where the current drop started.
+    drop_from: f64,
+    /// Steps left of enjoying a fast ride on a window.
+    riding: u32,
+    rope: Option<Rope>,
+    /// Asked to do the rope stunt; it starts at the next chance.
+    wants_rope: bool,
 }
 
 impl Pet {
@@ -337,6 +441,10 @@ impl Pet {
             random: seed.max(1),
             size,
             liveliness: Liveliness::default(),
+            drop_from: size.height,
+            riding: 0,
+            rope: None,
+            wants_rope: false,
         }
     }
 
@@ -363,6 +471,20 @@ impl Pet {
     }
 
     pub fn view(&self) -> PetView {
+        let rope = self.rope.filter(|_| self.act.on_the_rope());
+        let hanging = matches!(self.act, Act::Reel | Act::Swing);
+        let tilt = match rope {
+            Some(rope) if hanging => {
+                // Leaning in bit by bit as it starts hauling itself up.
+                let lean = if self.act == Act::Reel {
+                    1.0 - f64::from(self.left) / f64::from(LEAN_STEPS)
+                } else {
+                    1.0
+                };
+                (-rope.angle.to_degrees() * lean.clamp(0.0, 1.0)) as f32
+            }
+            _ => 0.0,
+        };
         PetView {
             x: self.x.round() as i32,
             y: self.y.round() as i32,
@@ -371,12 +493,44 @@ impl Pet {
             hidden: self.hidden,
             mood: match self.act {
                 Act::Fall => Some("surprised"),
-                Act::Held => Some("excited"),
-                Act::Perform => Some("happy"),
+                Act::Held | Act::Reel | Act::Swing => Some("excited"),
+                Act::Perform | Act::Run | Act::Tada => Some("happy"),
+                Act::Splat => Some("confused"),
+                Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
                 _ => None,
             },
             trick: (self.act == Act::Perform).then_some(self.trick).flatten(),
+            rope: rope
+                .filter(|_| self.act != Act::Splat)
+                .map(|rope| self.rope_view(rope)),
+            tilt,
             size: self.size,
+            stage: rope.map(|rope| rope.stage),
+        }
+    }
+
+    /// The line from its hook to the hand, which is a body's length up the
+    /// line from the feet, or straight above them before the pet hangs.
+    fn rope_view(&self, rope: Rope) -> RopeView {
+        let (hand_x, hand_y) = if self.act == Act::Shoot {
+            (self.x, self.y - self.size.height)
+        } else {
+            let (dx, dy) = (rope.anchor.0 - self.x, rope.anchor.1 - self.y);
+            let reach = dx.hypot(dy).max(1.0);
+            let up = self.size.height.min(reach);
+            (self.x + dx / reach * up, self.y + dy / reach * up)
+        };
+        let shot = if self.act == Act::Shoot {
+            1.0 - f64::from(self.left) / f64::from(SHOOT_STEPS)
+        } else {
+            1.0
+        };
+        RopeView {
+            anchor_x: rope.anchor.0.round() as i32,
+            anchor_y: rope.anchor.1.round() as i32,
+            hand_x: hand_x.round() as i32,
+            hand_y: hand_y.round() as i32,
+            shot: shot.clamp(0.0, 1.0) as f32,
         }
     }
 
@@ -385,6 +539,11 @@ impl Pet {
     /// other tricks a moment.
     pub fn perform(&mut self, trick: &'static str) {
         if !self.act.grounded() {
+            return;
+        }
+        if trick == "swing" {
+            // It needs to see the screen first; see `on_the_ground`.
+            self.wants_rope = true;
             return;
         }
         let seconds = if trick == "dance" { 8 } else { 3 };
@@ -396,6 +555,7 @@ impl Pet {
     /// The user picked the pet up at this point.
     pub fn grab(&mut self, x: f64, y: f64) {
         self.act = Act::Held;
+        self.rope = None;
         self.grip = (x - self.x, y - self.y);
         self.footing = None;
         self.fall_speed = 0.0;
@@ -425,9 +585,11 @@ impl Pet {
         let half = self.size.width / 2.0;
         self.x = self.x.clamp(half, (scene.width - half).max(half));
         let ledges = scene.ledges(self.size);
+        self.riding = self.riding.saturating_sub(1);
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
             Act::Climb => self.climb(&ledges, scene),
+            act if act.on_the_rope() => self.rope_step(),
             _ => self.on_the_ground(&ledges, scene, mind),
         }
         self.view()
@@ -435,6 +597,8 @@ impl Pet {
 
     fn start_falling(&mut self) {
         self.goal = None;
+        self.rope = None;
+        self.drop_from = self.y;
         self.act = Act::Fall;
         self.footing = None;
         self.fall_speed = 0.0;
@@ -459,8 +623,14 @@ impl Pet {
         if let Some(ledge) = landing {
             self.stand_on(ledge, scene);
             self.fall_speed = 0.0;
-            self.act = Act::Land;
-            self.left = STEPS_PER_SECOND / 2;
+            let proud = self.liveliness.pick([15, 25, 35, 45, 55]);
+            if self.y - self.drop_from >= BIG_DROP && self.chance(proud) {
+                self.act = Act::Tada;
+                self.left = STEPS_PER_SECOND * 3 / 2;
+            } else {
+                self.act = Act::Land;
+                self.left = STEPS_PER_SECOND / 2;
+            }
         }
     }
 
@@ -512,6 +682,9 @@ impl Pet {
         let now_x = window_x(scene, Some(id));
         if now_x.is_finite() && last_x.is_finite() {
             self.x += now_x - last_x;
+            if (now_x - last_x).abs() >= FAST_RIDE {
+                self.riding = STEPS_PER_SECOND;
+            }
         }
         ledges
             .iter()
@@ -526,6 +699,14 @@ impl Pet {
             return;
         };
         self.stand_on(ledge, scene);
+
+        if std::mem::take(&mut self.wants_rope) && self.act.grounded() {
+            if !self.start_rope(scene) {
+                // No room for it here: a bounce will have to do.
+                self.perform("bounce");
+            }
+            return;
+        }
 
         // A trick runs to its end, whatever else is going on.
         if self.act == Act::Perform {
@@ -555,7 +736,7 @@ impl Pet {
             }
         }
 
-        if self.act == Act::Walk {
+        if matches!(self.act, Act::Walk | Act::Run) {
             self.walk(ledge, ledges, scene);
             if !self.act.grounded() {
                 return;
@@ -564,13 +745,126 @@ impl Pet {
 
         self.left = self.left.saturating_sub(1);
         if self.left == 0 {
-            self.decide();
+            self.decide(scene);
         }
+    }
+
+    /// Starts the rope stunt toward the side of the screen with more room,
+    /// when the screen is big enough for it. The line hooks on to the top
+    /// of the screen a little past halfway to that side, so that the swing
+    /// carries the pet all the way across.
+    fn start_rope(&mut self, scene: &Scene) -> bool {
+        let half = self.size.width / 2.0;
+        let (left_room, right_room) = (self.x - half, scene.width - half - self.x);
+        self.facing = if right_room >= left_room { 1.0 } else { -1.0 };
+        let wall = if self.facing > 0.0 {
+            scene.width - half
+        } else {
+            half
+        };
+        let room = (wall - self.x).abs();
+        if room < 4.0 * self.size.width {
+            return false;
+        }
+        let across = 0.62 * room;
+        let anchor = (self.x + self.facing * across, 0.0);
+        let reach = across.hypot(self.y - anchor.1);
+        let length = (scene.floor(self.size) - SWING_CLEARANCE - anchor.1).min(reach - 20.0);
+        // Long enough to swing, not so slanted that it looks wrong, and
+        // reaching the far side.
+        let fits = length >= 2.0 * self.size.height + 80.0
+            && across / reach <= 0.85
+            && across * (1.0 + length / reach) >= room;
+        if !fits {
+            return false;
+        }
+        let (low, high) = (self.x.min(wall), self.x.max(wall));
+        let margin = self.size.height;
+        let left = (low - margin).max(0.0);
+        let right = (high + margin).min(scene.width);
+        let bottom = (self.y.max(anchor.1 + length) + 4.0).min(scene.height);
+        self.rope = Some(Rope {
+            anchor,
+            length,
+            angle: (self.x - anchor.0).atan2(self.y - anchor.1),
+            spin: 0.0,
+            wall,
+            stage: Rect::new(left, 0.0, right - left, bottom),
+        });
+        self.footing = None;
+        self.trick = None;
+        self.act = Act::Shoot;
+        self.left = SHOOT_STEPS;
+        true
+    }
+
+    fn rope_step(&mut self) {
+        let Some(mut rope) = self.rope else {
+            self.start_falling();
+            return;
+        };
+        match self.act {
+            Act::Shoot => {
+                self.left = self.left.saturating_sub(1);
+                if self.left == 0 {
+                    self.act = Act::Reel;
+                    self.left = LEAN_STEPS;
+                }
+            }
+            Act::Reel => {
+                self.left = self.left.saturating_sub(1);
+                let (dx, dy) = (self.x - rope.anchor.0, self.y - rope.anchor.1);
+                let reach = dx.hypot(dy);
+                let next = (reach - REEL_SPEED * STEP).max(rope.length);
+                self.x = rope.anchor.0 + dx / reach * next;
+                self.y = rope.anchor.1 + dy / reach * next;
+                if next <= rope.length {
+                    rope.spin = self.facing * PUSH;
+                    self.act = Act::Swing;
+                }
+            }
+            Act::Swing => {
+                // A pendulum, in a few small steps for a smooth arc.
+                const PARTS: u32 = 4;
+                let dt = STEP / f64::from(PARTS);
+                for _ in 0..PARTS {
+                    rope.spin -= GRAVITY / rope.length * rope.angle.sin() * dt;
+                    rope.angle += rope.spin * dt;
+                }
+                self.x = rope.anchor.0 + rope.length * rope.angle.sin();
+                self.y = rope.anchor.1 + rope.length * rope.angle.cos();
+                if (self.x - rope.wall) * self.facing >= 0.0 {
+                    // Bump.
+                    self.x = rope.wall;
+                    self.act = Act::Splat;
+                    self.left = SPLAT_STEPS;
+                } else if rope.spin * self.facing < 0.0 {
+                    // It never made it across: let go on the way back.
+                    self.start_falling();
+                    return;
+                }
+            }
+            _ => {
+                self.left = self.left.saturating_sub(1);
+                if self.left == 0 {
+                    // Peel off the wall and drop, facing away from it.
+                    self.facing = -self.facing;
+                    self.start_falling();
+                    return;
+                }
+            }
+        }
+        self.rope = Some(rope);
     }
 
     fn walk(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) {
         let before = self.x;
-        self.x += self.facing * WALK_SPEED * STEP;
+        let speed = if self.act == Act::Run {
+            RUN_SPEED
+        } else {
+            WALK_SPEED
+        };
+        self.x += self.facing * speed * STEP;
         if let Some(side) = self.window_side(before, ledges, scene) {
             if self.chance(self.liveliness.pick([10, 25, 50, 65, 80])) {
                 self.x = side.0;
@@ -637,8 +931,23 @@ impl Pet {
         })
     }
 
-    fn decide(&mut self) {
+    fn decide(&mut self, scene: &Scene) {
         let lively = self.liveliness;
+        // Now and then, when nothing else is going on, the rope stunt.
+        let stunt = lively.pick([0, 1, 2, 3, 5]);
+        if stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
+            return;
+        }
+        // With every window out of the way, laps.
+        let laps = lively.pick([10, 20, 30, 40, 50]);
+        if scene.sees_windows && scene.windows.is_empty() && self.chance(laps) {
+            if self.chance(50) {
+                self.facing = -self.facing;
+            }
+            self.act = Act::Run;
+            self.left = self.between(3, 6) * STEPS_PER_SECOND;
+            return;
+        }
         let show_off = lively.pick([0, 0, 0, 4, 8]);
         if show_off > 0 && self.chance(show_off) {
             let trick = OWN_TRICKS[self.between(0, OWN_TRICKS.len() as u32 - 1) as usize];
@@ -703,6 +1012,7 @@ mod tests {
             floor_margin: 0.0,
             windows,
             fullscreen: false,
+            sees_windows: true,
         }
     }
 
@@ -1008,5 +1318,157 @@ mod tests {
         let view = pet.step(&scene, Mind::Sleepy);
         assert!(!view.hidden);
         assert_eq!(view.act, "sleep");
+    }
+
+    /// A pet standing on the floor at `x`, facing right.
+    fn standing(scene: &Scene, x: f64, seed: u64) -> Pet {
+        let mut pet = Pet::new(scene, seed);
+        run(&mut pet, scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        pet.x = x;
+        pet.facing = 1.0;
+        pet.act = Act::Stand;
+        pet.left = 10 * STEPS_PER_SECOND;
+        pet
+    }
+
+    #[test]
+    fn it_swings_across_on_a_rope_and_bumps_into_the_far_side() {
+        let scene = screen(vec![window(1, 700.0, 500.0, 600.0, 400.0)]);
+        // Nearer the right: it swings to the left, where there is more room.
+        let mut pet = standing(&scene, 1500.0, 7);
+        pet.perform("swing");
+        let mut acts = Vec::new();
+        let mut lowest = 0;
+        let mut stage = None;
+        for _ in 0..30 * STEPS_PER_SECOND {
+            let view = pet.step(&scene, Mind::Free);
+            if acts.last() != Some(&view.act) {
+                acts.push(view.act);
+            }
+            if view.act == "swing" {
+                lowest = lowest.max(view.y);
+                let rope = view.rope.expect("a line while swinging");
+                assert_eq!(rope.anchor_y, 0);
+                assert!(view.tilt.abs() < 60.0, "{}", view.tilt);
+            }
+            if let Some(area) = view.stage {
+                stage.get_or_insert(area);
+                assert_eq!(Some(area), stage, "the stage stays put");
+                let pet_area = view.area();
+                assert!(pet_area.x >= area.x - 1.0 && pet_area.right() <= area.right() + 1.0);
+                assert!(f64::from(view.y) <= area.bottom() + 1.0);
+            }
+            if view.act == "splat" {
+                assert_eq!(view.x, 38, "against the left side");
+                assert_eq!(view.mood, Some("confused"));
+                assert!(view.rope.is_none());
+            }
+            if acts.len() > 4 && view.act != "fall" && view.act != "splat" {
+                break;
+            }
+        }
+        assert_eq!(&acts[..5], ["shoot", "reel", "swing", "splat", "fall"]);
+        assert!(lowest <= 1080 - SWING_CLEARANCE as i32 + 1, "{lowest}");
+        // Back on the floor and back to its small self.
+        let view = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert!(view.stage.is_none() && view.rope.is_none());
+        assert!(view.y == 1080 || view.y == 500, "{}", view.y);
+    }
+
+    #[test]
+    fn without_room_for_the_rope_it_bounces() {
+        let scene = Scene {
+            width: 300.0,
+            ..screen(vec![])
+        };
+        let mut pet = standing(&scene, 150.0, 7);
+        pet.perform("swing");
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.act, "perform");
+        assert_eq!(view.trick, Some("bounce"));
+    }
+
+    #[test]
+    fn picking_it_up_ends_the_rope_stunt() {
+        let scene = screen(vec![]);
+        let mut pet = standing(&scene, 300.0, 7);
+        pet.perform("swing");
+        let view = run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        assert!(view.rope.is_some());
+        pet.grab(400.0, 400.0);
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.act, "held");
+        assert!(view.rope.is_none() && view.stage.is_none());
+    }
+
+    #[test]
+    fn a_lively_pet_does_the_rope_stunt_on_its_own() {
+        let scene = screen(vec![]);
+        let mut pet = standing(&scene, 300.0, 11);
+        pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
+        let roped =
+            (0..20 * 60 * STEPS_PER_SECOND).any(|_| pet.step(&scene, Mind::Free).act == "shoot");
+        assert!(roped);
+        let mut calm = standing(&scene, 300.0, 11);
+        calm.set_liveliness(Liveliness::new(Liveliness::CALMEST));
+        assert!(
+            !(0..20 * 60 * STEPS_PER_SECOND).any(|_| calm.step(&scene, Mind::Free).act == "shoot")
+        );
+    }
+
+    #[test]
+    fn a_big_drop_sometimes_ends_in_a_ta_da() {
+        let scene = screen(vec![]);
+        let tadas = (1..40)
+            .filter(|&seed| {
+                let mut pet = standing(&scene, 500.0, seed);
+                pet.grab(500.0, 1080.0);
+                pet.carry(500.0, 200.0);
+                pet.drop_down();
+                (0..3 * STEPS_PER_SECOND).any(|_| pet.step(&scene, Mind::Free).act == "tada")
+            })
+            .count();
+        assert!(tadas > 0 && tadas < 39, "{tadas}");
+        // A short hop down never does.
+        let mut pet = standing(&scene, 500.0, 1);
+        pet.grab(500.0, 1080.0);
+        pet.carry(500.0, 1000.0);
+        pet.drop_down();
+        assert!(!(0..3 * STEPS_PER_SECOND).any(|_| pet.step(&scene, Mind::Free).act == "tada"));
+    }
+
+    #[test]
+    fn a_fast_ride_on_a_window_is_exciting() {
+        let mut scene = screen(vec![window(1, 600.0, 500.0, 600.0, 400.0)]);
+        let mut pet = Pet::new(&scene, 3);
+        pet.x = 900.0;
+        let view = run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        assert_eq!(view.y, 500);
+        pet.act = Act::Stand;
+        pet.left = 10 * STEPS_PER_SECOND;
+        scene.windows[0].rect.x += 20.0;
+        assert_eq!(
+            pet.step(&scene, Mind::Free).mood,
+            None,
+            "a slow move is no ride"
+        );
+        scene.windows[0].rect.x += 150.0;
+        assert_eq!(pet.step(&scene, Mind::Free).mood, Some("excited"));
+        let view = run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        assert_eq!(view.mood, None, "and it calms down again");
+    }
+
+    #[test]
+    fn it_runs_laps_on_an_empty_desktop_it_can_see() {
+        let scene = screen(vec![]);
+        let mut pet = standing(&scene, 500.0, 5);
+        let ran = (0..5 * 60 * STEPS_PER_SECOND).any(|_| pet.step(&scene, Mind::Free).act == "run");
+        assert!(ran);
+        let blind = Scene {
+            sees_windows: false,
+            ..screen(vec![])
+        };
+        let mut pet = standing(&blind, 500.0, 5);
+        assert!(!(0..5 * 60 * STEPS_PER_SECOND).any(|_| pet.step(&blind, Mind::Free).act == "run"));
     }
 }

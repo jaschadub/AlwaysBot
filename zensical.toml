@@ -1,0 +1,90 @@
+# Documentation site, served at https://docs.alwaysbot.org/
+# Build with `zensical build --clean` (output in site/), preview with
+# `zensical serve`. The pages are the Markdown files in docs/, which also
+# read fine on GitHub.
+
+[project]
+site_name = "AlwaysBot"
+site_url = "https://docs.alwaysbot.org/"
+site_description = "A desktop buddy you talk to, not type at: wake word, local voice, talk-over, and a brain of your choosing, all of it able to run on your own machine."
+copyright = "AlwaysBot is open source under the Apache 2.0 license."
+repo_url = "https://github.com/jaschadub/AlwaysBot"
+repo_name = "jaschadub/AlwaysBot"
+edit_uri = "edit/main/docs/"
+docs_dir = "docs"
+site_dir = "site"
+nav = [
+  { "Home" = "README.md" },
+  { "Getting started" = [
+    { "Install" = "install.md" },
+    { "Running fully local" = "local.md" },
+    { "Troubleshooting" = "troubleshooting.md" },
+  ] },
+  { "Using it" = [
+    { "Voice" = "voice.md" },
+    { "Brains and models" = "brains.md" },
+    { "The face" = "desktop.md" },
+    { "Pet mode" = "pet-mode.md" },
+    { "Wayland and Hyprland" = "wayland.md" },
+    { "Memory and notes" = "memory.md" },
+    { "Personality and do-not-disturb" = "personality.md" },
+  ] },
+  { "Safety and tools" = [
+    { "Permissions" = "permissions.md" },
+    { "Time, weather and web APIs" = "tools.md" },
+  ] },
+  { "Reference" = [
+    { "Configuration" = "configuration.md" },
+    { "Development" = "development.md" },
+    { "Roadmap" = "roadmap.md" },
+  ] },
+  { "alwaysbot.org" = "https://alwaysbot.org/" },
+]
+extra_css = ["stylesheets/extra.css"]
+
+[project.theme]
+language = "en"
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
+
+# Dark first, like the bot's own face; colours come from the app (extra.css).
+[[project.theme.palette]]
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to dark mode"
+
+[project.theme.features]
+navigation = ["navigation.tabs", "navigation.sections", "navigation.top", "navigation.footer"]
+search = ["search.suggest", "search.highlight"]
+content = ["content.code.copy", "content.action.edit"]
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/jaschadub/AlwaysBot"
+name = "AlwaysBot on GitHub"
+
+[[project.extra.social]]
+icon = "fontawesome/solid/globe"
+link = "https://alwaysbot.org/"
+name = "alwaysbot.org"
+
+[project.markdown_extensions]
+admonition = {}
+attr_list = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.details = {}
+pymdownx.highlight.anchor_linenums = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.superfences = {}

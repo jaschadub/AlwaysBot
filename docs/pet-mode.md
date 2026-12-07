@@ -32,6 +32,16 @@ roams, climbs and now and then shows off a trick on its own. The middle is
 the default. A calmer pet also costs less CPU, since a pet that sits still
 needs no drawing.
 
+Left to itself, it has a few surprises. Now and then it shoots a line up to
+the top of the screen, swings across and bumps into the far side (say
+"Tarzan" or "do a swing" to ask for it). A big drop can end in a proud ta-da
+pose, a window dragged about fast with the pet on it is a fun ride, and on
+an empty desktop it runs laps. The livelier the pet, the more often these
+happen; the calmest pet never swings. During the swing the pet's window
+briefly covers the part of the screen it swings across, so the swing costs
+more CPU than walking for those few seconds; clicks still go through
+everywhere but on the pet.
+
 ## Trying it on Ubuntu with Hyprland
 
 ```sh
@@ -90,7 +100,7 @@ the parts and draws the bot's face onto the body, so every mood and trick
 works. Put it in the folder `alwaysbot character folder` prints;
 `alwaysbot character check <folder>` checks it and
 `alwaysbot character preview <folder>` writes a page that shows it moving.
-[characters/SKILL.md](../characters/SKILL.md) is the step-by-step guide (a
+[characters/SKILL.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) is the step-by-step guide (a
 coding agent can follow it to make a pack from a picture), and
-[characters/README.md](../characters/README.md) says how to send one in. Packs
+[characters/README.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/README.md) says how to send one in. Packs
 are pictures and settings only; nothing in one is ever run.

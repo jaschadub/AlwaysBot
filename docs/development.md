@@ -15,9 +15,27 @@ cargo test --locked --workspace
 | `alwaysbot-desktop` | The face as a desktop window (Tauri), with its plain HTML/CSS/JS in `ui/` |
 | `alwaysbot-layer` | Puts the pet on a Wayland overlay layer through gtk-layer-shell |
 | `symbiont/` | The agent, tools and policy presets installed into the Symbiont project |
-| `characters/` | The pet's character packs and [the guide to making one](../characters/SKILL.md) |
+| `characters/` | The pet's character packs and [the guide to making one](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) |
 
-See [AGENTS.md](../AGENTS.md) for the layout in more depth, the conventions
+See [AGENTS.md](https://github.com/jaschadub/AlwaysBot/blob/main/AGENTS.md) for the layout in more depth, the conventions
 and how to test by hand.
 
 What comes next is in the [roadmap](roadmap.md).
+
+## The documentation site
+
+These pages are also published at
+[docs.alwaysbot.org](https://docs.alwaysbot.org/), built with
+[Zensical](https://zensical.org/) from `zensical.toml` by the
+`Documentation` workflow on every push to `main` that touches `docs/`. To
+preview a change:
+
+```sh
+pip install zensical
+zensical serve        # http://localhost:8000
+```
+
+Keep links between pages relative (`voice.md`, `images/hero.png`) so they
+work both on GitHub and on the site; link files outside `docs/` by their
+full GitHub address. A new page also needs a line in the `nav` list in
+`zensical.toml` and in the table in `docs/README.md`.

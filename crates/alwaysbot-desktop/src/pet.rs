@@ -81,6 +81,25 @@ impl Frame {
             below,
         }
     }
+
+    /// A window over all of `stage`, for a stunt that takes the pet across
+    /// the screen. It is sized once for the whole stunt.
+    pub fn spanning(stage: Rect, screen: (f64, f64)) -> Self {
+        let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
+        let left = (stage.x.floor() as i32).clamp(0, (screen_width - 1).max(0));
+        let top = (stage.y.floor() as i32).clamp(0, (screen_height - 1).max(0));
+        let right =
+            ((stage.x + stage.width).ceil() as i32).clamp(left + 1, screen_width.max(left + 1));
+        let bottom =
+            ((stage.y + stage.height).ceil() as i32).clamp(top + 1, screen_height.max(top + 1));
+        Self {
+            left,
+            top,
+            width: right - left,
+            height: bottom - top,
+            below: true,
+        }
+    }
 }
 
 /// What the page is told: the pet in the window's own coordinates, and the
@@ -252,6 +271,7 @@ impl Roaming {
             return;
         };
         self.scene.windows = sighting.windows;
+        self.scene.sees_windows = true;
         self.scene.fullscreen = sighting.fullscreen;
         self.scene.floor_margin = sighting.floor_margin;
         if let Some((width, height)) = sighting.screen {
@@ -274,17 +294,16 @@ impl Roaming {
             pet
         });
         let view = pet.step(scene, mind);
-        let frame = Frame::around(
-            view.x,
-            view.y,
-            size.height,
-            (scene.width, scene.height),
-            self.chat,
-        );
+        let screen = (scene.width, scene.height);
+        let frame = match view.stage {
+            Some(stage) => Frame::spanning(stage, screen),
+            None => Frame::around(view.x, view.y, size.height, screen, self.chat),
+        };
         Some(Shown {
             pet: PetView {
                 x: view.x - frame.left,
                 y: view.y - frame.top,
+                rope: view.rope.map(|rope| rope.shifted(-frame.left, -frame.top)),
                 ..view
             },
             frame,
@@ -604,6 +623,13 @@ mod tests {
         // Opening the chat makes room above.
         let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, true);
         assert_eq!((frame.top, frame.height, frame.below), (610, 470, false));
+    }
+
+    #[test]
+    fn a_stunt_gets_one_window_over_its_whole_stage() {
+        let frame = Frame::spanning(Rect::new(-20.0, 0.0, 1200.0, 2000.0), SCREEN);
+        assert_eq!((frame.left, frame.top), (0, 0));
+        assert_eq!((frame.width, frame.height), (1180, 1080));
     }
 
     #[test]
