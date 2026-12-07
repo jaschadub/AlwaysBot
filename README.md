@@ -8,7 +8,7 @@ the voice to the brain, can run on your own machine, with nothing sent
 anywhere.
 
 <p align="center">
-  <img src="docs/images/hero.png" width="900" alt="AlwaysBot's face window in the dark and light looks, with a happy face and its last answer underneath, and the bot as a desktop pet: the robot and Ferris the crab, each with a speech bubble">
+  <img src="docs/images/hero.png" width="960" alt="AlwaysBot's face window in the dark and light looks, with a happy face and its last answer underneath, and the bot as a desktop pet: the robot, Ferris the crab and the black kitten, each with a speech bubble">
 </p>
 
 ## What it does
@@ -40,11 +40,16 @@ anywhere.
   personality of your choosing.
 
 <p align="center">
-  <img src="docs/images/forget.png" width="400" alt="The robot pet standing on top of a terminal window with its chat open. The user asks Buddy to stop saying &quot;you're the best human I've ever known&quot; every time, Buddy agrees to skip the line, and a note says it forgot that fact">
+  <img src="docs/images/forget.png" width="380" alt="The robot pet standing on top of a terminal window with its chat open. The user asks Buddy to stop saying &quot;you're the best human I've ever known&quot; every time, Buddy agrees to skip the line, and a note says it forgot that fact">
   &nbsp;
-  <img src="docs/images/pet-dance.gif" width="400" alt="The robot and Ferris the crab doing their dance with music notes">
+  <img src="docs/images/ferris-time.png" width="286" alt="Ferris the crab standing on the edge of a terminal window on a real desktop, with a speech bubble saying &quot;It is 9:50 AM right now.&quot;">
 </p>
-<p align="center"><sub>Buddy on a terminal window, being told to tone down the flattery (it forgets on request), and the robot and Ferris dancing.</sub></p>
+<p align="center"><sub>Real desktops: Buddy on a terminal window, being told to tone down the flattery (it forgets on request), and Ferris telling the time.</sub></p>
+
+<p align="center">
+  <img src="docs/images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
+</p>
+<p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
 
 > **Status: alpha (0.3.0-alpha), Linux only.** Text chat, the brains,
 > memory, do-not-disturb and the desktop face work today. Voice, talking over
@@ -97,7 +102,7 @@ push-to-talk with written answers ([Voice](docs/voice.md#setting-up)).
 | [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo cancelling, microphones |
 | [Brains and models](docs/brains.md) | Ollama, cloud APIs, Symbiont, Claude Code, Codex and Cursor |
 | [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
-| [Pet mode](docs/pet-mode.md) | The roaming pet and its characters |
+| [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |
 | [Permissions](docs/permissions.md) | Open, ask and locked presets, approvals |
 | [Time, weather and web APIs](docs/tools.md) | Tools and adding your own API safely |

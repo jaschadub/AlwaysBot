@@ -10,7 +10,7 @@ show in a bubble above it); drag it to carry it somewhere else. Voice works
 as with the window.
 
 <p align="center">
-  <img src="images/pet-dance.gif" width="480" alt="The robot and Ferris the crab doing their dance with music notes">
+  <img src="images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
 </p>
 
 Switch it on and off from the tray ("Pet mode on/off"), with
@@ -73,7 +73,7 @@ surprised, tilt their heads when puzzled and blush when pleased.
 `alwaysbot character list` shows them all.
 
 <p align="center">
-  <img src="images/pet-poses.png" width="900" alt="The robot in the dark look and Ferris in the light look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">
+  <img src="images/pet-poses.png" width="900" alt="The robot in the dark look, Ferris in the light look and the kitten in the dark look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">
 </p>
 
 <p align="center">
@@ -81,7 +81,7 @@ surprised, tilt their heads when puzzled and blush when pleased.
 </p>
 
 <p align="center">
-  <img src="images/character-picker.png" width="360" alt="The Pet section of the settings window with Ferris chosen and a moving preview of it">
+  <img src="images/character-picker.png" width="360" alt="The Pet section of the settings window with the cat chosen, a moving preview of the kitten and who made it">
 </p>
 
 Make your own: a character pack is a folder with a `character.toml` and a few
