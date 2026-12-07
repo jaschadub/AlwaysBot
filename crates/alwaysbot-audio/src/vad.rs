@@ -60,9 +60,9 @@ pub struct Recorder {
 const FLOOR_SECONDS: f32 = 1.5;
 
 /// During speech, sound has to be this far above the recent floor (about
-/// 8 dB) to count as speech: noise that starts mid-sentence, such as an air
+/// 6 dB) to count as speech: noise that starts mid-sentence, such as an air
 /// conditioner, raises the floor, so the sentence still ends at its pause.
-const ABOVE_FLOOR: f32 = 2.5;
+const ABOVE_FLOOR: f32 = 2.0;
 
 /// How much the speech level may rise per tenth of a second.
 const SPEECH_RISE: f32 = 1.5;
@@ -77,9 +77,9 @@ const MIN_SPEECH_LEVEL: f32 = 0.004;
 const ABOVE_NOISE: f32 = 4.0;
 
 /// Once speech started, sound this far under the user's speech level (about
-/// 18 dB) counts as a pause, so a hissing microphone whose hiss is above
+/// 22 dB) counts as a pause, so a hissing microphone whose hiss is above
 /// `speech_level` still lets a sentence end.
-const PAUSE_UNDER_SPEECH: f32 = 1.0 / 8.0;
+const PAUSE_UNDER_SPEECH: f32 = 1.0 / 12.0;
 
 /// How fast the noise estimate may rise per tenth of a second, so it
 /// follows a room that gets louder without taking speech for noise.
@@ -467,6 +467,24 @@ mod tests {
         recorder.push(&level(0.002));
         talking(&mut recorder, 8, 0.03, 0.002);
         talking(&mut recorder, 12, 0.015, 0.003);
+    }
+
+    #[test]
+    fn soft_words_inside_a_sentence_still_count() {
+        // Speech swinging between 0.06 and 0.008 across a desk.
+        let mut recorder = Recorder::new(RecorderSettings {
+            max_seconds: 10.0,
+            ..settings()
+        });
+        recorder.push(&level(0.002));
+        for i in 0..30 {
+            let value = if (i / 3) % 2 == 0 { 0.06 } else { 0.008 };
+            assert_eq!(
+                recorder.push(&level(value)),
+                RecorderStatus::Recording,
+                "{i}"
+            );
+        }
     }
 
     #[test]

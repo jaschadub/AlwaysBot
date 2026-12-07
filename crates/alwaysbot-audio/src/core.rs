@@ -32,6 +32,9 @@ pub struct VoiceCore {
     detector: TalkOverDetector,
     /// Print what the detector hears (`ALWAYSBOT_VOICE_DEBUG=1`).
     debug: bool,
+    /// How long the next recording waits for speech, once, in place of the
+    /// usual time.
+    next_wait: Option<f32>,
 }
 
 /// Whether `ALWAYSBOT_VOICE_DEBUG` asks for the talk-over readout.
@@ -53,6 +56,7 @@ impl VoiceCore {
             idle_samples: 0,
             detector: TalkOverDetector::new(level),
             debug: debug_wanted(),
+            next_wait: None,
         }
     }
 
@@ -182,6 +186,19 @@ impl VoiceCore {
         self.apply(effects, follow_up)
     }
 
+    /// Goes on recording after an utterance that sounded unfinished: back
+    /// to listening, without the chime, waiting `wait_seconds` for the
+    /// user to go on.
+    pub fn listen_on(&mut self, wait_seconds: f32) -> Vec<CoreOutput> {
+        if self.machine.state() != State::Thinking {
+            return Vec::new();
+        }
+        self.next_wait = Some(wait_seconds);
+        let out = self.event(Event::TalkOver);
+        self.next_wait = None;
+        out
+    }
+
     pub fn set_dnd(&mut self, on: bool) -> Vec<CoreOutput> {
         if self.machine.dnd() == on {
             return Vec::new();
@@ -202,7 +219,9 @@ impl VoiceCore {
         for effect in &effects {
             match effect {
                 Effect::StartCapture => {
-                    let wait_seconds = if follow_up {
+                    let wait_seconds = if let Some(wait) = self.next_wait.take() {
+                        wait
+                    } else if follow_up {
                         self.settings.follow_up_seconds
                     } else {
                         self.settings.wait_seconds

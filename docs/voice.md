@@ -209,6 +209,12 @@ list. `alwaysbot devices --all` prints every name ALSA offers.
 
 ## Tuning
 
+When you pause mid-thought, the bot answers once you have been quiet for
+`silence_seconds` (0.8 by default; "Pause before it answers" in the
+settings). If what it heard trails off, such as "what is…" or "remind me to
+call my", it keeps listening a few more seconds for the rest instead of
+answering the piece, and answers what it has if nothing more comes.
+
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
 the bot wakes by accident, lower `speech_level` if it does not hear you (in a
 quiet room the bot already lowers it by itself, down to about a fifth, and

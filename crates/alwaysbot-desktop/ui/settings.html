@@ -197,6 +197,14 @@
           Other languages than English need a speech recognition model that is not English-only
           (a file without <code>.en</code> in its name).
         </p>
+        <label for="pause_seconds">
+          Pause before it answers <output id="pause_value" for="pause_seconds"></output>
+        </label>
+        <input id="pause_seconds" type="range" min="0.5" max="2.5" step="0.1" />
+        <p class="hint">
+          Longer if it answers while you are still thinking. A sentence that trails off ("what
+          is…") makes it wait for the rest anyway.
+        </p>
         <label for="wake_threshold">
           Wake word strictness <output id="wake_value" for="wake_threshold"></output>
         </label>
