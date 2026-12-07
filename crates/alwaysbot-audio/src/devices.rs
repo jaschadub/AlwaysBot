@@ -13,10 +13,6 @@ use crate::resample::Resampler;
 use crate::speech::{Pcm, Player};
 use crate::{AudioError, SAMPLE_RATE};
 
-fn device_error(e: impl std::fmt::Display) -> AudioError {
-    AudioError::Device(e.to_string())
-}
-
 /// Runs `work` with the process's error output switched off.
 ///
 /// Looking through ALSA's devices tries plugins that are often not usable
@@ -250,10 +246,57 @@ fn fallback_note(kind: &str, wanted: &str) -> String {
     )
 }
 
+/// Whether a device name addresses a sound card directly (`hw:`,
+/// `plughw:`, `front:`, `sysdefault:`), or is a label that stands for such
+/// a name. Such a device has room for one program: under a sound server it
+/// takes the card away from the server, and with it from every other
+/// program, and a second stream of AlwaysBot's own is refused.
+pub fn addresses_card(name: &str) -> bool {
+    let name = name.trim();
+    let listed = choices(Direction::Capture, false)
+        .into_iter()
+        .chain(choices(Direction::Playback, false));
+    let resolved = listed
+        .filter(|device| !device.name.is_empty())
+        .find(|device| device.label.eq_ignore_ascii_case(name))
+        .map_or_else(|| name.to_string(), |device| device.name);
+    is_card_name(&resolved)
+}
+
+fn is_card_name(name: &str) -> bool {
+    ["hw:", "plughw:", "front:", "sysdefault:"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+}
+
+/// Says in plain words what a failure to open or start a device means.
+/// ALSA reports a busy device as "Device or resource busy" when opening it
+/// and often only as an I/O error (EIO, 5) when preparing it.
+fn explain(kind: &str, e: impl std::fmt::Display) -> AudioError {
+    let raw = e.to_string();
+    let busy = ["busy", "I/O error", "error (5)", "EBUSY", "EIO"]
+        .iter()
+        .any(|sign| raw.contains(sign));
+    if busy {
+        AudioError::Device(format!(
+            "{kind} is in use by another program, or by AlwaysBot itself, and allows only \
+             one at a time. Use the system default (your desktop's sound server shares the \
+             device) or close the other program. (ALSA said: {raw})"
+        ))
+    } else {
+        AudioError::Device(raw)
+    }
+}
+
 /// Finds the device by name. A named device that cannot be had is replaced
 /// by the system default, with a note for the user: a bot that still hears
-/// and speaks is worth more than the exact device.
-fn find(direction: Direction, name: Option<&str>) -> Result<(Device, Option<String>), AudioError> {
+/// and speaks is worth more than the exact device. The flag says whether
+/// the named device itself was found, so a failure to open it can still
+/// fall back.
+fn find(
+    direction: Direction,
+    name: Option<&str>,
+) -> Result<(Device, Option<String>, bool), AudioError> {
     let (kind, nothing) = match direction {
         Direction::Capture => ("The microphone", "no microphone found"),
         Direction::Playback => ("The speakers", "no speakers found"),
@@ -270,7 +313,7 @@ fn find(direction: Direction, name: Option<&str>) -> Result<(Device, Option<Stri
             devices.find(|d| d.name().is_ok_and(|n| n == wanted))
         });
         if let Some(device) = named {
-            return Ok((device, None));
+            return Ok((device, None, true));
         }
         let default = match direction {
             Direction::Capture => host.default_input_device(),
@@ -280,9 +323,25 @@ fn find(direction: Direction, name: Option<&str>) -> Result<(Device, Option<Stri
         let note = name
             .filter(|_| wanted.is_some())
             .map(|name| fallback_note(kind, name.trim()));
-        Ok((default, note))
+        Ok((default, note, false))
     })
 }
+
+/// The system default device.
+fn default_device(direction: Direction) -> Result<Device, AudioError> {
+    quietly(|| {
+        let host = cpal::default_host();
+        match direction {
+            Direction::Capture => host.default_input_device(),
+            Direction::Playback => host.default_output_device(),
+        }
+    })
+    .ok_or_else(|| AudioError::Device("no default device".to_string()))
+}
+
+/// What the microphone hands each recorded frame to, shared so a second
+/// attempt on another device can use it.
+type Deliver = Arc<Mutex<Box<dyn FnMut(Vec<f32>) + Send>>>;
 
 /// A running microphone capture. Dropping it stops the capture.
 pub struct Microphone {
@@ -305,12 +364,8 @@ impl Microphone {
         frames: Sender<Vec<f32>>,
         echo: Option<Echo>,
     ) -> Result<Self, AudioError> {
-        let (device, note) = find(Direction::Capture, name)?;
-        let supported = quietly(|| device.default_input_config()).map_err(device_error)?;
-        let format = supported.sample_format();
-        let config: StreamConfig = supported.into();
-        let mut resampler = Resampler::new(config.sample_rate.0, config.channels, SAMPLE_RATE);
-        let mut send: Box<dyn FnMut(Vec<f32>) + Send> = match echo {
+        let (device, mut note, named) = find(Direction::Capture, name)?;
+        let send: Box<dyn FnMut(Vec<f32>) + Send> = match echo {
             None => Box::new(move |frame| {
                 let _ = frames.send(frame);
             }),
@@ -333,57 +388,87 @@ impl Microphone {
                 })
             }
         };
-        let mut deliver = move |samples: &[f32]| {
-            let frame = resampler.process(samples);
-            if !frame.is_empty() {
-                send(frame);
+        let send: Deliver = Arc::new(Mutex::new(send));
+        let stream = match capture(&device, Arc::clone(&send)) {
+            Ok(stream) => stream,
+            // The named microphone is there but cannot be opened, usually
+            // because something holds it: the default is worth a try, just
+            // as for a microphone that is not connected.
+            Err(e) if named => {
+                let wanted = name.unwrap_or_default().trim();
+                let default = default_device(Direction::Capture)
+                    .map_err(|_| explain("The microphone", &e))?;
+                let stream = capture(&default, send).map_err(|_| explain("The microphone", &e))?;
+                note = Some(format!(
+                    "{} {}",
+                    fallback_note("The microphone", wanted),
+                    explain("The microphone", &e)
+                ));
+                stream
             }
+            Err(e) => return Err(explain("The microphone", e)),
         };
-        let on_error = |e| eprintln!("microphone error: {e}");
-
-        let stream = quietly(|| match format {
-            SampleFormat::F32 => device.build_input_stream(
-                &config,
-                move |data: &[f32], _: &_| deliver(data),
-                on_error,
-                None,
-            ),
-            SampleFormat::I16 => device.build_input_stream(
-                &config,
-                move |data: &[i16], _: &_| {
-                    let floats: Vec<f32> = data.iter().map(|s| f32::from(*s) / 32768.0).collect();
-                    deliver(&floats);
-                },
-                on_error,
-                None,
-            ),
-            SampleFormat::U16 => device.build_input_stream(
-                &config,
-                move |data: &[u16], _: &_| {
-                    let floats: Vec<f32> = data
-                        .iter()
-                        .map(|s| (f32::from(*s) - 32768.0) / 32768.0)
-                        .collect();
-                    deliver(&floats);
-                },
-                on_error,
-                None,
-            ),
-            other => Err(cpal::BuildStreamError::BackendSpecific {
-                err: cpal::BackendSpecificError {
-                    description: format!(
-                        "the microphone uses an unsupported sample format ({other:?})"
-                    ),
-                },
-            }),
-        })
-        .map_err(device_error)?;
-        quietly(|| stream.play()).map_err(device_error)?;
         Ok(Self {
             _stream: stream,
             note,
         })
     }
+}
+
+/// Opens a capture stream on `device` that hands mono 16 kHz frames to
+/// `send`, and starts it.
+fn capture(device: &Device, send: Deliver) -> Result<Stream, String> {
+    let supported = quietly(|| device.default_input_config()).map_err(|e| e.to_string())?;
+    let format = supported.sample_format();
+    let config: StreamConfig = supported.into();
+    let mut resampler = Resampler::new(config.sample_rate.0, config.channels, SAMPLE_RATE);
+    let mut deliver = move |samples: &[f32]| {
+        let frame = resampler.process(samples);
+        if !frame.is_empty() {
+            let mut send = send.lock().unwrap_or_else(|e| e.into_inner());
+            send(frame);
+        }
+    };
+    let on_error = |e| eprintln!("microphone error: {e}");
+    let stream = quietly(|| match format {
+        SampleFormat::F32 => device.build_input_stream(
+            &config,
+            move |data: &[f32], _: &_| deliver(data),
+            on_error,
+            None,
+        ),
+        SampleFormat::I16 => device.build_input_stream(
+            &config,
+            move |data: &[i16], _: &_| {
+                let floats: Vec<f32> = data.iter().map(|s| f32::from(*s) / 32768.0).collect();
+                deliver(&floats);
+            },
+            on_error,
+            None,
+        ),
+        SampleFormat::U16 => device.build_input_stream(
+            &config,
+            move |data: &[u16], _: &_| {
+                let floats: Vec<f32> = data
+                    .iter()
+                    .map(|s| (f32::from(*s) - 32768.0) / 32768.0)
+                    .collect();
+                deliver(&floats);
+            },
+            on_error,
+            None,
+        ),
+        other => Err(cpal::BuildStreamError::BackendSpecific {
+            err: cpal::BackendSpecificError {
+                description: format!(
+                    "the microphone uses an unsupported sample format ({other:?})"
+                ),
+            },
+        }),
+    })
+    .map_err(|e| e.to_string())?;
+    quietly(|| stream.play()).map_err(|e| e.to_string())?;
+    Ok(stream)
 }
 
 /// Plays synthesised speech on the speakers.
@@ -399,7 +484,7 @@ pub struct SpeakerPlayer {
 impl SpeakerPlayer {
     pub fn new(device_name: Option<String>) -> Result<Self, AudioError> {
         // Found once: looking for a device by name tries every device.
-        let (device, note) = find(Direction::Playback, device_name.as_deref())?;
+        let (device, note, _) = find(Direction::Playback, device_name.as_deref())?;
         Ok(Self {
             device,
             tap: None,
@@ -420,7 +505,8 @@ impl Player for SpeakerPlayer {
             return Ok(());
         }
         let device = &self.device;
-        let supported = quietly(|| device.default_output_config()).map_err(device_error)?;
+        let supported =
+            quietly(|| device.default_output_config()).map_err(|e| explain("The speakers", e))?;
         if supported.sample_format() != SampleFormat::F32 {
             return Err(AudioError::Device(format!(
                 "the speakers use an unsupported sample format ({:?})",
@@ -476,8 +562,8 @@ impl Player for SpeakerPlayer {
                 None,
             )
         })
-        .map_err(device_error)?;
-        quietly(|| stream.play()).map_err(device_error)?;
+        .map_err(|e| explain("The speakers", e))?;
+        quietly(|| stream.play()).map_err(|e| explain("The speakers", e))?;
 
         // Wait for the end, a stop request, or a stalled device.
         let deadline = std::time::Instant::now() + Duration::from_secs_f32(seconds + 2.0);
@@ -496,6 +582,41 @@ pub use crate::speech::chime;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn card_names_are_recognised() {
+        assert!(is_card_name("plughw:CARD=B101,DEV=0"));
+        assert!(is_card_name("hw:1,0"));
+        assert!(is_card_name("front:CARD=PCH,DEV=0"));
+        assert!(is_card_name("sysdefault:CARD=B101"));
+        assert!(!is_card_name("default"));
+        assert!(!is_card_name("pipewire"));
+        assert!(!is_card_name("pulse"));
+        assert!(!addresses_card("default"));
+        assert!(addresses_card(" plughw:CARD=B101,DEV=0 "));
+    }
+
+    #[test]
+    fn a_busy_device_is_explained() {
+        let said = |raw: &str| match explain("The microphone", raw) {
+            AudioError::Device(text) => text,
+            other => panic!("{other:?}"),
+        };
+        let eio = said(
+            "A backend-specific error has occurred: ALSA function 'snd_pcm_prepare' \
+             failed with error 'I/O error (5)'",
+        );
+        assert!(
+            eio.starts_with("The microphone is in use by another program"),
+            "{eio}"
+        );
+        assert!(
+            eio.contains("snd_pcm_prepare"),
+            "the raw text stays for reports"
+        );
+        assert!(said("Device or resource busy").contains("in use"));
+        assert_eq!(said("no such format"), "no such format");
+    }
 
     const CARDS: &str = "\
  0 [PCH            ]: HDA-Intel - HDA Intel PCH
@@ -560,7 +681,7 @@ mod tests {
         // Machines without sound have no default either; both are fine.
         for direction in [Direction::Capture, Direction::Playback] {
             match find(direction, Some("alwaysbot-no-such-device")) {
-                Ok((_, note)) => {
+                Ok((_, note, _)) => {
                     let note = note.expect("a fallback is always explained");
                     assert!(note.contains("alwaysbot-no-such-device"), "{note}");
                     assert!(note.contains("system default"), "{note}");
@@ -568,7 +689,7 @@ mod tests {
                 Err(error) => assert!(error.to_string().contains("found"), "{error}"),
             }
         }
-        if let Ok((_, note)) = find(Direction::Capture, None) {
+        if let Ok((_, note, _)) = find(Direction::Capture, None) {
             assert_eq!(note, None);
         }
     }

@@ -30,6 +30,17 @@ pub enum MicCheckStatus {
     NothingHeard,
 }
 
+/// What a microphone check run inside a [`crate::VoiceLink`] reports.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CheckEvent {
+    /// The meter's position and where speech starts, both from 0 to 1.
+    Level { level: f32, mark: f32 },
+    /// The user said something; transcribe it to show what was heard.
+    Heard(Vec<f32>),
+    /// Nobody spoke; the text says what to check.
+    Nothing(String),
+}
+
 /// One run of the microphone check.
 pub struct MicCheck {
     recorder: Recorder,

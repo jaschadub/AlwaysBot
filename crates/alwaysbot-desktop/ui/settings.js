@@ -287,6 +287,9 @@
         "which microphone and speakers are used. Choose them in your desktop's sound settings.";
     }
     showNotices(page.notices);
+    const deviceNotice = byId("device_notice");
+    deviceNotice.textContent = page.choices.device_notice ?? "";
+    deviceNotice.hidden = !page.choices.device_notice;
     showVoiceStatus(page.voice_status);
     for (const choice of personas) {
       const option = document.createElement("option");

@@ -255,48 +255,18 @@ fn save_settings(
     Ok(switched)
 }
 
-/// Starts the microphone test with the saved settings: the settings window
-/// gets `mic-level` while it listens and `mic-heard` at the end.
+/// Starts the microphone test: the settings window gets `mic-level` while
+/// it listens and `mic-heard` at the end. The engine runs it on the face's
+/// own microphone stream when it has one.
 #[tauri::command]
-fn mic_test(app: AppHandle, running: State<'_, mictest::Running>) -> Result<(), String> {
-    let (paths, config) = load_config()?;
-    let stop = running
-        .start()
-        .ok_or_else(|| "the microphone test is already running".to_string())?;
-    std::thread::spawn(move || {
-        let mut throttle = mictest::Throttle::new();
-        let result = alwaysbot_audio::miccheck::listen_once(
-            &paths,
-            &config,
-            mictest::WAIT_SECONDS,
-            &stop,
-            |level, mark| {
-                if throttle.due(std::time::Instant::now()) {
-                    let _ = app.emit_to("settings", "mic-level", mictest::Level { level, mark });
-                }
-            },
-        );
-        app.state::<mictest::Running>().finished();
-        let _ = app.emit_to(
-            "settings",
-            "mic-level",
-            mictest::Level {
-                level: 0.0,
-                mark: 0.0,
-            },
-        );
-        let _ = app.emit_to(
-            "settings",
-            "mic-heard",
-            mictest::Outcome::from_result(result),
-        );
-    });
-    Ok(())
+fn mic_test(link: State<'_, Link>) {
+    link.tell(Command::MicTest(true));
 }
 
+/// Ends the microphone test at once.
 #[tauri::command]
-fn mic_test_stop(running: State<'_, mictest::Running>) {
-    running.stop();
+fn mic_test_stop(link: State<'_, Link>) {
+    link.tell(Command::MicTest(false));
 }
 
 #[tauri::command]
@@ -670,7 +640,6 @@ fn main() {
                 let (commands_in, commands) = unbounded_channel();
                 app.manage(Link(commands_in));
                 app.manage(PetMode(std::sync::Mutex::new(false)));
-                app.manage(mictest::Running::default());
                 app.manage(pet::spawn(app.handle().clone()));
                 let start_as_pet = pet::remembered(&paths.home);
                 let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
@@ -692,6 +661,12 @@ fn main() {
                             }
                             Update::Chat(event) => {
                                 let _ = handle.emit("chat", event);
+                            }
+                            Update::MicLevel(level) => {
+                                let _ = handle.emit_to("settings", "mic-level", level);
+                            }
+                            Update::MicHeard(outcome) => {
+                                let _ = handle.emit_to("settings", "mic-heard", outcome);
                             }
                             Update::Stopped => {
                                 let _ = std::fs::remove_file(&socket);

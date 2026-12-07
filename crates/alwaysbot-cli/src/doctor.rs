@@ -30,6 +30,11 @@ impl Report {
         println!("  ok       {what}");
     }
 
+    /// Something that works but causes trouble; it does not stop the bot.
+    fn warn(&mut self, what: &str) {
+        println!("  WARNING  {what}");
+    }
+
     fn note(&mut self, what: &str) {
         println!("  note     {what}");
     }
@@ -341,6 +346,41 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
     false
 }
 
+/// Warnings for sound devices named directly while a sound server runs.
+/// A card named directly (`plughw:...`) has room for one program, so the
+/// bot takes it away from the sound server and every other program, and
+/// its own microphone test cannot open it a second time.
+fn card_warnings(server: &str, config: &Config) -> Vec<String> {
+    let voice = &config.voice;
+    [
+        ("input_device", "microphone", voice.input_device.as_deref()),
+        ("output_device", "speakers", voice.output_device.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(key, what, name)| {
+        let name = name?.trim();
+        if name.is_empty() {
+            return None;
+        }
+        Some(if alwaysbot_audio::devices::addresses_card(name) {
+            format!(
+                "{key} = \"{name}\" takes the {what} away from {server}: other programs \
+                 lose it while AlwaysBot runs, and a second use of it fails with \"device \
+                 busy\" or an I/O error. Remove the line under [voice] (or pick \"System \
+                 default\" in the settings) and choose the device in your desktop's sound \
+                 settings."
+            )
+        } else {
+            format!(
+                "{key} = \"{name}\" names a device directly; {server} usually keeps such \
+                 devices busy, and the default is used when it cannot be had (see \
+                 `alwaysbot devices`)"
+            )
+        })
+    })
+    .collect()
+}
+
 /// Prints a health report and returns what it found.
 pub async fn run(paths: &Paths, config: &Config) -> Report {
     let mut report = Report::default();
@@ -418,14 +458,10 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         Some(first) => report.ok(&format!("microphone ({})", first.label)),
         None => report.gap("no microphone found"),
     }
-    if let (Some(server), true) = (
-        devices.sound_server,
-        config.voice.input_device.is_some() || config.voice.output_device.is_some(),
-    ) {
-        report.note(&format!(
-            "the configuration names a sound device directly, which {server} usually keeps \
-             busy; the default is used when it cannot be had (see `alwaysbot devices`)"
-        ));
+    if let Some(server) = devices.sound_server {
+        for line in card_warnings(server, config) {
+            report.warn(&line);
+        }
     }
     match devices.outputs.first() {
         Some(first) => report.ok(&format!("speakers ({})", first.label)),
@@ -539,6 +575,24 @@ mod tests {
         let mut report = Report::default();
         assert!(!check_speech(&mut report, &paths, &config));
         assert_eq!(report.voice_gaps, 1);
+    }
+
+    #[test]
+    fn a_card_named_directly_is_a_warning_under_a_sound_server() {
+        let mut config = Config::default();
+        assert!(card_warnings("PipeWire", &config).is_empty());
+        config.voice.input_device = Some("plughw:CARD=B101,DEV=0".to_string());
+        let lines = card_warnings("PipeWire", &config);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].contains("takes the microphone away from PipeWire"),
+            "{}",
+            lines[0]
+        );
+        config.voice.input_device = None;
+        config.voice.output_device = Some("pulse".to_string());
+        let lines = card_warnings("PipeWire", &config);
+        assert!(lines[0].contains("names a device directly"), "{}", lines[0]);
     }
 
     #[test]

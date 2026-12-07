@@ -56,6 +56,11 @@ impl VoiceCore {
         }
     }
 
+    /// The voice settings the core works with.
+    pub fn settings(&self) -> &VoiceConfig {
+        &self.settings
+    }
+
     /// Prints what the detector hears twice a second, for tuning.
     pub fn set_debug(&mut self, on: bool) {
         self.debug = on;

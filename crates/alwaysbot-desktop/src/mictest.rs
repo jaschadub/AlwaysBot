@@ -2,8 +2,6 @@
 //! bot understood. The work is `alwaysbot_audio::miccheck`; this only runs
 //! it off the window's thread and turns what it finds into events.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use alwaysbot_audio::miccheck::Heard;
@@ -50,6 +48,14 @@ pub fn feature_lines(readiness: &VoiceReadiness) -> Vec<FeatureLine> {
 pub struct Level {
     pub level: f32,
     pub mark: f32,
+}
+
+impl Level {
+    /// The meter at rest; the mark stays where it was.
+    pub const QUIET: Level = Level {
+        level: 0.0,
+        mark: 0.0,
+    };
 }
 
 /// How a test ended.
@@ -100,34 +106,6 @@ impl Throttle {
                 true
             }
         }
-    }
-}
-
-/// The test that runs, if any, so a second one is refused and Stop can end
-/// it.
-#[derive(Default)]
-pub struct Running(pub Mutex<Option<Arc<AtomicBool>>>);
-
-impl Running {
-    /// Claims the microphone test. `None` when one already runs.
-    pub fn start(&self) -> Option<Arc<AtomicBool>> {
-        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.is_some() {
-            return None;
-        }
-        let stop = Arc::new(AtomicBool::new(false));
-        *slot = Some(Arc::clone(&stop));
-        Some(stop)
-    }
-
-    pub fn stop(&self) {
-        if let Some(stop) = self.0.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-            stop.store(true, Ordering::SeqCst);
-        }
-    }
-
-    pub fn finished(&self) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -187,16 +165,5 @@ mod tests {
         assert!(throttle.due(start));
         assert!(!throttle.due(start + Duration::from_millis(10)));
         assert!(throttle.due(start + Duration::from_millis(60)));
-    }
-
-    #[test]
-    fn only_one_test_runs_at_a_time() {
-        let running = Running::default();
-        let stop = running.start().unwrap();
-        assert!(running.start().is_none());
-        running.stop();
-        assert!(stop.load(Ordering::SeqCst));
-        running.finished();
-        assert!(running.start().is_some());
     }
 }
