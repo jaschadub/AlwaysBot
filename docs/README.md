@@ -1,5 +1,13 @@
 # AlwaysBot documentation
 
+AlwaysBot is a desktop buddy you talk to, not type at. Give it a name, say
+"hey Pixel" and it looks up, listens and answers out loud. The wake word,
+the ears, the voice and the brain can all run on your own machine.
+
+![AlwaysBot's face window in the dark and light looks, and the bot as a desktop pet: the robot, Ferris the crab and the black kitten](images/hero.png)
+
+New here? Start with [Install](install.md), then [Voice](voice.md).
+
 | Page | What is in it |
 |---|---|
 | [Install](install.md) | Packages for Debian, Ubuntu, Fedora and any distribution, checking their signatures, building from source |

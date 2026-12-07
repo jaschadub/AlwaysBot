@@ -1,0 +1,58 @@
+/* AlwaysBot colours, taken from the app's own face and settings windows
+   (crates/alwaysbot-desktop/ui/style.css) so the docs match the bot and
+   alwaysbot.org. */
+
+:root,
+[data-md-color-scheme="default"] {
+  --ab-cyan: #128596;
+  --ab-sun: #c98a00;
+  --md-primary-fg-color: #16181f;
+  --md-primary-fg-color--light: #1d2029;
+  --md-primary-fg-color--dark: #101217;
+  --md-primary-bg-color: #e8eaf0;
+  --md-primary-bg-color--light: #8a90a0;
+  --md-accent-fg-color: #128596;
+  --md-accent-fg-color--transparent: rgba(18, 133, 150, 0.1);
+  --md-typeset-a-color: #128596;
+  --md-default-bg-color: #f8f9fc;
+}
+
+[data-md-color-scheme="slate"] {
+  --md-hue: 226;
+  --ab-cyan: #5fd6e6;
+  --ab-sun: #ffd166;
+  --md-primary-fg-color: #101217;
+  --md-primary-fg-color--light: #1d2029;
+  --md-primary-fg-color--dark: #0c0d11;
+  --md-primary-bg-color: #e8eaf0;
+  --md-primary-bg-color--light: #8a90a0;
+  --md-accent-fg-color: #5fd6e6;
+  --md-accent-fg-color--transparent: rgba(95, 214, 230, 0.1);
+  --md-typeset-a-color: #5fd6e6;
+  --md-default-bg-color: #16181f;
+  --md-default-bg-color--light: rgba(22, 24, 31, 0.54);
+  --md-default-bg-color--lighter: rgba(22, 24, 31, 0.26);
+  --md-default-bg-color--lightest: rgba(22, 24, 31, 0.07);
+  --md-code-bg-color: #1d2029;
+  --md-footer-bg-color: #101217;
+  --md-footer-bg-color--dark: #0c0d11;
+}
+
+/* Active page in the navigation in the bot's cyan. */
+.md-nav__link--active,
+.md-nav__item .md-nav__link--active {
+  color: var(--ab-cyan);
+}
+
+.md-typeset h1 {
+  font-weight: 700;
+}
+
+.md-typeset img {
+  border-radius: 10px;
+}
+
+/* README-style centred figures keep their centre on the site too. */
+.md-typeset p[align="center"] {
+  text-align: center;
+}

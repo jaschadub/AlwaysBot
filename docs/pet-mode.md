@@ -100,7 +100,7 @@ the parts and draws the bot's face onto the body, so every mood and trick
 works. Put it in the folder `alwaysbot character folder` prints;
 `alwaysbot character check <folder>` checks it and
 `alwaysbot character preview <folder>` writes a page that shows it moving.
-[characters/SKILL.md](../characters/SKILL.md) is the step-by-step guide (a
+[characters/SKILL.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) is the step-by-step guide (a
 coding agent can follow it to make a pack from a picture), and
-[characters/README.md](../characters/README.md) says how to send one in. Packs
+[characters/README.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/README.md) says how to send one in. Packs
 are pictures and settings only; nothing in one is ever run.
