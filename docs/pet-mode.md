@@ -17,6 +17,14 @@ Switch it on and off from the tray ("Pet mode on/off"), with
 `alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
 chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
 
+Short answers come as a card the pet holds up over its head: the weather as
+a picture and a temperature, a time, a date, a coin flip. When the answer is
+also said out loud, the card is all the pet shows; the words are in the chat
+if you want them. Click the card to open the chat. The face window holds the
+same card over its bubble. The bot decides when an answer fits on a card;
+the pictures come from a small fixed set and the text is always shown as
+plain text, so a card cannot show anything but a picture and a few words.
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;

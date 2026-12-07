@@ -25,6 +25,7 @@
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const say = document.getElementById("say");
+  const cardView = document.getElementById("card");
   const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
@@ -57,6 +58,8 @@
   let voiced = false;
   let playing = false;
   let streaming = null;
+  // The reply holds up an answer card.
+  let carded = false;
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
   let lastPanel = "";
@@ -122,7 +125,32 @@
   function showPanel() {
     panel.classList.toggle("bubble-only", !chatOpen);
     panel.hidden = !(chatOpen || speaking);
+    // A card said out loud needs no words under it: they are in the chat.
+    panel.classList.toggle("card-voiced", carded && willSpeak(bot));
+    drawFace();
     placePanel();
+  }
+
+  // Holds up an answer card over the pet's head.
+  function holdCard(card) {
+    window.AlwaysBotCard.draw(cardView, card);
+    cardView.hidden = false;
+    cardView.classList.remove("raise");
+    // Restart the raise for a second card in a row.
+    void cardView.offsetWidth;
+    cardView.classList.add("raise");
+    carded = true;
+  }
+
+  function dropCard() {
+    carded = false;
+    cardView.hidden = true;
+    cardView.replaceChildren();
+  }
+
+  // Whether replies are said out loud now.
+  function willSpeak(face) {
+    return Boolean(face?.voice?.voiced && !face.voice.muted && !face.text_only);
   }
 
   // ---- Chat
@@ -170,7 +198,8 @@
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
-    item.textContent = text;
+    if (text instanceof Node) item.append(text);
+    else item.textContent = text;
     log.append(item);
     while (log.children.length > KEEP_LINES) log.firstElementChild.remove();
     logView.update();
@@ -206,6 +235,7 @@
     }
     bubbleTimer = setTimeout(() => {
       speaking = false;
+      dropCard();
       showPanel();
     }, wait);
   }
@@ -218,6 +248,8 @@
   say.addEventListener("scroll", markSay);
   new ResizeObserver(markSay).observe(say);
   say.title = "Open the chat to read the whole answer";
+  cardView.title = "Open the chat";
+  cardView.addEventListener("click", openChat);
   say.addEventListener("click", () => {
     // Selecting text is not a click to open.
     if (String(window.getSelection())) return;
@@ -228,6 +260,7 @@
     switch (event.kind) {
       case "you":
         streaming = null;
+        dropCard();
         say.textContent = "";
         sayView.jump();
         markSay();
@@ -250,6 +283,12 @@
         streaming = null;
         addLine("note", `(${event.text})`);
         break;
+      case "card":
+        streaming = null;
+        addLine("card", window.AlwaysBotCard.build(event));
+        holdCard(event);
+        showBubble();
+        break;
       case "ask":
         streaming = null;
         askLine(event.id, event.text);
@@ -262,6 +301,7 @@
       case "clear":
         // The conversation was cleared; its lines go with it.
         streaming = null;
+        dropCard();
         say.textContent = "";
         log.replaceChildren();
         questions.clear();
@@ -293,7 +333,10 @@
     if (face.className !== wanted) face.className = wanted;
     if (view) {
       const trick = view.trick ? ` trick-${view.trick}` : "";
-      const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick} ${packClasses}`.trim();
+      // Arms up while it holds a card over its head.
+      const holding = carded && speaking && !chatOpen ? " holding" : "";
+      const wantedPet =
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
     }
     extra.textContent = EXTRAS[mood] ?? "";

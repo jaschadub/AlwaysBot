@@ -789,3 +789,104 @@ input:focus-visible {
 :root[data-theme="light"] #log li.origin.away {
   color: #9a5d00;
 }
+
+/* Answer cards (card.js): a short answer on a small paper card the bot
+   holds up, such as the weather as a picture and a number. Paper in both
+   looks, as a prop would be. */
+.answer-card {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto auto;
+  align-items: center;
+  column-gap: 8px;
+  width: max-content;
+  max-width: 200px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 6px;
+  background: #fffdf5;
+  color: #22262f;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 12%),
+    0 3px 8px rgb(0 0 0 / 35%);
+  rotate: -2deg;
+  cursor: pointer;
+  text-align: left;
+}
+.answer-card .card-picture {
+  grid-row: 1 / span 2;
+  font-size: 26px;
+  line-height: 1;
+}
+.answer-card .card-big {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.1;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.answer-card .card-small {
+  font-size: 11px;
+  line-height: 1.25;
+  color: #545b69;
+  overflow-wrap: anywhere;
+}
+.answer-card:not(:has(.card-small)) .card-big {
+  grid-row: 1 / span 2;
+}
+.answer-card[hidden] {
+  display: none;
+}
+/* Held up: it comes up from below, with a little wobble. */
+.answer-card.raise {
+  animation: card-raise 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+@keyframes card-raise {
+  from {
+    translate: 0 18px;
+    rotate: 6deg;
+    opacity: 0;
+  }
+  to {
+    translate: 0 0;
+    rotate: -2deg;
+    opacity: 1;
+  }
+}
+/* In the chat log, the same card a little smaller. */
+#log li.card {
+  align-self: flex-start;
+  padding: 2px 0;
+  background: none;
+}
+#log li.card .answer-card {
+  scale: 0.85;
+  transform-origin: left center;
+  rotate: none;
+  cursor: default;
+}
+
+/* The face window holds its card over the bubble. When the answer is said
+   out loud, the card is enough: the words are in the chat. */
+#card {
+  flex: none;
+  position: relative;
+  z-index: 1;
+  /* Held up in front of the bottom of the head, in place of the caption:
+     the window has no room for both and the bubble. */
+  margin: -30px 0 0;
+}
+#app.collapsed:has(#card:not([hidden])) #caption {
+  display: none;
+}
+#app.expanded #card {
+  display: none;
+}
+#app.card-voiced #bubble {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .answer-card.raise {
+    animation: none;
+  }
+}

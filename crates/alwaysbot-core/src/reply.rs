@@ -6,10 +6,13 @@
 //! * `[remember: likes green tea]` asks to store a fact in memory.
 //! * `[forget: green tea]` asks to drop matching facts from memory.
 //! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick.
+//! * `[card: rain | 12° | Rain until four]` is a short answer to hold up
+//!   (see [`Card`]).
 //!
 //! The parser strips the tags and cuts the remaining text into sentences, so
 //! speech can start before the whole reply has arrived.
 
+use crate::card::Card;
 use crate::mood::{Mood, Trick};
 
 /// Longest tag body the parser waits for before treating `[` as plain text.
@@ -27,6 +30,8 @@ pub enum ReplyEvent {
     Forget(String),
     /// A trick for the bot to perform.
     Trick(Trick),
+    /// A short answer for the pet to hold up.
+    Card(Card),
     /// What AlwaysBot itself did with the reply, such as what forgetting
     /// actually removed. Shown in the chat, never spoken. Brains cannot
     /// produce it; only `take_turn` adds it, after the reply was stored.
@@ -108,6 +113,13 @@ impl ReplyParser {
             let what = value.trim();
             if !what.is_empty() {
                 out.push(ReplyEvent::Forget(what.to_string()));
+            }
+            return true;
+        }
+        if key.eq_ignore_ascii_case("card") {
+            // A card without a value is dropped rather than read aloud.
+            if let Some(card) = Card::parse(value) {
+                out.push(ReplyEvent::Card(card));
             }
             return true;
         }
@@ -245,6 +257,18 @@ mod tests {
                 ReplyEvent::Mood(Mood::Neutral),
                 s("Consider it gone."),
                 ReplyEvent::Forget("green tea".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_cards_and_drops_empty_ones() {
+        assert_eq!(
+            parse_all("[happy] [card: sun | 21° | Clear all day] Lovely day. [card: |]"),
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                ReplyEvent::Card(Card::parse("sun | 21° | Clear all day").unwrap()),
+                s("Lovely day."),
             ]
         );
     }

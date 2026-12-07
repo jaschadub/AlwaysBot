@@ -125,19 +125,17 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
             } else {
                 "Tails"
             };
-            format!("[neutral] [trick: bounce] {side}.")
+            format!("[neutral] [trick: bounce] [card: check | {side} | coin flip] {side}.")
         }
         "roll a die" | "roll a dice" | "roll the dice" | "roll the die" => {
-            format!(
-                "[neutral] [trick: bounce] You rolled a {}.",
-                ctx.entropy % 6 + 1
-            )
+            let rolled = ctx.entropy % 6 + 1;
+            format!("[neutral] [trick: bounce] [card: check | {rolled} | one die] You rolled a {rolled}.")
         }
         "what is the meaning of life"
         | "what s the meaning of life"
         | "what is the meaning of life the universe and everything"
         | "what is the answer to life the universe and everything" => {
-            "[thinking] Forty-two. I checked twice.".to_string()
+            "[thinking] [card: star | 42 | life, the universe and everything] Forty-two. I checked twice.".to_string()
         }
         "open the pod bay doors" => {
             "[neutral] [trick: wink] I'm afraid I can't do that. Not without the right \

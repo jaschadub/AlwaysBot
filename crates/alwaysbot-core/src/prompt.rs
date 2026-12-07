@@ -1,5 +1,6 @@
 //! Builds the instructions sent to a brain with every request.
 
+use crate::card::CardIcon;
 use crate::config::BotConfig;
 use crate::memory::Fact;
 use crate::mood::{Mood, Trick};
@@ -19,6 +20,7 @@ pub fn system_prompt(
 ) -> String {
     let moods: Vec<_> = Mood::REPLY_MOODS.iter().map(|m| m.as_str()).collect();
     let tricks: Vec<_> = Trick::OFFERED.iter().map(|t| t.as_str()).collect();
+    let icons: Vec<_> = CardIcon::ALL.iter().map(|i| i.as_str()).collect();
     let mut prompt = format!(
         "You are {name}, a small desktop companion who lives on the user's computer \
          and talks with them out loud.\n\
@@ -34,6 +36,12 @@ pub fn system_prompt(
          and shows them exactly what went, so just say you will let it go.\n\
          You have a body on screen and can do a small trick with a tag like [trick: wiggle]. \
          Allowed tricks: {tricks}. Use one only now and then, when it fits the moment.\n\
+         When the answer is a short value someone would glance at, such as the weather, \
+         a time, a date, a count or a fact you just remembered, also hold it up on a card \
+         with a tag like [card: rain | 12° | Rain in Berlin until four]: a picture, the \
+         value in a few characters, and one short line. Pictures: {icons}. \
+         The card is shown, not spoken, so still say the answer in one short sentence. \
+         At most one card per reply, and none for long answers.\n\
          Tags are never read aloud. Stay in character, and have fun with it.\n\
          Speak to the user directly as \"you\"; never talk about them as \"the user\" \
          or describe what they typed. You may run on a language model or inside a \
@@ -45,6 +53,7 @@ pub fn system_prompt(
         personality = bot.personality.trim(),
         moods = moods.join(", "),
         tricks = tricks.join(", "),
+        icons = icons.join(", "),
     );
 
     if !notes.is_empty() {
@@ -171,6 +180,8 @@ mod tests {
         assert!(prompt.contains("- Talked about tea."));
         assert!(prompt.contains("- It is your birthday."));
         assert!(prompt.contains("wiggle"));
+        assert!(prompt.contains("[card: rain | 12° |"));
+        assert!(prompt.contains("partly"));
         assert!(prompt.contains("- Note \"Sourdough\": Feed the starter."));
     }
 

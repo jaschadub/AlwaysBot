@@ -151,6 +151,8 @@ pub enum ChatEvent {
         by: String,
         away: bool,
     },
+    /// A short answer to hold up: a picture, a value and a line.
+    Card(alwaysbot_core::card::Card),
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
@@ -283,6 +285,7 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
         ReplyEvent::Forget(_) => None,
         ReplyEvent::Note(text) => note(text.clone()),
         ReplyEvent::Trick(trick) => note(format!("{name} does a {trick}")),
+        ReplyEvent::Card(card) => Some(ChatEvent::Card(card.clone())),
     }
 }
 
@@ -1420,6 +1423,43 @@ mod tests {
 
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
         assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_card_in_the_reply_reaches_the_window_and_is_not_said() {
+        let bench = bench();
+        let brain = Scripted(&[
+            "[happy] [card: rain | 12° | Rain until four] ",
+            "Take an umbrella.",
+        ]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("weather?".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let card = chat
+            .iter()
+            .find_map(|event| match event {
+                ChatEvent::Card(card) => Some(card.clone()),
+                _ => None,
+            })
+            .expect("a card");
+        assert_eq!(card.icon, alwaysbot_core::card::CardIcon::Rain);
+        assert_eq!(card.big, "12°");
+        assert_eq!(card.small, "Rain until four");
+        let said: Vec<_> = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::Bot { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Take an umbrella."]);
+        let json = serde_json::to_value(ChatEvent::Card(card)).unwrap();
+        assert_eq!(json["kind"], "card");
+        assert_eq!(json["icon"], "rain");
     }
 
     #[tokio::test]

@@ -39,6 +39,7 @@ async fn say(
         ReplyEvent::Remember(_)
         | ReplyEvent::Forget(_)
         | ReplyEvent::Trick(_)
+        | ReplyEvent::Card(_)
         | ReplyEvent::Note(_) => {}
     })
     .await?;
@@ -52,6 +53,7 @@ async fn say(
             ReplyEvent::Forget(_) => {}
             ReplyEvent::Note(text) => println!("  ({text})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
+            ReplyEvent::Card(card) => println!("  [{}]", card.line()),
             ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
         }
     }

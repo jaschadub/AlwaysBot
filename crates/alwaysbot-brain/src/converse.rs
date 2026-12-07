@@ -218,6 +218,7 @@ pub async fn take_turn(
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Trick(_)
+            | ReplyEvent::Card(_)
             | ReplyEvent::Note(_) => {}
         }
     }

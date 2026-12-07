@@ -14,6 +14,7 @@
   const doing = document.getElementById("doing");
   const bubble = document.getElementById("bubble");
   const bubbleView = window.AlwaysBotFollow.follow(bubble);
+  const cardView = document.getElementById("card");
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -33,6 +34,8 @@
   let expanded = false;
   // The chat entry the reply is streaming into.
   let streaming = null;
+  // Whether replies are said out loud now.
+  let speaks = false;
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
 
@@ -42,7 +45,7 @@
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
   // the whole window is in use.
-  const SOLID = ["head", "buttons", "caption", "bubble"].map((id) => document.getElementById(id));
+  const SOLID = ["head", "buttons", "caption", "card", "bubble"].map((id) => document.getElementById(id));
   let lastAreas = "";
   function updateClickAreas() {
     const areas = expanded
@@ -86,6 +89,7 @@
     stoppable = view.stoppable;
     dndButton.setAttribute("aria-pressed", String(Boolean(view.dnd)));
 
+    speaks = Boolean(view.voice?.voiced && !muted && !view.text_only);
     busy = view.busy;
     sendButton.textContent = busy ? "Stop" : "Send";
     updateClickAreas();
@@ -113,16 +117,42 @@
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
-    item.textContent = text;
+    if (text instanceof Node) item.append(text);
+    else item.textContent = text;
     log.append(item);
     logView.update();
     return item;
   }
 
+  // Holds up an answer card over the bubble. Said out loud, the card is
+  // enough; the words are in the chat.
+  function holdCard(card) {
+    window.AlwaysBotCard.draw(cardView, card);
+    cardView.hidden = false;
+    cardView.classList.remove("raise");
+    void cardView.offsetWidth;
+    cardView.classList.add("raise");
+    app.classList.toggle("card-voiced", speaks);
+    updateClickAreas();
+  }
+
+  function dropCard() {
+    cardView.hidden = true;
+    cardView.replaceChildren();
+    app.classList.remove("card-voiced");
+    updateClickAreas();
+  }
+
   function showChat(event) {
     switch (event.kind) {
+      case "card":
+        streaming = null;
+        addLine("card", window.AlwaysBotCard.build(event));
+        holdCard(event);
+        break;
       case "you":
         streaming = null;
+        dropCard();
         bubble.textContent = "";
         bubbleView.jump();
         markBubble();
@@ -156,6 +186,7 @@
       case "clear":
         // The conversation was cleared; its lines go with it.
         streaming = null;
+        dropCard();
         bubble.textContent = "";
         log.replaceChildren();
         questions.clear();
@@ -179,6 +210,11 @@
   bubble.addEventListener("scroll", markBubble);
   new ResizeObserver(markBubble).observe(bubble);
   bubble.title = "Open the chat to read the whole answer";
+  cardView.title = "Open the chat";
+  cardView.addEventListener("click", () => {
+    call("touch");
+    setExpanded(true);
+  });
   bubble.addEventListener("click", () => {
     // Selecting text is not a click to open.
     if (String(window.getSelection())) return;
