@@ -361,7 +361,8 @@ body {
 #face.trick-wiggle {
   animation: wiggle 0.4s ease-in-out 6;
 }
-#face.trick-bounce {
+#face.trick-bounce,
+#face.trick-swing {
   animation: bounce 0.6s ease-in-out 4;
 }
 #face.trick-dance {

@@ -18,7 +18,7 @@ pub fn system_prompt(
     excerpts: &[Excerpt],
 ) -> String {
     let moods: Vec<_> = Mood::REPLY_MOODS.iter().map(|m| m.as_str()).collect();
-    let tricks: Vec<_> = Trick::ALL.iter().map(|t| t.as_str()).collect();
+    let tricks: Vec<_> = Trick::OFFERED.iter().map(|t| t.as_str()).collect();
     let mut prompt = format!(
         "You are {name}, a small desktop companion who lives on the user's computer \
          and talks with them out loud.\n\

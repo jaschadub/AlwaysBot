@@ -166,7 +166,8 @@ fn motion(trick: Option<(Trick, u32)>, mood: Mood, tick: u64) -> Motion {
             motion.dx = [-2, 0, 2, 0][(at / 3 % 4) as usize];
             motion.dy = [0, -1, 0, -1][(at / 3 % 4) as usize];
         }
-        Trick::Bounce => {
+        // Where there is no pet to swing, a bounce.
+        Trick::Bounce | Trick::Swing => {
             motion.dy = [0, -1, 0, 1][(at / 2 % 4) as usize];
         }
     }

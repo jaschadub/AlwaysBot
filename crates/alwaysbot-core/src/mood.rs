@@ -91,10 +91,23 @@ pub enum Trick {
     Wink,
     Dance,
     Bounce,
+    /// The pet's rope stunt. Only an easter egg asks for it: the brain is
+    /// not offered it, so it stays a surprise.
+    Swing,
 }
 
 impl Trick {
-    pub const ALL: [Trick; 5] = [
+    pub const ALL: [Trick; 6] = [
+        Trick::Spin,
+        Trick::Wiggle,
+        Trick::Wink,
+        Trick::Dance,
+        Trick::Bounce,
+        Trick::Swing,
+    ];
+
+    /// The tricks a brain may ask for.
+    pub const OFFERED: [Trick; 5] = [
         Trick::Spin,
         Trick::Wiggle,
         Trick::Wink,
@@ -109,6 +122,7 @@ impl Trick {
             Trick::Wink => "wink",
             Trick::Dance => "dance",
             Trick::Bounce => "bounce",
+            Trick::Swing => "swing",
         }
     }
 }
