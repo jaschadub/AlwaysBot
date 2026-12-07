@@ -65,11 +65,19 @@ X11 but not yet on Hyprland itself, and some behaviour may still change.
 
 The pet is the robot by default; choose another look in the settings window
 ("Pet", with a moving preview) or with `alwaysbot character use ferris`.
-AlwaysBot ships with the robot and Ferris, the Rust crab, who walks sideways
-and snips its claws. `alwaysbot character list` shows them all.
+AlwaysBot ships with three: the robot; Ferris, the Rust crab, who walks
+sideways and snips its claws; and a black kitten (`alwaysbot character use
+cat`) who twitches its ears and swishes its tail. All three show every mood
+with their whole body as well as the face: they droop when sad, jump when
+surprised, tilt their heads when puzzled and blush when pleased.
+`alwaysbot character list` shows them all.
 
 <p align="center">
   <img src="images/pet-poses.png" width="900" alt="The robot in the dark look and Ferris in the light look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">
+</p>
+
+<p align="center">
+  <img src="images/cat-moods.png" width="900" alt="The kitten in the dark and light looks: calm, happy, excited, sad, angry, surprised, confused, sleepy, asleep, listening and thinking">
 </p>
 
 <p align="center">
@@ -77,7 +85,7 @@ and snips its claws. `alwaysbot character list` shows them all.
 </p>
 
 Make your own: a character pack is a folder with a `character.toml` and a few
-pictures, one per moving part (body, arms or claws, legs). AlwaysBot moves
+pictures, one per moving part (body, arms or claws, legs, ears, a tail). AlwaysBot moves
 the parts and draws the bot's face onto the body, so every mood and trick
 works. Put it in the folder `alwaysbot character folder` prints;
 `alwaysbot character check <folder>` checks it and

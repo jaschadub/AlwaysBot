@@ -61,7 +61,8 @@ pub const ROLES: &[(&str, &str)] = &[
     ("light", "A small light. Breathes while the pet sleeps."),
     ("bulb", "A glowing tip, such as an antenna's."),
     ("cheek", "Blushes: shown only when the bot is happy, excited or performing."),
-    ("tail", "Moves with the body."),
+    ("ear", "Put it inside the head (parent) so it moves with it; drawn behind the head. Twitches now and then, perks up when listening or surprised, droops when sad or sleepy, flattens when angry, wiggles while dancing."),
+    ("tail", "Moves with the body. Sways while standing, swishes while walking, wags when happy or dancing, lashes when angry, droops when sad and curls down while asleep."),
     ("extra", "Anything else. Moves with the body."),
 ];
 
@@ -104,6 +105,17 @@ pub enum EyeShape {
     #[default]
     Screen,
     Round,
+}
+
+/// How the mouth looks when the bot is calm.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MouthShape {
+    /// The window's mouth: a line, or a small smile on a body.
+    #[default]
+    Line,
+    /// A cat's mouth, two small curves side by side.
+    Cat,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +186,19 @@ pub struct Face {
     /// A white glint in each eye.
     #[serde(default)]
     pub glint: bool,
+    /// The eyes' colour when the mood has none of its own (calm, listening);
+    /// other moods still colour them. Ignored when `eyes` is set.
+    #[serde(default)]
+    pub rest_eyes: Option<String>,
+    /// Dark pupils with a ring of the eye colour around them, while the
+    /// eyes are open.
+    #[serde(default)]
+    pub pupils: bool,
+    /// A fixed mouth colour; otherwise the mouth takes the eyes' colour.
+    #[serde(default)]
+    pub mouth: Option<String>,
+    #[serde(default)]
+    pub mouth_shape: MouthShape,
 }
 
 /// One piece of the body.
@@ -271,6 +296,10 @@ pub struct FaceSpec {
     pub eyes: Option<String>,
     pub eye_shape: EyeShape,
     pub glint: bool,
+    pub rest_eyes: Option<String>,
+    pub pupils: bool,
+    pub mouth: Option<String>,
+    pub mouth_shape: MouthShape,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -493,6 +522,10 @@ impl Pack {
                 eyes: face.eyes.clone(),
                 eye_shape: face.eye_shape,
                 glint: face.glint,
+                rest_eyes: face.rest_eyes.clone(),
+                pupils: face.pupils,
+                mouth: face.mouth.clone(),
+                mouth_shape: face.mouth_shape,
             },
             parts,
         }
@@ -891,9 +924,15 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
     check_range("face: y", face.y, -LARGEST, 2.0 * LARGEST, problems);
     check_range("face: width", face.width, 8.0, 208.0, problems);
     check_range("face: height", face.height, 6.0, 150.0, problems);
-    if let Some(eyes) = &face.eyes {
-        if !color_ok(eyes) {
-            problems.push(format!("face: eyes \"{eyes}\" must look like #rrggbb"));
+    for (field, value) in [
+        ("eyes", &face.eyes),
+        ("rest_eyes", &face.rest_eyes),
+        ("mouth", &face.mouth),
+    ] {
+        if let Some(value) = value {
+            if !color_ok(value) {
+                problems.push(format!("face: {field} \"{value}\" must look like #rrggbb"));
+            }
         }
     }
 }
@@ -1157,6 +1196,26 @@ radius = "50%"
         assert!(
             problems(Pack::parse("Bad Name", TINY, BTreeMap::new(), false)).contains("folder name")
         );
+    }
+
+    #[test]
+    fn face_colours_and_ears_are_checked() {
+        let cat = TINY.replace(
+            "height = 30\n",
+            "height = 30\nrest_eyes = \"#8fd14f\"\npupils = true\nmouth = \"#ff9fc4\"\nmouth_shape = \"cat\"\n",
+        ) + "\n[[parts]]\nname = \"ear\"\nparent = \"body\"\nrole = \"ear\"\nside = \"left\"\nx = 0\ny = -8\nwidth = 10\nheight = 10\nfill = \"#336699\"\n";
+        let pack = Pack::parse("blob", &cat, BTreeMap::new(), false).expect("valid");
+        let face = pack.spec().face;
+        assert_eq!(face.rest_eyes.as_deref(), Some("#8fd14f"));
+        assert_eq!(face.mouth.as_deref(), Some("#ff9fc4"));
+        assert!(face.pupils);
+        assert_eq!(face.mouth_shape, MouthShape::Cat);
+        for field in ["rest_eyes", "mouth"] {
+            let bad = cat.replace(&format!("{field} = \""), &format!("{field} = \"red;"));
+            assert!(problems(Pack::parse("blob", &bad, BTreeMap::new(), false)).contains(field));
+        }
+        let bad = cat.replace("mouth_shape = \"cat\"", "mouth_shape = \"beak\"");
+        assert!(Pack::parse("blob", &bad, BTreeMap::new(), false).is_err());
     }
 
     #[test]

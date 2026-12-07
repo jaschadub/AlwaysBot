@@ -30,6 +30,7 @@
     style.transformOrigin = `${part.pivot[0]}px ${part.pivot[1]}px`;
     if (part.radius) style.borderRadius = part.radius;
     if (part.image) {
+      element.classList.add("pictured");
       // Images are shown as pictures only: an SVG drawn this way cannot run
       // scripts or load anything.
       const art = document.createElement("div");
@@ -89,6 +90,11 @@
     pet.style.setProperty("--crouch", px(spec.crouch ?? 8));
     if (area.eyes) pet.style.setProperty("--fixed-eye", area.eyes);
     else pet.style.removeProperty("--fixed-eye");
+    // The calm eye colour; moods set their own on the face and win.
+    if (area.rest_eyes && !area.eyes) pet.style.setProperty("--eye", area.rest_eyes);
+    else pet.style.removeProperty("--eye");
+    if (area.mouth) pet.style.setProperty("--mouth", area.mouth);
+    else pet.style.removeProperty("--mouth");
     pet.prepend(rig);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
@@ -98,6 +104,9 @@
     if (area.eye_shape === "round") classes.push("round-eyes");
     if (area.glint) classes.push("glint");
     if (area.eyes) classes.push("fixed-eyes");
+    if (area.pupils) classes.push("pupils");
+    if (area.mouth) classes.push("own-mouth");
+    if (area.mouth_shape === "cat") classes.push("cat-mouth");
     return classes.join(" ");
   }
 
