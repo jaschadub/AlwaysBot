@@ -212,7 +212,7 @@
     // Falling, being carried or performing shows on the face, whatever the
     // mood. The body does the tricks; only a wink is the face's own.
     const own = view?.mood;
-    const mood = own ?? bot?.mood ?? "neutral";
+    const mood = own ?? window.AlwaysBotCharacter.moodFor(view?.act, bot?.mood ?? "neutral");
     const classes = [`mood-${mood}`];
     if (!own && bot?.talking) classes.push("talking");
     if (bot?.trick === "wink") classes.push("trick-wink");

@@ -81,7 +81,8 @@
         function draw() {
           document.documentElement.dataset.theme = byId("theme").value;
           const act = byId("act").value;
-          const mood = byId("mood").value;
+          // As the pet window shows it: no sleepy face while walking.
+          const mood = window.AlwaysBotCharacter.moodFor(act, byId("mood").value);
           const trick = byId("trick").value;
           const classes = [`act-${act}`, byId("facing").value, `mood-${mood}`];
           if (trick) classes.push(`trick-${trick}`);

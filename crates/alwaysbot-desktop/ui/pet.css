@@ -203,6 +203,19 @@ body.pet-page {
   right: 0;
 }
 
+/* Out for a walk: a content little smile on a screen face too, so a calm
+   stroll reads as cheerful rather than blank. */
+#pet.act-walk:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
+#pet.act-climb:not(.bare-face) #face.mood-neutral:not(.talking) .mouth {
+  width: 24px;
+  height: 10px;
+  box-sizing: border-box;
+  background: transparent;
+  border: 4px solid var(--eye);
+  border-top: 0;
+  border-radius: 0 0 14px 14px;
+}
+
 /* Walking: legs and arms swing, the body bobs. The right side runs half a
    step behind the left (the keyframes are symmetric, so "reverse" would
    move both sides together). A part's --phase, from its pack, shifts it
@@ -744,6 +757,10 @@ body.pet-page {
 #pet.mood-excited .cheek,
 #pet.act-perform .cheek {
   opacity: 0.75;
+}
+/* A faint glow while out for a calm walk. */
+#pet.act-walk.mood-neutral .cheek {
+  opacity: 0.4;
 }
 
 /* Music notes, only while it dances. */
