@@ -4,7 +4,7 @@
 format = 1
 name = "Ferris"
 description = "Ferris the crab, the unofficial Rust mascot. Walks sideways."
-author = "AlwaysBot contributors, after the original Ferris by Karen Rustad Tölva"
+author = "Jascha Wanger (https://jascha.me), after the original Ferris by Karen Rustad Tölva"
 license = "CC0-1.0"
 source = "https://rustacean.net"
 width = 112

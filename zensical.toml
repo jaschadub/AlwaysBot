@@ -7,7 +7,7 @@
 site_name = "AlwaysBot"
 site_url = "https://docs.alwaysbot.org/"
 site_description = "A desktop buddy you talk to, not type at: wake word, local voice, talk-over, and a brain of your choosing, all of it able to run on your own machine."
-copyright = "AlwaysBot is open source under the Apache 2.0 license."
+copyright = "Copyright &copy; 2026 <a href=\"https://jascha.me\">Jascha Wanger</a> and AlwaysBot contributors. AlwaysBot is open source under the Apache 2.0 license."
 repo_url = "https://github.com/jaschadub/AlwaysBot"
 repo_name = "jaschadub/AlwaysBot"
 edit_uri = "edit/main/docs/"

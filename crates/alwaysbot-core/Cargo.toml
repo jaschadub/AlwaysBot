@@ -2,6 +2,7 @@
 name = "alwaysbot-core"
 description = "Config, state machine, do-not-disturb, memory and reply parsing for AlwaysBot"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
