@@ -82,8 +82,12 @@ pub struct FaceView {
 pub struct VoiceFace {
     /// The microphone and the bot's voice are off.
     pub muted: bool,
-    /// What to say to wake the bot.
-    pub wake_phrase: String,
+    /// What to say to wake the bot; `None` without a trained wake word,
+    /// when it listens on the talk button or key only.
+    pub wake_phrase: Option<String>,
+    /// Whether replies are said out loud; without a voice they are only
+    /// shown.
+    pub voiced: bool,
 }
 
 /// One line for the chat.
@@ -295,6 +299,8 @@ pub async fn run(
 
     loop {
         let voice_view = voice.as_ref().map(VoiceLink::view);
+        let hands_free = voice.as_ref().is_some_and(VoiceLink::hands_free);
+        let voiced = voice.as_ref().is_some_and(VoiceLink::voiced);
         presence.set_voice(voice_view);
         let voice_busy = voice_view
             .is_some_and(|v| v.speaking || matches!(v.state, State::Listening | State::Speaking));
@@ -309,7 +315,8 @@ pub async fn run(
             stoppable: turn.is_some() || voice_busy,
             voice: voice_view.map(|v| VoiceFace {
                 muted: v.muted,
-                wake_phrase: wake_phrase.clone(),
+                wake_phrase: hands_free.then(|| wake_phrase.clone()),
+                voiced,
             }),
         };
         if shown.as_ref() != Some(&view) {
@@ -1005,12 +1012,70 @@ mod tests {
 
         let faces = faces(&updates);
         let voice = faces[0].voice.as_ref().unwrap();
-        assert_eq!(voice.wake_phrase, "hey pixel");
+        assert_eq!(voice.wake_phrase.as_deref(), Some("hey pixel"));
+        assert!(voice.voiced);
         assert!(!voice.muted);
         assert!(faces.iter().any(|f| f.mood == "listening" && f.stoppable));
         assert!(faces.iter().any(|f| f.mood == "thinking"));
         assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn push_to_talk_works_with_only_speech_recognition() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        // No wake word and no voice: the bot hears on a key and answers in
+        // text.
+        let synth = RecordingSynth::default();
+        let (mut link, microphone) = VoiceLink::from_parts(
+            Box::new(alwaysbot_audio::NoWake),
+            Box::new(FixedTranscriber("what time is it")),
+            Box::new(synth.clone()),
+            Box::new(PausingPlayer(Duration::ZERO)),
+            &bench.config,
+        );
+        link.set_abilities(false, false);
+        let brain = Scripted(&["Time for tea."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            // The wake word means nothing to it.
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Talk).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            for frame in spoken_request().into_iter().skip(1) {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        let chat = chat(&updates);
+        assert_eq!(
+            chat[0],
+            ChatEvent::You {
+                text: "what time is it".to_string()
+            }
+        );
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "Time for tea.".to_string()
+        }));
+        assert!(synth.said().is_empty(), "{:?}", synth.said());
+        let faces = faces(&updates);
+        let voice = faces[0].voice.as_ref().unwrap();
+        assert_eq!(voice.wake_phrase, None);
+        assert!(!voice.voiced);
+        assert_eq!(
+            chat.iter()
+                .filter(|event| matches!(event, ChatEvent::You { .. }))
+                .count(),
+            1,
+            "{chat:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

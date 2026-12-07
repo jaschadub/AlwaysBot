@@ -17,7 +17,9 @@ mod core;
 pub mod devices;
 pub mod echo;
 mod link;
+pub mod miccheck;
 pub mod piper;
+mod ready;
 mod resample;
 pub mod server;
 mod speech;
@@ -34,9 +36,10 @@ pub mod whisper;
 pub use crate::core::{CoreOutput, VoiceCore};
 pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
-    missing_voice_file, open_synth, speech_engine, talk_over_allowed, SpeechEngine, VoiceInput,
+    open_synth, speech_engine, talk_over_allowed, NoVoice, NoWake, SpeechEngine, VoiceInput,
     VoiceLink,
 };
+pub use ready::{FeatureStatus, VoiceFeature, VoiceReadiness};
 pub use resample::Resampler;
 pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth};
 pub use vad::{rms, Recorder, RecorderSettings, RecorderStatus};

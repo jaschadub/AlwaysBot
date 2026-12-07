@@ -82,8 +82,9 @@ Use a throwaway home so your own setup is untouched:
    `symbi up`. Without a model at hand, any small OpenAI-compatible stand-in
    that answers with a `tool_calls` message drives the same path.
 3. **Voice** (needs a microphone, speakers, the `piper` program, a Whisper
-   model and a Piper voice; see `docs/voice.md`): `doctor`, then `wake train`,
-   then `listen`. `face` picks voice up by itself once those files
+   model and a Piper voice; see `docs/voice.md`): `doctor`, `mic-test`, then
+   `listen` with only the Whisper model (Enter to talk, text replies), then
+   `wake train` and `listen` again. `face` picks voice up by itself once those files
    exist (`face --voice` explains what is missing): check the wake word, a
    spoken answer, Ctrl+L, Ctrl+O and Esc while it talks. For Kokoro start
    a speech server (`docs/voice.md`, "Which voice"); `doctor` says which engine will
@@ -152,6 +153,14 @@ Check current model listings before changing the default; they move fast.
   recognition and speech output but never the brain, and is built from trait
   objects so tests run it with the stand-ins in `alwaysbot_audio::testing`.
   `alwaysbot listen` still has its own loop.
+- Voice unlocks in steps (`alwaysbot-audio/src/ready.rs`, `VoiceReadiness`):
+  a Whisper model alone gives push-to-talk with text replies, a voice adds
+  spoken replies (and talking over), a wake word adds hands-free. Voice
+  starts whenever the bot can hear; a missing wake word becomes `NoWake`,
+  a missing voice `NoVoice` with `VoiceLink::set_abilities` saying so.
+  `doctor`, the settings window and the front ends all read the same
+  `VoiceReadiness`. The microphone test (`miccheck.rs`: meter and one
+  utterance) backs `alwaysbot mic-test` and the settings window's button.
 - Interrupting: the state machine goes back to listening on the wake word or
   push-to-talk even while thinking or speaking, and on `TalkOver` (the user
   talking while the bot's voice plays, decided in `VoiceCore`). A front end

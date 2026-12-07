@@ -129,6 +129,21 @@
 
       <fieldset>
         <legend>Voice</legend>
+        <p class="hint">Each part works as soon as it is set up, without the others.</p>
+        <ul id="voice_status" class="features"></ul>
+        <label for="mic_test">Microphone test</label>
+        <div class="mic-test">
+          <div class="meter" id="mic_meter" role="meter" aria-label="Microphone level"
+            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="meter-fill" id="mic_level"></div>
+            <div class="meter-mark" id="mic_mark"></div>
+          </div>
+          <button type="button" id="mic_test">Say something</button>
+        </div>
+        <p class="hint" id="mic_result" aria-live="polite">
+          Press the button and say a few words: the bar shows what the microphone hears, and
+          then you see what the bot understood. It uses the saved microphone and language.
+        </p>
         <label for="voice_engine">Speaks with</label>
         <select id="voice_engine"></select>
         <div id="server_voice">
