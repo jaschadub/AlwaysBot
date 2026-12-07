@@ -25,23 +25,64 @@ pub enum Command {
     Unknown(String),
 }
 
-/// The commands `/help` lists, with what each does.
-pub const COMMANDS: [(&str, &str); 4] = [
-    (
-        "/clear",
-        "starts our conversation fresh; what you asked me to remember stays",
-    ),
-    (
-        "/private",
-        "turns a private conversation on or off; while it is on I save nothing",
-    ),
-    (
-        "/text",
-        "switches to typing only, with the microphone closed and my replies not spoken, \
-         or back to voice",
-    ),
-    ("/help", "shows this list"),
+/// One chat command as `/help` and the chat's suggestion list show it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct CommandInfo {
+    /// The command with its slash, such as `/clear`.
+    pub name: &'static str,
+    /// Other words that do the same, with their slash.
+    pub aliases: &'static [&'static str],
+    /// What it does, in a few words.
+    pub what: &'static str,
+}
+
+/// Every chat command, in the order `/help` and the suggestion list show
+/// them. `parse`, `/help` and the chats' completion all read this list, so
+/// a new command only needs adding here (and a `Command` for it).
+pub const COMMANDS: [CommandInfo; 4] = [
+    CommandInfo {
+        name: "/clear",
+        aliases: &["/reset", "/new"],
+        what: "starts our conversation fresh; what you asked me to remember stays",
+    },
+    CommandInfo {
+        name: "/private",
+        aliases: &["/incognito"],
+        what: "turns a private conversation on or off; while it is on I save nothing",
+    },
+    CommandInfo {
+        name: "/text",
+        aliases: &["/textonly", "/text-only", "/typing"],
+        what: "switches to typing only, with the microphone closed and my replies not \
+               spoken, or back to voice",
+    },
+    CommandInfo {
+        name: "/help",
+        aliases: &["/commands"],
+        what: "shows this list",
+    },
 ];
+
+/// The commands that what is typed so far could become, for completion:
+/// `typed` must start with a slash and be a single word. A command matches
+/// when its name or one of its aliases starts with the word, ignoring case.
+pub fn suggest(typed: &str) -> Vec<&'static CommandInfo> {
+    let Some(word) = typed.strip_prefix('/') else {
+        return Vec::new();
+    };
+    if word.chars().any(char::is_whitespace) {
+        return Vec::new();
+    }
+    let word = word.to_ascii_lowercase();
+    COMMANDS
+        .iter()
+        .filter(|info| {
+            std::iter::once(info.name)
+                .chain(info.aliases.iter().copied())
+                .any(|name| name[1..].starts_with(&word))
+        })
+        .collect()
+}
 
 /// Reads `text` as a command. Only a message that is a single slash word,
 /// such as `/clear` or `/Help`, is one; `/usr/bin is a folder` or `/` are
@@ -56,11 +97,16 @@ pub fn parse(text: &str) -> Option<Command> {
         return None;
     }
     let word = word.to_ascii_lowercase();
-    Some(match word.as_str() {
-        "clear" | "reset" | "new" => Command::Clear,
-        "help" | "commands" => Command::Help,
-        "private" | "incognito" => Command::Private,
-        "text" | "textonly" | "text-only" | "typing" => Command::TextOnly,
+    let known = COMMANDS.iter().find(|info| {
+        std::iter::once(info.name)
+            .chain(info.aliases.iter().copied())
+            .any(|name| name[1..] == word)
+    });
+    Some(match known.map(|info| info.name) {
+        Some("/clear") => Command::Clear,
+        Some("/help") => Command::Help,
+        Some("/private") => Command::Private,
+        Some("/text") => Command::TextOnly,
         _ => Command::Unknown(word),
     })
 }
@@ -95,7 +141,7 @@ pub fn reply(command: &Command, count: usize) -> String {
         Command::Help => {
             let list: Vec<String> = COMMANDS
                 .iter()
-                .map(|(name, what)| format!("{name} {what}"))
+                .map(|info| format!("{} {}", info.name, info.what))
                 .collect();
             format!(
                 "[happy] Here is what you can type: {}. Anything else you just say to me.",
@@ -168,6 +214,36 @@ mod tests {
             parse("/compact"),
             Some(Command::Unknown("compact".to_string()))
         );
+    }
+
+    #[test]
+    fn every_listed_name_and_alias_is_understood() {
+        for info in &COMMANDS {
+            for name in std::iter::once(info.name).chain(info.aliases.iter().copied()) {
+                assert!(name.starts_with('/'), "{name}");
+                assert!(
+                    !matches!(parse(name), None | Some(Command::Unknown(_))),
+                    "{name}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn suggests_commands_for_what_is_typed() {
+        let names = |typed: &str| -> Vec<&str> { suggest(typed).iter().map(|i| i.name).collect() };
+        assert_eq!(names("/"), ["/clear", "/private", "/text", "/help"]);
+        assert_eq!(
+            names("/c"),
+            ["/clear", "/help"],
+            "/commands is /help's alias"
+        );
+        assert_eq!(names("/CL"), ["/clear"]);
+        assert_eq!(names("/res"), ["/clear"]);
+        assert_eq!(names("/typ"), ["/text"]);
+        assert!(names("/zzz").is_empty());
+        assert!(names("clear").is_empty());
+        assert!(names("/clear now").is_empty());
     }
 
     #[test]

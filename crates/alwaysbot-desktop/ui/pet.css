@@ -674,6 +674,7 @@ body.pet-page {
 }
 #panel.bubble-only #status,
 #panel.bubble-only #log,
+#panel.bubble-only #suggest,
 #panel.bubble-only #form,
 #panel.bubble-only #tools {
   display: none;

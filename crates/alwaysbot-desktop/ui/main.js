@@ -236,6 +236,8 @@
     call("send", { text });
   });
 
+  window.attachSlashCommands({ input, form, list: document.getElementById("suggest"), invoke });
+
   let wasComposing = false;
   input.addEventListener("input", () => {
     const composing = input.value.length > 0;

@@ -76,6 +76,29 @@ top and whether a global hotkey works; [Wayland](wayland.md) has the window
 rules and key binds. The face can also leave its window and roam the
 screen: see [Pet mode](pet-mode.md).
 
+## Chat commands
+
+A message that is a single word with a slash in front is a command for
+AlwaysBot itself; it is answered at once and never sent to the brain. They
+work in every chat: the desktop face, the pet, `alwaysbot face` and
+`alwaysbot chat`.
+
+| Command | Also | What it does |
+|---|---|---|
+| `/clear` | `/reset`, `/new` | starts the conversation fresh; saved facts and summaries stay ([Memory](memory.md)) |
+| `/private` | `/incognito` | turns a private conversation on or off; nothing is saved while it is on ([Memory](memory.md#private-conversation)) |
+| `/text` | `/textonly`, `/text-only`, `/typing` | switches to [text-only chat](voice.md#text-only-chat) and back |
+| `/help` | `/commands` | lists the commands |
+
+Type `/` in the chat of the desktop face or the pet and a list of the
+commands opens above the message box, each with what it does; it narrows as
+you type, and an alias finds its command too (`/res` shows `/clear`). Up and
+Down pick one, Tab or a click fills it in, Enter fills it in and sends it
+once it is complete, and Esc closes the list without closing the chat. In
+`alwaysbot face` the matching commands show in the line at the bottom and
+Tab fills in the first one. `alwaysbot chat` reads plain lines and has no
+completion.
+
 ## In the terminal
 
 ```sh
@@ -100,7 +123,7 @@ face when the chat is closed.
 |---|---|
 | any letter | opens the chat and starts a message |
 | Enter | sends the message |
-| Tab | opens or closes the chat |
+| Tab | fills in a [chat command](#chat-commands) being typed, else opens or closes the chat |
 | Esc | stops a reply that is taking too long, or closes the chat |
 | PgUp / PgDn | scrolls the chat |
 | Ctrl+D | turns do-not-disturb on or off |

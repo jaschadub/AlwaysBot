@@ -576,6 +576,42 @@ input:focus-visible {
   display: flex;
   gap: 6px;
 }
+/* The chat commands, shown while a message starts with "/" (slash.js). */
+#suggest {
+  flex: none;
+  max-height: 210px;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  overflow-y: auto;
+  border: 1px solid #343846;
+  border-radius: 10px;
+  background: #14161c;
+}
+#suggest[hidden] {
+  display: none;
+}
+#suggest li {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+#suggest li[aria-selected="true"],
+#suggest li:hover {
+  background: #2a2e3a;
+}
+#suggest .name {
+  color: var(--accent);
+  font-weight: 600;
+}
+#suggest .what {
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
 #input {
   flex: 1;
   min-width: 0;
@@ -659,6 +695,17 @@ input:focus-visible {
 }
 :root[data-theme="light"] #input {
   background: #ffffff;
+}
+:root[data-theme="light"] #suggest {
+  border-color: #cfd3dc;
+  background: #ffffff;
+}
+:root[data-theme="light"] #suggest li[aria-selected="true"],
+:root[data-theme="light"] #suggest li:hover {
+  background: #e7e9ef;
+}
+:root[data-theme="light"] #suggest .name {
+  color: #1f7f8c;
 }
 :root[data-theme="light"] #send {
   color: #ffffff;
