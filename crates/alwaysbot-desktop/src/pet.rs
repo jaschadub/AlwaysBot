@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::paths::Paths;
-use alwaysbot_core::roam::{Liveliness, Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND};
+use alwaysbot_core::roam::{
+    Extras, Liveliness, Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
+};
 use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
@@ -141,6 +143,8 @@ pub enum Input {
     Character(Size),
     /// How lively the pet should be.
     Liveliness(Liveliness),
+    /// Which of the pet's surprises and stunts are on.
+    Extras(Extras),
     /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
@@ -180,6 +184,7 @@ struct Roaming {
     pet: Option<Pet>,
     size: Size,
     liveliness: Liveliness,
+    extras: Extras,
     desk: Option<Box<dyn Desk>>,
     active: bool,
     chat: bool,
@@ -249,6 +254,12 @@ impl Roaming {
                     pet.set_liveliness(liveliness);
                 }
             }
+            Input::Extras(extras) => {
+                self.extras = extras;
+                if let Some(pet) = &mut self.pet {
+                    pet.set_extras(extras);
+                }
+            }
             Input::Bot {
                 asleep,
                 busy,
@@ -289,9 +300,11 @@ impl Roaming {
         let scene = &self.scene;
         let size = self.size;
         let liveliness = self.liveliness;
+        let extras = self.extras;
         let pet = self.pet.get_or_insert_with(|| {
             let mut pet = Pet::sized(scene, seed(), size);
             pet.set_liveliness(liveliness);
+            pet.set_extras(extras);
             pet
         });
         let view = pet.step(scene, mind);

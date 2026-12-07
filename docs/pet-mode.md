@@ -42,6 +42,20 @@ briefly covers the part of the screen it swings across, so the swing costs
 more CPU than walking for those few seconds; clicks still go through
 everywhere but on the pet.
 
+These extras come in two groups you can switch off in the settings window's
+Pet section, or under `[bot]` in the configuration:
+
+| Group | What it covers | Setting |
+|---|---|---|
+| Always on | Walking, climbing, falling, sitting, napping, being carried | none |
+| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own | `pet_surprises = false` |
+| Big stunts | Swinging across the screen on a rope | `pet_stunts = false` |
+
+How often the extras that are on happen is up to the activity slider. The
+"Easter eggs in the chat" switch (`easter_eggs`) is separate: it covers the
+playful requests the bot answers itself, such as "flip a coin". Asking for a
+swing with stunts off gets a bounce instead.
+
 ## Trying it on Ubuntu with Hyprland
 
 ```sh
