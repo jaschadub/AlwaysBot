@@ -1,0 +1,460 @@
+//! Getting the Symbiont runtime ready and starting it.
+//!
+//! The runtime's tokens and model live in the project's `.env`, which
+//! `symbi up` reads by itself and AlwaysBot reads when its own environment
+//! does not set them, so nothing has to be exported or typed twice.
+
+use std::fs;
+use std::io::Read;
+use std::net::TcpListener;
+use std::path::Path;
+use std::time::Duration;
+
+use alwaysbot_core::config::{Config, SymbiontConfig};
+use alwaysbot_core::reach::Reach;
+use alwaysbot_core::symbiont_env::{self, RuntimeModel};
+use anyhow::{bail, Context, Result};
+use serde_json::Value;
+
+/// The ports `symbi up` listens on unless told otherwise.
+pub const DEFAULT_API_PORT: u16 = 8080;
+pub const DEFAULT_HTTP_PORT: u16 = 8081;
+
+/// The value `OPENAI_API_KEY` gets for a local server that wants none.
+const NO_KEY: &str = "local";
+
+/// The port in an address, or the scheme's default.
+pub fn port_of(url: &str) -> Option<u16> {
+    url::Url::parse(url).ok()?.port_or_known_default()
+}
+
+/// The arguments for `symbi up`, with the ports AlwaysBot is set to use.
+pub fn up_args(config: &SymbiontConfig) -> Vec<String> {
+    let mut args = vec![
+        "up".to_string(),
+        "--http.token".to_string(),
+        format!("env:{}", config.token_env),
+    ];
+    if let Some(port) = port_of(&config.api_url).filter(|p| *p != DEFAULT_API_PORT) {
+        args.extend(["--port".to_string(), port.to_string()]);
+    }
+    if let Some(port) = port_of(&config.url).filter(|p| *p != DEFAULT_HTTP_PORT) {
+        args.extend(["--http-port".to_string(), port.to_string()]);
+    }
+    args
+}
+
+/// What was done to get the project ready, one line each.
+#[derive(Debug, Default)]
+pub struct Prepared {
+    pub lines: Vec<String>,
+    /// The model the runtime will answer with, if it has one.
+    pub model: Option<RuntimeModel>,
+}
+
+/// Makes the project in `dir` ready for `symbi up`: the folder Symbiont keeps
+/// its private state in is made private, the two tokens are created once in
+/// `.env`, and a runtime without a model is given the local model the
+/// `direct` brain uses.
+pub fn prepare(dir: &Path, config: &Config) -> Result<Prepared> {
+    let mut prepared = Prepared::default();
+    if make_private(&dir.join(".symbiont"))? {
+        prepared
+            .lines
+            .push("made .symbiont/ private, as Symbiont's scheduler needs".to_string());
+    }
+
+    let symbiont = &config.brain.symbiont;
+    let mut entries = vec![
+        (symbiont_env::API_TOKEN, secret()?),
+        (symbiont.token_env.as_str(), secret()?),
+    ];
+    let model_entries = match symbiont_env::runtime_model(dir) {
+        Some(_) => Vec::new(),
+        None => local_model_entries(config),
+    };
+    entries.extend(model_entries.iter().map(|(k, v)| (*k, v.clone())));
+    let model_base = symbiont_env::runtime_model(dir)
+        .map(|model| model.base_url)
+        .or_else(|| {
+            model_entries
+                .iter()
+                .find(|(k, _)| *k == "OPENAI_BASE_URL")
+                .map(|(_, v)| v.clone())
+        });
+    let embedding = embedding_entries(dir, model_base.as_deref());
+    entries.extend(embedding.iter().map(|(k, v)| (*k, v.clone())));
+    let added = symbiont_env::add_missing(dir, &entries)
+        .with_context(|| format!("could not write {}", symbiont_env::env_file(dir).display()))?;
+    let tokens: Vec<_> = added
+        .iter()
+        .filter(|key| *key == symbiont_env::API_TOKEN || **key == symbiont.token_env)
+        .cloned()
+        .collect();
+    if !tokens.is_empty() {
+        prepared.lines.push(format!(
+            "created the runtime's tokens in .env ({})",
+            tokens.join(", ")
+        ));
+    }
+    if added.iter().any(|key| key == "EMBEDDING_API_BASE_URL") {
+        prepared.lines.push(
+            "kept Symbiont's embeddings on this computer too (it would otherwise send them \
+             to OpenAI's service)"
+                .to_string(),
+        );
+    }
+    prepared.model = symbiont_env::runtime_model(dir);
+    if added.iter().any(|key| key == "CHAT_MODEL") {
+        if let Some(model) = &prepared.model {
+            prepared.lines.push(format!(
+                "gave the runtime your local model in .env: {} at {}",
+                model.model, model.base_url
+            ));
+        }
+    }
+    Ok(prepared)
+}
+
+/// Settings that point `symbi up` at the `direct` brain's model, when that
+/// model runs on this computer and needs no key.
+fn local_model_entries(config: &Config) -> Vec<(&'static str, String)> {
+    let direct = &config.brain.direct;
+    if direct.model.trim().is_empty()
+        || !direct.api_key_env.is_empty()
+        || Reach::of_url(&direct.base_url) != Reach::ThisComputer
+    {
+        return Vec::new();
+    }
+    vec![
+        ("OPENAI_API_KEY", NO_KEY.to_string()),
+        (
+            "OPENAI_BASE_URL",
+            direct.base_url.trim_end_matches('/').to_string(),
+        ),
+        ("CHAT_MODEL", direct.model.clone()),
+    ]
+}
+
+/// Settings that keep Symbiont's embeddings on the model's own server when
+/// that server is on this computer and the embeddings would otherwise go to
+/// a cloud service.
+fn embedding_entries(dir: &Path, model_base: Option<&str>) -> Vec<(&'static str, String)> {
+    let Some(base) = model_base.filter(|b| Reach::of_url(b) == Reach::ThisComputer) else {
+        return Vec::new();
+    };
+    let has_key_without_place = symbiont_env::embedding_url(dir)
+        .is_some_and(|url| Reach::of_url(&url) != Reach::ThisComputer);
+    // With no model settings written yet the file has no key, but the ones
+    // about to be written bring OPENAI_API_KEY with them.
+    let model_written_now = symbiont_env::runtime_model(dir).is_none();
+    if !has_key_without_place && !model_written_now {
+        return Vec::new();
+    }
+    vec![
+        ("EMBEDDING_PROVIDER", "ollama".to_string()),
+        ("EMBEDDING_API_BASE_URL", symbiont_env::server_root(base)),
+    ]
+}
+
+/// Sets a folder to owner-only. Returns whether it changed anything.
+#[cfg(unix)]
+fn make_private(path: &Path) -> Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(meta) = fs::metadata(path) else {
+        return Ok(false);
+    };
+    if !meta.is_dir() || meta.permissions().mode() & 0o077 == 0 {
+        return Ok(false);
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
+        .with_context(|| format!("could not make {} private", path.display()))?;
+    Ok(true)
+}
+
+#[cfg(not(unix))]
+fn make_private(_path: &Path) -> Result<bool> {
+    Ok(false)
+}
+
+/// Whether a folder can be read by others, which Symbiont refuses for its
+/// private state.
+#[cfg(unix)]
+pub fn is_open_to_others(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).is_ok_and(|m| m.is_dir() && m.permissions().mode() & 0o077 != 0)
+}
+
+#[cfg(not(unix))]
+pub fn is_open_to_others(_path: &Path) -> bool {
+    false
+}
+
+/// 24 random bytes as hex, like `openssl rand -hex 24`.
+fn secret() -> Result<String> {
+    let mut bytes = [0u8; 24];
+    fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut bytes))
+        .context("could not read random bytes for a token")?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// What holds a port on this computer, as far as can be told.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PortUse {
+    Free,
+    /// A Symbiont runtime API answers there.
+    Symbiont,
+    /// Something else listens there.
+    Other,
+}
+
+/// Looks at the port in `url`: free, a Symbiont runtime, or something else.
+/// Asks only the loopback address, without a proxy.
+pub async fn port_use(url: &str) -> PortUse {
+    let Some(port) = port_of(url) else {
+        return PortUse::Free;
+    };
+    if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+        return PortUse::Free;
+    }
+    if is_symbiont(port).await {
+        PortUse::Symbiont
+    } else {
+        PortUse::Other
+    }
+}
+
+/// Whether a Symbiont runtime API answers its health check on `port`.
+async fn is_symbiont(port: u16) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
+        return false;
+    };
+    let Ok(response) = client
+        .get(format!("http://127.0.0.1:{port}/api/v1/health"))
+        .send()
+        .await
+    else {
+        return false;
+    };
+    response
+        .json::<Value>()
+        .await
+        .is_ok_and(|body| body.get("uptime_seconds").is_some() && body.get("version").is_some())
+}
+
+/// How to move the runtime off a busy port, for a message.
+pub fn move_hint(setting: &str, port: u16) -> String {
+    let example = port_after(port);
+    format!(
+        "see what holds it with `ss -ltnp 'sport = :{port}'`; to use another port, set \
+         `{setting} = \"http://127.0.0.1:{example}\"` under [brain.symbiont] in \
+         AlwaysBot's config.toml, and `alwaysbot symbiont up` passes it on"
+    )
+}
+
+fn port_after(port: u16) -> u16 {
+    match port {
+        DEFAULT_API_PORT => 8090,
+        DEFAULT_HTTP_PORT => 8091,
+        other => other.saturating_add(10),
+    }
+}
+
+/// Starts `symbi up` in the project, in place of this program, with the
+/// ports and tokens AlwaysBot uses. Refuses to start when a port is taken.
+pub async fn up(dir: &Path, config: &Config) -> Result<()> {
+    if !dir.join("symbiont.toml").exists() {
+        bail!("no Symbiont project yet; run `alwaysbot symbiont init` first");
+    }
+    let prepared = prepare(dir, config)?;
+    for line in &prepared.lines {
+        println!("  {line}");
+    }
+    let symbiont = &config.brain.symbiont;
+    for (which, url) in [("api_url", &symbiont.api_url), ("url", &symbiont.url)] {
+        let port = port_of(url).unwrap_or_default();
+        match port_use(url).await {
+            PortUse::Free => {}
+            PortUse::Symbiont => bail!(
+                "a Symbiont runtime is already running on port {port}; stop it first \
+                 (or keep using it if it is this one)"
+            ),
+            PortUse::Other => bail!(
+                "another program uses port {port}, which `symbi up` needs; {}",
+                move_hint(which, port)
+            ),
+        }
+    }
+    match &prepared.model {
+        Some(model) => println!(
+            "Symbiont will answer with {} at {}.",
+            if model.model.is_empty() {
+                "its default model"
+            } else {
+                &model.model
+            },
+            model.base_url
+        ),
+        None => println!(
+            "Note: Symbiont has no model yet, so it cannot answer. Add one to {} \
+             (see docs/brains.md, \"Symbiont\").",
+            symbiont_env::env_file(dir).display()
+        ),
+    }
+
+    let args = up_args(symbiont);
+    println!("Starting `symbi {}` in {}", args.join(" "), dir.display());
+    let mut command = std::process::Command::new("symbi");
+    command.args(&args).current_dir(dir);
+    // A token exported for AlwaysBot is the one symbi must use too.
+    if let Some(token) = std::env::var(&symbiont.api_token_env)
+        .ok()
+        .filter(|t| !t.is_empty())
+    {
+        if std::env::var(symbiont_env::API_TOKEN).is_err() {
+            command.env(symbiont_env::API_TOKEN, token);
+        }
+    }
+    run_in_place(command)
+}
+
+#[cfg(unix)]
+fn run_in_place(mut command: std::process::Command) -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    let error = command.exec();
+    if error.kind() == std::io::ErrorKind::NotFound {
+        bail!("`symbi` is not installed; install Symbiont 3.0 and try again");
+    }
+    Err(error).context("could not start `symbi up`")
+}
+
+#[cfg(not(unix))]
+fn run_in_place(mut command: std::process::Command) -> Result<()> {
+    let status = command.status().context("could not start `symbi up`")?;
+    if !status.success() {
+        bail!("`symbi up` exited with {status}");
+    }
+    Ok(())
+}
+
+/// The start command shown after `symbiont init`.
+pub fn start_hint(dir: &Path, config: &SymbiontConfig) -> String {
+    format!(
+        "Start the runtime with:\n  alwaysbot symbiont up\n\
+         which runs `symbi {}` in {}.",
+        up_args(config).join(" "),
+        dir.display()
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn passes_ports_only_when_moved() {
+        let config = SymbiontConfig::default();
+        assert_eq!(
+            up_args(&config),
+            vec!["up", "--http.token", "env:ALWAYSBOT_SYMBIONT_TOKEN"]
+        );
+        let moved = SymbiontConfig {
+            api_url: "http://127.0.0.1:8090".into(),
+            url: "http://127.0.0.1:8091/".into(),
+            ..SymbiontConfig::default()
+        };
+        assert_eq!(
+            up_args(&moved)[3..],
+            ["--port", "8090", "--http-port", "8091"]
+        );
+    }
+
+    #[test]
+    fn prepares_tokens_model_and_private_state_once() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("symbiont.toml"), "").unwrap();
+        fs::write(dir.path().join(".env"), "SYMBIONT_MASTER_KEY=k\n").unwrap();
+        fs::create_dir_all(dir.path().join(".symbiont/audit")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(
+                dir.path().join(".symbiont"),
+                fs::Permissions::from_mode(0o755),
+            )
+            .unwrap();
+        }
+        let mut config = Config::default();
+        config.brain.direct.base_url = "http://localhost:11434/v1".into();
+        config.brain.direct.model = "qwen3:8b".into();
+        config.brain.direct.api_key_env = String::new();
+
+        let first = prepare(dir.path(), &config).unwrap();
+        let env = symbiont_env::read(&dir.path().join(".env"));
+        assert_eq!(env["SYMBIONT_MASTER_KEY"], "k");
+        assert_eq!(env["SYMBIONT_API_TOKEN"].len(), 48);
+        assert_eq!(env["ALWAYSBOT_SYMBIONT_TOKEN"].len(), 48);
+        assert_ne!(env["SYMBIONT_API_TOKEN"], env["ALWAYSBOT_SYMBIONT_TOKEN"]);
+        assert_eq!(env["OPENAI_BASE_URL"], "http://localhost:11434/v1");
+        assert_eq!(env["CHAT_MODEL"], "qwen3:8b");
+        assert_eq!(env["EMBEDDING_API_BASE_URL"], "http://localhost:11434");
+        assert_eq!(
+            symbiont_env::embedding_url(dir.path()).as_deref(),
+            Some("http://localhost:11434")
+        );
+        assert_eq!(first.model.unwrap().model, "qwen3:8b");
+        assert!(!is_open_to_others(&dir.path().join(".symbiont")));
+        assert_eq!(first.lines.len(), 4);
+
+        let second = prepare(dir.path(), &config).unwrap();
+        assert!(second.lines.is_empty());
+        assert_eq!(symbiont_env::read(&dir.path().join(".env")), env);
+    }
+
+    #[test]
+    fn a_hand_written_local_model_gets_local_embeddings() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(".env"),
+            "OPENAI_API_KEY=ollama\nOPENAI_BASE_URL=http://127.0.0.1:11434/v1\nCHAT_MODEL=m\n",
+        )
+        .unwrap();
+        let prepared = prepare(dir.path(), &Config::default()).unwrap();
+        assert!(prepared.lines.iter().any(|l| l.contains("embeddings")));
+        assert_eq!(
+            symbiont_env::embedding_url(dir.path()).as_deref(),
+            Some("http://127.0.0.1:11434")
+        );
+    }
+
+    #[test]
+    fn a_cloud_model_is_never_written_for_the_user() {
+        let mut config = Config::default();
+        config.brain.direct.base_url = "https://api.example.com/v1".into();
+        config.brain.direct.model = "big".into();
+        assert!(local_model_entries(&config).is_empty());
+        config.brain.direct.base_url = "http://127.0.0.1:11434/v1".into();
+        config.brain.direct.api_key_env = "SOME_KEY".into();
+        assert!(local_model_entries(&config).is_empty());
+    }
+
+    #[tokio::test]
+    async fn tells_a_free_port_from_a_taken_one() {
+        let held = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = held.local_addr().unwrap().port();
+        assert_eq!(
+            port_use(&format!("http://127.0.0.1:{port}")).await,
+            PortUse::Other
+        );
+        drop(held);
+        assert_eq!(
+            port_use(&format!("http://127.0.0.1:{port}")).await,
+            PortUse::Free
+        );
+    }
+}

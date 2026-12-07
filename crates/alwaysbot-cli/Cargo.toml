@@ -22,6 +22,7 @@ clap.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
 ratatui.workspace = true
+reqwest.workspace = true
 tokio.workspace = true
 toml_edit.workspace = true
 unicode-width.workspace = true

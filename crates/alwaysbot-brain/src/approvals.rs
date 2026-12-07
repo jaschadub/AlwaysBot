@@ -7,10 +7,13 @@
 //! the runtime API (`GET /api/v1/approvals`, `POST .../approve` or `.../deny`),
 //! which needs the token `symbi up` was started with in `SYMBIONT_API_TOKEN`.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use alwaysbot_core::approval::Held;
 use alwaysbot_core::config::{BrainConfig, BrainKind, SymbiontConfig};
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::symbiont_env;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
@@ -28,6 +31,9 @@ pub struct SymbiontGate {
     client: reqwest::Client,
     base: String,
     token_env: String,
+    /// The Symbiont project whose `.env` holds the token when the
+    /// environment does not.
+    project: Option<PathBuf>,
 }
 
 impl SymbiontGate {
@@ -41,17 +47,31 @@ impl SymbiontGate {
                 .unwrap_or_default(),
             base: config.api_url.trim_end_matches('/').to_string(),
             token_env: config.api_token_env.clone(),
+            project: Paths::discover().ok().map(|paths| paths.symbiont()),
         }
     }
 
+    /// Reads the token from this project's `.env` (when the environment
+    /// does not set it) instead of the one in AlwaysBot's folder.
+    pub fn with_project(mut self, project: Option<PathBuf>) -> Self {
+        self.project = project;
+        self
+    }
+
     fn token(&self) -> Result<String, String> {
+        let from_file = self.project.as_deref().and_then(|dir| {
+            symbiont_env::read(&symbiont_env::env_file(dir)).remove(symbiont_env::API_TOKEN)
+        });
         std::env::var(&self.token_env)
             .ok()
             .filter(|token| !token.is_empty())
+            .or(from_file)
+            .filter(|token| !token.is_empty())
             .ok_or_else(|| {
                 format!(
-                    "set {} to the SYMBIONT_API_TOKEN that `symbi up` was started with, \
-                     so the bot can ask you before a tool runs",
+                    "set {} to the SYMBIONT_API_TOKEN that `symbi up` was started with \
+                     (or run `alwaysbot symbiont init`, which keeps it in the Symbiont \
+                     project's .env), so the bot can ask you before a tool runs",
                     self.token_env
                 )
             })
@@ -238,7 +258,7 @@ mod tests {
             api_token_env: token_env.to_string(),
             ..SymbiontConfig::default()
         };
-        SymbiontGate::new(&config)
+        SymbiontGate::new(&config).with_project(None)
     }
 
     #[tokio::test]

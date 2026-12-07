@@ -7,8 +7,11 @@ use std::time::Duration;
 use alwaysbot_brain::ModelStatus;
 use alwaysbot_core::config::{BrainKind, Config, DirectConfig, VoiceEngine};
 use alwaysbot_core::notes::{self, Access};
+use alwaysbot_core::reach::Reach;
+use alwaysbot_core::symbiont_env;
 
 use crate::paths::Paths;
+use crate::runtime;
 use crate::scaffold;
 use crate::tools;
 
@@ -192,25 +195,57 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
                 }
             }
             let symbiont = &config.brain.symbiont;
+            check_runtime_model(report, symbiont_dir).await;
+            if runtime::is_open_to_others(&symbiont_dir.join(".symbiont")) {
+                report.note(
+                    "Symbiont's .symbiont/ folder is readable by others, so its scheduler \
+                     will not start; `alwaysbot symbiont init` fixes that",
+                );
+            }
             if listening(&symbiont.url) {
                 report.ok(&format!("Symbiont is listening at {}", symbiont.url));
             } else {
                 report.problem(&format!(
-                    "nothing is listening at {}; start it with `symbi up` in {}",
-                    symbiont.url,
-                    symbiont_dir.display()
+                    "nothing is listening at {}; start the runtime with `alwaysbot symbiont up`",
+                    symbiont.url
                 ));
             }
-            if std::env::var(&symbiont.token_env).map_or(true, |t| t.is_empty()) {
+            match runtime::port_use(&symbiont.api_url).await {
+                runtime::PortUse::Symbiont => report.ok(&format!(
+                    "Symbiont's runtime API answers at {}",
+                    symbiont.api_url
+                )),
+                runtime::PortUse::Other => report.problem(&format!(
+                    "another program holds {}, where Symbiont's runtime API belongs, so \
+                     `symbi up` stops at once; {}",
+                    symbiont.api_url,
+                    runtime::move_hint(
+                        "api_url",
+                        runtime::port_of(&symbiont.api_url).unwrap_or_default()
+                    )
+                )),
+                runtime::PortUse::Free => {}
+            }
+            if symbiont_env::lookup_in(symbiont_dir, &symbiont.token_env, &symbiont.token_env)
+                .is_none()
+            {
                 report.note(&format!(
-                    "{} is not set; requests are sent without a token",
+                    "no token in {} or the Symbiont project's .env; requests are sent \
+                     without one (`alwaysbot symbiont init` creates it)",
                     symbiont.token_env
                 ));
             }
-            if std::env::var(&symbiont.api_token_env).map_or(true, |t| t.is_empty()) {
+            if symbiont_env::lookup_in(
+                symbiont_dir,
+                &symbiont.api_token_env,
+                symbiont_env::API_TOKEN,
+            )
+            .is_none()
+            {
                 report.note(&format!(
-                    "{} is not set, so the bot cannot ask you before a tool runs and such \
-                     calls are turned down; set it to the SYMBIONT_API_TOKEN `symbi up` runs with",
+                    "no runtime API token in {} or the Symbiont project's .env, so the bot \
+                     cannot ask you before a tool runs and such calls are turned down \
+                     (`alwaysbot symbiont init` creates it)",
                     symbiont.api_token_env
                 ));
             }
@@ -246,6 +281,74 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
             }
             report.ok(&agent_model_line(config, kind));
         }
+    }
+}
+
+/// Checks the model `symbi up` will answer with, as its environment sets it.
+async fn check_runtime_model(report: &mut Report, symbiont_dir: &Path) {
+    let Some(model) = symbiont_env::runtime_model(symbiont_dir) else {
+        report.problem(&format!(
+            "Symbiont has no model, so it cannot answer; run `alwaysbot symbiont init` to give \
+             it your local one, or set OPENAI_API_KEY, OPENAI_BASE_URL and CHAT_MODEL in {}",
+            symbiont_env::env_file(symbiont_dir).display()
+        ));
+        return;
+    };
+    if model.model.is_empty() {
+        report.note(&format!(
+            "Symbiont answers through {} with its default model; set {} in its .env",
+            model.base_url, model.provider.model
+        ));
+        return;
+    }
+    report.ok(&format!(
+        "Symbiont answers with {} at {}",
+        model.model, model.base_url
+    ));
+    if Reach::of_url(&model.base_url) != Reach::ThisComputer {
+        return;
+    }
+    if let Some(url) = symbiont_env::embedding_url(symbiont_dir)
+        .filter(|url| Reach::of_url(url) != Reach::ThisComputer)
+    {
+        report.problem(&format!(
+            "Symbiont's model is on this computer but its embeddings would go to {url}; \
+             run `alwaysbot symbiont init` to keep them here too"
+        ));
+    }
+    if !listening(&model.base_url) {
+        report.problem(&format!(
+            "nothing is listening at {}, where Symbiont's model should be",
+            model.base_url
+        ));
+        return;
+    }
+    let direct = DirectConfig {
+        base_url: model.base_url.clone(),
+        model: model.model.clone(),
+        api_key_env: String::new(),
+        ..DirectConfig::default()
+    };
+    match alwaysbot_brain::model_status(&direct).await {
+        ModelStatus::Missing { available } => {
+            let mut what = format!(
+                "Symbiont's model {} is not available at {}",
+                model.model, model.base_url
+            );
+            if is_ollama(&model.base_url) {
+                what.push_str(&format!("; download it with `ollama pull {}`", model.model));
+            }
+            if !available.is_empty() {
+                let shown: Vec<&str> = available.iter().take(6).map(String::as_str).collect();
+                what.push_str(&format!(
+                    ", or set {} in its .env to one it has: {}",
+                    model.provider.model,
+                    shown.join(", ")
+                ));
+            }
+            report.problem(&what);
+        }
+        ModelStatus::Available | ModelStatus::Unknown(_) => {}
     }
 }
 
