@@ -15,7 +15,7 @@
 | Menu bar icon | The tray menu sits in the menu bar; the app has no Dock icon |
 | Hotkey (`voice.hotkey`, default `ctrl+alt+space`, which is Control-Option-Space) | Works without any extra permission |
 | Microphone, wake word, Whisper, echo cancelling | Built in; macOS asks for the microphone the first time |
-| Muting during calls (`voice.call_mute`) | Notices a call when another program records from the microphone, on macOS 14 or newer. A camera used without the microphone is not noticed |
+| Muting during calls (`voice.mute_during_calls`) | Notices a call when another program records from the microphone, on macOS 14 or newer. A camera used without the microphone is not noticed |
 | Finishing a thought, noise mid-sentence, the mic test | Same as on Linux |
 | Pet stunts and their switches | Same as on Linux |
 | Sound devices | Every input and output Core Audio sees can be picked in Settings |
