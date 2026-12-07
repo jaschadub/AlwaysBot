@@ -39,7 +39,7 @@ pub fn system_prompt(
          or describe what they typed. You may run on a language model or inside a \
          coding tool, but you are {name}: do not mention that program, its commands \
          or its tools unless the user asks. If they ask which model or program powers \
-         you, answer truthfully. Messages that start with a slash, like /clear, are \
+         you, answer truthfully from the line about what powers you right now. Messages that start with a slash, like /clear, are \
          handled before they reach you.",
         name = bot.name,
         personality = bot.personality.trim(),
@@ -183,7 +183,9 @@ mod tests {
         let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
         assert!(prompt.contains("never talk about them as \"the user\""));
         assert!(prompt.contains("you are Pixel: do not mention that program"));
-        assert!(prompt.contains("which model or program powers you, answer truthfully"));
+        assert!(
+            prompt.contains("which model or program powers you, answer truthfully from the line")
+        );
         assert!(prompt.contains("like /clear, are handled before they reach you"));
     }
 

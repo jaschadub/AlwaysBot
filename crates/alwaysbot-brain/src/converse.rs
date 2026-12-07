@@ -156,6 +156,7 @@ pub async fn take_turn(
             history,
             user: user.clone(),
             question_only: Some(Box::new(question_only(config, &now, user))),
+            self_report: true,
         };
 
         let (sink, mut chunks) = unbounded_channel::<String>();
@@ -244,6 +245,7 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
         history: Vec::new(),
         user,
         question_only: None,
+        self_report: true,
     }
 }
 
@@ -289,6 +291,7 @@ pub async fn summarise_session(
         // A summary is made of the conversation itself, so it is never sent
         // to a fallback in the cloud.
         question_only: None,
+        self_report: false,
     };
     let (sink, _chunks) = unbounded_channel();
     let summary = brain.reply(&request, &sink).await?;

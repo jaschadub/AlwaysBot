@@ -239,14 +239,25 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
     .map_err(|e| e.to_string())?
 }
 
-/// Saves the settings and restarts the bot's engine with them.
+/// Saves the settings and restarts the bot's engine with them. `loaded` is
+/// what the window was filled with: only what the user changed since then
+/// is written, so a change made elsewhere meanwhile, such as a model picked
+/// in the welcome window, is not undone.
 #[tauri::command]
 fn save_settings(
     app: AppHandle,
     link: State<'_, Link>,
     settings: Settings,
+    loaded: Option<Settings>,
 ) -> Result<bool, String> {
     let (paths, mut config) = load_config()?;
+    let settings = match loaded {
+        Some(loaded) => {
+            let current = Settings::from_config(&config).with_permissions(&paths);
+            settings.edits_over(&loaded, &current)?
+        }
+        None => settings,
+    };
     let before_character = config.bot.character.clone();
     settings.apply(&mut config)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
@@ -325,6 +336,9 @@ fn setup_finish(app: AppHandle, choice: setup::SetupChoice) -> Result<(), String
     setup::apply(&mut config, &choice, chrono::Local::now().date_naive())?;
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     app.state::<Link>().tell(Command::Reload);
+    // An open settings window shows the new brain and model, and does not
+    // save the old ones back.
+    let _ = app.emit_to("settings", "config-changed", ());
     if let Some(window) = app.get_webview_window("setup") {
         let _ = window.close();
     }

@@ -408,6 +408,7 @@ pub async fn say_hello(config: &DirectConfig, name: &str) -> Result<String, Stri
         history: Vec::new(),
         user: "Say hello and tell me your name.".to_string(),
         question_only: None,
+        self_report: false,
     };
     let (sink, _drain) = unbounded_channel();
     let text = brain
