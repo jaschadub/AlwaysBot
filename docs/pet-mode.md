@@ -22,8 +22,12 @@ surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;
 spin, bounce, wiggle and wink work with the whole body too. The chat opens
 above the pet, or below it when the pet is near the top of the screen, and
-stays open until you close it or click the pet again. The pet follows the
-desktop's light or dark setting like the window does.
+stays open until you close it or click the pet again. Drag the small handle
+on the chat's free edge (the top when the chat is above the pet, the bottom
+when it is below) to make it taller or shorter, up to the edge of the screen;
+double-click the handle for the usual size. The height is remembered in
+`pet-chat-height` in AlwaysBot's folder. The pet follows the desktop's light
+or dark setting like the window does.
 
 How active it is is up to you: the "How active" slider in the settings
 window's Pet section (or `pet_activity = 1` to `5` under `[bot]` in the

@@ -715,8 +715,58 @@ body.pet-page {
 #panel.bubble-only #log,
 #panel.bubble-only #suggest,
 #panel.bubble-only #form,
-#panel.bubble-only #tools {
+#panel.bubble-only #tools,
+#panel.bubble-only #grip {
   display: none;
+}
+/* The handle that makes the open chat taller or shorter, on its free edge:
+   the top when the chat is above the pet, the bottom when below. */
+#grip {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  width: 64px;
+  height: 10px;
+  translate: -50% 0;
+  cursor: ns-resize;
+  touch-action: none;
+}
+#grip::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 36px;
+  height: 4px;
+  translate: -50% 0;
+  border-radius: 2px;
+  background: var(--dim);
+  opacity: 0.45;
+  transition: opacity 0.15s;
+}
+#grip:hover::before,
+#panel.resizing #grip::before {
+  opacity: 0.9;
+}
+#panel.below #grip {
+  top: auto;
+  bottom: 0;
+}
+#panel.resizing,
+#panel.resizing * {
+  cursor: ns-resize;
+  user-select: none;
+}
+/* A height the user chose: the log takes what the rest leaves. */
+#panel.sized {
+  height: var(--chat-height);
+}
+#panel.sized #log {
+  flex: 1 1 auto;
+  max-height: none;
+}
+#panel.sized #log:empty {
+  display: flex;
 }
 #status {
   margin: 0;
