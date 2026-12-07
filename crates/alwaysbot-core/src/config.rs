@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::dnd::QuietHours;
 use crate::notes::Vault;
+use crate::reach::Reach;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -187,6 +188,9 @@ pub struct BrainConfig {
     pub kind: BrainKind,
     /// Used when the main brain cannot be reached. Off unless set.
     pub fallback: Option<BrainKind>,
+    /// What the fallback is sent when it runs in the cloud and the main
+    /// brain does not: by default just the question.
+    pub cloud_fallback: CloudFallback,
     /// Seconds to wait for a reply before giving up.
     pub timeout_seconds: u64,
     pub symbiont: SymbiontConfig,
@@ -203,6 +207,7 @@ impl Default for BrainConfig {
             // which brings tools under the user's policy, is a choice.
             kind: BrainKind::Direct,
             fallback: None,
+            cloud_fallback: CloudFallback::default(),
             timeout_seconds: 120,
             symbiont: SymbiontConfig::default(),
             direct: DirectConfig::default(),
@@ -214,6 +219,36 @@ impl Default for BrainConfig {
 }
 
 impl BrainConfig {
+    /// Where a brain runs: the `reach` line of its table when there is one,
+    /// otherwise read from its address. Coding agents run on their maker's
+    /// service.
+    pub fn reach(&self, kind: BrainKind) -> Reach {
+        match kind {
+            BrainKind::Symbiont => self
+                .symbiont
+                .reach
+                .unwrap_or_else(|| Reach::of_url(&self.symbiont.url)),
+            BrainKind::Direct => self
+                .direct
+                .reach
+                .unwrap_or_else(|| Reach::of_url(&self.direct.base_url)),
+            BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => self
+                .cli_agent(kind)
+                .and_then(|agent| agent.reach)
+                .unwrap_or(Reach::Cloud),
+        }
+    }
+
+    /// Whether a turn that falls back goes from a brain off the cloud to
+    /// one in it, so [`BrainConfig::cloud_fallback`] applies.
+    pub fn fallback_leaves_home(&self) -> bool {
+        self.fallback.is_some_and(|fallback| {
+            fallback != self.kind
+                && self.reach(fallback) == Reach::Cloud
+                && self.reach(self.kind) != Reach::Cloud
+        })
+    }
+
     pub fn cli_agent(&self, kind: BrainKind) -> Option<&CliAgentConfig> {
         match kind {
             BrainKind::ClaudeCode => Some(&self.claude_code),
@@ -282,6 +317,67 @@ impl BrainConfig {
     }
 }
 
+/// What a fallback brain in the cloud is sent when the main brain, which is
+/// not in the cloud, cannot be reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CloudFallback {
+    /// Only what the user just said, with the bot's name, personality and
+    /// the time: no memory, notes, earlier conversation or location.
+    #[default]
+    JustTheQuestion,
+    /// The same request the main brain would have had.
+    Everything,
+    /// Nothing: the turn fails as if no fallback were set.
+    Never,
+}
+
+impl CloudFallback {
+    pub const ALL: [CloudFallback; 3] = [
+        CloudFallback::JustTheQuestion,
+        CloudFallback::Everything,
+        CloudFallback::Never,
+    ];
+
+    /// What happens, in a few words, for status lines.
+    pub fn describe(self) -> &'static str {
+        match self {
+            CloudFallback::JustTheQuestion => {
+                "it gets just the question, without memory, notes, location or the \
+                 conversation so far"
+            }
+            CloudFallback::Everything => {
+                "it gets everything the main brain would, including memory, notes, \
+                 location and the conversation so far"
+            }
+            CloudFallback::Never => "it is never used",
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CloudFallback::JustTheQuestion => "just-the-question",
+            CloudFallback::Everything => "everything",
+            CloudFallback::Never => "never",
+        }
+    }
+}
+
+impl std::str::FromStr for CloudFallback {
+    type Err = ConfigError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        CloudFallback::ALL
+            .into_iter()
+            .find(|c| c.as_str() == s.trim())
+            .ok_or_else(|| {
+                ConfigError::Invalid(format!(
+                    "'{s}' is not one of just-the-question, everything, never"
+                ))
+            })
+    }
+}
+
 /// A model name goes to the agent as one argument. It must not look like an
 /// option, so a name cannot switch on something else in the agent.
 pub fn validate_model(name: &str) -> Result<(), ConfigError> {
@@ -322,6 +418,11 @@ pub struct SymbiontConfig {
     /// Seconds the bot waits for an answer before a held tool call counts as
     /// refused.
     pub ask_seconds: u64,
+    /// Where the model behind `symbi up` runs. AlwaysBot only sees the
+    /// runtime's address, so set this to `cloud` when `symbi up` was given
+    /// a cloud model.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
 }
 
 impl Default for SymbiontConfig {
@@ -333,6 +434,7 @@ impl Default for SymbiontConfig {
             api_url: "http://127.0.0.1:8080".to_string(),
             api_token_env: "ALWAYSBOT_SYMBIONT_API_TOKEN".to_string(),
             ask_seconds: 60,
+            reach: None,
         }
     }
 }
@@ -359,6 +461,10 @@ pub struct DirectConfig {
     pub api_key_env: String,
     #[serde(serialize_with = "tidy")]
     pub temperature: f32,
+    /// Where the endpoint runs, for an address that does not show it, such
+    /// as a name of your own server that public DNS resolves.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
 }
 
 impl Default for DirectConfig {
@@ -368,6 +474,7 @@ impl Default for DirectConfig {
             model: "gemma4:12b".to_string(),
             api_key_env: String::new(),
             temperature: 0.7,
+            reach: None,
         }
     }
 }
@@ -390,6 +497,10 @@ pub struct CliAgentConfig {
     pub command: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Where the agent's model runs. Coding agents count as the cloud unless
+    /// this says otherwise, for one pointed at a model of your own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reach: Option<Reach>,
 }
 
 /// A model a coding agent offers, for pickers: the name passed to the agent
@@ -441,6 +552,7 @@ impl CliAgentConfig {
         Self {
             command: args.iter().map(|a| (*a).to_string()).collect(),
             model: Some(model.to_string()),
+            reach: None,
         }
     }
 
@@ -553,6 +665,14 @@ pub struct SpeechServerConfig {
     pub sample_rate: u32,
     /// Environment variable that holds an API key, for servers that want one.
     pub api_key_env: Option<String>,
+}
+
+impl SpeechServerConfig {
+    /// Where the speech server runs. The bot's replies are sent there to be
+    /// spoken.
+    pub fn reach(&self) -> Reach {
+        Reach::of_url(&self.url)
+    }
 }
 
 impl Default for SpeechServerConfig {
@@ -1016,6 +1136,61 @@ mod tests {
         old.claude_code.model = None;
         old.set_model(BrainKind::ClaudeCode, "haiku").unwrap();
         assert_eq!(old.claude_code.model, None);
+    }
+
+    #[test]
+    fn where_each_brain_runs() {
+        let mut brain = BrainConfig::default();
+        assert_eq!(brain.reach(BrainKind::Symbiont), Reach::ThisComputer);
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::ThisComputer);
+        for kind in [BrainKind::ClaudeCode, BrainKind::Codex, BrainKind::Cursor] {
+            assert_eq!(brain.reach(kind), Reach::Cloud);
+        }
+        brain.direct.base_url = "http://192.168.1.9:11434/v1".to_string();
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::MyServer);
+        brain.direct.base_url = "https://api.openai.com/v1".to_string();
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::Cloud);
+        // The file's own word wins over the address.
+        brain.direct.reach = Some(Reach::MyServer);
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::MyServer);
+        brain.symbiont.reach = Some(Reach::Cloud);
+        assert_eq!(brain.reach(BrainKind::Symbiont), Reach::Cloud);
+        assert_eq!(SpeechServerConfig::default().reach(), Reach::ThisComputer);
+    }
+
+    #[test]
+    fn only_a_handoff_from_home_to_the_cloud_counts_as_leaving() {
+        let mut brain = BrainConfig {
+            kind: BrainKind::Symbiont,
+            ..Default::default()
+        };
+        assert!(!brain.fallback_leaves_home());
+        brain.fallback = Some(BrainKind::ClaudeCode);
+        assert!(brain.fallback_leaves_home());
+        brain.fallback = Some(BrainKind::Direct);
+        assert!(!brain.fallback_leaves_home(), "local to local");
+        brain.direct.base_url = "https://api.openai.com/v1".to_string();
+        assert!(brain.fallback_leaves_home(), "local to a cloud API");
+        brain.kind = BrainKind::Codex;
+        brain.fallback = Some(BrainKind::ClaudeCode);
+        assert!(!brain.fallback_leaves_home(), "cloud to cloud");
+    }
+
+    #[test]
+    fn reach_and_cloud_fallback_are_read_from_the_file() {
+        let config: Config = toml::from_str(
+            "[brain]\ncloud_fallback = \"never\"\n\
+             [brain.direct]\nreach = \"my-server\"\n\
+             [brain.codex]\nreach = \"this-computer\"\n",
+        )
+        .unwrap();
+        assert_eq!(config.brain.cloud_fallback, CloudFallback::Never);
+        assert_eq!(config.brain.direct.reach, Some(Reach::MyServer));
+        assert_eq!(config.brain.reach(BrainKind::Codex), Reach::ThisComputer);
+        // Unset, nothing new is written to the file.
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!text.contains("reach"), "{text}");
+        assert!(text.contains("cloud_fallback = \"just-the-question\""));
     }
 
     #[test]

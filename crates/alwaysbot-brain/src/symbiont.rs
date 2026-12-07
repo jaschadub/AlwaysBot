@@ -156,6 +156,7 @@ mod tests {
             system: "You are Pixel.".to_string(),
             history: Vec::new(),
             user: "hi".to_string(),
+            ..Default::default()
         }
     }
 

@@ -283,9 +283,15 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) {
         voice.engine != VoiceEngine::Piper && alwaysbot_audio::server::reachable(server);
     if server_answers {
         report.ok(&format!(
-            "voice: speech server at {} ({}, {})",
-            server.url, server.model, server.voice
+            "voice: speech server at {} ({}, {}; runs {})",
+            server.url,
+            server.model,
+            server.voice,
+            server.reach().place()
         ));
+        if server.reach() == alwaysbot_core::reach::Reach::Cloud {
+            report.note("the bot's replies are sent to that speech server to be spoken");
+        }
         return;
     }
     if voice.engine == VoiceEngine::Server {
@@ -333,11 +339,28 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         report.note("no configuration yet; run `alwaysbot init` (defaults are in use)");
     }
 
-    println!("Main brain: {}", config.brain.kind.as_str());
-    check_brain(&mut report, config, config.brain.kind, &paths.symbiont()).await;
-    if let Some(fallback) = config.brain.fallback {
-        println!("Fallback brain: {}", fallback.as_str());
+    let brain = &config.brain;
+    println!(
+        "Main brain: {} (runs {})",
+        brain.kind.as_str(),
+        brain.reach(brain.kind).place()
+    );
+    check_brain(&mut report, config, brain.kind, &paths.symbiont()).await;
+    if let Some(fallback) = brain.fallback {
+        println!(
+            "Fallback brain: {} (runs {})",
+            fallback.as_str(),
+            brain.reach(fallback).place()
+        );
         check_brain(&mut report, config, fallback, &paths.symbiont()).await;
+        if brain.fallback_leaves_home() {
+            report.note(&format!(
+                "the fallback runs in the cloud; when the main brain is down, {} \
+                 (brain.cloud_fallback = \"{}\")",
+                brain.cloud_fallback.describe(),
+                brain.cloud_fallback.as_str()
+            ));
+        }
     }
 
     println!("Notes");

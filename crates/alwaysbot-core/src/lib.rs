@@ -20,6 +20,7 @@ pub mod permissions;
 pub mod persona;
 pub mod presence;
 pub mod prompt;
+pub mod reach;
 pub mod reply;
 pub mod roam;
 pub mod state;

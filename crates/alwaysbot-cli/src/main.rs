@@ -15,7 +15,7 @@ use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use alwaysbot_core::config::{validate_name, BrainKind, Config};
+use alwaysbot_core::config::{validate_name, BrainKind, CloudFallback, Config};
 use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
 use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::persona::Persona;
@@ -217,6 +217,10 @@ enum BrainAction {
         #[arg(long)]
         no_fallback: bool,
     },
+    /// Choose what a fallback in the cloud is sent when the main brain runs
+    /// on this computer or your own server: just-the-question (the
+    /// default), everything, or never
+    CloudFallback { choice: CloudFallback },
     /// Choose the model a coding agent brain uses, such as haiku or sonnet
     /// for Claude Code
     Model {
@@ -631,6 +635,10 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
             set_brain(&mut config, kind, fallback, no_fallback);
             config.save(&paths.config())?;
         }
+        BrainAction::CloudFallback { choice } => {
+            config.brain.cloud_fallback = choice;
+            config.save(&paths.config())?;
+        }
         BrainAction::Model {
             name,
             brain,
@@ -658,9 +666,26 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
             changed_model = Some(kind);
         }
     }
-    let fallback = config.brain.fallback.map_or("none", BrainKind::as_str);
-    println!("Main brain: {}", config.brain.kind.as_str());
-    println!("Fallback brain: {fallback}");
+    let brain = &config.brain;
+    println!(
+        "Main brain: {} (runs {})",
+        brain.kind.as_str(),
+        brain.reach(brain.kind).place()
+    );
+    match brain.fallback {
+        Some(fallback) => println!(
+            "Fallback brain: {} (runs {})",
+            fallback.as_str(),
+            brain.reach(fallback).place()
+        ),
+        None => println!("Fallback brain: none"),
+    }
+    if brain.fallback_leaves_home() {
+        println!(
+            "When the main brain is down, {}.",
+            brain.cloud_fallback.describe()
+        );
+    }
     let mut shown = Vec::new();
     for kind in [
         Some(config.brain.kind),

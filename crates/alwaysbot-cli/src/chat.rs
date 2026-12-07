@@ -23,7 +23,7 @@ async fn say(
     let name = &config.bot.name;
     let mut started = false;
     let mut mood = None;
-    let events = take_turn(brain, memory, config, session, text, |event| match event {
+    let outcome = take_turn(brain, memory, config, session, text, |event| match event {
         ReplyEvent::Mood(m) => mood = Some(*m),
         ReplyEvent::Sentence(sentence) => {
             if !started {
@@ -42,13 +42,16 @@ async fn say(
     if started {
         println!();
     }
-    for event in &events {
+    for event in &outcome.events {
         match event {
             ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
             ReplyEvent::Forget(what) => println!("  (forgot: {what})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
             ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
         }
+    }
+    if let Some(origin) = outcome.origin.filter(|o| o.left_this_computer()) {
+        println!("  (answered by {})", origin.label());
     }
     Ok(())
 }
@@ -71,8 +74,9 @@ pub async fn interactive(
     let session = Uuid::new_v4().to_string();
     let name = &config.bot.name;
     println!(
-        "Chatting with {name} through the {} brain. Type /quit to leave.",
-        brain.name()
+        "Chatting with {name} through the {} brain, which runs {}. Type /quit to leave.",
+        brain.name(),
+        brain.reach().place()
     );
 
     let mut exchanges = 0;

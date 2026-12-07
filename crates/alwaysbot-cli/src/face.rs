@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::Brain;
+use alwaysbot_brain::Origin;
 use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::dnd;
 use alwaysbot_core::face::{self, Pose};
@@ -243,6 +244,13 @@ impl App {
         self.streaming = false;
         if let Some(error) = error {
             self.note(format!("{} could not answer: {error}", self.name));
+        }
+    }
+
+    /// Says where the reply came from when that was not this computer.
+    pub fn on_answered_by(&mut self, origin: Option<&Origin>) {
+        if let Some(origin) = origin.filter(|o| o.left_this_computer()) {
+            self.note(format!("answered by {}", origin.label()));
         }
     }
 
@@ -530,11 +538,11 @@ fn toggle_dnd(paths: &Paths) -> std::io::Result<()> {
     dnd::toggle(&paths.dnd())
 }
 
-type Turn<'a> = Pin<Box<dyn Future<Output = Result<(), TurnError>> + 'a>>;
+type Turn<'a> = Pin<Box<dyn Future<Output = Result<Option<Origin>, TurnError>> + 'a>>;
 type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
 
 /// Waits for the running reply, or forever when there is none.
-async fn finished(turn: &mut Option<Turn<'_>>) -> Result<(), TurnError> {
+async fn finished(turn: &mut Option<Turn<'_>>) -> Result<Option<Origin>, TurnError> {
     match turn {
         Some(turn) => turn.as_mut().await,
         None => std::future::pending().await,
@@ -613,7 +621,7 @@ async fn event_loop<B: Backend>(
                 let _ = sink.send(event.clone());
             })
             .await
-            .map(|_| ())
+            .map(|outcome| outcome.origin)
         })
     };
 
@@ -658,9 +666,10 @@ async fn event_loop<B: Backend>(
                 }
                 spoken_turn = false;
                 match result {
-                    Ok(()) => {
+                    Ok(origin) => {
                         exchanges += 1;
                         app.on_turn_done(None);
+                        app.on_answered_by(origin.as_ref());
                     }
                     Err(e) => app.on_turn_done(Some(e.to_string())),
                 }

@@ -219,6 +219,18 @@ Check current model listings before changing the default; they move fast.
   agent is offered when installed but never picked for the user, since it
   is not local. `BrainConfig`'s default is `direct`; a file that names no
   brain still means Symbiont (`names_brain`), so older files keep working.
+- Local and cloud boundary: `alwaysbot-core/src/reach.rs` sorts an address
+  into this computer, my server or cloud without any lookup (unknown counts
+  as cloud); `BrainConfig::reach` applies a table's `reach` override, and
+  coding agents are cloud. `take_turn` builds every request twice: the full
+  one and `BrainRequest::question_only` (persona, clock and the question;
+  no facts, summaries, notes, history or location). `FallbackBrain` sends a
+  fallback that leaves home (`BrainConfig::fallback_leaves_home`) only what
+  `brain.cloud_fallback` allows, and a request without a plain version
+  (session summaries) never. Brains report who answered through
+  `Brain::answer`; front ends show `Origin::label`. Anything new that sends
+  user context somewhere must go through the same check, and its tests must
+  say what is and is not sent.
 - Do not copy code from other projects without checking the license.
 
 ## Git
