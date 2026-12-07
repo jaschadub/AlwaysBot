@@ -315,6 +315,10 @@ Check current model listings before changing the default; they move fast.
   chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
+  The pet's speech bubble stays until the reply is complete and the voice
+  has stopped (the face's `talking`, which with a voice is true exactly
+  while it plays), then lingers briefly; a reply that was only shown stays
+  for a reading time by length (`pet.js`, `fadeBubble`).
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and

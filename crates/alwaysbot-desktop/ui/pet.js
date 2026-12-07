@@ -24,6 +24,7 @@
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const say = document.getElementById("say");
+  const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
   const sendButton = document.getElementById("send");
@@ -33,7 +34,13 @@
 
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
   const KEEP_LINES = 8;
-  const BUBBLE_SECONDS = 8;
+  // How long the bubble stays once a reply is over. After a spoken reply it
+  // lingers a moment past the end of the voice; a reply that was only shown
+  // gets time to be read, longer for a longer reply.
+  const LINGER_MS = 2500;
+  const READ_MIN_MS = 8000;
+  const READ_MAX_MS = 30000;
+  const READ_MS_PER_WORD = 250;
 
   let view = null;
   // The engine's last face; the pet's own act can override its mood.
@@ -43,6 +50,11 @@
   let chatOpen = false;
   let speaking = false;
   let bubbleTimer = null;
+  // The reply's text is all in; the bubble waits only for the voice.
+  let replyDone = false;
+  // The bot's voice played this reply, or is playing it now.
+  let voiced = false;
+  let playing = false;
   let streaming = null;
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
@@ -110,6 +122,8 @@
     if (!chatOpen) return;
     chatOpen = false;
     call("pet_chat", { open: false });
+    // A reply that ended while the chat was open goes now, not never.
+    fadeBubble();
     showPanel();
   }
 
@@ -143,24 +157,59 @@
   }
 
   function showBubble() {
+    if (!speaking || replyDone) {
+      // A new reply, perhaps while the last one still lingers.
+      replyDone = false;
+      voiced = playing;
+    }
     speaking = true;
     clearTimeout(bubbleTimer);
     showPanel();
   }
 
+  // Whether the bot's voice is playing now. With a voice the mouth moves
+  // exactly while it plays (presence.rs); without one it is only drawn.
+  function voicePlaying(face) {
+    return Boolean(face?.talking && face.voice?.voiced && !face.voice.muted && !face.text_only);
+  }
+
+  // Hides the bubble once the reply is complete and the voice has stopped:
+  // after it was said to the end, talked over or stopped.
   function fadeBubble() {
     clearTimeout(bubbleTimer);
+    if (!speaking || !replyDone || playing) return;
+    let wait = LINGER_MS;
+    if (!voiced) {
+      const words = say.textContent.split(/\s+/).filter(Boolean).length;
+      wait = Math.min(READ_MAX_MS, Math.max(READ_MIN_MS, words * READ_MS_PER_WORD));
+    }
     bubbleTimer = setTimeout(() => {
       speaking = false;
       showPanel();
-    }, BUBBLE_SECONDS * 1000);
+    }, wait);
   }
+
+  // A fade at the top of the bubble while part of the reply is scrolled out
+  // of sight above, as on the face's bubble.
+  function markSay() {
+    say.classList.toggle("more-above", say.scrollTop > 1);
+  }
+  say.addEventListener("scroll", markSay);
+  new ResizeObserver(markSay).observe(say);
+  say.title = "Open the chat to read the whole answer";
+  say.addEventListener("click", () => {
+    // Selecting text is not a click to open.
+    if (String(window.getSelection())) return;
+    openChat();
+  });
 
   function showChat(event) {
     switch (event.kind) {
       case "you":
         streaming = null;
         say.textContent = "";
+        sayView.jump();
+        markSay();
         addLine("you", event.text);
         logView.jump();
         break;
@@ -171,9 +220,10 @@
           streaming = addLine("bot", event.text);
         }
         say.textContent = streaming.textContent;
-        say.scrollTop = say.scrollHeight;
         logView.update();
         showBubble();
+        sayView.update();
+        markSay();
         break;
       case "note":
         streaming = null;
@@ -202,6 +252,7 @@
         break;
       case "done":
         streaming = null;
+        replyDone = true;
         fadeBubble();
         break;
     }
@@ -238,6 +289,12 @@
 
   function showFace(next) {
     bot = next;
+    const nowPlaying = voicePlaying(next);
+    if (nowPlaying !== playing) {
+      playing = nowPlaying;
+      if (playing && speaking) voiced = true;
+      fadeBubble();
+    }
     drawFace();
     nameLabel.textContent = next.name;
     document.title = next.name;
