@@ -194,9 +194,12 @@ PulseAudio, which is nearly every desktop, the sound server shares the
 devices between programs and decides which one is used: choose the
 microphone and speakers in your desktop's sound settings (`pavucontrol`, or
 `wpctl status` and `wpctl set-default <id>`) and leave `input_device` and
-`output_device` unset. A sound card named directly is usually busy there.
-Should a named device not be available, the bot says so and uses the default
-instead of going silent.
+`output_device` unset. A sound card named directly (`hw:` or `plughw:`)
+allows only one program there: AlwaysBot would take it away from the sound
+server and every other program, so `doctor` warns about such a name and the
+settings put the system default back when saved. Should a named device not
+be available, or be busy, the bot says so and uses the default instead of
+going silent.
 
 Without a sound server, `alwaysbot devices` lists the sound cards under
 readable names and shows the line to put under `[voice]`, such as

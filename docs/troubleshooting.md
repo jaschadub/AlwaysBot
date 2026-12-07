@@ -37,6 +37,13 @@ problems that stop the bot from answering at all.
 
 - Pick the microphone in your desktop's sound settings and leave
   `input_device` unset; see [Voice](voice.md#microphone-and-speakers).
+- "The microphone is in use by another program" (ALSA's `Device or resource
+  busy`, or `snd_pcm_prepare ... I/O error (5)`): a sound card named directly,
+  such as `input_device = "plughw:CARD=B101,DEV=0"`, allows one program at a
+  time. Under PipeWire or PulseAudio remove that line (`doctor` warns about
+  it, and saving the settings puts the system default back) and choose the
+  microphone in your desktop's sound settings. A busy named microphone is
+  replaced by the default with a note.
 - Lower `speech_level` under `[voice]` if it does not hear you; raise
   `wake_threshold` if it wakes by accident. Training the wake word again
   (`alwaysbot wake train`) in the room you use it in helps too.

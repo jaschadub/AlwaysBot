@@ -122,6 +122,9 @@ pub struct Choices {
     pub speakers: Vec<Choice>,
     /// The sound server that decides which devices are used, when one runs.
     pub sound_server: Option<&'static str>,
+    /// Says that a sound card named directly in the file will be replaced
+    /// by the system default on saving, and why.
+    pub device_notice: Option<String>,
     pub languages: Vec<Choice>,
     /// The permissions presets; empty when there is no Symbiont project.
     pub permissions: Vec<Choice>,
@@ -295,7 +298,15 @@ fn piper_choices(default: &Path, found: Vec<PathBuf>, current: &str) -> Vec<Choi
     with_current(choices, current, || piper_label(Path::new(current)))
 }
 
-fn device_choices(devices: &[alwaysbot_audio::devices::AudioDevice], current: &str) -> Vec<Choice> {
+/// The entries of a device picker. With a sound server (`shared`), a sound
+/// card named directly in the file is left out, so the picker shows the
+/// system default and saving puts that back: such a name takes the device
+/// away from the sound server and every other program.
+fn device_choices(
+    devices: &[alwaysbot_audio::devices::AudioDevice],
+    current: &str,
+    shared: bool,
+) -> Vec<Choice> {
     let mut choices = vec![Choice::new("", alwaysbot_audio::devices::SYSTEM_DEFAULT)];
     choices.extend(
         devices
@@ -310,9 +321,33 @@ fn device_choices(devices: &[alwaysbot_audio::devices::AudioDevice], current: &s
     {
         return choices;
     }
+    if shared && alwaysbot_audio::devices::addresses_card(current) {
+        return choices;
+    }
     with_current(choices, current, || {
         format!("{current} (may not be available)")
     })
+}
+
+/// The notice for sound cards named directly while a sound server runs.
+fn card_notice(server: &str, voice: &alwaysbot_core::config::VoiceConfig) -> Option<String> {
+    let named: Vec<&str> = [
+        voice.input_device.as_deref(),
+        voice.output_device.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|name| alwaysbot_audio::devices::addresses_card(name))
+    .collect();
+    if named.is_empty() {
+        return None;
+    }
+    Some(format!(
+        "Your configuration names {} directly. That takes the device away from {server}, so \
+         other programs lose it and AlwaysBot cannot use it twice. Saving sets it back to the \
+         system default; choose the device in your desktop's sound settings instead.",
+        named.join(" and ")
+    ))
 }
 
 /// The value a device picker shows for what the configuration holds.
@@ -320,7 +355,8 @@ fn device_value(choices: &[Choice], configured: &str) -> String {
     choices
         .iter()
         .find(|choice| choice.value == configured || choice.label.eq_ignore_ascii_case(configured))
-        .map_or_else(|| configured.to_string(), |choice| choice.value.clone())
+        // Left out on purpose (see `device_choices`): the system default.
+        .map_or_else(String::new, |choice| choice.value.clone())
 }
 
 fn language_choices(current: &str) -> Vec<Choice> {
@@ -493,11 +529,16 @@ impl Choices {
             microphones: device_choices(
                 &devices.inputs,
                 voice.input_device.as_deref().unwrap_or_default(),
+                devices.sound_server.is_some(),
             ),
             speakers: device_choices(
                 &devices.outputs,
                 voice.output_device.as_deref().unwrap_or_default(),
+                devices.sound_server.is_some(),
             ),
+            device_notice: devices
+                .sound_server
+                .and_then(|server| card_notice(server, voice)),
             sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
             permissions: permission_choices(&paths.symbiont()),
@@ -845,7 +886,7 @@ mod tests {
                 label: "USB Webcam".to_string(),
             },
         ];
-        let choices = device_choices(&devices, "");
+        let choices = device_choices(&devices, "", false);
         assert_eq!(choices[0], Choice::new("", "System default"));
         assert_eq!(
             choices[1],
@@ -854,18 +895,45 @@ mod tests {
         assert_eq!(choices.len(), 2);
 
         // A device named the readable way in the file selects its entry.
-        let by_label = device_choices(&devices, "usb webcam");
+        let by_label = device_choices(&devices, "usb webcam", false);
         assert_eq!(by_label.len(), 2);
         assert_eq!(
             device_value(&by_label, "usb webcam"),
             "plughw:CARD=Webcam,DEV=0"
         );
 
-        let gone = device_choices(&devices, "plughw:CARD=Old,DEV=0");
+        let gone = device_choices(&devices, "plughw:CARD=Old,DEV=0", false);
         assert_eq!(
             gone[2].label,
             "plughw:CARD=Old,DEV=0 (may not be available)"
         );
+    }
+
+    #[test]
+    fn a_card_named_directly_is_not_kept_under_a_sound_server() {
+        use alwaysbot_audio::devices::AudioDevice;
+        let devices = vec![AudioDevice {
+            name: String::new(),
+            label: "System default".to_string(),
+        }];
+        let brio = "plughw:CARD=B101,DEV=0";
+        let choices = device_choices(&devices, brio, true);
+        assert_eq!(choices, [Choice::new("", "System default")]);
+        // The picker shows the default, so saving writes it back.
+        assert_eq!(device_value(&choices, brio), "");
+        // Other names are still kept.
+        assert_eq!(device_choices(&devices, "pulse", true).len(), 2);
+
+        let voice = alwaysbot_core::config::VoiceConfig {
+            input_device: Some(brio.to_string()),
+            ..Default::default()
+        };
+        let notice = card_notice("PipeWire", &voice).unwrap();
+        assert!(
+            notice.contains(brio) && notice.contains("PipeWire"),
+            "{notice}"
+        );
+        assert!(card_notice("PipeWire", &Default::default()).is_none());
     }
 
     #[test]
