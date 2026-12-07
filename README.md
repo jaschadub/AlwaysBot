@@ -142,7 +142,7 @@ Inspired by [desktop-ai-buddy](https://github.com/gtradigo/desktop-ai-buddy).
 
 ## License
 
-Copyright 2026 [Jascha Wanger](https://jascha.me).
+Copyright 2026 [Jascha Wanger](https://jascha.me) and AlwaysBot contributors.
 
 Licensed under the [Apache License 2.0](LICENSE). The built-in character art
 is under the licence named in each pack's `character.toml`. See
