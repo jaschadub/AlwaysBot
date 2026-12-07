@@ -24,16 +24,24 @@ pub enum Signal {
     Chat,
     /// Switch between the face in its window and the pet that roams.
     TogglePet,
+    /// Text-only chat: no microphone, no spoken replies.
+    TextOnlyOn,
+    /// Voice again after text-only chat.
+    TextOnlyOff,
+    ToggleTextOnly,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 6] = [
+    pub const ALL: [Signal; 9] = [
         Signal::Talk,
         Signal::ToggleMute,
         Signal::ToggleDnd,
         Signal::Show,
         Signal::Chat,
         Signal::TogglePet,
+        Signal::TextOnlyOn,
+        Signal::TextOnlyOff,
+        Signal::ToggleTextOnly,
     ];
 
     /// The word on the wire, and the flag without its dashes.
@@ -45,6 +53,9 @@ impl Signal {
             Signal::Show => "show",
             Signal::Chat => "chat",
             Signal::TogglePet => "toggle-pet",
+            Signal::TextOnlyOn => "text-only-on",
+            Signal::TextOnlyOff => "text-only-off",
+            Signal::ToggleTextOnly => "toggle-text-only",
         }
     }
 
@@ -70,15 +81,20 @@ AlwaysBot's face as a small desktop window.
 
 Usage: alwaysbot-desktop [--no-voice]
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
-                         | --toggle-pet
+                         | --toggle-pet | --toggle-text-only | --text-only-on
+                         | --text-only-off
 
-  --no-voice     start without the microphone and the voice
+  --no-voice     start without the microphone and the voice, this time only
+                 (text-only chat in the settings keeps them off for good)
   --talk         make the running face listen now (or stop talking and listen)
   --toggle-mute  switch the running face's microphone off or on
   --toggle-dnd   switch do not disturb on or off
   --show         bring the running face back when it is hidden
   --chat         show the running face with its chat open
   --toggle-pet   switch between the face's window and the pet that roams the screen
+  --toggle-text-only, --text-only-on, --text-only-off
+                 typing only: close the microphone and stop speaking replies,
+                 or bring voice back; kept for the next start
 
 The second form talks to a face that is already running. Bind a key to
 `alwaysbot-desktop --talk` in your desktop's shortcut settings to get a

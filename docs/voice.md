@@ -157,6 +157,36 @@ point `url`, `model` and `sample_rate` elsewhere to use any other server that
 speaks the same protocol. If replies come out slowly on your machine, switch
 to Piper.
 
+## Text-only chat
+
+Sometimes you just want to type. Text-only chat turns the audio off both
+ways: the microphone stays closed (no wake word, no push-to-talk, no
+talk-over) and replies are only written, never spoken. The face, the pet
+and their chat work as usual, and the choice is kept for the next start.
+
+Switch it any of these ways:
+
+- type `/text` in the chat of the desktop face, the pet or the terminal
+  face, and `/text` again to bring voice back;
+- "Text-only chat on/off" in the tray menu;
+- "Text only" at the top of the voice section in the settings window;
+- `alwaysbot text-only on` or `off` from a terminal (without either it says
+  whether it is on); a desktop face that is running follows at once;
+- `alwaysbot-desktop --toggle-text-only`, `--text-only-on` or
+  `--text-only-off`, for a key bind;
+- `text_only = true` under `[voice]` in the configuration file.
+
+Turning it on closes the microphone and the speakers at once, and no voice
+model is loaded while it is on. Turning it off in the desktop face loads the
+voice again a moment later; the terminal face gets its voice back the next
+time it starts. `alwaysbot listen` refuses to start while text-only chat is
+on, and `alwaysbot doctor` says that it is on.
+
+This differs from the microphone switch, which keeps the voice loaded so it
+is back instantly, and from do-not-disturb, which follows quiet hours.
+`--no-voice` on `alwaysbot-desktop` or `alwaysbot face` is the same for one
+run only.
+
 ## Microphone and speakers
 
 The bot uses the system's default microphone and speakers. With PipeWire or

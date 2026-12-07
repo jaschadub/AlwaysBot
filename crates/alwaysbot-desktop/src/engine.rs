@@ -42,6 +42,9 @@ pub enum Command {
     /// Turn the microphone and the bot's voice off, or on again.
     ToggleMute,
     ToggleDnd,
+    /// Text-only chat on (`Some(true)`), off (`Some(false)`) or switched
+    /// (`None`): no microphone and no spoken replies. Kept in the settings.
+    TextOnly(Option<bool>),
     /// The user clicked or pressed a key.
     Touch,
     /// Whether there is text in the message box.
@@ -76,6 +79,8 @@ pub struct FaceView {
     pub stoppable: bool,
     /// The voice side, when the bot can hear and speak.
     pub voice: Option<VoiceFace>,
+    /// The user chose text-only chat: no microphone, no spoken replies.
+    pub text_only: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -205,6 +210,7 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
 }
 
 const NO_VOICE: &str = "voice is not set up; `alwaysbot doctor` says what is missing";
+const TEXT_ONLY: &str = "text-only chat is on; type /text to turn voice back on";
 
 /// Shows a piece of the reply and, with a voice, says it.
 fn deliver(
@@ -223,12 +229,57 @@ fn deliver(
     }
 }
 
+/// What to say when the user asks for voice and there is none.
+fn no_voice(text_only: bool) -> &'static str {
+    if text_only {
+        TEXT_ONLY
+    } else {
+        NO_VOICE
+    }
+}
+
+/// Saves text-only chat as `on` and tells the chat. Returns whether it
+/// changed; `text_only` follows what is saved.
+fn switch_text_only(
+    paths: &Paths,
+    config: &Config,
+    on: bool,
+    text_only: &mut bool,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    if *text_only == on {
+        let text = if on {
+            "text-only chat is on already"
+        } else {
+            "text-only chat is off already"
+        };
+        emit(Update::Chat(ChatEvent::Note {
+            text: text.to_string(),
+        }));
+        return false;
+    }
+    if let Err(e) = Config::save_text_only(&paths.config(), on) {
+        emit(Update::Chat(ChatEvent::Note {
+            text: format!("text-only chat could not be changed: {e}"),
+        }));
+        return false;
+    }
+    *text_only = on;
+    let voice_back = !on && VoiceLink::ready(paths, config);
+    emit(Update::Chat(ChatEvent::Note {
+        text: commands::text_only_note(on, voice_back),
+    }));
+    true
+}
+
 /// Why the engine came to an end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
     Quit,
     /// It should start again with the configuration as it is now.
     Reload,
+    /// Text-only chat was turned off: start again so the voice comes back.
+    VoiceBack,
 }
 
 /// What answers: the brain, and for a brain with tools, what holds the
@@ -304,8 +355,20 @@ pub async fn run(
     let mut exchanges = 0;
     let mut shown: Option<FaceView> = None;
     let mut ended = Ended::Quit;
+    let mut text_only = config.voice.text_only;
+    if text_only {
+        // Whoever started the engine should not have opened a voice; make
+        // sure nothing listens or speaks.
+        voice = None;
+    }
+    // Text-only chat was turned off: start again once no reply is running.
+    let mut voice_back = false;
 
     loop {
+        if voice_back && turn.is_none() && hearing.is_none() {
+            ended = Ended::VoiceBack;
+            break;
+        }
         if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
             emit(Update::Chat(ChatEvent::Note { text: trouble }));
         }
@@ -329,6 +392,7 @@ pub async fn run(
                 wake_phrase: hands_free.then(|| wake_phrase.clone()),
                 voiced,
             }),
+            text_only,
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
@@ -571,14 +635,35 @@ pub async fn run(
                         presence.touch();
                         link.push_to_talk();
                     }
-                    None => emit(Update::Chat(ChatEvent::Note { text: NO_VOICE.to_string() })),
+                    None => emit(Update::Chat(ChatEvent::Note {
+                        text: no_voice(text_only).to_string(),
+                    })),
                 },
                 Some(Command::ToggleMute) => match voice.as_mut() {
                     Some(link) => {
                         link.toggle_mute();
                     }
-                    None => emit(Update::Chat(ChatEvent::Note { text: NO_VOICE.to_string() })),
+                    None => emit(Update::Chat(ChatEvent::Note {
+                        text: no_voice(text_only).to_string(),
+                    })),
                 },
+                Some(Command::TextOnly(wanted)) => {
+                    let on = wanted.unwrap_or(!text_only);
+                    if switch_text_only(paths, config, on, &mut text_only, &mut emit) {
+                        if on {
+                            if let Some(mut link) = voice.take() {
+                                // Dropping the link closes the microphone
+                                // and the speakers.
+                                link.hush();
+                            }
+                            hearing = None;
+                            spoken_turn = false;
+                            voice_back = false;
+                        } else {
+                            voice_back = true;
+                        }
+                    }
+                }
                 Some(Command::Answer { id, allow }) => {
                     let matches = asking.as_ref().is_some_and(|a| a.held.id == id);
                     if matches && deciding.is_none() {
@@ -652,8 +737,28 @@ pub async fn run(
                     }
                     presence.touch();
                     presence.set_composing(false);
+                    let command = commands::parse(&text);
+                    if command == Some(commands::Command::TextOnly) {
+                        // Answered here: the brain has no say over the
+                        // microphone.
+                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                        let on = !text_only;
+                        if switch_text_only(paths, config, on, &mut text_only, &mut emit) {
+                            if on {
+                                if let Some(mut link) = voice.take() {
+                                    link.hush();
+                                }
+                                hearing = None;
+                                voice_back = false;
+                            } else {
+                                voice_back = true;
+                            }
+                        }
+                        emit(Update::Chat(ChatEvent::Done));
+                        continue;
+                    }
                     presence.asked();
-                    if commands::parse(&text) == Some(commands::Command::Clear) {
+                    if command == Some(commands::Command::Clear) {
                         emit(Update::Chat(ChatEvent::Clear));
                     }
                     emit(Update::Chat(ChatEvent::You { text: text.clone() }));
@@ -710,7 +815,7 @@ pub fn run_blocking(
         let brain = alwaysbot_brain::build(&config.brain);
         let gate = alwaysbot_brain::gatekeeper(&config.brain);
         // Voice joins in by itself once everything it needs is in place.
-        let voice = if with_voice && VoiceLink::ready(&paths, &config) {
+        let voice = if with_voice && !config.voice.text_only && VoiceLink::ready(&paths, &config) {
             match VoiceLink::open(&paths, &config) {
                 Ok(link) => {
                     for note in link.notes() {
@@ -746,9 +851,11 @@ pub fn run_blocking(
         match Config::load(&paths.config()) {
             Ok(fresh) => {
                 config = fresh;
-                emit(Update::Chat(ChatEvent::Note {
-                    text: "settings saved".to_string(),
-                }));
+                if ended == Ended::Reload {
+                    emit(Update::Chat(ChatEvent::Note {
+                        text: "settings saved".to_string(),
+                    }));
+                }
             }
             Err(e) => emit(Update::Chat(ChatEvent::Note {
                 text: format!("the new settings could not be read, keeping the old ones: {e}"),
@@ -882,7 +989,7 @@ mod tests {
         let (ended, ()) = tokio::join!(engine, script(send));
         updates.push(match ended {
             Ended::Quit => Update::Stopped,
-            Ended::Reload => Update::Chat(ChatEvent::Note {
+            Ended::Reload | Ended::VoiceBack => Update::Chat(ChatEvent::Note {
                 text: "reload".to_string(),
             }),
         });
@@ -1103,6 +1210,85 @@ mod tests {
             1,
             "{chat:?}"
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn slash_text_closes_the_voice_and_replies_are_only_typed() {
+        let bench = bench();
+        bench.config.save(&bench.paths.config()).unwrap();
+        let (link, _microphone, synth) = link(&bench, "unused", Duration::ZERO);
+        let brain = Scripted(&["[happy] Typed hello."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Send("/text".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Send("hello".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Talk).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+
+        // The brain never saw /text; it only answered "hello".
+        assert_eq!(synth.said(), Vec::<String>::new(), "nothing is spoken");
+        let chat = chat(&updates);
+        assert!(chat.iter().any(|e| matches!(e,
+            ChatEvent::Note { text } if text.starts_with("text-only chat is on"))));
+        assert!(chat.iter().any(|e| *e
+            == ChatEvent::Bot {
+                text: "Typed hello.".to_string()
+            }));
+        assert!(chat.iter().any(|e| *e
+            == ChatEvent::Note {
+                text: TEXT_ONLY.to_string()
+            }));
+        let faces = faces(&updates);
+        assert!(faces[0].voice.is_some() && !faces[0].text_only);
+        let last = faces.last().unwrap();
+        assert!(last.voice.is_none() && last.text_only);
+        assert!(Config::load(&bench.paths.config()).unwrap().voice.text_only);
+        assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn text_only_from_the_settings_keeps_the_voice_closed() {
+        let mut bench = bench();
+        bench.config.voice.text_only = true;
+        let (link, _microphone, _synth) = link(&bench, "unused", Duration::ZERO);
+        let updates = play_with(&bench, &Scripted(&[]), Some(link), |send| async move {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let faces = faces(&updates);
+        assert!(faces.iter().all(|f| f.voice.is_none() && f.text_only));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn turning_text_only_off_starts_again_for_the_voice() {
+        let mut bench = bench();
+        bench.config.voice.text_only = true;
+        bench.config.save(&bench.paths.config()).unwrap();
+        let updates = play(&bench, &Scripted(&[]), |send| async move {
+            send.send(Command::TextOnly(Some(true))).unwrap();
+            send.send(Command::TextOnly(None)).unwrap();
+            // No quit: the engine ends by itself to bring the voice back.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::Note {
+            text: "text-only chat is on already".to_string()
+        }));
+        assert!(chat.iter().any(|e| matches!(e,
+            ChatEvent::Note { text } if text.starts_with("text-only chat is off"))));
+        assert_eq!(
+            chat.last(),
+            Some(&ChatEvent::Note {
+                text: "reload".to_string()
+            })
+        );
+        assert!(!Config::load(&bench.paths.config()).unwrap().voice.text_only);
     }
 
     #[tokio::test(flavor = "multi_thread")]

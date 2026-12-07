@@ -383,6 +383,12 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
     // is not a problem, but it is never reported as fine either. Each
     // feature works as soon as its own part is in place.
     println!("Voice (each part works on its own)");
+    if config.voice.text_only {
+        report.note(
+            "text-only chat is on: the microphone stays closed and replies are not spoken \
+             (`alwaysbot text-only off` turns voice back on)",
+        );
+    }
     let readiness = alwaysbot_audio::VoiceReadiness::from_parts(paths, config, Err(String::new()));
     let stt = paths.stt_model(config);
     report.can_hear = readiness.can_hear();

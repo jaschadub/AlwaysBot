@@ -205,6 +205,14 @@ Check current model listings before changing the default; they move fast.
   do-not-disturb open only while recording after push-to-talk. Dropping the
   `Microphone` closes the device; `MicOpener` reopens it. Mute is kept in
   `mic.json` (`core/src/mic.rs`); an unreadable file counts as muted.
+- Text-only chat is `voice.text_only` in the configuration
+  (`Config::save_text_only`). Front ends never open a `VoiceLink` while it
+  is on. `/text` is parsed in `commands.rs` but answered by the front ends
+  that have a voice (desktop `engine.rs` drops the link at once and ends
+  with `Ended::VoiceBack` to reopen it; the terminal face drops it and
+  reopens on its next start); `take_turn` only answers it where there is no
+  voice. The tray, `--toggle-text-only` and `alwaysbot text-only on|off`
+  reach the engine as `Command::TextOnly`.
 - Coding agent brains get their model as `--model <name>` after the
   command, or at a `{model}` placeholder (`cli_agent.rs`). `BrainConfig::model`
   decides which: the file's `model`, else `BrainKind::default_model` (Claude

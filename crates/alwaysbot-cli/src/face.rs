@@ -762,6 +762,30 @@ async fn event_loop<B: Backend>(
                         }
                         app.set_dnd(dnd);
                     }
+                    Action::Send(text) if commands::parse(&text) == Some(Command::TextOnly) => {
+                        // Answered here: the brain has no say over the
+                        // microphone.
+                        let on = !Config::load(&paths.config())
+                            .map(|c| c.voice.text_only)
+                            .unwrap_or(config.voice.text_only);
+                        match Config::save_text_only(&paths.config(), on) {
+                            Ok(_) if on => {
+                                if let Some(mut link) = voice.take() {
+                                    // Dropping the link closes the microphone.
+                                    link.hush();
+                                }
+                                hearing = None;
+                                app.note(commands::text_only_note(true, false));
+                            }
+                            Ok(_) => app.note(
+                                "text-only chat is off; the terminal face hears and speaks \
+                                 again from its next start"
+                                    .to_string(),
+                            ),
+                            Err(e) => app.note(format!("text-only chat could not be changed: {e}")),
+                        }
+                        app.on_turn_done(None);
+                    }
                     Action::Send(text) => {
                         if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
                             // A typed message takes over from listening.

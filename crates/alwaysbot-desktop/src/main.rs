@@ -499,6 +499,13 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let text_only = MenuItem::with_id(
+        app,
+        "text_only",
+        "Text-only chat on/off",
+        true,
+        None::<&str>,
+    )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
@@ -506,7 +513,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &dnd, &mute, &private, &pet, &settings, &setup, &quit,
+            &show, &chat, &dnd, &mute, &text_only, &private, &pet, &settings, &setup, &quit,
         ],
     )?;
 
@@ -518,6 +525,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "chat" => open_chat(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
+            "text_only" => app.state::<Link>().tell(Command::TextOnly(None)),
             // The same as typing /private, so the chat shows the answer.
             "private" => app
                 .state::<Link>()
@@ -599,6 +607,9 @@ fn obey(app: &AppHandle, signal: Signal) {
             }
         }
         Signal::Chat => open_chat(app),
+        Signal::TextOnlyOn => app.state::<Link>().tell(Command::TextOnly(Some(true))),
+        Signal::TextOnlyOff => app.state::<Link>().tell(Command::TextOnly(Some(false))),
+        Signal::ToggleTextOnly => app.state::<Link>().tell(Command::TextOnly(None)),
     }
 }
 
