@@ -255,6 +255,21 @@ impl App {
             ReplyEvent::Note(text) => self.note(text.clone()),
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
             ReplyEvent::Card(card) => self.note(card.line()),
+            ReplyEvent::Sheet(title) => {
+                self.streaming = false;
+                self.note(format!("Info Sheet: {title}"));
+                self.transcript.push(Entry {
+                    who: Who::Bot,
+                    text: String::new(),
+                });
+            }
+            ReplyEvent::SheetText(text) => {
+                // The sheet is the last thing in a reply: it goes into the
+                // entry its title opened.
+                if let Some(last) = self.transcript.last_mut() {
+                    last.text.push_str(text);
+                }
+            }
         }
     }
 

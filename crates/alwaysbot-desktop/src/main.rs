@@ -9,6 +9,7 @@ mod mictest;
 mod pet;
 mod settings;
 mod setup;
+mod sheet;
 mod theme;
 
 use alwaysbot_core::paths::Paths;
@@ -633,148 +634,168 @@ fn main() {
         }
     };
 
-    let result =
-        tauri::Builder::default()
-            .setup(move |app| {
-                let paths = Paths::discover()?;
-                let first_run = Config::is_first_run(&paths.config());
-                let (config, unknown) = Config::load_reporting(&paths.config())?;
-                for key in unknown {
-                    eprintln!(
-                        "`{key}` in config.toml is not a setting this AlwaysBot knows; \
+    let result = tauri::Builder::default()
+        .setup(move |app| {
+            let paths = Paths::discover()?;
+            let first_run = Config::is_first_run(&paths.config());
+            let (config, unknown) = Config::load_reporting(&paths.config())?;
+            for key in unknown {
+                eprintln!(
+                    "`{key}` in config.toml is not a setting this AlwaysBot knows; \
                          it is ignored and kept as it is"
-                    );
+                );
+            }
+            app.manage(FirstRun(first_run));
+            app.manage(sheet::Sheet::default());
+            let name = config.bot.name.clone();
+            let keys = config.voice.hotkey.clone();
+
+            // Requests from `alwaysbot-desktop --talk` and the like. A
+            // face that already runs is shown instead of starting twice.
+            let socket = control::socket_path(&paths);
+            let handle = app.handle().clone();
+            match control::serve(&socket, move |signal| obey(&handle, signal)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    let _ = control::send(&socket, Signal::Show);
+                    eprintln!("{name} is already running; showing that one.");
+                    std::process::exit(0);
                 }
-                app.manage(FirstRun(first_run));
-                let name = config.bot.name.clone();
-                let keys = config.voice.hotkey.clone();
-
-                // Requests from `alwaysbot-desktop --talk` and the like. A
-                // face that already runs is shown instead of starting twice.
-                let socket = control::socket_path(&paths);
-                let handle = app.handle().clone();
-                match control::serve(&socket, move |signal| obey(&handle, signal)) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                        let _ = control::send(&socket, Signal::Show);
-                        eprintln!("{name} is already running; showing that one.");
-                        std::process::exit(0);
-                    }
-                    Err(e) => {
-                        eprintln!("Requests such as `alwaysbot-desktop --talk` will not work: {e}")
-                    }
+                Err(e) => {
+                    eprintln!("Requests such as `alwaysbot-desktop --talk` will not work: {e}")
                 }
+            }
 
-                let (commands_in, commands) = unbounded_channel();
-                app.manage(Link(commands_in));
-                app.manage(PetMode(std::sync::Mutex::new(false)));
-                app.manage(pet::spawn(app.handle().clone()));
-                let start_as_pet = pet::remembered(&paths.home);
-                let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
-                app.state::<PetLink>().tell(Input::Character(pack.size()));
-                app.state::<PetLink>()
-                    .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
-                app.state::<PetLink>()
-                    .tell(Input::Extras(pet_extras(&config)));
+            let (commands_in, commands) = unbounded_channel();
+            app.manage(Link(commands_in));
+            app.manage(PetMode(std::sync::Mutex::new(false)));
+            app.manage(pet::spawn(app.handle().clone()));
+            let start_as_pet = pet::remembered(&paths.home);
+            let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
+            app.state::<PetLink>().tell(Input::Character(pack.size()));
+            app.state::<PetLink>()
+                .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
+            app.state::<PetLink>()
+                .tell(Input::Extras(pet_extras(&config)));
 
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    engine::run_blocking(paths, config, with_voice, commands, move |update| {
-                        match update {
-                            Update::Face(view) => {
-                                handle.state::<PetLink>().tell(Input::Bot {
-                                    asleep: view.mood == "asleep",
-                                    busy: view.busy || view.talking || view.stoppable,
-                                    trick: view.trick,
-                                });
-                                let _ = handle.emit("face", view);
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                engine::run_blocking(paths, config, with_voice, commands, move |update| {
+                    match update {
+                        Update::Face(view) => {
+                            handle.state::<PetLink>().tell(Input::Bot {
+                                asleep: view.mood == "asleep",
+                                busy: view.busy || view.talking || view.stoppable,
+                                trick: view.trick,
+                            });
+                            let _ = handle.emit("face", view);
+                        }
+                        Update::Chat(event) => match &event {
+                            // The sheet's text goes to the sheet only.
+                            engine::ChatEvent::SheetText { text } => {
+                                sheet::append(&handle, text);
                             }
-                            Update::Chat(event) => {
+                            engine::ChatEvent::Sheet { title } => {
+                                sheet::start(&handle, title);
                                 let _ = handle.emit("chat", event);
                             }
-                            Update::MicLevel(level) => {
-                                let _ = handle.emit_to("settings", "mic-level", level);
+                            engine::ChatEvent::Done => {
+                                sheet::finish(&handle);
+                                let _ = handle.emit("chat", event);
                             }
-                            Update::MicHeard(outcome) => {
-                                let _ = handle.emit_to("settings", "mic-heard", outcome);
+                            _ => {
+                                let _ = handle.emit("chat", event);
                             }
-                            Update::Stopped => {
-                                let _ = std::fs::remove_file(&socket);
-                                handle.exit(0);
-                            }
+                        },
+                        Update::MicLevel(level) => {
+                            let _ = handle.emit_to("settings", "mic-level", level);
                         }
-                    });
+                        Update::MicHeard(outcome) => {
+                            let _ = handle.emit_to("settings", "mic-heard", outcome);
+                        }
+                        Update::Stopped => {
+                            let _ = std::fs::remove_file(&socket);
+                            handle.exit(0);
+                        }
+                    }
                 });
+            });
 
-                if let Some(window) = main_window(app.handle()) {
-                    let _ = window.set_title(&name);
-                    let _ = fix_size(&window, FACE_SIZE);
-                }
-                tray(app, &name)?;
-                let wayland = control::on_wayland();
-                let notices = Notices {
-                    hotkey: hotkey(app, &keys, wayland),
-                    window: wayland.then(|| WAYLAND_WINDOW.to_string()),
-                };
-                for line in notices.lines() {
-                    eprintln!("{line}");
-                }
-                app.manage(notices);
-                let handle = app.handle().clone();
-                let now = theme::watch(move |theme| {
-                    *handle
-                        .state::<CurrentTheme>()
-                        .0
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner()) = theme;
-                    let _ = handle.emit("theme", theme);
-                    tray_icon(&handle, theme);
-                });
-                tray_icon(app.handle(), now);
-                app.manage(CurrentTheme(std::sync::Mutex::new(now)));
-                if start_as_pet {
-                    set_pet_mode(app.handle(), true);
-                }
-                if first_run {
-                    show_setup(app.handle())?;
-                }
-                Ok(())
-            })
-            .invoke_handler(tauri::generate_handler![
-                send,
-                chat_commands,
-                answer,
-                cancel,
-                talk,
-                toggle_mute,
-                toggle_dnd,
-                touch,
-                composing,
-                refresh,
-                set_expanded,
-                set_click_areas,
-                startup_notes,
-                hide,
-                get_settings,
-                save_settings,
-                mic_test,
-                mic_test_stop,
-                open_settings,
-                setup_scan,
-                setup_download,
-                setup_hello,
-                setup_finish,
-                open_setup,
-                set_pet,
-                pet::pet_grab,
-                pet::pet_carry,
-                pet::pet_drop,
-                pet::pet_panel,
-                pet::pet_chat,
-                pet::character,
-                current_theme
-            ])
-            .run(tauri::generate_context!());
+            if let Some(window) = main_window(app.handle()) {
+                let _ = window.set_title(&name);
+                let _ = fix_size(&window, FACE_SIZE);
+            }
+            tray(app, &name)?;
+            let wayland = control::on_wayland();
+            let notices = Notices {
+                hotkey: hotkey(app, &keys, wayland),
+                window: wayland.then(|| WAYLAND_WINDOW.to_string()),
+            };
+            for line in notices.lines() {
+                eprintln!("{line}");
+            }
+            app.manage(notices);
+            let handle = app.handle().clone();
+            let now = theme::watch(move |theme| {
+                *handle
+                    .state::<CurrentTheme>()
+                    .0
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()) = theme;
+                let _ = handle.emit("theme", theme);
+                tray_icon(&handle, theme);
+            });
+            tray_icon(app.handle(), now);
+            app.manage(CurrentTheme(std::sync::Mutex::new(now)));
+            if start_as_pet {
+                set_pet_mode(app.handle(), true);
+            }
+            if first_run {
+                show_setup(app.handle())?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            send,
+            chat_commands,
+            answer,
+            cancel,
+            talk,
+            toggle_mute,
+            toggle_dnd,
+            touch,
+            composing,
+            refresh,
+            set_expanded,
+            set_click_areas,
+            startup_notes,
+            hide,
+            get_settings,
+            save_settings,
+            mic_test,
+            mic_test_stop,
+            open_settings,
+            setup_scan,
+            setup_download,
+            setup_hello,
+            setup_finish,
+            open_setup,
+            set_pet,
+            pet::pet_grab,
+            pet::pet_carry,
+            pet::pet_drop,
+            pet::pet_panel,
+            pet::pet_chat,
+            pet::character,
+            sheet::sheet_now,
+            sheet::show_sheet,
+            sheet::sheet_close,
+            sheet::sheet_pin,
+            sheet::sheet_save,
+            sheet::sheet_open_link,
+            current_theme
+        ])
+        .run(tauri::generate_context!());
     if let Err(e) = result {
         eprintln!("AlwaysBot could not start its window: {e}");
         std::process::exit(1);

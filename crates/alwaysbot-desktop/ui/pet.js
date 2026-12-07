@@ -195,6 +195,17 @@
     logView.update();
   }
 
+  // A line in the chat that opens the Info Sheet again.
+  function sheetLine(title) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sheet-link";
+    button.textContent = `Info Sheet: ${title}`;
+    button.title = "Open the Info Sheet";
+    button.addEventListener("click", () => call("show_sheet"));
+    return button;
+  }
+
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
@@ -282,6 +293,14 @@
       case "note":
         streaming = null;
         addLine("note", `(${event.text})`);
+        break;
+      case "sheet":
+        // A long answer went onto the Info Sheet: the bot holds up a page,
+        // and the chat keeps a way back to it.
+        streaming = null;
+        addLine("sheet", sheetLine(event.title));
+        holdCard({ icon: "note", big: "Info Sheet", small: event.title });
+        showBubble();
         break;
       case "card":
         streaming = null;

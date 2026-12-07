@@ -153,6 +153,14 @@ pub enum ChatEvent {
     },
     /// A short answer to hold up: a picture, a value and a line.
     Card(alwaysbot_core::card::Card),
+    /// The rest of the reply goes on the Info Sheet, under this title.
+    Sheet {
+        title: String,
+    },
+    /// The next piece of the Info Sheet, in Markdown.
+    SheetText {
+        text: String,
+    },
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
@@ -286,6 +294,10 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
         ReplyEvent::Note(text) => note(text.clone()),
         ReplyEvent::Trick(trick) => note(format!("{name} does a {trick}")),
         ReplyEvent::Card(card) => Some(ChatEvent::Card(card.clone())),
+        ReplyEvent::Sheet(title) => Some(ChatEvent::Sheet {
+            title: title.clone(),
+        }),
+        ReplyEvent::SheetText(text) => Some(ChatEvent::SheetText { text: text.clone() }),
     }
 }
 
@@ -1460,6 +1472,45 @@ mod tests {
         let json = serde_json::to_value(ChatEvent::Card(card)).unwrap();
         assert_eq!(json["kind"], "card");
         assert_eq!(json["icon"], "rain");
+    }
+
+    #[tokio::test]
+    async fn a_long_answer_goes_on_the_sheet_and_only_its_line_is_said() {
+        let bench = bench();
+        let brain = Scripted(&[
+            "[happy] Here is the list. [sheet: Packing] ",
+            "- socks\n- tent\n",
+        ]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what do I pack?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let said: Vec<_> = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::Bot { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Here is the list."]);
+        assert!(chat.contains(&ChatEvent::Sheet {
+            title: "Packing".to_string()
+        }));
+        let sheet: String = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::SheetText { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sheet, " - socks\n- tent\n");
+        // The history keeps the sheet, for questions about it.
+        let turns = bench.memory.recent_turns(10).unwrap();
+        assert!(turns.last().unwrap().text.contains("- tent"));
     }
 
     #[tokio::test]

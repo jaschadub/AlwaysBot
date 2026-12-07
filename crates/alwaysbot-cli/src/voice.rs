@@ -167,6 +167,8 @@ impl Session<'_> {
                 ReplyEvent::Forget(_) => {}
                 ReplyEvent::Note(text) => println!("  ({text})"),
                 ReplyEvent::Card(card) => println!("  [{}]", card.line()),
+                ReplyEvent::Sheet(title) => println!("  [Info Sheet: {title}]"),
+                ReplyEvent::SheetText(text) => print!("{text}"),
             },
         )
         .await;

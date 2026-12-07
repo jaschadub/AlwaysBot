@@ -9,7 +9,7 @@ use alwaysbot_core::forgetting::{self, Target};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::system_prompt;
-use alwaysbot_core::reply::{spoken_text, ReplyEvent, ReplyParser};
+use alwaysbot_core::reply::{spoken_text, stored_text, ReplyEvent, ReplyParser};
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -72,7 +72,7 @@ pub async fn take_turn(
         hour: now.hour(),
         entropy: u64::from(now.timestamp_subsec_nanos()),
     };
-    let mut parser = ReplyParser::new();
+    let mut parser = ReplyParser::with_sheet(config.bot.info_sheet);
     let mut events = Vec::new();
     let private = memory.private()?;
     // Nothing is saved in a private conversation, so a fact the brain asks
@@ -183,7 +183,7 @@ pub async fn take_turn(
     }
 
     let source = memory.add_turn(session, Role::User, user_text)?;
-    memory.add_turn(session, Role::Bot, &spoken_text(&events))?;
+    memory.add_turn(session, Role::Bot, &stored_text(&events))?;
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
     let mut notes_after = Vec::new();
     for event in &events {
@@ -219,6 +219,8 @@ pub async fn take_turn(
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Trick(_)
             | ReplyEvent::Card(_)
+            | ReplyEvent::Sheet(_)
+            | ReplyEvent::SheetText(_)
             | ReplyEvent::Note(_) => {}
         }
     }

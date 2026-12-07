@@ -25,6 +25,17 @@ same card over its bubble. The bot decides when an answer fits on a card;
 the pictures come from a small fixed set and the text is always shown as
 plain text, so a card cannot show anything but a picture and a few words.
 
+Long answers, such as a summary or a list of steps, go on the **Info
+Sheet**: the bot says one line and holds up a page, and a sheet of paper
+unrolls next to it with the whole answer, formatted. Read it, pin it on top
+(📌), copy it, or save it to your notes (into `AlwaysBot/Sheets/` in the
+first notes folder AlwaysBot may write to); ✕ or Esc rolls it up again, and
+the line it leaves in the chat opens it again. The sheet shows text only:
+no pictures and nothing that runs, and a link asks before it opens in your
+browser. Turn it off with "Info Sheet for long answers" in the settings, or
+`info_sheet = false` under `[bot]`; long answers are then said in full and
+kept in the chat. The face window uses the same sheet.
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;

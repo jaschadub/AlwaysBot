@@ -56,6 +56,17 @@ pub fn system_prompt(
         icons = icons.join(", "),
     );
 
+    if bot.info_sheet {
+        prompt.push_str(
+            "\n\nWhen an answer is long, such as a summary, steps, a list or anything over \
+             about four sentences, say one short sentence about it, then add a tag like \
+             [sheet: Packing list for the trip] and write the full answer after the tag. \
+             Everything after that tag goes on the Info Sheet, a page that opens next to \
+             you; it is read, not spoken, so there it may use Markdown: headings, lists, \
+             bold and links. The sheet is always the end of the reply.",
+        );
+    }
+
     if !notes.is_empty() {
         prompt.push_str("\n\nRight now:");
         for note in notes {
@@ -182,6 +193,12 @@ mod tests {
         assert!(prompt.contains("wiggle"));
         assert!(prompt.contains("[card: rain | 12° |"));
         assert!(prompt.contains("partly"));
+        assert!(prompt.contains("[sheet: "));
+        let off = BotConfig {
+            info_sheet: false,
+            ..bot.clone()
+        };
+        assert!(!system_prompt(&off, &[], &[], &[], None, &[]).contains("[sheet: "));
         assert!(prompt.contains("- Note \"Sourdough\": Feed the starter."));
     }
 

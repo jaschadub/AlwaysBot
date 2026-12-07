@@ -76,6 +76,9 @@ pub struct Settings {
     /// The pet's big stunts across the screen: the rope swing.
     #[serde(default = "on")]
     pub pet_stunts: bool,
+    /// Long answers open on the Info Sheet.
+    #[serde(default = "on")]
+    pub info_sheet: bool,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -642,6 +645,7 @@ impl Settings {
             pet_activity: config.bot.pet_activity,
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
+            info_sheet: config.bot.info_sheet,
             permissions: String::new(),
         }
     }
@@ -745,6 +749,7 @@ impl Settings {
         next.bot.pet_activity = self.pet_activity;
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
+        next.bot.info_sheet = self.info_sheet;
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -797,6 +802,16 @@ mod tests {
         settings.pet_stunts = false;
         settings.apply(&mut config).unwrap();
         assert!(!config.bot.pet_stunts && config.bot.pet_surprises);
+    }
+
+    #[test]
+    fn the_info_sheet_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.info_sheet);
+        settings.info_sheet = false;
+        settings.apply(&mut config).unwrap();
+        assert!(!config.bot.info_sheet);
     }
 
     #[test]

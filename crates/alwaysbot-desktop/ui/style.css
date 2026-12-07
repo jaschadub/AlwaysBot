@@ -890,3 +890,23 @@ input:focus-visible {
     animation: none;
   }
 }
+
+/* A chat line that opens the Info Sheet again. */
+#log li.sheet {
+  align-self: flex-start;
+  padding: 0;
+  background: none;
+}
+#log li.sheet .sheet-link {
+  padding: 4px 10px;
+  border: 1px solid #cfc6aa;
+  border-radius: 6px;
+  background: #fffdf5;
+  color: #23262e;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#log li.sheet .sheet-link::before {
+  content: "📜 ";
+}

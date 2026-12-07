@@ -45,6 +45,7 @@
     "mute_during_calls",
     "pet_surprises",
     "pet_stunts",
+    "info_sheet",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",

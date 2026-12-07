@@ -1,0 +1,280 @@
+/* The Info Sheet: a sheet of paper, rolled at the top and the bottom, that
+   unrolls downwards when it opens. Paper in both looks; the window around
+   it is see-through. */
+
+:root {
+  --paper: #fffdf5;
+  --ink: #23262e;
+  --faint: #6a7080;
+  --rule: #e7e1cf;
+  --roll: #e9e2cc;
+  --roll-edge: #cfc6aa;
+  --accent: #128596;
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --paper: #f6f1e3;
+  --roll: #ddd4ba;
+  --roll-edge: #b9ae8e;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: transparent;
+  font-family: "Inter", "Cantarell", "Ubuntu", system-ui, sans-serif;
+  color: var(--ink);
+}
+body {
+  padding: 10px 12px 14px;
+}
+
+#sheet {
+  position: relative;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  border-radius: 4px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 10%),
+    0 6px 20px rgb(0 0 0 / 35%);
+  clip-path: inset(0 -20px -20px -20px);
+  transition: clip-path 420ms cubic-bezier(0.3, 0.8, 0.3, 1);
+}
+/* Rolled up: only the top roll shows. */
+#sheet.rolled,
+#sheet.rolling-up {
+  clip-path: inset(0 -20px calc(100% - 18px) -20px);
+}
+#sheet.rolled {
+  transition: none;
+}
+
+.roll {
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  height: 14px;
+  border-radius: 7px;
+  background: linear-gradient(to bottom, var(--roll-edge), var(--roll) 35%, var(--roll) 65%, var(--roll-edge));
+  box-shadow: 0 1px 3px rgb(0 0 0 / 30%);
+}
+.roll.top {
+  top: -5px;
+}
+.roll.bottom {
+  bottom: -5px;
+}
+
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 14px 8px 18px;
+  border-bottom: 1px solid var(--rule);
+  cursor: grab;
+}
+#title {
+  flex: 1;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#actions {
+  display: flex;
+  gap: 4px;
+}
+#actions button,
+#ask button {
+  padding: 3px 8px;
+  border: 1px solid #d8d1bb;
+  border-radius: 6px;
+  background: #f4efe0;
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#actions button:hover,
+#ask button:hover {
+  background: #ebe4cf;
+}
+#pin[aria-pressed="true"] {
+  background: #d9efe9;
+  border-color: #9ccfc4;
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 20px 22px;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+  scrollbar-width: thin;
+}
+#page:focus {
+  outline: none;
+}
+#page h2,
+#page h3,
+#page h4 {
+  margin: 1em 0 0.3em;
+  line-height: 1.25;
+}
+#page h2 {
+  font-size: 17px;
+}
+#page h3 {
+  font-size: 15px;
+}
+#page h4 {
+  font-size: 14px;
+  color: var(--faint);
+}
+#page > :first-child {
+  margin-top: 0.3em;
+}
+#page p {
+  margin: 0.5em 0;
+}
+#page ul,
+#page ol {
+  margin: 0.4em 0;
+  padding-left: 1.4em;
+}
+#page li {
+  margin: 0.15em 0;
+}
+#page li.task {
+  list-style: "☐  ";
+}
+#page li.task.done {
+  list-style: "☑  ";
+  color: var(--faint);
+}
+#page blockquote {
+  margin: 0.6em 0;
+  padding: 0.1em 0 0.1em 0.8em;
+  border-left: 3px solid var(--rule);
+  color: var(--faint);
+}
+#page code {
+  padding: 0 0.3em;
+  border-radius: 4px;
+  background: #efe9d8;
+  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
+  font-size: 0.92em;
+}
+#page pre {
+  margin: 0.6em 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #efe9d8;
+  overflow-x: auto;
+}
+#page pre code {
+  padding: 0;
+  background: none;
+}
+#page hr {
+  border: 0;
+  border-top: 1px solid var(--rule);
+  margin: 1em 0;
+}
+#page .link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+/* Still being written: a pen mark at the end. */
+#sheet.writing #page::after {
+  content: "✎";
+  display: inline-block;
+  margin-left: 4px;
+  color: var(--faint);
+  animation: writing 0.8s ease-in-out infinite alternate;
+}
+@keyframes writing {
+  to {
+    translate: 3px -2px;
+  }
+}
+
+#status {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #23262e;
+  color: #fff;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+#status.trouble {
+  background: #8a3434;
+}
+#status[hidden],
+#ask[hidden] {
+  display: none;
+}
+
+#ask {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  top: 60px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 12%),
+    0 6px 18px rgb(0 0 0 / 30%);
+  font-size: 13px;
+}
+#ask p {
+  margin: 0 0 6px;
+}
+#ask-url {
+  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
+  font-size: 12px;
+  color: var(--faint);
+  overflow-wrap: anywhere;
+}
+#ask .choices {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #sheet {
+    transition: none;
+  }
+  #sheet.writing #page::after {
+    animation: none;
+  }
+}
