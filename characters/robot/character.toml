@@ -3,7 +3,7 @@
 format = 1
 name = "Robot"
 description = "The original AlwaysBot: a screen face on a small metal body."
-author = "AlwaysBot contributors"
+author = "Jascha Wanger (https://jascha.me)"
 license = "Apache-2.0"
 width = 76
 height = 104

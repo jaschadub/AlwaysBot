@@ -4,7 +4,7 @@
 format = 1
 name = "Cat"
 description = "A little black kitten with big green eyes. Twitches its ears and swishes its tail."
-author = "AlwaysBot contributors"
+author = "Jascha Wanger (https://jascha.me)"
 license = "CC0-1.0"
 width = 92
 height = 100
