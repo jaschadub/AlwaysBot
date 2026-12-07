@@ -27,6 +27,8 @@
   const say = document.getElementById("say");
   const cardView = document.getElementById("card");
   const choicesView = document.getElementById("choices");
+  // Envelopes it carries: reminders and replies that came while away.
+  const envelopes = window.AlwaysBotEnvelope.attach(pet, (id) => call("open_envelope", { id }));
   const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
@@ -166,6 +168,9 @@
     clearTimeout(bubbleTimer);
     call("pet_chat", { open: true });
     call("touch");
+    // The reply it carried is in the chat now.
+    const reply = envelopes.reply();
+    if (reply) call("open_envelope", { id: reply });
     showPanel();
     // Open at the newest line, where the bot is talking now.
     logView.jump();
@@ -373,6 +378,13 @@
         streaming = null;
         replyDone = true;
         fadeBubble();
+        break;
+      case "envelope":
+        envelopes.add(event);
+        break;
+      case "opened":
+        envelopes.remove(event.id);
+        if (event.what === "reply") openChat();
         break;
     }
     placePanel();

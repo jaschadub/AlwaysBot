@@ -1316,3 +1316,10 @@ body.pet-page {
 #panel .choices[hidden] {
   display: none;
 }
+
+/* The pet holds its envelope in front, low on the body. */
+#pet .envelope {
+  left: 50%;
+  bottom: 6px;
+  margin-left: -19px;
+}

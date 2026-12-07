@@ -27,6 +27,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::mictest;
+use alwaysbot_core::reminders::{self, Reminder, Reminders};
 use alwaysbot_core::unfinished;
 
 /// How long the bot listens on for the rest of a thought that sounded
@@ -46,6 +47,10 @@ const HELD_POLL_TICKS: u64 = TICKS_PER_SECOND;
 /// a moment is not a call).
 const CALL_LOOK_EVERY: Duration = Duration::from_secs(3);
 const CALL_START_AFTER: Duration = Duration::from_secs(4);
+
+/// How long without a click or a key before a finished reply is carried
+/// as an envelope instead of only landing in the chat.
+const AWAY_TICKS: u64 = 60 * TICKS_PER_SECOND;
 
 /// Something the user did in the window or the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -78,6 +83,8 @@ pub enum Command {
     Choose(String),
     /// Put the thing held down without doing anything with it.
     LetGo,
+    /// Open the envelope with this id.
+    Open(String),
     /// Send the face again; the window just opened.
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
@@ -182,6 +189,22 @@ pub enum ChatEvent {
     },
     /// The bot put down what it held.
     LetGo,
+    /// The bot carries an envelope until it is opened: a reminder that
+    /// came due (`what` "reminder") or a reply that finished while the
+    /// user was away ("reply"). `quiet` when it must not make a sound
+    /// (do-not-disturb, a call, muted or text only).
+    Envelope {
+        id: String,
+        what: String,
+        label: String,
+        small: String,
+        quiet: bool,
+    },
+    /// The envelope was opened, or is gone; for a reply the chat opens.
+    Opened {
+        id: String,
+        what: String,
+    },
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
@@ -340,6 +363,216 @@ fn deliver(
     if let Some(line) = chat_line(name, event) {
         emit(Update::Chat(line));
     }
+}
+
+/// Something the bot carries for the user until it is opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Carried {
+    Reminder(Reminder),
+    Reply,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Envelope {
+    id: String,
+    carried: Carried,
+}
+
+impl Envelope {
+    fn kind(&self) -> &'static str {
+        match self.carried {
+            Carried::Reminder(_) => "reminder",
+            Carried::Reply => "reply",
+        }
+    }
+
+    /// The envelope as the window shows it. What a reminder says stays
+    /// inside until it is opened.
+    fn event(&self, quiet: bool) -> ChatEvent {
+        let (label, small) = match &self.carried {
+            Carried::Reminder(reminder) => {
+                let due = reminder.due_local();
+                let late = chrono::Local::now() - due > chrono::Duration::minutes(2);
+                let when = due.format("%-I:%M %p");
+                let small = if late {
+                    format!("was due at {when}")
+                } else {
+                    format!("for {when}")
+                };
+                ("A reminder".to_string(), small)
+            }
+            Carried::Reply => (
+                "Your answer".to_string(),
+                "came while you were away".to_string(),
+            ),
+        };
+        ChatEvent::Envelope {
+            id: self.id.clone(),
+            what: self.kind().to_string(),
+            label,
+            small,
+            quiet,
+        }
+    }
+}
+
+/// Answers a message about reminders here, without the brain: sets one,
+/// lists them or cancels them. Returns false when it is not about
+/// reminders.
+#[allow(clippy::too_many_arguments)]
+fn about_reminders(
+    text: &str,
+    paths: &Paths,
+    name: &str,
+    store: &mut Reminders,
+    carried: &mut Vec<Envelope>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    let now = chrono::Local::now();
+    let Some(asked) = reminders::understand(text, now) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: text.to_string(),
+    }));
+    let mut events = Vec::new();
+    match asked {
+        reminders::Asked::Set { due, text } => match store.add(due.timestamp(), &text) {
+            Ok(_) => match store.save(&paths.reminders()) {
+                Ok(()) => {
+                    let when = reminders::when_said(due, now);
+                    events.push(ReplyEvent::Sentence(format!(
+                        "Okay, I'll remind you {when} to {text}."
+                    )));
+                    events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
+                        icon: alwaysbot_core::card::CardIcon::Clock,
+                        big: due.format("%-I:%M %p").to_string(),
+                        small: alwaysbot_core::card::plain(&text, alwaysbot_core::card::MAX_SMALL),
+                    }));
+                }
+                Err(e) => events.push(ReplyEvent::Note(format!(
+                    "the reminder could not be saved: {e}"
+                ))),
+            },
+            Err(why) => events.push(ReplyEvent::Sentence(format!("I can't: {why}."))),
+        },
+        reminders::Asked::Unclear(how) => {
+            events.push(ReplyEvent::Sentence(format!(
+                "I didn't catch when. {}{}.",
+                how[..1].to_uppercase(),
+                &how[1..]
+            )));
+        }
+        reminders::Asked::List => {
+            let list: Vec<String> = store
+                .waiting
+                .iter()
+                .map(|r| format!("{} {}", r.text, reminders::when_said(r.due_local(), now)))
+                .collect();
+            let sentence = match list.len() {
+                0 => "You have no reminders.".to_string(),
+                1 => format!("One reminder: {}.", list[0]),
+                n => format!("{n} reminders: {}.", list.join("; ")),
+            };
+            events.push(ReplyEvent::Sentence(sentence));
+        }
+        reminders::Asked::CancelAll => {
+            let count = store.waiting.len();
+            store.waiting.clear();
+            if let Err(e) = store.save(&paths.reminders()) {
+                events.push(ReplyEvent::Note(format!(
+                    "the reminders could not be removed: {e}"
+                )));
+            } else {
+                carried.retain(|envelope| {
+                    let keep = !matches!(envelope.carried, Carried::Reminder(_));
+                    if !keep {
+                        emit(Update::Chat(ChatEvent::Opened {
+                            id: envelope.id.clone(),
+                            what: envelope.kind().to_string(),
+                        }));
+                    }
+                    keep
+                });
+                events.push(ReplyEvent::Sentence(match count {
+                    0 => "There were no reminders to cancel.".to_string(),
+                    1 => "Done, the reminder is gone.".to_string(),
+                    n => format!("Done, all {n} reminders are gone."),
+                }));
+            }
+        }
+    }
+    local_reply(name, presence, voice, &events, emit);
+    true
+}
+
+/// Whether an envelope must arrive without a sound: do-not-disturb, a
+/// call, text only, no voice or a muted one.
+fn quiet_now(dnd: bool, call: bool, text_only: bool, voice: &Option<VoiceLink>) -> bool {
+    dnd || call || text_only || voice.as_ref().is_none_or(|link| link.muted_by_user())
+}
+
+/// A reply made here rather than by the brain: shown, said, and done.
+fn local_reply(
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    events: &[ReplyEvent],
+    emit: &mut impl FnMut(Update),
+) {
+    for event in events {
+        deliver(name, presence, voice, event, emit);
+    }
+    if let Some(link) = voice.as_mut() {
+        link.reply_done(true, false);
+    }
+    presence.finished(true);
+    emit(Update::Chat(ChatEvent::Done));
+}
+
+/// Opens an envelope: a reminder is shown and said and leaves the file; a
+/// reply opens the chat. Returns whether there was one.
+#[allow(clippy::too_many_arguments)]
+fn open_envelope(
+    id: &str,
+    paths: &Paths,
+    name: &str,
+    store: &mut Reminders,
+    carried: &mut Vec<Envelope>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    let Some(at) = carried.iter().position(|envelope| envelope.id == id) else {
+        return false;
+    };
+    let envelope = carried.remove(at);
+    emit(Update::Chat(ChatEvent::Opened {
+        id: envelope.id.clone(),
+        what: envelope.kind().to_string(),
+    }));
+    if let Carried::Reminder(reminder) = envelope.carried {
+        store.remove(reminder.id);
+        let mut events = Vec::new();
+        if let Err(e) = store.save(&paths.reminders()) {
+            events.push(ReplyEvent::Note(format!(
+                "the reminder could not be crossed off: {e}"
+            )));
+        }
+        events.push(ReplyEvent::Sentence(format!(
+            "Reminder: {}.",
+            reminder.text
+        )));
+        events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
+            icon: alwaysbot_core::card::CardIcon::Clock,
+            big: reminder.due_local().format("%-I:%M %p").to_string(),
+            small: alwaysbot_core::card::plain(&reminder.text, alwaysbot_core::card::MAX_SMALL),
+        }));
+        local_reply(name, presence, voice, &events, emit);
+    }
+    true
 }
 
 /// What to say when the user asks for voice and there is none.
@@ -731,6 +964,12 @@ pub async fn run(
     // The call the bot muted itself for, and what watches for calls. Only
     // a bot that can hear needs muting.
     let mut call: Option<String> = None;
+    // Reminders that wait, and the envelopes the bot carries.
+    let mut store = Reminders::load(&paths.reminders());
+    let mut carried: Vec<Envelope> = Vec::new();
+    let mut next_reply_envelope = 0u64;
+    // When the user last clicked, typed or talked.
+    let mut last_touch = 0u64;
     let mut call_watcher =
         (voice.is_some() && config.voice.mute_during_calls).then(|| CallWatcher::start(config));
 
@@ -847,6 +1086,27 @@ pub async fn run(
                     }));
                     deciding = Some(decide(held.id, false));
                 }
+                if now.is_multiple_of(TICKS_PER_SECOND) {
+                    let clock = chrono::Local::now().timestamp();
+                    let fresh: Vec<Reminder> = store
+                        .due(clock)
+                        .filter(|r| {
+                            !carried
+                                .iter()
+                                .any(|e| e.carried == Carried::Reminder((*r).clone()))
+                        })
+                        .cloned()
+                        .collect();
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    for reminder in fresh {
+                        let envelope = Envelope {
+                            id: format!("reminder-{}", reminder.id),
+                            carried: Carried::Reminder(reminder),
+                        };
+                        emit(Update::Chat(envelope.event(quiet)));
+                        carried.push(envelope);
+                    }
+                }
                 if presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     dnd = dnd_reason(paths, config);
                     presence.set_dnd(dnd.is_some());
@@ -951,7 +1211,7 @@ pub async fn run(
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
                 }
-                spoken_turn = false;
+                let was_spoken = std::mem::take(&mut spoken_turn);
                 presence.finished(result.is_ok());
                 match result {
                     Ok(origin) => {
@@ -968,6 +1228,28 @@ pub async fn run(
                     })),
                 }
                 emit(Update::Chat(ChatEvent::Done));
+                let away = presence.ticks().saturating_sub(last_touch) >= AWAY_TICKS;
+                if away && !was_spoken {
+                    next_reply_envelope += 1;
+                    let envelope = Envelope {
+                        id: format!("reply-{next_reply_envelope}"),
+                        carried: Carried::Reply,
+                    };
+                    // One reply envelope at a time; the newest says it.
+                    carried.retain(|e| {
+                        let keep = e.carried != Carried::Reply;
+                        if !keep {
+                            emit(Update::Chat(ChatEvent::Opened {
+                                id: e.id.clone(),
+                                what: e.kind().to_string(),
+                            }));
+                        }
+                        keep
+                    });
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    emit(Update::Chat(envelope.event(quiet)));
+                    carried.push(envelope);
+                }
             }
             input = voice_input(&mut voice) => {
                 let Some(link) = voice.as_mut() else { continue };
@@ -1051,6 +1333,20 @@ pub async fn run(
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         listened_on = 0;
                         let text = text.trim().to_string();
+                        if holding.is_none()
+                            && about_reminders(
+                                &text,
+                                paths,
+                                &name,
+                                &mut store,
+                                &mut carried,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            )
+                        {
+                            continue;
+                        }
                         let (shown, sent) = match holding.take() {
                             Some(item) => match use_held(
                                 &item,
@@ -1100,7 +1396,14 @@ pub async fn run(
                     mic_stop = None;
                 }
             },
-            command = commands.recv() => match command {
+            command = commands.recv() => {
+                if !matches!(
+                    command,
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Quit)
+                ) {
+                    last_touch = presence.ticks();
+                }
+                match command {
                 None | Some(Command::Quit) => break,
                 Some(Command::MicTest(true)) => {
                     // A test that still runs is replaced.
@@ -1159,7 +1462,12 @@ pub async fn run(
                     ended = Ended::Reload;
                     break;
                 }
-                Some(Command::Refresh) => shown = None,
+                Some(Command::Refresh) => {
+                    shown = None;
+                    for envelope in &carried {
+                        emit(Update::Chat(envelope.event(true)));
+                    }
+                }
                 Some(Command::Touch) => {
                     presence.touch();
                     if let Some(link) = voice.as_mut() {
@@ -1190,6 +1498,27 @@ pub async fn run(
                         said_so_far = None;
                     }
                     on_call(who, &mut call, &mut voice, &mut emit);
+                }
+                Some(Command::Talk)
+                    if turn.is_none()
+                        && carried.iter().any(|e| matches!(e.carried, Carried::Reminder(_))) =>
+                {
+                    presence.touch();
+                    let id = carried
+                        .iter()
+                        .find(|e| matches!(e.carried, Carried::Reminder(_)))
+                        .map(|e| e.id.clone())
+                        .expect("a reminder");
+                    open_envelope(
+                        &id,
+                        paths,
+                        &name,
+                        &mut store,
+                        &mut carried,
+                        &mut presence,
+                        &mut voice,
+                        &mut emit,
+                    );
                 }
                 Some(Command::Talk) => match voice.as_mut() {
                     Some(_) if call.is_some() => {
@@ -1345,6 +1674,21 @@ pub async fn run(
                     if command == Some(commands::Command::Clear) {
                         emit(Update::Chat(ChatEvent::Clear));
                     }
+                    if command.is_none()
+                        && holding.is_none()
+                        && about_reminders(
+                            &text,
+                            paths,
+                            &name,
+                            &mut store,
+                            &mut carried,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        )
+                    {
+                        continue;
+                    }
                     let (shown, sent) = match holding.take().filter(|_| command.is_none()) {
                         Some(item) => match use_held(
                             &item,
@@ -1397,6 +1741,21 @@ pub async fn run(
                         }));
                         turn = Some(ask(sent, shown));
                     }
+                }
+                Some(Command::Open(id)) => {
+                    if turn.is_none() {
+                        open_envelope(
+                            &id,
+                            paths,
+                            &name,
+                            &mut store,
+                            &mut carried,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        );
+                    }
+                }
                 }
             }
         }
@@ -1819,6 +2178,69 @@ mod tests {
         // The history keeps the short line, not the whole file.
         let turns = bench.memory.recent_turns(10).unwrap();
         assert_eq!(turns[0].text, "Summarize trip.md");
+    }
+
+    #[tokio::test]
+    async fn a_reminder_is_set_without_the_brain_and_kept() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] The brain answered."]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send(
+                "Remind me in 20 minutes to stretch".to_string(),
+            ))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+                if text.starts_with("Okay, I'll remind you ") && text.ends_with("to stretch."))),
+            "{chat:?}"
+        );
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Card(card) if card.small == "stretch")));
+        assert!(!chat.contains(&ChatEvent::Bot {
+            text: "The brain answered.".to_string()
+        }));
+        let kept = Reminders::load(&bench.paths.reminders());
+        assert_eq!(kept.waiting.len(), 1);
+        assert_eq!(kept.waiting[0].text, "stretch");
+    }
+
+    #[tokio::test]
+    async fn a_due_reminder_comes_as_an_envelope_and_opening_it_says_it() {
+        let bench = bench();
+        let mut store = Reminders::default();
+        let due = chrono::Local::now().timestamp() - 60;
+        store.add(due, "water the plants").unwrap();
+        store.save(&bench.paths.reminders()).unwrap();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            tokio::time::sleep(Duration::from_millis(1400)).await;
+            send.send(Command::Open("reminder-1".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let envelope = chat
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Envelope { what, .. } if what == "reminder"))
+            .unwrap_or_else(|| panic!("no envelope: {chat:?}"));
+        // What it says stays inside until it is opened.
+        assert!(!format!("{:?}", chat[envelope]).contains("water"));
+        let opened = chat
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Opened { id, .. } if id == "reminder-1"))
+            .expect("opened");
+        assert!(opened > envelope);
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "Reminder: water the plants.".to_string()
+        }));
+        assert!(Reminders::load(&bench.paths.reminders()).waiting.is_empty());
     }
 
     #[tokio::test]

@@ -185,7 +185,7 @@ impl Card {
 }
 
 /// Printable text on one line, cut to `max` characters.
-fn plain(text: &str, max: usize) -> String {
+pub fn plain(text: &str, max: usize) -> String {
     let flat: String = text
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })

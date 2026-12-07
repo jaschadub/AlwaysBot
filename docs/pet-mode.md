@@ -55,6 +55,21 @@ a key on it, the tool's name and where it reaches, and four answers: **Yes,
 once**, **Always**, **No**, **Never**. Always and never are kept for that
 tool, so it is not asked about again; see [Permissions](permissions.md).
 
+**Envelopes and reminders.** Say or type "remind me in 20 minutes to
+stretch", "remind me at 3pm to call Sam" or "remind me Friday to send the
+report" and AlwaysBot sets it itself, without the model, and keeps it in
+`reminders.json` in its folder, so it outlasts a restart (a reminder missed
+while AlwaysBot was closed comes when it starts). "What are my reminders?"
+lists them and "cancel my reminders" drops them. When one is due the pet
+picks up an envelope and taps once, softly; no sound at all during
+do-not-disturb, a call, text-only chat or with the microphone muted. The
+envelope waits until you notice it: hover to see what it is ("A reminder,
+for 3:00 PM"), and click it, or press the talk key, to open it. Only then
+is the reminder shown and said. A reply that finishes after a minute
+without a click or a key from you comes as a blue envelope too; opening it,
+or the chat, shows the answer. The face window carries envelopes in the
+corner of its head.
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;

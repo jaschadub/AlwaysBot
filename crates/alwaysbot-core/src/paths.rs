@@ -79,6 +79,11 @@ impl Paths {
         self.home.join("standing-answers.json")
     }
 
+    /// Reminders that wait to be handed over.
+    pub fn reminders(&self) -> PathBuf {
+        self.home.join("reminders.json")
+    }
+
     /// The Symbiont project that holds the bot's agent, tools and policies.
     pub fn symbiont(&self) -> PathBuf {
         self.home.join("symbiont")

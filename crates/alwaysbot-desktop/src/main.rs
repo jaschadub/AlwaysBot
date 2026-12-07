@@ -158,6 +158,12 @@ fn let_go(link: State<'_, Link>) {
     link.tell(Command::LetGo);
 }
 
+/// Open the envelope the bot carries.
+#[tauri::command]
+fn open_envelope(id: String, link: State<'_, Link>) {
+    link.tell(Command::Open(id));
+}
+
 #[tauri::command]
 fn refresh(link: State<'_, Link>) {
     link.tell(Command::Refresh);
@@ -832,6 +838,7 @@ fn main() {
             caught,
             choose,
             let_go,
+            open_envelope,
             chat_commands,
             answer,
             cancel,

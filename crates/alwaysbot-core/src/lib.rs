@@ -25,6 +25,7 @@ pub mod persona;
 pub mod presence;
 pub mod prompt;
 pub mod reach;
+pub mod reminders;
 pub mod reply;
 pub mod roam;
 pub mod saved;

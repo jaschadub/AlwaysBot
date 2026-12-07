@@ -17,6 +17,8 @@
   const cardView = document.getElementById("card");
   const choicesView = document.getElementById("choices");
   const head = document.getElementById("head");
+  // Envelopes it carries: reminders and replies that came while away.
+  const envelopes = window.AlwaysBotEnvelope.attach(head, (id) => call("open_envelope", { id }));
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -241,6 +243,15 @@
       case "done":
         streaming = null;
         break;
+      case "envelope":
+        envelopes.add(event);
+        updateClickAreas();
+        break;
+      case "opened":
+        envelopes.remove(event.id);
+        if (event.what === "reply") setExpanded(true);
+        updateClickAreas();
+        break;
     }
   }
 
@@ -276,6 +287,9 @@
     if (open) updateClickAreas();
     call("set_expanded", { expanded: open });
     if (open) {
+      // The reply it carried is in the chat now.
+      const reply = envelopes.reply();
+      if (reply) call("open_envelope", { id: reply });
       input.focus();
       // Open at the newest line, where the bot is talking now.
       logView.jump();
