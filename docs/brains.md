@@ -38,9 +38,16 @@ alwaysbot init --name Pixel --brain direct
 alwaysbot chat
 ```
 
+Any server on your machine with an OpenAI-compatible API works: Ollama,
+LM Studio, llama.cpp's server, LocalAI, vLLM or Jan. Point `base_url` under
+`[brain.direct]` at it and set `model` to a name it serves.
+
+### Suggested models
+
 The default local model is `gemma4:12b` (about 8 GB to download, supports
 tools). `alwaysbot doctor` tells you when the configured model has not been
-pulled yet. Change it under `[brain.direct]` in the configuration:
+pulled yet. Pick one that fits your machine and set it under
+`[brain.direct]` in the configuration:
 
 | Your machine | Model |
 |---|---|
