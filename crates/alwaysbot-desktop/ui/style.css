@@ -817,6 +817,15 @@ input:focus-visible {
   font-size: 26px;
   line-height: 1;
 }
+.answer-card .card-big,
+.answer-card .card-small {
+  min-width: 0;
+}
+.answer-card.long .card-big {
+  font-size: 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .answer-card .card-big {
   font-size: 22px;
   font-weight: 800;
@@ -909,4 +918,70 @@ input:focus-visible {
 }
 #log li.sheet .sheet-link::before {
   content: "📜 ";
+}
+
+/* What the bot offers to do with something dropped on it (drop.js). */
+.choices button {
+  padding: 3px 9px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.choices button:hover {
+  border-color: var(--accent);
+}
+.choices button.first {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #0f1115;
+  font-weight: 650;
+}
+.choices button.away {
+  padding: 3px 7px;
+  color: var(--dim);
+}
+:root[data-theme="light"] .choices button {
+  border-color: #cfd3dc;
+}
+:root[data-theme="light"] .choices button.first {
+  color: #ffffff;
+}
+
+/* The face window: the choices sit under the card it holds. */
+#choices button {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+#choices {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: 230px;
+  margin-top: 2px;
+}
+#choices[hidden],
+#app.expanded #choices {
+  display: none;
+}
+#app:has(#choices:not([hidden])) #bubble {
+  display: none;
+}
+/* Something is held over the face: it looks up, ready to catch it. */
+#app.catching #head {
+  box-shadow:
+    0 0 0 3px var(--accent),
+    0 2px 10px rgb(0 0 0 / 45%);
+  scale: 1.04;
+}
+/* The face window has room for one line under the card's value. */
+#app #card .card-small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }

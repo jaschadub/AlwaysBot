@@ -419,7 +419,30 @@ pub fn write_sheet(
     text: &str,
     today: NaiveDate,
 ) -> std::io::Result<PathBuf> {
-    let folder = vault.path.join(BOT_FOLDER).join("Sheets");
+    write_page(vault, "Sheets", title, text, today)
+}
+
+/// Saves something handed to the bot as a note in the vault's
+/// `AlwaysBot/Inbox` folder. Returns the note's path.
+pub fn write_inbox(
+    vault: &Vault,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    write_page(vault, "Inbox", title, text, today)
+}
+
+/// A note of its own in `AlwaysBot/<folder>`, named after the day and its
+/// title, never replacing one that is there.
+fn write_page(
+    vault: &Vault,
+    folder: &str,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    let folder = vault.path.join(BOT_FOLDER).join(folder);
     fs::create_dir_all(&folder)?;
     let name = file_name(title);
     let mut path = folder.join(format!("{today} {name}.md"));

@@ -62,6 +62,24 @@ pub async fn take_turn(
     config: &Config,
     session: &str,
     user_text: &str,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_as(
+        brain, memory, config, session, user_text, user_text, on_event,
+    )
+    .await
+}
+
+/// [`take_turn`] for a message whose history entry differs from what the
+/// brain is sent, such as a file handed to the bot: the brain gets the
+/// file's text, the history keeps `stored_as` ("Summarize notes.md").
+pub async fn take_turn_as(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let now = Local::now();
@@ -182,7 +200,7 @@ pub async fn take_turn(
         events.push(event);
     }
 
-    let source = memory.add_turn(session, Role::User, user_text)?;
+    let source = memory.add_turn(session, Role::User, stored_as)?;
     memory.add_turn(session, Role::Bot, &stored_text(&events))?;
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
     let mut notes_after = Vec::new();

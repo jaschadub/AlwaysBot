@@ -15,6 +15,8 @@
   const bubble = document.getElementById("bubble");
   const bubbleView = window.AlwaysBotFollow.follow(bubble);
   const cardView = document.getElementById("card");
+  const choicesView = document.getElementById("choices");
+  const head = document.getElementById("head");
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -45,7 +47,7 @@
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
   // the whole window is in use.
-  const SOLID = ["head", "buttons", "caption", "card", "bubble"].map((id) => document.getElementById(id));
+  const SOLID = ["head", "buttons", "caption", "card", "choices", "bubble"].map((id) => document.getElementById(id));
   let lastAreas = "";
   function updateClickAreas() {
     const areas = expanded
@@ -162,6 +164,30 @@
         streaming = null;
         addLine("sheet", sheetLine(event.title));
         holdCard({ icon: "note", big: "Info Sheet", small: event.title });
+        break;
+      case "caught":
+        // Caught something dropped on it: it holds it up and offers what it
+        // can do. What is typed or said next is about it.
+        streaming = null;
+        bubble.textContent = "";
+        holdCard({ icon: "note", big: window.AlwaysBotDrop.short(event.label), small: event.preview });
+        window.AlwaysBotDrop.choices(choicesView, event.choices, {
+          choose: (id) => call("choose", { id }),
+          ask: () => {
+            setExpanded(true);
+            input.placeholder = `Ask about ${event.label}`;
+            input.focus();
+          },
+          letGo: () => call("let_go"),
+        });
+        choicesView.hidden = false;
+        updateClickAreas();
+        break;
+      case "let_go":
+        choicesView.hidden = true;
+        choicesView.replaceChildren();
+        input.placeholder = "Say something";
+        dropCard();
         break;
       case "card":
         streaming = null;
@@ -337,6 +363,16 @@
   new ResizeObserver(updateClickAreas).observe(document.body);
   for (const part of SOLID) new ResizeObserver(updateClickAreas).observe(part);
   window.addEventListener("resize", updateClickAreas);
+
+  // Things dropped on the face: it lights up while they hover over it.
+  window.AlwaysBotDrop.attach(head, {
+    over: (on) => app.classList.toggle("catching", on),
+    refused: (text) => {
+      bubble.textContent = text;
+      markBubble();
+      updateClickAreas();
+    },
+  });
 
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));

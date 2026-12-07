@@ -10,11 +10,12 @@ use std::collections::HashSet;
 
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
-use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
+use alwaysbot_brain::converse::{summarise_session, take_turn_as, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
 use alwaysbot_core::approval::{self, Held};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
+use alwaysbot_core::handed::{self, Action, Choice, Handed};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::presence::{Activity, Presence, TICKS_PER_SECOND};
@@ -69,6 +70,12 @@ pub enum Command {
         id: String,
         allow: bool,
     },
+    /// Something was dropped on the bot: it catches it and asks what to do.
+    Catch(Handed),
+    /// What to do with the thing held, by the choice's id.
+    Choose(String),
+    /// Put the thing held down without doing anything with it.
+    LetGo,
     /// Send the face again; the window just opened.
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
@@ -161,6 +168,15 @@ pub enum ChatEvent {
     SheetText {
         text: String,
     },
+    /// The bot caught something dropped on it and holds it up, offering
+    /// these choices. A question typed or said next is about it.
+    Caught {
+        label: String,
+        preview: String,
+        choices: Vec<Choice>,
+    },
+    /// The bot put down what it held.
+    LetGo,
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
@@ -458,6 +474,116 @@ fn on_call(
     emit(Update::Chat(ChatEvent::Note { text }));
 }
 
+/// Whether a notes folder lets AlwaysBot write, so "save to notes" can be
+/// offered.
+fn can_save(paths: &Paths, config: &Config) -> bool {
+    let live = config.with_live_changes(&paths.config());
+    live.memory.vaults.iter().any(|vault| vault.write)
+}
+
+/// Catches what was dropped: the bot holds it up and offers what it can do.
+fn catch(
+    item: &Handed,
+    paths: &Paths,
+    config: &Config,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) {
+    let label = item.label();
+    emit(Update::Chat(ChatEvent::Caught {
+        label: label.clone(),
+        preview: item.preview(),
+        choices: item.choices(can_save(paths, config)),
+    }));
+    if let Some(link) = voice.as_mut().filter(|link| link.voiced()) {
+        let offer = if matches!(item.kind, handed::Kind::Link) {
+            "Save it, or ask me about it?"
+        } else {
+            "Shall I summarize it?"
+        };
+        link.say(&format!("Got it. {offer}"));
+    }
+}
+
+/// Does what was chosen for the thing held. Saving and remembering happen
+/// here; summarizing and questions return what to show and what to send.
+fn use_held(
+    item: &Handed,
+    action: Action,
+    paths: &Paths,
+    config: &Config,
+    memory: &Memory,
+    emit: &mut impl FnMut(Update),
+) -> Option<(String, String)> {
+    emit(Update::Chat(ChatEvent::LetGo));
+    if let Some(request) = item.request(&action) {
+        return Some(request);
+    }
+    let note = |text: String| Update::Chat(ChatEvent::Note { text });
+    match action {
+        Action::Save => {
+            emit(Update::Chat(ChatEvent::You {
+                text: format!("Save {} to notes", item.label()),
+            }));
+            let live = config.with_live_changes(&paths.config());
+            match live.memory.vaults.iter().find(|vault| vault.write) {
+                None => emit(note(
+                    "no notes folder lets AlwaysBot write; turn on `write = true` for one \
+                     under [[memory.vaults]]"
+                        .to_string(),
+                )),
+                Some(vault) => {
+                    let today = chrono::Local::now().date_naive();
+                    let mut text = item.content.clone();
+                    if item.cut {
+                        text.push_str("\n\n(cut: it was longer than this)");
+                    }
+                    match alwaysbot_core::notes::write_inbox(
+                        vault,
+                        &item.note_title(),
+                        &text,
+                        today,
+                    ) {
+                        Ok(path) => {
+                            emit(Update::Chat(ChatEvent::Card(alwaysbot_core::card::Card {
+                                icon: alwaysbot_core::card::CardIcon::Check,
+                                big: "Saved".to_string(),
+                                small: item.note_title().chars().take(60).collect(),
+                            })));
+                            emit(note(format!("saved to {}", path.display())));
+                        }
+                        Err(e) => emit(note(format!("could not save it: {e}"))),
+                    }
+                }
+            }
+        }
+        Action::Remember => {
+            let fact = item.fact().unwrap_or_default();
+            emit(Update::Chat(ChatEvent::You {
+                text: format!("Remember {}", item.label()),
+            }));
+            match memory.remember(&fact) {
+                Ok(true) => {
+                    emit(Update::Chat(ChatEvent::Card(alwaysbot_core::card::Card {
+                        icon: alwaysbot_core::card::CardIcon::Star,
+                        big: "Remembered".to_string(),
+                        small: item.preview(),
+                    })));
+                    emit(note(format!("remembered: {fact}")));
+                }
+                Ok(false) if memory.private().unwrap_or(false) => {
+                    emit(note("not saved: this conversation is private".to_string()))
+                }
+                Ok(false) => emit(note("already remembered".to_string())),
+                Err(e) => emit(note(format!("could not remember it: {e}"))),
+            }
+        }
+        Action::Summarize | Action::Ask(_) => {}
+    }
+    emit(Update::Chat(ChatEvent::Done));
+    None
+}
+
 /// Why the engine came to an end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -533,17 +659,27 @@ pub async fn run(
     // What the user said before a pause, when it sounded unfinished, and
     // how often the bot has listened on for the rest.
     let mut said_so_far: Option<String> = None;
+    // Something dropped on the bot that it holds until told what to do.
+    let mut holding: Option<Handed> = None;
     let mut listened_on = 0u8;
-    let ask = |text: String| -> Turn<'_> {
+    let ask = |text: String, stored: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
             // counts from now on.
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
-            take_turn(brain.get(), memory, &live, session, &text, |event| {
-                let _ = sink.send(event.clone());
-            })
+            take_turn_as(
+                brain.get(),
+                memory,
+                &live,
+                session,
+                &text,
+                &stored,
+                |event| {
+                    let _ = sink.send(event.clone());
+                },
+            )
             .await
             .map(|outcome| outcome.origin)
         })
@@ -583,9 +719,25 @@ pub async fn run(
             let text = said_so_far.take().unwrap_or_default();
             listened_on = 0;
             if !text.is_empty() {
+                let (shown, sent) = match holding.take() {
+                    Some(item) => match use_held(
+                        &item,
+                        handed::understand(&text),
+                        paths,
+                        config,
+                        memory,
+                        &mut emit,
+                    ) {
+                        Some(request) => request,
+                        None => continue,
+                    },
+                    None => (text.clone(), text),
+                };
                 presence.asked();
-                emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                turn = Some(ask(text));
+                emit(Update::Chat(ChatEvent::You {
+                    text: shown.clone(),
+                }));
+                turn = Some(ask(sent, shown));
                 spoken_turn = false;
             }
             continue;
@@ -851,9 +1003,25 @@ pub async fn run(
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         listened_on = 0;
                         let text = text.trim().to_string();
+                        let (shown, sent) = match holding.take() {
+                            Some(item) => match use_held(
+                                &item,
+                                handed::understand(&text),
+                                paths,
+                                config,
+                                memory,
+                                &mut emit,
+                            ) {
+                                Some(request) => request,
+                                None => continue,
+                            },
+                            None => (text.clone(), text),
+                        };
                         presence.asked();
-                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                        turn = Some(ask(text));
+                        emit(Update::Chat(ChatEvent::You {
+                            text: shown.clone(),
+                        }));
+                        turn = Some(ask(sent, shown));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -1040,6 +1208,9 @@ pub async fn run(
                 }
                 Some(Command::Cancel) => {
                     said_so_far = None;
+                    if holding.take().is_some() {
+                        emit(Update::Chat(ChatEvent::LetGo));
+                    }
                     listened_on = 0;
                     if let Some(held) = asking.take().map(|a| a.held) {
                         emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
@@ -1125,8 +1296,58 @@ pub async fn run(
                     if command == Some(commands::Command::Clear) {
                         emit(Update::Chat(ChatEvent::Clear));
                     }
-                    emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                    turn = Some(ask(text));
+                    let (shown, sent) = match holding.take().filter(|_| command.is_none()) {
+                        Some(item) => match use_held(
+                            &item,
+                            handed::understand(&text),
+                            paths,
+                            config,
+                            memory,
+                            &mut emit,
+                        ) {
+                            Some(request) => request,
+                            None => continue,
+                        },
+                        None => (text.clone(), text),
+                    };
+                    emit(Update::Chat(ChatEvent::You {
+                        text: shown.clone(),
+                    }));
+                    turn = Some(ask(sent, shown));
+                }
+                Some(Command::Catch(item)) => {
+                    presence.touch();
+                    if let Some(link) = voice.as_mut() {
+                        link.nudge();
+                    }
+                    catch(&item, paths, config, &mut voice, &mut emit);
+                    holding = Some(item);
+                }
+                Some(Command::LetGo) => {
+                    if holding.take().is_some() {
+                        emit(Update::Chat(ChatEvent::LetGo));
+                    }
+                }
+                Some(Command::Choose(id)) => {
+                    let Some(action) = handed::Action::from_id(&id) else {
+                        continue;
+                    };
+                    if turn.is_some() {
+                        continue;
+                    }
+                    let Some(item) = holding.take() else {
+                        continue;
+                    };
+                    presence.touch();
+                    if let Some((shown, sent)) =
+                        use_held(&item, action, paths, config, memory, &mut emit)
+                    {
+                        presence.asked();
+                        emit(Update::Chat(ChatEvent::You {
+                            text: shown.clone(),
+                        }));
+                        turn = Some(ask(sent, shown));
+                    }
                 }
             }
         }
@@ -1511,6 +1732,70 @@ mod tests {
         // The history keeps the sheet, for questions about it.
         let turns = bench.memory.recent_turns(10).unwrap();
         assert!(turns.last().unwrap().text.contains("- tent"));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_file_is_caught_and_summarize_is_offered_first() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] It is a packing list."]);
+        let file = Handed::new(
+            handed::Kind::File {
+                name: "trip.md".to_string(),
+            },
+            "- socks\n- tent",
+        )
+        .unwrap();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Catch(file)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Choose("summarize".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let Some(ChatEvent::Caught { label, choices, .. }) =
+            chat.iter().find(|e| matches!(e, ChatEvent::Caught { .. }))
+        else {
+            panic!("nothing caught: {chat:?}");
+        };
+        assert_eq!(label, "trip.md");
+        assert_eq!(choices[0].id, "summarize");
+        assert!(chat.contains(&ChatEvent::You {
+            text: "Summarize trip.md".to_string()
+        }));
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "It is a packing list.".to_string()
+        }));
+        // The history keeps the short line, not the whole file.
+        let turns = bench.memory.recent_turns(10).unwrap();
+        assert_eq!(turns[0].text, "Summarize trip.md");
+    }
+
+    #[tokio::test]
+    async fn what_is_said_while_holding_something_is_about_it() {
+        let bench = bench();
+        let brain = Scripted(&["[neutral] Four digits."]);
+        let text = Handed::new(handed::Kind::Text, "the gate code is 4411").unwrap();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Catch(text.clone())).unwrap();
+            send.send(Command::Choose("remember".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Catch(text)).unwrap();
+            send.send(Command::Send("how long is it?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::Note {
+            text: "remembered: the gate code is 4411".to_string()
+        }));
+        assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
+        assert!(chat.contains(&ChatEvent::You {
+            text: "how long is it? (about this text)".to_string()
+        }));
     }
 
     #[tokio::test]

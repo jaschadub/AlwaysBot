@@ -26,6 +26,7 @@
   const logView = window.AlwaysBotFollow.follow(log);
   const say = document.getElementById("say");
   const cardView = document.getElementById("card");
+  const choicesView = document.getElementById("choices");
   const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
@@ -60,6 +61,10 @@
   let streaming = null;
   // The reply holds up an answer card.
   let carded = false;
+  // Something dropped on the pet that it holds, waiting to hear what to do.
+  let holdingItem = null;
+  // Something is being dragged over the pet.
+  let catching = false;
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
   let lastPanel = "";
@@ -302,6 +307,40 @@
         holdCard({ icon: "note", big: "Info Sheet", small: event.title });
         showBubble();
         break;
+      case "caught":
+        // Caught something dropped on it: it holds it up and offers what it
+        // can do. What is typed or said next is about it.
+        streaming = null;
+        holdingItem = event.label;
+        replyDone = false;
+        say.textContent = "";
+        holdCard({ icon: "note", big: window.AlwaysBotDrop.short(event.label), small: event.preview });
+        window.AlwaysBotDrop.choices(choicesView, event.choices, {
+          choose: (id) => call("choose", { id }),
+          ask: () => {
+            openChat();
+            input.placeholder = `Ask about ${event.label}`;
+            input.focus();
+          },
+          letGo: () => call("let_go"),
+        });
+        choicesView.hidden = false;
+        speaking = true;
+        clearTimeout(bubbleTimer);
+        showPanel();
+        break;
+      case "let_go":
+        holdingItem = null;
+        choicesView.hidden = true;
+        choicesView.replaceChildren();
+        input.placeholder = "Say something";
+        dropCard();
+        if (!streaming) {
+          speaking = false;
+          replyDone = true;
+        }
+        showPanel();
+        break;
       case "card":
         streaming = null;
         addLine("card", window.AlwaysBotCard.build(event));
@@ -342,7 +381,7 @@
   function drawFace() {
     // Falling, being carried or performing shows on the face, whatever the
     // mood. The body does the tricks; only a wink is the face's own.
-    const own = view?.mood;
+    const own = view?.mood ?? (catching ? "excited" : null);
     const mood = own ?? window.AlwaysBotCharacter.moodFor(view?.act, bot?.mood ?? "neutral");
     const classes = [`mood-${mood}`];
     if (!own && bot?.talking) classes.push("talking");
@@ -353,7 +392,7 @@
     if (view) {
       const trick = view.trick ? ` trick-${view.trick}` : "";
       // Arms up while it holds a card over its head.
-      const holding = carded && speaking && !chatOpen ? " holding" : "";
+      const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
       const wantedPet =
         `act-${view.act} ${view.facing} mood-${mood}${trick}${holding} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
@@ -483,6 +522,20 @@
   });
 
   new ResizeObserver(placePanel).observe(panel);
+
+  // Things dropped on the pet: it reaches up while they hover over it.
+  window.AlwaysBotDrop.attach(pet, {
+    over: (on) => {
+      catching = on;
+      drawFace();
+    },
+    refused: (text) => {
+      say.textContent = text;
+      showBubble();
+      replyDone = true;
+      fadeBubble();
+    },
+  });
 
   listen("character", (event) => useCharacter(event.payload));
   listen("pet", (event) => place(event.payload));

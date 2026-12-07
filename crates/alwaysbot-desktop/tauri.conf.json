@@ -20,6 +20,7 @@
         "maxHeight": 250,
         "decorations": false,
         "transparent": true,
+        "dragDropEnabled": false,
         "alwaysOnTop": true,
         "resizable": true,
         "maximizable": false,

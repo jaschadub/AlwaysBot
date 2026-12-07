@@ -1304,3 +1304,15 @@ body.pet-page {
   animation: none;
   transform: rotate(calc(var(--snip) * -10deg)) translateY(-8px);
 }
+
+/* What the pet offers to do with something dropped on it. */
+#panel .choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: 260px;
+}
+#panel .choices[hidden] {
+  display: none;
+}

@@ -35,6 +35,8 @@
     const big = document.createElement("strong");
     big.className = "card-big";
     big.textContent = card.big;
+    // A word rather than a number gets smaller type.
+    element.classList.toggle("long", [...card.big].length > 7);
     element.append(picture, big);
     if (card.small) {
       const small = document.createElement("span");

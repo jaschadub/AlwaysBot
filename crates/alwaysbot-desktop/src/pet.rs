@@ -528,6 +528,8 @@ pub fn open(
         .title(title)
         .decorations(false)
         .transparent(true)
+        // The page takes drops itself, so it gets text and links too.
+        .disable_drag_drop_handler()
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)

@@ -88,6 +88,42 @@ fn composing(link: State<'_, Link>, on: bool) {
     link.tell(Command::Composing(on));
 }
 
+/// Something was dropped on the pet or the face. Only what was dropped
+/// arrives here, read by the page: a file's name and text, some text, or a
+/// link. Refused when it is not something the bot can hold.
+#[tauri::command]
+fn caught(
+    link: State<'_, Link>,
+    kind: String,
+    name: Option<String>,
+    text: String,
+) -> Result<(), String> {
+    use alwaysbot_core::handed::{Handed, Kind};
+    let kind = match kind.as_str() {
+        "file" => Kind::File {
+            name: name.unwrap_or_default(),
+        },
+        "link" => Kind::Link,
+        _ => Kind::Text,
+    };
+    let item = Handed::new(kind, &text).map_err(|e| e.to_string())?;
+    link.tell(Command::Catch(item));
+    Ok(())
+}
+
+/// What to do with the thing the bot holds: `summarize`, `save` or
+/// `remember`.
+#[tauri::command]
+fn choose(link: State<'_, Link>, id: String) {
+    link.tell(Command::Choose(id));
+}
+
+/// Put down what the bot holds.
+#[tauri::command]
+fn let_go(link: State<'_, Link>) {
+    link.tell(Command::LetGo);
+}
+
 #[tauri::command]
 fn refresh(link: State<'_, Link>) {
     link.tell(Command::Refresh);
@@ -757,6 +793,9 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             send,
+            caught,
+            choose,
+            let_go,
             chat_commands,
             answer,
             cancel,

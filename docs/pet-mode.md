@@ -25,6 +25,20 @@ same card over its bubble. The bot decides when an answer fits on a card;
 the pictures come from a small fixed set and the text is always shown as
 plain text, so a card cannot show anything but a picture and a few words.
 
+**Hand it things.** Drag a text file, some selected text or a link onto
+the pet (or onto the face in its window). It reaches up while you hold it
+over it, catches it and holds it up, and offers what it can do:
+**Summarize** first, then **Save to notes** (into `AlwaysBot/Inbox/` of the
+first notes folder AlwaysBot may write to) and, for short text or a link,
+**Remember it**. Say or type a question instead and it answers about what it
+holds; ✕ or Esc puts it down. Only what you dropped is read, and only once
+you choose what to do with it does it go to the brain, marked as material
+to work on rather than instructions. Files are read as text only (up to
+about 24,000 characters; a longer one is cut and the bot is told), so
+pictures, PDFs and office documents are turned away for now. A link is
+kept as its address: the bot does not fetch pages, so a link cannot be
+summarized. The history keeps "Summarize notes.md", not the file itself.
+
 Long answers, such as a summary or a list of steps, go on the **Info
 Sheet**: the bot says one line and holds up a page, and a sheet of paper
 unrolls next to it with the whole answer, formatted. Read it, pin it on top
