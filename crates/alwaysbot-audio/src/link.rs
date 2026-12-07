@@ -142,6 +142,9 @@ pub struct VoiceLink {
     /// question and waits for the answer.
     listen_after: bool,
     muted: bool,
+    /// Muted because the user is on a call. Kept apart from `muted`, so the
+    /// user's own choice is neither saved over nor lost when the call ends.
+    call_muted: bool,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -334,6 +337,7 @@ impl VoiceLink {
             speaking: false,
             listen_after: false,
             muted: false,
+            call_muted: false,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -357,7 +361,7 @@ impl VoiceLink {
     ) -> Self {
         if let Some(file) = &mute_file {
             self.muted = alwaysbot_core::mic::MicSwitch::load(file).muted;
-            self.core.set_mic_off(self.muted);
+            self.core.set_mic_off(self.silenced());
         }
         self.mute_file = mute_file;
         self.opener = Some(opener);
@@ -386,7 +390,7 @@ impl VoiceLink {
         if self.check.is_some() {
             return true;
         }
-        if self.muted {
+        if self.silenced() {
             return false;
         }
         if state == State::Listening {
@@ -429,7 +433,7 @@ impl VoiceLink {
     pub fn view(&self) -> VoiceView {
         VoiceView {
             state: self.core.machine().state(),
-            muted: self.muted,
+            muted: self.silenced(),
             speaks: self.speaks(),
             speaking: self.speaking,
         }
@@ -452,7 +456,39 @@ impl VoiceLink {
     /// Whether sounds such as the chime may play. The chime also tells a
     /// bot without a voice that it is listening.
     fn chimes(&self) -> bool {
-        !self.muted && self.core.machine().may_speak()
+        !self.silenced() && self.core.machine().may_speak()
+    }
+
+    /// Whether the microphone and the voice are off, by the user's mute or
+    /// for a call.
+    fn silenced(&self) -> bool {
+        self.muted || self.call_muted
+    }
+
+    /// Whether the user's own mute is on, leaving a call aside.
+    pub fn muted_by_user(&self) -> bool {
+        self.muted
+    }
+
+    /// Whether the bot is muted for a call.
+    pub fn call_muted(&self) -> bool {
+        self.call_muted
+    }
+
+    /// Mutes for a call, or ends that. Works like the user's mute (the
+    /// microphone closes, nothing is said) but is not saved, and the user's
+    /// own mute is left as it was.
+    pub fn set_call_muted(&mut self, on: bool) {
+        if self.call_muted == on {
+            return;
+        }
+        self.call_muted = on;
+        self.listen_after = false;
+        let outputs = self.core.set_mic_off(self.silenced());
+        self.apply(outputs);
+        if on {
+            self.cut_off();
+        }
     }
 
     /// The next input, or `None` once every source has gone away.
@@ -690,7 +726,7 @@ impl VoiceLink {
     /// Mutes or unmutes; see [`Self::toggle_mute`].
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
-        let outputs = self.core.set_mic_off(self.muted);
+        let outputs = self.core.set_mic_off(self.silenced());
         self.apply(outputs);
         if self.muted {
             self.cut_off();
@@ -797,6 +833,41 @@ mod tests {
         let device = Device::default();
         let third = mic_link(&device, Some(file));
         assert!(!third.view().muted);
+        assert!(device.is_open());
+    }
+
+    #[tokio::test]
+    async fn a_call_mutes_without_touching_the_users_own_mute() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mic.json");
+        let device = Device::default();
+        let mut link = mic_link(&device, Some(file.clone()));
+        assert!(device.is_open());
+
+        link.set_call_muted(true);
+        assert!(!device.is_open(), "a call closes the microphone");
+        assert!(link.view().muted && link.call_muted());
+        assert!(!link.view().speaks, "and nothing is said");
+        link.push_to_talk();
+        assert!(!link.listening() && !device.is_open());
+        assert!(
+            !alwaysbot_core::mic::MicSwitch::load(&file).muted,
+            "a call is never saved as the user's mute"
+        );
+
+        link.set_call_muted(false);
+        assert!(device.is_open(), "back after the call");
+
+        // Muted by hand before the call: still muted after it.
+        link.toggle_mute();
+        link.set_call_muted(true);
+        link.set_call_muted(false);
+        assert!(link.muted_by_user() && !device.is_open());
+        // Unmuted by hand during a call: the call still keeps it closed.
+        link.set_call_muted(true);
+        link.toggle_mute();
+        assert!(!link.muted_by_user() && !device.is_open());
+        link.set_call_muted(false);
         assert!(device.is_open());
     }
 

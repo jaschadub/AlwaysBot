@@ -154,3 +154,6 @@ to the configuration). Do-not-disturb closes the microphone too, because
 there is no wake word to listen for; push-to-talk opens it just for that one
 question. `alwaysbot listen`, the voice loop on its own, has no mute: it
 holds the microphone while it runs, so stop it to let go.
+
+The desktop face and the pet also mute themselves while you are on a call
+and come back after it; see [On a call](voice.md#on-a-call).

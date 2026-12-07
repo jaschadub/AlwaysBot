@@ -86,6 +86,13 @@ enum Command {
         #[arg(long, default_value_t = 8.0)]
         wait: f32,
     },
+    /// Show whether the bot thinks you are on a call, and who is using the
+    /// microphone or camera (what auto-mute in the desktop app looks at)
+    Calls {
+        /// Keep looking and say when a call starts and ends
+        #[arg(long)]
+        watch: bool,
+    },
     /// List the microphones and speakers the bot can use
     Devices {
         /// Also list every name ALSA offers (hw:, plughw:, dmix: and so on)
@@ -1088,6 +1095,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => voice::train_wake_word(&paths, &config, recordings)?,
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
+        Command::Calls { watch } => calls(&config, watch),
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
@@ -1223,6 +1231,60 @@ async fn main() -> ExitCode {
         Err(e) => {
             eprintln!("error: {e:#}");
             ExitCode::FAILURE
+        }
+    }
+}
+
+/// Says what call detection sees now, or keeps watching.
+fn calls(config: &Config, watch: bool) {
+    use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore, Probe, Signal};
+    use std::time::{Duration, Instant};
+
+    let ignore = Ignore::new(&config.voice.call_ignore);
+    let show = |probe: &Probe| match probe {
+        Probe::Unavailable(why) => format!("cannot tell: {why}"),
+        Probe::Seen(callers) if callers.is_empty() => {
+            "no other program is using the microphone or camera".to_string()
+        }
+        Probe::Seen(callers) => callers
+            .iter()
+            .map(|c| {
+                let what = match c.signal {
+                    Signal::Microphone => "microphone",
+                    Signal::Camera => "camera or screen",
+                };
+                format!("{} is using the {what}", c.program)
+            })
+            .collect::<Vec<_>>()
+            .join("; "),
+    };
+    if !config.voice.mute_during_calls {
+        println!("(voice.mute_during_calls is off, so the desktop app does not mute for calls)");
+    }
+    let probe = calls::probe(&ignore);
+    println!("{}", show(&probe));
+    if !watch {
+        return;
+    }
+    let end_after = Duration::from_secs_f32(config.voice.call_end_seconds.max(0.0));
+    let mut tracker = CallWatch::new(Duration::from_secs(4), end_after);
+    let mut last = show(&probe);
+    if let Some(CallChange::Started(who)) = tracker.observe_ongoing(Instant::now(), &probe) {
+        println!("on a call ({who}): the bot would mute now");
+    }
+    println!("Watching; Ctrl+C to stop.");
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let probe = calls::probe(&ignore);
+        let now = show(&probe);
+        if now != last {
+            println!("{now}");
+            last = now;
+        }
+        match tracker.observe(Instant::now(), &probe) {
+            Some(CallChange::Started(who)) => println!("on a call ({who}): the bot would mute now"),
+            Some(CallChange::Ended) => println!("call over: the bot would listen again"),
+            None => {}
         }
     }
 }

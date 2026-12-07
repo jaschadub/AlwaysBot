@@ -449,6 +449,22 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
     false
 }
 
+/// Whether the desktop app can notice calls to mute itself for them.
+fn check_calls(report: &mut Report, config: &Config) {
+    use alwaysbot_audio::calls::{probe, Ignore, Probe};
+    if !config.voice.mute_during_calls {
+        report.note("muting during calls is off (voice.mute_during_calls)");
+        return;
+    }
+    match probe(&Ignore::new(&config.voice.call_ignore)) {
+        Probe::Seen(_) => report.ok(
+            "mutes during calls (another program using the microphone or camera); \
+             `alwaysbot calls --watch` shows what it sees",
+        ),
+        Probe::Unavailable(why) => report.note(&format!("cannot mute during calls: {why}")),
+    }
+}
+
 /// Warnings for sound devices named directly while a sound server runs.
 /// A card named directly (`plughw:...`) has room for one program, so the
 /// bot takes it away from the sound server and every other program, and
@@ -591,6 +607,9 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     match devices.outputs.first() {
         Some(first) => report.ok(&format!("speakers ({})", first.label)),
         None => report.gap("no speakers found"),
+    }
+    if report.can_hear {
+        check_calls(&mut report, config);
     }
     let voice = &config.voice;
     let have_canceller = alwaysbot_audio::echo_canceller().is_some();
