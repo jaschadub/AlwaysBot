@@ -75,7 +75,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot"
-version = "0.3.0-alpha"
+version = "0.3.0"
 dependencies = [
  "alwaysbot-audio",
  "alwaysbot-brain",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-audio"
-version = "0.3.0-alpha"
+version = "0.3.0"
 dependencies = [
  "alwaysbot-core",
  "cpal",
@@ -117,7 +117,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-brain"
-version = "0.3.0-alpha"
+version = "0.3.0"
 dependencies = [
  "alwaysbot-core",
  "async-trait",
@@ -134,7 +134,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-core"
-version = "0.3.0-alpha"
+version = "0.3.0"
 dependencies = [
  "chrono",
  "directories",
@@ -150,7 +150,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-desktop"
-version = "0.3.0-alpha"
+version = "0.3.0"
 dependencies = [
  "alwaysbot-audio",
  "alwaysbot-brain",
@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-layer"
-version = "0.3.0-alpha"
+version = "0.3.0"
 dependencies = [
  "gtk",
  "libloading 0.8.9",
