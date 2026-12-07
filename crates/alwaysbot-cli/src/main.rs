@@ -78,6 +78,12 @@ enum Command {
     },
     /// Measure how well talking over the bot works in this room
     EchoTest,
+    /// Show the microphone level, then say something and see what the bot heard
+    MicTest {
+        /// Seconds to wait for you to start talking
+        #[arg(long, default_value_t = 8.0)]
+        wait: f32,
+    },
     /// List the microphones and speakers the bot can use
     Devices {
         /// Also list every name ALSA offers (hw:, plughw:, dmix: and so on)
@@ -932,6 +938,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             action: WakeAction::Train { recordings },
         } => voice::train_wake_word(&paths, &config, recordings)?,
         Command::EchoTest => echotest::run(&paths, &config)?,
+        Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, action)?,

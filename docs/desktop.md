@@ -47,7 +47,11 @@ Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
 [Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
 face: three more buttons appear for talking right now, switching the
 microphone off and stopping, and the tray gains a microphone switch. Start it
-with `--no-voice` to keep it silent.
+with `--no-voice` to keep it silent. The buttons appear as soon as the bot
+can hear (a Whisper model is enough); the Voice part of the settings lists
+push-to-talk, spoken replies, hands-free and talking over, each marked ready
+or with what it still needs, and has a microphone test: a level bar and what
+the bot heard when you say something.
 
 The face, its chat and the settings are light or dark as your desktop is
 set, and follow a change at once. The choice is read from the GNOME interface
@@ -100,7 +104,10 @@ face when the chat is closed.
 
 Once [voice](voice.md) is set up, the face hears and speaks too: say the wake
 word and it looks at you, listens, thinks and answers out loud, with its mouth
-moving while it talks. Typed questions are answered out loud as well.
+moving while it talks. Typed questions are answered out loud as well. With
+only some of voice set up it does what it can: with just the Whisper model
+Ctrl+L (or the microphone button) listens and the answer is written, and
+without a wake word the hint offers Ctrl+L instead.
 
 | Key | With voice |
 |---|---|

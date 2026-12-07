@@ -79,12 +79,14 @@ docker run -d --restart unless-stopped --name kokoro \
 mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
 curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
 
+alwaysbot mic-test      # see the mic level and what the bot heard
 alwaysbot wake train    # say "hey Pixel" a few times
 alwaysbot doctor        # checks everything and says what is missing
 ```
 
 Restart AlwaysBot, say "hey Pixel", and talk. Cut in whenever you
-like.
+like. Each part works on its own: the Whisper model alone already gives you
+push-to-talk with written answers ([Voice](docs/voice.md#setting-up)).
 
 ## Documentation
 

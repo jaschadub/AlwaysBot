@@ -9,9 +9,9 @@ use alwaysbot_audio::devices::{chime, Microphone, SpeakerPlayer};
 use alwaysbot_audio::wake::{self, RustpotterWake, MIN_RECORDINGS};
 use alwaysbot_audio::whisper::WhisperTranscriber;
 use alwaysbot_audio::{
-    echo_canceller, missing_voice_file, open_synth, talk_over_allowed, CoreOutput, EchoTap,
-    Recorder, RecorderSettings, RecorderStatus, SpeechEvent, SpeechQueue, Transcriber, VoiceCore,
-    SAMPLE_RATE,
+    echo_canceller, open_synth, talk_over_allowed, CoreOutput, EchoTap, NoVoice, NoWake, Recorder,
+    RecorderSettings, RecorderStatus, SpeechEvent, SpeechQueue, Synth, Transcriber, VoiceCore,
+    VoiceReadiness, WakeDetector, SAMPLE_RATE,
 };
 use alwaysbot_brain::converse::take_turn;
 use alwaysbot_brain::Brain;
@@ -61,12 +61,17 @@ struct Session<'a> {
     session: String,
     /// Samples still to ignore after the chime.
     guard_samples: usize,
+    /// Whether replies are spoken; without a voice they are only printed.
+    voiced: bool,
+    /// Whether the wake word starts listening; without it only Enter does.
+    hands_free: bool,
 }
 
 impl Session<'_> {
     fn show_state(&self) {
         let state = match self.core.machine().state() {
             State::Idle if self.core.machine().dnd() => "do not disturb",
+            State::Idle if !self.hands_free => "press Enter to talk",
             State::Idle => "waiting for the wake word",
             State::Listening => "listening",
             State::Thinking => "thinking",
@@ -137,7 +142,7 @@ impl Session<'_> {
         println!("you: {text}");
 
         let name = &self.config.bot.name;
-        let may_speak = self.core.machine().may_speak();
+        let may_speak = self.voiced && self.core.machine().may_speak();
         let speech = &self.speech;
         // A vault connected or a model chosen while listening counts from
         // now on.
@@ -226,21 +231,45 @@ pub async fn listen(
     memory: &Memory,
 ) -> Result<()> {
     let voice = &config.voice;
-    if let Some(missing) = missing_voice_file(paths, config) {
-        bail!(missing);
+    let readiness = VoiceReadiness::check(paths, config);
+    if let Err(missing) = &readiness.hearing {
+        bail!("{missing}");
     }
-    let wake_path = paths.wake_model(config);
-    let stt_path = paths.stt_model(config);
-
-    let wake = RustpotterWake::load(&wake_path, voice.wake_threshold)?;
-    let transcriber = WhisperTranscriber::load(&stt_path, &voice.language)?;
-    let synth = open_synth(paths, config)?;
-    let canceller = if voice.echo_cancel {
+    let hands_free = readiness.wake.is_ok();
+    let wake: Box<dyn WakeDetector> = if hands_free {
+        Box::new(RustpotterWake::load(
+            &paths.wake_model(config),
+            voice.wake_threshold,
+        )?)
+    } else {
+        Box::new(NoWake)
+    };
+    let transcriber = WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
+    let synth: Option<Box<dyn Synth>> = match &readiness.speaking {
+        Ok(_) => match open_synth(paths, config) {
+            Ok(synth) => Some(synth),
+            Err(e) => {
+                eprintln!("Replies are not spoken: {e}");
+                None
+            }
+        },
+        Err(why) => {
+            eprintln!("Replies are shown, not spoken. {why}");
+            None
+        }
+    };
+    let voiced = synth.is_some();
+    let synth = synth.unwrap_or_else(|| Box::new(NoVoice));
+    let canceller = if voice.echo_cancel && voiced {
         echo_canceller()
     } else {
         None
     };
-    let (talk_over, talk_over_note) = talk_over_allowed(voice, canceller.is_some());
+    let (talk_over, talk_over_note) = if voiced {
+        talk_over_allowed(voice, canceller.is_some())
+    } else {
+        (false, None)
+    };
     if let Some(note) = &talk_over_note {
         eprintln!("{note}");
     }
@@ -309,19 +338,31 @@ pub async fn listen(
         config,
         brain,
         memory,
-        core: VoiceCore::new(Box::new(wake), voice.clone(), config.bot.follow_up),
+        core: VoiceCore::new(wake, voice.clone(), config.bot.follow_up),
         speech,
         transcriber: Arc::new(Mutex::new(transcriber)),
         session: Uuid::new_v4().to_string(),
         guard_samples: 0,
+        voiced,
+        hands_free,
     };
     session.core.set_talk_over(talk_over);
-    println!(
-        "{} is listening through the {} brain. Say \"{}\", or press Enter to talk. Ctrl-C quits.",
-        config.bot.name,
-        brain.name(),
-        config.bot.wake_phrase()
-    );
+    if hands_free {
+        println!(
+            "{} is listening through the {} brain. Say \"{}\", or press Enter to talk. \
+             Ctrl-C quits.",
+            config.bot.name,
+            brain.name(),
+            config.bot.wake_phrase()
+        );
+    } else {
+        println!(
+            "{} is listening through the {} brain. Press Enter to talk. Ctrl-C quits. \
+             (`alwaysbot wake train` adds a wake word.)",
+            config.bot.name,
+            brain.name()
+        );
+    }
     session.show_state();
 
     while let Some(input) = inputs.recv().await {
@@ -404,4 +445,59 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
         path.display()
     );
     Ok(())
+}
+
+/// Draws the microphone meter as one line of text: the level as a bar and
+/// a mark where sound starts to count as speech.
+pub fn meter_line(level: f32, mark: f32, width: usize) -> String {
+    let filled = (level.clamp(0.0, 1.0) * width as f32).round() as usize;
+    let mark = ((mark.clamp(0.0, 1.0) * width as f32).round() as usize).min(width - 1);
+    (0..width)
+        .map(|i| match (i < filled, i == mark) {
+            (_, true) => '|',
+            (true, false) => '#',
+            (false, false) => '.',
+        })
+        .collect()
+}
+
+/// Shows the microphone level live, records one thing the user says and
+/// prints what the bot understood.
+pub fn mic_test(paths: &Paths, config: &Config, wait: f32) -> Result<()> {
+    use alwaysbot_audio::miccheck::{listen_once, Heard};
+    use std::sync::atomic::AtomicBool;
+
+    println!("Getting the speech recognition ready...");
+    println!(
+        "Say something, such as \"what's the weather tomorrow\". Speech has to reach the | mark."
+    );
+    let stop = AtomicBool::new(false);
+    let heard = listen_once(paths, config, wait, &stop, |level, mark| {
+        print!("\r  mic [{}]", meter_line(level, mark, 40));
+        let _ = std::io::stdout().flush();
+    })
+    .context("the microphone test could not run")?;
+    println!();
+    match heard {
+        Heard::Text(text) if text.is_empty() => {
+            println!("Something was said, but no words could be made out. Try again, closer to the microphone.");
+        }
+        Heard::Text(text) => println!("I heard: \"{text}\""),
+        Heard::Nothing(advice) => println!("Nothing heard. {advice}"),
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_meter_shows_the_level_and_the_speech_mark() {
+        assert_eq!(meter_line(0.0, 0.5, 10), ".....|....");
+        assert_eq!(meter_line(0.3, 0.5, 10), "###..|....");
+        assert_eq!(meter_line(1.0, 0.5, 10), "#####|####");
+        // A mark at the very top stays on the meter.
+        assert_eq!(meter_line(0.0, 1.0, 4), "...|");
+    }
 }

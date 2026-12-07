@@ -76,7 +76,9 @@
     muteButton.setAttribute("aria-pressed", String(muted));
     muteButton.title = muted ? "Microphone on" : "Microphone off";
     if (view.voice) {
-      talkButton.title = `Talk now (or say "${view.voice.wake_phrase}")`;
+      talkButton.title = view.voice.wake_phrase
+        ? `Talk now (or say "${view.voice.wake_phrase}")`
+        : "Talk now";
     }
     stopButton.hidden = !view.stoppable;
     stoppable = view.stoppable;
