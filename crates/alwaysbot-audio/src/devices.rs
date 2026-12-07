@@ -170,8 +170,15 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 /// the desktop's sound settings.
 pub fn list() -> Devices {
     #[cfg(target_os = "macos")]
-    return core_audio_list();
+    let devices = core_audio_list();
     #[cfg(not(target_os = "macos"))]
+    let devices = alsa_list();
+    devices
+}
+
+/// The devices as ALSA and the sound server see them.
+#[cfg(not(target_os = "macos"))]
+fn alsa_list() -> Devices {
     let sound_server = sound_server();
     let default_only = |found: Vec<AudioDevice>| -> Vec<AudioDevice> {
         if sound_server.is_some() {
