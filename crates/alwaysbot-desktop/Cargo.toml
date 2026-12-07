@@ -32,8 +32,9 @@ tokio.workspace = true
 uuid.workspace = true
 x11rb = "0.13"
 
-[target.'cfg(target_os = "linux")'.dependencies]
 alwaysbot-layer = { path = "../alwaysbot-layer" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
 # The same GTK the window toolkit uses, for the click-through area.
 gtk = "0.19"
 

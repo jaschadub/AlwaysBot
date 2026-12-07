@@ -177,6 +177,8 @@ version = "0.3.0-alpha"
 dependencies = [
  "gtk",
  "libloading 0.8.9",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]

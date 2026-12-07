@@ -16,7 +16,7 @@
 | Hotkey (`voice.hotkey`, default `ctrl+alt+space`, which is Control-Option-Space) | Works without any extra permission |
 | Microphone, wake word, Whisper, echo cancelling | Built in; macOS asks for the microphone the first time |
 | Sound devices | Every input and output Core Audio sees can be picked in Settings |
-| Pet mode | Roams the screen's floor and edges. It does not stand on other windows yet |
+| Pet mode | Roams the screen and stands on other windows, which macOS lists without asking for any permission. It may walk in front of the Dock |
 | Symbiont tools | Not decided yet: Symbiont confines tools with Linux kernel features. Use the `direct` brain (Ollama) for now |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |
 
@@ -70,8 +70,10 @@ another folder). Elsewhere in these docs that folder is called
 
 - **Microphone**, the first time the bot listens. If you said no, turn it
   on again in System Settings > Privacy & Security > Microphone.
-- Nothing else so far. Standing the pet on other windows will need
-  macOS to tell AlwaysBot where windows are; that comes later.
+- Nothing else. The pet finds other windows from the system's window
+  list, which tells where windows are and which app owns them; their
+  titles and contents are not read, so no screen recording permission is
+  needed.
 
 ## What to report
 

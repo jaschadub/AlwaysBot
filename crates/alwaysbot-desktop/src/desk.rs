@@ -1,7 +1,11 @@
 //! Where the other windows are, so the pet can walk on them. Each desktop
 //! says so in its own way: Hyprland through its control socket, X11 through
 //! the window manager's properties. Elsewhere the pet only has the screen's
-//! edges and floor.
+//! edges and floor. A Mac lists its windows through Core Graphics.
+
+// The Linux desktops' code is built everywhere, so its tests run on a Mac
+// too, but only Linux uses it.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -44,12 +48,19 @@ impl Desk for Blind {
     }
 }
 
-/// Picks the way to see windows on this desktop. Only Linux desktops are
-/// known so far; elsewhere the pet keeps to the screen's edges.
-pub fn find(on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
-    if !cfg!(target_os = "linux") {
-        return Box::new(Blind);
+/// Picks the way to see windows on a Mac: Core Graphics, given where the
+/// pet's screen is.
+#[cfg(target_os = "macos")]
+pub fn find(_on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
+    match screen {
+        Some(screen) => Box::new(Mac::new(screen)),
+        None => Box::new(Blind),
     }
+}
+
+/// Picks the way to see windows on this desktop.
+#[cfg(not(target_os = "macos"))]
+pub fn find(on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
     if let Some(hyprland) = Hyprland::find() {
         return Box::new(hyprland);
     }
@@ -498,6 +509,87 @@ impl Desk for X11 {
     }
 }
 
+// ------------------------------------------------------------------- macOS
+
+/// A Mac: Core Graphics lists the windows on every screen, frontmost
+/// first, in points from the main screen's top left corner.
+#[cfg(target_os = "macos")]
+pub struct Mac {
+    /// Where the pet's screen is, in points.
+    left: f64,
+    top: f64,
+    own_pid: i64,
+}
+
+#[cfg(target_os = "macos")]
+impl Mac {
+    pub fn new(screen: X11Screen) -> Self {
+        Self {
+            left: screen.x / screen.scale,
+            top: screen.y / screen.scale,
+            own_pid: i64::from(std::process::id()),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Desk for Mac {
+    fn look(&mut self) -> Option<Sighting> {
+        let found = alwaysbot_layer::macos::windows()
+            .into_iter()
+            .map(|w| MacWindow {
+                id: w.id,
+                pid: w.pid,
+                layer: w.layer,
+                alpha: w.alpha,
+                rect: Rect::new(w.x, w.y, w.width, w.height),
+            })
+            .collect::<Vec<_>>();
+        Some(mac_sighting(&found, self.left, self.top, self.own_pid))
+    }
+
+    fn name(&self) -> &'static str {
+        "macOS"
+    }
+}
+
+/// One entry of the Mac's window list, in points on the whole desktop.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+struct MacWindow {
+    id: u64,
+    pid: i64,
+    layer: i64,
+    alpha: f64,
+    rect: Rect,
+}
+
+/// The ordinary windows (layer 0, visible, not our own) moved to the pet's
+/// screen and ordered from the bottom of the stack to the top. The window
+/// list comes frontmost first.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_sighting(found: &[MacWindow], left: f64, top: f64, own_pid: i64) -> Sighting {
+    let mut sighting = Sighting::default();
+    for window in found.iter().rev() {
+        if window.layer != 0 || window.alpha <= 0.0 || window.pid == own_pid {
+            continue;
+        }
+        if window.rect.width < 2.0 || window.rect.height < 2.0 {
+            continue;
+        }
+        sighting.windows.push(Window {
+            id: window.id,
+            rect: Rect::new(
+                window.rect.x - left,
+                window.rect.y - top,
+                window.rect.width,
+                window.rect.height,
+            ),
+        });
+    }
+    sighting
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -528,6 +620,32 @@ mod tests {
        "workspace":{"id":4,"name":"4"},"floating":true,"pid":4242,"fullscreen":0,
        "focusHistoryID":4}
     ]"#;
+
+    #[test]
+    fn mac_windows_from_the_bottom_up_without_panels_or_our_own() {
+        let window = |id, pid, layer, alpha, x| MacWindow {
+            id,
+            pid,
+            layer,
+            alpha,
+            rect: Rect::new(x, 100.0, 400.0, 300.0),
+        };
+        // Frontmost first, as Core Graphics lists them.
+        let found = [
+            window(1, 50, 25, 1.0, 0.0),   // the menu bar
+            window(2, 7, 0, 1.0, 1500.0),  // ours
+            window(3, 60, 0, 1.0, 1600.0), // a terminal
+            window(4, 61, 0, 0.0, 10.0),   // invisible
+            window(5, 62, 0, 1.0, 1700.0), // an editor, behind the terminal
+        ];
+        let sighting = mac_sighting(&found, 1440.0, 0.0, 7);
+        let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![5, 3]);
+        assert_eq!(
+            sighting.windows[1].rect,
+            Rect::new(160.0, 100.0, 400.0, 300.0)
+        );
+    }
 
     #[test]
     fn hyprland_windows_on_the_focused_monitor_in_stacking_order() {
