@@ -31,7 +31,7 @@
     <div id="stage">
       <div id="pet" class="act-stand right mood-neutral">
         <div id="face" class="mood-neutral">
-          <div class="extra" id="extra" aria-hidden="true"></div>
+          <div class="face-extra" id="extra" aria-hidden="true"></div>
           <div class="eyes"><div class="eye left"></div><div class="eye right"></div></div>
           <div class="mouth"></div>
         </div>
@@ -81,7 +81,8 @@
         function draw() {
           document.documentElement.dataset.theme = byId("theme").value;
           const act = byId("act").value;
-          const mood = byId("mood").value;
+          // As the pet window shows it: no sleepy face while walking.
+          const mood = window.AlwaysBotCharacter.moodFor(act, byId("mood").value);
           const trick = byId("trick").value;
           const classes = [`act-${act}`, byId("facing").value, `mood-${mood}`];
           if (trick) classes.push(`trick-${trick}`);

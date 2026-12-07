@@ -6,6 +6,7 @@ mod doctor;
 mod echotest;
 mod face;
 mod paths;
+mod runtime;
 mod scaffold;
 mod setup;
 mod tools;
@@ -276,6 +277,8 @@ enum SymbiontAction {
     /// Switch the bot's permissions: open (tools that change something ask
     /// first), ask (every tool asks first) or locked (no tools)
     Permissions { preset: Option<Preset> },
+    /// Start `symbi up` in the project, on the ports AlwaysBot is set to use
+    Up,
     /// Print where the Symbiont project lives
     Path,
 }
@@ -938,7 +941,7 @@ async fn approvals(config: &Config, action: Option<ApprovalsAction>) -> Result<(
     Ok(())
 }
 
-fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()> {
+async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()> {
     let dir: PathBuf = paths.symbiont();
     match action {
         SymbiontAction::Init { permissions } => {
@@ -946,6 +949,8 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
                 std::fs::create_dir_all(&dir)
                     .with_context(|| format!("could not create {}", dir.display()))?;
                 scaffold::run_symbi_init(&dir)?;
+                // Symbiont's own next steps end above; set the two apart.
+                println!("\n\u{2500}\u{2500} AlwaysBot \u{2500}\u{2500}");
             }
             let written = scaffold::write_bot_files(&dir, permissions)?;
             for file in &written {
@@ -961,7 +966,11 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
                     "  let the file tools read your note folders (symbiont.toml, [sandbox.roots])"
                 );
             }
-            if written.is_empty() && !outbound && !shared {
+            let prepared = runtime::prepare(&dir, config)?;
+            for line in &prepared.lines {
+                println!("  {line}");
+            }
+            if written.is_empty() && !outbound && !shared && prepared.lines.is_empty() {
                 println!(
                     "The Symbiont project in {} is already set up.",
                     dir.display()
@@ -969,14 +978,29 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
             } else {
                 println!("Symbiont project ready in {}", dir.display());
             }
-            let symbiont = &config.brain.symbiont;
+            match &prepared.model {
+                Some(model) if !model.model.is_empty() => println!(
+                    "Symbiont will answer with {} at {} (set in its .env).",
+                    model.model, model.base_url
+                ),
+                Some(model) => println!(
+                    "Symbiont will answer through {} with its default model; set the \
+                     model in its .env.",
+                    model.base_url
+                ),
+                None => println!(
+                    "Symbiont has no model yet, so it cannot answer. Point it at one in {} \
+                     (see docs/brains.md, \"Symbiont\").",
+                    alwaysbot_core::symbiont_env::env_file(&dir).display()
+                ),
+            }
+            println!("{}", runtime::start_hint(&dir, &config.brain.symbiont));
             println!(
-                "Start the runtime there with:\n  SYMBIONT_API_TOKEN=\"${}\" symbi up --http.token \"${}\"\n\
-                 Both variables must hold a secret of your own, such as `openssl rand -hex 24`, \
-                 and be set where AlwaysBot runs too: the second lets it ask you before a tool runs.",
-                symbiont.api_token_env, symbiont.token_env
+                "Skip Symbiont's own \"Configure provider credentials\" step: the tokens and \
+                 model are in the project's .env, which both programs read."
             );
         }
+        SymbiontAction::Up => runtime::up(&dir, config).await?,
         SymbiontAction::Permissions { preset: None } => match scaffold::current_preset(&dir) {
             Some(preset) => println!("Permissions: {} ({}).", preset.name(), preset.describe()),
             None if dir.join("symbiont.toml").exists() => println!(
@@ -1070,7 +1094,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
-        Command::Symbiont { action } => symbiont(&paths, &config, action)?,
+        Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
         Command::Approvals { action } => approvals(&config, action).await?,
         Command::Character { action } => match action {

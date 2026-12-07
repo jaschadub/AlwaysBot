@@ -94,7 +94,10 @@ body {
     border-radius 0.18s ease;
 }
 
-.extra {
+/* The mood mark above the face (Zz, ?, !). Not ".extra": pet parts carry
+   their role as a class, and a pack part with role "extra" (the cat's
+   collar) would pick up these rules and the snore animation. */
+.face-extra {
   position: absolute;
   top: 8px;
   right: 18px;
@@ -239,7 +242,7 @@ body {
   border-top: 0;
   border-radius: 0 0 10px 10px;
 }
-.mood-asleep .extra {
+.mood-asleep .face-extra {
   animation: snore 2.4s ease-in-out infinite;
 }
 
@@ -690,7 +693,7 @@ input:focus-visible {
 }
 :root[data-theme="light"] .eyes,
 :root[data-theme="light"] .mouth,
-:root[data-theme="light"] .extra {
+:root[data-theme="light"] .face-extra {
   filter: brightness(0.8) saturate(1.5);
 }
 :root[data-theme="light"] #head {
@@ -747,7 +750,7 @@ input:focus-visible {
   .eyes,
   .mouth,
   #face,
-  .extra {
+  .face-extra {
     animation: none !important;
   }
 }

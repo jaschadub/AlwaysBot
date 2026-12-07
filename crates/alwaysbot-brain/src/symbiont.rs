@@ -5,9 +5,12 @@
 //! every tool call pass through the project's policies and are recorded in
 //! its audit journal. The reply comes back in one piece.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use alwaysbot_core::config::SymbiontConfig;
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::symbiont_env;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -25,6 +28,9 @@ pub struct SymbiontBrain {
     client: reqwest::Client,
     url: String,
     token_env: String,
+    /// The Symbiont project whose `.env` holds the token when the
+    /// environment does not.
+    project: Option<PathBuf>,
     timeout: Duration,
 }
 
@@ -35,8 +41,16 @@ impl SymbiontBrain {
             client: reqwest::Client::new(),
             url: format!("{}/{path}", config.url.trim_end_matches('/')),
             token_env: config.token_env.clone(),
+            project: Paths::discover().ok().map(|paths| paths.symbiont()),
             timeout,
         }
+    }
+
+    /// Reads the token from this project's `.env` (when the environment
+    /// does not set it) instead of the one in AlwaysBot's folder.
+    pub fn with_project(mut self, project: Option<PathBuf>) -> Self {
+        self.project = project;
+        self
     }
 
     fn body(request: &BrainRequest) -> Value {
@@ -49,9 +63,12 @@ impl SymbiontBrain {
     }
 
     async fn call(&self, request: &BrainRequest) -> Result<String, BrainError> {
-        let token = std::env::var(&self.token_env)
-            .ok()
-            .filter(|token| !token.is_empty());
+        let token = match &self.project {
+            Some(dir) => symbiont_env::lookup_in(dir, &self.token_env, &self.token_env),
+            None => std::env::var(&self.token_env)
+                .ok()
+                .filter(|token| !token.is_empty()),
+        };
         // Symbiont requires a fresh identifier for every intended task.
         let mut http = self
             .client
@@ -67,7 +84,7 @@ impl SymbiontBrain {
                 BrainError::unavailable(
                     NAME,
                     format!(
-                        "nothing is listening at {}; start the runtime with `symbi up`",
+                        "nothing is listening at {}; start the runtime with `alwaysbot symbiont up`",
                         self.url
                     ),
                 )
@@ -88,7 +105,8 @@ impl SymbiontBrain {
                 format!("the token in {} was refused", self.token_env)
             } else {
                 format!(
-                    "set {} to the token given to `symbi up --http.token`",
+                    "set {} to the token given to `symbi up --http.token`, or run \
+                     `alwaysbot symbiont init`, which keeps it in the Symbiont project's .env",
                     self.token_env
                 )
             };
@@ -148,7 +166,7 @@ mod tests {
             token_env: token_env.to_string(),
             ..SymbiontConfig::default()
         };
-        SymbiontBrain::new(&config, Duration::from_secs(5))
+        SymbiontBrain::new(&config, Duration::from_secs(5)).with_project(None)
     }
 
     fn request() -> BrainRequest {
@@ -242,6 +260,6 @@ mod tests {
         .await
         .unwrap_err();
         assert!(matches!(error, BrainError::Unavailable { .. }));
-        assert!(error.to_string().contains("symbi up"));
+        assert!(error.to_string().contains("alwaysbot symbiont up"));
     }
 }
