@@ -13,6 +13,7 @@
   const nameLabel = document.getElementById("name");
   const doing = document.getElementById("doing");
   const bubble = document.getElementById("bubble");
+  const bubbleView = window.AlwaysBotFollow.follow(bubble);
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -123,6 +124,8 @@
       case "you":
         streaming = null;
         bubble.textContent = "";
+        bubbleView.jump();
+        markBubble();
         addLine("you", event.text);
         logView.jump();
         break;
@@ -134,7 +137,8 @@
           streaming = addLine("bot", event.text);
         }
         bubble.textContent = streaming.textContent;
-        bubble.scrollTop = bubble.scrollHeight;
+        bubbleView.update();
+        markBubble();
         break;
       case "note":
         streaming = null;
@@ -166,6 +170,21 @@
         break;
     }
   }
+
+  // A fade at the top of the bubble while part of the answer is scrolled
+  // out of sight above.
+  function markBubble() {
+    bubble.classList.toggle("more-above", bubble.scrollTop > 1);
+  }
+  bubble.addEventListener("scroll", markBubble);
+  new ResizeObserver(markBubble).observe(bubble);
+  bubble.title = "Open the chat to read the whole answer";
+  bubble.addEventListener("click", () => {
+    // Selecting text is not a click to open.
+    if (String(window.getSelection())) return;
+    call("touch");
+    setExpanded(true);
+  });
 
   function setExpanded(open) {
     if (expanded === open) return;
