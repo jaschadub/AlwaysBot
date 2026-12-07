@@ -20,9 +20,11 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |
 | [Permissions](permissions.md) | The open, ask and locked presets, asking first, approvals |
 | [Time, weather and web APIs](tools.md) | The clock, the weather tool, adding your own API safely |
+| [Security](security.md) | What stays on your computer, how tools and packs are kept in check, reporting a vulnerability |
 | [Memory and notes](memory.md) | What the bot remembers, `/clear`, Obsidian and other notes folders |
 | [Personality and do-not-disturb](personality.md) | Personas, moods, tricks, easter eggs, quiet hours |
 | [Configuration](configuration.md) | The configuration file |
 | [Troubleshooting](troubleshooting.md) | When it is silent, slow, deaf or stays in its window |
 | [Development](development.md) | Building, checking and the crates |
+| [Contributing](contributing.md) | Bug reports, pull requests, sending in a character |
 | [Roadmap](roadmap.md) | The goal for the next release and what is planned after it |

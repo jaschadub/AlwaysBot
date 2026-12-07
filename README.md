@@ -111,11 +111,13 @@ with search. The same pages are in [docs/](docs/README.md):
 | [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |
 | [Permissions](docs/permissions.md) | Open, ask and locked presets, approvals |
 | [Time, weather and web APIs](docs/tools.md) | Tools and adding your own API safely |
+| [Security](docs/security.md) | What stays local, how tools are gated, reporting a vulnerability |
 | [Memory and notes](docs/memory.md) | What it remembers, `/clear`, Obsidian vaults |
 | [Personality and do-not-disturb](docs/personality.md) | Personas, moods, easter eggs, quiet hours |
 | [Configuration](docs/configuration.md) | The configuration file |
 | [Troubleshooting](docs/troubleshooting.md) | When it is silent, slow or deaf |
 | [Development](docs/development.md) | Building, checks and crates |
+| [Contributing](docs/contributing.md) | Bug reports, pull requests, characters |
 | [Roadmap](docs/roadmap.md) | Where AlwaysBot is going next |
 
 ## How it fits together
@@ -131,6 +133,12 @@ you ─► AlwaysBot (wake word, ears, voice, face, memory, moods)
 ```
 
 AlwaysBot is the body; the brain is yours to pick.
+
+## Contributing and security
+
+Issues, pull requests and new characters are welcome; see
+[CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems
+privately, as [SECURITY.md](SECURITY.md) describes.
 
 ## Credits
 

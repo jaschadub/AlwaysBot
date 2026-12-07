@@ -32,10 +32,12 @@ nav = [
   { "Safety and tools" = [
     { "Permissions" = "permissions.md" },
     { "Time, weather and web APIs" = "tools.md" },
+    { "Security" = "security.md" },
   ] },
   { "Reference" = [
     { "Configuration" = "configuration.md" },
     { "Development" = "development.md" },
+    { "Contributing" = "contributing.md" },
     { "Roadmap" = "roadmap.md" },
   ] },
   { "alwaysbot.org" = "https://alwaysbot.org/" },
