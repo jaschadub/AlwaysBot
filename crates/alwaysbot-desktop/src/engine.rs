@@ -25,6 +25,12 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::mictest;
+use alwaysbot_core::unfinished;
+
+/// How long the bot listens on for the rest of a thought that sounded
+/// unfinished, and how often in a row.
+const LISTEN_ON_SECONDS: f32 = 3.0;
+const MAX_LISTEN_ON: u8 = 2;
 
 const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
 /// How often do-not-disturb is read again, so a change made elsewhere shows.
@@ -399,6 +405,10 @@ pub async fn run(
     let mut mic_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>> = None;
     let mut mic_throttle = mictest::Throttle::new();
     let mut mic_heard_talking = false;
+    // What the user said before a pause, when it sounded unfinished, and
+    // how often the bot has listened on for the rest.
+    let mut said_so_far: Option<String> = None;
+    let mut listened_on = 0u8;
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
@@ -430,6 +440,25 @@ pub async fn run(
         if voice_back && turn.is_none() && hearing.is_none() {
             ended = Ended::VoiceBack;
             break;
+        }
+        // The user said the start of a thought and nothing more came: answer
+        // what there is.
+        if said_so_far.is_some()
+            && hearing.is_none()
+            && turn.is_none()
+            && voice
+                .as_ref()
+                .is_none_or(|link| !link.listening() && !link.thinking())
+        {
+            let text = said_so_far.take().unwrap_or_default();
+            listened_on = 0;
+            if !text.is_empty() {
+                presence.asked();
+                emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                turn = Some(ask(text));
+                spoken_turn = false;
+            }
+            continue;
         }
         if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
             emit(Update::Chat(ChatEvent::Note { text: trouble }));
@@ -665,8 +694,25 @@ pub async fn run(
                     }
                     continue;
                 }
+                let heard = heard.map(|text| match said_so_far.take() {
+                    Some(before) => unfinished::joined(&before, &text),
+                    None => text,
+                });
                 match heard {
+                    // It sounds like the start of a thought ("What is..."):
+                    // listen on for the rest instead of answering a piece.
+                    Ok(text)
+                        if unfinished::sounds_unfinished(&text)
+                            && listened_on < MAX_LISTEN_ON
+                            && turn.is_none()
+                            && link.thinking() =>
+                    {
+                        listened_on += 1;
+                        said_so_far = Some(text.trim().to_string());
+                        link.listen_on(LISTEN_ON_SECONDS);
+                    }
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
+                        listened_on = 0;
                         let text = text.trim().to_string();
                         presence.asked();
                         emit(Update::Chat(ChatEvent::You { text: text.clone() }));
@@ -835,6 +881,8 @@ pub async fn run(
                     }
                 }
                 Some(Command::Cancel) => {
+                    said_so_far = None;
+                    listened_on = 0;
                     if let Some(held) = asking.take().map(|a| a.held) {
                         emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
                         if deciding.is_none() {
@@ -882,6 +930,8 @@ pub async fn run(
                     }
                 }
                 Some(Command::Send(text)) => {
+                    said_so_far = None;
+                    listened_on = 0;
                     let text = text.trim().to_string();
                     // One reply at a time.
                     if text.is_empty() || turn.is_some() {
@@ -1428,6 +1478,93 @@ mod tests {
             matches!(&outcomes[..], [mictest::Outcome::Failed { error }] if error.contains("Whisper")),
             "{outcomes:?}"
         );
+    }
+
+    /// Understands each utterance as the next of the given texts.
+    struct InTurn(std::sync::Mutex<std::collections::VecDeque<&'static str>>);
+
+    impl alwaysbot_audio::Transcriber for InTurn {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, alwaysbot_audio::AudioError> {
+            let mut texts = self.0.lock().unwrap();
+            Ok(texts.pop_front().unwrap_or_default().to_string())
+        }
+    }
+
+    fn turn_link(
+        bench: &Bench,
+        texts: &[&'static str],
+    ) -> (VoiceLink, UnboundedSender<VoiceInput>) {
+        VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(InTurn(std::sync::Mutex::new(
+                texts.iter().copied().collect(),
+            ))),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(Duration::ZERO)),
+            &bench.config,
+        )
+    }
+
+    fn you_said(updates: &[Update]) -> Vec<String> {
+        chat(updates)
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::You { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_thought_with_a_pause_is_answered_whole() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone) = turn_link(&bench, &["What is", "the weather tomorrow?"]);
+        let brain = Scripted(&["Sunny."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // The rest of the thought, after a pause, without the wake word.
+            for frame in spoken_request().into_iter().skip(1) {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(you_said(&updates), ["What is the weather tomorrow?"]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fragment_nobody_finishes_is_answered_as_it_is() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone) = turn_link(&bench, &["Tell me about the"]);
+        let brain = Scripted(&["About what?"]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Three seconds of quiet.
+            for _ in 0..31 {
+                microphone
+                    .send(VoiceInput::Frame(vec![0.0; FRAME]))
+                    .ok()
+                    .unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(you_said(&updates), ["Tell me about the"]);
+        assert!(chat(&updates).contains(&ChatEvent::Bot {
+            text: "About what?".to_string()
+        }));
     }
 
     #[tokio::test(flavor = "multi_thread")]

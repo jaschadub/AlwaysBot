@@ -650,6 +650,14 @@ impl VoiceLink {
         self.apply(outputs);
     }
 
+    /// Listens again, quietly, right after an utterance that sounded
+    /// unfinished, so the user can finish the thought. Gives up after
+    /// `wait_seconds` without speech; the link is then idle.
+    pub fn listen_on(&mut self, wait_seconds: f32) {
+        let outputs = self.core.listen_on(wait_seconds);
+        self.apply(outputs);
+    }
+
     /// Listens right now, without the wake word.
     pub fn push_to_talk(&mut self) {
         let outputs = self.core.event(Event::PushToTalk);
@@ -874,6 +882,37 @@ mod tests {
         link.feed(VoiceInput::Frame(vec![0.3; 1600]));
         let said = link.stop_mic_check().unwrap().unwrap();
         assert!(said.len() >= 1600);
+    }
+
+    #[tokio::test]
+    async fn listening_on_after_a_fragment_is_quiet_and_gives_up() {
+        use crate::testing::{wake_frame, FRAME};
+        let (mut link, _synth) = link(true, true);
+        link.feed(VoiceInput::Frame(wake_frame()));
+        assert!(link.listening());
+        // Nothing to go on from while listening.
+        link.listen_on(1.0);
+        for _ in 0..4 {
+            link.feed(VoiceInput::Frame(vec![0.0; FRAME]));
+        }
+        let mut said = None;
+        for frame in [vec![0.5; FRAME], vec![0.5; FRAME]] {
+            said = said.or(link.feed(VoiceInput::Frame(frame)));
+        }
+        for _ in 0..30 {
+            said = said.or(link.feed(VoiceInput::Frame(vec![0.0; FRAME])));
+        }
+        assert!(said.is_some());
+        assert!(link.thinking());
+
+        // The fragment sounded unfinished: listen on.
+        link.listen_on(0.5);
+        assert!(link.listening());
+        // Nobody goes on: it gives up and is idle.
+        for _ in 0..6 {
+            link.feed(VoiceInput::Frame(vec![0.0; FRAME]));
+        }
+        assert!(!link.listening() && !link.thinking());
     }
 
     #[tokio::test]

@@ -53,6 +53,8 @@ pub struct Settings {
     pub speakers: String,
     pub language: String,
     pub wake_threshold: f32,
+    /// How long a pause ends what the user says, in seconds.
+    pub pause_seconds: f32,
     /// Take the bot's own voice out of the microphone's sound.
     pub echo_cancel: bool,
     /// Talking over the bot interrupts it.
@@ -617,6 +619,7 @@ impl Settings {
             speakers: config.voice.output_device.clone().unwrap_or_default(),
             language: config.voice.language.clone(),
             wake_threshold: config.voice.wake_threshold,
+            pause_seconds: config.voice.silence_seconds,
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
             text_only: config.voice.text_only,
@@ -697,6 +700,10 @@ impl Settings {
         }
         next.voice.language = language.to_string();
         next.voice.wake_threshold = self.wake_threshold;
+        if !(0.3..=3.0).contains(&self.pause_seconds) {
+            return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
+        }
+        next.voice.silence_seconds = self.pause_seconds;
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
         next.voice.text_only = self.text_only;
@@ -871,6 +878,7 @@ mod tests {
         );
         reject(|s| s.voice_engine = "opera".to_string(), "voice engine");
         reject(|s| s.wake_threshold = 1.5, "wake_threshold");
+        reject(|s| s.pause_seconds = 9.0, "pause before answering");
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");

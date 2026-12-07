@@ -175,6 +175,13 @@ Check current model listings before changing the default; they move fast.
   level above both `talk_over_level` and three times the echo left over,
   which it follows. `ALWAYSBOT_VOICE_DEBUG=1` prints its readout, and
   `alwaysbot echo-test` (`alwaysbot-cli/src/echotest.rs`) measures a room.
+- Ending an utterance: `vad.rs` (`Recorder`) judges speech against the
+  room before it starts and, once it runs, against the recent floor and the
+  user's own slowly followed speech level, so noise starting mid-sentence or
+  a microphone turning itself down does not cut it short. A transcript that
+  sounds unfinished (`alwaysbot-core/src/unfinished.rs`) makes the desktop
+  engine listen on without a chime (`VoiceLink::listen_on`) and join the
+  parts; after two tries or silence it answers what it has.
 - Echo cancelling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC
