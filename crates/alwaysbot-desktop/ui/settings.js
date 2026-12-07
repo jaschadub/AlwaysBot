@@ -36,7 +36,15 @@
     cursor: "cursor",
   };
   const OTHER = "-other"; // no model name starts with -
-  const CHECKS = ["easter_eggs", "follow_up", "echo_cancel", "talk_over", "text_only"];
+  const CHECKS = [
+    "easter_eggs",
+    "follow_up",
+    "echo_cancel",
+    "talk_over",
+    "text_only",
+    "pet_surprises",
+    "pet_stunts",
+  ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
     direct: "A model directly (local or API)",

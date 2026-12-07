@@ -68,11 +68,21 @@ pub struct Settings {
     /// How lively the pet is, 1 (calm) to 5 (lively).
     #[serde(default = "usual_liveliness")]
     pub pet_activity: u8,
+    /// The pet's little surprises: ta-da, fast rides, laps, tricks.
+    #[serde(default = "on")]
+    pub pet_surprises: bool,
+    /// The pet's big stunts across the screen: the rope swing.
+    #[serde(default = "on")]
+    pub pet_stunts: bool,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+}
+
+fn on() -> bool {
+    true
 }
 
 fn usual_liveliness() -> u8 {
@@ -627,6 +637,8 @@ impl Settings {
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
             pet_activity: config.bot.pet_activity,
+            pet_surprises: config.bot.pet_surprises,
+            pet_stunts: config.bot.pet_stunts,
             permissions: String::new(),
         }
     }
@@ -727,6 +739,8 @@ impl Settings {
             ));
         }
         next.bot.pet_activity = self.pet_activity;
+        next.bot.pet_surprises = self.pet_surprises;
+        next.bot.pet_stunts = self.pet_stunts;
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -769,6 +783,16 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn the_pet_extras_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.pet_surprises && settings.pet_stunts);
+        settings.pet_stunts = false;
+        settings.apply(&mut config).unwrap();
+        assert!(!config.bot.pet_stunts && config.bot.pet_surprises);
     }
 
     #[test]

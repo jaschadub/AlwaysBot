@@ -25,7 +25,7 @@ use crate::control::{Invocation, Signal};
 use crate::engine::{Command, Update};
 use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
-use alwaysbot_core::roam::Liveliness;
+use alwaysbot_core::roam::{Extras, Liveliness};
 
 /// The window with only the face, and with the chat open.
 const FACE_SIZE: (f64, f64) = (240.0, 250.0);
@@ -269,6 +269,8 @@ fn save_settings(
     }
     app.state::<PetLink>()
         .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
+    app.state::<PetLink>()
+        .tell(Input::Extras(pet_extras(&config)));
     Ok(switched)
 }
 
@@ -672,6 +674,8 @@ fn main() {
                 app.state::<PetLink>().tell(Input::Character(pack.size()));
                 app.state::<PetLink>()
                     .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
+                app.state::<PetLink>()
+                    .tell(Input::Extras(pet_extras(&config)));
 
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
@@ -774,5 +778,13 @@ fn main() {
     if let Err(e) = result {
         eprintln!("AlwaysBot could not start its window: {e}");
         std::process::exit(1);
+    }
+}
+
+/// Which of the pet's surprises and stunts the configuration allows.
+fn pet_extras(config: &Config) -> Extras {
+    Extras {
+        surprises: config.bot.pet_surprises,
+        stunts: config.bot.pet_stunts,
     }
 }

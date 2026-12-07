@@ -70,6 +70,20 @@ pub struct BotConfig {
     /// How lively the pet is, from 1 (calm: mostly sits) to 5 (lively:
     /// roams, climbs and shows off tricks).
     pub pet_activity: u8,
+    /// Little surprises from the pet on its own: a ta-da after a big drop,
+    /// delight at a fast ride on a window, laps on an empty desktop, a
+    /// trick now and then. Walking, climbing and napping are always on.
+    /// Left out of the file while on, so older builds can still read it.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_surprises: bool,
+    /// Big stunts that take the pet across the screen, such as swinging on
+    /// a rope. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_stunts: bool,
+}
+
+fn is_on(value: &bool) -> bool {
+    *value
 }
 
 impl Default for BotConfig {
@@ -86,6 +100,8 @@ impl Default for BotConfig {
             location: String::new(),
             character: crate::character::DEFAULT.to_string(),
             pet_activity: 3,
+            pet_surprises: true,
+            pet_stunts: true,
         }
     }
 }
@@ -1272,6 +1288,21 @@ mod tests {
         brain.kind = BrainKind::Codex;
         brain.fallback = Some(BrainKind::ClaudeCode);
         assert!(!brain.fallback_leaves_home(), "cloud to cloud");
+    }
+
+    #[test]
+    fn pet_extras_are_on_and_left_out_of_the_file_unless_turned_off() {
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert!(config.bot.pet_surprises && config.bot.pet_stunts);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("pet_surprises") && !text.contains("pet_stunts"));
+
+        let mut config = config;
+        config.bot.pet_stunts = false;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("pet_stunts = false") && !text.contains("pet_surprises"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(!back.bot.pet_stunts && back.bot.pet_surprises);
     }
 
     #[test]

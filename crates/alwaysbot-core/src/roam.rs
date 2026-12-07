@@ -53,6 +53,26 @@ impl Liveliness {
     }
 }
 
+/// Which of the pet's extras are allowed. How often they come is up to its
+/// [`Liveliness`]; walking, climbing, falling and napping are always on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Extras {
+    /// Little surprises: a ta-da after a big drop, delight at a fast ride
+    /// on a window, laps on an empty desktop, tricks of its own.
+    pub surprises: bool,
+    /// Stunts that take the pet across the screen: the rope swing.
+    pub stunts: bool,
+}
+
+impl Default for Extras {
+    fn default() -> Self {
+        Self {
+            surprises: true,
+            stunts: true,
+        }
+    }
+}
+
 impl Default for Liveliness {
     fn default() -> Self {
         Self(3)
@@ -415,6 +435,7 @@ pub struct Pet {
     rope: Option<Rope>,
     /// Asked to do the rope stunt; it starts at the next chance.
     wants_rope: bool,
+    extras: Extras,
 }
 
 impl Pet {
@@ -445,6 +466,19 @@ impl Pet {
             riding: 0,
             rope: None,
             wants_rope: false,
+            extras: Extras::default(),
+        }
+    }
+
+    /// Turns the pet's extras on or off from its next choice on. A stunt
+    /// under way is cut short.
+    pub fn set_extras(&mut self, extras: Extras) {
+        self.extras = extras;
+        if !extras.surprises {
+            self.riding = 0;
+        }
+        if !extras.stunts && self.act.on_the_rope() {
+            self.start_falling();
         }
     }
 
@@ -624,7 +658,7 @@ impl Pet {
             self.stand_on(ledge, scene);
             self.fall_speed = 0.0;
             let proud = self.liveliness.pick([15, 25, 35, 45, 55]);
-            if self.y - self.drop_from >= BIG_DROP && self.chance(proud) {
+            if self.extras.surprises && self.y - self.drop_from >= BIG_DROP && self.chance(proud) {
                 self.act = Act::Tada;
                 self.left = STEPS_PER_SECOND * 3 / 2;
             } else {
@@ -682,7 +716,7 @@ impl Pet {
         let now_x = window_x(scene, Some(id));
         if now_x.is_finite() && last_x.is_finite() {
             self.x += now_x - last_x;
-            if (now_x - last_x).abs() >= FAST_RIDE {
+            if self.extras.surprises && (now_x - last_x).abs() >= FAST_RIDE {
                 self.riding = STEPS_PER_SECOND;
             }
         }
@@ -701,7 +735,7 @@ impl Pet {
         self.stand_on(ledge, scene);
 
         if std::mem::take(&mut self.wants_rope) && self.act.grounded() {
-            if !self.start_rope(scene) {
+            if !(self.extras.stunts && self.start_rope(scene)) {
                 // No room for it here: a bounce will have to do.
                 self.perform("bounce");
             }
@@ -935,12 +969,13 @@ impl Pet {
         let lively = self.liveliness;
         // Now and then, when nothing else is going on, the rope stunt.
         let stunt = lively.pick([0, 1, 2, 3, 5]);
-        if stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
+        if self.extras.stunts && stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
             return;
         }
         // With every window out of the way, laps.
         let laps = lively.pick([10, 20, 30, 40, 50]);
-        if scene.sees_windows && scene.windows.is_empty() && self.chance(laps) {
+        let empty = scene.sees_windows && scene.windows.is_empty();
+        if self.extras.surprises && empty && self.chance(laps) {
             if self.chance(50) {
                 self.facing = -self.facing;
             }
@@ -949,7 +984,7 @@ impl Pet {
             return;
         }
         let show_off = lively.pick([0, 0, 0, 4, 8]);
-        if show_off > 0 && self.chance(show_off) {
+        if self.extras.surprises && show_off > 0 && self.chance(show_off) {
             let trick = OWN_TRICKS[self.between(0, OWN_TRICKS.len() as u32 - 1) as usize];
             self.perform(trick);
             return;
@@ -1470,5 +1505,72 @@ mod tests {
         };
         let mut pet = standing(&blind, 500.0, 5);
         assert!(!(0..5 * 60 * STEPS_PER_SECOND).any(|_| pet.step(&blind, Mind::Free).act == "run"));
+    }
+
+    #[test]
+    fn with_stunts_off_it_never_swings() {
+        let scene = screen(vec![]);
+        let off = Extras {
+            stunts: false,
+            ..Extras::default()
+        };
+        let mut asked = standing(&scene, 300.0, 7);
+        asked.set_extras(off);
+        asked.perform("swing");
+        let view = asked.step(&scene, Mind::Free);
+        assert_eq!(view.trick, Some("bounce"));
+
+        let mut pet = standing(&scene, 300.0, 11);
+        pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
+        pet.set_extras(off);
+        assert!(
+            !(0..20 * 60 * STEPS_PER_SECOND).any(|_| pet.step(&scene, Mind::Free).act == "shoot")
+        );
+
+        // Turned off mid-swing, it lets go.
+        let mut pet = standing(&scene, 300.0, 7);
+        pet.perform("swing");
+        let view = run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        assert!(view.rope.is_some());
+        pet.set_extras(off);
+        let view = pet.step(&scene, Mind::Free);
+        assert!(view.rope.is_none() && view.stage.is_none());
+    }
+
+    #[test]
+    fn with_surprises_off_it_only_walks_climbs_and_rests() {
+        let scene = screen(vec![]);
+        let off = Extras {
+            surprises: false,
+            ..Extras::default()
+        };
+        let mut pet = standing(&scene, 500.0, 5);
+        pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
+        pet.set_extras(off);
+        for _ in 0..10 * 60 * STEPS_PER_SECOND {
+            let view = pet.step(&scene, Mind::Free);
+            assert!(
+                !matches!(view.act, "run" | "tada" | "perform"),
+                "{}",
+                view.act
+            );
+        }
+        for seed in 1..20 {
+            let mut pet = standing(&scene, 500.0, seed);
+            pet.set_extras(off);
+            pet.grab(500.0, 1080.0);
+            pet.carry(500.0, 200.0);
+            pet.drop_down();
+            assert!(!(0..3 * STEPS_PER_SECOND).any(|_| pet.step(&scene, Mind::Free).act == "tada"));
+        }
+        let mut scene = screen(vec![window(1, 600.0, 500.0, 600.0, 400.0)]);
+        let mut pet = Pet::new(&scene, 3);
+        pet.x = 900.0;
+        run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        pet.set_extras(off);
+        pet.act = Act::Stand;
+        pet.left = 10 * STEPS_PER_SECOND;
+        scene.windows[0].rect.x += 150.0;
+        assert_eq!(pet.step(&scene, Mind::Free).mood, None);
     }
 }
