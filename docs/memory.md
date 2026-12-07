@@ -5,8 +5,10 @@ sessions in a local SQLite file. Nothing leaves your machine except what the
 brain you chose sends to its model.
 
 ```sh
-alwaysbot memory show
+alwaysbot memory show                  # what is saved, where it came from, where copies are
+alwaysbot memory forget 3 --dry-run    # every copy forgetting fact 3 would remove
 alwaysbot memory forget 3
+alwaysbot memory private on            # same as /private in a chat
 alwaysbot memory wipe --yes
 ```
 
@@ -17,15 +19,58 @@ what I said about coffee".
   <img src="images/forget.png" width="420" alt="The robot pet standing on top of a terminal window with its chat open. The user asks Buddy to stop saying &quot;you're the best human I've ever known&quot; every time, Buddy agrees to skip the line, and a note says it forgot that fact">
 </p>
 
-When it forgets something, the chat shows what it dropped, as in
-"(forgot: remind the user they're the best human I've ever known)".
-
 In any chat (the desktop face, the pet, `alwaysbot face` and `alwaysbot
 chat`), type `/clear` to start the conversation fresh: the bot deletes the
 conversation so far and will not see it again, while the facts it remembers
 and the summaries of earlier sessions stay. Afterwards it knows that it was
 cleared, so "was it cleared?" gets a true answer. `/help` lists the commands.
 These are handled by AlwaysBot itself and never sent to the brain.
+
+## What forgetting removes
+
+Forgetting a fact takes it out of every place AlwaysBot saved it, not just
+the list of facts:
+
+- the fact itself;
+- the saved conversation: the message it was learned from, the bot's answer,
+  and any other saved message that mentions it. Their words are replaced
+  with "(removed: the user asked me to forget this)", so the bot sees that
+  something was taken out but not what. When you ask out loud, your request
+  to forget, which repeats the thing, goes too;
+- the sentences of session summaries that mention it (a summary with
+  nothing left is deleted);
+- with a writable notes folder, its line in `AlwaysBot/Memory.md` and the
+  journal sentences in `AlwaysBot/Journal/` that mention it.
+
+"Mentions" is decided by the fact's own words (minus filler such as "user" or
+"likes"), so it may take out a little more than the fact, never on purpose
+less. When you ask out loud for something that was never saved as a fact, it
+still removes the messages and summaries about it.
+
+Afterwards the chat says what really went, as in "(forgot “takes coffee
+black”; also removed it from 3 saved messages and 1 summary)", or "(nothing
+saved matched “sourdough”, so there was nothing to forget)". That note comes
+from AlwaysBot, not from the model, so it is true whatever the model said.
+`alwaysbot memory forget <number>` prints the same list, and `--dry-run`
+shows it without removing anything.
+
+What AlwaysBot cannot reach: your own notes outside its `AlwaysBot` folder,
+a notes folder it may only read, and anything the brain keeps on its own. A
+model on a server, Symbiont's logs, and coding agents such as Claude Code or
+Codex can keep their own records of what was sent to them, and AlwaysBot
+cannot erase those.
+
+## Private conversation
+
+Type `/private` in any chat (or use the tray menu, or `alwaysbot memory
+private on`) and nothing new is saved: no conversation log, no facts, no
+summaries, nothing in your notes. The bot still knows what was saved before,
+follows the private conversation while it lasts (kept only in the running
+program's memory), and says so if asked. A fact it would have remembered is
+shown as "(not saved: this conversation is private)". Type `/private` again
+to end it; what was said in it is dropped. It stays on across restarts until
+you end it. The brain you chose still receives each message, so private here
+means "not kept by AlwaysBot", not "not sent".
 
 ## Your notes as memory (Obsidian and friends)
 

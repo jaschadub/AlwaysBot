@@ -12,7 +12,9 @@ pub mod config;
 pub mod dnd;
 pub mod eggs;
 pub mod face;
+pub mod forgetting;
 pub mod memory;
+pub mod mic;
 pub mod mood;
 pub mod notes;
 pub mod paths;
@@ -23,6 +25,7 @@ pub mod prompt;
 pub mod reach;
 pub mod reply;
 pub mod roam;
+pub mod saved;
 pub mod state;
 
 pub use config::Config;

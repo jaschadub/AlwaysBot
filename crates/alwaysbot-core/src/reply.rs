@@ -27,6 +27,10 @@ pub enum ReplyEvent {
     Forget(String),
     /// A trick for the bot to perform.
     Trick(Trick),
+    /// What AlwaysBot itself did with the reply, such as what forgetting
+    /// actually removed. Shown in the chat, never spoken. Brains cannot
+    /// produce it; only `take_turn` adds it, after the reply was stored.
+    Note(String),
 }
 
 #[derive(Debug, Default)]

@@ -20,6 +20,7 @@ use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
 use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::persona::Persona;
 use alwaysbot_core::Memory;
+use alwaysbot_core::{forgetting, saved};
 use anyhow::{bail, Context, Result};
 use chrono::{Duration, Local, Utc};
 use clap::{Parser, Subcommand};
@@ -179,10 +180,23 @@ enum DndAction {
 
 #[derive(Subcommand)]
 enum MemoryAction {
-    /// List remembered facts and recent session summaries
+    /// List what is saved: facts with where they came from, the
+    /// conversation, summaries and copies in your notes
     Show,
-    /// Forget one fact, by the number `memory show` prints
-    Forget { id: i64 },
+    /// Forget one fact everywhere it is saved, by the number `memory show`
+    /// prints
+    Forget {
+        id: i64,
+        /// Only say what would be removed
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Turn the private conversation on or off, or say whether it is on.
+    /// While it is on nothing new is saved
+    Private {
+        #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
     /// Erase all conversations, facts and summaries
     Wipe {
         /// Confirm that everything should be erased
@@ -480,32 +494,71 @@ fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
     Ok(())
 }
 
-fn memory(paths: &Paths, action: MemoryAction) -> Result<()> {
+fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
     let memory = Memory::open(&paths.memory())?;
     match action {
-        MemoryAction::Show => {
-            let facts = memory.facts(usize::MAX)?;
-            if facts.is_empty() {
-                println!("No remembered facts.");
-            } else {
-                println!("Remembered facts:");
-                for fact in facts {
-                    println!("  {:>3}  {}", fact.id, fact.text);
-                }
+        MemoryAction::Show => print!(
+            "{}",
+            saved::overview(
+                &memory,
+                &config.memory,
+                &paths.memory().display().to_string()
+            )?
+        ),
+        MemoryAction::Forget { id, dry_run } => {
+            let vaults = &config.memory.vaults;
+            let report =
+                forgetting::forget(&memory, vaults, forgetting::Target::Fact(id), !dry_run)?;
+            if report.facts.is_empty() {
+                bail!("there is no fact number {id}; see `alwaysbot memory show`");
             }
-            let summaries = memory.summaries(10)?;
-            if !summaries.is_empty() {
-                println!("Recent conversations:");
-                for summary in summaries {
-                    println!("  - {summary}");
-                }
+            if dry_run {
+                println!("This would remove:");
+            } else {
+                println!("Removed:");
+            }
+            for fact in &report.facts {
+                println!("  the fact “{}”", fact.text);
+            }
+            if report.messages > 0 {
+                println!(
+                    "  {} saved message(s) that mention it (replaced with “{}”)",
+                    report.messages,
+                    alwaysbot_core::memory::REDACTED
+                );
+            }
+            if report.summaries > 0 {
+                println!(
+                    "  the part of {} conversation summary(ies) that mentions it",
+                    report.summaries
+                );
+            }
+            for (file, lines) in &report.files {
+                println!("  {lines} line(s) in {}", file.display());
+            }
+            if dry_run {
+                println!("Run it again without --dry-run to forget it.");
             }
         }
-        MemoryAction::Forget { id } => {
-            if memory.forget(id)? {
-                println!("Forgotten.");
+        MemoryAction::Private { state } => {
+            match state.as_deref() {
+                Some("on") => {
+                    memory.set_private(true)?;
+                }
+                Some("off") => {
+                    memory.set_private(false)?;
+                }
+                _ => {}
+            }
+            if memory.private()? {
+                println!(
+                    "The conversation is private: nothing new is saved until you turn it off \
+                     (`alwaysbot memory private off`, or type /private in a chat)."
+                );
             } else {
-                bail!("there is no fact number {id}; see `alwaysbot memory show`");
+                println!(
+                    "The conversation is saved as usual. Type /private in a chat to stop that."
+                );
             }
         }
         MemoryAction::Wipe { yes } => {
@@ -941,7 +994,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::Dnd { action } => dnd(&paths, &config, action)?,
-        Command::Memory { action } => memory(&paths, action)?,
+        Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
         Command::Symbiont { action } => symbiont(&paths, &config, action)?,

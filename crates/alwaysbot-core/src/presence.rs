@@ -140,7 +140,7 @@ impl Presence {
                 self.talk_ticks = (self.talk_ticks + words * 2).clamp(6, 80);
             }
             ReplyEvent::Trick(trick) => self.trick = Some((*trick, 0)),
-            ReplyEvent::Remember(_) | ReplyEvent::Forget(_) => {}
+            ReplyEvent::Remember(_) | ReplyEvent::Forget(_) | ReplyEvent::Note(_) => {}
         }
     }
 

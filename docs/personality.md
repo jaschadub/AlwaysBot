@@ -34,4 +34,5 @@ end = "07:00"
 ```
 
 While do-not-disturb is on the bot ignores its wake word and does not speak.
-Asking it something by hand still works.
+Asking it something by hand still works. The faces close the microphone
+while it is on and open it only while you ask something with push-to-talk.

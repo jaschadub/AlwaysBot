@@ -492,13 +492,22 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
     let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
     let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
+    let private = MenuItem::with_id(
+        app,
+        "private",
+        "Private conversation on/off",
+        true,
+        None::<&str>,
+    )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&show, &chat, &dnd, &mute, &pet, &settings, &setup, &quit],
+        &[
+            &show, &chat, &dnd, &mute, &private, &pet, &settings, &setup, &quit,
+        ],
     )?;
 
     let mut tray = TrayIconBuilder::with_id(TRAY)
@@ -509,6 +518,10 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "chat" => open_chat(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
+            // The same as typing /private, so the chat shows the answer.
+            "private" => app
+                .state::<Link>()
+                .tell(Command::Send("/private".to_string())),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
             "settings" => {
                 if let Err(e) = show_settings(app) {
