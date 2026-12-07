@@ -166,6 +166,30 @@ enum CharacterAction {
     Use { name: String },
     /// Print the folder for your own character packs
     Folder,
+    /// List the characters in the character store (goes online)
+    Browse,
+    /// Add a character from the character store (goes online)
+    Add {
+        /// The pack's name, as `character browse` shows it
+        id: String,
+        /// Add it without asking first
+        #[arg(long)]
+        yes: bool,
+        /// Choose it as the pet's character once added
+        #[arg(long = "use")]
+        choose: bool,
+    },
+    /// Remove a character that was added from the store
+    Remove { id: String },
+    /// Build the store's index and preview pages from a folder of packs
+    #[command(hide = true)]
+    Index {
+        /// The folder holding one folder per pack
+        packs: PathBuf,
+        /// Where to write index.json and previews/
+        #[arg(long, default_value = ".")]
+        out: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1122,6 +1146,22 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 character::choose(&paths, &mut config, &name)?;
             }
             CharacterAction::Folder => character::folder(&paths)?,
+            CharacterAction::Browse => character::browse(&paths).await?,
+            CharacterAction::Add { id, yes, choose } => {
+                let mut config = config;
+                if !character::add(&paths, &mut config, &id, yes, choose).await? {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            CharacterAction::Remove { id } => {
+                let mut config = config;
+                character::remove(&paths, &mut config, &id)?;
+            }
+            CharacterAction::Index { packs, out } => {
+                if !character::index(&packs, &out)? {
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
         },
         Command::Doctor => {
             let report = doctor::run(&paths, &config, &unknown).await;

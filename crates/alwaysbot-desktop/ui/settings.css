@@ -299,3 +299,50 @@ button.secondary {
   font: inherit;
   cursor: pointer;
 }
+
+#store {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.store-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.store-item {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+}
+.store-item img,
+.store-item .no-picture {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.store-item h3 {
+  margin: 0;
+  font-size: 1em;
+}
+.store-item p {
+  margin: 2px 0;
+}
+.store-item .actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.store-item .actions button {
+  margin-top: 2px;
+}

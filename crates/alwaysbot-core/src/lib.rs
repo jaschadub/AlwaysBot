@@ -27,6 +27,7 @@ pub mod reply;
 pub mod roam;
 pub mod saved;
 pub mod state;
+pub mod store;
 pub mod symbiont_env;
 pub mod unfinished;
 

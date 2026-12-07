@@ -9,6 +9,7 @@ mod mictest;
 mod pet;
 mod settings;
 mod setup;
+mod store;
 mod theme;
 
 use alwaysbot_core::paths::Paths;
@@ -772,6 +773,10 @@ fn main() {
                 pet::pet_panel,
                 pet::pet_chat,
                 pet::character,
+                store::store_list,
+                store::store_try,
+                store::store_add,
+                store::store_remove,
                 current_theme
             ])
             .run(tauri::generate_context!());

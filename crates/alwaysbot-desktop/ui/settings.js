@@ -431,6 +431,129 @@
       .catch((error) => console.error("refresh", error));
   });
 
+  // ---- The character store. Only a click goes online; Rust does the
+  // downloading and checking and hands back plain data.
+  const store = byId("store");
+  const storeItems = byId("store_items");
+  const storeStatus = byId("store_status");
+
+  function storeButton(label, action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = label;
+    button.addEventListener("click", () => action(button));
+    return button;
+  }
+
+  function busy(text) {
+    storeStatus.textContent = text;
+    for (const button of storeItems.querySelectorAll("button")) button.disabled = true;
+  }
+
+  function refilled(list, choose) {
+    const picker = byId("character");
+    const current = picker.value;
+    picker.replaceChildren();
+    fillCharacters(list);
+    const ids = list.characters.map((c) => c.value);
+    picker.value = choose && ids.includes(choose) ? choose : ids.includes(current) ? current : "robot";
+    showCharacter();
+  }
+
+  function storeItem(item) {
+    const li = document.createElement("li");
+    li.className = "store-item";
+    if (item.picture) {
+      const img = document.createElement("img");
+      img.src = item.picture;
+      img.alt = "";
+      li.append(img);
+    } else {
+      const blank = document.createElement("div");
+      blank.className = "no-picture";
+      li.append(blank);
+    }
+    const text = document.createElement("div");
+    const name = document.createElement("h3");
+    name.textContent = item.name;
+    const about = document.createElement("p");
+    about.className = "hint";
+    about.textContent = item.description;
+    const by = document.createElement("p");
+    by.className = "hint";
+    by.textContent = `By ${item.author}, ${item.license}, ${item.size}.`;
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.append(
+      storeButton("Show", () => {
+        busy(`Downloading ${item.name} to show it…`);
+        invoke("store_try", { id: item.id })
+          .then((spec) => {
+            previewSpec = spec;
+            sendPreview();
+            byId("character_about").textContent = `${item.name}, from the store. Not added yet.`;
+            storeStatus.textContent = `Showing ${item.name} above.`;
+          })
+          .catch((error) => (storeStatus.textContent = String(error)))
+          .finally(openStore.refresh);
+      }),
+    );
+    if (item.state !== "added") {
+      const label = item.state === "update" ? "Update" : "Add";
+      actions.append(
+        storeButton(label, () => {
+          busy(`Adding ${item.name}…`);
+          invoke("store_add", { id: item.id })
+            .then((list) => {
+              refilled(list, item.id);
+              storeStatus.textContent = `${item.name} is added and picked above. Save to use it.`;
+              item.state = "added";
+            })
+            .catch((error) => (storeStatus.textContent = String(error)))
+            .finally(openStore.refresh);
+        }),
+      );
+    }
+    if (item.state !== "new") {
+      actions.append(
+        storeButton("Remove", () => {
+          busy(`Removing ${item.name}…`);
+          invoke("store_remove", { id: item.id })
+            .then((list) => {
+              refilled(list, null);
+              storeStatus.textContent = `${item.name} was removed.`;
+              item.state = "new";
+            })
+            .catch((error) => (storeStatus.textContent = String(error)))
+            .finally(openStore.refresh);
+        }),
+      );
+    }
+    text.append(name, about, by, actions);
+    li.append(text);
+    return li;
+  }
+
+  let storePage = null;
+  function openStore() {
+    store.hidden = false;
+    busy("Asking the character store…");
+    invoke("store_list")
+      .then((page) => {
+        storePage = page;
+        byId("store_where").textContent = `Browse them, or send in your own, at ${page.page}.`;
+        storeStatus.textContent = page.items.length === 0 ? "The store has no characters yet." : "";
+        openStore.refresh();
+      })
+      .catch((error) => (storeStatus.textContent = `The store could not be reached: ${error}`));
+  }
+  openStore.refresh = () => {
+    if (!storePage) return;
+    storeItems.replaceChildren(...storePage.items.map(storeItem));
+  };
+  byId("store_open").addEventListener("click", openStore);
+
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });
