@@ -47,6 +47,8 @@
     "shortDescription": "A local, always-on desktop AI buddy",
     "longDescription": "AlwaysBot is a small face on your desktop that you can talk to. It answers with a local model, an API or a coding agent, remembers what you tell it, listens for its own name and keeps quiet when asked. Includes the alwaysbot command line program.",
     "license": "Apache-2.0",
+    "publisher": "Jascha Wanger",
+    "copyright": "Copyright 2026 Jascha Wanger (https://jascha.me)",
     "homepage": "https://github.com/jaschadub/AlwaysBot",
     "linux": {
       "deb": {

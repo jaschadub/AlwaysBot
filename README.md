@@ -134,8 +134,16 @@ AlwaysBot is the body; the brain is yours to pick.
 
 ## Credits
 
+Made by [Jascha Wanger](https://jascha.me), including the built-in robot,
+cat and Ferris characters. The original Ferris is by Karen Rustad Tölva
+([rustacean.net](https://rustacean.net), CC0).
+
 Inspired by [desktop-ai-buddy](https://github.com/gtradigo/desktop-ai-buddy).
 
 ## License
 
-Apache-2.0
+Copyright 2026 [Jascha Wanger](https://jascha.me).
+
+Licensed under the [Apache License 2.0](LICENSE). The built-in character art
+is under the licence named in each pack's `character.toml`. See
+[NOTICE](NOTICE).
