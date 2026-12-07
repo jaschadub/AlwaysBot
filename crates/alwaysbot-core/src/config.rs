@@ -769,6 +769,15 @@ pub struct VoiceConfig {
     /// measures a good value.
     #[serde(serialize_with = "tidy")]
     pub talk_over_level: f32,
+    /// Mute the microphone and the bot's voice while the user is on a call,
+    /// noticed by another program using the microphone or the camera.
+    pub mute_during_calls: bool,
+    /// How long after a call ends the bot waits before it listens again.
+    #[serde(serialize_with = "tidy")]
+    pub call_end_seconds: f32,
+    /// Programs that use the microphone or camera without being on a call,
+    /// such as a recorder; matched against the program's name.
+    pub call_ignore: Vec<String>,
 }
 
 impl Default for VoiceConfig {
@@ -795,6 +804,9 @@ impl Default for VoiceConfig {
             echo_cancel: true,
             talk_over: true,
             talk_over_level: 0.02,
+            mute_during_calls: true,
+            call_end_seconds: 15.0,
+            call_ignore: Vec::new(),
         }
     }
 }
@@ -843,6 +855,7 @@ impl VoiceConfig {
         let not_negative = [
             ("follow_up_seconds", self.follow_up_seconds),
             ("sleep_after_minutes", self.sleep_after_minutes),
+            ("call_end_seconds", self.call_end_seconds),
         ];
         for (name, value) in not_negative {
             if !(value.is_finite() && value >= 0.0) {

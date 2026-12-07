@@ -12,6 +12,7 @@
 //! All audio inside the crate is mono, 16 kHz, `f32` in the range -1 to 1,
 //! except synthesised speech, which keeps the voice's own sample rate.
 
+pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
 pub mod devices;

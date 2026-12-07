@@ -218,6 +218,15 @@ Check current model listings before changing the default; they move fast.
   do-not-disturb open only while recording after push-to-talk. Dropping the
   `Microphone` closes the device; `MicOpener` reopens it. Mute is kept in
   `mic.json` (`core/src/mic.rs`); an unreadable file counts as muted.
+- Calls (`alwaysbot-audio/src/calls.rs`): another program recording
+  from a microphone (`pw-dump`, else `pactl`) or holding a camera open
+  (`/proc/*/fd`) is a call; only stream metadata is read, never audio, and
+  the microphone is never opened to find out. `CallWatch` debounces it
+  (seen for 4 s to start, gone for `voice.call_end_seconds` to end). The
+  desktop engine runs the probe on its own thread (`CallWatcher`) and
+  calls `VoiceLink::set_call_muted`, which is separate from the user's
+  saved mute. Other systems get their probe behind `calls::platform`.
+  `alwaysbot calls --watch` shows what it sees.
 - Text-only chat is `voice.text_only` in the configuration
   (`Config::save_text_only`). Front ends never open a `VoiceLink` while it
   is on. `/text` is parsed in `commands.rs` but answered by the front ends

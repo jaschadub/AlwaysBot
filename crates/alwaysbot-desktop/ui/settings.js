@@ -42,6 +42,7 @@
     "echo_cancel",
     "talk_over",
     "text_only",
+    "mute_during_calls",
     "pet_surprises",
     "pet_stunts",
   ];

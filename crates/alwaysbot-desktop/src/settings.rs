@@ -59,6 +59,8 @@ pub struct Settings {
     pub echo_cancel: bool,
     /// Talking over the bot interrupts it.
     pub talk_over: bool,
+    /// Mute while the user is on a call.
+    pub mute_during_calls: bool,
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
@@ -632,6 +634,7 @@ impl Settings {
             pause_seconds: config.voice.silence_seconds,
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
+            mute_during_calls: config.voice.mute_during_calls,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
@@ -718,6 +721,7 @@ impl Settings {
         next.voice.silence_seconds = self.pause_seconds;
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
+        next.voice.mute_during_calls = self.mute_during_calls;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
 
@@ -842,6 +846,7 @@ mod tests {
         settings.echo_cancel = false;
         settings.text_only = true;
         settings.talk_over = false;
+        settings.mute_during_calls = false;
         settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
         settings.apply(&mut config).unwrap();
 
@@ -870,6 +875,7 @@ mod tests {
         assert!(!config.voice.echo_cancel);
         assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);
+        assert!(!config.voice.mute_during_calls);
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);
