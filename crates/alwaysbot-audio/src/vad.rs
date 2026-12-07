@@ -48,6 +48,8 @@ pub struct Recorder {
     /// How loud the room is when nobody speaks: the quietest frames, slowly
     /// let rise again. `None` before the first frame.
     noise: Option<f32>,
+    /// The loudest speech frame so far.
+    speech_peak: f32,
 }
 
 /// The quietest sound that can count as speech, however quiet the room.
@@ -55,6 +57,11 @@ const MIN_SPEECH_LEVEL: f32 = 0.004;
 
 /// How far above the room's noise speech has to be (about 12 dB).
 const ABOVE_NOISE: f32 = 4.0;
+
+/// Once speech started, sound this far under the loudest speech so far
+/// (about 16 dB) counts as a pause, so a hissing microphone whose hiss is
+/// above `speech_level` still lets a sentence end.
+const PAUSE_UNDER_PEAK: f32 = 1.0 / 6.0;
 
 /// How fast the noise estimate may rise per tenth of a second, so it
 /// follows a room that gets louder without taking speech for noise.
@@ -93,6 +100,7 @@ impl Recorder {
             seen: 0,
             heard_speech: false,
             noise: None,
+            speech_peak: 0.0,
         }
     }
 
@@ -101,12 +109,29 @@ impl Recorder {
     /// microphone is still heard: speech has to stand out from the room's
     /// noise by about 12 dB.
     pub fn threshold(&self) -> f32 {
+        let level = self.settings.speech_level;
         match self.noise {
             Some(noise) => (noise * ABOVE_NOISE)
-                .max(MIN_SPEECH_LEVEL)
-                .min(self.settings.speech_level),
-            None => self.settings.speech_level,
+                .max(MIN_SPEECH_LEVEL.min(level))
+                .min(level),
+            None => level,
         }
+    }
+
+    /// Whether speech has started.
+    pub fn heard_speech(&self) -> bool {
+        self.heard_speech
+    }
+
+    /// Ends the recording now: what was recorded once speech started, or
+    /// `None` when nobody has spoken yet.
+    pub fn finish(&mut self) -> Option<Vec<f32>> {
+        if !self.heard_speech {
+            return None;
+        }
+        self.heard_speech = false;
+        self.speech_peak = 0.0;
+        Some(std::mem::take(&mut self.samples))
     }
 
     fn follow_noise(&mut self, loudness: f32, samples: usize) {
@@ -122,8 +147,10 @@ impl Recorder {
         self.samples.extend_from_slice(frame);
 
         let loudness = rms(frame);
-        if loudness >= self.threshold() {
+        let paused = self.heard_speech && loudness < self.speech_peak * PAUSE_UNDER_PEAK;
+        if loudness >= self.threshold() && !paused {
             self.heard_speech = true;
+            self.speech_peak = self.speech_peak.max(loudness);
             self.quiet = 0;
         } else {
             self.quiet += frame.len();
@@ -268,6 +295,41 @@ mod tests {
         }
         assert_eq!(status, RecorderStatus::Silence);
         assert!((recorder.threshold() - 0.02).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_hissing_microphone_still_finds_the_end_of_a_sentence() {
+        // Hiss above the configured level: with a fixed level it would all
+        // count as speech and the recording would run to its maximum.
+        let mut recorder = Recorder::new(settings());
+        for _ in 0..3 {
+            assert_eq!(recorder.push(&level(0.025)), RecorderStatus::Recording);
+        }
+        for _ in 0..5 {
+            assert_eq!(recorder.push(&level(0.2)), RecorderStatus::Recording);
+        }
+        assert!(recorder.heard_speech());
+        let mut frames = 0;
+        let status = loop {
+            frames += 1;
+            let status = recorder.push(&level(0.025));
+            if status != RecorderStatus::Recording {
+                break status;
+            }
+            assert!(frames < 10, "the end was never found");
+        };
+        assert!(matches!(status, RecorderStatus::Done(_)));
+    }
+
+    #[test]
+    fn finishing_early_keeps_what_was_said() {
+        let mut recorder = Recorder::new(settings());
+        recorder.push(&quiet());
+        assert_eq!(recorder.finish(), None);
+        recorder.push(&loud());
+        recorder.push(&loud());
+        let samples = recorder.finish().unwrap();
+        assert!(samples.len() >= 2 * FRAME);
     }
 
     #[test]

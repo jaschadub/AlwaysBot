@@ -48,6 +48,8 @@ pub fn feature_lines(readiness: &VoiceReadiness) -> Vec<FeatureLine> {
 pub struct Level {
     pub level: f32,
     pub mark: f32,
+    /// The user is talking; the test waits for a pause or Stop.
+    pub hearing: bool,
 }
 
 impl Level {
@@ -55,6 +57,7 @@ impl Level {
     pub const QUIET: Level = Level {
         level: 0.0,
         mark: 0.0,
+        hearing: false,
     };
 }
 

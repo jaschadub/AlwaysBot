@@ -34,7 +34,11 @@ pub enum MicCheckStatus {
 #[derive(Debug, Clone, PartialEq)]
 pub enum CheckEvent {
     /// The meter's position and where speech starts, both from 0 to 1.
-    Level { level: f32, mark: f32 },
+    Level {
+        level: f32,
+        mark: f32,
+        hearing: bool,
+    },
     /// The user said something; transcribe it to show what was heard.
     Heard(Vec<f32>),
     /// Nobody spoke; the text says what to check.
@@ -86,6 +90,29 @@ impl MicCheck {
         status
     }
 
+    /// Whether the user has started talking: the test now waits for a
+    /// pause, or for Stop.
+    pub fn hearing(&self) -> bool {
+        self.recorder.heard_speech()
+    }
+
+    /// Ends the test now. What was said so far, if anything was; with
+    /// nothing said, what to check.
+    pub fn finish(&mut self) -> Result<Vec<f32>, String> {
+        self.done = true;
+        match self.recorder.finish() {
+            Some(samples) => Ok(samples),
+            None if self.peak < 0.0005 => Err(self.advice()),
+            None => Err(format!(
+                "Stopped before anything loud enough to count as speech came in (loudest \
+                 {:.3}, needs {:.3}). If you were talking, turn the microphone up in your sound \
+                 settings or move closer.",
+                self.peak,
+                self.recorder.threshold()
+            )),
+        }
+    }
+
     /// Meter position of the last frame, 0 to 1.
     pub fn level(&self) -> f32 {
         self.level
@@ -127,16 +154,16 @@ pub enum Heard {
 }
 
 /// Runs the check with the configured microphone and speech recognition
-/// model: calls `on_level` with the meter position and the speech mark for
-/// every frame, and returns what was heard. Stops early, with nothing
-/// heard, once `stop` is set.
+/// model: calls `on_level` with the meter position, the speech mark and
+/// whether the user is being heard for every frame, and returns what was
+/// heard. Once `stop` is set it ends, with what was said so far.
 #[cfg(all(feature = "devices", feature = "stt-whisper"))]
 pub fn listen_once(
     paths: &alwaysbot_core::paths::Paths,
     config: &alwaysbot_core::Config,
     wait_seconds: f32,
     stop: &std::sync::atomic::AtomicBool,
-    mut on_level: impl FnMut(f32, f32),
+    mut on_level: impl FnMut(f32, f32, bool),
 ) -> Result<Heard, crate::AudioError> {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -157,7 +184,11 @@ pub fn listen_once(
     let mut check = MicCheck::new(voice, wait_seconds);
     let samples = loop {
         if stop.load(Ordering::SeqCst) {
-            return Ok(Heard::Nothing("Stopped.".to_string()));
+            // Stop means "I am done": what was said so far is used.
+            match check.finish() {
+                Ok(samples) => break samples,
+                Err(advice) => return Ok(Heard::Nothing(advice)),
+            }
         }
         let frame = match frames_rx.recv_timeout(Duration::from_millis(200)) {
             Ok(frame) => frame,
@@ -169,7 +200,7 @@ pub fn listen_once(
             }
         };
         let status = check.push(&frame);
-        on_level(check.level(), check.speech_mark());
+        on_level(check.level(), check.speech_mark(), check.hearing());
         match status {
             MicCheckStatus::Going => {}
             MicCheckStatus::Heard(samples) => break samples,
@@ -177,7 +208,7 @@ pub fn listen_once(
         }
     };
     drop(microphone);
-    on_level(0.0, check.speech_mark());
+    on_level(0.0, check.speech_mark(), false);
     Ok(Heard::Text(
         transcriber.transcribe(&samples)?.trim().to_string(),
     ))
@@ -228,6 +259,28 @@ mod tests {
             other => panic!("expected an utterance, got {other:?}"),
         }
         // It is over: more sound changes nothing.
+        assert_eq!(check.push(&[0.3; FRAME]), MicCheckStatus::NothingHeard);
+    }
+
+    #[test]
+    fn stopping_keeps_what_was_said_and_explains_silence() {
+        let mut check = MicCheck::new(&voice(), 8.0);
+        check.push(&[0.0; FRAME]);
+        assert!(!check.hearing());
+        let advice = check.finish().unwrap_err();
+        assert!(advice.contains("only silence"), "{advice}");
+
+        let mut check = MicCheck::new(&voice(), 8.0);
+        check.push(&[0.001; FRAME]);
+        check.push(&[0.002; FRAME]);
+        let advice = check.finish().unwrap_err();
+        assert!(advice.contains("Stopped before"), "{advice}");
+
+        let mut check = MicCheck::new(&voice(), 8.0);
+        check.push(&[0.0; FRAME]);
+        check.push(&[0.3; FRAME]);
+        assert!(check.hearing());
+        assert!(check.finish().unwrap().len() >= FRAME);
         assert_eq!(check.push(&[0.3; FRAME]), MicCheckStatus::NothingHeard);
     }
 

@@ -42,7 +42,8 @@ which of these work and what each missing one needs.
    ```
    which shows a live level bar with a mark where sound counts as speech,
    then prints what the bot understood. The settings window has the same
-   test under Voice ("Say something"). Then press the microphone button on
+   test under Voice ("Say something"): it stops by itself when you pause, and Stop
+   ends it with what you said so far. Then press the microphone button on
    the face, Ctrl+L in the terminal face, Enter in `alwaysbot listen`, or a
    key bound to `alwaysbot-desktop --talk` (the way to go on
    [Wayland](wayland.md)). Replies appear as text.

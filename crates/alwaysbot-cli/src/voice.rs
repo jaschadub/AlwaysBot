@@ -473,7 +473,7 @@ pub fn mic_test(paths: &Paths, config: &Config, wait: f32) -> Result<()> {
         "Say something, such as \"what's the weather tomorrow\". Speech has to reach the | mark."
     );
     let stop = AtomicBool::new(false);
-    let heard = listen_once(paths, config, wait, &stop, |level, mark| {
+    let heard = listen_once(paths, config, wait, &stop, |level, mark, _hearing| {
         print!("\r  mic [{}]", meter_line(level, mark, 40));
         let _ = std::io::stdout().flush();
     })
