@@ -164,7 +164,7 @@ pub async fn model_status(config: &DirectConfig) -> ModelStatus {
 }
 
 /// Ollama treats a name without a tag as `name:latest`.
-fn same_model(listed: &str, wanted: &str) -> bool {
+pub(crate) fn same_model(listed: &str, wanted: &str) -> bool {
     let full = |name: &str| {
         if name.rsplit('/').next().unwrap_or(name).contains(':') {
             name.to_string()

@@ -289,8 +289,8 @@ mod tests {
     #[test]
     fn only_a_symbiont_brain_has_a_gatekeeper() {
         let mut config = BrainConfig::default();
-        assert!(gatekeeper(&config).is_some());
-        config.kind = BrainKind::Direct;
         assert!(gatekeeper(&config).is_none());
+        config.kind = BrainKind::Symbiont;
+        assert!(gatekeeper(&config).is_some());
     }
 }

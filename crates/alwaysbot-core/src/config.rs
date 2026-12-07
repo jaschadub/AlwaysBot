@@ -199,7 +199,9 @@ pub struct BrainConfig {
 impl Default for BrainConfig {
     fn default() -> Self {
         Self {
-            kind: BrainKind::Symbiont,
+            // A model on this computer answers out of the box. Symbiont,
+            // which brings tools under the user's policy, is a choice.
+            kind: BrainKind::Direct,
             fallback: None,
             timeout_seconds: 120,
             symbiont: SymbiontConfig::default(),
@@ -714,6 +716,14 @@ impl VoiceConfig {
     }
 }
 
+/// Whether a configuration file says which brain answers.
+fn names_brain(text: &str) -> bool {
+    toml::from_str::<toml::Table>(text)
+        .ok()
+        .and_then(|table| table.get("brain")?.as_table()?.get("kind").cloned())
+        .is_some()
+}
+
 impl Config {
     /// This configuration with what may change while the bot runs taken
     /// from `path` as it is now: the note vaults and the coding agents'
@@ -775,9 +785,18 @@ impl Config {
             path: path.display().to_string(),
             source,
         })?;
+        if !names_brain(&text) {
+            // Before 0.4 a file without a brain meant Symbiont; it still does.
+            config.brain.kind = BrainKind::Symbiont;
+        }
         config.brain.fill_commands();
         config.validate()?;
         Ok(config)
+    }
+
+    /// Whether this is the first start: no configuration file yet.
+    pub fn is_first_run(path: &Path) -> bool {
+        !path.exists()
     }
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
@@ -871,6 +890,27 @@ mod tests {
         let config = Config::load(&dir.path().join("config.toml")).unwrap();
         assert_eq!(config, Config::default());
         assert_eq!(config.bot.wake_phrase(), "hey buddy");
+        assert_eq!(config.brain.kind, BrainKind::Direct);
+        assert!(Config::is_first_run(&dir.path().join("config.toml")));
+    }
+
+    #[test]
+    fn an_older_file_without_a_brain_keeps_symbiont() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(&path, "[bot]\nname = \"Pixel\"\n").unwrap();
+        assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Symbiont);
+        fs::write(&path, "[brain]\ntimeout_seconds = 30\n").unwrap();
+        assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Symbiont);
+        fs::write(&path, "[brain]\nkind = \"direct\"\n").unwrap();
+        assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Direct);
+        assert!(!Config::is_first_run(&path));
+
+        // A saved file always names its brain, so it loads as saved.
+        let mut config = Config::default();
+        config.brain.kind = BrainKind::Codex;
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Codex);
     }
 
     #[test]

@@ -1,0 +1,76 @@
+/* The welcome window, on top of settings.css. */
+header h1 {
+  margin: 4px 0 4px;
+  font-size: 19px;
+}
+
+#pick_row,
+#download_row,
+#install_row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#pick_row[hidden],
+#download_row[hidden],
+#install_row[hidden],
+.reply[hidden],
+progress[hidden] {
+  display: none;
+}
+
+.buttons {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+button.secondary {
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button.secondary:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+#download_go {
+  align-self: flex-start;
+}
+
+progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+pre {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  white-space: pre-wrap;
+  word-break: break-all;
+  user-select: all;
+}
+
+.reply {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  background: var(--field);
+  line-height: 1.4;
+}
+
+.reply.bad {
+  border-left-color: var(--bad);
+  color: var(--bad);
+}

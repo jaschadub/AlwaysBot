@@ -19,9 +19,9 @@ On Ubuntu:
 
 ```sh
 sudo apt install ./AlwaysBot_0.3.0-alpha_amd64.deb
-alwaysbot init
-alwaysbot-desktop
 ```
+
+Then open AlwaysBot from your app launcher; see [First start](#first-start).
 
 The package is called `always-bot` (`sudo apt remove always-bot` takes it
 away again). It pulls in what the window and sound need, and recommends
@@ -34,6 +34,47 @@ The speech recognition built into the packages needs a processor with AVX2
 
 The packages are built by the release workflow in this repository and are
 not on a package server yet, so updates come from the releases page.
+
+## First start
+
+The first time AlwaysBot opens (there is no configuration file yet), a
+welcome window comes up next to the face:
+
+<p align="center">
+  <img src="images/first-start.png" width="400" alt="The welcome window: the bot's name and personality, the model found in Ollama, and the model's first hello">
+</p>
+
+1. **Your bot.** Its name, which is also its wake word, and a personality.
+2. **Who answers.** AlwaysBot looks for model servers on this computer only
+   (127.0.0.1): Ollama, LM Studio, llama.cpp's server or LocalAI, vLLM and
+   Jan, on their usual ports. It lists the chat models they have and picks
+   one, preferring Gemma 4. Coding agents whose program is installed are
+   offered too, marked as not local, and never picked for you.
+   - Ollama runs but has no model: it offers one download, picked by your
+     computer's memory (`gemma4:e2b` under 12 GB, otherwise `gemma4:e4b`),
+     and shows its progress. The other sizes are in the same list.
+   - Ollama is installed but stopped: it shows `systemctl start ollama`.
+   - Nothing at all: it shows Ollama's install command. Press **Look again**
+     once it runs.
+3. **Say hello** asks the model for one sentence, so you know it answers
+   before you start. The first answer can take a minute while the model
+   loads.
+4. **Start chatting** saves your choices and opens the chat. **Not now**
+   closes the window; it comes back on the next start until you finish it.
+
+You can open it again from the tray menu (**Find a model…**) or from
+**Find models on this computer…** under Brain in the settings; it then
+keeps the name and personality unless you change them.
+
+`alwaysbot init` does the same in a terminal: without `--brain` it looks for
+local models, asks which one when there are several, or says what to install
+and which model to download.
+
+A new install answers with a local model through the `direct` brain.
+Tools such as the weather and web APIs run inside Symbiont under your
+[permissions](permissions.md); switch to it when you want the bot to do
+things ([Brains](brains.md#symbiont)). A configuration file from an earlier
+version that does not name a brain keeps Symbiont.
 
 ## Checking a download
 
@@ -63,7 +104,7 @@ supported platform for now. The build needs ALSA headers, CMake and Clang:
 sudo apt install libasound2-dev cmake clang     # Debian/Ubuntu names
 cargo install --locked --path crates/alwaysbot-cli
 
-alwaysbot init                 # name your bot, pick a brain
+alwaysbot init                 # name your bot, find a local model
 alwaysbot doctor               # see what is missing
 alwaysbot chat                 # talk to it in the terminal
 alwaysbot face                 # or give it a face

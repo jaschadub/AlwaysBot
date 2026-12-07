@@ -155,6 +155,7 @@ dependencies = [
  "alwaysbot-layer",
  "anyhow",
  "async-trait",
+ "chrono",
  "gtk",
  "serde",
  "serde_json",

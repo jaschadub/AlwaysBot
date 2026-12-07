@@ -13,6 +13,7 @@ pub mod approvals;
 mod cli_agent;
 pub mod converse;
 mod direct;
+pub mod discover;
 mod fallback;
 mod symbiont;
 
@@ -215,7 +216,8 @@ mod tests {
     #[test]
     fn build_wraps_the_fallback() {
         let mut config = BrainConfig::default();
-        assert_eq!(build(&config).name(), "symbiont");
+        assert_eq!(build(&config).name(), "direct");
+        config.kind = BrainKind::Symbiont;
         config.fallback = Some(BrainKind::Direct);
         assert_eq!(build(&config).name(), "symbiont");
         config.kind = BrainKind::Codex;

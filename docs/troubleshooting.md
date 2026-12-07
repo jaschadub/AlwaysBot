@@ -16,7 +16,7 @@ that stop the bot from answering at all.
 - A model too large for your machine answers slowly; pick a smaller one
   from the table in [Brains and models](brains.md).
 - With the Symbiont brain, `symbi up` must be running with the same tokens
-  AlwaysBot has; see [Brains and models](brains.md#symbiont-the-default).
+  AlwaysBot has; see [Brains and models](brains.md#symbiont).
 - Esc stops a reply that is taking too long.
 
 ## The bot is silent

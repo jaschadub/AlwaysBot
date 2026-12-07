@@ -55,7 +55,7 @@ check that nothing points elsewhere.
 The Symbiont brain adds tools and permissions and still runs locally: give
 `symbi up` a local model (`OPENAI_API_KEY=ollama`,
 `OPENAI_BASE_URL=http://localhost:11434/v1`, `CHAT_MODEL=gemma4:12b`; see
-[Brains and models](brains.md#symbiont-the-default)).
+[Brains and models](brains.md#symbiont)).
 
 Its starter tools include `find_place` and `weather`, which ask
 [Open-Meteo](https://open-meteo.com) when you ask about the weather. To keep

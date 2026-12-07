@@ -6,9 +6,10 @@ Guidance for coding agents and contributors working in this repository.
 
 AlwaysBot is a local, always-on desktop AI buddy written in Rust. It is the
 "body" (name, personality, memory, do-not-disturb, voice); a pluggable brain
-answers. The default brain is an agent inside a local
-[Symbiont](https://symbiont.dev) 3.0 runtime, so tools run under the user's
-Cedar policies. Linux is the only supported platform for now. The project is
+answers. A new install answers with a local model (the `direct` brain,
+found on first start); tools run only inside a local
+[Symbiont](https://symbiont.dev) 3.0 runtime, under the user's Cedar
+policies, which the user switches to when they want the bot to act. Linux is the only supported platform for now. The project is
 open source under Apache-2.0 and the repository is public.
 
 ## Layout
@@ -210,6 +211,14 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot-brain/src/approvals.rs` talks to the runtime API; the desktop
   engine polls it while a reply is on its way. Never speak model-chosen text
   in the question, and never let a tool reach the runtime's own ports.
+- First start (`alwaysbot-brain/src/discover.rs`, desktop `setup.rs` and
+  `ui/setup.*`, CLI `setup.rs`): with no configuration file the desktop
+  opens the welcome window and `init` looks for models. Discovery asks only
+  127.0.0.1, on the known servers' ports, with no proxy; downloads go only
+  through a loopback Ollama and only for the models in `DOWNLOADS`. A coding
+  agent is offered when installed but never picked for the user, since it
+  is not local. `BrainConfig`'s default is `direct`; a file that names no
+  brain still means Symbiont (`names_brain`), so older files keep working.
 - Do not copy code from other projects without checking the license.
 
 ## Git

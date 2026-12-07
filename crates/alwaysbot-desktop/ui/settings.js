@@ -278,6 +278,10 @@
     }
   });
 
+  byId("find_models").addEventListener("click", () => {
+    invoke("open_setup").catch((error) => say(String(error), true));
+  });
+
   invoke("get_settings")
     .then(fill)
     .catch((error) => {
