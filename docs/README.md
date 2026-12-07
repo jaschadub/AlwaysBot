@@ -6,7 +6,8 @@ the ears, the voice and the brain can all run on your own machine.
 
 ![AlwaysBot's face window in the dark and light looks, and the bot as a desktop pet: the robot, Ferris the crab and the black kitten](images/hero.png)
 
-New here? Start with [Install](install.md), then [Voice](voice.md).
+New here? Start with [Install](install.md), then [Voice](voice.md). The
+project's home page is [alwaysbot.org](https://alwaysbot.org/).
 
 | Page | What is in it |
 |---|---|
