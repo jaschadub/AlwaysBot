@@ -306,6 +306,27 @@ pub fn index(packs: &Path, out: &Path) -> Result<bool> {
             preview_page(&pack)?,
         )?;
     }
+    // The characters that ship with AlwaysBot, for the gallery's own
+    // shelf, so its credits always match the program's.
+    let mut packs = character::built_in();
+    packs.sort_by(|a, b| {
+        (a.id != character::DEFAULT, &a.manifest.name)
+            .cmp(&(b.id != character::DEFAULT, &b.manifest.name))
+    });
+    let built_in: Vec<_> = packs
+        .iter()
+        .map(|pack| {
+            std::fs::write(
+                previews.join(format!("built-in-{}.html", pack.id)),
+                preview_page(pack)?,
+            )?;
+            Ok(pack.summary())
+        })
+        .collect::<Result<_>>()?;
+    std::fs::write(
+        out.join("built-in.json"),
+        serde_json::to_string_pretty(&built_in)? + "\n",
+    )?;
     std::fs::write(out.join(store::INDEX), index.to_json())?;
     println!(
         "{} packs pass; wrote {} and {}.",
