@@ -35,7 +35,7 @@ pub enum ConfigError {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct Config {
     pub bot: BotConfig,
     pub brain: BrainConfig,
@@ -46,7 +46,7 @@ pub struct Config {
 
 /// Who the bot is.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct BotConfig {
     /// The name the user gave their bot. Also the default wake phrase.
     pub name: String,
@@ -182,7 +182,7 @@ impl std::str::FromStr for BrainKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct BrainConfig {
     /// The brain used for every reply.
     pub kind: BrainKind,
@@ -398,7 +398,7 @@ pub fn validate_model(name: &str) -> Result<(), ConfigError> {
 
 /// How to reach the bot's agent in a local Symbiont runtime (`symbi up`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SymbiontConfig {
     /// Base URL of Symbiont's HTTP input server.
     pub url: String,
@@ -452,7 +452,7 @@ fn tidy<S: serde::Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Er
 
 /// An OpenAI-compatible chat completions endpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct DirectConfig {
     /// Base URL ending in `/v1`. The default is a local Ollama.
     pub base_url: String,
@@ -490,7 +490,6 @@ impl Default for DirectConfig {
 /// empty name leaves the choice to the agent. Without the line, AlwaysBot's
 /// default for that agent applies ([`BrainConfig::model`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct CliAgentConfig {
     /// Left out, the agent's usual command is used.
     #[serde(default)]
@@ -589,14 +588,14 @@ impl CliAgentConfig {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct DndConfig {
     /// Daily periods in which do-not-disturb turns itself on.
     pub quiet_hours: Vec<QuietHours>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct MemoryConfig {
     /// How many past exchanges are sent to the brain word for word.
     pub history_turns: usize,
@@ -651,7 +650,7 @@ impl VoiceEngine {
 
 /// A local speech server. The defaults fit Kokoro-FastAPI.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SpeechServerConfig {
     /// Full address of the speech endpoint.
     pub url: String,
@@ -690,7 +689,7 @@ impl Default for SpeechServerConfig {
 
 /// Microphone, wake word, speech recognition and speech output.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct VoiceConfig {
     /// Text-only chat: no microphone and no spoken replies, only typing.
     /// The microphone is never opened and no voice model is loaded.
@@ -840,6 +839,58 @@ impl VoiceConfig {
     }
 }
 
+/// Parses a configuration file, also returning the settings this build does
+/// not know, each as its path of table keys (`["bot", "pet_activity"]`).
+/// An unknown key inside a list, such as a vault's, is reported with the
+/// list's index as one of its parts.
+fn parse_reporting(text: &str) -> Result<(Config, Vec<Vec<String>>), toml::de::Error> {
+    let mut unknown = Vec::new();
+    let deserializer = toml::Deserializer::new(text);
+    let config = serde_ignored::deserialize(deserializer, |path| {
+        unknown.push(key_path(&path));
+    })?;
+    Ok((config, unknown))
+}
+
+fn key_path(path: &serde_ignored::Path<'_>) -> Vec<String> {
+    use serde_ignored::Path as P;
+    let mut parts = match path {
+        P::Root => return Vec::new(),
+        P::Seq { parent, .. }
+        | P::Map { parent, .. }
+        | P::Some { parent }
+        | P::NewtypeStruct { parent }
+        | P::NewtypeVariant { parent } => key_path(parent),
+    };
+    match path {
+        P::Seq { index, .. } => parts.push(index.to_string()),
+        P::Map { key, .. } => parts.push(key.clone()),
+        _ => {}
+    }
+    parts
+}
+
+/// Copies the setting at `key` from `from` into `into`, when every part of
+/// its path is a table in both (settings inside lists stay behind).
+fn carry_over(from: &toml::Table, into: &mut toml::Table, key: &[String]) {
+    let Some((last, tables)) = key.split_last() else {
+        return;
+    };
+    let (mut from, mut into) = (from, into);
+    for part in tables {
+        let (Some(next_from), Some(next_into)) = (
+            from.get(part).and_then(toml::Value::as_table),
+            into.get_mut(part).and_then(toml::Value::as_table_mut),
+        ) else {
+            return;
+        };
+        (from, into) = (next_from, next_into);
+    }
+    if let Some(value) = from.get(last) {
+        into.entry(last.clone()).or_insert_with(|| value.clone());
+    }
+}
+
 /// Whether a configuration file says which brain answers.
 fn names_brain(text: &str) -> bool {
     toml::from_str::<toml::Table>(text)
@@ -894,10 +945,27 @@ impl Config {
     }
 
     /// Loads the configuration, or the defaults when the file does not exist.
+    ///
+    /// Settings this build does not know are ignored; see
+    /// [`Config::load_reporting`] to learn which.
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        Self::load_reporting(path).map(|(config, _)| config)
+    }
+
+    /// Loads the configuration like [`Config::load`], and also returns the
+    /// settings in the file that this build does not know, such as
+    /// `bot.pet_activity`.
+    ///
+    /// Those are ignored rather than refused: a newer AlwaysBot (often the
+    /// desktop app, updated before the command line) may have written them,
+    /// and one older program must not stop every command. Front ends show
+    /// them as a warning, which also catches a misspelt setting.
+    pub fn load_reporting(path: &Path) -> Result<(Self, Vec<String>), ConfigError> {
         let text = match fs::read_to_string(path) {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Ok((Self::default(), Vec::new()))
+            }
             Err(source) => {
                 return Err(ConfigError::Read {
                     path: path.display().to_string(),
@@ -905,17 +973,19 @@ impl Config {
                 })
             }
         };
-        let mut config: Config = toml::from_str(&text).map_err(|source| ConfigError::Parse {
+        let parse_error = |source| ConfigError::Parse {
             path: path.display().to_string(),
             source,
-        })?;
+        };
+        let (mut config, unknown) = parse_reporting(&text).map_err(parse_error)?;
         if !names_brain(&text) {
             // Before 0.4 a file without a brain meant Symbiont; it still does.
             config.brain.kind = BrainKind::Symbiont;
         }
         config.brain.fill_commands();
         config.validate()?;
-        Ok(config)
+        let unknown = unknown.iter().map(|key| key.join(".")).collect();
+        Ok((config, unknown))
     }
 
     /// Whether this is the first start: no configuration file yet.
@@ -937,7 +1007,19 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         self.validate()?;
-        let text = toml::to_string_pretty(self)?;
+        let mut table = toml::Table::try_from(self)?;
+        // Keep what a newer AlwaysBot wrote that this build does not know,
+        // so saving here does not quietly reset it there.
+        if let Ok(old) = fs::read_to_string(path) {
+            if let (Ok(old_table), Ok((_, unknown))) =
+                (toml::from_str::<toml::Table>(&old), parse_reporting(&old))
+            {
+                for key in unknown {
+                    carry_over(&old_table, &mut table, &key);
+                }
+            }
+        }
+        let text = toml::to_string_pretty(&table)?;
         let write = |source| ConfigError::Write {
             path: path.display().to_string(),
             source,
@@ -1296,11 +1378,60 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        fs::write(&path, "[bot]\nnmae = \"typo\"\n").unwrap();
+        fs::write(&path, "[bot]\nname = 7\n").unwrap();
         assert!(matches!(
             Config::load(&path),
             Err(ConfigError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn unknown_settings_are_reported_not_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "[bot]\nname = \"Pip\"\nnmae = \"typo\"\nfuture_knob = 3\n\n\
+             [later]\nx = 1\n\n\
+             [[memory.vaults]]\npath = \"/notes\"\nfrom_later = true\n",
+        )
+        .unwrap();
+        let (config, unknown) = Config::load_reporting(&path).unwrap();
+        assert_eq!(config.bot.name, "Pip");
+        assert_eq!(config.memory.vaults.len(), 1);
+        assert_eq!(
+            unknown,
+            [
+                "bot.nmae",
+                "bot.future_knob",
+                "later",
+                "memory.vaults.0.from_later"
+            ]
+        );
+        assert_eq!(Config::load(&path).unwrap(), config);
+
+        fs::write(&path, "[bot]\nname = \"Pip\"\n").unwrap();
+        assert!(Config::load_reporting(&path).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn saving_keeps_settings_this_build_does_not_know() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        fs::write(
+            &path,
+            "[bot]\nname = \"Pip\"\nfuture_knob = 3\n\n[later]\nx = 1\n",
+        )
+        .unwrap();
+        let mut config = Config::load(&path).unwrap();
+        config.bot.name = "Pippa".to_string();
+        config.save(&path).unwrap();
+
+        let (again, unknown) = Config::load_reporting(&path).unwrap();
+        assert_eq!(again.bot.name, "Pippa");
+        assert_eq!(unknown, ["bot.future_knob", "later"]);
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("future_knob = 3"), "{text}");
     }
 
     #[test]

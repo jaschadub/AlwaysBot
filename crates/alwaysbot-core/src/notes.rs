@@ -28,7 +28,6 @@ const MAX_FILES: usize = 5000;
 const MAX_DEPTH: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Vault {
     /// The vault's folder.
     pub path: PathBuf,

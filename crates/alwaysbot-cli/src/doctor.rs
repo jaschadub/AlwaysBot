@@ -382,7 +382,26 @@ fn card_warnings(server: &str, config: &Config) -> Vec<String> {
 }
 
 /// Prints a health report and returns what it found.
-pub async fn run(paths: &Paths, config: &Config) -> Report {
+/// The warning for a setting in config.toml that this build does not know.
+pub fn unknown_setting(key: &str) -> String {
+    format!(
+        "`{key}` in config.toml is not a setting this alwaysbot knows, so it is ignored. \
+         If you did not misspell it, a newer AlwaysBot wrote it and this command line \
+         is older ({}); update it to use the setting",
+        this_program()
+    )
+}
+
+/// Which `alwaysbot` is running, for telling an old copy on the PATH apart.
+fn this_program() -> String {
+    let version = env!("CARGO_PKG_VERSION");
+    match std::env::current_exe() {
+        Ok(path) => format!("version {version} at {}", path.display()),
+        Err(_) => format!("version {version}"),
+    }
+}
+
+pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     let mut report = Report::default();
 
     println!("Files in {}", paths.home.display());
@@ -390,6 +409,9 @@ pub async fn run(paths: &Paths, config: &Config) -> Report {
         report.ok(&format!("configuration for \"{}\"", config.bot.name));
     } else {
         report.note("no configuration yet; run `alwaysbot init` (defaults are in use)");
+    }
+    for key in unknown {
+        report.warn(&unknown_setting(key));
     }
 
     let brain = &config.brain;

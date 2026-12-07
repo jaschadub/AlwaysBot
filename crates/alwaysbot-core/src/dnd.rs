@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 /// A daily period, in local time, written as `HH:MM`. A period whose end is
 /// earlier than its start runs past midnight.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct QuietHours {
     pub start: String,
     pub end: String,

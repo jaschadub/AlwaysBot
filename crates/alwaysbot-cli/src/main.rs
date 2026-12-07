@@ -1011,7 +1011,12 @@ fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()
 
 async fn run(cli: Cli) -> Result<ExitCode> {
     let paths = Paths::discover()?;
-    let config = Config::load(&paths.config())?;
+    let (config, unknown) = Config::load_reporting(&paths.config())?;
+    if !matches!(cli.command, Command::Doctor) {
+        for key in &unknown {
+            eprintln!("warning: {}", doctor::unknown_setting(key));
+        }
+    }
 
     match cli.command {
         Command::Init {
@@ -1087,7 +1092,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             CharacterAction::Folder => character::folder(&paths)?,
         },
         Command::Doctor => {
-            let report = doctor::run(&paths, &config).await;
+            let report = doctor::run(&paths, &config, &unknown).await;
             println!("{}", report.summary());
             if report.problems > 0 {
                 return Ok(ExitCode::FAILURE);
