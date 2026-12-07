@@ -34,6 +34,10 @@ thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
 
+# Which other programs use the microphone, for noticing calls on a Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+alwaysbot-layer = { path = "../alwaysbot-layer" }
+
 [dev-dependencies]
 tempfile.workspace = true
 

@@ -103,6 +103,7 @@ name = "alwaysbot-audio"
 version = "0.3.0-beta"
 dependencies = [
  "alwaysbot-core",
+ "alwaysbot-layer",
  "cpal",
  "gag",
  "reqwest 0.12.28",

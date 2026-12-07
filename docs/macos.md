@@ -15,9 +15,12 @@
 | Menu bar icon | The tray menu sits in the menu bar; the app has no Dock icon |
 | Hotkey (`voice.hotkey`, default `ctrl+alt+space`, which is Control-Option-Space) | Works without any extra permission |
 | Microphone, wake word, Whisper, echo cancelling | Built in; macOS asks for the microphone the first time |
+| Muting during calls (`voice.call_mute`) | Notices a call when another program records from the microphone, on macOS 14 or newer. A camera used without the microphone is not noticed |
+| Finishing a thought, noise mid-sentence, the mic test | Same as on Linux |
+| Pet stunts and their switches | Same as on Linux |
 | Sound devices | Every input and output Core Audio sees can be picked in Settings |
 | Pet mode | Roams the screen and stands on other windows, which macOS lists without asking for any permission. It may walk in front of the Dock |
-| Symbiont tools | Not decided yet: Symbiont confines tools with Linux kernel features. Use the `direct` brain (Ollama) for now |
+| Symbiont tools, `alwaysbot symbiont up` | Not decided yet: Symbiont confines tools with Linux kernel features (Landlock), and setup asks for that sandbox. Use the `direct` brain (Ollama) for now |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |
 
 ## Trying the test build

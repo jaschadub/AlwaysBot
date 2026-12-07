@@ -76,3 +76,135 @@ pub fn windows() -> Vec<OnScreen> {
         })
         .collect()
 }
+
+// ------------------------------------------------------------ microphones
+
+/// Core Audio's address of a property.
+#[repr(C)]
+struct Address {
+    selector: u32,
+    scope: u32,
+    element: u32,
+}
+
+#[link(name = "CoreAudio", kind = "framework")]
+extern "C" {
+    fn AudioObjectGetPropertyDataSize(
+        object: u32,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const std::ffi::c_void,
+        size: *mut u32,
+    ) -> i32;
+    fn AudioObjectGetPropertyData(
+        object: u32,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const std::ffi::c_void,
+        size: *mut u32,
+        data: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+const SYSTEM_OBJECT: u32 = 1;
+const SCOPE_GLOBAL: u32 = u32::from_be_bytes(*b"glob");
+const PROCESS_LIST: u32 = u32::from_be_bytes(*b"prs#");
+const PROCESS_PID: u32 = u32::from_be_bytes(*b"ppid");
+const PROCESS_BUNDLE: u32 = u32::from_be_bytes(*b"pbid");
+const PROCESS_RECORDING: u32 = u32::from_be_bytes(*b"piri");
+
+fn address(selector: u32) -> Address {
+    Address {
+        selector,
+        scope: SCOPE_GLOBAL,
+        element: 0,
+    }
+}
+
+/// A fixed-size property of a Core Audio object.
+fn value<T: Copy + Default>(object: u32, selector: u32) -> Option<T> {
+    let mut data = T::default();
+    let mut size = std::mem::size_of::<T>() as u32;
+    // SAFETY: `data` is a valid, writable `T` of `size` bytes, and Core
+    // Audio writes at most `size` bytes.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            object,
+            &address(selector),
+            0,
+            std::ptr::null(),
+            &mut size,
+            (&mut data as *mut T).cast(),
+        )
+    };
+    (status == 0 && size as usize == std::mem::size_of::<T>()).then_some(data)
+}
+
+/// A process's bundle id, such as `us.zoom.xos`.
+fn bundle_id(process: u32) -> Option<String> {
+    let raw: usize = value(process, PROCESS_BUNDLE)?;
+    let pointer = std::ptr::NonNull::new(raw as *mut CFString)?;
+    // SAFETY: Core Audio hands out the bundle id as a CFString the caller
+    // owns (a +1 reference), so it is released when this goes away.
+    let string = unsafe { CFRetained::from_raw(pointer) };
+    Some(string.to_string()).filter(|s| !s.is_empty())
+}
+
+/// A program that records from a microphone now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Recording {
+    pub pid: i32,
+    /// Its bundle id, when it has one.
+    pub bundle: Option<String>,
+}
+
+/// The programs that record from a microphone now, as Core Audio counts
+/// them. Needs macOS 14 or newer, which added the list of processes; older
+/// systems give an error. No permission is asked and no audio is read.
+pub fn recording() -> Result<Vec<Recording>, String> {
+    let mut size = 0u32;
+    // SAFETY: only writes the list's size in bytes into `size`.
+    let status = unsafe {
+        AudioObjectGetPropertyDataSize(
+            SYSTEM_OBJECT,
+            &address(PROCESS_LIST),
+            0,
+            std::ptr::null(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return Err(
+            "this macOS does not list which programs use the microphone; \
+                    macOS 14 or newer does"
+                .to_string(),
+        );
+    }
+    let mut ids = vec![0u32; size as usize / std::mem::size_of::<u32>()];
+    let mut size = (ids.len() * std::mem::size_of::<u32>()) as u32;
+    // SAFETY: `ids` has room for `size` bytes of object ids.
+    let status = unsafe {
+        AudioObjectGetPropertyData(
+            SYSTEM_OBJECT,
+            &address(PROCESS_LIST),
+            0,
+            std::ptr::null(),
+            &mut size,
+            ids.as_mut_ptr().cast(),
+        )
+    };
+    if status != 0 {
+        return Err(format!("Core Audio would not list its programs ({status})"));
+    }
+    ids.truncate(size as usize / std::mem::size_of::<u32>());
+    Ok(ids
+        .into_iter()
+        .filter(|&process| value::<u32>(process, PROCESS_RECORDING).unwrap_or(0) != 0)
+        .filter_map(|process| {
+            Some(Recording {
+                pid: value::<i32>(process, PROCESS_PID)?,
+                bundle: bundle_id(process),
+            })
+        })
+        .collect())
+}

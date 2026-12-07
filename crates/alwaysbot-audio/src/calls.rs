@@ -8,8 +8,10 @@
 //!
 //! On Linux the streams come from `pw-dump` (PipeWire, audio and video)
 //! or, without it, `pactl` (PipeWire's or PulseAudio's sound server). Camera
-//! devices opened directly, as Zoom does, are found under `/proc`. Other
-//! systems have no probe yet: [`probe`] says so and nothing is muted.
+//! devices opened directly, as Zoom does, are found under `/proc`. On a Mac
+//! (macOS 14 or newer) Core Audio says which programs record from a
+//! microphone; the camera is not seen there. Other systems have no probe
+//! yet: [`probe`] says so and nothing is muted.
 //!
 //! [`CallWatch`] turns the probes into a call that starts and ends, so a
 //! browser looking at the microphone for a moment is not a call, and a
@@ -348,7 +350,60 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::*;
+
+    pub fn probe(ignore: &Ignore) -> Probe {
+        match alwaysbot_layer::macos::recording() {
+            Ok(found) => Probe::Seen(
+                found
+                    .into_iter()
+                    .filter_map(|r| {
+                        let bundle = r.bundle.unwrap_or_default();
+                        let pid = u32::try_from(r.pid).ok();
+                        if ignore.skips(pid, &[&bundle]) {
+                            return None;
+                        }
+                        Some(Caller {
+                            program: mac_program(&bundle, r.pid),
+                            signal: Signal::Microphone,
+                        })
+                    })
+                    .collect(),
+            ),
+            Err(e) => Probe::Unavailable(e),
+        }
+    }
+}
+
+/// A short name for a Mac program from its bundle id, for the note that
+/// says who is on the call.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_program(bundle: &str, pid: i32) -> String {
+    const KNOWN: &[(&str, &str)] = &[
+        ("us.zoom.", "zoom"),
+        ("com.microsoft.teams", "teams"),
+        ("com.apple.facetime", "facetime"),
+        ("com.google.chrome", "chrome"),
+        ("com.apple.safari", "safari"),
+        ("org.mozilla.firefox", "firefox"),
+        ("com.tinyspeck.slackmacgap", "slack"),
+        ("com.hnc.discord", "discord"),
+        ("com.skype.", "skype"),
+        ("com.cisco.webex", "webex"),
+    ];
+    let lower = bundle.to_lowercase();
+    if lower.is_empty() {
+        return format!("process {pid}");
+    }
+    KNOWN
+        .iter()
+        .find(|(prefix, _)| lower.starts_with(prefix))
+        .map_or_else(|| bundle.to_string(), |(_, name)| name.to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::*;
 
@@ -521,6 +576,14 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn mac_programs_get_short_names() {
+        assert_eq!(mac_program("us.zoom.xos", 1), "zoom");
+        assert_eq!(mac_program("com.microsoft.teams2", 1), "teams");
+        assert_eq!(mac_program("com.example.Caller", 1), "com.example.Caller");
+        assert_eq!(mac_program("", 42), "process 42");
     }
 
     #[test]
