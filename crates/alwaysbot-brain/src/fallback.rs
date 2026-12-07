@@ -188,6 +188,7 @@ mod tests {
                 user: "hi".to_string(),
                 ..Default::default()
             })),
+            self_report: false,
         }
     }
 

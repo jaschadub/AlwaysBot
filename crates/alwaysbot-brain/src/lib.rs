@@ -74,6 +74,10 @@ pub struct BrainRequest {
     /// request makes no sense without its private parts, so it never goes
     /// to such a fallback at all.
     pub question_only: Option<Box<BrainRequest>>,
+    /// Add a line to `system` that says which brain and model answer and
+    /// where they run, written by whichever brain takes the request, so a
+    /// fallback describes itself and not the brain it stands in for.
+    pub self_report: bool,
 }
 
 impl BrainRequest {
@@ -168,10 +172,13 @@ pub trait Brain: Send + Sync {
     }
 }
 
-/// A brain with the place it runs, as the configuration says.
+/// A brain with the place it runs, as the configuration says, and what it
+/// is, for the line it adds to a request that asks for a
+/// [`BrainRequest::self_report`].
 struct Placed {
     brain: Box<dyn Brain>,
     reach: Reach,
+    about: String,
 }
 
 #[async_trait]
@@ -189,14 +196,99 @@ impl Brain for Placed {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<String, BrainError> {
-        self.brain.reply(request, sink).await
+        if !request.self_report {
+            return self.brain.reply(request, sink).await;
+        }
+        let mut request = request.clone();
+        request.system.push_str("\n\n");
+        request.system.push_str(&self_report(&self.about));
+        self.brain.reply(&request, sink).await
     }
+}
+
+/// The line a brain adds about itself. It is built for every reply, so it
+/// stays true when the user switches brain or model, and it tells the brain
+/// that older words about its model may be from before such a switch.
+fn self_report(about: &str) -> String {
+    format!(
+        "What powers you for this reply: {about} This line is always current. \
+         Your earlier replies, your memory and summaries of earlier conversations \
+         may name another model or program, because the user can switch them at \
+         any time; those are out of date. When asked which model or program you \
+         run on, answer from this line only, and never guess a model name or \
+         version it does not give."
+    )
+}
+
+/// One or two sentences on what answers as the `kind` brain and where it
+/// runs, from the configuration it was built with. Nothing secret goes in:
+/// no keys, no full addresses.
+pub fn describe(config: &BrainConfig, kind: BrainKind) -> String {
+    let place = match config.reach(kind) {
+        Reach::ThisComputer => "on the user's own computer",
+        Reach::MyServer => "on a server of the user's own",
+        Reach::Cloud => "in the cloud",
+    };
+    match kind {
+        BrainKind::Direct => {
+            let model = config.direct.model.trim();
+            let server = if is_ollama(&config.direct.base_url) {
+                "Ollama"
+            } else {
+                "an OpenAI-compatible model server"
+            };
+            format!(
+                "the language model \"{model}\", served by {server} {place}. \
+                 No coding agent is involved."
+            )
+        }
+        BrainKind::Symbiont => format!(
+            "an agent in a Symbiont runtime {place}. The model behind it is chosen \
+             in Symbiont's own settings and AlwaysBot does not know its name, so say \
+             that you run through Symbiont and that its model is set there."
+        ),
+        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
+            let agent = match kind {
+                BrainKind::ClaudeCode => "Claude Code",
+                BrainKind::Codex => "Codex",
+                _ => "Cursor",
+            };
+            let model = config.model(kind);
+            let model = match (kind, model) {
+                (_, "") => "whatever model it picks by default; AlwaysBot does not \
+                            name one, so say that if asked"
+                    .to_string(),
+                (BrainKind::ClaudeCode, alias @ ("haiku" | "sonnet" | "opus")) => {
+                    let family = match alias {
+                        "haiku" => "Haiku",
+                        "sonnet" => "Sonnet",
+                        _ => "Opus",
+                    };
+                    format!(
+                        "the model \"{alias}\", Claude Code's name for its newest \
+                         {family} model"
+                    )
+                }
+                (_, name) => format!("the model \"{name}\""),
+            };
+            format!("the coding agent {agent}, running {place}, asked for {model}.")
+        }
+    }
+}
+
+/// Whether `url` looks like Ollama's own port.
+fn is_ollama(url: &str) -> bool {
+    url.trim_end_matches('/')
+        .split('/')
+        .nth(2)
+        .is_some_and(|authority| authority.ends_with(":11434"))
 }
 
 fn build_one(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
     Box::new(Placed {
         brain: build_backend(config, kind),
         reach: config.reach(kind),
+        about: describe(config, kind),
     })
 }
 
@@ -320,6 +412,90 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(request.folded_prompt(), "hi");
+    }
+
+    /// Hands back the system prompt it was given.
+    struct Echo;
+
+    #[async_trait]
+    impl Brain for Echo {
+        fn name(&self) -> &str {
+            "echo"
+        }
+
+        async fn reply(
+            &self,
+            request: &BrainRequest,
+            _sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            Ok(request.system.clone())
+        }
+    }
+
+    fn placed(config: &BrainConfig, kind: BrainKind) -> Placed {
+        Placed {
+            brain: Box::new(Echo),
+            reach: config.reach(kind),
+            about: describe(config, kind),
+        }
+    }
+
+    #[tokio::test]
+    async fn the_answering_brain_says_what_it_is() {
+        let mut config = BrainConfig::default();
+        config.direct.model = "gemma4:e4b".to_string();
+        let (sink, _drain) = tokio::sync::mpsc::unbounded_channel();
+        let request = BrainRequest {
+            system: "You are Buddy.".to_string(),
+            self_report: true,
+            ..Default::default()
+        };
+
+        let system = placed(&config, BrainKind::Direct)
+            .reply(&request, &sink)
+            .await
+            .unwrap();
+        assert!(system.starts_with("You are Buddy.\n\nWhat powers you for this reply:"));
+        assert!(system.contains("\"gemma4:e4b\", served by Ollama on the user's own computer"));
+        assert!(system.contains("answer from this line only"));
+        assert!(!system.contains("Claude Code"));
+
+        let system = placed(&config, BrainKind::ClaudeCode)
+            .reply(&request, &sink)
+            .await
+            .unwrap();
+        assert!(system.contains("the coding agent Claude Code, running in the cloud"));
+        assert!(system.contains("\"haiku\", Claude Code's name for its newest Haiku model"));
+
+        // A request that does not ask, such as a session summary, is sent
+        // as it is.
+        let quiet = BrainRequest {
+            self_report: false,
+            ..request
+        };
+        let system = placed(&config, BrainKind::Direct)
+            .reply(&quiet, &sink)
+            .await
+            .unwrap();
+        assert_eq!(system, "You are Buddy.");
+    }
+
+    #[test]
+    fn descriptions_follow_the_configuration() {
+        let mut config = BrainConfig::default();
+        config.direct.base_url = "https://api.example.com/v1".to_string();
+        config.direct.model = "big-model".to_string();
+        let direct = describe(&config, BrainKind::Direct);
+        assert!(direct
+            .contains("\"big-model\", served by an OpenAI-compatible model server in the cloud"));
+        assert!(!direct.contains("example.com"));
+
+        config.claude_code.model = Some("sonnet".to_string());
+        assert!(describe(&config, BrainKind::ClaudeCode).contains("newest Sonnet model"));
+        config.claude_code.model = Some("claude-opus-5-5".to_string());
+        assert!(describe(&config, BrainKind::ClaudeCode).contains("the model \"claude-opus-5-5\"."));
+        assert!(describe(&config, BrainKind::Codex).contains("whatever model it picks by default"));
+        assert!(describe(&config, BrainKind::Symbiont).contains("AlwaysBot does not know its name"));
     }
 
     #[test]

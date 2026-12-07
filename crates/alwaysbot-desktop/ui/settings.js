@@ -190,17 +190,20 @@
 
   // Fills an agent's picker and points it at the model in use; a model
   // that is not in the list shows in the text box.
-  function fillModels(key, choices, current) {
+  function fillModels(key, choices) {
     const pick = byId(`${key}_pick`);
     addChoices(pick, [...choices, { value: OTHER, label: "Another model…" }]);
-    const listed = choices.some((choice) => choice.value === current);
-    pick.value = listed ? current : OTHER;
-    byId(`${key}_model`).value = listed ? "" : current;
-    showModelBox(key);
     pick.addEventListener("change", () => {
       showModelBox(key);
       if (pick.value === OTHER) byId(`${key}_model`).focus();
     });
+  }
+
+  function showModel(key, current) {
+    const listed = choices[`${key}_models`].some((choice) => choice.value === current);
+    byId(`${key}_pick`).value = listed ? current : OTHER;
+    byId(`${key}_model`).value = listed ? "" : current;
+    showModelBox(key);
   }
 
   function readModel(key) {
@@ -294,16 +297,25 @@
       option.textContent = `${choice.name}: ${choice.summary}`;
       persona.append(option);
     }
+    choices = page.choices;
+    for (const key of Object.values(AGENTS)) fillModels(key, choices[`${key}_models`]);
+    showValues(page.settings);
+    loaded = page.settings;
+  }
 
-    for (const id of TEXT) byId(id).value = page.settings[id];
-    for (const id of CHECKS) byId(id).checked = page.settings[id];
-    threshold.value = page.settings.wake_threshold;
-    activity.value = page.settings.pet_activity;
-    const current = personas.find((p) => p.personality === page.settings.personality);
+  // What the window was last filled with from the saved configuration.
+  // Saving sends it along, so only what was changed here is written.
+  let loaded = null;
+  let choices = null;
+
+  function showValues(settings) {
+    for (const id of TEXT) byId(id).value = settings[id];
+    for (const id of CHECKS) byId(id).checked = settings[id];
+    threshold.value = settings.wake_threshold;
+    activity.value = settings.pet_activity;
+    const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
-    for (const key of Object.values(AGENTS)) {
-      fillModels(key, page.choices[`${key}_models`], page.settings[`${key}_model`]);
-    }
+    for (const key of Object.values(AGENTS)) showModel(key, settings[`${key}_model`]);
     showDirect();
     showAgentModels();
     showCloudFallback();
@@ -355,13 +367,35 @@
     event.preventDefault();
     save.disabled = true;
     try {
-      const switched = await invoke("save_settings", { settings: read() });
+      const switched = await invoke("save_settings", { settings: read(), loaded });
+      await refresh();
       say(switched ? "Saved. Restart Symbiont for the new permissions." : "Saved.");
     } catch (error) {
       say(`Not saved: ${error}`, true);
     } finally {
       save.disabled = false;
     }
+  });
+
+  // Shows the saved configuration again, keeping what was changed here and
+  // not saved yet. Used after a save and when another window, such as Find
+  // a model, saved a change.
+  async function refresh() {
+    if (!loaded) return;
+    const page = await invoke("get_settings");
+    const shown = read();
+    const values = { ...page.settings };
+    for (const [key, value] of Object.entries(shown)) {
+      if (JSON.stringify(value) !== JSON.stringify(loaded[key])) values[key] = value;
+    }
+    showValues(values);
+    loaded = page.settings;
+  }
+
+  listen("config-changed", () => {
+    refresh()
+      .then(() => say("Updated with a change made in another window."))
+      .catch((error) => console.error("refresh", error));
   });
 
   byId("find_models").addEventListener("click", () => {

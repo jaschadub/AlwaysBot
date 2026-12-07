@@ -518,6 +518,27 @@ impl Settings {
         self
     }
 
+    /// The settings to save from a window that was filled with `loaded`
+    /// and now shows `self`: what the user changed in the window, and for
+    /// everything else what `current` (the saved configuration as it is now)
+    /// says. So a model picked in another window since this one opened is
+    /// kept, not written back to the old one.
+    pub fn edits_over(&self, loaded: &Settings, current: &Settings) -> Result<Settings, String> {
+        let as_map = |settings: &Settings| match serde_json::to_value(settings) {
+            Ok(serde_json::Value::Object(map)) => Ok(map),
+            Ok(_) => Err("the settings are not a table".to_string()),
+            Err(e) => Err(e.to_string()),
+        };
+        let (edited, loaded) = (as_map(self)?, as_map(loaded)?);
+        let mut merged = as_map(current)?;
+        for (key, value) in edited {
+            if loaded.get(&key) != Some(&value) {
+                merged.insert(key, value);
+            }
+        }
+        serde_json::from_value(serde_json::Value::Object(merged)).map_err(|e| e.to_string())
+    }
+
     pub fn from_config(config: &Config) -> Self {
         let quiet_hours: Vec<String> = config
             .dnd
@@ -700,6 +721,31 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn saving_keeps_a_model_picked_in_another_window() {
+        let mut config = Config::default();
+        config.brain.direct.model = "ornith-1.5:9b".to_string();
+        let loaded = Settings::from_config(&config);
+        let mut shown = loaded.clone();
+        shown.name = "Buddy".to_string();
+
+        // Meanwhile the welcome window switches the model.
+        config.brain.direct.model = "gemma4:e4b".to_string();
+        let current = Settings::from_config(&config);
+
+        let saved = shown.edits_over(&loaded, &current).unwrap();
+        saved.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct.model, "gemma4:e4b");
+        assert_eq!(config.bot.name, "Buddy");
+
+        // A model chosen in this window still wins.
+        let mut shown = loaded.clone();
+        shown.direct_model = "qwen3:8b".to_string();
+        let saved = shown.edits_over(&loaded, &current).unwrap();
+        saved.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct.model, "qwen3:8b");
     }
 
     #[test]
