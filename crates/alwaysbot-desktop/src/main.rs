@@ -771,6 +771,8 @@ fn main() {
                 pet::pet_drop,
                 pet::pet_panel,
                 pet::pet_chat,
+                pet::pet_chat_height,
+                pet::pet_chat_height_saved,
                 pet::character,
                 current_theme
             ])
