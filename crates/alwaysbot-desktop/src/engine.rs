@@ -161,6 +161,9 @@ pub enum ChatEvent {
 pub enum Update {
     Face(FaceView),
     Chat(ChatEvent),
+    /// The bot does one of its character's own moves, such as "kick".
+    /// Only the pet shows it.
+    Move(String),
     /// The microphone test's meter.
     MicLevel(mictest::Level),
     /// How the microphone test ended.
@@ -283,6 +286,7 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
         ReplyEvent::Forget(_) => None,
         ReplyEvent::Note(text) => note(text.clone()),
         ReplyEvent::Trick(trick) => note(format!("{name} does a {trick}")),
+        ReplyEvent::Move(what) => note(format!("{name} does a {what}")),
     }
 }
 
@@ -303,6 +307,9 @@ fn deliver(
     }
     if let Some(line) = chat_line(name, event) {
         emit(Update::Chat(line));
+    }
+    if let ReplyEvent::Move(what) = event {
+        emit(Update::Move(what.clone()));
     }
 }
 
@@ -524,6 +531,7 @@ pub async fn run(
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
             // counts from now on.
+            // It keeps the character's moves (`config.bot.moves`).
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
             take_turn(brain.get(), memory, &live, session, &text, |event| {
@@ -1162,6 +1170,10 @@ pub fn run_blocking(
     };
 
     loop {
+        // The chosen character's own moves, so the bot knows it has them.
+        config.bot.moves = alwaysbot_core::character::chosen(&paths, &config.bot.character)
+            .repertoire()
+            .names();
         let brain = alwaysbot_brain::build(&config.brain);
         let gate = alwaysbot_brain::gatekeeper(&config.brain);
         // Voice joins in by itself once everything it needs is in place.

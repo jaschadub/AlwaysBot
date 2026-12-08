@@ -57,6 +57,10 @@ pub fn check(folder: &Path) -> bool {
                 manifest.height,
                 manifest.parts.len()
             );
+            if !manifest.moves.is_empty() {
+                let names: Vec<_> = manifest.moves.iter().map(|m| m.name.as_str()).collect();
+                println!("Its own moves: {}.", names.join(", "));
+            }
             let unused = pack.unused(folder);
             if !unused.is_empty() {
                 println!(

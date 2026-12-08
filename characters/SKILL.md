@@ -9,7 +9,8 @@ A character pack is how AlwaysBot's pet looks when it roams the desktop. You
 draw the body as a few separate parts; AlwaysBot moves them, and draws the
 bot's own face (eyes and mouth, with every mood) onto the part you choose.
 You never write animation code, CSS or scripts: a pack is a manifest and
-pictures, nothing else.
+pictures, nothing else. A character can also have signature moves of its
+own, such as a kick (step 6), written as plain numbers.
 
 Work through the steps in order. Check and look at the result after every
 change; a pack that passes its checks can still look wrong.
@@ -106,7 +107,7 @@ One picture per part, sized to the part's box, transparent around it.
 ## 5. Write `character.toml`
 
 ```toml
-format = 1                      # always 1
+format = 2                      # 2; packs without moves may say 1
 name = "Ferris"                 # up to 32 characters, shown in the picker
 description = "One line on what it is."   # optional, up to 200
 author = "Who drew it"
@@ -167,7 +168,63 @@ Dark parts vanish on dark desktops: give them `shadow = true` or
 `edge = true` (on a picture the edge follows the drawing's outline), or a light version under `[colors.light]` and check both
 looks.
 
-## 6. Check it
+## 6. Give it moves of its own (optional)
+
+Every character does AlwaysBot's moves: walking, climbing, the dance and
+the other tricks. A character can also have up to eight **signature moves**
+that only it does, such as a karate kid's kick, and **traits** for how it
+carries itself. They need `format = 2`.
+
+```toml
+[traits]                        # optional
+walk_speed = 0.4                # share of the usual walking speed, 0.25 to 2
+show_off = 1.5                  # how often it shows off on its own, 0 to 3
+
+[[moves]]
+name = "kick"                   # lowercase letters, digits, dashes; not a
+                                #   built-in trick (spin, dance, ...)
+seconds = 1.3                   # 0.3 to 6
+idle = true                     # may do it on its own (default true)
+moods = ["excited"]             # also when the bot turns this mood (up to 4)
+
+[[moves.poses]]                 # in time order, up to 16
+at = 0.36                       # when: 0 is the move's start, 1 its end
+ease = "in"                     # how it gets here: in-out (default), in,
+                                #   out, linear or snap
+body = { turn = -15, move = [-7, -3] }      # the whole character, about its feet
+parts.leg-right = { turn = -100, scale = [1, 1.12] }
+parts.arm-right = { turn = 25 }
+```
+
+How poses work:
+
+- A pose says where things are at its `at`; AlwaysBot eases from pose to
+  pose. **A part a pose leaves out is at rest in that pose**, and every move
+  starts and ends at rest, so to hold a position, repeat it in the next pose.
+- `turn` is degrees about the part's `pivot`, clockwise for a character
+  facing right: a leg that hangs down swings **forward with a negative
+  turn**, an arm comes up in front with about -90. `move` is pixels
+  `[right, down]`; `scale` is `[wide, tall]`, where 1 is its own size and
+  -1 its mirror image (going 1, -1, 1 on `body` looks like a spin on the
+  spot). Everything is drawn for a character facing right; AlwaysBot
+  mirrors it when the character faces left.
+- Limits: `body` turns up to 720 degrees either way and shifts up to 80 to
+  either side, 100 up and 10 down; a part turns up to 360 and shifts up to
+  60. Scale is -2.5 to 2.5. The character stays in its window.
+- The turn goes about each part's pivot, so put pivots at the joints: hips
+  for legs, shoulders for arms, the waist (bottom middle) of a torso that
+  should bow. A limb that kicks or punches across the body reads better
+  drawn after the body.
+
+The pet does a move when the user asks (`/move kick` in the chat, or just
+"do your kick": the bot is told its character's moves and asks with the tag
+`[trick: kick]`), now and then on its own when `idle` is on, and when the
+bot's mood turns to one in `moods` (at most every 20 seconds). Moods are
+neutral, happy, excited, sad, angry, surprised, confused and sleepy. Keep
+moves short and friendly: a karate kick into the air is fine, anything
+aimed at someone is not.
+
+## 7. Check it
 
 ```sh
 alwaysbot character check path/to/pack
@@ -176,7 +233,7 @@ alwaysbot character check path/to/pack
 It runs the same checks as loading and prints every problem with what to
 change. Fix them all; it also lists files the manifest does not use.
 
-## 7. Look at it
+## 8. Look at it
 
 ```sh
 alwaysbot character preview path/to/pack --out preview.html
@@ -188,7 +245,9 @@ the box" on to see the pet's box. With a headless browser, take still
 pictures with a query, for example
 `preview.html?act=walk&mood=happy&theme=light&at=250`, where `at` pauses
 the animations that many milliseconds in. Walking is clearest at `at=10`
-and `at=260`.
+and `at=260`. The pack's own moves are at the end of the Trick list
+(`preview.html?trick=kick&at=500`); the page plays them over and over, and
+the settings window's preview plays each once after the usual acts.
 
 Look for: parts that come apart at the joints when they swing (move the
 pivot to the joint, or let the body cover it), a face that sits off the
@@ -199,7 +258,7 @@ the bottom edge of its box.
 Compare with the reference, change, check and look again until it reads as
 the character at a glance at its small size.
 
-## 8. Use or share it
+## 9. Use or share it
 
 - Use it: copy the folder into the folder `alwaysbot character folder`
   prints, then `alwaysbot character use <folder-name>` or pick it in the

@@ -25,11 +25,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::moves::{self, Move, MoveSpec, Repertoire, Traits};
 use crate::paths::Paths;
 use crate::roam::Size;
 
-/// The version of the format this program reads.
-pub const FORMAT: u32 = 1;
+/// The newest version of the format this program reads. Format 2 added
+/// signature moves and traits (`[[moves]]`, `[traits]`); format 1 packs
+/// still load unchanged.
+pub const FORMAT: u32 = 2;
+/// The oldest version it still reads.
+pub const OLDEST_FORMAT: u32 = 1;
 /// The character used when none is chosen, or the chosen one is missing.
 pub const DEFAULT: &str = "robot";
 /// The manifest's file name inside a pack.
@@ -154,6 +159,12 @@ pub struct Manifest {
     pub face: Face,
     #[serde(default)]
     pub parts: Vec<Part>,
+    /// How it carries itself: walking speed, how often it shows off.
+    #[serde(default)]
+    pub traits: Option<Traits>,
+    /// Its own signature moves (see [`crate::moves`]).
+    #[serde(default)]
+    pub moves: Vec<Move>,
 }
 
 /// Named colours parts can use, with other values for light desktops.
@@ -283,6 +294,9 @@ pub struct Spec {
     pub crouch: Option<f64>,
     pub face: FaceSpec,
     pub parts: Vec<PartSpec>,
+    /// Its own moves, for the page to play.
+    pub moves: Vec<MoveSpec>,
+    pub traits: Traits,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -528,7 +542,14 @@ impl Pack {
                 mouth_shape: face.mouth_shape,
             },
             parts,
+            moves: moves::specs(&manifest.moves),
+            traits: manifest.traits.unwrap_or_default(),
         }
+    }
+
+    /// What the pet's roaming needs: its moves and traits.
+    pub fn repertoire(&self) -> Repertoire {
+        moves::repertoire(&self.manifest.moves, self.manifest.traits)
     }
 }
 
@@ -736,11 +757,17 @@ fn media_type(name: &str) -> &'static str {
 }
 
 fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
-    if manifest.format != FORMAT {
+    if !(OLDEST_FORMAT..=FORMAT).contains(&manifest.format) {
         problems.push(format!(
-            "format is {}; this version of AlwaysBot reads format {FORMAT}",
+            "format is {}; this version of AlwaysBot reads formats {OLDEST_FORMAT} to {FORMAT}",
             manifest.format
         ));
+    }
+    if manifest.format < 2 && (!manifest.moves.is_empty() || manifest.traits.is_some()) {
+        problems.push("[[moves]] and [traits] need format = 2".into());
+    }
+    if let Some(traits) = &manifest.traits {
+        moves::check_traits(traits, problems);
     }
     check_text("name", &manifest.name, 32, true, problems);
     check_text("description", &manifest.description, 200, false, problems);
@@ -912,6 +939,9 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
         }
         seen.insert(&part.name, depth);
     }
+
+    let names: Vec<&str> = seen.keys().copied().collect();
+    moves::check_moves(&manifest.moves, &names, problems);
 
     let face = &manifest.face;
     if !seen.contains_key(face.part.as_str()) {
@@ -1118,6 +1148,35 @@ radius = "50%"
         let ids: Vec<_> = built_in().into_iter().map(|pack| pack.id).collect();
         assert!(ids.contains(&DEFAULT.to_string()), "{ids:?}");
         assert!(ids.contains(&"ferris".to_string()), "{ids:?}");
+    }
+
+    #[test]
+    fn moves_need_format_two_and_reach_the_spec() {
+        let moves = "\n[traits]\nwalk_speed = 0.5\n\n[[moves]]\nname = \"wobble\"\nseconds = 1\nmoods = [\"happy\"]\n[[moves.poses]]\nat = 0.5\nbody = { turn = 10 }\nparts.body = { scale = [1.2, 0.8] }\n";
+        let old = format!("{TINY}{moves}");
+        assert!(
+            problems(Pack::parse("blob", &old, BTreeMap::new(), false)).contains("need format = 2")
+        );
+        let new = old.replacen("format = 1", "format = 2", 1);
+        let pack = Pack::parse("blob", &new, BTreeMap::new(), false).expect("passes");
+        let spec = pack.spec();
+        assert_eq!(spec.moves[0].name, "wobble");
+        assert_eq!(spec.traits.walk_speed, 0.5);
+        assert_eq!(pack.repertoire().names(), ["wobble"]);
+        let wrong = new.replace("parts.body", "parts.tail");
+        assert!(
+            problems(Pack::parse("blob", &wrong, BTreeMap::new(), false))
+                .contains("no part called \"tail\"")
+        );
+        let future = TINY.replacen("format = 1", "format = 3", 1);
+        assert!(
+            problems(Pack::parse("blob", &future, BTreeMap::new(), false))
+                .contains("reads formats 1 to 2")
+        );
+        // Packs without moves have none and the usual traits.
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert!(plain.spec().moves.is_empty());
+        assert_eq!(plain.repertoire(), Repertoire::default());
     }
 
     #[test]

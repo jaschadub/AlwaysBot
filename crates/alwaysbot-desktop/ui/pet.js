@@ -14,6 +14,9 @@
   let petWidth = 76;
   let petHeight = 104;
   let packClasses = "";
+  let spec = null;
+  // The move playing now, as "name take", so a repeat starts over.
+  let playingMove = "";
 
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
@@ -314,6 +317,7 @@
     // Leaving the classes alone keeps a running trick from starting over.
     if (face.className !== wanted) face.className = wanted;
     if (view) {
+      playMove();
       const trick = view.trick ? ` trick-${view.trick}` : "";
       const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
@@ -321,11 +325,28 @@
     extra.textContent = EXTRAS[mood] ?? "";
   }
 
+  // Starts or stops the character's own move as Rust says.
+  function playMove() {
+    const wanted = view.signature ? `${view.signature} ${view.take}` : "";
+    if (wanted === playingMove) return;
+    playingMove = wanted;
+    if (!wanted || !spec) {
+      window.AlwaysBotCharacter.stop(pet);
+      return;
+    }
+    window.AlwaysBotCharacter.play(pet, spec, view.signature, view.facing === "left");
+  }
+
   // The chosen character pack, read and checked in Rust.
-  function useCharacter(spec) {
+  function useCharacter(next) {
+    spec = next;
+    playingMove = "";
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
     petWidth = spec.width;
     petHeight = spec.height;
+    // A slow walker swings its legs slower to match.
+    const pace = spec.traits?.walk_speed ?? 1;
+    pet.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
     pet.className = "";
     if (view) place(view);
   }

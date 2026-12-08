@@ -20,7 +20,10 @@ chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;
-spin, bounce, wiggle and wink work with the whole body too. The chat opens
+spin, bounce, wiggle and wink work with the whole body too. Some characters
+have signature moves of their own, such as a karate kick: ask for one
+("do your kick"), type `/move kick` (or just `/move` for any), and the pet
+shows them off now and then by itself. The chat opens
 above the pet, or below it when the pet is near the top of the screen, and
 stays open until you close it or click the pet again. Drag the small handle
 on the chat's free edge (the top when the chat is above the pet, the bottom
@@ -121,6 +124,7 @@ the parts and draws the bot's face onto the body, so every mood and trick
 works. Put it in the folder `alwaysbot character folder` prints;
 `alwaysbot character check <folder>` checks it and
 `alwaysbot character preview <folder>` writes a page that shows it moving.
+A pack can give its character its own moves and walking speed.
 [characters/SKILL.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) is the step-by-step guide (a
 coding agent can follow it to make a pack from a picture), and
 [characters/README.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/README.md) says how to send one in. Packs

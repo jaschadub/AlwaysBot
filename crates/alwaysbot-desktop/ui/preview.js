@@ -20,17 +20,29 @@
   const EXTRAS = { asleep: "z Z" };
 
   let packClasses = "";
+  let spec = null;
   let size = null;
   let step = 0;
   let timer = null;
 
+  // The usual turns, then each of the pack's own moves.
+  function turns() {
+    const own = (spec?.moves ?? []).map((m) => ["perform", "excited", m, m.seconds * 1000 + 600]);
+    return [...SHOW, ...own];
+  }
+
   function show() {
-    const [act, mood, trick, lasts] = SHOW[step % SHOW.length];
+    const all = turns();
+    const [act, mood, picked, lasts] = all[step % all.length];
     step += 1;
+    const own = typeof picked === "object" && picked !== null;
+    const trick = own ? "move" : picked;
+    window.AlwaysBotCharacter.stop(pet);
     const tricks = trick ? ` trick-${trick}` : "";
     pet.className = `act-${act} right mood-${mood}${tricks} ${packClasses}`.trim();
     face.className = `mood-${mood}`;
     extra.textContent = EXTRAS[mood] ?? "";
+    if (own) window.AlwaysBotCharacter.play(pet, spec, picked.name, false);
     timer = setTimeout(show, lasts);
   }
 
@@ -44,11 +56,13 @@
   window.addEventListener("message", (event) => {
     // Only the settings page that holds this one may send it a pack.
     if (event.source !== window.parent || window.parent === window) return;
-    const { spec, theme } = event.data ?? {};
+    const { spec: sent, theme } = event.data ?? {};
     if (theme) document.documentElement.dataset.theme = theme;
-    if (!spec) return;
+    if (!sent) return;
+    spec = sent;
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
     size = { width: spec.width, height: spec.height };
+    pet.style.setProperty("--stride", `${(0.5 / (spec.traits?.walk_speed ?? 1)).toFixed(3)}s`);
     place();
     clearTimeout(timer);
     step = 0;

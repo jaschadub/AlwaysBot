@@ -80,6 +80,11 @@ pub struct BotConfig {
     /// a rope. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// The chosen character's own moves, such as "kick". Never read from
+    /// or written to the file: front ends that show the pet fill it in from
+    /// the character pack, so the bot can be told about them.
+    #[serde(skip)]
+    pub moves: Vec<String>,
 }
 
 fn is_on(value: &bool) -> bool {
@@ -102,6 +107,7 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            moves: Vec::new(),
         }
     }
 }

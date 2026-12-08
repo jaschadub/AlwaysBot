@@ -17,10 +17,12 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use alwaysbot_core::character::{self, Spec};
+use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
     Extras, Liveliness, Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
 };
+use alwaysbot_core::Mood;
 use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
@@ -166,8 +168,10 @@ pub enum Input {
         height: Option<i32>,
         dragging: bool,
     },
-    /// The user picked a character of this size.
-    Character(Size),
+    /// The user picked a character of this size, with these moves.
+    Character(Size, Repertoire),
+    /// Do the character's own move of this name, if it has one.
+    Move(String),
     /// How lively the pet should be.
     Liveliness(Liveliness),
     /// Which of the pet's surprises and stunts are on.
@@ -177,6 +181,8 @@ pub enum Input {
         asleep: bool,
         busy: bool,
         trick: Option<&'static str>,
+        /// The face's mood, such as "happy".
+        mood: &'static str,
     },
 }
 
@@ -210,8 +216,10 @@ struct Roaming {
     scene: Scene,
     pet: Option<Pet>,
     size: Size,
+    repertoire: Repertoire,
     liveliness: Liveliness,
     extras: Extras,
+    mood: &'static str,
     desk: Option<Box<dyn Desk>>,
     active: bool,
     chat: bool,
@@ -280,10 +288,19 @@ impl Roaming {
                 self.chat_height = height;
                 self.resizing = dragging;
             }
-            Input::Character(size) => {
+            Input::Character(size, repertoire) => {
                 self.size = size;
                 if let Some(pet) = &mut self.pet {
                     pet.resize(size);
+                    if self.repertoire != repertoire {
+                        pet.set_repertoire(repertoire.clone());
+                    }
+                }
+                self.repertoire = repertoire;
+            }
+            Input::Move(name) => {
+                if let Some(pet) = &mut self.pet {
+                    pet.perform_move(&name);
                 }
             }
             Input::Liveliness(liveliness) => {
@@ -302,9 +319,17 @@ impl Roaming {
                 asleep,
                 busy,
                 trick,
+                mood,
             } => {
                 self.asleep = asleep;
                 self.busy = busy;
+                // A move made for a mood plays when the mood starts.
+                if mood != self.mood {
+                    self.mood = mood;
+                    if let (Some(pet), Ok(mood)) = (&mut self.pet, mood.parse::<Mood>()) {
+                        pet.mood_changed(mood);
+                    }
+                }
                 // A trick starts once, however often the face is redrawn.
                 if trick.is_some() && trick != self.trick {
                     if let (Some(pet), Some(name)) = (&mut self.pet, trick) {
@@ -339,10 +364,12 @@ impl Roaming {
         let size = self.size;
         let liveliness = self.liveliness;
         let extras = self.extras;
+        let repertoire = &self.repertoire;
         let pet = self.pet.get_or_insert_with(|| {
             let mut pet = Pet::sized(scene, seed(), size);
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
+            pet.set_repertoire(repertoire.clone());
             pet
         });
         let view = pet.step(scene, mind);
@@ -620,7 +647,7 @@ pub fn character(link: State<'_, PetLink>, id: Option<String>) -> Result<Spec, S
     let preview = id.is_some();
     let pack = character::chosen(&paths, id.as_deref().unwrap_or(&config.bot.character));
     if !preview {
-        link.tell(Input::Character(pack.size()));
+        link.tell(Input::Character(pack.size(), pack.repertoire()));
     }
     Ok(pack.spec())
 }
@@ -628,7 +655,8 @@ pub fn character(link: State<'_, PetLink>, id: Option<String>) -> Result<Spec, S
 /// Shows the character in `config` on the pet, after the settings changed.
 pub fn show_character(app: &AppHandle, paths: &Paths, id: &str) {
     let pack = character::chosen(paths, id);
-    app.state::<PetLink>().tell(Input::Character(pack.size()));
+    app.state::<PetLink>()
+        .tell(Input::Character(pack.size(), pack.repertoire()));
     let _ = app.emit_to(LABEL, "character", pack.spec());
 }
 

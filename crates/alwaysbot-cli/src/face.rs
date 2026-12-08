@@ -254,6 +254,7 @@ impl App {
             ReplyEvent::Forget(_) => {}
             ReplyEvent::Note(text) => self.note(text.clone()),
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
+            ReplyEvent::Move(what) => self.note(format!("{} does a {what}", self.name)),
         }
     }
 

@@ -26,7 +26,10 @@ manifest is read into fixed fields and checked, pictures are shown as
 images, SVG files with scripts, event attributes or links outside the
 picture are refused, and files are kept small (256 KB each, 1 MB for a
 pack). The pet's animations belong to AlwaysBot and go by each part's role,
-so a pack only draws.
+so a pack only draws. A pack may add signature moves of its own, such as a
+kick, as a few poses of plain numbers (turn, shift and stretch its parts
+within fixed limits); AlwaysBot plays them. See "Give it moves of its own"
+in SKILL.md.
 
 [SKILL.md](SKILL.md) walks through making a pack step by step, including
 every field. It is written so a coding agent can follow it too.
