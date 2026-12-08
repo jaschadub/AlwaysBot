@@ -99,7 +99,7 @@ surprised, tilt their heads when puzzled and blush when pleased.
 ### More from the character store
 
 Characters other people made are in the
-[character store](https://characters.alwaysbot.org/), where you can see them
+[character store](https://jaschadub.github.io/alwaysbot-characters/), where you can see them
 move. To add one, press **Get more characters…** under "Pet" in the settings
 window, then **Show** to try one in the preview and **Add** to keep it; or
 from a terminal:
