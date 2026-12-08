@@ -212,7 +212,9 @@ How poses work:
   spot).
 - A part that sits on top of another without being inside it (the robot's
   antenna on its head) does not follow when that part turns: move it along
-  with it, or turn the head only a little. Everything is drawn for a character facing right; AlwaysBot
+  with it, or turn the head only a little. The same goes for arms on a
+  torso that bends: turn them as far as the torso and move them to where
+  its shoulders end up, or they look as if they come off. Everything is drawn for a character facing right; AlwaysBot
   mirrors it when the character faces left.
 - Limits: `body` turns up to 720 degrees either way and shifts up to 80 to
   either side, 100 up and 10 down; a part turns up to 360 and shifts up to
