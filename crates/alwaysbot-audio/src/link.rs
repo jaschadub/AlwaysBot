@@ -191,6 +191,12 @@ impl VoiceLink {
         self.voiced
     }
 
+    /// Whether a question can be asked out loud and its answer heard: a
+    /// voice that may speak now, and a microphone that is not off.
+    pub fn may_ask(&self) -> bool {
+        self.speaks()
+    }
+
     /// Whether the wake word starts listening. Without it the bot listens
     /// on the talk key, the button or `alwaysbot-desktop --talk`.
     pub fn hands_free(&self) -> bool {

@@ -30,8 +30,13 @@ the pet (or onto the face in its window). It reaches up while you hold it
 over it, catches it and holds it up, and offers what it can do:
 **Summarize** first, then **Save to notes** (into `AlwaysBot/Inbox/` of the
 first notes folder AlwaysBot may write to) and, for short text or a link,
-**Remember it**. Say or type a question instead and it answers about what it
-holds; ✕ or Esc puts it down. Only what you dropped is read, and only once
+**Remember it**. With a voice it asks "Shall I summarize it?" and then
+listens for a few seconds, no wake word needed: "yes" summarizes (for a
+link, saves), "no" puts it down, and naming a choice picks it. It only
+listens when it could say the question, so never while muted, on a call,
+in do-not-disturb or in text-only chat, and the microphone opens only
+after its own voice has stopped. Say or type a question instead and it
+answers about what it holds; ✕ or Esc puts it down. Only what you dropped is read, and only once
 you choose what to do with it does it go to the brain, marked as material
 to work on rather than instructions. Text files and PDFs are read as text
 (up to about 24,000 characters; a longer one is cut and the bot is told).

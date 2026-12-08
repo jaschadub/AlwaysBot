@@ -54,6 +54,8 @@ pub enum Action {
     Remember,
     /// A question about it.
     Ask(String),
+    /// Put it down without doing anything: "no", "never mind".
+    PutDown,
 }
 
 /// A choice shown over the bot's head.
@@ -223,7 +225,7 @@ impl Handed {
                 format!("{} (about {})", question.trim(), self.label()),
                 format!("I handed you {what}. About it: {}", question.trim()),
             ),
-            Action::Save | Action::Remember => return None,
+            Action::Save | Action::Remember | Action::PutDown => return None,
         };
         let cut = if self.cut {
             " It was longer than this; only the start is here."
@@ -237,6 +239,45 @@ impl Handed {
             self.content
         );
         Some((shown, sent))
+    }
+}
+
+impl Handed {
+    /// The answer to "shall I summarize it?": a yes takes the first thing
+    /// offered (summarize, or for a link, save), a no puts it down, and
+    /// anything else is read as [`understand`] reads it.
+    pub fn answer(&self, text: &str) -> Action {
+        let words: Vec<String> = text
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric() && c != '\'')
+            .filter(|w| !w.is_empty())
+            .map(str::to_string)
+            .collect();
+        let first = words.first().map(String::as_str).unwrap_or("");
+        let short = !words.is_empty() && words.len() <= 4;
+        let joined = words.join(" ");
+        let yes = matches!(
+            first,
+            "yes" | "yeah" | "yep" | "yup" | "sure" | "ok" | "okay" | "please" | "absolutely"
+        ) || joined.starts_with("go ahead")
+            || joined.starts_with("do it")
+            || joined.starts_with("sounds good");
+        let no = matches!(first, "no" | "nope" | "nah" | "don't" | "cancel" | "stop")
+            || joined.starts_with("never mind")
+            || joined.starts_with("not now")
+            || joined.starts_with("forget it");
+        let named = understand(text);
+        if !matches!(named, Action::Ask(_)) {
+            return named;
+        }
+        match (short, yes, no) {
+            (true, true, false) => match self.kind {
+                Kind::Link => Action::Save,
+                _ => Action::Summarize,
+            },
+            (true, false, true) => Action::PutDown,
+            _ => named,
+        }
     }
 }
 
@@ -343,6 +384,24 @@ mod tests {
         assert_eq!(understand("sum it up please"), Action::Summarize);
         assert_eq!(understand("save it to my notes"), Action::Save);
         assert_eq!(understand("remember that"), Action::Remember);
+        let file = Handed::new(
+            Kind::File {
+                name: "a.md".to_string(),
+            },
+            "text",
+        )
+        .unwrap();
+        assert_eq!(file.answer("Yes please."), Action::Summarize);
+        assert_eq!(file.answer("yeah go ahead"), Action::Summarize);
+        assert_eq!(file.answer("No thanks"), Action::PutDown);
+        assert_eq!(file.answer("never mind"), Action::PutDown);
+        assert_eq!(file.answer("save it"), Action::Save);
+        assert!(matches!(
+            file.answer("yes but who wrote it and when was it made"),
+            Action::Ask(_)
+        ));
+        let link = Handed::new(Kind::Link, "https://example.com").unwrap();
+        assert_eq!(link.answer("sure"), Action::Save);
         assert_eq!(
             understand("what does the second section say?"),
             Action::Ask("what does the second section say?".to_string())

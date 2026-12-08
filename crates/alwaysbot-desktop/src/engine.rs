@@ -776,7 +776,15 @@ fn catch(
         } else {
             "Shall I summarize it?"
         };
-        link.say(&format!("Got it. {offer}"));
+        // Asked out loud, it listens for the answer once it has said it,
+        // so "yes" starts the summary. Only when it may speak: muted, on
+        // a call or with do-not-disturb it neither asks nor listens.
+        let question = format!("Got it. {offer}");
+        if link.may_ask() {
+            link.ask(&question);
+        } else {
+            link.say(&question);
+        }
     }
 }
 
@@ -858,6 +866,7 @@ fn use_held(
                 Err(e) => emit(note(format!("could not remember it: {e}"))),
             }
         }
+        Action::PutDown => emit(note(format!("put {} down", item.label()))),
         Action::Summarize | Action::Ask(_) => {}
     }
     emit(Update::Chat(ChatEvent::Done));
@@ -1011,7 +1020,7 @@ pub async fn run(
                 let (shown, sent) = match holding.take() {
                     Some(item) => match use_held(
                         &item,
-                        handed::understand(&text),
+                        item.answer(&text),
                         paths,
                         config,
                         memory,
@@ -1341,6 +1350,10 @@ pub async fn run(
                     // listen on for the rest instead of answering a piece.
                     Ok(text)
                         if unfinished::sounds_unfinished(&text)
+                            // "Yes, please" to an offer is a whole answer.
+                            && holding
+                                .as_ref()
+                                .is_none_or(|item| matches!(item.answer(&text), Action::Ask(_)))
                             && listened_on < MAX_LISTEN_ON
                             && turn.is_none()
                             && link.thinking() =>
@@ -1369,7 +1382,7 @@ pub async fn run(
                         let (shown, sent) = match holding.take() {
                             Some(item) => match use_held(
                                 &item,
-                                handed::understand(&text),
+                                item.answer(&text),
                                 paths,
                                 config,
                                 memory,
@@ -1712,7 +1725,7 @@ pub async fn run(
                     let (shown, sent) = match holding.take().filter(|_| command.is_none()) {
                         Some(item) => match use_held(
                             &item,
-                            handed::understand(&text),
+                            item.answer(&text),
                             paths,
                             config,
                             memory,
@@ -2419,6 +2432,48 @@ mod tests {
         assert!(faces.iter().any(|f| f.mood == "thinking"));
         assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_offering_to_summarize_it_listens_and_a_yes_summarizes() {
+        static REPLIES: [&str; 1] = ["[neutral] # Trip\n\n- tent"];
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, " Yes, please. ", Duration::ZERO);
+        let brain = Scripted(&REPLIES);
+        let file = Handed::new(
+            handed::Kind::File {
+                name: "trip.md".to_string(),
+            },
+            "- tent",
+        )
+        .unwrap();
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Catch(file)).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // No wake word: the bot asked, so it listens.
+            for frame in spoken_request().into_iter().skip(1) {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert_eq!(
+            synth.said().first().map(String::as_str),
+            Some("Got it. Shall I summarize it?")
+        );
+        assert!(
+            chat.contains(&ChatEvent::You {
+                text: "Summarize trip.md".to_string()
+            }),
+            "{chat:?}"
+        );
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::SheetText { text } if text.contains("tent"))));
     }
 
     #[tokio::test(flavor = "multi_thread")]
