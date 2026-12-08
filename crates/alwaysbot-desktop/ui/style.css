@@ -60,6 +60,14 @@ body {
   gap: 12px;
 }
 
+/* The face moves the window wherever it is pressed. Only elements marked
+   as a drag region start a move, so the eyes and mouth pass the press on to
+   the face behind them rather than swallow it. */
+.eye,
+.mouth {
+  pointer-events: none;
+}
+
 .eyes {
   display: flex;
   gap: 34px;
