@@ -361,6 +361,33 @@ body.pet-page {
 #pet.act-reel .claw {
   animation: snip 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
+/* A character's own walking pace (its pack's traits.walk_speed, set as
+   --stride by pet.js): a slow walker swings its legs slower. Running stays
+   quick. */
+#pet.act-walk .leg.left,
+#pet.act-climb .leg.left,
+#pet.act-walk .claw,
+#pet.act-climb .claw {
+  animation-duration: var(--stride, 0.5s);
+  animation-delay: calc(var(--phase, 0) * var(--stride, 0.5s));
+}
+#pet.act-walk .leg.right,
+#pet.act-climb .leg.right {
+  animation-duration: var(--stride, 0.5s);
+  animation-delay: calc((var(--phase, 0) - 0.5) * var(--stride, 0.5s));
+}
+#pet.act-walk .arm.left {
+  animation-duration: var(--stride, 0.5s);
+  animation-delay: calc(-0.5 * var(--stride, 0.5s));
+}
+#pet.act-walk .arm.right {
+  animation-duration: var(--stride, 0.5s);
+}
+#pet.act-walk .head,
+#pet.act-walk .antenna {
+  animation-duration: calc(0.5 * var(--stride, 0.5s));
+}
+
 #pet.act-fall .claw,
 #pet.act-held .claw,
 #pet.act-swing .claw {

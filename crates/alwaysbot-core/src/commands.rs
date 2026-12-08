@@ -8,6 +8,8 @@ use std::fmt::Display;
 
 use chrono::{DateTime, TimeZone};
 
+use crate::mood::Trick;
+
 /// A chat command the user typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -21,6 +23,9 @@ pub enum Command {
     TextOnly,
     /// List the commands.
     Help,
+    /// Do a move: one of the character's own, such as `/move kick`, or a
+    /// trick everyone has, such as `/move dance`. Without a name, any.
+    Move(Option<String>),
     /// A slash word the bot does not know, without its slash.
     Unknown(String),
 }
@@ -39,7 +44,7 @@ pub struct CommandInfo {
 /// Every chat command, in the order `/help` and the suggestion list show
 /// them. `parse`, `/help` and the chats' completion all read this list, so
 /// a new command only needs adding here (and a `Command` for it).
-pub const COMMANDS: [CommandInfo; 4] = [
+pub const COMMANDS: [CommandInfo; 5] = [
     CommandInfo {
         name: "/clear",
         aliases: &["/reset", "/new"],
@@ -55,6 +60,12 @@ pub const COMMANDS: [CommandInfo; 4] = [
         aliases: &["/textonly", "/text-only", "/typing"],
         what: "switches to typing only, with the microphone closed and my replies not \
                spoken, or back to voice",
+    },
+    CommandInfo {
+        name: "/move",
+        aliases: &["/trick"],
+        what: "shows off one of my moves; add its name, like /move dance, or leave it \
+               out and I pick",
     },
     CommandInfo {
         name: "/help",
@@ -88,7 +99,18 @@ pub fn suggest(typed: &str) -> Vec<&'static CommandInfo> {
 /// such as `/clear` or `/Help`, is one; `/usr/bin is a folder` or `/` are
 /// ordinary messages for the brain.
 pub fn parse(text: &str) -> Option<Command> {
-    let word = text.trim().strip_prefix('/')?;
+    let text = text.trim();
+    // `/move` is the one command that takes a word after it.
+    if let Some((word, name)) = text.split_once(char::is_whitespace) {
+        let word = word.to_ascii_lowercase();
+        let name = name.trim().to_ascii_lowercase();
+        let one_word = !name.is_empty() && !name.contains(char::is_whitespace);
+        if matches!(word.as_str(), "/move" | "/trick") && one_word {
+            return Some(Command::Move(Some(name)));
+        }
+        return None;
+    }
+    let word = text.strip_prefix('/')?;
     if word.is_empty()
         || !word
             .chars()
@@ -107,6 +129,7 @@ pub fn parse(text: &str) -> Option<Command> {
         Some("/help") => Command::Help,
         Some("/private") => Command::Private,
         Some("/text") => Command::TextOnly,
+        Some("/move") => Command::Move(None),
         _ => Command::Unknown(word),
     })
 }
@@ -148,9 +171,45 @@ pub fn reply(command: &Command, count: usize) -> String {
                 list.join("; ")
             )
         }
+        Command::Move(name) => move_reply(name.as_deref(), &[], 0),
         Command::Unknown(word) => {
             format!("[confused] I don't know /{word}. Type /help to see the commands I understand.")
         }
+    }
+}
+
+/// The bot's answer to `/move`: the move's tag and a word, or why it
+/// cannot. `moves` are the character's own; `pick` chooses one when no name
+/// was given. Only the pet shows a character's own moves.
+pub fn move_reply(name: Option<&str>, moves: &[String], pick: u64) -> String {
+    let tricks: Vec<&str> = Trick::OFFERED.iter().map(|t| t.as_str()).collect();
+    let mut all: Vec<&str> = moves.iter().map(String::as_str).collect();
+    all.extend(&tricks);
+    let chosen = match name {
+        None => {
+            // Its own moves first: those are what a character is for.
+            let from = if moves.is_empty() {
+                &all[..]
+            } else {
+                &all[..moves.len()]
+            };
+            from[(pick % from.len() as u64) as usize]
+        }
+        Some(name) => match all.iter().find(|known| **known == name) {
+            Some(known) => known,
+            None if crate::moves::name_ok(name) || name.parse::<Trick>().is_ok() => {
+                return format!(
+                    "[confused] I don't know a move called {name}. I can do: {}.",
+                    all.join(", ")
+                );
+            }
+            None => return "[confused] A move's name is one word, like /move dance.".to_string(),
+        },
+    };
+    if moves.iter().any(|own| own == chosen) {
+        format!("[excited] [trick: {chosen}] Hi-yah! My {chosen}.")
+    } else {
+        format!("[happy] [trick: {chosen}] Watch this!")
     }
 }
 
@@ -232,7 +291,10 @@ mod tests {
     #[test]
     fn suggests_commands_for_what_is_typed() {
         let names = |typed: &str| -> Vec<&str> { suggest(typed).iter().map(|i| i.name).collect() };
-        assert_eq!(names("/"), ["/clear", "/private", "/text", "/help"]);
+        assert_eq!(
+            names("/"),
+            ["/clear", "/private", "/text", "/move", "/help"]
+        );
         assert_eq!(
             names("/c"),
             ["/clear", "/help"],
@@ -251,9 +313,31 @@ mod tests {
         assert_eq!(parse("clear"), None);
         assert_eq!(parse("please /clear"), None);
         assert_eq!(parse("/clear the table"), None);
+        assert_eq!(parse("/move over please"), None);
+        assert_eq!(parse("/move"), Some(Command::Move(None)));
+        assert_eq!(
+            parse("/Trick  Kick "),
+            Some(Command::Move(Some("kick".into())))
+        );
         assert_eq!(parse("/usr/bin"), None);
         assert_eq!(parse("/"), None);
         assert_eq!(parse(""), None);
+    }
+
+    #[test]
+    fn move_answers_with_the_moves_tag() {
+        let own = ["kick".to_string(), "flurry".to_string()];
+        assert_eq!(
+            move_reply(Some("kick"), &own, 0),
+            "[excited] [trick: kick] Hi-yah! My kick."
+        );
+        assert!(move_reply(Some("dance"), &own, 0).contains("[trick: dance]"));
+        assert!(move_reply(None, &own, 1).contains("[trick: flurry]"));
+        assert!(move_reply(None, &[], 7).contains("[trick: "));
+        let unknown = move_reply(Some("backflip"), &own, 0);
+        assert!(unknown.starts_with("[confused]") && unknown.contains("kick, flurry, spin"));
+        assert!(!move_reply(Some("<b>"), &own, 0).contains("<b>"));
+        assert!(reply(&Command::Move(Some("kick".into())), 0).contains("don't know"));
     }
 
     #[test]

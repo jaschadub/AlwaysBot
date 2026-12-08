@@ -189,7 +189,7 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceller, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
-- Chat commands (`/clear`, `/private`, `/text`, `/help`; `alwaysbot-core/src/commands.rs`) are
+- Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
   terminal face's Tab completion all read it. They are
@@ -334,6 +334,18 @@ Check current model listings before changing the default; they move fast.
   has stopped (the face's `talking`, which with a voice is true exactly
   while it plays), then lingers briefly; a reply that was only shown stays
   for a reading time by length (`pet.js`, `fadeBubble`).
+- Signature moves: a pack's optional `moves.toml` holds its moves and
+  traits (`alwaysbot-core/src/moves.rs`; kept out of `character.toml`, which
+  stays format 1, so released versions that read only the manifest and its
+  pictures still load the pack): poses of checked numbers that
+  `ui/character.js` plays with the Web Animations API on the separate
+  `translate`/`rotate`/`scale` properties, so role animations and a part's
+  own transform stay untouched. Roaming (`roam.rs`) starts them on request
+  (`Input::Move`, from `ReplyEvent::Move`, which is `[trick: name]` for any
+  name that is not a built-in trick), on a mood change and as idle
+  show-offs; `PetView.signature`/`take` tell the page. `/move` is answered
+  in `take_turn` from `BotConfig::moves`, a runtime-only list the desktop
+  engine fills from the chosen pack.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and

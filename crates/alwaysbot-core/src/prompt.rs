@@ -9,6 +9,26 @@ use crate::notes::{Excerpt, Shelf};
 /// about the user, `notes` about today (see [`crate::eggs::day_notes`]),
 /// what is on the user's `shelf` of note vaults (`None` when none are
 /// connected) and `excerpts` from them that match the current request.
+/// The line about the character's own moves, if it has any. Move names
+/// were checked when the pack was read: lowercase letters, digits and
+/// dashes only.
+fn moves_line(moves: &[String]) -> String {
+    let moves: Vec<&str> = moves
+        .iter()
+        .map(String::as_str)
+        .filter(|name| crate::moves::name_ok(name))
+        .collect();
+    if moves.is_empty() {
+        return String::new();
+    }
+    format!(
+        "Your body also has signature moves of its own, done with the same tag, \
+         like [trick: {first}]: {all}. When the user asks for one, do it.\n",
+        first = moves[0],
+        all = moves.join(", ")
+    )
+}
+
 pub fn system_prompt(
     bot: &BotConfig,
     facts: &[Fact],
@@ -34,6 +54,7 @@ pub fn system_prompt(
          and shows them exactly what went, so just say you will let it go.\n\
          You have a body on screen and can do a small trick with a tag like [trick: wiggle]. \
          Allowed tricks: {tricks}. Use one only now and then, when it fits the moment.\n\
+         {moves}\
          Tags are never read aloud. Stay in character, and have fun with it.\n\
          Speak to the user directly as \"you\"; never talk about them as \"the user\" \
          or describe what they typed. You may run on a language model or inside a \
@@ -45,6 +66,7 @@ pub fn system_prompt(
         personality = bot.personality.trim(),
         moods = moods.join(", "),
         tricks = tricks.join(", "),
+        moves = moves_line(&bot.moves),
     );
 
     if !notes.is_empty() {
@@ -187,6 +209,26 @@ mod tests {
             prompt.contains("which model or program powers you, answer truthfully from the line")
         );
         assert!(prompt.contains("like /clear, are handled before they reach you"));
+    }
+
+    #[test]
+    fn names_the_characters_own_moves() {
+        let plain = system_prompt(&BotConfig::default(), &[], &[], &[], None, &[]);
+        assert!(!plain.contains("signature moves"));
+        let bot = BotConfig {
+            moves: vec!["kick".into(), "flurry".into(), "Bad name!".into()],
+            ..BotConfig::default()
+        };
+        let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
+        assert!(
+            prompt.contains("like [trick: kick]: kick, flurry. When"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("Bad name"));
+        assert!(
+            prompt.contains("it.\nTags are never read aloud"),
+            "{prompt}"
+        );
     }
 
     #[test]
