@@ -68,6 +68,7 @@ a question needs fresh facts, not on every message. Providers it could use:
 - **Ollama web search**, convenient if you already run Ollama. It needs an
   Ollama account key, and queries go to Ollama's cloud.
 - **Brave Search API**, with its own index. It needs a key.
+- **Tavily**, a search service made for AI tools. It needs a key.
 
 DuckDuckGo is left out: it has no official search API, and scraping its
 pages breaks often and goes against its terms.
@@ -99,6 +100,34 @@ because it is slow, small local models are unreliable at driving it, and
 page text can try to steer the bot. It would never use your own browser
 or the sites you are signed in to. Even with a browser, the bot still needs
 search to find pages.
+
+The split into a search tool and a separate page reader, and reducing a
+fetched page to its readable text, follow the approach
+[OpenClaw](https://docs.openclaw.ai/tools/web-fetch) takes. Only the
+approach is borrowed, not code (OpenClaw is TypeScript, AlwaysBot is Rust),
+and permissions stay tighter: each tool is a Symbiont tool tied to the one
+provider you chose.
+
+## Calendar and mail
+
+Proposed, not started. A later, opt-in ability to answer "what's on my
+calendar tomorrow?" or "any mail from the landlord?" for a Google account,
+through [gog](https://github.com/openclaw/gogcli), an open source (MIT)
+command line tool for Gmail, Calendar, Drive and other Google services.
+gog already has pieces that fit: a read-only mode, an allowlist of exact
+commands, a switch that blocks sending mail, and sign-in tokens kept in
+the system keyring.
+
+- It would run as a Symbiont tool, off until you connect an account.
+- Reading comes first. Anything that sends, changes or deletes (an email,
+  an event, a file) always asks first.
+- Mail and calendar text is treated as material to read, never as
+  instructions to the bot.
+
+Open questions: which actions count as read-only and which need approval
+every time; how gog's sign-in stays out of the model's reach (the tool
+runs gog, the model only sees its answers); and whether to start with
+calendar alone, since mail is the riskier half.
 
 ## Always on, lightly
 
