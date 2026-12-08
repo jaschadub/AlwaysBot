@@ -129,6 +129,61 @@ every time; how gog's sign-in stays out of the model's reach (the tool
 runs gog, the model only sees its answers); and whether to start with
 calendar alone, since mail is the riskier half.
 
+## Programs on your computer, through MCP
+
+Proposed, not started. Many programs now offer an
+[MCP](https://modelcontextprotocol.io/) server, for example a mail app that
+runs on your computer. AlwaysBot could use the ones you list, so "any mail
+from the landlord?" is answered by your own mail app instead of a cloud
+account.
+
+- Only servers you add, and at first only ones on this computer (started
+  by AlwaysBot, or listening on a local address).
+- Each server and each of its tools is off until you turn it on.
+- Calls go through Symbiont, so its policy and asking first apply to every
+  tool, the same as web tools today. Tools that send, change or delete ask
+  every time.
+- A tool's description and its results are treated as material to read,
+  never as instructions to the bot.
+- Each server is labelled like a brain: this computer, my server, or cloud.
+
+**What Symbiont already has.** Symbiont 3.0 can call tools on MCP servers:
+each tool is a manifest in `tools/` with an `[mcp]` block, the servers are
+listed in `mcp-config.toml`, and calls pass its policy check like any other
+tool. What stands in the way of a local mail app today:
+
+- It speaks to servers over stdio only; servers on a local address
+  (HTTP) are planned there but not built.
+- It starts each server inside a container, which cannot reach a program
+  running on your desktop or its files unless they are handed over one
+  by one.
+- It refuses any tool whose description is not signed with SchemaPin, and
+  most servers are not signed. Turning that off is meant for development
+  only.
+- Every tool needs its own manifest; AlwaysBot would have to write them
+  from what the server offers and show you each one before it is used.
+
+So this needs work in Symbiont too (a local-address transport, a way to
+run a trusted local server outside the container, and a deliberate,
+per-server choice to accept unsigned tools), or a small bridge on the
+AlwaysBot side that Symbiont calls.
+
+**Without Symbiont.** The direct brain has no tools at all, and AlwaysBot
+keeps it that way: tools exist only where Symbiont keeps them in bounds.
+Coding agent brains have MCP support of their own, configured in the agent,
+outside AlwaysBot's control.
+
+**How it fits the other plans.** MCP is a way in, not a feature: a search
+service or a calendar that offers an MCP server could be used this way,
+but web search keeps its own small, fixed tool so it works with no extra
+setup, and calendar and mail through gog stay a separate option for a
+Google account. Whichever route is used, the same rules apply.
+
+Open questions: whether to start with stdio servers only; whether
+unsigned local servers may be allowed, and how that choice is shown; and
+whether the server list lives in AlwaysBot's settings or Symbiont's
+`mcp-config.toml`.
+
 ## Always on, lightly
 
 Idle behaviour treated as a release feature:
