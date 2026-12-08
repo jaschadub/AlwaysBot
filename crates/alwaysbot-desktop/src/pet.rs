@@ -139,6 +139,9 @@ pub enum Input {
     Panel(Option<Area>),
     /// The pet's chat is open.
     Chat(bool),
+    /// Something is held over the pet, or it holds what was dropped on it:
+    /// it stands still so it is easy to drop on.
+    Catching(bool),
     /// The user picked a character of this size.
     Character(Size),
     /// How lively the pet should be.
@@ -188,6 +191,7 @@ struct Roaming {
     desk: Option<Box<dyn Desk>>,
     active: bool,
     chat: bool,
+    catching: bool,
     asleep: bool,
     busy: bool,
     trick: Option<&'static str>,
@@ -198,7 +202,7 @@ struct Roaming {
 
 impl Roaming {
     fn mind(&self) -> Mind {
-        if self.chat || self.busy {
+        if self.chat || self.busy || self.catching {
             Mind::Attending
         } else if self.asleep {
             Mind::Sleepy
@@ -242,6 +246,7 @@ impl Roaming {
             }
             Input::Panel(area) => self.panel = area,
             Input::Chat(open) => self.chat = open,
+            Input::Catching(on) => self.catching = on,
             Input::Character(size) => {
                 self.size = size;
                 if let Some(pet) = &mut self.pet {
@@ -612,6 +617,12 @@ pub fn pet_panel(link: State<'_, PetLink>, area: Option<Area>) {
 #[tauri::command]
 pub fn pet_chat(link: State<'_, PetLink>, open: bool) {
     link.tell(Input::Chat(open));
+}
+
+/// Something is held over the pet or in its hands: it stands still.
+#[tauri::command]
+pub fn pet_catching(link: State<'_, PetLink>, on: bool) {
+    link.tell(Input::Catching(on));
 }
 
 /// Remembers whether the bot starts as a pet. Kept in a file of its own so

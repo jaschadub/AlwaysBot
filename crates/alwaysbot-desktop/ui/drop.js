@@ -70,7 +70,7 @@
 
   // Makes `target` take drops. `over(bool)` says when something is held
   // over it; `refused(text)` when a drop cannot be taken.
-  function attach(target, { over, refused }) {
+  function attach(target, { over, refused, landed = () => {} }) {
     let depth = 0;
     const accepts = (event) => {
       const types = Array.from(event.dataTransfer?.types || []);
@@ -94,6 +94,7 @@
     target.addEventListener("drop", async (event) => {
       event.preventDefault();
       depth = 0;
+      landed();
       over(false);
       let item;
       try {
@@ -127,6 +128,7 @@
       if (type === "enter") over(true);
       if (type === "leave") over(false);
       if (type !== "drop") return;
+      landed();
       over(false);
       const path = paths?.[0];
       if (!path) {

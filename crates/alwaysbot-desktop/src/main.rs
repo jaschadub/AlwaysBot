@@ -912,6 +912,7 @@ fn main() {
             pet::pet_drop,
             pet::pet_panel,
             pet::pet_chat,
+            pet::pet_catching,
             pet::character,
             sheet::sheet_now,
             sheet::show_sheet,

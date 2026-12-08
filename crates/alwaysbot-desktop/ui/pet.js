@@ -68,6 +68,18 @@
   let holdingItem = null;
   // Something is being dragged over the pet.
   let catching = false;
+  // Whether the pet was told to stand still for a drop.
+  let still = false;
+  // A drop is on its way to Rust; it is caught or refused in a moment.
+  let landing = 0;
+  // It stands still while something is held over it or in its hands, so
+  // it is not a moving target.
+  function standStill() {
+    const want = catching || holdingItem !== null || landing !== 0;
+    if (want === still) return;
+    still = want;
+    call("pet_catching", { on: want });
+  }
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
   let lastPanel = "";
@@ -307,6 +319,9 @@
         // can do. What is typed or said next is about it.
         streaming = null;
         holdingItem = event.label;
+        clearTimeout(landing);
+        landing = 0;
+        standStill();
         replyDone = false;
         say.textContent = "";
         holdCard({ icon: "note", big: window.AlwaysBotDrop.short(event.label), small: event.preview });
@@ -326,6 +341,7 @@
         break;
       case "let_go":
         holdingItem = null;
+        standStill();
         choicesView.hidden = true;
         choicesView.replaceChildren();
         input.placeholder = "Say something";
@@ -545,9 +561,20 @@
   window.AlwaysBotDrop.attach(pet, {
     over: (on) => {
       catching = on;
+      standStill();
       drawFace();
     },
+    landed: () => {
+      clearTimeout(landing);
+      landing = setTimeout(() => {
+        landing = 0;
+        standStill();
+      }, 5000);
+    },
     refused: (text) => {
+      clearTimeout(landing);
+      landing = 0;
+      standStill();
       say.textContent = text;
       showBubble();
       replyDone = true;
