@@ -1,0 +1,138 @@
+# Ferris's own moves, which AlwaysBot plays besides the ones every
+# character has. Each pose says where parts are at a point of the move
+# (`at`, 0 to 1); a part a pose leaves out is at rest there, and every move
+# starts and ends at rest. Turns are degrees, clockwise for the character
+# facing right. Versions of AlwaysBot from before moves ignore this file.
+
+# Snip snip: the claws snap shut, again and again.
+[[moves]]
+name = "pinch"
+seconds = 1.6
+moods = ["angry"]
+
+[[moves.poses]]
+at = 0.1
+ease = "out"
+body = { move = [0, -2] }
+parts.claw-left = { turn = 48 }
+parts.claw-right = { turn = -48 }
+
+[[moves.poses]]
+at = 0.225
+ease = "out"
+body = { move = [0, 0] }
+parts.claw-left = { turn = -10 }
+parts.claw-right = { turn = 10 }
+
+[[moves.poses]]
+at = 0.35
+ease = "out"
+body = { move = [0, -2] }
+parts.claw-left = { turn = 48 }
+parts.claw-right = { turn = -48 }
+
+[[moves.poses]]
+at = 0.475
+ease = "out"
+body = { move = [0, 0] }
+parts.claw-left = { turn = -10 }
+parts.claw-right = { turn = 10 }
+
+[[moves.poses]]
+at = 0.6
+ease = "out"
+body = { move = [0, -2] }
+parts.claw-left = { turn = 48 }
+parts.claw-right = { turn = -48 }
+
+[[moves.poses]]
+at = 0.725
+ease = "out"
+body = { move = [0, 0] }
+parts.claw-left = { turn = -10 }
+parts.claw-right = { turn = 10 }
+
+[[moves.poses]]
+at = 0.85
+ease = "out"
+body = { move = [0, -2] }
+parts.claw-left = { turn = 48 }
+parts.claw-right = { turn = -48 }
+
+# A sideways shuffle with both claws up in the air.
+[[moves]]
+name = "shuffle"
+seconds = 2.4
+moods = ["excited", "happy"]
+
+[[moves.poses]]
+at = 0.08
+body = { turn = -4, move = [-12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = 15 }
+parts.leg-right = { turn = -10 }
+
+[[moves.poses]]
+at = 0.185
+body = { turn = 4, move = [12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = -10 }
+parts.leg-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.29
+body = { turn = -4, move = [-12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = 15 }
+parts.leg-right = { turn = -10 }
+
+[[moves.poses]]
+at = 0.395
+body = { turn = 4, move = [12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = -10 }
+parts.leg-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.5
+body = { turn = -4, move = [-12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = 15 }
+parts.leg-right = { turn = -10 }
+
+[[moves.poses]]
+at = 0.605
+body = { turn = 4, move = [12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = -10 }
+parts.leg-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.71
+body = { turn = -4, move = [-12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = 15 }
+parts.leg-right = { turn = -10 }
+
+[[moves.poses]]
+at = 0.815
+body = { turn = 4, move = [12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = -10 }
+parts.leg-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.92
+body = { turn = -4, move = [-12, 0] }
+parts.claw-left = { turn = -25, move = [0, -4] }
+parts.claw-right = { turn = 25, move = [0, -4] }
+parts.leg-left = { turn = 15 }
+parts.leg-right = { turn = -10 }

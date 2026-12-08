@@ -10,7 +10,7 @@ draw the body as a few separate parts; AlwaysBot moves them, and draws the
 bot's own face (eyes and mouth, with every mood) onto the part you choose.
 You never write animation code, CSS or scripts: a pack is a manifest and
 pictures, nothing else. A character can also have signature moves of its
-own, such as a kick (step 6), written as plain numbers.
+own, such as a kick (step 6), written as plain numbers in `moves.toml`.
 
 Work through the steps in order. Check and look at the result after every
 change; a pack that passes its checks can still look wrong.
@@ -107,7 +107,7 @@ One picture per part, sized to the part's box, transparent around it.
 ## 5. Write `character.toml`
 
 ```toml
-format = 2                      # 2; packs without moves may say 1
+format = 1                      # always 1
 name = "Ferris"                 # up to 32 characters, shown in the picker
 description = "One line on what it is."   # optional, up to 200
 author = "Who drew it"
@@ -173,9 +173,12 @@ looks.
 Every character does AlwaysBot's moves: walking, climbing, the dance and
 the other tricks. A character can also have up to eight **signature moves**
 that only it does, such as a karate kid's kick, and **traits** for how it
-carries itself. They need `format = 2`.
+carries itself. They go in a second file beside the manifest,
+`moves.toml`, so that versions of AlwaysBot from before moves still load
+the pack (they ignore that file). `character.toml` stays as it is.
 
 ```toml
+# moves.toml
 [traits]                        # optional
 walk_speed = 0.4                # share of the usual walking speed, 0.25 to 2
 show_off = 1.5                  # how often it shows off on its own, 0 to 3
@@ -206,7 +209,10 @@ How poses work:
   turn**, an arm comes up in front with about -90. `move` is pixels
   `[right, down]`; `scale` is `[wide, tall]`, where 1 is its own size and
   -1 its mirror image (going 1, -1, 1 on `body` looks like a spin on the
-  spot). Everything is drawn for a character facing right; AlwaysBot
+  spot).
+- A part that sits on top of another without being inside it (the robot's
+  antenna on its head) does not follow when that part turns: move it along
+  with it, or turn the head only a little. Everything is drawn for a character facing right; AlwaysBot
   mirrors it when the character faces left.
 - Limits: `body` turns up to 720 degrees either way and shifts up to 80 to
   either side, 100 up and 10 down; a part turns up to 360 and shifts up to

@@ -14,6 +14,37 @@ use serde::{Deserialize, Serialize};
 
 use crate::mood::{Mood, Trick};
 
+/// The file beside `character.toml` that holds a pack's own moves and
+/// traits. It is separate so that versions of AlwaysBot from before moves,
+/// which read only the manifest and its pictures, load the pack as before.
+pub const MOVES: &str = "moves.toml";
+
+/// A pack's `moves.toml`.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MovesFile {
+    /// How it carries itself.
+    #[serde(default)]
+    pub traits: Option<Traits>,
+    /// Its own signature moves, as `[[moves]]`.
+    #[serde(default)]
+    pub moves: Vec<Move>,
+}
+
+/// Checks a `moves.toml` against the pack's part names.
+pub fn check_file(file: &MovesFile, parts: &[&str], problems: &mut Vec<String>) {
+    let mut found = Vec::new();
+    if let Some(traits) = &file.traits {
+        check_traits(traits, &mut found);
+    }
+    check_moves(&file.moves, parts, &mut found);
+    problems.extend(
+        found
+            .into_iter()
+            .map(|problem| format!("{MOVES}: {problem}")),
+    );
+}
+
 /// At most this many moves in a pack.
 pub const MAX_MOVES: usize = 8;
 /// At most this many poses in a move.

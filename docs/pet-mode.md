@@ -20,10 +20,11 @@ chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;
-spin, bounce, wiggle and wink work with the whole body too. Some characters
-have signature moves of their own, such as a karate kick: ask for one
-("do your kick"), type `/move kick` (or just `/move` for any), and the pet
-shows them off now and then by itself. The chat opens
+spin, bounce, wiggle and wink work with the whole body too. Characters also
+have signature moves of their own: the robot boots up, waves and scans the
+room, Ferris pinches and shuffles, the cat pounces and stretches. Ask for
+one ("give me a wave"), type `/move wave` (or just `/move` for any), and the
+pet shows them off now and then by itself and when its mood fits. The chat opens
 above the pet, or below it when the pet is near the top of the screen, and
 stays open until you close it or click the pet again. Drag the small handle
 on the chat's free edge (the top when the chat is above the pet, the bottom

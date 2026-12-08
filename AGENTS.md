@@ -334,8 +334,10 @@ Check current model listings before changing the default; they move fast.
   has stopped (the face's `talking`, which with a voice is true exactly
   while it plays), then lingers briefly; a reply that was only shown stays
   for a reading time by length (`pet.js`, `fadeBubble`).
-- Signature moves: character format 2 adds moves and traits
-  (`alwaysbot-core/src/moves.rs`): poses of checked numbers that
+- Signature moves: a pack's optional `moves.toml` holds its moves and
+  traits (`alwaysbot-core/src/moves.rs`; kept out of `character.toml`, which
+  stays format 1, so released versions that read only the manifest and its
+  pictures still load the pack): poses of checked numbers that
   `ui/character.js` plays with the Web Animations API on the separate
   `translate`/`rotate`/`scale` properties, so role animations and a part's
   own transform stay untouched. Roaming (`roam.rs`) starts them on request
