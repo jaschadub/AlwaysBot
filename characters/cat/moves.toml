@@ -1,0 +1,83 @@
+# The cat's own moves, which AlwaysBot plays besides the ones every
+# character has. Each pose says where parts are at a point of the move
+# (`at`, 0 to 1); a part a pose leaves out is at rest there, and every move
+# starts and ends at rest. Turns are degrees, clockwise for the character
+# facing right. Versions of AlwaysBot from before moves ignore this file.
+
+# Wiggles, crouches and pounces at something only it can see.
+[[moves]]
+name = "pounce"
+seconds = 1.6
+moods = ["excited"]
+
+[[moves.poses]]
+at = 0.12
+body = { move = [-2, 4], scale = [1.06, 0.9] }
+parts.tail = { turn = -20 }
+parts.ear-left = { turn = -15 }
+parts.ear-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.22
+body = { move = [2, 4], scale = [1.06, 0.9] }
+parts.tail = { turn = 10 }
+parts.ear-left = { turn = -15 }
+parts.ear-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.32
+body = { move = [-2, 5], scale = [1.08, 0.88] }
+parts.tail = { turn = -20 }
+parts.ear-left = { turn = -15 }
+parts.ear-right = { turn = 15 }
+
+[[moves.poses]]
+at = 0.5
+ease = "out"
+body = { turn = 14, move = [22, -34] }
+parts.arm-left = { turn = -110 }
+parts.arm-right = { turn = -120 }
+parts.leg-left = { turn = 40 }
+parts.leg-right = { turn = 35 }
+parts.tail = { turn = 30 }
+
+[[moves.poses]]
+at = 0.68
+ease = "in"
+body = { move = [30, 2], scale = [1.05, 0.92] }
+parts.arm-left = { turn = -40 }
+parts.arm-right = { turn = -45 }
+
+[[moves.poses]]
+at = 0.82
+ease = "linear"
+body = { move = [30, 2], scale = [1.05, 0.92] }
+parts.arm-left = { turn = -40 }
+parts.arm-right = { turn = -45 }
+
+# A long, slow stretch: paws out in front, head down, tail high.
+[[moves]]
+name = "stretch"
+seconds = 3.0
+moods = ["sleepy"]
+
+[[moves.poses]]
+at = 0.3
+body = { turn = 16, move = [6, 3] }
+parts.arm-left = { turn = -80 }
+parts.arm-right = { turn = -85 }
+parts.head = { turn = 16, move = [10, 12] }
+parts.tail = { turn = -45 }
+parts.ear-left = { turn = -10 }
+parts.ear-right = { turn = 10 }
+
+[[moves.poses]]
+at = 0.7
+ease = "linear"
+body = { turn = 16, move = [6, 3] }
+parts.arm-left = { turn = -85 }
+parts.arm-right = { turn = -90 }
+parts.head = { turn = 16, move = [10, 12] }
+parts.tail = { turn = -50 }
+parts.ear-left = { turn = -10 }
+parts.ear-right = { turn = 10 }

@@ -91,9 +91,14 @@ pub async fn take_turn(
                 memory.set_private(on)?;
                 usize::from(on)
             }
-            Command::Help | Command::TextOnly | Command::Unknown(_) => 0,
+            Command::Help | Command::TextOnly | Command::Move(_) | Command::Unknown(_) => 0,
         };
-        let reply = commands::reply(&command, cleared);
+        let reply = match &command {
+            Command::Move(name) => {
+                commands::move_reply(name.as_deref(), &config.bot.moves, eggs.entropy)
+            }
+            _ => commands::reply(&command, cleared),
+        };
         for event in parser.push(&reply).into_iter().chain(parser.finish()) {
             on_event(&event);
             events.push(event);
@@ -218,6 +223,7 @@ pub async fn take_turn(
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Trick(_)
+            | ReplyEvent::Move(_)
             | ReplyEvent::Note(_) => {}
         }
     }
@@ -405,6 +411,26 @@ mod tests {
         let result = take_turn(&brain, &memory, &config, "s1", "Do a barrel roll!", |_| {}).await;
         assert!(result.is_err());
         assert_eq!(brain.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn move_asks_the_pet_for_the_characters_own_move_without_the_brain() {
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+        config.bot.moves = vec!["kick".to_string()];
+        let events = take_turn(&brain, &memory, &config, "s1", "/move kick", |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(events.contains(&ReplyEvent::Move("kick".to_string())));
+        let events = take_turn(&brain, &memory, &config, "s1", "/trick dance", |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(events.contains(&ReplyEvent::Trick(alwaysbot_core::Trick::Dance)));
+        assert!(brain.seen.lock().unwrap().is_empty());
+        assert!(memory.recent_turns(5).unwrap().is_empty(), "not stored");
     }
 
     #[tokio::test]
