@@ -184,6 +184,45 @@ unsigned local servers may be allowed, and how that choice is shown; and
 whether the server list lives in AlwaysBot's settings or Symbiont's
 `mcp-config.toml`.
 
+## Bring your own agent
+
+Proposed, not started. Someone who already runs a personal agent such as
+[OpenClaw](https://docs.openclaw.ai/) or
+[Hermes Agent](https://hermesagent.com/) could pick it as AlwaysBot's
+brain. AlwaysBot becomes the face and voice; the agent answers, with its
+own search, browser, mail and MCP tools. For those users it covers much of
+the web, calendar and MCP plans above at once. It is optional and never
+the default.
+
+**Likely no new brain type.** Both agents can serve an OpenAI-style
+chat endpoint on this computer, which the `direct` brain already speaks:
+OpenClaw from its gateway (off until you turn it on, an agent picked by
+the `model` name) and Hermes Agent from its API server (off until you
+turn it on, key required). The first step is to check that the `direct`
+brain covers them as they are, then add a preset for each with the right
+address, key setting and model name, and a check in `alwaysbot doctor`.
+Running the agent as a command, like the coding agents, is the fallback.
+
+**Its own permissions, not AlwaysBot's.** These agents run tools with the
+permissions you gave them, outside Symbiont, so AlwaysBot's policy and
+asking first do not apply. The brain picker, `alwaysbot doctor` and the
+label on each answer must say so plainly, as they do for coding agents.
+An agent on this computer can still send your words to a cloud model or a
+web service, so it is labelled by where it may send them, not by the
+address AlwaysBot talks to.
+
+**Memory and personality overlap.** Both agents keep their own memory and
+persona. Two ways to settle it, to be chosen:
+
+- Send AlwaysBot's character prompt and the question, and let the agent
+  own memory. AlwaysBot's saved facts and notes are not sent.
+- Send only the question, as a cloud fallback does, and keep the bot's
+  voice and personality on AlwaysBot's side.
+
+Open questions: which of the two, whether AlwaysBot's own memory stays on
+alongside the agent's, and whether a "bring your own agent" preset list
+should also cover other agents with the same kind of endpoint.
+
 ## Always on, lightly
 
 Idle behaviour treated as a release feature:
