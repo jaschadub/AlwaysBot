@@ -58,10 +58,12 @@ tool, so it is not asked about again; see [Permissions](permissions.md).
 
 **Envelopes and reminders.** Say or type "remind me in 20 minutes to
 stretch", "remind me at 3pm to call Sam" or "remind me Friday to send the
-report" and AlwaysBot sets it itself, without the model, and keeps it in
+report" (or "set a reminder for 12:18", or put the bot's name first) and
+AlwaysBot sets it itself, without the model, and keeps it in
 `reminders.json` in its folder, so it outlasts a restart (a reminder missed
 while AlwaysBot was closed comes when it starts). "What are my reminders?"
-lists them and "cancel my reminders" drops them. When one is due the pet
+lists them and "cancel my reminders" drops them. The model is told it
+cannot set reminders and which ones are set, so it does not pretend. When one is due the pet
 picks up an envelope and taps once, softly; no sound at all during
 do-not-disturb, a call, text-only chat or with the microphone muted. The
 envelope waits until you notice it: hover to see what it is ("A reminder,

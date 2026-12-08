@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 pub const MAX_TEXT: usize = 200;
 /// How many reminders can wait at once.
 pub const MAX_WAITING: usize = 50;
+/// What a reminder set with only a time says.
+pub const NO_TEXT: &str = "the reminder you asked for";
 /// How far ahead a reminder may be set.
 const MAX_AHEAD_DAYS: i64 = 7;
 
@@ -104,18 +106,7 @@ pub enum Asked {
 pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
     let lower = text.trim().to_lowercase();
     let lower = lower.trim_end_matches(['.', '!', '?']).trim();
-    let mut words = lower;
-    for opening in [
-        "hey, ",
-        "hey ",
-        "please ",
-        "can you ",
-        "could you ",
-        "would you ",
-        "please ",
-    ] {
-        words = words.strip_prefix(opening).unwrap_or(words);
-    }
+    let words = without_opening(lower);
     let words = words
         .trim_end_matches(", please")
         .trim_end_matches(" please");
@@ -142,11 +133,8 @@ pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
     ) {
         return Some(Asked::CancelAll);
     }
-    let rest = words.strip_prefix("remind me")?;
-    if !(rest.is_empty() || rest.starts_with(' ')) {
-        return None;
-    }
-    let rest = rest.trim();
+    let rest = asked_for(words)?;
+    let rest = rest.as_str();
     Some(match when_and_what(rest, now) {
         Some((due, _)) if due <= now => Asked::Unclear(format!(
             "{} has passed already; say another time",
@@ -155,6 +143,10 @@ pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
         Some((due, _)) if due - now > Duration::days(MAX_AHEAD_DAYS) => {
             Asked::Unclear(format!("I keep reminders for up to {MAX_AHEAD_DAYS} days"))
         }
+        Some((due, what)) if what.is_empty() => Asked::Set {
+            due,
+            text: NO_TEXT.to_string(),
+        },
         Some((due, what)) => Asked::Set {
             due,
             text: clean(&original_case(text, &what)),
@@ -164,6 +156,79 @@ pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
                 .to_string(),
         ),
     })
+}
+
+/// Takes off what people put before a request: "hey", "please", "can
+/// you", or the bot's name with a comma ("Buddy, remind me ...").
+fn without_opening(text: &str) -> &str {
+    let mut words = text.trim();
+    loop {
+        let before = words;
+        for opening in [
+            "hey",
+            "hi",
+            "ok",
+            "okay",
+            "so",
+            "please",
+            "can you",
+            "could you",
+            "would you",
+            "will you",
+            "you",
+        ] {
+            if let Some(rest) = words.strip_prefix(opening) {
+                if rest.is_empty() || rest.starts_with([' ', ',']) {
+                    words = rest.trim_start_matches(',').trim_start();
+                }
+            }
+        }
+        // One word followed by a comma is someone being addressed.
+        if let Some((first, rest)) = words.split_once(", ") {
+            if !first.is_empty() && first.len() <= 24 && !first.contains(' ') {
+                words = rest.trim_start();
+            }
+        }
+        if words == before {
+            return words;
+        }
+    }
+}
+
+/// What follows "remind me", "set a reminder", "add a reminder" and the
+/// like: "in 20 minutes to stretch". `None` when it is not such a request.
+fn asked_for(words: &str) -> Option<String> {
+    for opening in [
+        "remind me",
+        "set a reminder",
+        "set me a reminder",
+        "add a reminder",
+        "make a reminder",
+        "create a reminder",
+        "set up a reminder",
+        "new reminder",
+        "reminder",
+    ] {
+        if let Some(rest) = words.strip_prefix(opening) {
+            if rest.is_empty() || rest.starts_with([' ', ':', ',']) {
+                let rest = rest.trim_start_matches([':', ',']).trim();
+                // "for 3pm" is "at 3pm"; "for tomorrow" stays a day.
+                let rest = match rest.strip_prefix("for ") {
+                    Some(after)
+                        if after.starts_with(|c: char| c.is_ascii_digit())
+                            || after.starts_with("noon")
+                            || after.starts_with("midnight") =>
+                    {
+                        return Some(format!("at {after}"));
+                    }
+                    Some(after) => after,
+                    None => rest,
+                };
+                return Some(rest.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// The words as the user wrote them, found again by their lower-case form.
@@ -213,10 +278,15 @@ fn when_and_what(rest: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, S
         }
     }
     // What first: "to stretch in 20 minutes", "to call Sam at 3pm".
+    // Only a time: "set a reminder for 12:18".
+    if let Some(due) = when_from(rest, now) {
+        return Some((due, String::new()));
+    }
     let what_first = rest
         .strip_prefix("to ")
         .or_else(|| rest.strip_prefix("that "))
-        .or_else(|| rest.strip_prefix("about "))?;
+        .or_else(|| rest.strip_prefix("about "))
+        .unwrap_or(rest);
     for (at, _) in what_first.match_indices(' ') {
         let (what, when) = (what_first[..at].trim(), what_first[at..].trim());
         if let Some(due) = when_from(when, now) {
@@ -379,6 +449,27 @@ fn clock_time(time: &str) -> Option<NaiveTime> {
     NaiveTime::from_hms_opt(hour, minute, 0)
 }
 
+/// What the model is told about reminders with every message, so that it
+/// never claims to have set one and can say what is set.
+pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
+    let rule = "You cannot set, keep or deliver reminders yourself. AlwaysBot sets them \
+                when a message asks like \"remind me at 3pm to call Sam\" or \"set a \
+                reminder for 12:18\", before it reaches you. Never say you set or will \
+                give a reminder. If someone asks for one in a way that reached you, tell \
+                them to say \"remind me at <time> to <what>\".";
+    let set: Vec<String> = reminders
+        .waiting
+        .iter()
+        .take(10)
+        .map(|r| format!("{} ({})", r.text, when_said(r.due_local(), now)))
+        .collect();
+    if set.is_empty() {
+        format!("{rule} No reminders are set right now.")
+    } else {
+        format!("{rule} Reminders set right now: {}.", set.join("; "))
+    }
+}
+
 /// How a due time reads: "at 3:00 PM", or "tomorrow at 9:00 AM".
 pub fn when_said(due: DateTime<Local>, now: DateTime<Local>) -> String {
     let day = if due.date_naive() == now.date_naive() {
@@ -482,6 +573,33 @@ mod tests {
             set("remind me to leave at 5pm tomorrow", now).0,
             at(17, 0) + Duration::days(1)
         );
+    }
+
+    #[test]
+    fn other_ways_of_asking() {
+        let now = at(10, 0);
+        for text in [
+            "Buddy, remind me at 12:18 to call Sam",
+            "hey buddy, remind me at 12:18 to call Sam",
+            "Set a reminder for 12:18 to call Sam",
+            "set a reminder at 12:18pm to call Sam",
+            "Can you set a reminder for 12:18 to call Sam?",
+            "Reminder: call Sam at 12:18",
+        ] {
+            assert_eq!(
+                set(text, now),
+                (at(12, 18), "call Sam".to_string()),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            set("set a reminder for 12:18", now),
+            (at(12, 18), NO_TEXT.to_string())
+        );
+        assert_eq!(set("remind me in 5 minutes", now).0, at(10, 5));
+        assert_eq!(understand("don't remind me of that", now), None);
+        assert_eq!(understand("did you remind me", now), None);
+        assert_eq!(understand("reminders are useful", now), None);
     }
 
     #[test]

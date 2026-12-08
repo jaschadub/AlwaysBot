@@ -179,6 +179,13 @@ pub async fn take_turn_with(
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
         }
+        let reminders = alwaysbot_core::paths::Paths::discover()
+            .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
+            .unwrap_or_default();
+        day.push(alwaysbot_core::reminders::prompt_note(
+            &reminders,
+            now.with_timezone(&Local),
+        ));
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {

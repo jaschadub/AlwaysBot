@@ -445,9 +445,11 @@ fn about_reminders(
             Ok(_) => match store.save(&paths.reminders()) {
                 Ok(()) => {
                     let when = reminders::when_said(due, now);
-                    events.push(ReplyEvent::Sentence(format!(
-                        "Okay, I'll remind you {when} to {text}."
-                    )));
+                    events.push(ReplyEvent::Sentence(if text == reminders::NO_TEXT {
+                        format!("Okay, I'll remind you {when}.")
+                    } else {
+                        format!("Okay, I'll remind you {when} to {text}.")
+                    }));
                     events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
                         icon: alwaysbot_core::card::CardIcon::Clock,
                         big: due.format("%-I:%M %p").to_string(),
@@ -563,10 +565,16 @@ fn open_envelope(
                 "the reminder could not be crossed off: {e}"
             )));
         }
-        events.push(ReplyEvent::Sentence(format!(
-            "Reminder: {}.",
-            reminder.text
-        )));
+        events.push(ReplyEvent::Sentence(
+            if reminder.text == reminders::NO_TEXT {
+                format!(
+                    "It's {}, the time you asked me to remind you of.",
+                    reminder.due_local().format("%-I:%M %p")
+                )
+            } else {
+                format!("Reminder: {}.", reminder.text)
+            },
+        ));
         events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
             icon: alwaysbot_core::card::CardIcon::Clock,
             big: reminder.due_local().format("%-I:%M %p").to_string(),
