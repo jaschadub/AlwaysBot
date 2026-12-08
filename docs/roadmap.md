@@ -47,6 +47,59 @@ say so ("Home GPU unavailable") and offer a smaller installed model instead.
   can open.
 - "Ask about selected text" as a desktop shortcut.
 
+## Look things up on the web
+
+Proposed, not started. A model only knows what it was trained on, so
+questions about recent events, versions or prices get stale answers, and
+today a link you paste cannot be opened or summarized. The plan is a small
+set of web tools that stay off until you set them up.
+
+**One `search` tool, with a choice of provider.** The bot calls it only when
+a question needs fresh facts, not on every message. Providers it could use:
+
+- **A coding agent you already have** (Claude Code, Codex or Cursor), using
+  its own web search. No extra setup if one is installed, but it is slower,
+  uses your subscription, and the question goes to that agent's cloud.
+  It is started with only its web tools allowed, so it cannot run commands
+  or edit files, and only the question is sent, never your memory or notes.
+- **SearXNG**, a search engine you host yourself. No key and no account;
+  it needs one container running, which `alwaysbot symbiont up` could
+  start.
+- **Ollama web search**, convenient if you already run Ollama. It needs an
+  Ollama account key, and queries go to Ollama's cloud.
+- **Brave Search API**, with its own index. It needs a key.
+
+DuckDuckGo is left out: it has no official search API, and scraping its
+pages breaks often and goes against its terms.
+
+**A page reader**, so the bot can open a link you give it, or a result it
+found, and read or summarize the text. Today every web tool is limited to
+one fixed address, and no tool may take an address as input, so the
+reader needs its own rules: for example only pages you pasted or that the
+search returned, never private or local addresses, text only, and a size
+limit.
+
+How they would be kept safe:
+
+- Each runs as a Symbiont tool allowed to reach only the provider you chose.
+- A lookup is labelled as leaving this computer, like answers from a cloud
+  brain ([Run it locally](local.md)).
+- Text from web pages is treated as material to read, never as
+  instructions to the bot.
+
+Open questions: whether to build it now, which provider is tried first
+(the coding agent when one is installed, or SearXNG), and whether `alwaysbot
+symbiont up` should start SearXNG by itself.
+
+**Later: a browser, opt-in.** Some pages need JavaScript, and some jobs mean
+doing things on a site rather than reading it. For those, a headless
+browser could run inside the sandbox with its own empty profile, read-only
+at first, and asking first before each use. It is not the default
+because it is slow, small local models are unreliable at driving it, and
+page text can try to steer the bot. It would never use your own browser
+or the sites you are signed in to. Even with a browser, the bot still needs
+search to find pages.
+
 ## Always on, lightly
 
 Idle behaviour treated as a release feature:
