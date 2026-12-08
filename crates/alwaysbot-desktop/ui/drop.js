@@ -1,20 +1,15 @@
 // Dropping things on the bot: a file, selected text or a link. Only what
 // was dropped is read, and only as text: a file's name and contents, the
-// text, or the address. PDFs, and files a desktop hands over only by
-// address, are read by Rust (that one file, never anything next to it). Rust
-// checks it again and the bot asks what to do with it before anything
-// goes to a brain.
+// text, or the address. Files are read by Rust (that one file, never
+// anything next to it), which also checks text and links again; the bot
+// asks what to do with it before anything goes to a brain.
 
 (() => {
   "use strict";
 
-  // Text files bigger than this are not read at all; PDFs may be bigger,
-  // since most of a PDF is not its words.
-  const MAX_FILE_BYTES = 2 * 1024 * 1024;
+  // Files bigger than this are not read at all; Rust has its own,
+  // smaller limit for plain text.
   const MAX_PDF_BYTES = 25 * 1024 * 1024;
-  const NOT_TEXT = /^(image|audio|video|font)\//;
-  const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|zip|gz|xz|zst|7z|rar|tar|deb|rpm|appimage|exe|dll|so|bin|iso|mp3|ogg|flac|wav|mp4|mkv|webm|mov|docx?|xlsx?|pptx?|odt|ods|odp|sqlite|db)$/i;
-  const PDF = /\.pdf$/i;
 
   function webAddress(text) {
     const line = (text || "").split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#"));
@@ -46,23 +41,16 @@
     return null;
   }
 
-  // What was dropped, as { kind, name, text }, a PDF as { kind: "bytes",
+  // What was dropped, as { kind, name, text }, a file as { kind: "bytes",
   // name, bytes }, a file only known by address as { kind: "path", uri },
   // or a reason it cannot be taken.
   async function read(data) {
     const file = droppedFile(data);
     if (file) {
-      if (file.type === "application/pdf" || PDF.test(file.name)) {
-        if (file.size > MAX_PDF_BYTES) return { refused: `${file.name} is too big for me to read.` };
-        return { kind: "bytes", name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
-      }
-      if (NOT_TEXT.test(file.type) || BINARY.test(file.name)) {
-        return { refused: `I can only read text files and PDFs with text in them for now, not ${file.name}.` };
-      }
-      if (file.size > MAX_FILE_BYTES) {
-        return { refused: `${file.name} is too big for me to read.` };
-      }
-      return { kind: "file", name: file.name, text: await file.text() };
+      // Rust reads every file: text in any of its encodings, PDFs, Word,
+      // OpenDocument and RTF, and turns the rest away with a reason.
+      if (file.size > MAX_PDF_BYTES) return { refused: `${file.name} is too big for me to read.` };
+      return { kind: "bytes", name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
     }
     const uris = data.getData("text/uri-list");
     const plain = data.getData("text/plain");

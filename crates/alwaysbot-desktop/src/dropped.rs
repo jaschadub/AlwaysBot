@@ -1,6 +1,7 @@
-//! Files dropped on the bot that the page cannot read as text itself: PDFs,
-//! and files the desktop hands over only as a `file://` address. Only the
-//! one file dropped is read, as text; nothing next to it.
+//! Files dropped on the bot, read as text in Rust: plain text (UTF-8 or an
+//! older Windows encoding), PDFs, Word, OpenDocument and RTF files, whether
+//! the page hands over the bytes or the desktop a `file://` address. Only
+//! the one file dropped is read, as text; nothing next to it.
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -14,35 +15,300 @@ pub const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 /// How long reading a PDF may take before it is given up.
 const PDF_SECONDS: u64 = 20;
 
-/// The text of a dropped file: a PDF's words, or the file itself when it
-/// is text.
+/// What a refused file is told.
+fn not_readable(name: &str) -> String {
+    format!(
+        "I can read text files, PDFs with text in them, Word, OpenDocument and RTF \
+         files for now, not {name}."
+    )
+}
+
+/// The text of a dropped file: a PDF's words, a Word or OpenDocument
+/// file's text, an RTF file without its formatting, or the file itself
+/// when it is text (UTF-8, or an older Windows encoding, converted).
 pub fn text_of(name: &str, bytes: &[u8]) -> Result<String, String> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(format!("{name} is too big for me to read."));
     }
     let text = if is_pdf(bytes) {
         pdf_text(name, bytes.to_vec())?
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        office_text(name, bytes)?
     } else {
         if bytes.len() > MAX_TEXT_BYTES {
             return Err(format!("{name} is too big for me to read."));
         }
-        match std::str::from_utf8(bytes) {
-            Ok(text) if !text.contains('\0') => text.to_string(),
-            _ => {
-                return Err(format!(
-                    "I can only read text files and PDFs with text in them for now, not {name}."
-                ))
-            }
+        let text = plain_text(bytes).ok_or_else(|| not_readable(name))?;
+        if text.trim_start().starts_with("{\\rtf") {
+            rtf_text(&text)
+        } else {
+            text
         }
     };
     if text.trim().is_empty() {
         return Err(if is_pdf(bytes) {
             format!("{name} has no text I can read; it may be scanned pages.")
         } else {
-            format!("{name} is empty.")
+            format!("{name} has no text in it.")
         });
     }
     Ok(text)
+}
+
+/// Text as it is: UTF-8, or else an older Windows encoding (Windows-1252,
+/// which covers Latin-1's letters). `None` for anything that looks like a
+/// program or a picture rather than text.
+fn plain_text(bytes: &[u8]) -> Option<String> {
+    let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes);
+    if bytes.contains(&0) {
+        return None;
+    }
+    // Text has almost no control bytes besides tab, newline and return.
+    let odd = bytes
+        .iter()
+        .filter(|&&b| b < 0x20 && !matches!(b, b'\t' | b'\n' | b'\r' | 0x0c))
+        .count();
+    if odd * 100 > bytes.len().max(1) {
+        return None;
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(text) => Some(text.to_string()),
+        Err(_) => {
+            let (text, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
+            Some(text.into_owned())
+        }
+    }
+}
+
+/// Unpacked parts bigger than this are not read: a small zip file can
+/// unpack to gigabytes.
+const MAX_UNPACKED_BYTES: u64 = 20 * 1024 * 1024;
+
+/// The text of a Word (.docx) or OpenDocument (.odt) file: both are zip
+/// files with the text in one XML part. Only that part is read, never
+/// more than [`MAX_UNPACKED_BYTES`] of it; macros, pictures and links to
+/// other files are never touched.
+fn office_text(name: &str, bytes: &[u8]) -> Result<String, String> {
+    use std::io::Read;
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|_| not_readable(name))?;
+    let part = ["word/document.xml", "content.xml"]
+        .into_iter()
+        .find(|part| archive.by_name(part).is_ok())
+        .ok_or_else(|| not_readable(name))?;
+    let entry = archive
+        .by_name(part)
+        .map_err(|e| format!("I could not read {name}: {e}"))?;
+    if entry.size() > MAX_UNPACKED_BYTES {
+        return Err(format!("{name} is too big for me to read."));
+    }
+    let mut xml = Vec::new();
+    // The size in the zip's own list can lie; the read stops anyway.
+    entry
+        .take(MAX_UNPACKED_BYTES + 1)
+        .read_to_end(&mut xml)
+        .map_err(|e| format!("I could not read {name}: {e}"))?;
+    if xml.len() as u64 > MAX_UNPACKED_BYTES {
+        return Err(format!("{name} is too big for me to read."));
+    }
+    Ok(xml_text(&xml))
+}
+
+/// The words in a document's XML: paragraphs and headings end a line,
+/// tabs and breaks keep their place. Field codes and deleted text are left
+/// out. Entities other than XML's own are never expanded.
+fn xml_text(xml: &[u8]) -> String {
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let mut out = String::new();
+    let mut buf = Vec::new();
+    // Inside text that is not shown: field codes, deleted runs.
+    let mut hidden = 0usize;
+    // A broken document ends the reading where it breaks.
+    while let Ok(event) = reader.read_event_into(&mut buf) {
+        match event {
+            Event::Start(tag) => {
+                if matches!(
+                    tag.local_name().into_inner(),
+                    "instrText" | "delText" | "del"
+                ) {
+                    hidden += 1;
+                }
+            }
+            Event::End(tag) => match tag.local_name().into_inner() {
+                "instrText" | "delText" | "del" => hidden = hidden.saturating_sub(1),
+                "p" | "h" => out.push('\n'),
+                _ => {}
+            },
+            Event::Empty(tag) => match tag.local_name().into_inner() {
+                "tab" => out.push('\t'),
+                "br" | "cr" | "line-break" => out.push('\n'),
+                "s" => out.push(' '),
+                "p" | "h" => out.push('\n'),
+                _ => {}
+            },
+            // Line breaks between tags only lay out the XML.
+            Event::Text(text)
+                if hidden == 0 && !(text.trim().is_empty() && text.contains('\n')) =>
+            {
+                out.push_str(&text);
+            }
+            Event::GeneralRef(name) if hidden == 0 => {
+                // &amp; and the like, and numbered characters.
+                let name: &str = &name;
+                let ch = match name {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    n => n
+                        .strip_prefix("#x")
+                        .and_then(|h| u32::from_str_radix(h, 16).ok())
+                        .or_else(|| n.strip_prefix('#').and_then(|d| d.parse().ok()))
+                        .and_then(char::from_u32),
+                };
+                out.extend(ch);
+            }
+            Event::Eof => break,
+            _ => {}
+        }
+        buf.clear();
+    }
+    tidy(&out)
+}
+
+/// The words in an RTF file: groups that hold no text (fonts, colours,
+/// pictures, document data) are skipped, \par and \line end lines, \'hh
+/// and \uN characters are decoded.
+fn rtf_text(rtf: &str) -> String {
+    const SKIPPED: &[&str] = &[
+        "fonttbl",
+        "colortbl",
+        "stylesheet",
+        "info",
+        "pict",
+        "object",
+        "header",
+        "footer",
+        "headerl",
+        "headerr",
+        "footerl",
+        "footerr",
+        "themedata",
+        "colorschememapping",
+        "datastore",
+        "latentstyles",
+        "listtable",
+        "listoverridetable",
+        "rsidtbl",
+        "generator",
+        "xmlnstbl",
+        "mmathPr",
+        "fldinst",
+        "filetbl",
+        "revtbl",
+        "pgdsctbl",
+    ];
+    let chars: Vec<char> = rtf.chars().collect();
+    let mut out = String::new();
+    // Per open group: whether its text is skipped.
+    let mut groups: Vec<bool> = Vec::new();
+    let mut skip = false;
+    // After \uN, how many fallback characters to leave out.
+    let mut fallback = 0usize;
+    let mut i = 0;
+    let push = |out: &mut String, skip: bool, c: char| {
+        if !skip {
+            out.push(c);
+        }
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        match c {
+            '{' => {
+                groups.push(skip);
+                i += 1;
+                // {\* ...} is a group a reader may skip.
+                if chars.get(i) == Some(&'\\') && chars.get(i + 1) == Some(&'*') {
+                    skip = true;
+                }
+            }
+            '}' => {
+                skip = groups.pop().unwrap_or(false);
+                i += 1;
+            }
+            '\\' => {
+                i += 1;
+                let Some(&next) = chars.get(i) else { break };
+                if next.is_ascii_alphabetic() {
+                    let start = i;
+                    while chars.get(i).is_some_and(char::is_ascii_alphabetic) {
+                        i += 1;
+                    }
+                    let word: String = chars[start..i].iter().collect();
+                    let num_start = i;
+                    if chars.get(i) == Some(&'-') {
+                        i += 1;
+                    }
+                    while chars.get(i).is_some_and(char::is_ascii_digit) {
+                        i += 1;
+                    }
+                    let number: Option<i32> =
+                        chars[num_start..i].iter().collect::<String>().parse().ok();
+                    if chars.get(i) == Some(&' ') {
+                        i += 1;
+                    }
+                    match word.as_str() {
+                        "par" | "line" | "row" | "sect" | "page" => push(&mut out, skip, '\n'),
+                        "tab" | "cell" => push(&mut out, skip, '\t'),
+                        "u" => {
+                            if let Some(n) = number {
+                                let code = if n < 0 { n + 65536 } else { n };
+                                if let Some(ch) = char::from_u32(code as u32) {
+                                    push(&mut out, skip, ch);
+                                }
+                                fallback = 1;
+                            }
+                        }
+                        w if SKIPPED.contains(&w) => skip = true,
+                        _ => {}
+                    }
+                } else if next == '\'' {
+                    let hex: String = chars.get(i + 1..i + 3).unwrap_or(&[]).iter().collect();
+                    i += 3;
+                    if fallback > 0 {
+                        fallback -= 1;
+                    } else if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                        let one = [byte];
+                        let (text, _, _) = encoding_rs::WINDOWS_1252.decode(&one);
+                        for ch in text.chars() {
+                            push(&mut out, skip, ch);
+                        }
+                    }
+                } else {
+                    // \\ \{ \} are themselves; \~ is a space; others are dropped.
+                    match next {
+                        '\\' | '{' | '}' => push(&mut out, skip, next),
+                        '~' => push(&mut out, skip, ' '),
+                        '\n' | '\r' => push(&mut out, skip, '\n'),
+                        _ => {}
+                    }
+                    i += 1;
+                }
+            }
+            '\n' | '\r' => i += 1,
+            _ => {
+                if fallback > 0 {
+                    fallback -= 1;
+                } else {
+                    push(&mut out, skip, c);
+                }
+                i += 1;
+            }
+        }
+    }
+    tidy(&out)
 }
 
 fn is_pdf(bytes: &[u8]) -> bool {
@@ -215,8 +481,82 @@ mod tests {
         assert!(text_of("broken.pdf", &broken).is_err());
         assert!(text_of("photo.png", &[0x89, b'P', b'N', b'G', 0, 1, 2])
             .unwrap_err()
-            .contains("text files and PDFs"));
+            .contains("text files, PDFs"));
         assert_eq!(text_of("notes.md", b"# Hi\n").unwrap(), "# Hi\n");
+    }
+
+    fn zipped(parts: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut writer = zip::ZipWriter::new(&mut out);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
+        for (name, data) in parts {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(data).unwrap();
+        }
+        writer.finish().unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn word_and_opendocument_files_are_read_as_their_words() {
+        let docx = zipped(&[(
+            "word/document.xml",
+            br#"<?xml version="1.0"?><w:document xmlns:w="w"><w:body>
+<w:p><w:r><w:t>Hello</w:t></w:r><w:r><w:tab/><w:t>A &amp; B &#233;</w:t></w:r></w:p>
+<w:p><w:r><w:instrText>HYPERLINK "x"</w:instrText></w:r><w:r><w:t>World</w:t></w:r></w:p>
+</w:body></w:document>"#,
+        )]);
+        assert_eq!(text_of("a.docx", &docx).unwrap(), "Hello\tA & B é\nWorld");
+        let odt = zipped(&[(
+            "content.xml",
+            br#"<office:document-content xmlns:office="o" xmlns:text="t"><office:body><office:text>
+<text:h>Title</text:h><text:p>One<text:s/>two</text:p></office:text></office:body></office:document-content>"#,
+        )]);
+        assert_eq!(text_of("b.odt", &odt).unwrap(), "Title\nOne two");
+    }
+
+    #[test]
+    fn zips_that_are_not_documents_or_unpack_too_far_are_turned_away() {
+        let archive = zipped(&[("photos/a.txt", b"hi")]);
+        assert!(text_of("photos.zip", &archive)
+            .unwrap_err()
+            .contains("not photos.zip"));
+        let bomb = vec![b' '; (MAX_UNPACKED_BYTES + 1024) as usize];
+        let bomb = zipped(&[("word/document.xml", &bomb)]);
+        assert!(bomb.len() < 1024 * 1024, "it packs small");
+        assert!(text_of("bomb.docx", &bomb).unwrap_err().contains("too big"));
+    }
+
+    #[test]
+    fn entities_from_a_doctype_are_never_expanded() {
+        let docx = zipped(&[(
+            "word/document.xml",
+            br#"<?xml version="1.0"?><!DOCTYPE d [<!ENTITY xxe SYSTEM "file:///etc/passwd">]>
+<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>Hi &xxe;</w:t></w:r></w:p></w:body></w:document>"#,
+        )]);
+        assert_eq!(text_of("x.docx", &docx).unwrap(), "Hi");
+    }
+
+    #[test]
+    fn rtf_is_read_without_its_formatting() {
+        let rtf = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\colortbl;\red0\green0\blue0;}{\*\generator Word;}\f0 Caf\'e9 is \b bold\b0.\par Second line\tab x \u8364?}";
+        assert_eq!(
+            text_of("a.rtf", rtf).unwrap(),
+            "Café is bold.\nSecond line\tx €"
+        );
+    }
+
+    #[test]
+    fn older_windows_text_is_converted_and_binaries_are_not() {
+        assert_eq!(
+            text_of("old.txt", b"Caf\xe9 costs \x80 5").unwrap(),
+            "Café costs € 5"
+        );
+        assert_eq!(text_of("bom.txt", b"\xEF\xBB\xBFhi").unwrap(), "hi");
+        let program: Vec<u8> = (0u8..32).cycle().take(400).collect();
+        assert!(text_of("a.out", &program).is_err());
     }
 
     #[test]
