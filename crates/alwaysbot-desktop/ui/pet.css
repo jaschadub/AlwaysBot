@@ -750,11 +750,11 @@ body.pet-page {
    the top when the chat is above the pet, the bottom when below. */
 #grip {
   position: absolute;
-  left: 50%;
+  left: 14px;
+  right: 14px;
   top: 0;
-  width: 64px;
-  height: 10px;
-  translate: -50% 0;
+  height: 14px;
+  z-index: 1;
   cursor: ns-resize;
   touch-action: none;
 }
@@ -763,17 +763,24 @@ body.pet-page {
   position: absolute;
   left: 50%;
   top: 4px;
-  width: 36px;
-  height: 4px;
+  width: 44px;
+  height: 5px;
   translate: -50% 0;
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--dim);
-  opacity: 0.45;
-  transition: opacity 0.15s;
+  opacity: 0.6;
+  transition:
+    opacity 0.15s,
+    width 0.15s;
+}
+#panel.below #grip::before {
+  top: auto;
+  bottom: 4px;
 }
 #grip:hover::before,
 #panel.resizing #grip::before {
-  opacity: 0.9;
+  width: 72px;
+  opacity: 1;
 }
 #panel.below #grip {
   top: auto;

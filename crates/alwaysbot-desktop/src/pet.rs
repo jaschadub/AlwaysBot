@@ -49,6 +49,9 @@ const HEADROOM: i32 = 8;
 const CHAT_EXTRA: i32 = 8 + HEADROOM + 12;
 /// The chat panel can be made no shorter than this by dragging.
 const CHAT_MIN: i32 = 150;
+/// Taller than any screen: a chat this tall makes the window reach the
+/// screen's edge.
+const TALLEST_CHAT: i32 = 100_000;
 
 /// Where the pet's window is on the screen and how big, in whole logical
 /// pixels.
@@ -400,7 +403,16 @@ impl Roaming {
         });
         let view = pet.step(scene, mind);
         let screen = (scene.width, scene.height);
-        let chat = self.chat.then(|| self.chat_height.unwrap_or(0));
+        // While the user drags the chat's edge the window is as tall as the
+        // chat can get and stays so; only the panel inside it changes. A
+        // window that resized under the pointer made the edge jump about.
+        let chat = self.chat.then(|| {
+            if self.resizing {
+                TALLEST_CHAT
+            } else {
+                self.chat_height.unwrap_or(0)
+            }
+        });
         let frame = Frame::for_view(&view, size.height, screen, chat);
         Some(Shown {
             pet: PetView {
@@ -894,6 +906,23 @@ mod tests {
         let falling = pet.step(&scene, Mind::Free);
         let after = Frame::for_view(&falling, Size::ROBOT.height, SCREEN, None);
         assert_eq!(after.width, BOX_WIDTH as i32);
+    }
+
+    #[test]
+    fn the_window_holds_still_while_the_chat_edge_is_dragged() {
+        // Whatever height the chat is dragged to, the window already
+        // reaches the screen's edge, and the pet's side stays where it is.
+        for (x, y) in [(1000, 1080), (500, 300)] {
+            let resting = Frame::around(x, y, Size::ROBOT.height, SCREEN, Some(0));
+            let held = Frame::around(x, y, Size::ROBOT.height, SCREEN, Some(TALLEST_CHAT));
+            assert_eq!(held.below, resting.below);
+            assert_eq!(held.chat_room, resting.chat_room);
+            if held.below {
+                assert_eq!((held.top, held.top + held.height), (resting.top, 1080));
+            } else {
+                assert_eq!((held.top, held.top + held.height), (0, y));
+            }
+        }
     }
 
     #[test]

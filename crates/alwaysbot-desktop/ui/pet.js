@@ -487,7 +487,8 @@
 
   document.addEventListener("mousemove", (event) => {
     if (resize) {
-      resizeTo(event, true);
+      if ((event.buttons & 1) === 0) endResize(event);
+      else resizeTo(event, true);
       return;
     }
     if (!press) return;
@@ -523,9 +524,7 @@
 
   document.addEventListener("mouseup", (event) => {
     if (resize) {
-      if (resize.moved) resizeTo(event, false);
-      resize = null;
-      panel.classList.remove("resizing");
+      endResize(event);
       return;
     }
     if (!press) return;
@@ -540,35 +539,53 @@
   // ---- The chat's edge: drag it to make the chat taller or shorter, away
   // from the pet to grow it; double-click for the usual size.
 
+  //
+  // The window grows with the chat, a moment after it is told to, so the
+  // pointer is measured on the screen, as for carrying the pet, rather than
+  // against a window edge that may not be where it will be. While the edge
+  // is dragged Rust makes the window as tall as the chat can get and keeps
+  // it so; only the panel changes.
+
   grip.addEventListener("mousedown", (event) => {
     if (event.button !== 0 || !view) return;
     event.preventDefault();
     event.stopPropagation();
+    const at = onScreen(event.clientX, event.clientY, null);
     resize = {
       below: Boolean(view.frame.below),
       height: panel.offsetHeight,
       // The tallest the chat may get before it would leave the screen.
       most: Math.max(CHAT_MIN, view.frame.chat_room),
+      from: at.y,
+      last: at,
       moved: false,
     };
-    resize.from = reach(event);
     panel.classList.add("resizing");
+    // Rust holds the window still from the first press.
+    call("pet_chat_height", { height: chatHeight ?? resize.height, dragging: true });
   });
 
-  // How far the pointer is from the window's edge on the pet's side. The
-  // window grows away from the pet, so that edge stays put on the screen
-  // while the chat grows and this follows the pointer alone.
-  function reach(event) {
-    return resize.below ? event.clientY : window.innerHeight - event.clientY;
-  }
-
   function resizeTo(event, dragging) {
-    const moved = reach(event) - resize.from;
+    const point = onScreen(event.clientX, event.clientY, resize.last);
+    resize.last = point;
+    // Away from the pet makes the chat taller.
+    const moved = resize.below ? point.y - resize.from : resize.from - point.y;
     if (!resize.moved && Math.abs(moved) < 3) return;
     resize.moved = true;
     chatHeight = Math.round(Math.max(CHAT_MIN, Math.min(resize.most, resize.height + moved)));
     call("pet_chat_height", { height: chatHeight, dragging });
     placePanel();
+  }
+
+  function endResize(event) {
+    if (resize.moved) {
+      resizeTo(event, false);
+    } else {
+      // A press without a drag: let the window shrink back.
+      call("pet_chat_height", { height: chatHeight, dragging: false });
+    }
+    resize = null;
+    panel.classList.remove("resizing");
   }
 
   grip.addEventListener("dblclick", (event) => {
