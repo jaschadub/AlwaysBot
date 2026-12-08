@@ -3,6 +3,7 @@
 
 mod control;
 mod desk;
+mod dropped;
 mod engine;
 mod icon;
 mod mictest;
@@ -141,6 +142,47 @@ fn caught(
         _ => Kind::Text,
     };
     let item = Handed::new(kind, &text).map_err(|e| e.to_string())?;
+    link.tell(Command::Catch(item));
+    Ok(())
+}
+
+/// A dropped file the page could not read as text, such as a PDF: its
+/// bytes in the body and its name, URL-encoded, in `x-file-name`.
+#[tauri::command]
+async fn caught_bytes(
+    link: State<'_, Link>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("no file came with it".to_string());
+    };
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|name| name.to_str().ok())
+        .and_then(|name| dropped::path_of(&format!("file:///{name}")).ok())
+        .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "the file".to_string());
+    let bytes = bytes.clone();
+    let reading = name.clone();
+    let text = tauri::async_runtime::spawn_blocking(move || dropped::text_of(&reading, &bytes))
+        .await
+        .map_err(|e| e.to_string())??;
+    catch_file(&link, name, &text)
+}
+
+/// A dropped file the desktop gave only as a `file://` address.
+#[tauri::command]
+async fn caught_path(link: State<'_, Link>, uri: String) -> Result<(), String> {
+    let (name, text) = tauri::async_runtime::spawn_blocking(move || dropped::read_uri(&uri))
+        .await
+        .map_err(|e| e.to_string())??;
+    catch_file(&link, name, &text)
+}
+
+fn catch_file(link: &Link, name: String, text: &str) -> Result<(), String> {
+    use alwaysbot_core::handed::{Handed, Kind};
+    let item = Handed::new(Kind::File { name }, text).map_err(|e| e.to_string())?;
     link.tell(Command::Catch(item));
     Ok(())
 }
@@ -839,6 +881,8 @@ fn main() {
             choose,
             let_go,
             open_envelope,
+            caught_bytes,
+            caught_path,
             chat_commands,
             answer,
             cancel,

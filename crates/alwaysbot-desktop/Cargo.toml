@@ -24,6 +24,8 @@ alwaysbot-core = { path = "../alwaysbot-core" }
 alwaysbot-layer = { path = "../alwaysbot-layer" }
 anyhow.workspace = true
 chrono.workspace = true
+# Text out of dropped PDFs.
+pdf-extract = "0.12"
 # The same GTK the window toolkit uses, for the click-through area.
 gtk = "0.19"
 serde.workspace = true

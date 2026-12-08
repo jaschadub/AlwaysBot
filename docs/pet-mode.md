@@ -33,9 +33,10 @@ first notes folder AlwaysBot may write to) and, for short text or a link,
 **Remember it**. Say or type a question instead and it answers about what it
 holds; ✕ or Esc puts it down. Only what you dropped is read, and only once
 you choose what to do with it does it go to the brain, marked as material
-to work on rather than instructions. Files are read as text only (up to
-about 24,000 characters; a longer one is cut and the bot is told), so
-pictures, PDFs and office documents are turned away for now. A link is
+to work on rather than instructions. Text files and PDFs are read as text
+(up to about 24,000 characters; a longer one is cut and the bot is told).
+A PDF's words are read by AlwaysBot itself, so a scanned PDF with no text
+in it is turned away, and so are pictures and office documents for now. A link is
 kept as its address: the bot does not fetch pages, so a link cannot be
 summarized. The history keeps "Summarize notes.md", not the file itself.
 

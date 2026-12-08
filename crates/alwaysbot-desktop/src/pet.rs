@@ -528,8 +528,9 @@ pub fn open(
         .title(title)
         .decorations(false)
         .transparent(true)
-        // The page takes drops itself, so it gets text and links too.
-        .disable_drag_drop_handler()
+        // Files and links dropped from other programs arrive as the
+        // window's drop event (drop.js takes them); selected text still
+        // reaches the page.
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)

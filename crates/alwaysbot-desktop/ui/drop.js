@@ -1,16 +1,20 @@
-// Dropping things on the bot: a file, selected text or a link. The page
-// reads only what was dropped, and only text: a file's name and contents
-// (never its path or anything next to it), the text, or the address. Rust
+// Dropping things on the bot: a file, selected text or a link. Only what
+// was dropped is read, and only as text: a file's name and contents, the
+// text, or the address. PDFs, and files a desktop hands over only by
+// address, are read by Rust (that one file, never anything next to it). Rust
 // checks it again and the bot asks what to do with it before anything
 // goes to a brain.
 
 (() => {
   "use strict";
 
-  // Files bigger than this are not read at all.
+  // Text files bigger than this are not read at all; PDFs may be bigger,
+  // since most of a PDF is not its words.
   const MAX_FILE_BYTES = 2 * 1024 * 1024;
+  const MAX_PDF_BYTES = 25 * 1024 * 1024;
   const NOT_TEXT = /^(image|audio|video|font)\//;
-  const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|pdf|zip|gz|xz|zst|7z|rar|tar|deb|rpm|appimage|exe|dll|so|bin|iso|mp3|ogg|flac|wav|mp4|mkv|webm|mov|docx?|xlsx?|pptx?|odt|ods|odp|sqlite|db)$/i;
+  const BINARY = /\.(png|jpe?g|gif|webp|bmp|ico|zip|gz|xz|zst|7z|rar|tar|deb|rpm|appimage|exe|dll|so|bin|iso|mp3|ogg|flac|wav|mp4|mkv|webm|mov|docx?|xlsx?|pptx?|odt|ods|odp|sqlite|db)$/i;
+  const PDF = /\.pdf$/i;
 
   function webAddress(text) {
     const line = (text || "").split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#"));
@@ -18,12 +22,42 @@
     return url && /^https?:\/\/\S+$/i.test(url) ? url : null;
   }
 
-  // What was dropped, as { kind, name, text }, or a reason it cannot be.
+  function fileAddress(text) {
+    const line = (text || "").split(/\r?\n/).find((l) => l.trim() && !l.startsWith("#"));
+    const url = line?.trim();
+    return url && /^file:\/\/\S+$/i.test(url) ? url : null;
+  }
+
+  // A path as a file:// address, each part encoded.
+  function fileUri(path) {
+    return `file://${path.split("/").map(encodeURIComponent).join("/")}`;
+  }
+
+  // The dropped file, from the file list or, where a desktop only fills
+  // the item list, from there.
+  function droppedFile(data) {
+    if (data.files && data.files[0]) return data.files[0];
+    for (const item of Array.from(data.items || [])) {
+      if (item.kind === "file") {
+        const file = item.getAsFile();
+        if (file) return file;
+      }
+    }
+    return null;
+  }
+
+  // What was dropped, as { kind, name, text }, a PDF as { kind: "bytes",
+  // name, bytes }, a file only known by address as { kind: "path", uri },
+  // or a reason it cannot be taken.
   async function read(data) {
-    const file = data.files && data.files[0];
+    const file = droppedFile(data);
     if (file) {
+      if (file.type === "application/pdf" || PDF.test(file.name)) {
+        if (file.size > MAX_PDF_BYTES) return { refused: `${file.name} is too big for me to read.` };
+        return { kind: "bytes", name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+      }
       if (NOT_TEXT.test(file.type) || BINARY.test(file.name)) {
-        return { refused: `I can only read text files for now, not ${file.name}.` };
+        return { refused: `I can only read text files and PDFs for now, not ${file.name}.` };
       }
       if (file.size > MAX_FILE_BYTES) {
         return { refused: `${file.name} is too big for me to read.` };
@@ -32,15 +66,18 @@
     }
     const uris = data.getData("text/uri-list");
     const plain = data.getData("text/plain");
-    if (/^file:/i.test((uris || "").trim())) {
-      return { refused: "I could not read that file; try dropping it from the file manager." };
-    }
+    // Some file managers hand over only the file's address; Rust reads
+    // that one file.
+    const path = fileAddress(uris) || fileAddress(plain);
+    if (path) return { kind: "path", uri: path };
     const link = webAddress(uris) || webAddress(plain);
     if (link && (!plain || plain.trim() === link || webAddress(plain) === link)) {
       return { kind: "link", text: link };
     }
     if (plain && plain.trim()) return { kind: "text", text: plain };
-    return { refused: "There was nothing I could read in that." };
+    const types = Array.from(data.types || []).join(", ") || "nothing";
+    console.warn("drop with nothing readable; types:", types);
+    return { refused: `There was nothing I could read in that (it came as ${types}).` };
   }
 
   // Makes `target` take drops. `over(bool)` says when something is held
@@ -80,9 +117,39 @@
         refused(item.refused);
         return;
       }
-      window.__TAURI__.core
-        .invoke("caught", { kind: item.kind, name: item.name ?? null, text: item.text })
-        .catch((error) => refused(`I could not take that: ${error}`));
+      const { invoke } = window.__TAURI__.core;
+      let taking;
+      if (item.kind === "bytes") {
+        taking = invoke("caught_bytes", item.bytes, {
+          headers: { "x-file-name": encodeURIComponent(item.name) },
+        });
+      } else if (item.kind === "path") {
+        taking = invoke("caught_path", { uri: item.uri });
+      } else {
+        taking = invoke("caught", { kind: item.kind, name: item.name ?? null, text: item.text });
+      }
+      taking.catch((error) => refused(String(error)));
+    });
+    // Files, and links dragged from a browser, may come as the window's
+    // own drop event instead, as paths; GTK desktops hand them over that
+    // way. Text still comes to the page.
+    const here = window.__TAURI__.webviewWindow?.getCurrentWebviewWindow?.();
+    here?.onDragDropEvent((event) => {
+      const { type, paths } = event.payload || {};
+      if (type === "enter") over(true);
+      if (type === "leave") over(false);
+      if (type !== "drop") return;
+      over(false);
+      const path = paths?.[0];
+      if (!path) {
+        refused("There was nothing I could read in that.");
+        return;
+      }
+      const { invoke } = window.__TAURI__.core;
+      const taking = /^https?:\/\//i.test(path)
+        ? invoke("caught", { kind: "link", name: null, text: path })
+        : invoke("caught_path", { uri: fileUri(path) });
+      taking.catch((error) => refused(String(error)));
     });
     // Dropped next to the bot: the page must not open it instead.
     for (const kind of ["dragover", "drop"]) {
