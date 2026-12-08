@@ -49,26 +49,42 @@
     });
   }
 
+  let unrolled = 0;
   function unroll() {
+    clearTimeout(unrolled);
     sheet.classList.remove("rolling-up");
     sheet.classList.add("rolled");
     void sheet.offsetWidth;
     sheet.classList.remove("rolled");
+    // Some web views do not redraw a clip that changes while the window is
+    // being mapped; after the roll the sheet is shown whole regardless.
+    sheet.classList.remove("open");
+    unrolled = setTimeout(() => sheet.classList.add("open"), ROLL_MS + 80);
   }
 
+  // A sheet opened again (from the chat, or a window shown again) unrolls
+  // too, not only a new one.
   function use(next) {
     const fresh = next.number !== doc.number;
     doc = { ...next };
     title.textContent = doc.title;
     document.title = `Info Sheet: ${doc.title}`;
-    if (fresh) {
-      page.scrollTop = 0;
-      unroll();
-    }
+    if (fresh) page.scrollTop = 0;
+    if (doc.number > 0 && (fresh || sheet.classList.contains("rolled"))) unroll();
     draw();
   }
 
+  // Shown again by the desktop: fetch the sheet and open it.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible") return;
+    call("sheet_now")
+      .then(use)
+      .catch((error) => console.error("sheet_now", error));
+  });
+
   function rollUp() {
+    clearTimeout(unrolled);
+    sheet.classList.remove("open");
     sheet.classList.add("rolling-up");
     setTimeout(() => {
       call("sheet_close").catch((error) => console.error("sheet_close", error));

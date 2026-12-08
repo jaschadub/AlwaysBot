@@ -54,6 +54,9 @@ body {
 #sheet.rolled {
   transition: none;
 }
+#sheet.open {
+  clip-path: none;
+}
 
 .roll {
   position: absolute;

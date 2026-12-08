@@ -29,8 +29,10 @@ window menu (Alt+Space) has "Always on Top"; KDE has window rules under
 System Settings; Sway has `for_window [app_id="alwaysbot-desktop"] floating enable, sticky enable`.
 
 **The Info Sheet.** Long answers open in a window of their own titled
-"Info Sheet". A tiling desktop tiles it like any window; to have it float
-next to the bot instead, on Hyprland 0.53 or newer:
+"Info Sheet". The window has a fixed size, which most tiling desktops
+(Hyprland among them) take as a sign to float it rather than tile it. If
+yours tiles it anyway, or to drop its border and shadow, on Hyprland 0.53
+or newer:
 
 ```ini
 windowrule = float on, size 440 560, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Info Sheet)$

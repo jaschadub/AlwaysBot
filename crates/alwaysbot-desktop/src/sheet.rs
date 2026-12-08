@@ -98,7 +98,10 @@ fn show(app: &AppHandle) {
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("sheet.html".into()))
         .title("Info Sheet")
         .inner_size(WIDTH, HEIGHT)
-        .min_inner_size(300.0, 240.0)
+        // A fixed size: tiling desktops such as Hyprland float a window
+        // that cannot be resized instead of tiling it, so the sheet
+        // keeps its shape with no rule in their settings.
+        .resizable(false)
         .decorations(false)
         .transparent(true)
         .build();
@@ -148,8 +151,11 @@ pub fn sheet_now(sheet: State<'_, Sheet>) -> Doc {
 /// Opens the last sheet again, from the chat.
 #[tauri::command]
 pub fn show_sheet(app: AppHandle) {
-    if doc(&app).number > 0 {
+    let now = doc(&app).clone();
+    if now.number > 0 {
         show(&app);
+        // The page unrolls it again; it may have been rolled up.
+        let _ = app.emit_to(LABEL, "sheet", now);
     }
 }
 
