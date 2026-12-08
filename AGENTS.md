@@ -334,6 +334,16 @@ Check current model listings before changing the default; they move fast.
   has stopped (the face's `talking`, which with a voice is true exactly
   while it plays), then lingers briefly; a reply that was only shown stays
   for a reading time by length (`pet.js`, `fadeBubble`).
+- Signature moves: character format 2 adds moves and traits
+  (`alwaysbot-core/src/moves.rs`): poses of checked numbers that
+  `ui/character.js` plays with the Web Animations API on the separate
+  `translate`/`rotate`/`scale` properties, so role animations and a part's
+  own transform stay untouched. Roaming (`roam.rs`) starts them on request
+  (`Input::Move`, from `ReplyEvent::Move`, which is `[trick: name]` for any
+  name that is not a built-in trick), on a mood change and as idle
+  show-offs; `PetView.signature`/`take` tell the page. `/move` is answered
+  in `take_turn` from `BotConfig::moves`, a runtime-only list the desktop
+  engine fills from the chosen pack.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and
@@ -346,16 +356,7 @@ Check current model listings before changing the default; they move fast.
   tails have their own moves. The pet's size comes from its pack (`roam::Size`). A new built-in pack is
   a folder in `characters/`; its test checks every one. Look at a change
   with `alwaysbot character preview <folder>` in a browser
-  (`?act=walk&theme=light&at=250` gives a still). Format 2 adds signature
-  moves and traits (`alwaysbot-core/src/moves.rs`): poses of checked numbers
-  that `ui/character.js` plays with the Web Animations API on the separate
-  `translate`/`rotate`/`scale` properties, so role animations and a part's
-  own transform stay untouched. Roaming (`roam.rs`) starts them on request
-  (`Input::Move`, from `ReplyEvent::Move`, which is `[trick: name]` for any
-  name that is not a built-in trick), on a mood change and as idle
-  show-offs; `PetView.signature`/`take` tell the page. `/move` is answered
-  in `take_turn` from `BotConfig::moves`, a runtime-only list the desktop
-  engine fills from the chosen pack.
+  (`?act=walk&theme=light&at=250` gives a still).
 
 ## Packaging and releases
 

@@ -22,7 +22,6 @@ use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
     Extras, Liveliness, Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
 };
-use alwaysbot_core::Mood;
 use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
@@ -326,7 +325,9 @@ impl Roaming {
                 // A move made for a mood plays when the mood starts.
                 if mood != self.mood {
                     self.mood = mood;
-                    if let (Some(pet), Ok(mood)) = (&mut self.pet, mood.parse::<Mood>()) {
+                    if let (Some(pet), Ok(mood)) =
+                        (&mut self.pet, mood.parse::<alwaysbot_core::Mood>())
+                    {
                         pet.mood_changed(mood);
                     }
                 }
