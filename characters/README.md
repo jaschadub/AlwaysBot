@@ -7,9 +7,9 @@ one in the settings window or with `alwaysbot character use <name>`.
 
 | Pack | What it is |
 |---|---|
-| `robot` | The original: a screen face on a small metal body. The default. |
-| `ferris` | Ferris the crab, the Rust mascot. Walks sideways. |
-| `cat` | A little black kitten with big green eyes. Twitches its ears and swishes its tail. |
+| `robot` | The original: a screen face on a small metal body. The default. Moves: `boot-up`, `wave`, `scan`. |
+| `ferris` | Ferris the crab, the Rust mascot. Walks sideways. Moves: `pinch`, `shuffle`. |
+| `cat` | A little black kitten with big green eyes. Twitches its ears and swishes its tail. Moves: `pounce`, `stretch`. |
 
 ## What a pack is
 
@@ -17,6 +17,8 @@ A folder, named in lowercase letters, digits and dashes, holding:
 
 - `character.toml`, the manifest: name, author, licence, the pet's size,
   where the face goes, and a list of parts;
+- optionally `moves.toml`, the character's own signature moves and traits
+  (walking speed, how often it shows off);
 - the pictures the parts use: `.svg`, `.png` or `.webp`;
 - optionally `README.md`, `LICENSE` and `preview.png`, which stay in the
   repository and are not built into the program.
@@ -26,7 +28,10 @@ manifest is read into fixed fields and checked, pictures are shown as
 images, SVG files with scripts, event attributes or links outside the
 picture are refused, and files are kept small (256 KB each, 1 MB for a
 pack). The pet's animations belong to AlwaysBot and go by each part's role,
-so a pack only draws.
+so a pack only draws. A pack may add signature moves of its own, such as a
+kick, as a few poses of plain numbers (turn, shift and stretch its parts
+within fixed limits) in `moves.toml`; AlwaysBot plays them. See "Give it
+moves of its own" in SKILL.md.
 
 [SKILL.md](SKILL.md) walks through making a pack step by step, including
 every field. It is written so a coding agent can follow it too.

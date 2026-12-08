@@ -16,6 +16,7 @@ pub mod forgetting;
 pub mod memory;
 pub mod mic;
 pub mod mood;
+pub mod moves;
 pub mod notes;
 pub mod paths;
 pub mod permissions;

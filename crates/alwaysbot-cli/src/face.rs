@@ -254,6 +254,7 @@ impl App {
             ReplyEvent::Forget(_) => {}
             ReplyEvent::Note(text) => self.note(text.clone()),
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
+            ReplyEvent::Move(what) => self.note(format!("{} does a {what}", self.name)),
         }
     }
 
@@ -612,7 +613,7 @@ const NO_VOICE: &str = "voice is not set up; `alwaysbot doctor` says what is mis
 
 /// Runs until the user quits. Returns how many exchanges took place.
 #[allow(clippy::too_many_arguments)]
-async fn event_loop<B: Backend>(
+async fn event_loop<B>(
     terminal: &mut Terminal<B>,
     mut keys: impl Stream<Item = std::io::Result<Event>> + Unpin,
     paths: &Paths,
@@ -621,7 +622,11 @@ async fn event_loop<B: Backend>(
     memory: &Memory,
     session: &str,
     mut voice: Option<VoiceLink>,
-) -> Result<usize> {
+) -> Result<usize>
+where
+    B: Backend,
+    B::Error: Send + Sync + 'static,
+{
     let mut app = App::new(&config.bot.name);
     let wake_phrase = config.bot.wake_phrase();
     let dnd = dnd_reason(paths, config);

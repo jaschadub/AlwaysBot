@@ -47,6 +47,182 @@ say so ("Home GPU unavailable") and offer a smaller installed model instead.
   can open.
 - "Ask about selected text" as a desktop shortcut.
 
+## Look things up on the web
+
+Proposed, not started. A model only knows what it was trained on, so
+questions about recent events, versions or prices get stale answers, and
+today a link you paste cannot be opened or summarized. The plan is a small
+set of web tools that stay off until you set them up.
+
+**One `search` tool, with a choice of provider.** The bot calls it only when
+a question needs fresh facts, not on every message. Providers it could use:
+
+- **A coding agent you already have** (Claude Code, Codex or Cursor), using
+  its own web search. No extra setup if one is installed, but it is slower,
+  uses your subscription, and the question goes to that agent's cloud.
+  It is started with only its web tools allowed, so it cannot run commands
+  or edit files, and only the question is sent, never your memory or notes.
+- **SearXNG**, a search engine you host yourself. No key and no account;
+  it needs one container running, which `alwaysbot symbiont up` could
+  start.
+- **Ollama web search**, convenient if you already run Ollama. It needs an
+  Ollama account key, and queries go to Ollama's cloud.
+- **Brave Search API**, with its own index. It needs a key.
+- **Tavily**, a search service made for AI tools. It needs a key.
+
+DuckDuckGo is left out: it has no official search API, and scraping its
+pages breaks often and goes against its terms.
+
+**A page reader**, so the bot can open a link you give it, or a result it
+found, and read or summarize the text. Today every web tool is limited to
+one fixed address, and no tool may take an address as input, so the
+reader needs its own rules: for example only pages you pasted or that the
+search returned, never private or local addresses, text only, and a size
+limit.
+
+How they would be kept safe:
+
+- Each runs as a Symbiont tool allowed to reach only the provider you chose.
+- A lookup is labelled as leaving this computer, like answers from a cloud
+  brain ([Run it locally](local.md)).
+- Text from web pages is treated as material to read, never as
+  instructions to the bot.
+
+Open questions: whether to build it now, which provider is tried first
+(the coding agent when one is installed, or SearXNG), and whether `alwaysbot
+symbiont up` should start SearXNG by itself.
+
+**Later: a browser, opt-in.** Some pages need JavaScript, and some jobs mean
+doing things on a site rather than reading it. For those, a headless
+browser could run inside the sandbox with its own empty profile, read-only
+at first, and asking first before each use. It is not the default
+because it is slow, small local models are unreliable at driving it, and
+page text can try to steer the bot. It would never use your own browser
+or the sites you are signed in to. Even with a browser, the bot still needs
+search to find pages.
+
+The split into a search tool and a separate page reader, and reducing a
+fetched page to its readable text, follow the approach
+[OpenClaw](https://docs.openclaw.ai/tools/web-fetch) takes. Only the
+approach is borrowed, not code (OpenClaw is TypeScript, AlwaysBot is Rust),
+and permissions stay tighter: each tool is a Symbiont tool tied to the one
+provider you chose.
+
+## Calendar and mail
+
+Proposed, not started. A later, opt-in ability to answer "what's on my
+calendar tomorrow?" or "any mail from the landlord?" for a Google account,
+through [gog](https://github.com/openclaw/gogcli), an open source (MIT)
+command line tool for Gmail, Calendar, Drive and other Google services.
+gog already has pieces that fit: a read-only mode, an allowlist of exact
+commands, a switch that blocks sending mail, and sign-in tokens kept in
+the system keyring.
+
+- It would run as a Symbiont tool, off until you connect an account.
+- Reading comes first. Anything that sends, changes or deletes (an email,
+  an event, a file) always asks first.
+- Mail and calendar text is treated as material to read, never as
+  instructions to the bot.
+
+Open questions: which actions count as read-only and which need approval
+every time; how gog's sign-in stays out of the model's reach (the tool
+runs gog, the model only sees its answers); and whether to start with
+calendar alone, since mail is the riskier half.
+
+## Programs on your computer, through MCP
+
+Proposed, not started. Many programs now offer an
+[MCP](https://modelcontextprotocol.io/) server, for example a mail app that
+runs on your computer. AlwaysBot could use the ones you list, so "any mail
+from the landlord?" is answered by your own mail app instead of a cloud
+account.
+
+- Only servers you add, and at first only ones on this computer (started
+  by AlwaysBot, or listening on a local address).
+- Each server and each of its tools is off until you turn it on.
+- Calls go through Symbiont, so its policy and asking first apply to every
+  tool, the same as web tools today. Tools that send, change or delete ask
+  every time.
+- A tool's description and its results are treated as material to read,
+  never as instructions to the bot.
+- Each server is labelled like a brain: this computer, my server, or cloud.
+
+**What Symbiont already has.** Symbiont 3.0 can call tools on MCP servers:
+each tool is a manifest in `tools/` with an `[mcp]` block, the servers are
+listed in `mcp-config.toml`, and calls pass its policy check like any other
+tool. What stands in the way of a local mail app today:
+
+- It speaks to servers over stdio only; servers on a local address
+  (HTTP) are planned there but not built.
+- It starts each server inside a container, which cannot reach a program
+  running on your desktop or its files unless they are handed over one
+  by one.
+- It refuses any tool whose description is not signed with SchemaPin, and
+  most servers are not signed. Turning that off is meant for development
+  only.
+- Every tool needs its own manifest; AlwaysBot would have to write them
+  from what the server offers and show you each one before it is used.
+
+So this needs work in Symbiont too (a local-address transport, a way to
+run a trusted local server outside the container, and a deliberate,
+per-server choice to accept unsigned tools), or a small bridge on the
+AlwaysBot side that Symbiont calls.
+
+**Without Symbiont.** The direct brain has no tools at all, and AlwaysBot
+keeps it that way: tools exist only where Symbiont keeps them in bounds.
+Coding agent brains have MCP support of their own, configured in the agent,
+outside AlwaysBot's control.
+
+**How it fits the other plans.** MCP is a way in, not a feature: a search
+service or a calendar that offers an MCP server could be used this way,
+but web search keeps its own small, fixed tool so it works with no extra
+setup, and calendar and mail through gog stay a separate option for a
+Google account. Whichever route is used, the same rules apply.
+
+Open questions: whether to start with stdio servers only; whether
+unsigned local servers may be allowed, and how that choice is shown; and
+whether the server list lives in AlwaysBot's settings or Symbiont's
+`mcp-config.toml`.
+
+## Bring your own agent
+
+Proposed, not started. Someone who already runs a personal agent such as
+[OpenClaw](https://docs.openclaw.ai/) or
+[Hermes Agent](https://hermesagent.com/) could pick it as AlwaysBot's
+brain. AlwaysBot becomes the face and voice; the agent answers, with its
+own search, browser, mail and MCP tools. For those users it covers much of
+the web, calendar and MCP plans above at once. It is optional and never
+the default.
+
+**Likely no new brain type.** Both agents can serve an OpenAI-style
+chat endpoint on this computer, which the `direct` brain already speaks:
+OpenClaw from its gateway (off until you turn it on, an agent picked by
+the `model` name) and Hermes Agent from its API server (off until you
+turn it on, key required). The first step is to check that the `direct`
+brain covers them as they are, then add a preset for each with the right
+address, key setting and model name, and a check in `alwaysbot doctor`.
+Running the agent as a command, like the coding agents, is the fallback.
+
+**Its own permissions, not AlwaysBot's.** These agents run tools with the
+permissions you gave them, outside Symbiont, so AlwaysBot's policy and
+asking first do not apply. The brain picker, `alwaysbot doctor` and the
+label on each answer must say so plainly, as they do for coding agents.
+An agent on this computer can still send your words to a cloud model or a
+web service, so it is labelled by where it may send them, not by the
+address AlwaysBot talks to.
+
+**Memory and personality overlap.** Both agents keep their own memory and
+persona. Two ways to settle it, to be chosen:
+
+- Send AlwaysBot's character prompt and the question, and let the agent
+  own memory. AlwaysBot's saved facts and notes are not sent.
+- Send only the question, as a cloud fallback does, and keep the bot's
+  voice and personality on AlwaysBot's side.
+
+Open questions: which of the two, whether AlwaysBot's own memory stays on
+alongside the agent's, and whether a "bring your own agent" preset list
+should also cover other agents with the same kind of endpoint.
+
 ## Always on, lightly
 
 Idle behaviour treated as a release feature:

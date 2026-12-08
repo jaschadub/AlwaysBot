@@ -5,7 +5,9 @@
 //! * `[happy]` (any [`Mood`] name) sets the face's expression.
 //! * `[remember: likes green tea]` asks to store a fact in memory.
 //! * `[forget: green tea]` asks to drop matching facts from memory.
-//! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick.
+//! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick;
+//!   any other move name, such as `[trick: kick]`, asks the pet for one of
+//!   its character's own moves ([`ReplyEvent::Move`]).
 //!
 //! The parser strips the tags and cuts the remaining text into sentences, so
 //! speech can start before the whole reply has arrived.
@@ -27,6 +29,10 @@ pub enum ReplyEvent {
     Forget(String),
     /// A trick for the bot to perform.
     Trick(Trick),
+    /// One of the character's own moves, such as "kick" (see
+    /// [`crate::moves`]). Only the pet can do it; a character without such a
+    /// move ignores it.
+    Move(String),
     /// What AlwaysBot itself did with the reply, such as what forgetting
     /// actually removed. Shown in the chat, never spoken. Brains cannot
     /// produce it; only `take_turn` adds it, after the reply was stored.
@@ -112,9 +118,13 @@ impl ReplyParser {
             return true;
         }
         if key.eq_ignore_ascii_case("trick") {
-            // An unknown trick is dropped rather than read aloud.
-            if let Ok(trick) = value.parse::<Trick>() {
+            // A name that is neither a trick nor could be a move is
+            // dropped rather than read aloud.
+            let name = value.trim().to_ascii_lowercase();
+            if let Ok(trick) = name.parse::<Trick>() {
                 out.push(ReplyEvent::Trick(trick));
+            } else if crate::moves::name_ok(&name) {
+                out.push(ReplyEvent::Move(name));
             }
             return true;
         }
@@ -226,13 +236,14 @@ mod tests {
     }
 
     #[test]
-    fn parses_tricks_and_drops_unknown_ones() {
+    fn parses_tricks_and_moves_and_drops_odd_ones() {
         assert_eq!(
-            parse_all("[excited] [trick: spin] Wheee! [trick: backflip]"),
+            parse_all("[excited] [trick: spin] Wheee! [trick: Backflip] [trick: <b>x</b>]"),
             vec![
                 ReplyEvent::Mood(Mood::Excited),
                 ReplyEvent::Trick(Trick::Spin),
                 s("Wheee!"),
+                ReplyEvent::Move("backflip".into()),
             ]
         );
     }

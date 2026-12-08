@@ -46,7 +46,8 @@
       Pick an act and mood to see the pack as AlwaysBot draws it. For a still
       picture, open this page with a query such as
       <code>?act=walk&amp;mood=happy&amp;theme=light&amp;at=250</code>: <code>at</code>
-      pauses every animation that many milliseconds in.
+      pauses every animation that many milliseconds in. The pack's own moves
+      are in the Trick list after the usual tricks (<code>?trick=kick&amp;at=400</code>).
     </p>
     <script>
 /*SCRIPT*/
@@ -63,11 +64,13 @@
         ];
         const MOODS = ["neutral", "happy", "excited", "sad", "angry", "surprised", "confused", "sleepy", "asleep", "listening", "thinking"];
         const TRICKS = ["", "dance", "spin", "bounce", "wiggle", "wink"];
+        // The pack's own moves come after the tricks every pack has.
+        const MOVES = (window.SPEC.moves ?? []).map((m) => m.name);
         const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
         const byId = (id) => document.getElementById(id);
         const pet = byId("pet");
         const face = byId("face");
-        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", TRICKS]]) {
+        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", [...TRICKS, ...MOVES]]]) {
           for (const value of values) {
             const option = document.createElement("option");
             option.value = value;
@@ -92,12 +95,22 @@
           // As the pet window shows it: no sleepy face while walking.
           const mood = window.AlwaysBotCharacter.moodFor(act, byId("mood").value);
           const trick = byId("trick").value;
-          const classes = [`act-${act}`, byId("facing").value, `mood-${mood}`];
-          if (trick) classes.push(`trick-${trick}`);
+          const own = MOVES.includes(trick);
+          const classes = [`act-${own ? "perform" : act}`, byId("facing").value, `mood-${mood}`];
+          if (trick) classes.push(own ? "trick-move" : `trick-${trick}`);
           if (byId("box").checked) classes.push("outline");
           pet.className = `${classes.join(" ")} ${packClasses}`.trim();
           face.className = `mood-${mood}${byId("talking").checked ? " talking" : ""}`;
           byId("extra").textContent = EXTRAS[mood] ?? "";
+          if (own) {
+            const left = byId("facing").value === "left";
+            for (const animation of window.AlwaysBotCharacter.play(pet, spec, trick, left)) {
+              // Over and over, with a breath between, so it can be watched.
+              animation.effect.updateTiming({ iterations: Infinity, endDelay: 600 });
+            }
+          } else {
+            window.AlwaysBotCharacter.stop(pet);
+          }
         }
         for (const id of ["act", "mood", "trick", "facing", "theme", "talking", "box"]) {
           byId(id).addEventListener("change", draw);

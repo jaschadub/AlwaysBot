@@ -14,6 +14,9 @@
   let petWidth = 76;
   let petHeight = 104;
   let packClasses = "";
+  let spec = null;
+  // The move playing now, as "name take", so a repeat starts over.
+  let playingMove = "";
 
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
@@ -32,9 +35,11 @@
   const talkButton = document.getElementById("talk");
   const muteButton = document.getElementById("mute");
   const dndButton = document.getElementById("dnd");
+  const grip = document.getElementById("grip");
 
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
-  const KEEP_LINES = 8;
+  // Enough lines to fill a chat made as tall as the screen.
+  const KEEP_LINES = 100;
   // How long the bubble stays once a reply is over. After a spoken reply it
   // lingers a moment past the end of the voice; a reply that was only shown
   // gets time to be read, longer for a longer reply.
@@ -60,6 +65,11 @@
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
   let lastPanel = "";
+  // The chat's height as the user chose it by dragging its edge, or null
+  // for its usual size. Rust remembers it and sizes the window for it.
+  const CHAT_MIN = 150;
+  let chatHeight = null;
+  let resize = null;
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
@@ -103,12 +113,27 @@
       report(null);
       return;
     }
+    sizePanel();
+    panel.classList.toggle("below", Boolean(view.frame.below));
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     const x = Math.max(0, Math.min(view.x - width / 2, window.innerWidth - width));
     const y = view.frame.below ? view.y + GAP : view.y - petHeight - GAP - height;
     panel.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     report({ x: Math.round(x), y: Math.round(y), width, height });
+  }
+
+  // The open chat at the height the user chose, as far as the window has
+  // room for it now. Rust grows the window to fit, and then it all shows.
+  function sizePanel() {
+    const sized = chatOpen && chatHeight !== null;
+    panel.classList.toggle("sized", sized);
+    if (!sized) return;
+    const room = view.frame.below
+      ? window.innerHeight - view.y - GAP - 4
+      : view.y - petHeight - GAP - 4;
+    const height = Math.max(CHAT_MIN, Math.min(chatHeight, room));
+    panel.style.setProperty("--chat-height", `${Math.round(height)}px`);
   }
 
   // Tells Rust where the panel is, so that it takes clicks there.
@@ -292,6 +317,7 @@
     // Leaving the classes alone keeps a running trick from starting over.
     if (face.className !== wanted) face.className = wanted;
     if (view) {
+      playMove();
       const trick = view.trick ? ` trick-${view.trick}` : "";
       const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
@@ -299,11 +325,28 @@
     extra.textContent = EXTRAS[mood] ?? "";
   }
 
+  // Starts or stops the character's own move as Rust says.
+  function playMove() {
+    const wanted = view.signature ? `${view.signature} ${view.take}` : "";
+    if (wanted === playingMove) return;
+    playingMove = wanted;
+    if (!wanted || !spec) {
+      window.AlwaysBotCharacter.stop(pet);
+      return;
+    }
+    window.AlwaysBotCharacter.play(pet, spec, view.signature, view.facing === "left");
+  }
+
   // The chosen character pack, read and checked in Rust.
-  function useCharacter(spec) {
+  function useCharacter(next) {
+    spec = next;
+    playingMove = "";
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
     petWidth = spec.width;
     petHeight = spec.height;
+    // A slow walker swings its legs slower to match.
+    const pace = spec.traits?.walk_speed ?? 1;
+    pet.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
     pet.className = "";
     if (view) place(view);
   }
@@ -351,6 +394,10 @@
   });
 
   document.addEventListener("mousemove", (event) => {
+    if (resize) {
+      resizeTo(event, true);
+      return;
+    }
     if (!press) return;
     if (!press.moved) {
       if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4) return;
@@ -367,7 +414,13 @@
     }
   });
 
-  document.addEventListener("mouseup", () => {
+  document.addEventListener("mouseup", (event) => {
+    if (resize) {
+      if (resize.moved) resizeTo(event, false);
+      resize = null;
+      panel.classList.remove("resizing");
+      return;
+    }
     if (!press) return;
     const moved = press.moved;
     press = null;
@@ -378,6 +431,47 @@
     } else {
       openChat();
     }
+  });
+
+  // ---- The chat's edge: drag it to make the chat taller or shorter, away
+  // from the pet to grow it; double-click for the usual size.
+
+  grip.addEventListener("mousedown", (event) => {
+    if (event.button !== 0 || !view) return;
+    event.preventDefault();
+    event.stopPropagation();
+    resize = {
+      below: Boolean(view.frame.below),
+      height: panel.offsetHeight,
+      // The tallest the chat may get before it would leave the screen.
+      most: Math.max(CHAT_MIN, view.frame.chat_room),
+      moved: false,
+    };
+    resize.from = reach(event);
+    panel.classList.add("resizing");
+  });
+
+  // How far the pointer is from the window's edge on the pet's side. The
+  // window grows away from the pet, so that edge stays put on the screen
+  // while the chat grows and this follows the pointer alone.
+  function reach(event) {
+    return resize.below ? event.clientY : window.innerHeight - event.clientY;
+  }
+
+  function resizeTo(event, dragging) {
+    const moved = reach(event) - resize.from;
+    if (!resize.moved && Math.abs(moved) < 3) return;
+    resize.moved = true;
+    chatHeight = Math.round(Math.max(CHAT_MIN, Math.min(resize.most, resize.height + moved)));
+    call("pet_chat_height", { height: chatHeight, dragging });
+    placePanel();
+  }
+
+  grip.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    chatHeight = null;
+    call("pet_chat_height", { height: null, dragging: false });
+    placePanel();
   });
 
   // ---- Controls
@@ -427,6 +521,13 @@
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", openChat);
+
+  invoke("pet_chat_height_saved")
+    .then((height) => {
+      chatHeight = height ?? null;
+      placePanel();
+    })
+    .catch((error) => console.error("pet_chat_height_saved", error));
 
   invoke("character")
     .then(useCharacter)

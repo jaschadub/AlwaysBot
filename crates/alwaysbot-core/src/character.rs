@@ -25,10 +25,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
 use crate::roam::Size;
 
-/// The version of the format this program reads.
+/// The version of the format this program reads. A pack's own moves and
+/// traits live in a separate, optional `moves.toml` (see [`crate::moves`]),
+/// so a pack that has them still loads in versions that came before them.
 pub const FORMAT: u32 = 1;
 /// The character used when none is chosen, or the chosen one is missing.
 pub const DEFAULT: &str = "robot";
@@ -256,6 +259,8 @@ pub struct Pack {
     pub id: String,
     pub manifest: Manifest,
     pub built_in: bool,
+    /// Its own moves and traits, from `moves.toml`; empty without one.
+    pub moves: MovesFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -283,6 +288,9 @@ pub struct Spec {
     pub crouch: Option<f64>,
     pub face: FaceSpec,
     pub parts: Vec<PartSpec>,
+    /// Its own moves, for the page to play.
+    pub moves: Vec<MoveSpec>,
+    pub traits: Traits,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -338,6 +346,22 @@ impl Pack {
         let manifest: Manifest = toml::from_str(manifest)
             .map_err(|error| Problems(vec![format!("{MANIFEST}: {}", error.message())]))?;
         check_manifest(&manifest, &mut problems);
+        let mut own_moves = MovesFile::default();
+        if let Some(bytes) = files.get(MOVES) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<MovesFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let names: Vec<&str> = manifest.parts.iter().map(|p| p.name.as_str()).collect();
+                    moves::check_file(&parsed, &names, &mut problems);
+                    own_moves = parsed;
+                }
+                Err(error) => problems.push(format!("{MOVES}: {error}")),
+            }
+        }
         for part in &manifest.parts {
             let Some(image) = &part.image else { continue };
             match files.get(image) {
@@ -364,6 +388,7 @@ impl Pack {
                 id: id.to_string(),
                 manifest,
                 built_in,
+                moves: own_moves,
                 files,
             })
         } else {
@@ -402,6 +427,15 @@ impl Pack {
                     }
                     Err(Problems(found)) => problems.extend(found),
                 }
+            }
+        }
+        // The pack's own moves, if it has any.
+        if fs::symlink_metadata(folder.join(MOVES)).is_ok() {
+            match read_small(&folder.join(MOVES), MOVES) {
+                Ok(bytes) => {
+                    files.insert(MOVES.to_string(), bytes);
+                }
+                Err(Problems(found)) => problems.extend(found),
             }
         }
         match Self::parse(&id, &text, files, false) {
@@ -451,6 +485,7 @@ impl Pack {
             let name = entry.file_name().to_string_lossy().into_owned();
             let upper = name.to_ascii_uppercase();
             let welcome = name == MANIFEST
+                || name == MOVES
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -533,7 +568,14 @@ impl Pack {
                 mouth_shape: face.mouth_shape,
             },
             parts,
+            moves: moves::specs(&self.moves.moves),
+            traits: self.moves.traits.unwrap_or_default(),
         }
+    }
+
+    /// What the pet's roaming needs: its moves and traits.
+    pub fn repertoire(&self) -> Repertoire {
+        moves::repertoire(&self.moves.moves, self.moves.traits)
     }
 }
 
@@ -1129,6 +1171,31 @@ radius = "50%"
         let ids: Vec<_> = built_in().into_iter().map(|pack| pack.id).collect();
         assert!(ids.contains(&DEFAULT.to_string()), "{ids:?}");
         assert!(ids.contains(&"ferris".to_string()), "{ids:?}");
+    }
+
+    #[test]
+    fn moves_come_from_their_own_file_and_reach_the_spec() {
+        let moves = "[traits]\nwalk_speed = 0.5\n\n[[moves]]\nname = \"wobble\"\nseconds = 1\nmoods = [\"happy\"]\n[[moves.poses]]\nat = 0.5\nbody = { turn = 10 }\nparts.body = { scale = [1.2, 0.8] }\n";
+        let with = |text: &str| BTreeMap::from([(MOVES.to_string(), text.as_bytes().to_vec())]);
+        let pack = Pack::parse("blob", TINY, with(moves), false).expect("passes");
+        let spec = pack.spec();
+        assert_eq!(spec.moves[0].name, "wobble");
+        assert_eq!(spec.traits.walk_speed, 0.5);
+        assert_eq!(pack.repertoire().names(), ["wobble"]);
+        let wrong = moves.replace("parts.body", "parts.tail");
+        assert!(problems(Pack::parse("blob", TINY, with(&wrong), false))
+            .contains("moves.toml: move \"wobble\", pose 1: there is no part called \"tail\""));
+        assert!(
+            problems(Pack::parse("blob", TINY, with("script = 1"), false))
+                .starts_with("moves.toml: unknown field")
+        );
+        // The manifest itself has no moves: older versions read it as before.
+        let inline = format!("{TINY}\n{moves}");
+        assert!(Pack::parse("blob", &inline, BTreeMap::new(), false).is_err());
+        // Packs without moves have none and the usual traits.
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert!(plain.spec().moves.is_empty());
+        assert_eq!(plain.repertoire(), Repertoire::default());
     }
 
     #[test]

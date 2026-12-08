@@ -2,6 +2,7 @@
 name = "alwaysbot-layer"
 description = "Puts a GTK window on a Wayland desktop's overlay layer, when the desktop has one"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version = "1.92"
 license.workspace = true
