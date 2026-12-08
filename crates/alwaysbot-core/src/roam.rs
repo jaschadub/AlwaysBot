@@ -588,9 +588,19 @@ impl Pet {
 
     /// The user picked the pet up at this point.
     pub fn grab(&mut self, x: f64, y: f64) {
+        self.grab_by(x, y, (x - self.x, y - self.y));
+    }
+
+    /// The user picked the pet up, the pointer now at this point and `grip`
+    /// from the middle of the pet's feet, as the user saw the pet when they
+    /// took hold. The pet may have walked on a little since the page drew
+    /// it; it goes back under the pointer.
+    pub fn grab_by(&mut self, x: f64, y: f64, grip: (f64, f64)) {
         self.act = Act::Held;
         self.rope = None;
-        self.grip = (x - self.x, y - self.y);
+        self.grip = grip;
+        self.x = x - grip.0;
+        self.y = y - grip.1;
         self.footing = None;
         self.fall_speed = 0.0;
     }
@@ -1302,6 +1312,41 @@ mod tests {
         let down = run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND + 1);
         assert_eq!(down.act, "fall");
         assert_eq!(down.facing, "right");
+    }
+
+    #[test]
+    fn it_stays_where_it_was_taken_hold_of() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        let seen = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        // It walked on a little after the page drew it; the grip is from
+        // where it was drawn, and puts it back under the pointer.
+        run(&mut pet, &scene, Mind::Free, 5);
+        let grip = (10.0, -60.0);
+        let (x, y) = (f64::from(seen.x) + 14.0, f64::from(seen.y) - 63.0);
+        pet.grab_by(x, y, grip);
+        let held = pet.step(&scene, Mind::Free);
+        assert_eq!((held.x, held.y, held.act), (seen.x + 4, seen.y - 3, "held"));
+        // Carried across the whole screen, it keeps the grip all the way.
+        for step in 0..=40 {
+            let to = (
+                1900.0 - f64::from(step) * 47.0,
+                900.0 - f64::from(step) * 20.0,
+            );
+            pet.carry(to.0, to.1);
+            let view = pet.step(&scene, Mind::Free);
+            assert_eq!(
+                (f64::from(view.x), f64::from(view.y)),
+                ((to.0 - grip.0).round(), (to.1 - grip.1).round())
+            );
+        }
+        pet.drop_down();
+        let landed = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert!(
+            landed.x < 100,
+            "it lands where it was dropped: {}",
+            landed.x
+        );
     }
 
     #[test]

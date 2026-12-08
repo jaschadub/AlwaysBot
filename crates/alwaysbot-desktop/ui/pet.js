@@ -73,8 +73,63 @@
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
+  //
+  // `frames` are the window's latest places, newest last. Rust tells the
+  // page of a new place a moment before the window gets there, so the pet
+  // is drawn for the place the window is at now: the newest of the
+  // window's present size. Otherwise, as the window grows to the whole
+  // screen when the pet is picked up, the pet would flash somewhere else.
+
+  const frames = [];
+
+  function noteFrame(frame) {
+    const last = frames[frames.length - 1];
+    if (
+      last &&
+      last.left === frame.left &&
+      last.top === frame.top &&
+      last.width === frame.width &&
+      last.height === frame.height
+    ) {
+      return;
+    }
+    frames.push(frame);
+    if (frames.length > 4) frames.shift();
+  }
+
+  function windowNow() {
+    for (let i = frames.length - 1; i >= 0; i -= 1) {
+      const frame = frames[i];
+      if (
+        Math.abs(frame.width - window.innerWidth) < 1 &&
+        Math.abs(frame.height - window.innerHeight) < 1
+      ) {
+        return frame;
+      }
+    }
+    return frames.at(-1);
+  }
+
+  let told = null;
 
   function place(next) {
+    told = next;
+    noteFrame(next.frame);
+    const now = windowNow();
+    const dx = next.frame.left - now.left;
+    const dy = next.frame.top - now.top;
+    next = {
+      ...next,
+      x: next.x + dx,
+      y: next.y + dy,
+      rope: next.rope && {
+        ...next.rope,
+        hand_x: next.rope.hand_x + dx,
+        hand_y: next.rope.hand_y + dy,
+        anchor_x: next.rope.anchor_x + dx,
+        anchor_y: next.rope.anchor_y + dy,
+      },
+    };
     view = next;
     pet.hidden = next.hidden;
     drawFace();
@@ -360,16 +415,53 @@
   }
 
   // ---- The mouse: a click opens the chat, a drag carries the pet.
+  //
+  // The page sees the pointer only within its own window, and the window
+  // moves with the pet. Rust moves it a moment after it tells the page where
+  // to, so the place the page heard of last is not always where the window
+  // is yet; adding that place to the pointer made a carried pet jump about.
+  // So while the pet is held its window covers the screen and stays put,
+  // and a pointer position is turned into a screen position with whichever
+  // of the window's recent places puts it nearest to where it was a moment
+  // ago: the pointer moves a few pixels between events, and the window, as
+  // it turns from the pet's box into the whole screen, far more.
+
+  function onScreen(x, y, near) {
+    if (!frames.length) return { x, y };
+    if (!near) {
+      // No earlier point to go by: where the window is now.
+      const frame = windowNow();
+      return { x: x + frame.left, y: y + frame.top };
+    }
+    let best = null;
+    let bestDistance = Infinity;
+    for (const frame of frames) {
+      const point = { x: x + frame.left, y: y + frame.top };
+      const distance = Math.hypot(point.x - near.x, point.y - near.y);
+      if (distance <= bestDistance) {
+        best = point;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
 
   let press = null;
-  const onScreen = (x, y) => ({ x: x + view.frame.left, y: y + view.frame.top });
   let carryFrame = 0;
   let carryTo = null;
 
   pet.addEventListener("mousedown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !view) return;
     event.preventDefault();
-    press = { x: event.clientX, y: event.clientY, moved: false };
+    const at = onScreen(event.clientX, event.clientY, null);
+    press = {
+      at,
+      last: at,
+      // Where on the pet it was taken hold of, from the middle of its feet,
+      // as the page draws it: the pet stays under the pointer by this much.
+      grip: { x: event.clientX - view.x, y: event.clientY - view.y },
+      moved: false,
+    };
   });
 
   document.addEventListener("mousemove", (event) => {
@@ -378,20 +470,35 @@
       return;
     }
     if (!press) return;
+    // The button came up where the page did not hear it.
+    if (press.moved && (event.buttons & 1) === 0) {
+      letGo();
+      return;
+    }
+    const point = onScreen(event.clientX, event.clientY, press.last);
+    press.last = point;
     if (!press.moved) {
-      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4) return;
+      if (Math.hypot(point.x - press.at.x, point.y - press.at.y) < 4) return;
       press.moved = true;
-      call("pet_grab", onScreen(press.x, press.y));
+      call("pet_grab", { x: point.x, y: point.y, gripX: press.grip.x, gripY: press.grip.y });
       call("touch");
     }
-    carryTo = onScreen(event.clientX, event.clientY);
+    carryTo = point;
     if (!carryFrame) {
       carryFrame = requestAnimationFrame(() => {
         carryFrame = 0;
-        if (carryTo) call("pet_carry", carryTo);
+        if (carryTo && press?.moved) call("pet_carry", carryTo);
       });
     }
   });
+
+  function letGo() {
+    const moved = press.moved;
+    press = null;
+    carryTo = null;
+    if (moved) call("pet_drop");
+    return moved;
+  }
 
   document.addEventListener("mouseup", (event) => {
     if (resize) {
@@ -401,11 +508,8 @@
       return;
     }
     if (!press) return;
-    const moved = press.moved;
-    press = null;
-    if (moved) {
-      call("pet_drop");
-    } else if (chatOpen) {
+    if (letGo()) return;
+    if (chatOpen) {
       closeChat();
     } else {
       openChat();
@@ -497,6 +601,10 @@
 
   listen("character", (event) => useCharacter(event.payload));
   listen("pet", (event) => place(event.payload));
+  // The window got to its new place and size: draw the pet for it.
+  window.addEventListener("resize", () => {
+    if (told) place(told);
+  });
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", openChat);

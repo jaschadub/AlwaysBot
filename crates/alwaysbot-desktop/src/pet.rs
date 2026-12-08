@@ -105,6 +105,26 @@ impl Frame {
         }
     }
 
+    /// The window for the pet as `view` shows it. While the user carries
+    /// the pet the window covers the whole screen and stays put: a window
+    /// that moved under the pointer would turn every mouse position into a
+    /// guess about where the window had got to, and the pet would jump
+    /// about instead of staying in the hand.
+    pub fn for_view(
+        view: &PetView,
+        pet_height: f64,
+        screen: (f64, f64),
+        chat: Option<i32>,
+    ) -> Self {
+        if view.act == "held" {
+            return Self::spanning(Rect::new(0.0, 0.0, screen.0, screen.1), screen);
+        }
+        match view.stage {
+            Some(stage) => Self::spanning(stage, screen),
+            None => Self::around(view.x, view.y, pet_height, screen, chat),
+        }
+    }
+
     /// A window over all of `stage`, for a stunt that takes the pet across
     /// the screen. It is sized once for the whole stunt.
     pub fn spanning(stage: Rect, screen: (f64, f64)) -> Self {
@@ -147,9 +167,11 @@ pub enum Input {
     /// The pet window is gone; stop.
     Stop,
     /// The user picked the pet up, carries it, let it go: screen points.
+    /// `grip` is where they took hold, from the middle of the pet's feet.
     Grab {
         x: f64,
         y: f64,
+        grip: Option<(f64, f64)>,
     },
     Carry {
         x: f64,
@@ -254,9 +276,12 @@ impl Roaming {
                 self.shown = None;
                 self.shape = None;
             }
-            Input::Grab { x, y } => {
+            Input::Grab { x, y, grip } => {
                 if let Some(pet) = &mut self.pet {
-                    pet.grab(x, y);
+                    match grip {
+                        Some(grip) => pet.grab_by(x, y, grip),
+                        None => pet.grab(x, y),
+                    }
                 }
             }
             Input::Carry { x, y } => {
@@ -347,16 +372,8 @@ impl Roaming {
         });
         let view = pet.step(scene, mind);
         let screen = (scene.width, scene.height);
-        let frame = match view.stage {
-            Some(stage) => Frame::spanning(stage, screen),
-            None => Frame::around(
-                view.x,
-                view.y,
-                size.height,
-                screen,
-                self.chat.then(|| self.chat_height.unwrap_or(0)),
-            ),
-        };
+        let chat = self.chat.then(|| self.chat_height.unwrap_or(0));
+        let frame = Frame::for_view(&view, size.height, screen, chat);
         Some(Shown {
             pet: PetView {
                 x: view.x - frame.left,
@@ -430,7 +447,10 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
         };
         if let Some(input) = input {
             // Follow the mouse at once rather than at the next step.
-            let carried = matches!(input, Input::Carry { .. } | Input::ChatHeight { .. });
+            let carried = matches!(
+                input,
+                Input::Grab { .. } | Input::Carry { .. } | Input::Drop | Input::ChatHeight { .. }
+            );
             roaming.hear(input);
             if !carried {
                 continue;
@@ -633,8 +653,15 @@ pub fn show_character(app: &AppHandle, paths: &Paths, id: &str) {
 }
 
 #[tauri::command]
-pub fn pet_grab(link: State<'_, PetLink>, x: f64, y: f64) {
-    link.tell(Input::Grab { x, y });
+pub fn pet_grab(
+    link: State<'_, PetLink>,
+    x: f64,
+    y: f64,
+    grip_x: Option<f64>,
+    grip_y: Option<f64>,
+) {
+    let grip = grip_x.zip(grip_y);
+    link.tell(Input::Grab { x, y, grip });
 }
 
 #[tauri::command]
@@ -800,6 +827,44 @@ mod tests {
         // A short chat never makes the window smaller than usual.
         let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(10));
         assert_eq!(frame.height, CHATTING_HEIGHT as i32);
+    }
+
+    #[test]
+    fn a_carried_pet_has_the_whole_screen_and_the_window_stays_put() {
+        let scene = Scene {
+            width: SCREEN.0,
+            height: SCREEN.1,
+            ..Scene::default()
+        };
+        let mut pet = Pet::sized(&scene, 7, Size::ROBOT);
+        let walking = pet.step(&scene, Mind::Free);
+        let roaming = Frame::for_view(&walking, Size::ROBOT.height, SCREEN, None);
+        assert_eq!(roaming.width, BOX_WIDTH as i32);
+        pet.grab(f64::from(walking.x), f64::from(walking.y) - 40.0);
+        let mut frames = Vec::new();
+        for (x, y) in [
+            (10.0, 60.0),
+            (960.0, 540.0),
+            (1910.0, 1070.0),
+            (1500.0, 5.0),
+        ] {
+            pet.carry(x, y);
+            let held = pet.step(&scene, Mind::Free);
+            frames.push(Frame::for_view(&held, Size::ROBOT.height, SCREEN, Some(0)));
+        }
+        let whole = Frame {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            below: true,
+            chat_room: CHAT_MIN,
+        };
+        assert!(frames.iter().all(|frame| *frame == whole), "{frames:?}");
+        pet.drop_down();
+        let falling = pet.step(&scene, Mind::Free);
+        let after = Frame::for_view(&falling, Size::ROBOT.height, SCREEN, None);
+        assert_eq!(after.width, BOX_WIDTH as i32);
     }
 
     #[test]
