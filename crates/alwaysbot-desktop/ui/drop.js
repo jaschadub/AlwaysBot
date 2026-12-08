@@ -57,7 +57,7 @@
         return { kind: "bytes", name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
       }
       if (NOT_TEXT.test(file.type) || BINARY.test(file.name)) {
-        return { refused: `I can only read text files and PDFs for now, not ${file.name}.` };
+        return { refused: `I can only read text files and PDFs with text in them for now, not ${file.name}.` };
       }
       if (file.size > MAX_FILE_BYTES) {
         return { refused: `${file.name} is too big for me to read.` };

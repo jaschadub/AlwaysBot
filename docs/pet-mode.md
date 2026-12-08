@@ -45,6 +45,25 @@ in it is turned away, and so are pictures and office documents for now. A link i
 kept as its address: the bot does not fetch pages, so a link cannot be
 summarized. The history keeps "Summarize notes.md", not the file itself.
 
+What it takes:
+
+| Dropped | What happens | Limit |
+| --- | --- | --- |
+| A plain text file of any kind: `.md`, `.txt`, code, `.csv`, `.json`, `.html`, `.log`, `.svg` and so on (any file that is UTF-8 text) | Summarize, Save to notes, or a question about it | 2 MB; the first ~24,000 characters are read |
+| A PDF with a text layer | Its words are read by AlwaysBot itself, then as above | 25 MB, 20 seconds to read |
+| Selected text from another program | As a text file; short text can also be remembered | ~24,000 characters |
+| A link from a browser | Save to notes, remember it, or a question; the page is not fetched | One address |
+
+Turned away, with a line saying why: pictures, scanned PDFs (no text in
+them), Word and other office files (`.docx`, `.odt`, `.xlsx`, `.pptx`),
+archives, programs, audio and video, text in an encoding other than UTF-8,
+folders, and anything over the size limit. When several files are
+dropped at once, only the first is taken. A local model only sees as much
+as its context holds: Ollama's default context is smaller than 24,000
+characters and it quietly drops the start of a longer prompt, so raise it
+(`OLLAMA_CONTEXT_LENGTH=16384` for the Ollama service) to have whole long
+files summarized.
+
 Long answers, such as a summary or a list of steps, go on the **Info
 Sheet**: the bot says one line and holds up a page, and a sheet of paper
 unrolls next to it with the whole answer, formatted. Read it, pin it on top

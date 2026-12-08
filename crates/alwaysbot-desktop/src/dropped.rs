@@ -6,8 +6,11 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-/// Files bigger than this are not read.
+/// PDFs bigger than this are not read.
 pub const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+/// Text files bigger than this are not read (the same as the page's own
+/// limit, so a file is treated alike however the desktop hands it over).
+pub const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
 /// How long reading a PDF may take before it is given up.
 const PDF_SECONDS: u64 = 20;
 
@@ -20,11 +23,14 @@ pub fn text_of(name: &str, bytes: &[u8]) -> Result<String, String> {
     let text = if is_pdf(bytes) {
         pdf_text(name, bytes.to_vec())?
     } else {
+        if bytes.len() > MAX_TEXT_BYTES {
+            return Err(format!("{name} is too big for me to read."));
+        }
         match std::str::from_utf8(bytes) {
             Ok(text) if !text.contains('\0') => text.to_string(),
             _ => {
                 return Err(format!(
-                    "I can only read text files and PDFs for now, not {name}."
+                    "I can only read text files and PDFs with text in them for now, not {name}."
                 ))
             }
         }
