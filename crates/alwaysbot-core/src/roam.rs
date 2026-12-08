@@ -893,6 +893,9 @@ impl Pet {
         if self.act != Act::Held {
             return;
         }
+        // Carried up against the top of the screen, it may have been held
+        // partly above it.
+        self.y = self.y.max(self.size.height);
         self.start_falling();
         let (vx, vy) = (finite(vx), finite(vy));
         if self.extras.stunts && vx.hypot(vy) >= THROW_SPEED {
@@ -1052,9 +1055,15 @@ impl Pet {
             self.fall_speed = self.fall_speed.abs() * BOUNCE;
         }
         self.drift *= AIR_DRAG;
-        self.x += self.drift * STEP;
         let half = self.size.width / 2.0;
         let (low, high) = (half, (scene.width - half).max(half));
+        // Let go below the floor, it is down at once.
+        if self.y >= scene.floor(self.size) {
+            self.x = self.x.clamp(low, high);
+            self.land_if_down(before, ledges, scene);
+            return;
+        }
+        self.x += self.drift * STEP;
         if self.x <= low || self.x >= high {
             self.x = self.x.clamp(low, high);
             if self.drift.abs() >= SMACK_SPEED {
@@ -2360,6 +2369,34 @@ mod tests {
         let views = until_down(&mut pet, &scene);
         assert!(views.iter().all(|v| v.act == "fall" || v.act == "land"));
         assert_eq!(views.last().unwrap().x, 1200);
+    }
+
+    #[test]
+    fn however_it_is_let_go_it_stays_on_the_screen() {
+        let scene = screen(vec![window(1, 300.0, 500.0, 700.0, 300.0)]);
+        let speeds = [-1e9, -5000.0, -900.0, 0.0, 300.0, 2600.0, 1e9, f64::NAN];
+        let places = [
+            (0.0, 0.0),
+            (1920.0, 1080.0),
+            (-500.0, 2000.0),
+            (960.0, 100.0),
+        ];
+        for (seed, &(x, y)) in (1..).zip(&places) {
+            for &vx in &speeds {
+                for &vy in &speeds {
+                    let mut pet = carried_to(&scene, seed, x, y);
+                    pet.let_go(vx, vy);
+                    let views = until_down(&mut pet, &scene);
+                    for view in &views {
+                        let half = (Size::ROBOT.width / 2.0) as i32;
+                        assert!((half..=1920 - half).contains(&view.x), "{view:?}");
+                        assert!(f64::from(view.y) >= Size::ROBOT.height, "{view:?}");
+                        assert!(view.y <= 1080, "{view:?}");
+                    }
+                    assert!(matches!(views.last().unwrap().act, "land" | "tada"));
+                }
+            }
+        }
     }
 
     #[test]

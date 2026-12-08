@@ -105,6 +105,12 @@ On Hyprland the pet is a layer surface with the namespace `alwaysbot-pet`,
 so `layerrule`s can match it; window rules do not. On X11 it needs a
 compositor for the see-through parts.
 
+While you carry the pet its window covers the whole screen, so the pet
+stays exactly under the pointer. If the desktop does not let the window
+grow, the terminal says so once and the pet is carried in a smaller window
+that catches up with it instead. To see what the pet's window does while
+you carry it, start the app with `ALWAYSBOT_PET_DEBUG=1`.
+
 Without a graphics card doing the drawing the roaming pet costs about a third
 of a CPU core, against about a fifth for the face in its window, so switch it
 back when you need the power. Pet mode is new: it has been tried on Sway and

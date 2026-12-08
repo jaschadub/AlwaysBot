@@ -101,17 +101,18 @@
     if (frames.length > 4) frames.shift();
   }
 
+  // How far a frame's size is from the window's: a desktop with a
+  // fractional scale may give the window a pixel more or less than asked.
+  const sizeGap = (frame) =>
+    Math.abs(frame.width - window.innerWidth) + Math.abs(frame.height - window.innerHeight);
+  const SIZE_SLACK = 8;
+
   function windowNow() {
+    let best = frames.at(-1);
     for (let i = frames.length - 1; i >= 0; i -= 1) {
-      const frame = frames[i];
-      if (
-        Math.abs(frame.width - window.innerWidth) < 1 &&
-        Math.abs(frame.height - window.innerHeight) < 1
-      ) {
-        return frame;
-      }
+      if (sizeGap(frames[i]) < sizeGap(best)) best = frames[i];
     }
-    return frames.at(-1);
+    return best && sizeGap(best) <= SIZE_SLACK ? best : frames.at(-1);
   }
 
   let told = null;
@@ -145,6 +146,7 @@
     pet.hidden = next.hidden;
     drawFace();
     pet.style.transform = `translate(${next.x - petWidth / 2}px, ${next.y - petHeight}px)`;
+    if (next.act === "held") drawHeld();
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
     drawChute(next.hidden ? null : next.chute, next.tilt ?? 0);
@@ -528,6 +530,42 @@
   let press = null;
   let carryFrame = 0;
   let carryTo = null;
+  // ALWAYSBOT_PET_DEBUG=1 has the page say what it sees, on the terminal.
+  let debug = false;
+  const note = (text) => debug && call("pet_log", { text });
+  invoke("pet_log", { text: null })
+    .then((on) => (debug = Boolean(on)))
+    .catch(() => {});
+  const sizes = () =>
+    frames.map((f) => `${f.width}x${f.height}@${f.left},${f.top}`).join(" ");
+
+  // A carried pet is drawn where the pointer is in the window, by the
+  // grip, whatever the page believes about where the window is: then it
+  // cannot slip out of the hand, and it shows wherever the window does.
+  function drawHeld() {
+    if (!press?.moved || !press.client) return;
+    const x = press.client.x - press.grip.x;
+    const y = press.client.y - press.grip.y;
+    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)`;
+  }
+
+  // Once the pet is picked up its window should grow to the screen. Where
+  // it has not, soon after, Rust is told to carry it in its small window,
+  // which follows it about, instead.
+  let carriedSmall = false;
+
+  function checkGrown() {
+    if (!press?.moved || carriedSmall) return;
+    const whole = frames.at(-1);
+    const grown = whole && whole.width > 400 && sizeGap(whole) <= SIZE_SLACK;
+    note(`check after pickup: window ${window.innerWidth}x${window.innerHeight}, frames ${sizes()}`);
+    if (!grown) {
+      carriedSmall = true;
+      call("pet_hold_small", {
+        detail: `asked ${whole ? `${whole.width}x${whole.height}` : "nothing"}, got ${window.innerWidth}x${window.innerHeight}`,
+      });
+    }
+  }
 
   pet.addEventListener("mousedown", (event) => {
     if (event.button !== 0 || !view) return;
@@ -560,14 +598,18 @@
     }
     const point = onScreen(event.clientX, event.clientY, press.last);
     press.last = point;
+    press.client = { x: event.clientX, y: event.clientY };
     press.trail.push({ ...point, t: event.timeStamp });
     if (press.trail.length > 12) press.trail.shift();
     if (!press.moved) {
       if (Math.hypot(point.x - press.at.x, point.y - press.at.y) < 4) return;
       press.moved = true;
+      note(`picked up at ${Math.round(point.x)},${Math.round(point.y)}, window ${window.innerWidth}x${window.innerHeight}, frames ${sizes()}`);
       call("pet_grab", { x: point.x, y: point.y, gripX: press.grip.x, gripY: press.grip.y });
       call("touch");
+      setTimeout(checkGrown, 200);
     }
+    drawHeld();
     carryTo = point;
     if (!carryFrame) {
       carryFrame = requestAnimationFrame(() => {
@@ -578,22 +620,37 @@
   });
 
   // How fast the pointer was moving at the end, in pixels a second: over
-  // its last tenth of a second or so, and nothing if it had stopped.
+  // its last tenth of a second or so, and nothing if it had stopped. Where
+  // the window is carried small and jumps to keep up with the pet, a point
+  // or two may be read against the wrong place of the window; a step faster
+  // than any hand moves is such a misreading and is left out, so it cannot
+  // fling the pet.
   const THROW_WINDOW_MS = 100;
   const STOPPED_MS = 60;
+  const FASTEST_HAND = 8000;
 
   function speedAtEnd(trail, now) {
     const last = trail.at(-1);
     if (!last || now - last.t > STOPPED_MS) return { vx: 0, vy: 0 };
-    const first = trail.find((p) => last.t - p.t <= THROW_WINDOW_MS) ?? last;
-    const seconds = (last.t - first.t) / 1000;
-    if (seconds < 0.01) return { vx: 0, vy: 0 };
-    return { vx: (last.x - first.x) / seconds, vy: (last.y - first.y) / seconds };
+    let [dx, dy, ms] = [0, 0, 0];
+    for (let i = 1; i < trail.length; i += 1) {
+      const [from, to] = [trail[i - 1], trail[i]];
+      const step = to.t - from.t;
+      if (last.t - from.t > THROW_WINDOW_MS || step <= 0) continue;
+      const moved = Math.hypot(to.x - from.x, to.y - from.y);
+      if ((moved / step) * 1000 > FASTEST_HAND) continue;
+      dx += to.x - from.x;
+      dy += to.y - from.y;
+      ms += step;
+    }
+    if (ms < 10) return { vx: 0, vy: 0 };
+    return { vx: (dx / ms) * 1000, vy: (dy / ms) * 1000 };
   }
 
   function letGo(event) {
     const moved = press.moved;
     const speed = speedAtEnd(press.trail, event?.timeStamp ?? performance.now());
+    if (moved) note(`let go at ${Math.round(press.last.x)},${Math.round(press.last.y)}, window ${window.innerWidth}x${window.innerHeight}, speed ${Math.round(speed.vx)},${Math.round(speed.vy)}`);
     press = null;
     carryTo = null;
     if (moved) call("pet_drop", speed);
@@ -719,6 +776,13 @@
   listen("pet", (event) => place(event.payload));
   // The window got to its new place and size: draw the pet for it.
   window.addEventListener("resize", () => {
+    if (press?.moved && press.last) {
+      // The pointer's place in the window changed with the window; until
+      // the next move, work it out from the screen.
+      const frame = windowNow();
+      if (frame) press.client = { x: press.last.x - frame.left, y: press.last.y - frame.top };
+      note(`window now ${window.innerWidth}x${window.innerHeight}`);
+    }
     if (told) place(told);
   });
   listen("face", (event) => showFace(event.payload));
