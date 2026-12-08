@@ -116,7 +116,7 @@ fn sha_ok(text: &str) -> bool {
 }
 
 fn file_name_ok(name: &str) -> bool {
-    name == MANIFEST || character::picture_name_ok(name)
+    name == MANIFEST || name == crate::moves::MOVES || character::picture_name_ok(name)
 }
 
 impl Index {
@@ -401,8 +401,9 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
-            "files the manifest does not use: {} (only README, LICENSE and {PREVIEW} may sit beside it)",
-            unused.join(", ")
+            "files the manifest does not use: {} (only {}, README, LICENSE and {PREVIEW} may sit beside it)",
+            unused.join(", "),
+            crate::moves::MOVES
         ));
     }
     // Only one preview name, so the store's list knows where to look.
@@ -532,7 +533,8 @@ pub fn install(
     let staging = work.join(id);
     fs::create_dir(&staging)?;
     for (name, bytes) in downloaded {
-        // `verify` allowed only the manifest and plain picture names.
+        // `verify` allowed only the manifest, moves.toml and plain picture
+        // names.
         fs::write(staging.join(name), bytes)?;
     }
     if let Err(problems) = Pack::load(&staging).and_then(|loaded| {
