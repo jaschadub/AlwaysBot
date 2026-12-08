@@ -56,12 +56,31 @@ push-to-talk, spoken replies, hands-free and talking over, each marked ready
 or with what it still needs, and has a microphone test: a level bar and what
 the bot heard when you say something.
 
-The face, its chat and the settings are light or dark as your desktop is
-set, and follow a change at once. The choice is read from the GNOME interface
-settings (`color-scheme`, else a GTK theme with "dark" in its name), which
-Ubuntu's Appearance settings write; elsewhere set it with `gsettings set
-org.gnome.desktop.interface color-scheme prefer-light` (or `prefer-dark`).
-With nothing chosen it stays dark.
+### Light, dark and the accent colour
+
+The face, its chat, the pet's chat and the settings are light or dark as
+your desktop is set, and follow a change at once. The choice is read from
+the GNOME interface settings (`color-scheme`, else a GTK theme with "dark"
+in its name), which Ubuntu's Appearance settings write; elsewhere set it
+with `gsettings set org.gnome.desktop.interface color-scheme prefer-light`
+(or `prefer-dark`). With nothing chosen it stays dark. To keep AlwaysBot
+light or dark whatever the desktop says, pick it under **Look** in the
+settings, or set `theme = "light"` (or `"dark"`, `"system"`) under `[bot]`.
+
+The **accent colour** tints your side of the chat, the Send button,
+highlighted words and the face's resting glow, in the window and in pet
+mode. Pick one of six (teal, blue, violet, pink, orange, green) or keep
+**the character's colour**, the default: a character pack can bring its
+own (Ferris is orange, the cat pink; one without stays teal). In the file
+it is `accent = "violet"` under `[bot]`, or `"character"`. There is no free
+colour picker: AlwaysBot makes the light and dark tints from the colour
+itself and keeps every text on them at a contrast of at least 4.5:1, so no
+choice makes the chat hard to read. The amber label on answers that left
+this computer is never tinted, so no colour can hide it. Moods still colour
+the eyes as before.
+
+Both settings are left out of the file while they are at their defaults,
+so older versions of AlwaysBot still read it.
 
 Only the head, its caption and the speech bubble take clicks; the see-through
 area around them lets clicks through to the window underneath.

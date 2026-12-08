@@ -121,6 +121,7 @@ crouch = 7                      # optional: pixels a crouching pet sinks
 
 [colors]                        # optional named colours for `fill`
 shell = "#16181f"
+accent = "#f74c00"              # optional: the chat's colour (see below)
 [colors.light]                  # optional: other values on light desktops
 shell = "#eef1f6"
 
@@ -167,6 +168,18 @@ have a parent, and is always drawn over the other parts.
 Dark parts vanish on dark desktops: give them `shadow = true` or
 `edge = true` (on a picture the edge follows the drawing's outline), or a light version under `[colors.light]` and check both
 looks.
+
+**The chat's colour.** A colour named `accent` in `[colors]` is the
+character's suggestion for the chat: users who keep "the character's
+colour" (the default) get their side of the chat, the buttons and the
+face's resting glow in it. Pick the colour the character is known by, such
+as Ferris's orange. It is an ordinary named colour (`#rrggbb`, and a part
+may `fill` with it too), so versions of AlwaysBot from before accents load
+the pack as before. You do not have to make it readable: AlwaysBot makes
+light and dark tints from it that keep text at a contrast of at least
+4.5:1, and leaves the amber "left this computer" label alone. An optional
+`accent` under `[colors.light]` is used as the starting point on light
+desktops. Without one, the character's colour is AlwaysBot's teal.
 
 ## 6. Give it moves of its own (optional)
 

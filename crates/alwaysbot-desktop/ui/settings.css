@@ -5,6 +5,7 @@
   --text: #e8eaf0;
   --dim: #8a90a0;
   --accent: #5fd6e6;
+  --on-accent: #0e2023;
   --bad: #ff8a8a;
   --field: #14161c;
   color-scheme: dark;
@@ -149,7 +150,7 @@ footer {
   border: 0;
   border-radius: 8px;
   background: var(--accent);
-  color: #10222a;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -264,6 +265,50 @@ div[hidden] {
   color: var(--bad);
 }
 
+/* The accent picker: a swatch for each colour. */
+.label {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.accents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.accents label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text);
+  cursor: pointer;
+}
+.accents label:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.accents input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.accents label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--swatch, var(--accent));
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 25%);
+}
+
 /* Light desktops (see theme.js). */
 :root[data-theme="light"] {
   --bg: #f3f4f8;
@@ -271,7 +316,8 @@ div[hidden] {
   --line: #d3d7e0;
   --text: #1d2130;
   --dim: #5d6474;
-  --accent: #128596;
+  --accent: #136f7c;
+  --on-accent: #ffffff;
   --bad: #c62828;
   --field: #ffffff;
   color-scheme: light;

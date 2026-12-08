@@ -30,8 +30,9 @@ stays open until you close it or click the pet again. Drag the small handle
 on the chat's free edge (the top when the chat is above the pet, the bottom
 when it is below) to make it taller or shorter, up to the edge of the screen;
 double-click the handle for the usual size. The height is remembered in
-`pet-chat-height` in AlwaysBot's folder. The pet follows the desktop's light
-or dark setting like the window does.
+`pet-chat-height` in AlwaysBot's folder. The pet's chat is light or dark and
+takes the accent colour like the window does (see
+[Light, dark and the accent colour](desktop.md#light-dark-and-the-accent-colour)).
 
 How active it is is up to you: the "How active" slider in the settings
 window's Pet section (or `pet_activity = 1` to `5` under `[bot]` in the
