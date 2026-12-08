@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
-use alwaysbot_brain::converse::{summarise_session, take_turn_as, TurnError};
+use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
 use alwaysbot_core::approval::{self, Held, Said, Standing};
 use alwaysbot_core::commands;
@@ -358,7 +358,9 @@ fn deliver(
 ) {
     presence.on_reply(event);
     if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
-        link.say(sentence);
+        if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
+            link.say(&words);
+        }
     }
     if let Some(line) = chat_line(name, event) {
         emit(Update::Chat(line));
@@ -778,10 +780,15 @@ fn use_held(
     paths: &Paths,
     config: &Config,
     memory: &Memory,
+    sheet_for: &mut Option<String>,
     emit: &mut impl FnMut(Update),
 ) -> Option<(String, String)> {
     emit(Update::Chat(ChatEvent::LetGo));
-    if let Some(request) = item.request(&action) {
+    let sheet = config.bot.info_sheet;
+    if let Some(request) = item.request(&action, sheet) {
+        // A summary goes on the Info Sheet whole.
+        *sheet_for =
+            (sheet && action == Action::Summarize).then(|| format!("Summary of {}", item.label()));
         return Some(request);
     }
     let note = |text: String| Update::Chat(ChatEvent::Note { text });
@@ -926,21 +933,24 @@ pub async fn run(
     let mut said_so_far: Option<String> = None;
     // Something dropped on the bot that it holds until told what to do.
     let mut holding: Option<Handed> = None;
+    // The Info Sheet title the next reply goes under, such as a summary.
+    let mut sheet_for: Option<String> = None;
     let mut listened_on = 0u8;
-    let ask = |text: String, stored: String| -> Turn<'_> {
+    let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
             // counts from now on.
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
-            take_turn_as(
+            take_turn_with(
                 brain.get(),
                 memory,
                 &live,
                 session,
                 &text,
                 &stored,
+                sheet.as_deref(),
                 |event| {
                     let _ = sink.send(event.clone());
                 },
@@ -997,6 +1007,7 @@ pub async fn run(
                         paths,
                         config,
                         memory,
+                        &mut sheet_for,
                         &mut emit,
                     ) {
                         Some(request) => request,
@@ -1008,7 +1019,7 @@ pub async fn run(
                 emit(Update::Chat(ChatEvent::You {
                     text: shown.clone(),
                 }));
-                turn = Some(ask(sent, shown));
+                turn = Some(ask(sent, shown, sheet_for.take()));
                 spoken_turn = false;
             }
             continue;
@@ -1354,6 +1365,7 @@ pub async fn run(
                                 paths,
                                 config,
                                 memory,
+                                &mut sheet_for,
                                 &mut emit,
                             ) {
                                 Some(request) => request,
@@ -1365,7 +1377,7 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
                         }));
-                        turn = Some(ask(sent, shown));
+                        turn = Some(ask(sent, shown, sheet_for.take()));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -1696,6 +1708,7 @@ pub async fn run(
                             paths,
                             config,
                             memory,
+                            &mut sheet_for,
                             &mut emit,
                         ) {
                             Some(request) => request,
@@ -1706,7 +1719,7 @@ pub async fn run(
                     emit(Update::Chat(ChatEvent::You {
                         text: shown.clone(),
                     }));
-                    turn = Some(ask(sent, shown));
+                    turn = Some(ask(sent, shown, sheet_for.take()));
                 }
                 Some(Command::Catch(item)) => {
                     presence.touch();
@@ -1733,13 +1746,13 @@ pub async fn run(
                     };
                     presence.touch();
                     if let Some((shown, sent)) =
-                        use_held(&item, action, paths, config, memory, &mut emit)
+                        use_held(&item, action, paths, config, memory, &mut sheet_for, &mut emit)
                     {
                         presence.asked();
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
                         }));
-                        turn = Some(ask(sent, shown));
+                        turn = Some(ask(sent, shown, sheet_for.take()));
                     }
                 }
                 Some(Command::Open(id)) => {
@@ -2172,7 +2185,7 @@ mod tests {
         assert!(chat.contains(&ChatEvent::You {
             text: "Summarize trip.md".to_string()
         }));
-        assert!(chat.contains(&ChatEvent::Bot {
+        assert!(chat.contains(&ChatEvent::SheetText {
             text: "It is a packing list.".to_string()
         }));
         // The history keeps the short line, not the whole file.
@@ -2241,6 +2254,52 @@ mod tests {
             text: "Reminder: water the plants.".to_string()
         }));
         assert!(Reminders::load(&bench.paths.reminders()).waiting.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_summary_goes_on_the_sheet_whole_and_only_one_line_is_said() {
+        static REPLIES: [&str; 1] =
+            ["[neutral] # Trip plan\n\n- Leave **Friday** at eight\n- Bring the camp stove"];
+        let bench = bench();
+        let brain = Scripted(&REPLIES);
+        let file = Handed::new(
+            handed::Kind::File {
+                name: "trip.md".to_string(),
+            },
+            "- socks\n- tent",
+        )
+        .unwrap();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Catch(file)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Choose("summarize".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let said: Vec<_> = chat
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Bot { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Here it is, on the Info Sheet."], "{chat:?}");
+        assert!(chat.contains(&ChatEvent::Sheet {
+            title: "Summary of trip.md".to_string()
+        }));
+        let sheet: String = chat
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::SheetText { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sheet,
+            "# Trip plan\n\n- Leave **Friday** at eight\n- Bring the camp stove"
+        );
     }
 
     #[tokio::test]

@@ -40,6 +40,10 @@
         const node = el("em");
         inline(node, italic.slice(1, -1), onLink);
         parent.append(node);
+      } else if (link && !onLink) {
+        // Where links cannot be opened, the address is shown as text.
+        const close = link.indexOf("](");
+        parent.append(`${link.slice(1, close)} (${link.slice(close + 2, -1)})`);
       } else if (link) {
         const close = link.indexOf("](");
         const label = link.slice(1, close);
@@ -171,5 +175,19 @@
     endParagraph();
   }
 
-  window.AlwaysBotMarkdown = { render };
+  // A reply in the chat arrives a sentence at a time, its line breaks
+  // gone; a sentence that starts a heading, a list item, a quote or a rule
+  // starts a new line again. `add` keeps the reply's text with its node
+  // and draws it again; links show their address and open nothing.
+  const BLOCK = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|-{3,}$|\*{3,}$)/;
+  const replies = new WeakMap();
+  function add(node, sentence) {
+    const before = replies.get(node);
+    const text = before === undefined ? sentence : `${before}${BLOCK.test(sentence) ? "\n" : " "}${sentence}`;
+    replies.set(node, text);
+    render(node, text, null);
+    return text;
+  }
+
+  window.AlwaysBotMarkdown = { render, add };
 })();

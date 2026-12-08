@@ -80,6 +80,26 @@ pub async fn take_turn_as(
     session: &str,
     user_text: &str,
     stored_as: &str,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_with(
+        brain, memory, config, session, user_text, stored_as, None, on_event,
+    )
+    .await
+}
+
+/// [`take_turn_as`] whose whole reply goes on the Info Sheet under
+/// `sheet`, such as a summary of a file, when the Info Sheet is on. The
+/// bot says one line; the sheet gets the reply as it is, Markdown and all.
+#[allow(clippy::too_many_arguments)]
+pub async fn take_turn_with(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    sheet: Option<&str>,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let now = Local::now();
@@ -122,6 +142,14 @@ pub async fn take_turn_as(
         });
     }
     let mut origin = None;
+    if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
+        let line = ReplyEvent::Sentence("Here it is, on the Info Sheet.".to_string());
+        let open = parser.open_sheet(title);
+        for event in [line, open] {
+            on_event(&event);
+            events.push(event);
+        }
+    }
 
     let egg = config
         .bot
@@ -154,9 +182,12 @@ pub async fn take_turn_as(
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {
+            // A handed file is looked up by its short line, not its whole
+            // text: that would pull in unrelated notes and crowd the
+            // model's context.
             notes::look_up(
                 vaults,
-                user_text,
+                stored_as,
                 config.memory.note_excerpts,
                 config.memory.note_excerpt_chars,
                 RECENT_NOTES_IN_PROMPT,

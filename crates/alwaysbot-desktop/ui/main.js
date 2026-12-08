@@ -195,17 +195,16 @@
         addLine("you", event.text);
         logView.jump();
         break;
-      case "bot":
-        if (streaming) {
-          streaming.textContent += ` ${event.text}`;
-          logView.update();
-        } else {
-          streaming = addLine("bot", event.text);
-        }
-        bubble.textContent = streaming.textContent;
+      case "bot": {
+        if (!streaming) streaming = addLine("bot", "");
+        // Markdown in the reply is shown formatted, built from DOM nodes.
+        const text = window.AlwaysBotMarkdown.add(streaming, event.text);
+        window.AlwaysBotMarkdown.render(bubble, text, null);
+        logView.update();
         bubbleView.update();
         markBubble();
         break;
+      }
       case "note":
         streaming = null;
         addLine("note", `(${event.text})`);

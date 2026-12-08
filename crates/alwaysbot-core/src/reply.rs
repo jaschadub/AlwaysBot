@@ -60,6 +60,9 @@ pub struct ReplyParser {
     sheets: bool,
     /// Characters written to the Info Sheet so far; `None` before it opens.
     on_sheet: Option<usize>,
+    /// The sheet was opened before the reply began, and tags such as a
+    /// mood at its very start are still being taken off.
+    leading: bool,
 }
 
 impl ReplyParser {
@@ -73,6 +76,39 @@ impl ReplyParser {
         Self {
             sheets: on,
             ..Self::default()
+        }
+    }
+
+    /// Opens the Info Sheet before the reply begins: the whole reply goes on
+    /// it, as it is, apart from tags at its very start (a mood is kept).
+    pub fn open_sheet(&mut self, title: &str) -> ReplyEvent {
+        self.sheets = true;
+        self.on_sheet = Some(0);
+        self.leading = true;
+        ReplyEvent::Sheet(title.chars().take(MAX_SHEET_TITLE).collect())
+    }
+
+    /// Takes tags off the start of a reply that goes on the sheet. Returns
+    /// false while it cannot tell yet whether more of a tag is coming.
+    fn take_leading_tags(&mut self, out: &mut Vec<ReplyEvent>) -> bool {
+        loop {
+            let rest = self.pending.trim_start();
+            if !rest.starts_with('[') {
+                self.pending = rest.to_string();
+                return true;
+            }
+            match rest.find(']') {
+                Some(end) if end <= 40 => {
+                    if let Ok(mood) = rest[1..end].trim().parse::<Mood>() {
+                        out.push(ReplyEvent::Mood(mood));
+                    }
+                    self.pending = rest[end + 1..].to_string();
+                }
+                // Not a tag after all, such as a Markdown link.
+                Some(_) => return true,
+                None if rest.len() > 40 => return true,
+                None => return false,
+            }
         }
     }
 
@@ -93,6 +129,16 @@ impl ReplyParser {
     /// Feeds the next chunk of streamed text and returns what it completed.
     pub fn push(&mut self, chunk: &str) -> Vec<ReplyEvent> {
         let mut out = Vec::new();
+        if self.leading {
+            self.pending.push_str(chunk);
+            if !self.take_leading_tags(&mut out) {
+                return out;
+            }
+            self.leading = false;
+            let text = std::mem::take(&mut self.pending);
+            self.feed_sheet(&text, &mut out);
+            return out;
+        }
         if self.on_sheet.is_some() {
             // Everything after the sheet's tag belongs to the sheet, as it is.
             self.feed_sheet(chunk, &mut out);
@@ -136,6 +182,10 @@ impl ReplyParser {
     /// Flushes whatever is left once the stream has ended.
     pub fn finish(&mut self) -> Vec<ReplyEvent> {
         let mut out = Vec::new();
+        if self.leading {
+            self.take_leading_tags(&mut out);
+            self.leading = false;
+        }
         let pending = std::mem::take(&mut self.pending);
         if self.on_sheet.is_some() {
             self.feed_sheet(&pending, &mut out);
@@ -264,6 +314,62 @@ pub fn stored_text(events: &[ReplyEvent]) -> String {
         text.push_str(sheet.trim_end());
     }
     text.trim().to_string()
+}
+
+/// A sentence as it should be said: Markdown marks taken off (a heading's
+/// #, a list's bullet, bold and code marks, a link's address), and `None`
+/// for a line with nothing to say, such as a rule or a code fence.
+pub fn speakable(sentence: &str) -> Option<String> {
+    let mut text = sentence.trim();
+    if text.starts_with("```")
+        || text
+            .chars()
+            .all(|c| matches!(c, '-' | '*' | '_' | '=' | ' '))
+    {
+        return None;
+    }
+    text = text.trim_start_matches('#').trim_start();
+    text = text.strip_prefix("> ").unwrap_or(text);
+    for bullet in ["- ", "* ", "+ "] {
+        if let Some(rest) = text.strip_prefix(bullet) {
+            text = rest;
+        }
+    }
+    // "1. " starts a numbered item; a number alone ("3.") is left.
+    if let Some(at) = text.find(['.', ')']) {
+        if at > 0
+            && at <= 3
+            && text[..at].chars().all(|c| c.is_ascii_digit())
+            && text[at + 1..].starts_with(' ')
+        {
+            text = text[at + 1..].trim_start();
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        // [label](address) is said as its label.
+        let tail = &rest[open..];
+        match (tail.find("]("), tail.find(')')) {
+            (Some(mid), Some(close)) if mid < close => {
+                out.push_str(&rest[..open]);
+                out.push_str(&tail[1..mid]);
+                rest = &tail[close + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out
+        .replace("**", "")
+        .replace('`', "")
+        .replace(" *", " ")
+        .replace("* ", " ");
+    let out = out.trim_matches('*').trim().to_string();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Joins the sentences of `events` back into display text.
@@ -398,6 +504,44 @@ mod tests {
             parse_all("Here it is. [sheet: Notes] First point. Second point."),
             vec![s("Here it is."), s("First point."), s("Second point.")]
         );
+    }
+
+    #[test]
+    fn a_sheet_opened_first_takes_the_whole_reply_but_its_mood() {
+        let mut p = ReplyParser::with_sheet(true);
+        assert_eq!(
+            p.open_sheet("Summary of a.md"),
+            ReplyEvent::Sheet("Summary of a.md".to_string())
+        );
+        let mut events = p.push("[hap");
+        events.extend(p.push("py] # Ombuntu\n\n**Pinned** [docs](https://x.org)."));
+        events.extend(p.finish());
+        assert_eq!(
+            events,
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                ReplyEvent::SheetText("# Ombuntu\n\n**Pinned** [docs](https://x.org).".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn markdown_marks_are_not_said() {
+        assert_eq!(speakable("## 🛡 Security").as_deref(), Some("🛡 Security"));
+        assert_eq!(
+            speakable("*   **Strict Pinning:** Every download is `pinned`.").as_deref(),
+            Some("Strict Pinning: Every download is pinned.")
+        );
+        assert_eq!(
+            speakable("1. First, the [docs](https://x.org).").as_deref(),
+            Some("First, the docs.")
+        );
+        assert_eq!(
+            speakable("It costs 3.50 today.").as_deref(),
+            Some("It costs 3.50 today.")
+        );
+        assert_eq!(speakable("---"), None);
+        assert_eq!(speakable("***"), None);
     }
 
     #[test]

@@ -570,7 +570,7 @@ input:focus-visible {
   gap: 6px;
   user-select: text;
 }
-#log li {
+#log > li {
   max-width: 88%;
   padding: 6px 10px;
   border-radius: 12px;
@@ -1151,4 +1151,56 @@ input:focus-visible {
 #head .envelope .tag {
   left: auto;
   right: calc(100% + 8px);
+}
+
+/* Markdown in a reply, kept compact in the chat and the bubble. */
+#log li.bot > :first-child,
+#say > :first-child,
+#bubble > :first-child {
+  margin-top: 0;
+}
+#log li.bot > :last-child,
+#say > :last-child,
+#bubble > :last-child {
+  margin-bottom: 0;
+}
+#log li.bot :is(p, ul, ol, blockquote, pre),
+#say :is(p, ul, ol, blockquote, pre),
+#bubble :is(p, ul, ol, blockquote, pre) {
+  margin: 0 0 0.4em;
+}
+#log li.bot :is(h1, h2, h3, h4, h5, h6),
+#say :is(h1, h2, h3, h4, h5, h6),
+#bubble :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0.5em 0 0.2em;
+  font-size: 1em;
+}
+#log li.bot :is(ul, ol),
+#say :is(ul, ol),
+#bubble :is(ul, ol) {
+  padding-left: 1.2em;
+}
+#log li.bot code,
+#say code,
+#bubble code {
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgb(127 127 127 / 18%);
+  font-size: 0.92em;
+}
+#log li.bot li,
+#say li,
+#bubble li {
+  margin: 0 0 0.15em;
+}
+#log li.bot,
+#say,
+#bubble {
+  white-space: normal;
+}
+#log li.bot pre,
+#say pre,
+#bubble pre {
+  overflow-x: auto;
+  white-space: pre;
 }

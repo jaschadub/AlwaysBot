@@ -34,6 +34,7 @@
   const input = document.getElementById("input");
   const sendButton = document.getElementById("send");
   const talkButton = document.getElementById("talk");
+  const stopButton = document.getElementById("stop");
   const muteButton = document.getElementById("mute");
   const dndButton = document.getElementById("dnd");
 
@@ -278,18 +279,17 @@
         addLine("you", event.text);
         logView.jump();
         break;
-      case "bot":
-        if (streaming) {
-          streaming.textContent += ` ${event.text}`;
-        } else {
-          streaming = addLine("bot", event.text);
-        }
-        say.textContent = streaming.textContent;
+      case "bot": {
+        if (!streaming) streaming = addLine("bot", "");
+        // Markdown in the reply is shown formatted, built from DOM nodes.
+        const text = window.AlwaysBotMarkdown.add(streaming, event.text);
+        window.AlwaysBotMarkdown.render(say, text, null);
         logView.update();
         showBubble();
         sayView.update();
         markSay();
         break;
+      }
       case "note":
         streaming = null;
         addLine("note", `(${event.text})`);
@@ -447,6 +447,8 @@
     dndButton.setAttribute("aria-pressed", String(Boolean(next.dnd)));
     busy = next.busy;
     stoppable = next.stoppable;
+    stopButton.hidden = !stoppable;
+    pet.title = stoppable ? "Click to stop" : "Click to talk, drag to carry";
     sendButton.textContent = busy ? "Stop" : "Send";
   }
 
@@ -486,6 +488,9 @@
     press = null;
     if (moved) {
       call("pet_drop");
+    } else if (stoppable && !chatOpen) {
+      // A click while it talks stops it; the next click opens the chat.
+      call("cancel");
     } else if (chatOpen) {
       closeChat();
     } else {
@@ -521,6 +526,7 @@
   });
 
   talkButton.addEventListener("click", () => call("talk"));
+  stopButton.addEventListener("click", () => call("cancel"));
   muteButton.addEventListener("click", () => call("toggle_mute"));
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
