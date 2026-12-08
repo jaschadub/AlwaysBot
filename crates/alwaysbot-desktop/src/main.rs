@@ -772,6 +772,8 @@ fn main() {
                 open_setup,
                 set_pet,
                 pet::pet_grab,
+                pet::pet_hold_small,
+                pet::pet_log,
                 pet::pet_carry,
                 pet::pet_drop,
                 pet::pet_panel,

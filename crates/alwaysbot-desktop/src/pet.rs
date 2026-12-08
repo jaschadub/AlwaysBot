@@ -49,6 +49,11 @@ const HEADROOM: i32 = 8;
 const CHAT_EXTRA: i32 = 8 + HEADROOM + 12;
 /// The chat panel can be made no shorter than this by dragging.
 const CHAT_MIN: i32 = 150;
+/// The window that carries the pet where it cannot cover the screen, and
+/// how near its edge the pet may get before it moves.
+const CARRY_WIDTH: i32 = 720;
+const CARRY_HEIGHT: i32 = 600;
+const CARRY_MARGIN: i32 = 150;
 /// Taller than any screen: a chat this tall makes the window reach the
 /// screen's edge.
 const TALLEST_CHAT: i32 = 100_000;
@@ -129,6 +134,45 @@ impl Frame {
         }
     }
 
+    /// The window for a pet carried to `x`, `y` where the desktop would not
+    /// let the window grow to the whole screen (see [`Input::HoldSmall`]):
+    /// a box a good deal bigger than the pet, which stays put while the pet
+    /// is well inside it and jumps to centre it when it nears an edge. Each
+    /// move of the window is a moment where the page cannot tell where the
+    /// window is, so it should move seldom.
+    pub fn carrying(
+        x: i32,
+        y: i32,
+        pet_height: f64,
+        screen: (f64, f64),
+        last: Option<Frame>,
+    ) -> Self {
+        let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
+        let width = CARRY_WIDTH.min(screen_width.max(1));
+        let height = CARRY_HEIGHT.min(screen_height.max(1));
+        let pet_height = pet_height.round() as i32;
+        let margin = CARRY_MARGIN;
+        if let Some(last) = last {
+            let inside = (last.width, last.height) == (width, height)
+                && x - margin >= last.left
+                && x + margin <= last.left + last.width
+                && y - pet_height - margin >= last.top
+                && y + margin <= last.top + last.height;
+            if inside {
+                return last;
+            }
+        }
+        let middle = y - pet_height / 2;
+        Self {
+            left: (x - width / 2).clamp(0, (screen_width - width).max(0)),
+            top: (middle - height / 2).clamp(0, (screen_height - height).max(0)),
+            width,
+            height,
+            below: true,
+            chat_room: CHAT_MIN,
+        }
+    }
+
     /// A window over all of `stage`, for a stunt that takes the pet across
     /// the screen. It is sized once for the whole stunt.
     pub fn spanning(stage: Rect, screen: (f64, f64)) -> Self {
@@ -182,6 +226,9 @@ pub enum Input {
         y: f64,
     },
     Drop,
+    /// The pet's window did not grow to the screen when the pet was picked
+    /// up: carry it in its small window from now on.
+    HoldSmall,
     /// The chat bubble's place in the pet's window, while it shows.
     Panel(Option<Area>),
     /// The pet's chat is open.
@@ -255,6 +302,7 @@ struct Roaming {
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
+    hold_small: bool,
 }
 
 impl Roaming {
@@ -304,6 +352,7 @@ impl Roaming {
                     pet.drop_down();
                 }
             }
+            Input::HoldSmall => self.hold_small = true,
             Input::Panel(area) => self.panel = area,
             Input::Chat(open) => {
                 self.chat = open;
@@ -413,7 +462,12 @@ impl Roaming {
                 self.chat_height.unwrap_or(0)
             }
         });
-        let frame = Frame::for_view(&view, size.height, screen, chat);
+        let frame = if view.act == "held" && self.hold_small {
+            let last = self.shown.as_ref().map(|shown| shown.frame);
+            Frame::carrying(view.x, view.y, size.height, screen, last)
+        } else {
+            Frame::for_view(&view, size.height, screen, chat)
+        };
         Some(Shown {
             pet: PetView {
                 x: view.x - frame.left,
@@ -489,7 +543,11 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
             // Follow the mouse at once rather than at the next step.
             let carried = matches!(
                 input,
-                Input::Grab { .. } | Input::Carry { .. } | Input::Drop | Input::ChatHeight { .. }
+                Input::Grab { .. }
+                    | Input::Carry { .. }
+                    | Input::Drop
+                    | Input::HoldSmall
+                    | Input::ChatHeight { .. }
             );
             roaming.hear(input);
             if !carried {
@@ -514,6 +572,18 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
         };
         let last_frame = roaming.shown.as_ref().map(|shown| shown.frame);
         if last_frame != Some(shown.frame) {
+            if debugging() {
+                eprintln!(
+                    "Pet mode debug: window to {}x{} at {},{} ({}; screen {}x{})",
+                    shown.frame.width,
+                    shown.frame.height,
+                    shown.frame.left,
+                    shown.frame.top,
+                    shown.pet.act,
+                    roaming.scene.width,
+                    roaming.scene.height,
+                );
+            }
             place(&window, last_frame, shown.frame);
         }
         if roaming.shown.as_ref() != Some(&shown) {
@@ -715,6 +785,35 @@ pub fn pet_drop(link: State<'_, PetLink>) {
     link.tell(Input::Drop);
 }
 
+/// The page found that the window did not grow to the screen for a
+/// carried pet; `detail` says what it saw.
+#[tauri::command]
+pub fn pet_hold_small(link: State<'_, PetLink>, detail: String) {
+    eprintln!(
+        "Pet mode: the pet's window did not grow to the whole screen when picked up \
+         ({detail}); carrying it in its small window instead."
+    );
+    link.tell(Input::HoldSmall);
+}
+
+/// Whether the pet's page should report what it does, and the line it
+/// reports when it should.
+#[tauri::command]
+pub fn pet_log(text: Option<String>) -> bool {
+    let on = debugging();
+    if let (true, Some(text)) = (on, text) {
+        eprintln!("Pet mode debug: {text}");
+    }
+    on
+}
+
+/// `ALWAYSBOT_PET_DEBUG=1` prints where the pet's window goes and what the
+/// page sees while the pet is carried.
+fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ALWAYSBOT_PET_DEBUG").is_some_and(|v| v != "0"))
+}
+
 #[tauri::command]
 pub fn pet_panel(link: State<'_, PetLink>, area: Option<Area>) {
     link.tell(Input::Panel(area));
@@ -902,6 +1001,17 @@ mod tests {
             chat_room: CHAT_MIN,
         };
         assert!(frames.iter().all(|frame| *frame == whole), "{frames:?}");
+        // Where the window would not grow, a smaller one carries the pet; it
+        // stays put for small moves and catches up when the pet nears an edge.
+        let first = Frame::carrying(960, 540, Size::ROBOT.height, SCREEN, None);
+        assert_eq!((first.width, first.height), (CARRY_WIDTH, CARRY_HEIGHT));
+        let nudged = Frame::carrying(1000, 560, Size::ROBOT.height, SCREEN, Some(first));
+        assert_eq!(nudged, first);
+        let far = Frame::carrying(1500, 560, Size::ROBOT.height, SCREEN, Some(first));
+        assert_ne!(far, first);
+        assert!(far.left + CARRY_MARGIN <= 1500 && 1500 + CARRY_MARGIN <= far.left + far.width);
+        let corner = Frame::carrying(5, 1080, Size::ROBOT.height, SCREEN, Some(far));
+        assert_eq!((corner.left, corner.top + corner.height), (0, 1080));
         pet.drop_down();
         let falling = pet.step(&scene, Mind::Free);
         let after = Frame::for_view(&falling, Size::ROBOT.height, SCREEN, None);
