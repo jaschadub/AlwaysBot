@@ -40,6 +40,7 @@ nav = [
     { "Contributing" = "contributing.md" },
     { "Roadmap" = "roadmap.md" },
   ] },
+  { "Character store" = "https://characters.alwaysbot.org/" },
   { "alwaysbot.org" = "https://alwaysbot.org/" },
 ]
 extra_css = ["stylesheets/extra.css"]

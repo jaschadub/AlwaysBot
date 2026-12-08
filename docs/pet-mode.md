@@ -93,6 +93,9 @@ X11 but not yet on Hyprland itself, and some behaviour may still change.
 
 The pet is the robot by default; choose another look in the settings window
 ("Pet", with a moving preview) or with `alwaysbot character use ferris`.
+Characters other people made are in the
+[character store](https://characters.alwaysbot.org/), where you can see
+them move.
 AlwaysBot ships with three: the robot; Ferris, the Rust crab, who walks
 sideways and snips its claws; and a black kitten (`alwaysbot character use
 cat`) who twitches its ears and swishes its tail. All three show every mood
