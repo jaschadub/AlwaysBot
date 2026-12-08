@@ -123,6 +123,17 @@ impl Frame {
         if view.act == "held" {
             return Self::spanning(Rect::new(0.0, 0.0, screen.0, screen.1), screen);
         }
+        if let Some(chute) = view.chute {
+            // Room for the open canopy above and beside the pet, the same
+            // all the way down, so the window only moves.
+            let (x, y) = (f64::from(view.x), f64::from(view.y));
+            let aside = f64::from(chute.aside).max(BOX_WIDTH / 2.0);
+            let above = f64::from(chute.above).max(pet_height + f64::from(HEADROOM));
+            let left = (x - aside).clamp(0.0, (screen.0 - 2.0 * aside).max(0.0));
+            let height = above + 4.0;
+            let top = (y - above).clamp(0.0, (screen.1 - height).max(0.0));
+            return Self::spanning(Rect::new(left, top, 2.0 * aside, height), screen);
+        }
         match view.stage {
             Some(stage) => Self::spanning(stage, screen),
             None => Self::around(view.x, view.y, pet_height, screen, chat),
@@ -181,7 +192,10 @@ pub enum Input {
         x: f64,
         y: f64,
     },
-    Drop,
+    /// Let go, the pointer moving this fast, in pixels a second.
+    Drop {
+        speed: (f64, f64),
+    },
     /// The chat bubble's place in the pet's window, while it shows.
     Panel(Option<Area>),
     /// The pet's chat is open.
@@ -299,9 +313,9 @@ impl Roaming {
                     pet.carry(x, y);
                 }
             }
-            Input::Drop => {
+            Input::Drop { speed } => {
                 if let Some(pet) = &mut self.pet {
-                    pet.drop_down();
+                    pet.let_go(speed.0, speed.1);
                 }
             }
             Input::Panel(area) => self.panel = area,
@@ -419,6 +433,9 @@ impl Roaming {
                 x: view.x - frame.left,
                 y: view.y - frame.top,
                 rope: view.rope.map(|rope| rope.shifted(-frame.left, -frame.top)),
+                chute: view
+                    .chute
+                    .map(|chute| chute.shifted(-frame.left, -frame.top)),
                 ..view
             },
             frame,
@@ -489,7 +506,10 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
             // Follow the mouse at once rather than at the next step.
             let carried = matches!(
                 input,
-                Input::Grab { .. } | Input::Carry { .. } | Input::Drop | Input::ChatHeight { .. }
+                Input::Grab { .. }
+                    | Input::Carry { .. }
+                    | Input::Drop { .. }
+                    | Input::ChatHeight { .. }
             );
             roaming.hear(input);
             if !carried {
@@ -711,8 +731,9 @@ pub fn pet_carry(link: State<'_, PetLink>, x: f64, y: f64) {
 }
 
 #[tauri::command]
-pub fn pet_drop(link: State<'_, PetLink>) {
-    link.tell(Input::Drop);
+pub fn pet_drop(link: State<'_, PetLink>, vx: Option<f64>, vy: Option<f64>) {
+    let speed = (vx.unwrap_or(0.0), vy.unwrap_or(0.0));
+    link.tell(Input::Drop { speed });
 }
 
 #[tauri::command]
@@ -824,6 +845,47 @@ mod tests {
         // Opening the chat makes room above.
         let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
         assert_eq!((frame.top, frame.height, frame.below), (610, 470, false));
+    }
+
+    #[test]
+    fn a_parachute_gets_a_window_of_one_size_with_the_canopy_inside() {
+        let scene = Scene {
+            width: SCREEN.0,
+            height: SCREEN.1,
+            sees_windows: true,
+            ..Scene::default()
+        };
+        let mut sizes = std::collections::BTreeSet::new();
+        let mut floated = false;
+        for seed in 1..=40 {
+            let mut pet = Pet::new(&scene, seed);
+            for _ in 0..60 {
+                pet.step(&scene, Mind::Free);
+            }
+            pet.grab(900.0, 1040.0);
+            pet.carry(900.0, 150.0);
+            pet.drop_down();
+            for _ in 0..(20 * STEPS_PER_SECOND) {
+                let view = pet.step(&scene, Mind::Free);
+                let Some(chute) = view.chute else { continue };
+                floated = true;
+                let frame = Frame::for_view(&view, Size::ROBOT.height, SCREEN, None);
+                sizes.insert((frame.width, frame.height));
+                let inside = |x: i32, y: i32| {
+                    x >= frame.left
+                        && x <= frame.left + frame.width
+                        && y >= frame.top
+                        && y <= frame.top + frame.height
+                };
+                assert!(inside(view.x, view.y), "{view:?} {frame:?}");
+                let half = chute.width / 2;
+                assert!(inside(chute.x - half, chute.y) && inside(chute.x + half, chute.y));
+                // Clipped only by the top of the screen.
+                assert!(chute.y - chute.height >= frame.top || frame.top == 0);
+            }
+        }
+        assert!(floated);
+        assert_eq!(sizes.len(), 1, "{sizes:?}");
     }
 
     #[test]

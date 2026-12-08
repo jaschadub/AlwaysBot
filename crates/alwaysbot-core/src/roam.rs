@@ -61,9 +61,11 @@ impl Liveliness {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Extras {
     /// Little surprises: a ta-da after a big drop, delight at a fast ride
-    /// on a window, laps on an empty desktop, tricks of its own.
+    /// on a window, laps on an empty desktop, tricks of its own, now and
+    /// then a parachute when let go high up.
     pub surprises: bool,
-    /// Stunts that take the pet across the screen: the rope swing.
+    /// Stunts that take the pet across the screen: the rope swing, and
+    /// being thrown into the side of the screen.
     pub stunts: bool,
 }
 
@@ -121,6 +123,43 @@ const SWING_CLEARANCE: f64 = 24.0;
 const PUSH: f64 = 0.35;
 /// How long the pet stays stuck to the side it bumped into.
 const SPLAT_STEPS: u32 = STEPS_PER_SECOND * 3 / 2;
+
+// Throwing: let go of the pet while the pointer still moves and it flies on.
+/// Let go faster than this, in pixels a second, the pet is thrown; slower,
+/// it just drops.
+const THROW_SPEED: f64 = 350.0;
+/// The fastest the pet can be thrown.
+const MAX_THROW: f64 = 2600.0;
+/// What is left of the sideways speed after each step in the air.
+const AIR_DRAG: f64 = 0.99;
+/// Hitting the side of the screen at least this fast, the pet smacks into
+/// it and sticks; slower, it bounces off.
+const SMACK_SPEED: f64 = 450.0;
+/// What is left of the sideways speed after a bounce off a side.
+const BOUNCE: f64 = 0.35;
+/// How fast the pet slides down the side it smacked into.
+const SLIDE_SPEED: f64 = 70.0;
+/// How long the pet looks dazed once it is down again.
+const DAZED_STEPS: u32 = STEPS_PER_SECOND * 3 / 2;
+
+// The parachute: let go high up, the pet may open one and float down.
+/// The pet's head must be within this share of the screen from the top.
+const CHUTE_HIGH: f64 = 0.3;
+/// The pet drops for this long before it pulls the cord,
+const CHUTE_FREE_STEPS: u32 = 6;
+/// and the canopy takes this long to open.
+const CHUTE_OPEN_STEPS: u32 = 10;
+/// How fast it floats down once open.
+const CHUTE_SPEED: f64 = 80.0;
+/// From the feet to the canopy's rim once open, in pet heights.
+const CHUTE_LINE: f64 = 1.6;
+/// How far it sways under the canopy, either way, in radians.
+const CHUTE_SWAY: f64 = 0.2;
+/// One sway there and back, in steps.
+const CHUTE_SWAY_STEPS: f64 = 2.6 * STEPS_PER_SECOND as f64;
+/// The open canopy's width, in pet widths, and its height, in its widths.
+const CANOPY_WIDTH: f64 = 1.6;
+const CANOPY_HEIGHT: f64 = 0.45;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -293,6 +332,15 @@ enum Act {
     Swing,
     /// and bumps into the far side, where it sticks for a moment.
     Splat,
+    /// Thrown: flying on from the user's hand.
+    Thrown,
+    /// Thrown into the side of the screen: stuck to it for a moment, looking
+    /// the same as the rope's splat,
+    Smack,
+    /// then sliding down it.
+    Slide,
+    /// Floating down under a parachute.
+    Parachute,
 }
 
 impl Act {
@@ -313,12 +361,22 @@ impl Act {
             Act::Shoot => "shoot",
             Act::Reel => "reel",
             Act::Swing => "swing",
-            Act::Splat => "splat",
+            Act::Splat | Act::Smack => "splat",
+            Act::Thrown => "thrown",
+            Act::Slide => "slide",
+            Act::Parachute => "parachute",
         }
     }
 
     fn grounded(self) -> bool {
-        !matches!(self, Act::Fall | Act::Climb | Act::Held) && !self.on_the_rope()
+        !matches!(self, Act::Fall | Act::Climb | Act::Held | Act::Parachute)
+            && !self.on_the_rope()
+            && !self.thrown()
+    }
+
+    /// Thrown, or still getting over hitting the side of the screen.
+    fn thrown(self) -> bool {
+        matches!(self, Act::Thrown | Act::Smack | Act::Slide)
     }
 
     fn on_the_rope(self) -> bool {
@@ -367,6 +425,52 @@ impl RopeView {
     }
 }
 
+/// The parachute while it is out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Chute {
+    /// Where the canopy is across the screen.
+    x: f64,
+    /// Steps since the pet was let go.
+    steps: u32,
+    /// Of the sway, in radians.
+    phase: f64,
+    /// A little breeze, in pixels a second.
+    wind: f64,
+}
+
+/// The parachute, for drawing.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+pub struct ChuteView {
+    /// The middle of the canopy's rim.
+    pub x: i32,
+    pub y: i32,
+    /// The canopy's width; its height is a share of that.
+    pub width: i32,
+    pub height: i32,
+    /// Where the lines meet at the pet's shoulders.
+    pub harness_x: i32,
+    pub harness_y: i32,
+    /// How far open, 0 to 1.
+    pub open: f32,
+    /// The most room the parachute ever takes above the pet's feet and to
+    /// either side of them, so the window can be sized once for it.
+    pub above: i32,
+    pub aside: i32,
+}
+
+impl ChuteView {
+    /// The same parachute, moved by this much.
+    pub fn shifted(self, dx: i32, dy: i32) -> Self {
+        Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            harness_x: self.harness_x + dx,
+            harness_y: self.harness_y + dy,
+            ..self
+        }
+    }
+}
+
 /// Where to draw the pet and what it is doing.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PetView {
@@ -392,8 +496,10 @@ pub struct PetView {
     pub take: u32,
     /// The line during the rope stunt.
     pub rope: Option<RopeView>,
+    /// The parachute, while the pet floats down under one.
+    pub chute: Option<ChuteView>,
     /// How far the pet leans, in degrees clockwise about its feet, while it
-    /// hangs from its line.
+    /// hangs from its line or parachute, or flies through the air.
     pub tilt: f32,
     /// The pet's size, from its character pack.
     #[serde(skip)]
@@ -452,6 +558,13 @@ pub struct Pet {
     take: u32,
     /// Steps until a mood may start a move again.
     mood_rest: u32,
+    /// Sideways speed while thrown, in pixels a second.
+    drift: f64,
+    /// Just let go, slowly: it may open a parachute at the next step.
+    released: bool,
+    chute: Option<Chute>,
+    /// Steps left of looking dazed after hitting the side of the screen.
+    dazed: u32,
 }
 
 /// A mood starts a move at most this often.
@@ -490,6 +603,10 @@ impl Pet {
             signature: None,
             take: 0,
             mood_rest: 0,
+            drift: 0.0,
+            released: false,
+            chute: None,
+            dazed: 0,
         }
     }
 
@@ -500,7 +617,10 @@ impl Pet {
         if !extras.surprises {
             self.riding = 0;
         }
-        if !extras.stunts && self.act.on_the_rope() {
+        if !extras.stunts && (self.act.on_the_rope() || self.act.thrown()) {
+            self.start_falling();
+        }
+        if !extras.surprises && self.act == Act::Parachute {
             self.start_falling();
         }
     }
@@ -596,7 +716,12 @@ impl Pet {
                 };
                 (-rope.angle.to_degrees() * lean.clamp(0.0, 1.0)) as f32
             }
-            _ => 0.0,
+            _ => match (self.act, self.chute) {
+                (Act::Parachute, Some(chute)) => -self.chute_angle(chute).to_degrees() as f32,
+                // Leaning into the throw.
+                (Act::Thrown, _) => (self.drift / 60.0).clamp(-20.0, 20.0) as f32,
+                _ => 0.0,
+            },
         };
         PetView {
             x: self.x.round() as i32,
@@ -605,10 +730,18 @@ impl Pet {
             facing: if self.facing < 0.0 { "left" } else { "right" },
             hidden: self.hidden,
             mood: match self.act {
+                Act::Fall if self.dazed > 0 => Some("confused"),
                 Act::Fall => Some("surprised"),
-                Act::Held | Act::Reel | Act::Swing => Some("excited"),
+                Act::Held | Act::Reel | Act::Swing | Act::Thrown => Some("excited"),
                 Act::Perform | Act::Run | Act::Tada => Some("happy"),
-                Act::Splat => Some("confused"),
+                Act::Splat | Act::Smack | Act::Slide => Some("confused"),
+                Act::Parachute => match self.chute {
+                    Some(chute) if chute.steps > CHUTE_FREE_STEPS + CHUTE_OPEN_STEPS => {
+                        Some("happy")
+                    }
+                    _ => Some("surprised"),
+                },
+                Act::Land if self.dazed > 0 => Some("confused"),
                 Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
                 _ => None,
             },
@@ -620,6 +753,10 @@ impl Pet {
             rope: rope
                 .filter(|_| self.act != Act::Splat)
                 .map(|rope| self.rope_view(rope)),
+            chute: self
+                .chute
+                .filter(|_| self.act == Act::Parachute)
+                .map(|chute| self.chute_view(chute)),
             tilt,
             size: self.size,
             stage: rope.map(|rope| rope.stage),
@@ -648,6 +785,48 @@ impl Pet {
             hand_x: hand_x.round() as i32,
             hand_y: hand_y.round() as i32,
             shot: shot.clamp(0.0, 1.0) as f32,
+        }
+    }
+
+    /// How far open the parachute is, 0 to 1.
+    fn chute_open(chute: Chute) -> f64 {
+        let opening = f64::from(chute.steps.saturating_sub(CHUTE_FREE_STEPS));
+        (opening / f64::from(CHUTE_OPEN_STEPS)).clamp(0.0, 1.0)
+    }
+
+    /// From the feet to the canopy's rim; the lines pay out as it opens.
+    fn chute_line(&self, open: f64) -> f64 {
+        self.size.height * (0.5 + (CHUTE_LINE - 0.5) * open)
+    }
+
+    /// How far the pet hangs out from under the canopy, from straight down;
+    /// more is further right.
+    fn chute_angle(&self, chute: Chute) -> f64 {
+        CHUTE_SWAY * chute.phase.sin() * Self::chute_open(chute)
+    }
+
+    fn chute_view(&self, chute: Chute) -> ChuteView {
+        let open = Self::chute_open(chute);
+        let line = self.chute_line(open);
+        let angle = self.chute_angle(chute);
+        let full_width = self.size.width * CANOPY_WIDTH;
+        // A bundle on its back that blooms into the canopy.
+        let width = full_width * (0.25 + 0.75 * open);
+        let rim_y = self.y - line * angle.cos();
+        // The lines meet a little below the top of the head.
+        let shoulder = 0.8 * self.size.height;
+        let full_line = self.chute_line(1.0);
+        let reach = full_line * CHUTE_SWAY.sin();
+        ChuteView {
+            x: chute.x.round() as i32,
+            y: rim_y.round() as i32,
+            width: width.round() as i32,
+            height: (width * CANOPY_HEIGHT).round() as i32,
+            harness_x: (self.x - shoulder * angle.sin()).round() as i32,
+            harness_y: (self.y - shoulder * angle.cos()).round() as i32,
+            open: open as f32,
+            above: (full_line + full_width * CANOPY_HEIGHT + 6.0).ceil() as i32,
+            aside: (full_width / 2.0 + reach + 6.0).ceil() as i32,
         }
     }
 
@@ -682,6 +861,10 @@ impl Pet {
     pub fn grab_by(&mut self, x: f64, y: f64, grip: (f64, f64)) {
         self.act = Act::Held;
         self.rope = None;
+        self.chute = None;
+        self.drift = 0.0;
+        self.dazed = 0;
+        self.released = false;
         self.grip = grip;
         self.x = x - grip.0;
         self.y = y - grip.1;
@@ -697,10 +880,30 @@ impl Pet {
         }
     }
 
-    /// The user let go.
+    /// The user let go without moving the pointer.
     pub fn drop_down(&mut self) {
-        if self.act == Act::Held {
-            self.start_falling();
+        self.let_go(0.0, 0.0);
+    }
+
+    /// The user let go, the pointer moving at this speed in pixels a second
+    /// (down and right are more). Let go fast enough, with stunts on, the
+    /// pet is thrown and flies on; otherwise it drops, and if that is high
+    /// up it may open a parachute.
+    pub fn let_go(&mut self, vx: f64, vy: f64) {
+        if self.act != Act::Held {
+            return;
+        }
+        self.start_falling();
+        let (vx, vy) = (finite(vx), finite(vy));
+        if self.extras.stunts && vx.hypot(vy) >= THROW_SPEED {
+            self.act = Act::Thrown;
+            self.drift = vx.clamp(-MAX_THROW, MAX_THROW);
+            self.fall_speed = vy.clamp(-MAX_THROW, MAX_FALL_SPEED);
+            if vx.abs() > 50.0 {
+                self.facing = vx.signum();
+            }
+        } else {
+            self.released = true;
         }
     }
 
@@ -715,9 +918,27 @@ impl Pet {
         let ledges = scene.ledges(self.size);
         self.riding = self.riding.saturating_sub(1);
         self.mood_rest = self.mood_rest.saturating_sub(1);
+        // Dazed from the time it hits the side until a moment after it is
+        // down again.
+        if self.act.grounded() {
+            self.dazed = self.dazed.saturating_sub(1);
+        }
+        let released = std::mem::take(&mut self.released);
+        if released && self.act == Act::Fall && self.wants_parachute(scene, mind) {
+            self.chute = Some(Chute {
+                x: self.x,
+                steps: 0,
+                phase: 0.0,
+                wind: f64::from(self.between(0, 30)) - 15.0,
+            });
+            self.act = Act::Parachute;
+        }
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
             Act::Climb => self.climb(&ledges, scene),
+            Act::Thrown => self.fly(&ledges, scene),
+            Act::Smack | Act::Slide => self.against_the_side(&ledges, scene),
+            Act::Parachute => self.float(&ledges, scene),
             act if act.on_the_rope() => self.rope_step(),
             _ => self.on_the_ground(&ledges, scene, mind),
         }
@@ -727,6 +948,8 @@ impl Pet {
     fn start_falling(&mut self) {
         self.goal = None;
         self.rope = None;
+        self.chute = None;
+        self.drift = 0.0;
         self.drop_from = self.y;
         self.act = Act::Fall;
         self.footing = None;
@@ -743,24 +966,145 @@ impl Pet {
         let before = self.y;
         self.fall_speed = (self.fall_speed + GRAVITY * STEP).min(MAX_FALL_SPEED);
         self.y += self.fall_speed * STEP;
-        let landing = ledges
+        self.land_if_down(before, ledges, scene);
+    }
+
+    /// What the pet lands on, if anything, having come down from `before`
+    /// to where it is now.
+    fn landing(&self, before: f64, ledges: &[Ledge], scene: &Scene) -> Option<Ledge> {
+        ledges
             .iter()
             .filter(|ledge| ledge.holds(self.x) && ledge.y >= before && ledge.y <= self.y)
             .min_by(|a, b| a.y.total_cmp(&b.y))
             .copied()
-            .or_else(|| (self.y >= scene.floor(self.size)).then(|| ledges[0]));
-        if let Some(ledge) = landing {
-            self.stand_on(ledge, scene);
-            self.fall_speed = 0.0;
-            let proud = self.liveliness.pick([15, 25, 35, 45, 55]);
-            if self.extras.surprises && self.y - self.drop_from >= BIG_DROP && self.chance(proud) {
-                self.act = Act::Tada;
-                self.left = STEPS_PER_SECOND * 3 / 2;
-            } else {
-                self.act = Act::Land;
-                self.left = STEPS_PER_SECOND / 2;
+            .or_else(|| (self.y >= scene.floor(self.size)).then(|| ledges[0]))
+    }
+
+    /// Lands, if it came down on something on its way from `before`.
+    fn land_if_down(&mut self, before: f64, ledges: &[Ledge], scene: &Scene) -> bool {
+        let Some(ledge) = self.landing(before, ledges, scene) else {
+            return false;
+        };
+        let floated = self.act == Act::Parachute;
+        self.stand_on(ledge, scene);
+        self.fall_speed = 0.0;
+        self.drift = 0.0;
+        self.chute = None;
+        let proud = self.liveliness.pick([15, 25, 35, 45, 55]);
+        let big = self.y - self.drop_from >= BIG_DROP;
+        if self.dazed > 0 {
+            // Getting over the bump.
+            self.act = Act::Land;
+            self.dazed = DAZED_STEPS;
+            self.left = DAZED_STEPS;
+        } else if self.extras.surprises && big && !floated && self.chance(proud) {
+            self.act = Act::Tada;
+            self.left = STEPS_PER_SECOND * 3 / 2;
+        } else {
+            self.act = Act::Land;
+            self.left = STEPS_PER_SECOND / 2;
+        }
+        true
+    }
+
+    /// Let go high up, with surprises on: now and then it opens a parachute.
+    fn wants_parachute(&mut self, scene: &Scene, mind: Mind) -> bool {
+        let high = self.y - self.size.height <= CHUTE_HIGH * scene.height;
+        let far = scene.floor(self.size) - self.y >= BIG_DROP;
+        let odds = self.liveliness.pick([20, 30, 40, 50, 60]);
+        self.extras.surprises && mind != Mind::Attending && high && far && self.chance(odds)
+    }
+
+    /// Floating down under the parachute, swaying a little.
+    fn float(&mut self, ledges: &[Ledge], scene: &Scene) {
+        let Some(mut chute) = self.chute else {
+            self.start_falling();
+            return;
+        };
+        let before = self.y;
+        chute.steps += 1;
+        if chute.steps <= CHUTE_FREE_STEPS {
+            self.fall_speed = (self.fall_speed + GRAVITY * STEP).min(MAX_FALL_SPEED);
+        } else {
+            // The canopy catches the air.
+            self.fall_speed += (CHUTE_SPEED - self.fall_speed) * 0.3;
+        }
+        self.y += self.fall_speed * STEP;
+        let open = Self::chute_open(chute);
+        chute.phase += std::f64::consts::TAU / CHUTE_SWAY_STEPS * open;
+        let half = self.size.width / 2.0;
+        chute.x = (chute.x + chute.wind * open * STEP).clamp(half, (scene.width - half).max(half));
+        let line = self.chute_line(open);
+        self.x = (chute.x + line * self.chute_angle(chute).sin())
+            .clamp(half, (scene.width - half).max(half));
+        self.chute = Some(chute);
+        self.land_if_down(before, ledges, scene);
+    }
+
+    /// Flying on after a throw: it bounces off the top of the screen and off
+    /// a side it hits gently, and smacks into a side it hits hard.
+    fn fly(&mut self, ledges: &[Ledge], scene: &Scene) {
+        let before = self.y;
+        self.fall_speed = (self.fall_speed + GRAVITY * STEP).min(MAX_FALL_SPEED);
+        self.y += self.fall_speed * STEP;
+        if self.y - self.size.height < 0.0 {
+            self.y = self.size.height;
+            self.fall_speed = self.fall_speed.abs() * BOUNCE;
+        }
+        self.drift *= AIR_DRAG;
+        self.x += self.drift * STEP;
+        let half = self.size.width / 2.0;
+        let (low, high) = (half, (scene.width - half).max(half));
+        if self.x <= low || self.x >= high {
+            self.x = self.x.clamp(low, high);
+            if self.drift.abs() >= SMACK_SPEED {
+                self.facing = self.drift.signum();
+                self.drift = 0.0;
+                self.fall_speed = 0.0;
+                self.act = Act::Smack;
+                self.left = SPLAT_STEPS;
+                self.dazed = DAZED_STEPS;
+                return;
+            }
+            self.drift = -self.drift * BOUNCE;
+            if self.drift.abs() > 1.0 {
+                self.facing = self.drift.signum();
             }
         }
+        if self.fall_speed >= 0.0 {
+            self.land_if_down(before, ledges, scene);
+        }
+    }
+
+    /// Stuck to the side it smacked into; then it slides down it, or peels
+    /// off and drops.
+    fn against_the_side(&mut self, ledges: &[Ledge], scene: &Scene) {
+        if self.act == Act::Smack {
+            self.left = self.left.saturating_sub(1);
+            if self.left == 0 {
+                if self.chance(50) {
+                    self.act = Act::Slide;
+                } else {
+                    self.peel_off();
+                }
+            }
+            return;
+        }
+        let before = self.y;
+        self.y += SLIDE_SPEED * STEP;
+        if let Some(ledge) = self.landing(before, ledges, scene) {
+            self.peel_off();
+            self.y = ledge.y;
+            self.land_if_down(before, ledges, scene);
+        }
+    }
+
+    /// Away from the side it hit, facing away from it, and down.
+    fn peel_off(&mut self) {
+        self.facing = -self.facing;
+        self.x += self.facing * 6.0;
+        self.start_falling();
+        self.dazed = DAZED_STEPS;
     }
 
     fn climb(&mut self, ledges: &[Ledge], scene: &Scene) {
@@ -1145,6 +1489,15 @@ impl Pet {
 
     fn chance(&mut self, percent: u32) -> bool {
         self.between(0, 99) < percent
+    }
+}
+
+/// A speed from the page, or nothing if it is not a number.
+fn finite(speed: f64) -> f64 {
+    if speed.is_finite() {
+        speed
+    } else {
+        0.0
     }
 }
 
@@ -1820,5 +2173,202 @@ mod tests {
             }
         }
         assert!(kicks > 0, "a lively pet kicks on its own");
+    }
+
+    /// A pet picked up off the floor and carried to this point.
+    fn carried_to(scene: &Scene, seed: u64, x: f64, y: f64) -> Pet {
+        let mut pet = Pet::new(scene, seed);
+        run(&mut pet, scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        let view = pet.view();
+        pet.grab(f64::from(view.x), f64::from(view.y) - 40.0);
+        pet.carry(x, y);
+        pet
+    }
+
+    /// Steps until the pet stands again; every view on the way.
+    fn until_down(pet: &mut Pet, scene: &Scene) -> Vec<PetView> {
+        let mut views = Vec::new();
+        for _ in 0..(20 * STEPS_PER_SECOND) {
+            let view = pet.step(scene, Mind::Free);
+            let done = view.act == "land" || view.act == "tada";
+            views.push(view);
+            if done {
+                break;
+            }
+        }
+        views
+    }
+
+    #[test]
+    fn let_go_high_up_it_sometimes_floats_down_on_a_parachute() {
+        let scene = screen(vec![]);
+        let (mut floated, mut dropped) = (0, 0);
+        for seed in 1..=60 {
+            let mut pet = carried_to(&scene, seed, 900.0, 150.0);
+            pet.drop_down();
+            let views = until_down(&mut pet, &scene);
+            assert_eq!(views.last().unwrap().y, 1080, "it lands on the floor");
+            if views.iter().any(|v| v.act == "parachute") {
+                floated += 1;
+                // Slowly: a fall from here takes about a second.
+                assert!(
+                    views.len() > 5 * STEPS_PER_SECOND as usize,
+                    "{}",
+                    views.len()
+                );
+                let open = views
+                    .iter()
+                    .filter(|v| v.chute.is_some_and(|c| c.open >= 1.0));
+                let sways: Vec<f32> = open.map(|v| v.tilt).collect();
+                assert!(sways.iter().any(|t| *t > 5.0) && sways.iter().any(|t| *t < -5.0));
+                let canopy = views.iter().find_map(|v| v.chute).unwrap();
+                assert!(canopy.y < views[0].y, "the canopy is above the pet");
+                assert!(views.last().unwrap().chute.is_none());
+            } else {
+                dropped += 1;
+            }
+        }
+        // Sometimes, not always.
+        assert!(
+            floated > 5 && dropped > 5,
+            "{floated} floated, {dropped} dropped"
+        );
+    }
+
+    #[test]
+    fn let_go_low_or_with_surprises_off_it_just_drops() {
+        let scene = screen(vec![]);
+        for seed in 1..=30 {
+            let mut low = carried_to(&scene, seed, 900.0, 700.0);
+            low.drop_down();
+            assert!(until_down(&mut low, &scene)
+                .iter()
+                .all(|v| v.act != "parachute"));
+
+            let mut plain = carried_to(&scene, seed, 900.0, 150.0);
+            plain.set_extras(Extras {
+                surprises: false,
+                stunts: true,
+            });
+            plain.drop_down();
+            assert!(until_down(&mut plain, &scene)
+                .iter()
+                .all(|v| v.act != "parachute"));
+        }
+    }
+
+    #[test]
+    fn a_parachute_lands_on_a_window_below() {
+        let scene = screen(vec![window(1, 600.0, 700.0, 800.0, 300.0)]);
+        let landed = (1..=60).find_map(|seed| {
+            let mut pet = carried_to(&scene, seed, 900.0, 150.0);
+            pet.drop_down();
+            let views = until_down(&mut pet, &scene);
+            views
+                .iter()
+                .any(|v| v.act == "parachute")
+                .then(|| views.last().unwrap().y)
+        });
+        assert_eq!(landed, Some(700));
+    }
+
+    #[test]
+    fn picking_it_up_folds_the_parachute() {
+        let scene = screen(vec![]);
+        for seed in 1..=60 {
+            let mut pet = carried_to(&scene, seed, 900.0, 150.0);
+            pet.drop_down();
+            let view = run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+            if view.act == "parachute" {
+                pet.grab(f64::from(view.x), f64::from(view.y) - 40.0);
+                let held = pet.step(&scene, Mind::Free);
+                assert_eq!(held.act, "held");
+                assert!(held.chute.is_none());
+                return;
+            }
+        }
+        panic!("no parachute in 60 tries");
+    }
+
+    #[test]
+    fn thrown_hard_at_the_side_it_smacks_into_it_and_comes_down_dazed() {
+        let scene = screen(vec![]);
+        let (mut slid, mut peeled) = (0, 0);
+        for seed in 1..=20 {
+            let mut pet = carried_to(&scene, seed, 1200.0, 600.0);
+            pet.let_go(1800.0, -300.0);
+            let views = until_down(&mut pet, &scene);
+            let smack = views
+                .iter()
+                .position(|v| v.act == "splat")
+                .expect("it smacks");
+            assert!(views[..smack].iter().all(|v| v.act == "thrown"));
+            let wall = 1920 - Size::ROBOT.width as i32 / 2;
+            assert_eq!(views[smack].x, wall);
+            assert_eq!(views[smack].facing, "right");
+            assert_eq!(views[smack].mood, Some("confused"));
+            if views.iter().any(|v| v.act == "slide") {
+                slid += 1;
+            } else {
+                peeled += 1;
+            }
+            let down = views.last().unwrap();
+            assert_eq!((down.act, down.y, down.facing), ("land", 1080, "left"));
+            assert_eq!(down.mood, Some("confused"));
+        }
+        assert!(slid > 0 && peeled > 0, "{slid} slid, {peeled} peeled off");
+    }
+
+    #[test]
+    fn thrown_gently_it_bounces_off_the_side() {
+        let scene = screen(vec![]);
+        let mut pet = carried_to(&scene, 3, 1700.0, 700.0);
+        pet.let_go(400.0, -600.0);
+        let views = until_down(&mut pet, &scene);
+        assert!(views.iter().all(|v| v.act != "splat"));
+        let wall = 1920 - Size::ROBOT.width as i32 / 2;
+        let hit = views
+            .iter()
+            .position(|v| v.x == wall)
+            .expect("it reaches the side");
+        let down = views.last().unwrap();
+        assert!(down.x < wall, "{}", down.x);
+        assert_eq!((down.y, down.facing), (1080, "left"));
+        assert!(hit < views.len() - 1);
+    }
+
+    #[test]
+    fn thrown_up_it_bounces_off_the_top_and_stays_on_the_screen() {
+        let scene = screen(vec![]);
+        let mut pet = carried_to(&scene, 3, 900.0, 600.0);
+        pet.let_go(0.0, -2600.0);
+        for view in until_down(&mut pet, &scene) {
+            assert!(f64::from(view.y) >= Size::ROBOT.height, "{}", view.y);
+            assert_ne!(view.act, "parachute", "a throw is not a drop");
+        }
+    }
+
+    #[test]
+    fn with_stunts_off_letting_go_fast_just_drops() {
+        let scene = screen(vec![]);
+        let mut pet = carried_to(&scene, 3, 1200.0, 600.0);
+        pet.set_extras(Extras {
+            surprises: true,
+            stunts: false,
+        });
+        pet.let_go(1800.0, 0.0);
+        let views = until_down(&mut pet, &scene);
+        assert!(views.iter().all(|v| v.act == "fall" || v.act == "land"));
+        assert_eq!(views.last().unwrap().x, 1200);
+    }
+
+    #[test]
+    fn a_slow_let_go_is_no_throw() {
+        let scene = screen(vec![]);
+        let mut pet = carried_to(&scene, 3, 1200.0, 600.0);
+        pet.let_go(200.0, 100.0);
+        let views = until_down(&mut pet, &scene);
+        assert!(views.iter().all(|v| v.act != "thrown"));
+        pet.let_go(f64::NAN, f64::INFINITY);
     }
 }

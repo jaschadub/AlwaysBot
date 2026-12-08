@@ -72,12 +72,14 @@ pub struct BotConfig {
     pub pet_activity: u8,
     /// Little surprises from the pet on its own: a ta-da after a big drop,
     /// delight at a fast ride on a window, laps on an empty desktop, a
-    /// trick now and then. Walking, climbing and napping are always on.
+    /// trick now and then, a parachute when let go high up. Walking,
+    /// climbing and napping are always on.
     /// Left out of the file while on, so older builds can still read it.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_surprises: bool,
-    /// Big stunts that take the pet across the screen, such as swinging on
-    /// a rope. Left out of the file while on.
+    /// Big stunts that take the pet across the screen: swinging on a rope,
+    /// being thrown into the side of the screen. Left out of the file while
+    /// on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
     /// The chosen character's own moves, such as "kick". Never read from

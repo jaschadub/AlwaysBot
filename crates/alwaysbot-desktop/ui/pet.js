@@ -20,6 +20,7 @@
 
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
+  const chute = document.getElementById("chute");
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
   const panel = document.getElementById("panel");
@@ -132,6 +133,13 @@
         anchor_x: next.rope.anchor_x + dx,
         anchor_y: next.rope.anchor_y + dy,
       },
+      chute: next.chute && {
+        ...next.chute,
+        x: next.chute.x + dx,
+        y: next.chute.y + dy,
+        harness_x: next.chute.harness_x + dx,
+        harness_y: next.chute.harness_y + dy,
+      },
     };
     view = next;
     pet.hidden = next.hidden;
@@ -139,7 +147,57 @@
     pet.style.transform = `translate(${next.x - petWidth / 2}px, ${next.y - petHeight}px)`;
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
+    drawChute(next.hidden ? null : next.chute, next.tilt ?? 0);
     placePanel();
+  }
+
+  // The parachute: a striped dome on lines down to the pet's shoulders. It
+  // tips a little with the sway. Once the pet is down it folds away where
+  // it last was.
+  let chuteShown = false;
+  let foldTimer = null;
+
+  function drawChute(open, tilt) {
+    if (!open) {
+      if (chuteShown) {
+        chuteShown = false;
+        chute.classList.add("folding");
+        clearTimeout(foldTimer);
+        foldTimer = setTimeout(() => {
+          chute.classList.remove("folding");
+          chute.toggleAttribute("hidden", true);
+        }, 450);
+      }
+      return;
+    }
+    clearTimeout(foldTimer);
+    chute.classList.remove("folding");
+    chute.toggleAttribute("hidden", false);
+    chuteShown = true;
+    const { x, y, width, height } = open;
+    const half = width / 2;
+    const [left, right] = [x - half, x + half];
+    const top = y - height;
+    // The rim scallops up a little between the lines.
+    const dip = height * 0.18;
+    const parts = {
+      dome: `M${left},${y} C${left},${top - height * 0.3} ${right},${top - height * 0.3} ${right},${y} Q${x + half / 2},${y - dip} ${x},${y} Q${x - half / 2},${y - dip} ${left},${y} Z`,
+      gore: `M${x - width / 7},${y - dip * 0.5} C${x - width / 8},${top} ${x + width / 8},${top} ${x + width / 7},${y - dip * 0.5} Q${x},${y - dip * 1.4} ${x - width / 7},${y - dip * 0.5} Z`,
+      rim: `M${left},${y} Q${x - half / 2},${y - dip} ${x},${y} Q${x + half / 2},${y - dip} ${right},${y}`,
+    };
+    for (const [name, d] of Object.entries(parts)) chute.querySelector(`.${name}`).setAttribute("d", d);
+    for (const [side, end] of [["left", left], ["right", right]]) {
+      const cord = chute.querySelector(`.cord.${side}`);
+      cord.setAttribute("x1", end);
+      cord.setAttribute("y1", y);
+      cord.setAttribute("x2", open.harness_x);
+      cord.setAttribute("y2", open.harness_y);
+    }
+    // The canopy tips the other way from the pet, a little, about its
+    // middle; the lines stay on the pet.
+    const canopy = chute.querySelector(".canopy");
+    canopy.style.transformOrigin = `${x}px ${open.harness_y}px`;
+    canopy.style.rotate = `${(-tilt * 0.25).toFixed(2)}deg`;
   }
 
   // The line from the pet's hand to its hook, as far as it has flown.
@@ -482,6 +540,9 @@
       // as the page draws it: the pet stays under the pointer by this much.
       grip: { x: event.clientX - view.x, y: event.clientY - view.y },
       moved: false,
+      // The pointer's latest places and times, for how fast it was going
+      // when the user let go.
+      trail: [],
     };
   });
 
@@ -494,11 +555,13 @@
     if (!press) return;
     // The button came up where the page did not hear it.
     if (press.moved && (event.buttons & 1) === 0) {
-      letGo();
+      letGo(event);
       return;
     }
     const point = onScreen(event.clientX, event.clientY, press.last);
     press.last = point;
+    press.trail.push({ ...point, t: event.timeStamp });
+    if (press.trail.length > 12) press.trail.shift();
     if (!press.moved) {
       if (Math.hypot(point.x - press.at.x, point.y - press.at.y) < 4) return;
       press.moved = true;
@@ -514,11 +577,26 @@
     }
   });
 
-  function letGo() {
+  // How fast the pointer was moving at the end, in pixels a second: over
+  // its last tenth of a second or so, and nothing if it had stopped.
+  const THROW_WINDOW_MS = 100;
+  const STOPPED_MS = 60;
+
+  function speedAtEnd(trail, now) {
+    const last = trail.at(-1);
+    if (!last || now - last.t > STOPPED_MS) return { vx: 0, vy: 0 };
+    const first = trail.find((p) => last.t - p.t <= THROW_WINDOW_MS) ?? last;
+    const seconds = (last.t - first.t) / 1000;
+    if (seconds < 0.01) return { vx: 0, vy: 0 };
+    return { vx: (last.x - first.x) / seconds, vy: (last.y - first.y) / seconds };
+  }
+
+  function letGo(event) {
     const moved = press.moved;
+    const speed = speedAtEnd(press.trail, event?.timeStamp ?? performance.now());
     press = null;
     carryTo = null;
-    if (moved) call("pet_drop");
+    if (moved) call("pet_drop", speed);
     return moved;
   }
 
@@ -528,7 +606,7 @@
       return;
     }
     if (!press) return;
-    if (letGo()) return;
+    if (letGo(event)) return;
     if (chatOpen) {
       closeChat();
     } else {

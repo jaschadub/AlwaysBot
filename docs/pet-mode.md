@@ -44,7 +44,21 @@ Left to itself, it has a few surprises. Now and then it shoots a line up to
 the top of the screen, swings across and bumps into the far side (say
 "Tarzan" or "do a swing" to ask for it). A big drop can end in a proud ta-da
 pose, a window dragged about fast with the pet on it is a fun ride, and on
-an empty desktop it runs laps. The livelier the pet, the more often these
+an empty desktop it runs laps.
+
+Two more are yours to set off, and they are separate from each other:
+
+- **Parachute.** Carry the pet up near the top of the screen and let go
+  without flinging it. Now and then, instead of dropping, it pulls a cord,
+  a striped parachute blooms over its head and it floats down, swaying a
+  little, onto the floor or a window. It folds the parachute away once it
+  lands. Every character gets the same parachute; packs need nothing for
+  it.
+- **Throw.** Let go while you are still moving the mouse and the pet flies
+  on the way you threw it, bouncing off the top of the screen. Thrown hard
+  into a side of the screen, it smacks into it flat, the way the rope swing
+  ends, then slides down the side or peels off and drops, and looks dazed
+  for a moment once it is down. A gentle throw just bounces off the side. The livelier the pet, the more often these
 happen; the calmest pet never swings. During the swing the pet's window
 briefly covers the part of the screen it swings across, so the swing costs
 more CPU than walking for those few seconds; clicks still go through
@@ -56,13 +70,16 @@ Pet section, or under `[bot]` in the configuration:
 | Group | What it covers | Setting |
 |---|---|---|
 | Always on | Walking, climbing, falling, sitting, napping, being carried | none |
-| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own | `pet_surprises = false` |
-| Big stunts | Swinging across the screen on a rope | `pet_stunts = false` |
+| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute | `pet_surprises = false` |
+| Big stunts | Swinging across the screen on a rope, throwing the pet into a side | `pet_stunts = false` |
 
 How often the extras that are on happen is up to the activity slider. The
 "Easter eggs in the chat" switch (`easter_eggs`) is separate: it covers the
 playful requests the bot answers itself, such as "flip a coin". Asking for a
-swing with stunts off gets a bounce instead.
+swing with stunts off gets a bounce instead. With stunts off, a pet you
+let go of drops straight down however fast the mouse moved. How often the
+parachute opens goes with the activity slider; the throw happens every time
+you throw.
 
 ## Trying it on Ubuntu with Hyprland
 
