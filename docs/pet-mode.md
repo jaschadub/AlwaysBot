@@ -24,7 +24,12 @@ spin, bounce, wiggle and wink work with the whole body too. Characters also
 have signature moves of their own: the robot boots up, waves and scans the
 room, Ferris pinches and shuffles, the cat pounces and stretches. Ask for
 one ("give me a wave"), type `/move wave` (or just `/move` for any), and the
-pet shows them off now and then by itself and when its mood fits. The chat opens
+pet shows them off now and then by itself and when its mood fits. Some
+characters also show with their whole body what the bot is doing, so you
+can tell at a glance: the Orb from the character store turns mint and
+spreads its ring when it listens, pink and pulsing when it speaks, and amber
+with three small orbs circling it while it works on an answer. It has no
+legs and hovers instead. The chat opens
 above the pet, or below it when the pet is near the top of the screen, and
 stays open until you close it or click the pet again. Drag the small handle
 on the chat's free edge (the top when the chat is above the pet, the bottom

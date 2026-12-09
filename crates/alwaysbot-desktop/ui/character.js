@@ -59,11 +59,29 @@
   // face element into the part that carries it.
   function build(pet, face, spec) {
     pet.querySelector(".rig")?.remove();
+    delete pet.dataset.state;
+    face.style.removeProperty("--eye");
     const rig = document.createElement("div");
     rig.className = "rig";
     const body = document.createElement("div");
     body.className = "body";
     rig.append(body);
+
+    // A character that floats drifts up and down in a wrapper of its own,
+    // so nothing else that moves its parts or body has to know; parts
+    // named as ground (a shadow) stay put outside it.
+    const float = spec.states?.float;
+    const ground = new Set(float?.ground ?? []);
+    let floatBody = body;
+    let floatRig = rig;
+    if (float) {
+      floatBody = document.createElement("div");
+      floatBody.className = "float";
+      floatRig = document.createElement("div");
+      floatRig.className = "float";
+      body.append(floatBody);
+      rig.append(floatRig);
+    }
 
     const made = new Map();
     for (const part of spec.parts) {
@@ -71,8 +89,12 @@
       made.set(part.name, element);
       const parent = part.parent ? made.get(part.parent) : null;
       if (parent) parent.append(element);
-      else if (UPRIGHT.has(part.role)) rig.append(element);
-      else body.append(element);
+      else if (ground.has(part.name)) {
+        element.classList.add("ground");
+        // Drawn first: the ground is behind everything that floats.
+        body.insertBefore(element, floatBody === body ? null : floatBody);
+      } else if (UPRIGHT.has(part.role)) floatRig.append(element);
+      else floatBody.append(element);
     }
 
     const holder = made.get(spec.face.part);
@@ -95,6 +117,13 @@
     else pet.style.removeProperty("--eye");
     if (area.mouth) pet.style.setProperty("--mouth", area.mouth);
     else pet.style.removeProperty("--mouth");
+    if (float) {
+      pet.style.setProperty("--float-bob", px(float.bob));
+      pet.style.setProperty("--float-seconds", `${float.seconds}s`);
+    } else {
+      pet.style.removeProperty("--float-bob");
+      pet.style.removeProperty("--float-seconds");
+    }
     pet.prepend(rig);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
@@ -107,6 +136,7 @@
     if (area.pupils) classes.push("pupils");
     if (area.mouth) classes.push("own-mouth");
     if (area.mouth_shape === "cat") classes.push("cat-mouth");
+    if (float) classes.push("floats");
     return classes.join(" ");
   }
 
@@ -122,6 +152,16 @@
   // The mood the pet shows for an act, given the bot's own mood.
   function moodFor(act, mood) {
     return AWAKE_ACTS.has(act) && DROWSY.has(mood) ? "neutral" : mood;
+  }
+
+  // What the bot is doing, as far as the body shows it: speaking while the
+  // mouth moves, listening, or working on an answer (thinking, tools).
+  // Null otherwise.
+  function stateFor(mood, talking) {
+    if (talking) return "speaking";
+    if (mood === "listening") return "listening";
+    if (mood === "thinking") return "working";
+    return null;
   }
 
   // ---- Signature moves. A move is a list of poses (alwaysbot_core::moves,
@@ -207,5 +247,65 @@
     }
   }
 
-  window.AlwaysBotCharacter = { build, moodFor, play, stop };
+  const partNamed = (pet, name) =>
+    [...pet.querySelectorAll(".part")].find((e) => e.dataset.part === name);
+
+  // Animations for a list of poses on the pet: the body (on .rig) and each
+  // part a pose names. `timing` says how they run.
+  function animatePoses(pet, poses, flip, timing, id) {
+    const running = [];
+    const rig = pet.querySelector(".rig");
+    if (rig && poses.some((pose) => pose.body)) {
+      running.push(rig.animate(keyframes(poses, (pose) => pose.body, flip), timing));
+    }
+    const named = new Set(poses.flatMap((pose) => Object.keys(pose.parts ?? {})));
+    for (const part of named) {
+      const element = partNamed(pet, part);
+      if (!element) continue;
+      running.push(element.animate(keyframes(poses, (pose) => pose.parts?.[part], 1), timing));
+    }
+    for (const animation of running) animation.id = id;
+    return running;
+  }
+
+  // ---- State looks (alwaysbot_core::states): while the bot listens,
+  // speaks or works, a pack may loop poses, swap some of its colors and
+  // color the eyes. `state` is what stateFor says, or null to go back to
+  // rest. Returns the loop's animations.
+  function showState(pet, face, spec, state) {
+    const wanted = state && spec?.states?.looks?.[state] ? state : "";
+    if ((pet.dataset.state ?? "") === wanted) return [];
+    pet.dataset.state = wanted;
+    for (const animation of pet.getAnimations({ subtree: true })) {
+      if (animation.id === "state") animation.cancel();
+    }
+    // Back to the pack's own colors and eyes.
+    for (const element of pet.querySelectorAll(".part[data-state-fill]")) {
+      const part = spec.parts.find((p) => p.name === element.dataset.part);
+      element.style.setProperty("--fill", part?.fill ?? "");
+      element.style.setProperty("--fill-light", part?.fill_light ?? part?.fill ?? "");
+      delete element.dataset.stateFill;
+    }
+    face.style.removeProperty("--eye");
+    if (spec?.face?.rest_eyes && !spec.face.eyes) pet.style.setProperty("--eye", spec.face.rest_eyes);
+    else pet.style.removeProperty("--eye");
+    if (!wanted) return [];
+    const look = spec.states.looks[wanted];
+    for (const { part, fill } of look.colors ?? []) {
+      const element = partNamed(pet, part);
+      if (!element) continue;
+      element.dataset.stateFill = "1";
+      element.style.setProperty("--fill", fill);
+      element.style.setProperty("--fill-light", fill);
+    }
+    if (look.eyes) {
+      face.style.setProperty("--eye", look.eyes);
+      pet.style.setProperty("--eye", look.eyes);
+    }
+    if (!look.poses?.length) return [];
+    const timing = { duration: look.seconds * 1000, iterations: Infinity };
+    return animatePoses(pet, look.poses, 1, timing, "state");
+  }
+
+  window.AlwaysBotCharacter = { build, moodFor, play, stop, stateFor, showState };
 })();

@@ -48,6 +48,8 @@
       <code>?act=walk&amp;mood=happy&amp;theme=light&amp;at=250</code>: <code>at</code>
       pauses every animation that many milliseconds in. The pack's own moves
       are in the Trick list after the usual tricks (<code>?trick=kick&amp;at=400</code>).
+      A pack's state looks (<code>states.toml</code>) show with mood listening,
+      with talking ticked (speaking) and with mood thinking (working).
     </p>
     <script>
 /*SCRIPT*/
@@ -101,6 +103,10 @@
           if (byId("box").checked) classes.push("outline");
           pet.className = `${classes.join(" ")} ${packClasses}`.trim();
           face.className = `mood-${mood}${byId("talking").checked ? " talking" : ""}`;
+          // The pack's look for listening (mood listening), speaking (talking)
+          // or working (mood thinking), as the pet window shows it.
+          const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, byId("talking").checked);
+          window.AlwaysBotCharacter.showState(pet, face, spec, state);
           byId("extra").textContent = EXTRAS[mood] ?? "";
           if (own) {
             const left = byId("facing").value === "left";

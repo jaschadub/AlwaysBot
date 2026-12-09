@@ -10,7 +10,8 @@ draw the body as a few separate parts; AlwaysBot moves them, and draws the
 bot's own face (eyes and mouth, with every mood) onto the part you choose.
 You never write animation code, CSS or scripts: a pack is a manifest and
 pictures, nothing else. A character can also have signature moves of its
-own, such as a kick (step 6), written as plain numbers in `moves.toml`.
+own, such as a kick (step 6), written as plain numbers in `moves.toml`,
+and a look of its own while the bot listens, speaks or works (step 7).
 
 Work through the steps in order. Check and look at the result after every
 change; a pack that passes its checks can still look wrong.
@@ -245,7 +246,63 @@ neutral, happy, excited, sad, angry, surprised, confused and sleepy. Keep
 moves short and friendly: a karate kick into the air is fine, anything
 aimed at someone is not.
 
-## 7. Check it
+## 7. Show what the bot is doing (optional)
+
+Every character shows on its face when the bot listens, talks or works on
+an answer. Someone glancing at the pet should know which of the three it
+is in without reading anything, so a character can also give each of them
+a look of the whole body, and a character without legs can hover. That
+goes in a third file beside the manifest, `states.toml`, which versions of
+AlwaysBot from before state looks ignore (the character then stands and
+shows the states on its face only).
+
+```toml
+# states.toml
+[float]                         # optional: it hovers instead of standing
+bob = 4                         # pixels it drifts up and down, 0 to 12
+seconds = 3.2                   # one drift up and down, 1 to 8
+ground = ["shadow"]             # parts that stay on the ground (up to 4,
+                                #   not inside another part)
+
+[listening]                     # also [speaking] and [working]
+seconds = 1.8                   # one round of the loop, 0.3 to 6
+eyes = "#3ee6a8"                # optional: eye color (and glow) meanwhile
+colors = { core = "#3ee6a8" }   # named colors from [colors], swapped meanwhile
+
+[[listening.poses]]             # the loop: poses as in moves.toml
+at = 0
+parts.ring = { scale = [1.2, 0.6] }
+
+[[listening.poses]]
+at = 1
+parts.ring = { scale = [1.2, 0.6] }
+```
+
+- **listening** is while the bot hears the user, **speaking** while its
+  mouth moves (also when replies are only shown), **working** while it
+  works on an answer: thinking, or running a tool. Not while it sleeps.
+- The loop plays over and over for as long as the state lasts, then the
+  character goes back to rest. Give it a pose at 0 and a matching one at 1
+  so the loop has no seam; a part the poses leave out stays at rest. A
+  signature move that starts meanwhile plays over the loop.
+- `colors` swaps a named color for every part filled with it, in both
+  looks; the change fades in. Pictures keep their colors, so draw what
+  should change color as a `fill` part (with `radius` for round shapes)
+  and put shading on top as a picture inside it.
+- Make the three differ in more than one way at once (color, shape and
+  motion), so they read even at the small size and out of the corner of an
+  eye.
+- A floating character is drawn clear of the ground inside its box; the
+  `ground` parts (a soft shadow) stay at the bottom, shrink a little as it
+  rises, and hide while it is carried, falls or climbs. It holds still in
+  the air while it falls, is carried, thrown or asleep.
+- The loops play the same whichever way the character faces; keep them
+  symmetric or on parts that turn with it.
+
+In the preview page, mood `listening` shows the listening look, "talking"
+ticked shows speaking, and mood `thinking` shows working.
+
+## 8. Check it
 
 ```sh
 alwaysbot character check path/to/pack
@@ -254,7 +311,7 @@ alwaysbot character check path/to/pack
 It runs the same checks as loading and prints every problem with what to
 change. Fix them all; it also lists files the manifest does not use.
 
-## 8. Look at it
+## 9. Look at it
 
 ```sh
 alwaysbot character preview path/to/pack --out preview.html
@@ -279,7 +336,7 @@ the bottom edge of its box.
 Compare with the reference, change, check and look again until it reads as
 the character at a glance at its small size.
 
-## 9. Use or share it
+## 10. Use or share it
 
 - Use it: copy the folder into the folder `alwaysbot character folder`
   prints, then `alwaysbot character use <folder-name>` or pick it in the
