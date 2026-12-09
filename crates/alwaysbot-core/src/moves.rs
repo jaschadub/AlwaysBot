@@ -239,7 +239,7 @@ pub fn name_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
-fn in_range(value: f64, low: f64, high: f64) -> bool {
+pub(crate) fn in_range(value: f64, low: f64, high: f64) -> bool {
     value.is_finite() && value >= low && value <= high
 }
 
@@ -303,41 +303,47 @@ pub fn check_moves(moves: &[Move], parts: &[&str], problems: &mut Vec<String>) {
         if signature.poses.is_empty() {
             problems.push(format!("{label}: give it at least one [[moves.poses]]"));
         }
-        if signature.poses.len() > MAX_POSES {
-            problems.push(format!("{label}: use at most {MAX_POSES} poses"));
+        check_poses(&label, &signature.poses, parts, problems);
+    }
+}
+
+/// Checks a list of poses against the pack's part names: time order, how
+/// many, and every shift within its limits.
+pub fn check_poses(label: &str, poses: &[Pose], parts: &[&str], problems: &mut Vec<String>) {
+    if poses.len() > MAX_POSES {
+        problems.push(format!("{label}: use at most {MAX_POSES} poses"));
+    }
+    let mut last = -1.0;
+    for (number, pose) in poses.iter().enumerate() {
+        let label = format!("{label}, pose {}", number + 1);
+        if !in_range(pose.at, 0.0, 1.0) {
+            problems.push(format!("{label}: at must be between 0 and 1"));
+        } else if pose.at <= last {
+            problems.push(format!(
+                "{label}: poses go in time order; at must be later than the pose before"
+            ));
         }
-        let mut last = -1.0;
-        for (number, pose) in signature.poses.iter().enumerate() {
-            let label = format!("{label}, pose {}", number + 1);
-            if !in_range(pose.at, 0.0, 1.0) {
-                problems.push(format!("{label}: at must be between 0 and 1"));
-            } else if pose.at <= last {
-                problems.push(format!(
-                    "{label}: poses go in time order; at must be later than the pose before"
-                ));
+        last = pose.at;
+        if let Some(body) = &pose.body {
+            check_shift(
+                &format!("{label}, body"),
+                body,
+                BODY_TURN,
+                [(-BODY_SIDEWAYS, BODY_SIDEWAYS), (BODY_UP, BODY_DOWN)],
+                problems,
+            );
+        }
+        for (part, shift) in &pose.parts {
+            if !parts.contains(&part.as_str()) {
+                problems.push(format!("{label}: there is no part called \"{part}\""));
             }
-            last = pose.at;
-            if let Some(body) = &pose.body {
-                check_shift(
-                    &format!("{label}, body"),
-                    body,
-                    BODY_TURN,
-                    [(-BODY_SIDEWAYS, BODY_SIDEWAYS), (BODY_UP, BODY_DOWN)],
-                    problems,
-                );
-            }
-            for (part, shift) in &pose.parts {
-                if !parts.contains(&part.as_str()) {
-                    problems.push(format!("{label}: there is no part called \"{part}\""));
-                }
-                check_shift(
-                    &format!("{label}, {part}"),
-                    shift,
-                    PART_TURN,
-                    [(-PART_SHIFT, PART_SHIFT), (-PART_SHIFT, PART_SHIFT)],
-                    problems,
-                );
-            }
+            check_shift(
+                &format!("{label}, {part}"),
+                shift,
+                PART_TURN,
+                [(-PART_SHIFT, PART_SHIFT), (-PART_SHIFT, PART_SHIFT)],
+                problems,
+            );
         }
     }
 }

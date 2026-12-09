@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
 use crate::roam::Size;
+use crate::states::{self, StatesFile, StatesSpec, STATES};
 
 /// The version of the format this program reads. A pack's own moves and
 /// traits live in a separate, optional `moves.toml` (see [`crate::moves`]),
@@ -261,6 +262,8 @@ pub struct Pack {
     pub built_in: bool,
     /// Its own moves and traits, from `moves.toml`; empty without one.
     pub moves: MovesFile,
+    /// Its looks while listening, speaking and working, and floating.
+    pub states: StatesFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -291,6 +294,8 @@ pub struct Spec {
     /// Its own moves, for the page to play.
     pub moves: Vec<MoveSpec>,
     pub traits: Traits,
+    /// Its looks while listening, speaking and working, and floating.
+    pub states: StatesSpec,
     /// How much bigger than the sizes above the page draws the pet: 1 as
     /// the pack is, more or less for the user's pet size. Every size and
     /// place above stays in the pack's own units.
@@ -366,6 +371,28 @@ impl Pack {
                 Err(error) => problems.push(format!("{MOVES}: {error}")),
             }
         }
+        let mut own_states = StatesFile::default();
+        if let Some(bytes) = files.get(STATES) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<StatesFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let parts: Vec<(&str, bool)> = manifest
+                        .parts
+                        .iter()
+                        .map(|p| (p.name.as_str(), p.parent.is_some()))
+                        .collect();
+                    let colors: Vec<&str> =
+                        manifest.colors.named.keys().map(String::as_str).collect();
+                    states::check_file(&parsed, &parts, &colors, &mut problems);
+                    own_states = parsed;
+                }
+                Err(error) => problems.push(format!("{STATES}: {error}")),
+            }
+        }
         for part in &manifest.parts {
             let Some(image) = &part.image else { continue };
             match files.get(image) {
@@ -393,6 +420,7 @@ impl Pack {
                 manifest,
                 built_in,
                 moves: own_moves,
+                states: own_states,
                 files,
             })
         } else {
@@ -433,13 +461,15 @@ impl Pack {
                 }
             }
         }
-        // The pack's own moves, if it has any.
-        if fs::symlink_metadata(folder.join(MOVES)).is_ok() {
-            match read_small(&folder.join(MOVES), MOVES) {
-                Ok(bytes) => {
-                    files.insert(MOVES.to_string(), bytes);
+        // The pack's own moves and state looks, if it has any.
+        for extra in [MOVES, STATES] {
+            if fs::symlink_metadata(folder.join(extra)).is_ok() {
+                match read_small(&folder.join(extra), extra) {
+                    Ok(bytes) => {
+                        files.insert(extra.to_string(), bytes);
+                    }
+                    Err(Problems(found)) => problems.extend(found),
                 }
-                Err(Problems(found)) => problems.extend(found),
             }
         }
         match Self::parse(&id, &text, files, false) {
@@ -490,6 +520,7 @@ impl Pack {
             let upper = name.to_ascii_uppercase();
             let welcome = name == MANIFEST
                 || name == MOVES
+                || name == STATES
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -523,6 +554,11 @@ impl Pack {
     pub fn spec(&self) -> Spec {
         let manifest = &self.manifest;
         let colors = &manifest.colors;
+        let fills: Vec<(&str, Option<&str>)> = manifest
+            .parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.fill.as_deref()))
+            .collect();
         let resolve = |fill: &str, light: bool| -> String {
             if fill == "eye" || fill.starts_with('#') {
                 return fill.to_string();
@@ -591,6 +627,7 @@ impl Pack {
             parts,
             moves: moves::specs(&self.moves.moves),
             traits: self.moves.traits.unwrap_or_default(),
+            states: self.states.spec(&fills),
             scale: 1.0,
         }
     }
@@ -1243,6 +1280,33 @@ radius = "50%"
         let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
         assert!(plain.spec().moves.is_empty());
         assert_eq!(plain.repertoire(), Repertoire::default());
+    }
+
+    #[test]
+    fn state_looks_come_from_their_own_file_and_reach_the_spec() {
+        let manifest = TINY.replace("fill = \"#336699\"", "fill = \"skin\"")
+            + "\n[colors]\nskin = \"#336699\"\n";
+        let states = "[float]\nbob = 2\n\n[working]\nseconds = 1\neyes = \"#ffb547\"\ncolors = { skin = \"#ffb547\" }\n[[working.poses]]\nat = 0.5\nparts.body = { turn = 10 }\n";
+        let with = |text: &str| BTreeMap::from([(STATES.to_string(), text.as_bytes().to_vec())]);
+        let pack = Pack::parse("blob", &manifest, with(states), false).expect("passes");
+        let spec = pack.spec();
+        let working = &spec.states.looks["working"];
+        assert_eq!(working.colors[0].part, "body");
+        assert_eq!(working.colors[0].fill, "#ffb547");
+        assert_eq!(spec.states.float.as_ref().unwrap().bob, 2.0);
+        assert!(!spec.states.looks.contains_key("listening"));
+        assert!(
+            problems(Pack::parse("blob", &manifest, with("[thinking]\n"), false))
+                .starts_with("states.toml: unknown field")
+        );
+        let wrong = states.replace("skin = ", "hide = ");
+        assert!(
+            problems(Pack::parse("blob", &manifest, with(&wrong), false))
+                .contains("no color called \"hide\"")
+        );
+        // A pack without the file has no looks and stands.
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert_eq!(plain.spec().states, StatesSpec::default());
     }
 
     #[test]

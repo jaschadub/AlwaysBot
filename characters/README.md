@@ -19,6 +19,8 @@ A folder, named in lowercase letters, digits and dashes, holding:
   where the face goes, and a list of parts;
 - optionally `moves.toml`, the character's own signature moves and traits
   (walking speed, how often it shows off);
+- optionally `states.toml`, how it looks while the bot listens, speaks
+  and works, and whether it floats instead of standing;
 - the pictures the parts use: `.svg`, `.png` or `.webp`;
 - optionally `README.md`, `LICENSE` and `preview.png`, which stay in the
   repository and are not built into the program.
@@ -31,7 +33,10 @@ pack). The pet's animations belong to AlwaysBot and go by each part's role,
 so a pack only draws. A pack may add signature moves of its own, such as a
 kick, as a few poses of plain numbers (turn, shift and stretch its parts
 within fixed limits) in `moves.toml`; AlwaysBot plays them. See "Give it
-moves of its own" in SKILL.md.
+moves of its own" in SKILL.md. In the same way, `states.toml` can give
+listening, speaking and working a look of their own (a looping pose, other
+colors, eye color) and let a character without legs hover; see "Show what
+the bot is doing" in SKILL.md.
 
 [SKILL.md](SKILL.md) walks through making a pack step by step, including
 every field. It is written so a coding agent can follow it too.
