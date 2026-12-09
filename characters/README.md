@@ -15,7 +15,7 @@ one in the settings window or with `alwaysbot character use <name>`.
 
 A folder, named in lowercase letters, digits and dashes, holding:
 
-- `character.toml`, the manifest: name, author, licence, the pet's size,
+- `character.toml`, the manifest: name, author, license, the pet's size,
   where the face goes, and a list of parts;
 - optionally `moves.toml`, the character's own signature moves and traits
   (walking speed, how often it shows off);
@@ -48,8 +48,8 @@ alwaysbot character preview path/to/pack     # a page that shows it moving
 1. Make the pack and check it (above). Look at it in the preview page in
    both looks (dark and light) and in each act.
 2. Add the folder here, with a `README.md` that says who drew it and under
-   what licence. Only art you made yourself or that is released under a
-   licence that allows it (CC0, CC BY, Apache-2.0, MIT and the like); say
+   what license. Only art you made yourself or that is released under a
+   license that allows it (CC0, CC BY, Apache-2.0, MIT and the like); say
    where it came from in `source`. No logos or characters owned by someone
    else without their permission.
 3. Add a `preview.png` (the preview page's stage, idle, is enough) and a

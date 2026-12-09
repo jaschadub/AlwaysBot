@@ -1,3 +1,6 @@
+//! Light or dark, as the desktop is set or as the user chose, and the
+//! chat's accent colors (see `alwaysbot_core::look`).
+//!
 //! Light or dark, as the desktop is set. Read from the GNOME interface
 //! settings that GTK and most desktops (Ubuntu's included) keep, through
 //! GIO in this process, and followed as they change. When nothing has been
@@ -5,6 +8,7 @@
 
 use std::cell::RefCell;
 
+use alwaysbot_core::look::{Palette, ThemeChoice};
 use gtk::gio;
 use gtk::prelude::SettingsExt;
 
@@ -54,6 +58,48 @@ fn read(settings: &gio::Settings, schema: &gio::SettingsSchema) -> Theme {
     )
 }
 
+/// What the pages need to look right: light or dark now, and both themes'
+/// tints, so a change of theme needs no new colors.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Look {
+    pub theme: Theme,
+    pub palette: Palette,
+}
+
+/// What decides the look: the desktop's own theme and the user's choices.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookState {
+    pub desktop: Theme,
+    pub choice: ThemeChoice,
+    pub palette: Palette,
+}
+
+impl LookState {
+    pub fn new(desktop: Theme, choice: ThemeChoice, palette: Palette) -> Self {
+        Self {
+            desktop,
+            choice,
+            palette,
+        }
+    }
+
+    pub fn look(&self) -> Look {
+        Look {
+            theme: resolve(self.choice, self.desktop),
+            palette: self.palette.clone(),
+        }
+    }
+}
+
+/// The theme the windows take.
+pub fn resolve(choice: ThemeChoice, desktop: Theme) -> Theme {
+    match choice {
+        ThemeChoice::System => desktop,
+        ThemeChoice::Light => Theme::Light,
+        ThemeChoice::Dark => Theme::Dark,
+    }
+}
+
 thread_local! {
     // Keeps the settings object, and with it the change watch, alive.
     static WATCHED: RefCell<Option<gio::Settings>> = const { RefCell::new(None) };
@@ -98,6 +144,13 @@ mod tests {
         assert_eq!(pick(Some("default"), Some("Yaru")), Theme::Light);
         assert_eq!(pick(Some("default"), Some("Adwaita-dark")), Theme::Dark);
         assert_eq!(pick(None, Some("Yaru-blue-dark")), Theme::Dark);
+    }
+
+    #[test]
+    fn the_users_choice_beats_the_desktop() {
+        assert_eq!(resolve(ThemeChoice::System, Theme::Light), Theme::Light);
+        assert_eq!(resolve(ThemeChoice::Dark, Theme::Light), Theme::Dark);
+        assert_eq!(resolve(ThemeChoice::Light, Theme::Dark), Theme::Light);
     }
 
     #[test]

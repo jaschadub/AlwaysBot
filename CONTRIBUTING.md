@@ -21,11 +21,11 @@ characters are all welcome. The full guide is the
   The layout and conventions are in [AGENTS.md](AGENTS.md) and
   [Development](docs/development.md).
 - **Pull requests:** one change each, against `main`, with tests for
-  changed behaviour and the matching `docs/` page updated. Say how you tested
+  changed behavior and the matching `docs/` page updated. Say how you tested
   it.
 - **Characters:** original characters only, no lookalikes of existing
-  characters, mascots or brands; your own art under a licence that allows
+  characters, mascots or brands; your own art under a license that allows
   sharing; checked with `alwaysbot character check`. See
   [characters/SKILL.md](characters/SKILL.md).
-- **Licence:** contributions are under Apache-2.0, like the rest of the
+- **License:** contributions are under Apache-2.0, like the rest of the
   project.

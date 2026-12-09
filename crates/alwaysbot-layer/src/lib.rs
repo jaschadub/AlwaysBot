@@ -53,7 +53,7 @@ fn calls() -> Result<&'static Calls, String> {
 fn load() -> Result<Calls, String> {
     let mut errors = Vec::new();
     for name in LIBRARY {
-        // SAFETY: loading gtk-layer-shell runs no initialisation code that
+        // SAFETY: loading gtk-layer-shell runs no initialization code that
         // could conflict with the GTK that is already loaded.
         match unsafe { Library::new(name) } {
             Ok(library) => return resolve(library),
@@ -122,8 +122,8 @@ pub fn supported() -> Result<(), String> {
 /// Turns `window` into a layer window on the overlay layer, placed from
 /// the top left corner of the screen (see [`move_to`]), that takes the
 /// keyboard only when clicked and pushes nothing aside. Call it from the GTK
-/// thread before the window is shown; a window that was already realised is
-/// unrealised first.
+/// thread before the window is shown; a window that was already realized is
+/// unrealized first.
 pub fn make_layer(window: &gtk::Window, namespace: &str) -> Result<(), String> {
     use gtk::prelude::WidgetExt;
 

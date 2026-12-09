@@ -11,7 +11,7 @@ of them is used unless you choose it.
 |---|---|---|
 | Wake word (rustpotter) | On your machine, always | None |
 | Speech recognition (whisper.cpp) | On your machine, built in | None |
-| Echo cancelling for talking over the bot (WebRTC AEC3) | On your machine, built in | None |
+| Echo canceling for talking over the bot (WebRTC AEC3) | On your machine, built in | None |
 | The bot's voice | Kokoro in a local speech server, or Piper | Any OpenAI-style speech server you point it at |
 | The brain | A local model through Ollama or LM Studio, directly or inside Symbiont | An API endpoint, or a coding agent (Claude Code, Codex, Cursor), which runs on its maker's service |
 | Memory | A SQLite file in `~/.config/alwaysbot` | None |
