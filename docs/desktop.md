@@ -189,3 +189,5 @@ holds the microphone while it runs, so stop it to let go.
 
 The desktop face and the pet also mute themselves while you are on a call
 and come back after it; see [On a call](voice.md#on-a-call).
+While a video plays they keep from talking over it, and the pet dances now
+and then to music; see [Music and video](voice.md#music-and-video).

@@ -245,6 +245,66 @@ microphone open all the time, such as a dictation tool, keeps the bot muted:
 add it to `call_ignore`. A call on another device, such as your phone, is
 not noticed; use the microphone switch or do-not-disturb for that.
 
+## Music and video
+
+The desktop app notices when music or a video plays, and acts on it:
+
+- **Don't talk over a video.** While a video plays, answers to typed
+  questions only show in the chat, and reminders arrive quietly. Ask out
+  loud and it still answers out loud, since you asked.
+- **Harder to wake.** While music or a video plays, the wake word has to be
+  a surer match (`wake_threshold` plus 0.15, at most 0.95), so lyrics and
+  dialogue do not wake it. Push-to-talk and the button work as always.
+- The pet dances now and then to music and settles down during a video
+  (see [pet mode](pet-mode.md#music-and-video)).
+
+**How it knows.** Every three seconds it asks the players on the session
+bus (MPRIS, the same thing your desktop's media controls use) whether they
+are playing. Spotify, Rhythmbox, VLC, mpv (with its MPRIS plugin) and the
+browsers (Firefox, Chrome, Chromium, Brave and others) all answer. When no
+player answers, it looks at PipeWire's playback streams (`pw-dump`) for
+known players and streams that say they carry music or a film. A paused
+player does not count.
+
+**Music or video** is a guess, made like this:
+
+1. A file whose name ends in an audio extension (`.mp3`, `.flac`, ...) is
+   music; in a player, a video extension (`.mkv`, `.mp4`, ...) is video.
+2. A known music player (Spotify, Rhythmbox, Lollypop, Strawberry, ...)
+   plays music; a known video player (VLC, mpv, Totem, Celluloid, ...)
+   plays video.
+3. In a browser, a music site (YouTube Music, Spotify, SoundCloud,
+   Bandcamp, Deezer, Tidal, ...) or a page that names an album is music.
+   Anything else in a browser counts as video, so a song on plain YouTube
+   counts as video.
+4. Any other player counts as music.
+
+Music has to play for about three seconds before it counts, and the gap
+between two songs changes nothing; it stops counting about six seconds after
+the music stops. A video counts after two seconds and ends about eight
+seconds after it is paused.
+
+**Privacy.** Only what players already tell every program on your desktop
+is read: that they play, and what they play as far as telling music from
+video goes (the address or file, and whether there is an album). Titles and
+artists are not kept, shown, put in the journal or memory, or given to the
+brain. No sound is recorded or analyzed, and nothing of this leaves your
+computer. Your phone's music, shown through KDE Connect, is not counted.
+
+Check what it sees with `alwaysbot media` (once) or `alwaysbot media
+--watch`; `alwaysbot doctor` says whether it can tell at all. Settings,
+under `[voice]` (the Voice tab) and `[bot]` (the Pet tab):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `quiet_during_video` | `true` | "Don't talk over a video" |
+| `stricter_wake_during_media` | `true` | "Harder to wake while music or a video plays" |
+| `media_ignore` | `[]` | players never counted, such as `["firefox"]`, matched against the program's name |
+| `pet_music` (`[bot]`) | `true` | the pet dances now and then to music |
+| `pet_video` (`[bot]`) | `true` | the pet settles down to watch a video |
+
+Only on Linux for now, and only in the desktop app.
+
 ## Microphone and speakers
 
 The bot uses the system's default microphone and speakers. With PipeWire or

@@ -23,6 +23,9 @@ pub struct RustpotterWake {
     /// Samples waiting to fill one detector frame.
     pending: Vec<f32>,
     frame: usize,
+    /// A surer match asked for on top of the threshold (see
+    /// [`WakeDetector::set_bar`]).
+    bar: Option<f32>,
 }
 
 fn config(threshold: f32) -> RustpotterConfig {
@@ -51,6 +54,7 @@ impl RustpotterWake {
             detector,
             pending: Vec::new(),
             frame,
+            bar: None,
         })
     }
 }
@@ -61,11 +65,17 @@ impl WakeDetector for RustpotterWake {
         let mut heard = false;
         while self.pending.len() >= self.frame {
             let frame: Vec<f32> = self.pending.drain(..self.frame).collect();
-            if self.detector.process_samples(frame).is_some() {
-                heard = true;
+            if let Some(found) = self.detector.process_samples(frame) {
+                if self.bar.is_none_or(|bar| found.score >= bar) {
+                    heard = true;
+                }
             }
         }
         heard
+    }
+
+    fn set_bar(&mut self, bar: Option<f32>) {
+        self.bar = bar;
     }
 }
 

@@ -526,6 +526,25 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
     false
 }
 
+/// Whether the desktop app can notice music and video playing.
+fn check_media(report: &mut Report, config: &Config) {
+    use alwaysbot_audio::media::{probe, Ignore, Probe};
+    let (bot, voice) = (&config.bot, &config.voice);
+    if !(bot.pet_music
+        || bot.pet_video
+        || voice.quiet_during_video
+        || voice.stricter_wake_during_media)
+    {
+        report.note("noticing music and video is off");
+        return;
+    }
+    match probe(&Ignore::new(&voice.media_ignore)) {
+        Probe::Seen(_) => report.ok("notices music and video playing (players and browsers); \
+             `alwaysbot media --watch` shows what it sees"),
+        Probe::Unavailable(why) => report.note(&format!("cannot notice music or video: {why}")),
+    }
+}
+
 /// Whether the desktop app can notice calls to mute itself for them.
 fn check_calls(report: &mut Report, config: &Config) {
     use alwaysbot_audio::calls::{probe, Ignore, Probe};
@@ -687,6 +706,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     }
     if report.can_hear {
         check_calls(&mut report, config);
+        check_media(&mut report, config);
     }
     let voice = &config.voice;
     let have_canceller = alwaysbot_audio::echo_canceller().is_some();

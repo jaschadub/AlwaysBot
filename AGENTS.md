@@ -242,6 +242,18 @@ Check current model listings before changing the default; they move fast.
   calls `VoiceLink::set_call_muted`, which is separate from the user's
   saved mute. Other systems get their probe behind `calls::platform`.
   `alwaysbot calls --watch` shows what it sees.
+- Music and video (`alwaysbot-audio/src/media.rs`): MPRIS players that
+  say "Playing" (`busctl --user`), else PipeWire playback streams from
+  known players or with a music/film `media.role`. `kind_of` guesses music
+  or video (file extension, known player, music site or album in a
+  browser, else music); titles and artists are dropped where the metadata
+  is read and must never reach the engine, journal, memory or brain.
+  `MediaWatch` debounces it; the desktop engine's `MediaWatcher` drives
+  `VoiceLink::set_hushed` (typed answers only shown over a video) and
+  `set_wake_bar` (`VoiceConfig::media_wake_bar`, read from rustpotter's
+  score), and `FaceView.dance_to_music`/`watching_video` reach the pet as
+  `Pet::set_media` (`roam.rs`: `groove` with a long rest between dances,
+  `watch`). `alwaysbot media --watch` shows what it sees.
 - Text-only chat is `voice.text_only` in the configuration
   (`Config::save_text_only`). Front ends never open a `VoiceLink` while it
   is on. `/text` is parsed in `commands.rs` but answered by the front ends

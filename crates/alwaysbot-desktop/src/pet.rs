@@ -269,6 +269,10 @@ pub enum Input {
         trick: Option<&'static str>,
         /// The face's mood, such as "happy".
         mood: &'static str,
+        /// Music plays: dance now and then.
+        music: bool,
+        /// A video plays: settle down to watch.
+        video: bool,
     },
 }
 
@@ -317,6 +321,8 @@ struct Roaming {
     asleep: bool,
     busy: bool,
     trick: Option<&'static str>,
+    /// Music and a video playing, as the pet should act on them.
+    media: (bool, bool),
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
@@ -470,7 +476,15 @@ impl Roaming {
                 busy,
                 trick,
                 mood,
+                music,
+                video,
             } => {
+                if (music, video) != self.media {
+                    self.media = (music, video);
+                    if let Some(pet) = &mut self.pet {
+                        pet.set_media(music, video);
+                    }
+                }
                 self.asleep = asleep;
                 self.busy = busy;
                 // A move made for a mood plays when the mood starts.
@@ -533,6 +547,7 @@ impl Roaming {
         let size = self.size;
         let liveliness = self.liveliness;
         let extras = self.extras;
+        let (music, video) = self.media;
         let repertoire = &self.repertoire;
         let scale = self.scale.unwrap_or(1.0);
         let pet = self.pet.get_or_insert_with(|| {
@@ -541,6 +556,7 @@ impl Roaming {
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
             pet.set_repertoire(repertoire.clone());
+            pet.set_media(music, video);
             pet
         });
         let view = pet.step(scene, mind);

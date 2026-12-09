@@ -44,8 +44,12 @@
     "talk_over",
     "text_only",
     "mute_during_calls",
+    "quiet_during_video",
+    "stricter_wake_during_media",
     "pet_surprises",
     "pet_stunts",
+    "pet_music",
+    "pet_video",
     "info_sheet",
   ];
   const BRAINS = {

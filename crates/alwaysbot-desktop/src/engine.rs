@@ -9,6 +9,7 @@ use std::time::Duration;
 use std::collections::HashSet;
 
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
+use alwaysbot_audio::media::{self, Media, MediaWatch};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
@@ -47,6 +48,9 @@ const HELD_POLL_TICKS: u64 = TICKS_PER_SECOND;
 /// a moment is not a call).
 const CALL_LOOK_EVERY: Duration = Duration::from_secs(3);
 const CALL_START_AFTER: Duration = Duration::from_secs(4);
+
+/// How often the media watcher looks for music and video playing.
+const MEDIA_LOOK_EVERY: Duration = Duration::from_secs(3);
 
 /// How long without a click or a key before a finished reply is carried
 /// as an envelope instead of only landing in the chat.
@@ -94,6 +98,10 @@ pub enum Command {
     /// is handled the same way; tests send this.
     #[cfg_attr(not(test), allow(dead_code))]
     Call(Option<String>),
+    /// Music or a video started or stopped. The engine's own media watcher
+    /// reports through its own channel; tests send this.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Media(Media),
     /// The configuration changed; start over with the new one.
     Reload,
     Quit,
@@ -122,6 +130,11 @@ pub struct FaceView {
     /// The user is on a call and the bot muted itself; names the program,
     /// such as "zoom".
     pub call: Option<String>,
+    /// Music plays and the pet should dance now and then (`bot.pet_music`).
+    pub dance_to_music: bool,
+    /// A video plays and the pet should settle down to watch
+    /// (`bot.pet_video`).
+    pub watching_video: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -528,7 +541,11 @@ fn about_reminders(
 /// Whether an envelope must arrive without a sound: do-not-disturb, a
 /// call, text only, no voice or a muted one.
 fn quiet_now(dnd: bool, call: bool, text_only: bool, voice: &Option<VoiceLink>) -> bool {
-    dnd || call || text_only || voice.as_ref().is_none_or(|link| link.muted_by_user())
+    dnd || call
+        || text_only
+        || voice
+            .as_ref()
+            .is_none_or(|link| link.muted_by_user() || link.hushed())
 }
 
 /// A reply made here rather than by the brain: shown, said, and done.
@@ -688,6 +705,83 @@ impl CallWatcher {
 impl Drop for CallWatcher {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// Looks for music and video playing on its own thread while the engine
+/// runs, and stops when it is dropped.
+struct MediaWatcher {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    changes: UnboundedReceiver<Media>,
+}
+
+impl MediaWatcher {
+    /// A watcher when anything is to act on music or video: the pet, or a
+    /// voice that keeps quiet or listens harder.
+    fn wanted(config: &Config, voiced: bool) -> Option<Self> {
+        if cfg!(test) {
+            // Tests send what plays themselves; never look at the machine.
+            return None;
+        }
+        let pet = config.bot.pet_music || config.bot.pet_video;
+        let voice =
+            voiced && (config.voice.quiet_during_video || config.voice.stricter_wake_during_media);
+        (pet || voice).then(|| Self::start(config))
+    }
+
+    fn start(config: &Config) -> Self {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (send, changes) = unbounded_channel();
+        let ignore = media::Ignore::new(&config.voice.media_ignore);
+        let stopped = std::sync::Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut watch = MediaWatch::new();
+            while !stopped.load(Ordering::Relaxed) {
+                let probe = media::probe(&ignore);
+                if let Some(change) = watch.observe(std::time::Instant::now(), &probe) {
+                    if send.send(change).is_err() {
+                        return;
+                    }
+                }
+                let mut waited = Duration::ZERO;
+                while waited < MEDIA_LOOK_EVERY && !stopped.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(200));
+                    waited += Duration::from_millis(200);
+                }
+            }
+        });
+        Self { stop, changes }
+    }
+}
+
+impl Drop for MediaWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The next change in what plays, or never without a watcher.
+async fn media_change(watcher: &mut Option<MediaWatcher>) -> Media {
+    let Some(watcher) = watcher else {
+        return std::future::pending().await;
+    };
+    match watcher.changes.recv().await {
+        Some(media) => media,
+        None => std::future::pending().await,
+    }
+}
+
+/// Makes the voice match what plays: quiet over a video, and a surer
+/// wake word while anything plays, as the settings say.
+fn on_media(config: &Config, media: Media, voice: &mut Option<VoiceLink>) {
+    if let Some(link) = voice.as_mut() {
+        link.set_hushed(media.video && config.voice.quiet_during_video);
+        link.set_wake_bar(if media.any() {
+            config.voice.media_wake_bar()
+        } else {
+            None
+        });
     }
 }
 
@@ -1013,6 +1107,10 @@ pub async fn run(
     let mut last_touch = 0u64;
     let mut call_watcher =
         (voice.is_some() && config.voice.mute_during_calls).then(|| CallWatcher::start(config));
+    // Music and video playing, and what watches for them. Titles never
+    // reach this loop; only whether music or a video plays.
+    let mut media = Media::default();
+    let mut media_watcher = MediaWatcher::wanted(config, voice.is_some());
 
     loop {
         if voice_back && turn.is_none() && hearing.is_none() {
@@ -1080,6 +1178,8 @@ pub async fn run(
             }),
             text_only,
             call: call.clone(),
+            dance_to_music: media.music && config.bot.pet_music,
+            watching_video: media.video && config.bot.pet_video,
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
@@ -1159,6 +1259,10 @@ pub async fn run(
             }
             Some(event) = events.recv() => {
                 deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+            }
+            playing = media_change(&mut media_watcher) => {
+                media = playing;
+                on_media(config, media, &mut voice);
             }
             who = call_change(&mut call_watcher) => {
                 if who.is_some() {
@@ -1446,7 +1550,7 @@ pub async fn run(
             command = commands.recv() => {
                 if !matches!(
                     command,
-                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Quit)
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Quit)
                 ) {
                     last_touch = presence.ticks();
                 }
@@ -1539,6 +1643,10 @@ pub async fn run(
                     if let Some(link) = voice.as_mut() {
                         link.set_dnd(dnd.is_some());
                     }
+                }
+                Some(Command::Media(playing)) => {
+                    media = playing;
+                    on_media(config, media, &mut voice);
                 }
                 Some(Command::Call(who)) => {
                     if who.is_some() {
@@ -1816,6 +1924,7 @@ pub async fn run(
         }
     }
     drop(call_watcher);
+    drop(media_watcher);
     drop(polling);
     drop(deciding);
     drop(turn);
@@ -2587,6 +2696,68 @@ mod tests {
             .any(|f| f.call.as_deref() == Some("zoom") && !f.voice.as_ref().unwrap().muted));
         assert!(!faces.iter().any(|f| f.mood == "listening"));
         assert_eq!(faces.last().unwrap().call, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn over_a_video_only_questions_asked_out_loud_are_answered_out_loud() {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, " what time is it ", Duration::ZERO);
+        let brain = Scripted(&["[happy] Answer. "]);
+        let video = Media {
+            music: false,
+            video: true,
+        };
+        let synth_seen = synth.clone();
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Media(video)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Send("hello".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            assert!(synth_seen.said().is_empty(), "a typed answer is only shown");
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            send.send(Command::Media(Media::default())).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(
+            synth.said(),
+            ["Answer."],
+            "asked out loud, answered out loud"
+        );
+        let faces = faces(&updates);
+        assert!(faces.iter().any(|f| f.watching_video && !f.dance_to_music));
+        assert!(!faces.last().unwrap().watching_video);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn music_tells_the_pet_to_dance_unless_turned_off() {
+        let music = Media {
+            music: true,
+            video: false,
+        };
+        let mut bench = bench();
+        let updates = play_with(&bench, &Scripted(&[]), None, |send| async move {
+            send.send(Command::Media(music)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert!(faces(&updates).last().unwrap().dance_to_music);
+
+        bench.config.bot.pet_music = false;
+        let updates = play_with(&bench, &Scripted(&[]), None, |send| async move {
+            send.send(Command::Media(music)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert!(!faces(&updates).iter().any(|f| f.dance_to_music));
     }
 
     fn mic_updates(updates: &[Update]) -> (usize, Vec<mictest::Outcome>) {

@@ -623,6 +623,14 @@ pub struct Pet {
     /// How much bigger than its pack's own size the pet is drawn (see
     /// [`Pet::set_scale`]). Its own speeds grow with it.
     scale: f64,
+    /// Music plays: it dances now and then (see [`Pet::set_media`]).
+    music: bool,
+    /// A video plays: it settles down to watch.
+    video: bool,
+    /// Steps until it may dance to the music again.
+    groove_rest: u32,
+    /// The trick under way is a dance to the music, which stops with it.
+    grooving: bool,
 }
 
 /// A mood starts a move at most this often.
@@ -667,6 +675,10 @@ impl Pet {
             dazed: 0,
             stage: None,
             scale: 1.0,
+            music: false,
+            video: false,
+            groove_rest: 0,
+            grooving: false,
         }
     }
 
@@ -683,6 +695,29 @@ impl Pet {
         if !extras.surprises && self.act == Act::Parachute {
             self.start_falling();
         }
+    }
+
+    /// Tells the pet whether music or a video plays, as far as the user
+    /// wants it to notice. With music it dances now and then, mixed with
+    /// what it usually does, and never for long; the dance stops when the
+    /// music does. With a video it settles down to watch: no stunts or
+    /// tricks, mostly sitting.
+    pub fn set_media(&mut self, music: bool, video: bool) {
+        if music && !self.music {
+            // Join in soon after the music starts, not at once.
+            self.groove_rest = self.between(2, 6) * STEPS_PER_SECOND;
+        }
+        if !music && self.grooving {
+            self.grooving = false;
+            if self.act == Act::Perform {
+                self.trick = None;
+                self.signature = None;
+                self.act = Act::Stand;
+                self.left = STEPS_PER_SECOND;
+            }
+        }
+        self.music = music;
+        self.video = video;
     }
 
     /// Makes the pet calmer or livelier from its next choice on.
@@ -999,6 +1034,7 @@ impl Pet {
         let ledges = scene.ledges(self.size);
         self.riding = self.riding.saturating_sub(1);
         self.mood_rest = self.mood_rest.saturating_sub(1);
+        self.groove_rest = self.groove_rest.saturating_sub(1);
         // Dazed from the time it hits the side until a moment after it is
         // down again.
         if self.act.grounded() {
@@ -1292,6 +1328,7 @@ impl Pet {
             if self.left == 0 {
                 self.trick = None;
                 self.signature = None;
+                self.grooving = false;
                 self.act = Act::Stand;
                 self.left = STEPS_PER_SECOND;
             }
@@ -1520,6 +1557,14 @@ impl Pet {
 
     fn decide(&mut self, scene: &Scene) {
         let lively = self.liveliness;
+        if self.video {
+            self.watch();
+            return;
+        }
+        if self.music && self.groove_rest == 0 && self.chance(lively.pick([30, 40, 50, 60, 70])) {
+            self.groove();
+            return;
+        }
         // Now and then, when nothing else is going on, the rope stunt.
         let stunt = lively.pick([0, 1, 2, 3, 5]);
         if self.extras.stunts && stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
@@ -1579,6 +1624,53 @@ impl Pet {
         } else {
             let (low, high) = lively.pick([(15, 40), (8, 20), (4, 12), (3, 8), (2, 5)]);
             (Act::Sit, self.between(low, high))
+        };
+        self.act = act;
+        self.left = seconds * STEPS_PER_SECOND;
+    }
+
+    /// Dances along to the music for a while: mostly the dance, now and
+    /// then a bounce or a wiggle, or one of the character's own moves. Then
+    /// it rests from dancing for a good while, so it never dances all the
+    /// time.
+    fn groove(&mut self) {
+        let own: Vec<String> = self
+            .repertoire
+            .moves
+            .iter()
+            .filter(|m| m.idle)
+            .map(|m| m.name.clone())
+            .collect();
+        let roll = self.between(0, 99);
+        if !own.is_empty() && roll < 25 {
+            let pick = self.between(0, own.len() as u32 - 1) as usize;
+            self.perform_move(&own[pick]);
+        } else if roll < 45 {
+            let nod = if self.chance(50) { "bounce" } else { "wiggle" };
+            self.perform(nod);
+        } else {
+            self.perform("dance");
+        }
+        self.grooving = self.act == Act::Perform;
+        let (low, high) = self
+            .liveliness
+            .pick([(40, 70), (30, 55), (20, 45), (15, 35), (12, 25)]);
+        self.groove_rest = self.between(low, high) * STEPS_PER_SECOND;
+    }
+
+    /// Settles down while a video plays: mostly sits, now and then stands
+    /// or takes a few steps; no stunts, laps or tricks.
+    fn watch(&mut self) {
+        let roll = self.between(0, 99);
+        let (act, seconds) = if roll < 65 {
+            (Act::Sit, self.between(10, 30))
+        } else if roll < 85 {
+            (Act::Stand, self.between(2, 5))
+        } else {
+            if self.chance(50) {
+                self.facing = -self.facing;
+            }
+            (Act::Walk, self.between(1, 3))
         };
         self.act = act;
         self.left = seconds * STEPS_PER_SECOND;
@@ -1941,6 +2033,80 @@ mod tests {
         assert_eq!((falling.act, falling.mood), ("fall", Some("surprised")));
         let landed = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
         assert_eq!(landed.mood, None);
+    }
+
+    /// The share of `minutes` the pet spends doing tricks, and how many it
+    /// started, with the given music and video.
+    fn tricks_over(seed: u64, music: bool, video: bool, minutes: u32) -> (f64, u32) {
+        let scene = screen(vec![window(1, 300.0, 600.0, 800.0, 400.0)]);
+        let mut pet = Pet::new(&scene, seed);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.set_media(music, video);
+        let steps = minutes * 60 * STEPS_PER_SECOND;
+        let (mut busy, mut started, mut was) = (0u32, 0u32, false);
+        for _ in 0..steps {
+            let view = pet.step(&scene, Mind::Free);
+            let now = view.trick.is_some();
+            busy += u32::from(now);
+            started += u32::from(now && !was);
+            was = now;
+        }
+        (f64::from(busy) / f64::from(steps), started)
+    }
+
+    #[test]
+    fn it_dances_now_and_then_to_music_but_not_all_the_time() {
+        for seed in [3, 11, 42, 97] {
+            let (quiet, _) = tricks_over(seed, false, false, 20);
+            let (music, dances) = tricks_over(seed, true, false, 20);
+            assert!(quiet < 0.02, "seed {seed}: {quiet} without music");
+            assert!(
+                (0.08..0.4).contains(&music),
+                "seed {seed}: dancing {music} of the time"
+            );
+            // Roughly one dance every half minute to a minute and a half.
+            assert!((12..=45).contains(&dances), "seed {seed}: {dances} dances");
+        }
+    }
+
+    #[test]
+    fn the_dance_stops_with_the_music_and_a_video_calms_it() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 5);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.set_media(true, false);
+        pet.groove_rest = 0;
+        pet.left = 1;
+        let mut danced = false;
+        for _ in 0..60 * STEPS_PER_SECOND {
+            if pet.step(&scene, Mind::Free).trick.is_some() {
+                danced = true;
+                break;
+            }
+        }
+        assert!(danced && pet.grooving);
+        pet.set_media(false, false);
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!((view.trick, view.act), (None, "stand"));
+        assert!(!pet.grooving);
+
+        // A trick asked for by the bot is not cut short by music stopping.
+        pet.set_media(true, false);
+        pet.perform("spin");
+        pet.set_media(false, false);
+        assert_eq!(pet.step(&scene, Mind::Free).trick, Some("spin"));
+
+        // Watching a video: no tricks, mostly sitting.
+        let (watching, _) = tricks_over(8, true, true, 10);
+        assert_eq!(watching, 0.0);
+        let mut pet = Pet::new(&scene, 8);
+        pet.set_liveliness(Liveliness::new(5));
+        pet.set_media(false, true);
+        let (mut sat, steps) = (0, 10 * 60 * STEPS_PER_SECOND);
+        for _ in 0..steps {
+            sat += u32::from(pet.step(&scene, Mind::Free).act == "sit");
+        }
+        assert!(sat * 2 > steps, "sat {sat} of {steps} steps");
     }
 
     #[test]
