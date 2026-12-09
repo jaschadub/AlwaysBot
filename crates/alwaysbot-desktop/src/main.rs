@@ -9,6 +9,7 @@ mod mictest;
 mod pet;
 mod settings;
 mod setup;
+mod store;
 mod theme;
 
 use alwaysbot_core::paths::Paths;
@@ -829,6 +830,10 @@ fn main() {
                 pet::pet_chat_height,
                 pet::pet_chat_height_saved,
                 pet::character,
+                store::store_list,
+                store::store_try,
+                store::store_add,
+                store::store_remove,
                 current_look,
                 preview_look
             ])

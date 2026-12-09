@@ -513,16 +513,45 @@ struct CharacterChoices {
     broken: Vec<Choice>,
 }
 
+/// The character picker's lists, the same fields as in [`Choices`], for
+/// refilling the picker after a pack was added or removed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct CharacterList {
+    pub characters: Vec<Choice>,
+    pub character_details: Vec<Choice>,
+    pub characters_folder: String,
+    pub broken_characters: Vec<Choice>,
+}
+
+impl CharacterList {
+    pub fn gather(paths: &Paths, current: &str) -> Self {
+        let lists = character_choices(paths, current);
+        Self {
+            characters: lists.choices,
+            character_details: lists.details,
+            characters_folder: character::user_folder(paths).to_string_lossy().into_owned(),
+            broken_characters: lists.broken,
+        }
+    }
+}
+
 fn character_choices(paths: &Paths, current: &str) -> CharacterChoices {
     let (packs, broken) = character::available(paths);
     let details = packs
         .iter()
         .map(|pack| Choice::new(&pack.id, character_detail(pack)))
         .collect();
+    let from_store = alwaysbot_core::store::installed(paths);
     let choices = packs
         .iter()
         .map(|pack| {
-            let mine = if pack.built_in { "" } else { " (yours)" };
+            let mine = if pack.built_in {
+                ""
+            } else if from_store.contains_key(&pack.id) {
+                " (from the store)"
+            } else {
+                " (yours)"
+            };
             Choice::new(&pack.id, format!("{}{mine}", pack.manifest.name))
         })
         .collect();

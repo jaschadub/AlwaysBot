@@ -365,7 +365,22 @@ Check current model listings before changing the default; they move fast.
   tails have their own moves. The pet's size comes from its pack (`roam::Size`). A new built-in pack is
   a folder in `characters/`; its test checks every one. Look at a change
   with `alwaysbot character preview <folder>` in a browser
-  (`?act=walk&theme=light&at=250` gives a still).
+  (`?act=walk&theme=light&at=250` gives a still; `embed=1` shows only the
+  pet, as the store's gallery does).
+- Character store: community packs live in the separate repository
+  jaschadub/alwaysbot-characters (`packs/<id>/`, a workflow-built and
+  cosign-signed `index.json`, the gallery in `site/`). `alwaysbot-core/src/store.rs`
+  reads and checks the index, builds it (`alwaysbot character index`, used
+  by that repository's workflow), and installs: every file must match the
+  index's size and SHA-256, then pass `Pack::parse`, and is written through
+  a dot-folder that `character::available` skips. A user's own pack with
+  the same name is never replaced; `remove` touches only packs recorded in
+  `characters/.store.json`. Downloads (`alwaysbot-brain/src/store.rs`) come
+  only from `STORE_BASE` over HTTPS (or `ALWAYSBOT_CHARACTER_STORE`, HTTPS or
+  loopback HTTP, for testing), follow no redirects and have size limits set
+  before they start. Nothing goes online or updates unless the user asks
+  (`character browse|add|remove`, the settings window's store list,
+  `alwaysbot-desktop/src/store.rs`).
 
 ## Packaging and releases
 

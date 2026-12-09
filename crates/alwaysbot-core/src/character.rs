@@ -453,6 +453,11 @@ impl Pack {
         }
     }
 
+    /// The pictures the pack uses, by file name.
+    pub fn pictures(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.files
+    }
+
     pub fn size(&self) -> Size {
         Size {
             width: self.manifest.width,
@@ -642,7 +647,11 @@ pub fn available(paths: &Paths) -> (Vec<Pack>, Vec<Broken>) {
     folders.sort();
     for folder in folders {
         let is_folder = fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_dir());
-        if !is_folder {
+        // Names starting with a dot are AlwaysBot's own work folders.
+        let hidden = folder
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+        if !is_folder || hidden {
             continue;
         }
         match Pack::load(&folder) {
@@ -778,7 +787,7 @@ fn radius_ok(text: &str) -> bool {
         })
 }
 
-fn picture_name_ok(name: &str) -> bool {
+pub(crate) fn picture_name_ok(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -999,7 +1008,8 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
     }
 }
 
-fn check_picture(name: &str, bytes: &[u8], problems: &mut Vec<String>) {
+/// Checks one picture the way a pack's pictures are checked.
+pub fn check_picture(name: &str, bytes: &[u8], problems: &mut Vec<String>) {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         problems.push(format!(
             "{name} is {} KB; keep each file under {} KB",
@@ -1107,7 +1117,8 @@ fn has_event_attribute(lower: &str) -> bool {
     false
 }
 
-fn base64(bytes: &[u8]) -> String {
+/// Standard base64, for data: addresses.
+pub fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {

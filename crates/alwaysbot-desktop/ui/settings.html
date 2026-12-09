@@ -75,6 +75,16 @@
             <code>characters/SKILL.md</code> in AlwaysBot's repository for how to make one.
           </p>
           <p class="notice" id="broken_characters" hidden></p>
+          <button id="store_open" type="button" class="secondary">Get more characters…</button>
+          <div id="store" hidden>
+            <p class="hint">
+              Characters other people made, from the AlwaysBot character store. Each one passes
+              the same checks as your own packs before it is added, and nothing changes on its own.
+              <span id="store_where"></span>
+            </p>
+            <p class="hint" id="store_status" role="status"></p>
+            <ul id="store_items" class="store-items"></ul>
+          </div>
           <span class="label" id="pet_size_label">Size</span>
           <div id="pet_sizes" class="sizes" role="radiogroup" aria-labelledby="pet_size_label"></div>
           <p class="hint">Medium is the character's own size. Everything grows with it: its speech bubble, how fast it walks and climbs, its parachute and rope.</p>

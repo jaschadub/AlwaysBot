@@ -15,6 +15,7 @@ pub mod converse;
 mod direct;
 pub mod discover;
 mod fallback;
+pub mod store;
 mod symbiont;
 
 use std::time::Duration;
