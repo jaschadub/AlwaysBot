@@ -1,8 +1,8 @@
 name: Release
 
-# Builds the Linux packages, signs every file with cosign (keyless, through
-# GitHub's OIDC identity) and, for a version tag, attaches them to a draft
-# GitHub release. Started by hand, it builds and signs the same files and
+# Builds the Linux packages and an experimental, unsigned Mac app, signs
+# every file with cosign (keyless, through GitHub's OIDC identity) and, for
+# a version tag, attaches them to a draft GitHub release. Started by hand, it builds and signs the same files and
 # keeps them as a workflow artifact only.
 
 on:
@@ -16,6 +16,10 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TAURI_CLI_VERSION: "2.13.0"
+  # Mac support lives on its own branch until it is merged into main. The
+  # experimental Mac app is built from there; the branch must carry the
+  # same version as the tag.
+  MACOS_REF: feat/macos
 
 jobs:
   build:
@@ -89,9 +93,52 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  macos:
+    name: Build the experimental Mac app
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.MACOS_REF }}
+          persist-credentials: false
+
+      - name: Check that the Mac branch has the release version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          echo "Building $MACOS_REF at $(git rev-parse HEAD), version $version"
+          if [[ "$GITHUB_REF" == refs/tags/* && "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "$MACOS_REF has version $version, not ${GITHUB_REF_NAME#v}; merge main into it first" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # No build cache, as for the Linux packages.
+      - name: Build AlwaysBot.app and the disk image
+        working-directory: crates/alwaysbot-desktop
+        env:
+          # Speech recognition built for every Apple silicon Mac, not just
+          # this runner's chip.
+          CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
+        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+
+      - name: Collect the disk image
+        run: |
+          mkdir macdist
+          cp target/release/bundle/dmg/*.dmg \
+            "macdist/AlwaysBot_${VERSION}_aarch64_EXPERIMENTAL-unsigned.dmg"
+          ls -l macdist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-packages
+          path: macdist/
+          if-no-files-found: error
+
   sign:
     name: Sign and publish
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-latest
     permissions:
       # Only this job, which runs no project code, can get a signing identity
@@ -101,12 +148,16 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: linux-packages
+          pattern: "*-packages"
+          merge-multiple: true
           path: dist
 
-      - name: Check the checksums
+      - name: Check the checksums and add the Mac app
         working-directory: dist
-        run: sha256sum -c SHA256SUMS
+        run: |
+          sha256sum -c SHA256SUMS
+          sha256sum -- *.dmg >> SHA256SUMS
+          cat SHA256SUMS
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
@@ -135,16 +186,21 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-      - name: Attach to a draft release
+      - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        # A tag with a hyphen, such as v0.3.0-alpha, is marked as a
-        # pre-release.
+        # Without a release for the tag, make a draft (a pre-release when the
+        # tag has a hyphen, such as v0.3.0-alpha). A release made by hand
+        # for the tag keeps its title and notes and gets the files added.
         run: |
-          prerelease=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --generate-notes "${prerelease[@]}" \
-            --title "AlwaysBot ${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            prerelease=()
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --generate-notes "${prerelease[@]}" \
+              --title "AlwaysBot ${GITHUB_REF_NAME#v}"
+          fi
