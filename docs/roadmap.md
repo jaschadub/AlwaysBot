@@ -274,8 +274,9 @@ sound is read. `alwaysbot media --watch` shows what it sees.
   previous, play/pause and next buttons under the chat, sent to the player
   over MPRIS. Titles show on screen only; they still stay out of the
   journal and memory and are not given to the brain.
-- Proposed: pause the music when the wake word is heard and resume it once
-  the answer is done.
+- Pause the music when the wake word is heard and resume it once the
+  answer is done, turning the volume down instead for players that do not
+  speak MPRIS, with a setting to turn it off.
 
 ## Always on, lightly
 
