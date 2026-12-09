@@ -438,6 +438,10 @@
       const trick = view.trick ? ` trick-${view.trick}` : "";
       const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
+      // The pack's look for listening, speaking or working, if it has one.
+      // Not in its sleep, where nothing is going on.
+      const state = view.act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(bot?.mood, bot?.talking);
+      if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
     }
     extra.textContent = EXTRAS[mood] ?? "";
   }

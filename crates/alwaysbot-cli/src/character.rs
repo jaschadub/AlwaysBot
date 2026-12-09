@@ -71,6 +71,13 @@ pub fn check(folder: &Path) -> bool {
                 let names: Vec<_> = pack.moves.moves.iter().map(|m| m.name.as_str()).collect();
                 println!("Its own moves: {}.", names.join(", "));
             }
+            let looks: Vec<_> = pack.states.looks().map(|(name, _)| name).collect();
+            if !looks.is_empty() {
+                println!("Its own looks while {}.", looks.join(", "));
+            }
+            if pack.states.float.is_some() {
+                println!("It floats.");
+            }
             let unused = pack.unused(folder);
             if !unused.is_empty() {
                 println!(

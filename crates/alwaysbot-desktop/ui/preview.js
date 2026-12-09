@@ -25,10 +25,26 @@
   let step = 0;
   let timer = null;
 
-  // The usual turns, then each of the pack's own moves.
+  // The pack's looks for listening, speaking and working, if it has them:
+  // the mood (and talking) that brings each on.
+  const STATES = [
+    ["listening", "listening", false],
+    ["speaking", "happy", true],
+    ["working", "thinking", false],
+  ];
+
+  // The usual turns, then the pack's state looks, then each of its own
+  // moves.
   function turns() {
+    const looks = spec?.states?.looks ?? {};
+    const states = STATES.filter(([name]) => looks[name]).map(([, mood, talking]) => [
+      "stand",
+      mood,
+      talking ? "talking" : null,
+      3000,
+    ]);
     const own = (spec?.moves ?? []).map((m) => ["perform", "excited", m, m.seconds * 1000 + 600]);
-    return [...SHOW, ...own];
+    return [...SHOW, ...states, ...own];
   }
 
   function show() {
@@ -36,11 +52,14 @@
     const [act, mood, picked, lasts] = all[step % all.length];
     step += 1;
     const own = typeof picked === "object" && picked !== null;
-    const trick = own ? "move" : picked;
+    const talking = picked === "talking";
+    const trick = own ? "move" : talking ? null : picked;
     window.AlwaysBotCharacter.stop(pet);
     const tricks = trick ? ` trick-${trick}` : "";
     pet.className = `act-${act} right mood-${mood}${tricks} ${packClasses}`.trim();
-    face.className = `mood-${mood}`;
+    face.className = `mood-${mood}${talking ? " talking" : ""}`;
+    const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, talking);
+    window.AlwaysBotCharacter.showState(pet, face, spec, state);
     extra.textContent = EXTRAS[mood] ?? "";
     if (own) window.AlwaysBotCharacter.play(pet, spec, picked.name, false);
     timer = setTimeout(show, lasts);

@@ -52,6 +52,49 @@ body.pet-page {
   transform: scaleX(-1);
 }
 
+/* A pack that floats (states.toml [float]): everything but its ground
+   parts drifts up and down, and the ground parts (a shadow) shrink a
+   little as it rises. It holds still while it falls, is carried or thrown,
+   and while it sleeps. */
+#pet .float {
+  position: absolute;
+  inset: 0;
+}
+#pet.floats .float {
+  animation: pet-float var(--float-seconds, 3s) ease-in-out infinite;
+}
+#pet.floats .ground {
+  animation: pet-float-ground var(--float-seconds, 3s) ease-in-out infinite;
+}
+#pet.floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-splat, .act-slide, .act-sleep)
+  :is(.float, .ground) {
+  animation: none;
+}
+/* Off the ground, a shadow on the ground makes no sense. */
+#pet.floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-climb, .act-reel) .ground {
+  opacity: 0;
+}
+@keyframes pet-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 calc(-1 * var(--float-bob, 3px));
+  }
+}
+@keyframes pet-float-ground {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 1;
+  }
+  50% {
+    scale: 0.85;
+    opacity: 0.75;
+  }
+}
+
 /* A part: placed, sized and colored by its pack. */
 #pet .part {
   position: absolute;
@@ -66,6 +109,8 @@ body.pet-page {
 }
 #pet .filled {
   background-color: var(--fill);
+  /* A pack's state look may swap the color (character.js showState). */
+  transition: background-color 0.35s ease;
 }
 :root[data-theme="light"] #pet .filled {
   background-color: var(--fill-light);
@@ -343,6 +388,12 @@ body.pet-page {
 #pet.sit-crouch.act-sit .part:not(.leg),
 #pet.sit-crouch.act-sleep .part:not(.leg) {
   translate: 0 var(--crouch, 8px);
+}
+/* A part inside another sinks with it already; a ground part (a floating
+   pack's shadow) stays on the ground. */
+#pet.sit-crouch:is(.act-sit, .act-sleep) .part:not(.leg) .part,
+#pet.sit-crouch:is(.act-sit, .act-sleep) .part.ground {
+  translate: none;
 }
 #pet.sit-crouch.act-sleep .head {
   transform: none;
