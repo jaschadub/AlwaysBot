@@ -117,7 +117,11 @@ Check current model listings before changing the default; they move fast.
 - A request that Symbiont refused must never be retried on another brain.
 - User-facing text is plain and short. Error messages say what to do next.
 - Replies from brains use tags: `[mood]`, `[remember: fact]`, `[forget: words]`,
-  `[trick: name]`.
+  `[trick: name]`, `[sources]`. What follows `[sources]` (or a "Sources:"
+  line, or any listed line with a web address) is `ReplyEvent::Shown`:
+  in the chat on its own line, kept in history, never spoken; `speakable`
+  also drops web addresses from spoken sentences. Spoken answers are kept
+  to one short sentence by the prompt.
   New tags go through `alwaysbot-core/src/reply.rs` and the system prompt in
   `prompt.rs`.
 - Memory has two layers: the SQLite store (`memory.rs`) is the source of

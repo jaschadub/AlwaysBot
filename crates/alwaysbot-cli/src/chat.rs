@@ -36,6 +36,13 @@ async fn say(
             print!("{sentence} ");
             let _ = std::io::stdout().flush();
         }
+        // Sources and links: printed on lines of their own.
+        ReplyEvent::Shown(line) => {
+            println!();
+            print!("  {line}");
+            let _ = std::io::stdout().flush();
+            started = true;
+        }
         ReplyEvent::Remember(_)
         | ReplyEvent::Forget(_)
         | ReplyEvent::Trick(_)
@@ -67,6 +74,7 @@ async fn say(
             ReplyEvent::Move(what) => println!("  *{name} does a {what} (in pet mode)*"),
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
+            | ReplyEvent::Shown(_)
             | ReplyEvent::Sheet(_)
             | ReplyEvent::SheetText(_) => {}
         }

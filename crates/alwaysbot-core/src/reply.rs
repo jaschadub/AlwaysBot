@@ -9,6 +9,10 @@
 //!   (see [`Card`]).
 //! * `[sheet: Backup plan]` starts the Info Sheet: everything after it is a
 //!   long answer in Markdown, shown in its own window and never spoken.
+//! * `[sources]` starts what is shown but never said, such as the links a
+//!   searched answer came from. A line that starts with "Sources:" does
+//!   the same, and so does a list item with a web address, for models that
+//!   forget the tag ([`ReplyEvent::Shown`]).
 //! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick;
 //!   any other move name, such as `[trick: kick]`, asks the pet for one of
 //!   its character's own moves ([`ReplyEvent::Move`]).
@@ -32,6 +36,9 @@ pub enum ReplyEvent {
     Mood(Mood),
     /// A complete sentence, ready to be spoken or shown.
     Sentence(String),
+    /// A line of the reply that is shown with it but never spoken, such as
+    /// a source or a link.
+    Shown(String),
     /// A fact the brain wants to keep across sessions.
     Remember(String),
     /// Words describing a fact the user wants forgotten.
@@ -69,6 +76,9 @@ pub struct ReplyParser {
     /// The sheet was opened before the reply began, and tags such as a
     /// mood at its very start are still being taken off.
     leading: bool,
+    /// The rest of the reply is shown, not spoken (after `[sources]` or a
+    /// "Sources:" line).
+    quiet: bool,
 }
 
 impl ReplyParser {
@@ -207,10 +217,27 @@ impl ReplyParser {
             out.push(ReplyEvent::Mood(mood));
             return true;
         }
+        if ["sources", "source", "links"]
+            .iter()
+            .any(|name| body.trim().eq_ignore_ascii_case(name))
+        {
+            self.flush_sentence(out);
+            self.quiet = true;
+            return true;
+        }
         let Some((key, value)) = body.split_once(':') else {
             return false;
         };
         let key = key.trim();
+        if key.eq_ignore_ascii_case("sources") || key.eq_ignore_ascii_case("source") {
+            self.flush_sentence(out);
+            self.quiet = true;
+            let value = value.trim();
+            if !value.is_empty() {
+                out.push(ReplyEvent::Shown(value.to_string()));
+            }
+            return true;
+        }
         if key.eq_ignore_ascii_case("remember") {
             let fact = value.trim();
             if !fact.is_empty() {
@@ -283,18 +310,102 @@ impl ReplyParser {
     }
 
     fn ends_sentence(&self) -> bool {
-        self.sentence
-            .trim_end()
-            .ends_with(['.', '!', '?', '\u{2026}'])
+        let text = self.sentence.trim();
+        // "1." alone starts a numbered item and stays with it.
+        let item_number = text.len() <= 4
+            && text.ends_with(['.', ')'])
+            && text.len() > 1
+            && text[..text.len() - 1].chars().all(|c| c.is_ascii_digit());
+        !item_number && text.ends_with(['.', '!', '?', '\u{2026}'])
     }
 
     fn flush_sentence(&mut self, out: &mut Vec<ReplyEvent>) {
         let sentence = self.sentence.trim();
         if !sentence.is_empty() {
-            out.push(ReplyEvent::Sentence(sentence.to_string()));
+            if !self.quiet && starts_sources(sentence) {
+                self.quiet = true;
+            }
+            let sentence = sentence.to_string();
+            out.push(if self.quiet || is_link_line(&sentence) {
+                ReplyEvent::Shown(sentence)
+            } else {
+                ReplyEvent::Sentence(sentence)
+            });
         }
         self.sentence.clear();
     }
+}
+
+/// The text of a line without Markdown list or heading marks and emphasis.
+fn bare(line: &str) -> &str {
+    let mut text = line.trim().trim_start_matches('#').trim_start();
+    for bullet in ["- ", "* ", "+ ", "• "] {
+        if let Some(rest) = text.strip_prefix(bullet) {
+            text = rest;
+        }
+    }
+    text.trim_matches(|c: char| c == '*' || c == '_' || c.is_whitespace())
+}
+
+/// Whether a line starts the list of sources, such as "Sources:" or
+/// "**References**".
+fn starts_sources(line: &str) -> bool {
+    let text = bare(line).to_lowercase();
+    let head = text.split(':').next().unwrap_or_default().trim();
+    let named = matches!(
+        head,
+        "source" | "sources" | "references" | "links" | "further reading" | "read more"
+    );
+    named && (text.contains(':') || text == head)
+}
+
+/// Whether a line is mostly a link: a list item with a web address, or
+/// nothing but addresses. Such lines are shown, not read out.
+fn is_link_line(line: &str) -> bool {
+    if !has_address(line) {
+        return false;
+    }
+    let trimmed = line.trim_start();
+    let listed = ["- ", "* ", "+ ", "• "]
+        .iter()
+        .any(|bullet| trimmed.starts_with(bullet))
+        || trimmed.split_once(['.', ')']).is_some_and(|(n, rest)| {
+            !n.is_empty()
+                && n.len() <= 3
+                && n.chars().all(|c| c.is_ascii_digit())
+                && rest.starts_with(' ')
+        });
+    listed || without_addresses(line).trim().is_empty()
+}
+
+fn has_address(text: &str) -> bool {
+    text.contains("https://") || text.contains("http://") || text.contains("www.")
+}
+
+/// `text` with every web address taken out, along with brackets or angle
+/// brackets left empty around one.
+fn without_addresses(text: &str) -> String {
+    let mut words: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        if !has_address(word) {
+            words.push(word.to_string());
+            continue;
+        }
+        // The punctuation after an address still ends the sentence.
+        let kept = word.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        let tail = &word[kept.len()..];
+        if let Some(last) = words.last_mut() {
+            last.push_str(tail);
+        }
+    }
+    words
+        .join(" ")
+        .replace("()", "")
+        .replace("<>", "")
+        .replace(" ,", ",")
+        .replace(" .", ".")
+        .trim()
+        .to_string()
 }
 
 /// Parses a complete reply in one go.
@@ -309,7 +420,14 @@ pub fn parse_all(text: &str) -> Vec<ReplyEvent> {
 /// when it had one, the Info Sheet under its title, so a follow-up question
 /// about the sheet has something to go on.
 pub fn stored_text(events: &[ReplyEvent]) -> String {
-    let mut text = spoken_text(events);
+    let mut text = events
+        .iter()
+        .filter_map(|e| match e {
+            ReplyEvent::Sentence(s) | ReplyEvent::Shown(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
     let mut sheet = String::new();
     for event in events {
         match event {
@@ -373,6 +491,12 @@ pub fn speakable(sentence: &str) -> Option<String> {
         }
     }
     out.push_str(rest);
+    // A web address is never read out, letter by letter.
+    let out = if has_address(&out) {
+        without_addresses(&out)
+    } else {
+        out
+    };
     let out = out
         .replace("**", "")
         .replace('`', "")
@@ -382,7 +506,8 @@ pub fn speakable(sentence: &str) -> Option<String> {
     (!out.is_empty()).then_some(out)
 }
 
-/// Joins the sentences of `events` back into display text.
+/// Joins the spoken sentences of `events`, without the lines that are only
+/// shown.
 pub fn spoken_text(events: &[ReplyEvent]) -> String {
     events
         .iter()
@@ -400,6 +525,66 @@ mod tests {
 
     fn s(text: &str) -> ReplyEvent {
         ReplyEvent::Sentence(text.to_string())
+    }
+
+    fn shown(text: &str) -> ReplyEvent {
+        ReplyEvent::Shown(text.to_string())
+    }
+
+    #[test]
+    fn sources_are_shown_and_never_said() {
+        let reply = "[happy] Nayib Bukele is president. [sources]\n\
+                     - Wikipedia: https://en.wikipedia.org/wiki/President_of_El_Salvador\n\
+                     - Britannica";
+        assert_eq!(
+            parse_all(reply),
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                s("Nayib Bukele is president."),
+                shown("- Wikipedia: https://en.wikipedia.org/wiki/President_of_El_Salvador"),
+                shown("- Britannica"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sources_line_without_the_tag_still_goes_quiet() {
+        let reply = "Nayib Bukele is still president. Sources:\n\
+                     * Secretary Rubio's Call with Bukele, U.S. Department of State (https://www.state.gov/x)\n\
+                     * Britannica";
+        let events = parse_all(reply);
+        assert_eq!(events[0], s("Nayib Bukele is still president."));
+        assert!(events[1..]
+            .iter()
+            .all(|e| matches!(e, ReplyEvent::Shown(_))));
+        assert_eq!(spoken_text(&events), "Nayib Bukele is still president.");
+        assert!(stored_text(&events).contains("state.gov"));
+    }
+
+    #[test]
+    fn a_listed_link_is_shown_and_an_address_is_not_read() {
+        let events = parse_all("It is sunny.\n1. Forecast (https://example.com/a)\nSee you.");
+        assert_eq!(
+            events,
+            vec![
+                s("It is sunny."),
+                shown("1. Forecast (https://example.com/a)"),
+                s("See you."),
+            ]
+        );
+        assert_eq!(
+            speakable("Bukele leads, per https://example.com/x today.").as_deref(),
+            Some("Bukele leads, per today.")
+        );
+        assert_eq!(
+            speakable("It says so (https://example.com/x).").as_deref(),
+            Some("It says so.")
+        );
+        // An ordinary sentence about sources stays spoken.
+        assert_eq!(
+            parse_all("Good sources matter."),
+            vec![s("Good sources matter.")]
+        );
     }
 
     #[test]

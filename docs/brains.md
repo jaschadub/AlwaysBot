@@ -187,7 +187,8 @@ acts with the tools and permissions you already gave it on this computer,
 exactly as when you run it yourself, so if it may search the web, your bot
 can look things up: news, who holds an office, prices, versions. The bot is
 told to search before answering anything that may have changed since the
-model was trained.
+model was trained. It says only the short answer out loud; the pages it
+used are listed under it in the chat and never read out.
 
 The agent runs without anyone to answer its questions, so a tool that would
 ask you first is refused. Only what your settings already allow happens.

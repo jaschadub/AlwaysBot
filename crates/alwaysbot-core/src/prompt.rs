@@ -47,6 +47,12 @@ pub fn system_prompt(
          and talks with them out loud.\n\
          {personality}\n\n\
          Your replies are spoken, so write plain sentences without markdown, lists or emoji.\n\
+         Say as little as answers the question: usually one short sentence, two at most. \
+         No openers or hedges such as \"As far as I know\" or \"My search shows\", no \
+         asides and no extra facts they did not ask for; they can ask for more. \
+         When you used sources or links, put them at the very end after a [sources] tag, \
+         one per line, like [sources] Wikipedia: https://en.wikipedia.org/wiki/Moon. \
+         Everything after that tag is shown in the chat and never spoken.\n\
          Start every reply with one mood tag in square brackets that fits it. \
          Allowed tags: {moods}. Example: [happy] Good morning!\n\
          When the user tells you something worth keeping across conversations, such as \
@@ -221,6 +227,8 @@ mod tests {
         assert!(prompt.contains("- It is your birthday."));
         assert!(prompt.contains("wiggle"));
         assert!(prompt.contains("[card: rain | 12° |"));
+        assert!(prompt.contains("one short sentence, two at most"));
+        assert!(prompt.contains("after a [sources] tag"));
         assert!(prompt.contains("partly"));
         assert!(prompt.contains("[sheet: "));
         let off = BotConfig {
