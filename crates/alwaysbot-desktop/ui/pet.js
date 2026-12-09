@@ -544,6 +544,9 @@
       note(`picked up at ${Math.round(point.x)},${Math.round(point.y)}, window ${window.innerWidth}x${window.innerHeight}, frames ${sizes()}`);
       call("pet_grab", { x: point.x, y: point.y, gripX: press.grip.x, gripY: press.grip.y });
       call("touch");
+      // The chat folds away while the pet is carried; a click on the pet
+      // opens it again, with what was typed still there.
+      closeChat();
       setTimeout(checkGrown, 200);
     }
     drawHeld();
