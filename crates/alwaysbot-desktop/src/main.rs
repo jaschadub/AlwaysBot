@@ -860,6 +860,8 @@ fn main() {
                                 busy: view.busy || view.talking || view.stoppable,
                                 trick: view.trick,
                                 mood: view.mood,
+                                music: view.dance_to_music,
+                                video: view.watching_video,
                             });
                             let _ = handle.emit("face", view);
                         }

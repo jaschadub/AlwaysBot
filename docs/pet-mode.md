@@ -183,6 +183,27 @@ let go of drops straight down however fast the mouse moved. How often the
 parachute opens goes with the activity slider; the throw happens every time
 you throw.
 
+## Music and video
+
+The pet notices when music or a video plays on your computer (Linux, desktop
+app):
+
+- **Music:** now and then it dances along: mostly its dance, sometimes a
+  bounce or a wiggle, or one of its character's own moves. It is mixed in
+  with what it usually does and never all the time. A dance comes soon
+  after the music starts, then it rests from dancing for half a minute to
+  a minute or so (a livelier pet rests less). At the middle activity
+  setting that comes to about one dance a minute and a little under a
+  fifth of its time. When the music stops, so does the dance.
+- **Video:** it settles down to watch: mostly sitting, now and then
+  standing or taking a few steps, with no stunts or tricks. Over a
+  full-screen window, a film or a game, it keeps out of sight as always.
+
+Switch either off on the Pet tab ("Music and video"), or under `[bot]`
+with `pet_music = false` and `pet_video = false`. How music and video are
+told apart, and what is read to find out, is in
+[the voice page](voice.md#music-and-video).
+
 ## Trying it on Ubuntu with Hyprland
 
 ```sh

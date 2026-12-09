@@ -83,6 +83,15 @@ pub struct BotConfig {
     /// on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// While music plays, the pet dances now and then, mixed with what it
+    /// usually does. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_music: bool,
+    /// While a video plays, the pet settles down to watch: no stunts or
+    /// tricks, more sitting. Over a full-screen window it keeps out of
+    /// sight either way. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_video: bool,
     /// Long answers, such as a summary, open on the Info Sheet: a window of
     /// formatted text next to the bot, while the bot says one line. Off,
     /// they are said in full and kept in the chat. Left out of the file
@@ -150,6 +159,8 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            pet_music: true,
+            pet_video: true,
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
@@ -856,6 +867,36 @@ pub struct VoiceConfig {
     /// Programs that use the microphone or camera without being on a call,
     /// such as a recorder; matched against the program's name.
     pub call_ignore: Vec<String>,
+    /// While a video plays, answers to typed questions are only shown and
+    /// nothing is said unasked; questions asked out loud are still answered
+    /// out loud. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub quiet_during_video: bool,
+    /// While music or a video plays, the wake word has to be a surer match
+    /// (`wake_threshold` plus 0.15), so lyrics and dialogue do not wake the
+    /// bot. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub stricter_wake_during_media: bool,
+    /// Players never counted as music or video, matched against the
+    /// program's name, such as "firefox".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media_ignore: Vec<String>,
+}
+
+/// How much surer the wake word must be while music or a video plays.
+pub const MEDIA_WAKE_RAISE: f32 = 0.15;
+
+impl VoiceConfig {
+    /// The wake word's bar while music or a video plays, when it is to be
+    /// raised then: the threshold plus [`MEDIA_WAKE_RAISE`], at most 0.95,
+    /// and never below the threshold itself.
+    pub fn media_wake_bar(&self) -> Option<f32> {
+        self.stricter_wake_during_media.then(|| {
+            (self.wake_threshold + MEDIA_WAKE_RAISE)
+                .min(0.95)
+                .max(self.wake_threshold)
+        })
+    }
 }
 
 impl Default for VoiceConfig {
@@ -885,6 +926,9 @@ impl Default for VoiceConfig {
             mute_during_calls: true,
             call_end_seconds: 15.0,
             call_ignore: Vec::new(),
+            quiet_during_video: true,
+            stricter_wake_during_media: true,
+            media_ignore: Vec::new(),
         }
     }
 }
@@ -1394,6 +1438,41 @@ mod tests {
         assert!(text.contains("pet_stunts = false") && !text.contains("pet_surprises"));
         let back: Config = toml::from_str(&text).unwrap();
         assert!(!back.bot.pet_stunts && back.bot.pet_surprises);
+    }
+
+    #[test]
+    fn media_settings_are_on_and_left_out_of_the_file_unless_turned_off() {
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert!(config.bot.pet_music && config.bot.pet_video);
+        assert!(config.voice.quiet_during_video && config.voice.stricter_wake_during_media);
+        let text = toml::to_string_pretty(&config).unwrap();
+        for key in [
+            "pet_music",
+            "pet_video",
+            "quiet_during_video",
+            "stricter_wake_during_media",
+            "media_ignore",
+        ] {
+            assert!(!text.contains(key), "{key}");
+        }
+        assert_eq!(config.voice.media_wake_bar(), Some(0.65));
+
+        let mut config = config;
+        config.bot.pet_music = false;
+        config.voice.stricter_wake_during_media = false;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("pet_music = false"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(!back.bot.pet_music && back.bot.pet_video);
+        assert_eq!(back.voice.media_wake_bar(), None);
+
+        let mut picky = VoiceConfig {
+            wake_threshold: 0.9,
+            ..VoiceConfig::default()
+        };
+        assert_eq!(picky.media_wake_bar(), Some(0.95));
+        picky.wake_threshold = 0.98;
+        assert_eq!(picky.media_wake_bar(), Some(0.98));
     }
 
     #[test]

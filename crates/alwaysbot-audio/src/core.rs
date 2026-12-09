@@ -132,6 +132,12 @@ impl VoiceCore {
         &self.machine
     }
 
+    /// Asks the wake word for a surer match (see
+    /// [`WakeDetector::set_bar`]), or goes back to the threshold.
+    pub fn set_wake_bar(&mut self, bar: Option<f32>) {
+        self.wake.set_bar(bar);
+    }
+
     /// Feeds the next microphone frame.
     pub fn feed(&mut self, frame: &[f32]) -> Vec<CoreOutput> {
         match self.machine.state() {

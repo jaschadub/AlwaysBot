@@ -118,6 +118,14 @@
           <label class="check"><input id="pet_stunts" type="checkbox" /> Big stunts across the screen</label>
           <p class="hint">Swinging across the screen on a rope, and being thrown into the side of the screen when you let go of it mid-fling. While a stunt lasts, the pet takes a few seconds of extra drawing.</p>
         </fieldset>
+        <fieldset>
+          <legend>Music and video</legend>
+          <label class="check"><input id="pet_music" type="checkbox" /> Dance now and then while music plays</label>
+          <p class="hint">Mixed in with what it usually does, never all the time, and it stops when the music does.</p>
+          <label class="check"><input id="pet_video" type="checkbox" /> Settle down to watch while a video plays</label>
+          <p class="hint">No stunts or tricks, mostly sitting. Over a full-screen video it always keeps out of sight.</p>
+          <p class="hint">AlwaysBot only reads whether a player or browser says it is playing, never the sound itself. Titles are not kept, shown or sent anywhere.</p>
+        </fieldset>
       </section>
 
       <section class="tab-panel" id="tab_brain" role="tabpanel" aria-labelledby="tab_button_brain" tabindex="0" hidden>
@@ -282,6 +290,19 @@
           <p class="hint">
             A call is another program using the microphone or the camera, such as Zoom, Meet or
             Discord. It listens again a little after the call ends.
+          </p>
+          <label class="check">
+            <input id="quiet_during_video" type="checkbox" /> Don't talk over a video
+          </label>
+          <p class="hint">
+            While a video plays, answers to typed questions only show in the chat. Ask out loud
+            and it still answers out loud.
+          </p>
+          <label class="check">
+            <input id="stricter_wake_during_media" type="checkbox" /> Harder to wake while music or a video plays
+          </label>
+          <p class="hint">
+            The wake word has to be a surer match then, so lyrics and dialogue do not wake it.
           </p>
           <label for="hotkey">Hotkey to talk or interrupt</label>
           <input id="hotkey" type="text" placeholder="none" />

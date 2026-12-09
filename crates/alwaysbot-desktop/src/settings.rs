@@ -63,6 +63,12 @@ pub struct Settings {
     pub talk_over: bool,
     /// Mute while the user is on a call.
     pub mute_during_calls: bool,
+    /// Over a video, answers to typed questions are only shown.
+    #[serde(default = "on")]
+    pub quiet_during_video: bool,
+    /// A surer wake word while music or a video plays.
+    #[serde(default = "on")]
+    pub stricter_wake_during_media: bool,
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
@@ -78,6 +84,12 @@ pub struct Settings {
     /// The pet's big stunts across the screen: the rope swing.
     #[serde(default = "on")]
     pub pet_stunts: bool,
+    /// The pet dances now and then while music plays.
+    #[serde(default = "on")]
+    pub pet_music: bool,
+    /// The pet settles down to watch while a video plays.
+    #[serde(default = "on")]
+    pub pet_video: bool,
     /// Long answers open on the Info Sheet.
     #[serde(default = "on")]
     pub info_sheet: bool,
@@ -736,6 +748,8 @@ impl Settings {
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
             mute_during_calls: config.voice.mute_during_calls,
+            quiet_during_video: config.voice.quiet_during_video,
+            stricter_wake_during_media: config.voice.stricter_wake_during_media,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
@@ -743,6 +757,8 @@ impl Settings {
             pet_activity: config.bot.pet_activity,
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
+            pet_music: config.bot.pet_music,
+            pet_video: config.bot.pet_video,
             info_sheet: config.bot.info_sheet,
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
@@ -827,6 +843,8 @@ impl Settings {
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
         next.voice.mute_during_calls = self.mute_during_calls;
+        next.voice.quiet_during_video = self.quiet_during_video;
+        next.voice.stricter_wake_during_media = self.stricter_wake_during_media;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
 
@@ -850,6 +868,8 @@ impl Settings {
         next.bot.pet_activity = self.pet_activity;
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
+        next.bot.pet_music = self.pet_music;
+        next.bot.pet_video = self.pet_video;
         next.bot.info_sheet = self.info_sheet;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
@@ -915,6 +935,19 @@ mod tests {
         settings.pet_stunts = false;
         settings.apply(&mut config).unwrap();
         assert!(!config.bot.pet_stunts && config.bot.pet_surprises);
+    }
+
+    #[test]
+    fn noticing_music_and_video_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.pet_music && settings.pet_video);
+        assert!(settings.quiet_during_video && settings.stricter_wake_during_media);
+        settings.pet_music = false;
+        settings.quiet_during_video = false;
+        settings.apply(&mut config).unwrap();
+        assert!(!config.bot.pet_music && config.bot.pet_video);
+        assert!(!config.voice.quiet_during_video && config.voice.stricter_wake_during_media);
     }
 
     #[test]

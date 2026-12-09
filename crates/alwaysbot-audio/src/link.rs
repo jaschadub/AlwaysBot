@@ -145,6 +145,9 @@ pub struct VoiceLink {
     /// Muted because the user is on a call. Kept apart from `muted`, so the
     /// user's own choice is neither saved over nor lost when the call ends.
     call_muted: bool,
+    /// A video plays: replies the user did not ask for out loud are only
+    /// shown (see [`VoiceLink::set_hushed`]).
+    hushed: bool,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -344,6 +347,7 @@ impl VoiceLink {
             listen_after: false,
             muted: false,
             call_muted: false,
+            hushed: false,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -469,6 +473,24 @@ impl VoiceLink {
     /// for a call.
     fn silenced(&self) -> bool {
         self.muted || self.call_muted
+    }
+
+    /// Keeps the bot from talking over a video: while on, typed questions
+    /// get their answer in the chat only, and nothing is said unasked.
+    /// Questions asked out loud are still answered out loud.
+    pub fn set_hushed(&mut self, on: bool) {
+        self.hushed = on;
+    }
+
+    pub fn hushed(&self) -> bool {
+        self.hushed
+    }
+
+    /// Asks the wake word for a surer match while music or a video plays,
+    /// so lyrics and dialogue do not wake the bot; `None` goes back to the
+    /// configured threshold.
+    pub fn set_wake_bar(&mut self, bar: Option<f32>) {
+        self.core.set_wake_bar(bar);
     }
 
     /// Whether the user's own mute is on, leaving a call aside.
@@ -628,8 +650,14 @@ impl VoiceLink {
     }
 
     /// Speaks one sentence of a reply, unless the bot has to stay quiet.
+    /// While hushed for a video, only a reply to something the user said
+    /// out loud is spoken.
     pub fn say(&mut self, sentence: &str) {
-        if self.speaks() {
+        let asked_aloud = matches!(
+            self.core.machine().state(),
+            State::Thinking | State::Speaking | State::Listening
+        );
+        if self.speaks() && (!self.hushed || asked_aloud) {
             self.speaking = true;
             self.core.set_playing(true);
             self.speech.say(sentence);
@@ -1058,6 +1086,23 @@ mod tests {
         link.say("Hi there.");
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_eq!(synth.said(), vec!["Hi there.".to_string()]);
+    }
+
+    #[test]
+    fn hushed_for_a_video_it_only_answers_out_loud_what_was_asked_out_loud() {
+        let (mut link, synth) = link(false, true);
+        link.set_hushed(true);
+        // A typed question, or something unasked: shown only.
+        link.say("Typed answer.");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(synth.said().is_empty());
+        // Asked out loud: the answer is spoken.
+        link.push_to_talk();
+        link.say("Spoken answer.");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(synth.said(), vec!["Spoken answer.".to_string()]);
+        link.set_hushed(false);
+        assert!(!link.hushed());
     }
 
     #[test]

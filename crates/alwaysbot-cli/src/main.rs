@@ -93,6 +93,13 @@ enum Command {
         #[arg(long)]
         watch: bool,
     },
+    /// Show whether music or a video is playing, as the desktop app sees it
+    /// (players and browsers; never titles, never the sound itself)
+    Media {
+        /// Keep looking and say when music or a video starts and stops
+        #[arg(long)]
+        watch: bool,
+    },
     /// List the microphones and speakers the bot can use
     Devices {
         /// Also list every name ALSA offers (hw:, plughw:, dmix: and so on)
@@ -1120,6 +1127,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
         Command::Calls { watch } => calls(&config, watch),
+        Command::Media { watch } => media(&config, watch),
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
@@ -1325,6 +1333,59 @@ fn calls(config: &Config, watch: bool) {
             Some(CallChange::Started(who)) => println!("on a call ({who}): the bot would mute now"),
             Some(CallChange::Ended) => println!("call over: the bot would listen again"),
             None => {}
+        }
+    }
+}
+
+/// Says what plays now, as music or video, or keeps watching.
+fn media(config: &Config, watch: bool) {
+    use alwaysbot_audio::media::{self, Ignore, Media, MediaWatch, Probe};
+    use std::time::{Duration, Instant};
+
+    let ignore = Ignore::new(&config.voice.media_ignore);
+    let show = |probe: &Probe| match probe {
+        Probe::Unavailable(why) => format!("cannot tell: {why}"),
+        Probe::Seen(found) if found.is_empty() => "nothing is playing".to_string(),
+        Probe::Seen(found) => format!("playing: {}", media::describe(found)),
+    };
+    let act = |now: Media| {
+        let mut parts = Vec::new();
+        if now.music {
+            parts.push("music: the pet dances now and then");
+        }
+        if now.video {
+            parts.push("video: the bot keeps quiet, the pet settles down to watch");
+        }
+        if now.any() {
+            parts.push("the wake word needs a surer match");
+        }
+        if parts.is_empty() {
+            "nothing playing: back to usual".to_string()
+        } else {
+            parts.join("; ")
+        }
+    };
+    let probe = media::probe(&ignore);
+    println!("{}", show(&probe));
+    if !watch {
+        return;
+    }
+    let mut tracker = MediaWatch::new();
+    let mut last = show(&probe);
+    if let Some(now) = tracker.observe(Instant::now(), &probe) {
+        println!("{}", act(now));
+    }
+    println!("Watching; Ctrl+C to stop. (Which behaviors are on is in the settings.)");
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let probe = media::probe(&ignore);
+        let now = show(&probe);
+        if now != last {
+            println!("{now}");
+            last = now;
+        }
+        if let Some(now) = tracker.observe(Instant::now(), &probe) {
+            println!("{}", act(now));
         }
     }
 }

@@ -18,6 +18,7 @@ mod core;
 pub mod devices;
 pub mod echo;
 mod link;
+pub mod media;
 pub mod miccheck;
 pub mod piper;
 mod ready;
@@ -69,6 +70,11 @@ pub enum AudioError {
 pub trait WakeDetector: Send {
     /// Feeds the next samples; returns `true` when the wake word was heard.
     fn process(&mut self, samples: &[f32]) -> bool;
+
+    /// Asks for a surer match than the configured threshold, such as while
+    /// music plays, so sung or spoken words do not wake the bot; `None`
+    /// goes back to the threshold. Detectors that cannot do this ignore it.
+    fn set_bar(&mut self, _bar: Option<f32>) {}
 }
 
 /// Turns a recorded utterance into text.
