@@ -19,7 +19,12 @@ api_key_env = ""        # name of the environment variable holding an API key
 
 [brain.claude_code]
 model = "haiku"         # "" leaves it to the agent; a command may place it with {model}
+folder = "~"            # where the agent starts; it uses your own permissions for that folder
 ```
+
+A coding agent acts with the permissions you gave it yourself, read from
+its settings for `folder` (your home folder when left out); see
+[What a coding agent may do](brains.md#what-a-coding-agent-may-do).
 
 A fallback is only used when the main brain cannot be reached at all. A request
 that Symbiont refused is never retried on another brain.

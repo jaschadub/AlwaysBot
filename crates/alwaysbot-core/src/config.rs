@@ -569,6 +569,30 @@ pub struct CliAgentConfig {
     /// this says otherwise, for one pointed at a model of your own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
+    /// The folder the agent starts in. The agent reads its own settings
+    /// for that folder (for Claude Code, `.claude/settings.json` and
+    /// `.claude/settings.local.json` there) on top of the user's own, so it
+    /// acts with the permissions the user already gave it when they run it
+    /// there themselves. Left out, the home folder. A leading `~/` means
+    /// the home folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+}
+
+impl CliAgentConfig {
+    /// The folder the agent starts in: [`CliAgentConfig::folder`] with `~`
+    /// expanded, or the home folder. `None` only when there is no home
+    /// folder to fall back on.
+    pub fn working_folder(&self) -> Option<PathBuf> {
+        let home = crate::agent_access::home_folder();
+        match &self.folder {
+            None => home,
+            Some(folder) => match folder.strip_prefix("~") {
+                Ok(rest) => home.map(|home| home.join(rest)),
+                Err(_) => Some(folder.clone()),
+            },
+        }
+    }
 }
 
 /// A model a coding agent offers, for pickers: the name passed to the agent
@@ -621,6 +645,7 @@ impl CliAgentConfig {
             command: args.iter().map(|a| (*a).to_string()).collect(),
             model: Some(model.to_string()),
             reach: None,
+            folder: None,
         }
     }
 

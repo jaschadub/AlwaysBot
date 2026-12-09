@@ -258,7 +258,16 @@ Check current model listings before changing the default; they move fast.
   those in the history, starts with when it was sent (`sent_mark`), so the
   model does not copy a time from an earlier answer; memory stores the plain
   words.
-- Tools exist only inside Symbiont. A web tool is a manifest in
+- Coding-agent brains are the one exception to "tools only inside
+  Symbiont": they get no permission flags from AlwaysBot and act with the
+  user's own settings for that agent, starting in `[brain.<agent>] folder`
+  (home by default, `CliAgentConfig::working_folder`). Nobody answers
+  their prompts, so anything that would ask is refused.
+  `alwaysbot_brain::abilities` tells them to search before answering
+  anything that may have changed and to act only on the user's clear
+  request; `alwaysbot-core/src/agent_access.rs` reads (never writes) their
+  settings so `doctor` can say whether web search is allowed.
+- Tools for every other brain exist only inside Symbiont. A web tool is a manifest in
   `symbiont/tools/` plus a capability under `[outbound]` in the project's
   `symbiont.toml` (`symbiont/outbound.toml` holds the built-in ones;
   `alwaysbot-cli/src/tools.rs` adds the user's). Keep each capability as

@@ -73,9 +73,14 @@ Tools run only with the Symbiont brain, inside a local
 
 The `direct` and API brains get no tools at all. A coding-agent brain
 (Claude Code, Codex, Cursor) runs as its own program, signed in as you,
-with the permissions you set up for that agent; AlwaysBot's Symbiont
-policies do not apply to it. AlwaysBot hands it the prompt as a plain
-argument, never through a shell.
+with the permissions you set up for that agent; AlwaysBot adds no
+permission flags and its Symbiont policies do not apply. Whatever you let
+the agent do on its own, such as searching the web, running commands or
+editing files, the bot can do too, also from a spoken request. Since
+nobody answers the agent's own questions, anything it would ask about is
+refused. Allow only what you want the bot to do
+([What a coding agent may do](brains.md#what-a-coding-agent-may-do)).
+AlwaysBot hands it the prompt as a plain argument, never through a shell.
 
 ## Character packs
 

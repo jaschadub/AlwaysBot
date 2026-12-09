@@ -52,19 +52,30 @@ say so ("Home GPU unavailable") and offer a smaller installed model instead.
 
 ## Look things up on the web
 
-Proposed, not started. A model only knows what it was trained on, so
-questions about recent events, versions or prices get stale answers, and
-today a link you paste cannot be opened or summarized. The plan is a small
-set of web tools that stay off until you set them up.
+A model only knows what it was trained on, so questions about recent
+events, versions or prices get stale answers.
+
+**Built: a coding agent as the brain looks things up itself.** When Claude
+Code, Codex or Cursor is the main brain, it acts with the permissions you
+gave it, so it searches the web whenever its own settings allow, and the
+bot is told to search before answering anything that may have changed.
+`alwaysbot doctor` says whether web search is allowed and what to add if
+not. See [What a coding agent may do](brains.md#what-a-coding-agent-may-do).
+
+**Still proposed, for the other brains** (`direct` and `symbiont`): a small
+set of web tools that stay off until you set them up. Today a link you
+paste into those cannot be opened or summarized.
 
 **One `search` tool, with a choice of provider.** The bot calls it only when
 a question needs fresh facts, not on every message. Providers it could use:
 
-- **A coding agent you already have** (Claude Code, Codex or Cursor), using
-  its own web search. No extra setup if one is installed, but it is slower,
-  uses your subscription, and the question goes to that agent's cloud.
-  It is started with only its web tools allowed, so it cannot run commands
-  or edit files, and only the question is sent, never your memory or notes.
+- **A coding agent you already have** (Claude Code, Codex or Cursor), used
+  as a search helper behind a local brain. No extra setup if one is
+  installed, but it is slower, uses your subscription, and the question
+  goes to that agent's cloud. Unlike a coding agent as the main brain, it
+  would be started with only its web tools allowed, so it cannot run
+  commands or edit files, and only the question is sent, never your memory
+  or notes.
 - **SearXNG**, a search engine you host yourself. No key and no account;
   it needs one container running, which `alwaysbot symbiont up` could
   start.

@@ -102,6 +102,31 @@ them the face stays in its window and says why. See [Pet mode](pet-mode.md).
 `libayatana-appindicator is deprecated` come from the window and tray
 libraries on every start and mean nothing is wrong.
 
+## "I can't check current news from here"
+
+With Claude Code, Codex or Cursor as the brain, the bot searches the web
+only when the agent's own settings allow it. Run `alwaysbot doctor`: under
+the brain it says which folder the agent starts in and whether web search
+is allowed.
+
+- **Claude Code:** a "Yes, and don't ask again" you gave inside a project
+  only counts in that project. Allow search everywhere in
+  `~/.claude/settings.json`:
+
+  ```json
+  { "permissions": { "allow": ["WebSearch", "WebFetch"] } }
+  ```
+
+  Or point the agent at the project whose permissions you want with
+  `folder` under `[brain.claude_code]`.
+- **Codex** searches by default; check that `~/.codex/config.toml` does
+  not set `web_search = "disabled"`.
+- **Cursor:** allow web search in its own settings.
+
+Anything else you allowed the agent, such as commands or file edits, the
+bot can do as well. See
+[What a coding agent may do](brains.md#what-a-coding-agent-may-do).
+
 ## "I have no access to your notes"
 
 `alwaysbot notes list` and `doctor` say whether each folder can be read and

@@ -19,7 +19,7 @@ you ─► AlwaysBot (name, memory, do-not-disturb, moods)
 |---|---|---|---|
 | `symbiont` | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md) |
 | `direct` (default) | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, or a cloud API | No |
-| `claude-code` | The `claude` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
+| `claude-code` | The `claude` command line | The agent's cloud service, signed in as you | Whatever you allowed the agent, including web search ([below](#what-a-coding-agent-may-do)) |
 | `codex` | The `codex` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
 | `cursor` | The `cursor-agent` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
 
@@ -179,6 +179,58 @@ Claude Code gets AlwaysBot's instructions in place of its own
 (`--system-prompt`), so it answers as your bot rather than as a coding
 assistant. Chat commands such as `/clear` are handled by AlwaysBot and never
 reach the agent.
+
+### What a coding agent may do
+
+AlwaysBot passes a coding agent no permission flags of its own. The agent
+acts with the tools and permissions you already gave it on this computer,
+exactly as when you run it yourself, so if it may search the web, your bot
+can look things up: news, who holds an office, prices, versions. The bot is
+told to search before answering anything that may have changed since the
+model was trained.
+
+The agent runs without anyone to answer its questions, so a tool that would
+ask you first is refused. Only what your settings already allow happens.
+`alwaysbot doctor` reads those settings and says whether web search is
+allowed:
+
+- **Claude Code** asks before every web search unless a rule allows it. A
+  "Yes, and don't ask again" you gave inside a project is saved for that
+  project only, so allow it for every folder in `~/.claude/settings.json`:
+
+  ```json
+  {
+    "permissions": {
+      "allow": ["WebSearch", "WebFetch"]
+    }
+  }
+  ```
+
+  `WebFetch` lets it open the pages it found. Leave it out if search
+  results are enough.
+- **Codex** searches a cached web index by default, so nothing needs adding. `web_search = "live"`
+  in `~/.codex/config.toml` gives it live results, and `"disabled"` turns
+  search off.
+- **Cursor** follows its own permission settings; AlwaysBot cannot check
+  them.
+
+The agent starts in your home folder, so it reads your user settings and
+any settings kept in your home folder itself. To give it the permissions you
+use in one particular project, point it at that folder:
+
+```toml
+[brain.claude_code]
+folder = "~/code/my-project"
+```
+
+Everything else you allowed the agent also applies, such as running
+commands or editing files. The bot is told to use those only when you
+clearly ask, and never because a web page or a dropped file says so, but
+that is an instruction to the model, not a lock. A coding agent's actions
+are outside Symbiont: no AlwaysBot policy, approval question or audit
+journal covers them. If you want the bot to look things up and do nothing
+else, allow only `WebSearch` (and `WebFetch`) and nothing broader, or use
+the `symbiont` brain with its [permissions presets](permissions.md).
 
 ## A fallback brain
 
