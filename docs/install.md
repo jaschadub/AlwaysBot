@@ -35,6 +35,28 @@ The speech recognition built into the packages needs a processor with AVX2
 The packages are built by the release workflow in this repository and are
 not on a package server yet, so updates come from the releases page.
 
+### Experimental Mac test build
+
+Releases may also carry `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg`
+for Apple silicon Macs (M1 and later) with macOS 12 or newer. It is built
+from the Mac branch, which is not finished: expect rough edges, and see the
+status of each part in the [Mac notes on that branch](https://github.com/jaschadub/AlwaysBot/blob/feat/macos/docs/macos.md).
+The Symbiont brain is not set up for the Mac yet; use the `direct` brain
+with Ollama.
+
+The app is signed with cosign like every other file, but not by Apple, so
+macOS refuses to open it at first:
+
+1. Open the `.dmg` and drag AlwaysBot to Applications.
+2. Right-click (Control-click) AlwaysBot in Applications, choose **Open**,
+   then **Open** again. Or, in a terminal:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/AlwaysBot.app
+   ```
+
+The command line program is inside the app, at
+`/Applications/AlwaysBot.app/Contents/MacOS/alwaysbot`.
+
 ## First start
 
 The first time AlwaysBot opens (there is no configuration file yet), a
