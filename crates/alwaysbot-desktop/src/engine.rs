@@ -10,11 +10,12 @@ use std::collections::HashSet;
 
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
-use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
+use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
-use alwaysbot_core::approval::{self, Held};
+use alwaysbot_core::approval::{self, Held, Said, Standing};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
+use alwaysbot_core::handed::{self, Action, Choice, Handed};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::presence::{Activity, Presence, TICKS_PER_SECOND};
@@ -26,6 +27,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::mictest;
+use alwaysbot_core::reminders::{self, Reminder, Reminders};
 use alwaysbot_core::unfinished;
 
 /// How long the bot listens on for the rest of a thought that sounded
@@ -46,6 +48,10 @@ const HELD_POLL_TICKS: u64 = TICKS_PER_SECOND;
 const CALL_LOOK_EVERY: Duration = Duration::from_secs(3);
 const CALL_START_AFTER: Duration = Duration::from_secs(4);
 
+/// How long without a click or a key before a finished reply is carried
+/// as an envelope instead of only landing in the chat.
+const AWAY_TICKS: u64 = 60 * TICKS_PER_SECOND;
+
 /// Something the user did in the window or the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
@@ -64,11 +70,21 @@ pub enum Command {
     Touch,
     /// Whether there is text in the message box.
     Composing(bool),
-    /// The user's answer to a tool call that waits for approval.
+    /// The user's answer to a tool call that waits for approval. With
+    /// `always`, the answer stands for the tool from now on.
     Answer {
         id: String,
         allow: bool,
+        always: bool,
     },
+    /// Something was dropped on the bot: it catches it and asks what to do.
+    Catch(Handed),
+    /// What to do with the thing held, by the choice's id.
+    Choose(String),
+    /// Put the thing held down without doing anything with it.
+    LetGo,
+    /// Open the envelope with this id.
+    Open(String),
     /// Send the face again; the window just opened.
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
@@ -136,10 +152,13 @@ pub enum ChatEvent {
     Note {
         text: String,
     },
-    /// A tool call waits for the user's yes or no.
+    /// A tool call waits for the user's yes or no. `tool` is its name as
+    /// words and `to` where it reaches, such as "api.open-meteo.com".
     Ask {
         id: String,
         text: String,
+        tool: String,
+        to: String,
     },
     /// The question with this id is settled; its buttons go away.
     Asked {
@@ -150,6 +169,41 @@ pub enum ChatEvent {
     Answered {
         by: String,
         away: bool,
+    },
+    /// A short answer to hold up: a picture, a value and a line.
+    Card(alwaysbot_core::card::Card),
+    /// The rest of the reply goes on the Info Sheet, under this title.
+    Sheet {
+        title: String,
+    },
+    /// The next piece of the Info Sheet, in Markdown.
+    SheetText {
+        text: String,
+    },
+    /// The bot caught something dropped on it and holds it up, offering
+    /// these choices. A question typed or said next is about it.
+    Caught {
+        label: String,
+        preview: String,
+        choices: Vec<Choice>,
+    },
+    /// The bot put down what it held.
+    LetGo,
+    /// The bot carries an envelope until it is opened: a reminder that
+    /// came due (`what` "reminder") or a reply that finished while the
+    /// user was away ("reply"). `quiet` when it must not make a sound
+    /// (do-not-disturb, a call, muted or text only).
+    Envelope {
+        id: String,
+        what: String,
+        label: String,
+        small: String,
+        quiet: bool,
+    },
+    /// The envelope was opened, or is gone; for a reply the chat opens.
+    Opened {
+        id: String,
+        what: String,
     },
     /// The reply is complete.
     Done,
@@ -286,6 +340,11 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
         ReplyEvent::Forget(_) => None,
         ReplyEvent::Note(text) => note(text.clone()),
         ReplyEvent::Trick(trick) => note(format!("{name} does a {trick}")),
+        ReplyEvent::Card(card) => Some(ChatEvent::Card(card.clone())),
+        ReplyEvent::Sheet(title) => Some(ChatEvent::Sheet {
+            title: title.clone(),
+        }),
+        ReplyEvent::SheetText(text) => Some(ChatEvent::SheetText { text: text.clone() }),
         ReplyEvent::Move(what) => note(format!("{name} does a {what}")),
     }
 }
@@ -303,7 +362,9 @@ fn deliver(
 ) {
     presence.on_reply(event);
     if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
-        link.say(sentence);
+        if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
+            link.say(&words);
+        }
     }
     if let Some(line) = chat_line(name, event) {
         emit(Update::Chat(line));
@@ -311,6 +372,224 @@ fn deliver(
     if let ReplyEvent::Move(what) = event {
         emit(Update::Move(what.clone()));
     }
+}
+
+/// Something the bot carries for the user until it is opened.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Carried {
+    Reminder(Reminder),
+    Reply,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Envelope {
+    id: String,
+    carried: Carried,
+}
+
+impl Envelope {
+    fn kind(&self) -> &'static str {
+        match self.carried {
+            Carried::Reminder(_) => "reminder",
+            Carried::Reply => "reply",
+        }
+    }
+
+    /// The envelope as the window shows it. What a reminder says stays
+    /// inside until it is opened.
+    fn event(&self, quiet: bool) -> ChatEvent {
+        let (label, small) = match &self.carried {
+            Carried::Reminder(reminder) => {
+                let due = reminder.due_local();
+                let late = chrono::Local::now() - due > chrono::Duration::minutes(2);
+                let when = due.format("%-I:%M %p");
+                let small = if late {
+                    format!("was due at {when}")
+                } else {
+                    format!("for {when}")
+                };
+                ("A reminder".to_string(), small)
+            }
+            Carried::Reply => (
+                "Your answer".to_string(),
+                "came while you were away".to_string(),
+            ),
+        };
+        ChatEvent::Envelope {
+            id: self.id.clone(),
+            what: self.kind().to_string(),
+            label,
+            small,
+            quiet,
+        }
+    }
+}
+
+/// Answers a message about reminders here, without the brain: sets one,
+/// lists them or cancels them. Returns false when it is not about
+/// reminders.
+#[allow(clippy::too_many_arguments)]
+fn about_reminders(
+    text: &str,
+    paths: &Paths,
+    name: &str,
+    store: &mut Reminders,
+    carried: &mut Vec<Envelope>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    let now = chrono::Local::now();
+    let Some(asked) = reminders::understand(text, now) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: text.to_string(),
+    }));
+    let mut events = Vec::new();
+    match asked {
+        reminders::Asked::Set { due, text } => match store.add(due.timestamp(), &text) {
+            Ok(_) => match store.save(&paths.reminders()) {
+                Ok(()) => {
+                    let when = reminders::when_said(due, now);
+                    events.push(ReplyEvent::Sentence(if text == reminders::NO_TEXT {
+                        format!("Okay, I'll remind you {when}.")
+                    } else {
+                        format!("Okay, I'll remind you {when} to {text}.")
+                    }));
+                    events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
+                        icon: alwaysbot_core::card::CardIcon::Clock,
+                        big: due.format("%-I:%M %p").to_string(),
+                        small: alwaysbot_core::card::plain(&text, alwaysbot_core::card::MAX_SMALL),
+                    }));
+                }
+                Err(e) => events.push(ReplyEvent::Note(format!(
+                    "the reminder could not be saved: {e}"
+                ))),
+            },
+            Err(why) => events.push(ReplyEvent::Sentence(format!("I can't: {why}."))),
+        },
+        reminders::Asked::Unclear(how) => {
+            events.push(ReplyEvent::Sentence(format!(
+                "I didn't catch when. {}{}.",
+                how[..1].to_uppercase(),
+                &how[1..]
+            )));
+        }
+        reminders::Asked::List => {
+            let list: Vec<String> = store
+                .waiting
+                .iter()
+                .map(|r| format!("{} {}", r.text, reminders::when_said(r.due_local(), now)))
+                .collect();
+            let sentence = match list.len() {
+                0 => "You have no reminders.".to_string(),
+                1 => format!("One reminder: {}.", list[0]),
+                n => format!("{n} reminders: {}.", list.join("; ")),
+            };
+            events.push(ReplyEvent::Sentence(sentence));
+        }
+        reminders::Asked::CancelAll => {
+            let count = store.waiting.len();
+            store.waiting.clear();
+            if let Err(e) = store.save(&paths.reminders()) {
+                events.push(ReplyEvent::Note(format!(
+                    "the reminders could not be removed: {e}"
+                )));
+            } else {
+                carried.retain(|envelope| {
+                    let keep = !matches!(envelope.carried, Carried::Reminder(_));
+                    if !keep {
+                        emit(Update::Chat(ChatEvent::Opened {
+                            id: envelope.id.clone(),
+                            what: envelope.kind().to_string(),
+                        }));
+                    }
+                    keep
+                });
+                events.push(ReplyEvent::Sentence(match count {
+                    0 => "There were no reminders to cancel.".to_string(),
+                    1 => "Done, the reminder is gone.".to_string(),
+                    n => format!("Done, all {n} reminders are gone."),
+                }));
+            }
+        }
+    }
+    local_reply(name, presence, voice, &events, emit);
+    true
+}
+
+/// Whether an envelope must arrive without a sound: do-not-disturb, a
+/// call, text only, no voice or a muted one.
+fn quiet_now(dnd: bool, call: bool, text_only: bool, voice: &Option<VoiceLink>) -> bool {
+    dnd || call || text_only || voice.as_ref().is_none_or(|link| link.muted_by_user())
+}
+
+/// A reply made here rather than by the brain: shown, said, and done.
+fn local_reply(
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    events: &[ReplyEvent],
+    emit: &mut impl FnMut(Update),
+) {
+    for event in events {
+        deliver(name, presence, voice, event, emit);
+    }
+    if let Some(link) = voice.as_mut() {
+        link.reply_done(true, false);
+    }
+    presence.finished(true);
+    emit(Update::Chat(ChatEvent::Done));
+}
+
+/// Opens an envelope: a reminder is shown and said and leaves the file; a
+/// reply opens the chat. Returns whether there was one.
+#[allow(clippy::too_many_arguments)]
+fn open_envelope(
+    id: &str,
+    paths: &Paths,
+    name: &str,
+    store: &mut Reminders,
+    carried: &mut Vec<Envelope>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    let Some(at) = carried.iter().position(|envelope| envelope.id == id) else {
+        return false;
+    };
+    let envelope = carried.remove(at);
+    emit(Update::Chat(ChatEvent::Opened {
+        id: envelope.id.clone(),
+        what: envelope.kind().to_string(),
+    }));
+    if let Carried::Reminder(reminder) = envelope.carried {
+        store.remove(reminder.id);
+        let mut events = Vec::new();
+        if let Err(e) = store.save(&paths.reminders()) {
+            events.push(ReplyEvent::Note(format!(
+                "the reminder could not be crossed off: {e}"
+            )));
+        }
+        events.push(ReplyEvent::Sentence(
+            if reminder.text == reminders::NO_TEXT {
+                format!(
+                    "It's {}, the time you asked me to remind you of.",
+                    reminder.due_local().format("%-I:%M %p")
+                )
+            } else {
+                format!("Reminder: {}.", reminder.text)
+            },
+        ));
+        events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
+            icon: alwaysbot_core::card::CardIcon::Clock,
+            big: reminder.due_local().format("%-I:%M %p").to_string(),
+            small: alwaysbot_core::card::plain(&reminder.text, alwaysbot_core::card::MAX_SMALL),
+        }));
+        local_reply(name, presence, voice, &events, emit);
+    }
+    true
 }
 
 /// What to say when the user asks for voice and there is none.
@@ -450,6 +729,157 @@ fn on_call(
     emit(Update::Chat(ChatEvent::Note { text }));
 }
 
+/// Settles a held call as the user said. An "always" or "never" is kept for
+/// the tool, so it is not asked about again, and the chat says so.
+fn settle(paths: &Paths, held: &Held, said: Said, emit: &mut impl FnMut(Update)) {
+    emit(Update::Chat(ChatEvent::Asked {
+        id: held.id.clone(),
+    }));
+    if !said.stands() {
+        return;
+    }
+    let path = paths.standing_answers();
+    let mut standing = Standing::load(&path);
+    standing.set(&held.tool, said.allows());
+    let text = match standing.save(&path) {
+        Ok(()) if said.allows() => format!(
+            "{} will run without asking from now on; the settings window can change that",
+            held.tool
+        ),
+        Ok(()) => format!(
+            "{} will be turned down without asking from now on; the settings window can \
+             change that",
+            held.tool
+        ),
+        Err(e) => format!("could not keep that answer for next time: {e}"),
+    };
+    emit(Update::Chat(ChatEvent::Note { text }));
+}
+
+/// Whether a notes folder lets AlwaysBot write, so "save to notes" can be
+/// offered.
+fn can_save(paths: &Paths, config: &Config) -> bool {
+    let live = config.with_live_changes(&paths.config());
+    live.memory.vaults.iter().any(|vault| vault.write)
+}
+
+/// Catches what was dropped: the bot holds it up and offers what it can do.
+fn catch(
+    item: &Handed,
+    paths: &Paths,
+    config: &Config,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) {
+    let label = item.label();
+    emit(Update::Chat(ChatEvent::Caught {
+        label: label.clone(),
+        preview: item.preview(),
+        choices: item.choices(can_save(paths, config)),
+    }));
+    if let Some(link) = voice.as_mut().filter(|link| link.voiced()) {
+        let offer = if matches!(item.kind, handed::Kind::Link) {
+            "Save it, or ask me about it?"
+        } else {
+            "Shall I summarize it?"
+        };
+        // Asked out loud, it listens for the answer once it has said it,
+        // so "yes" starts the summary. Only when it may speak: muted, on
+        // a call or with do-not-disturb it neither asks nor listens.
+        let question = format!("Got it. {offer}");
+        if link.may_ask() {
+            link.ask(&question);
+        } else {
+            link.say(&question);
+        }
+    }
+}
+
+/// Does what was chosen for the thing held. Saving and remembering happen
+/// here; summarizing and questions return what to show and what to send.
+fn use_held(
+    item: &Handed,
+    action: Action,
+    paths: &Paths,
+    config: &Config,
+    memory: &Memory,
+    sheet_for: &mut Option<String>,
+    emit: &mut impl FnMut(Update),
+) -> Option<(String, String)> {
+    emit(Update::Chat(ChatEvent::LetGo));
+    let sheet = config.bot.info_sheet;
+    if let Some(request) = item.request(&action, sheet) {
+        // A summary goes on the Info Sheet whole.
+        *sheet_for =
+            (sheet && action == Action::Summarize).then(|| format!("Summary of {}", item.label()));
+        return Some(request);
+    }
+    let note = |text: String| Update::Chat(ChatEvent::Note { text });
+    match action {
+        Action::Save => {
+            emit(Update::Chat(ChatEvent::You {
+                text: format!("Save {} to notes", item.label()),
+            }));
+            let live = config.with_live_changes(&paths.config());
+            match live.memory.vaults.iter().find(|vault| vault.write) {
+                None => emit(note(
+                    "no notes folder lets AlwaysBot write; turn on `write = true` for one \
+                     under [[memory.vaults]]"
+                        .to_string(),
+                )),
+                Some(vault) => {
+                    let today = chrono::Local::now().date_naive();
+                    let mut text = item.content.clone();
+                    if item.cut {
+                        text.push_str("\n\n(cut: it was longer than this)");
+                    }
+                    match alwaysbot_core::notes::write_inbox(
+                        vault,
+                        &item.note_title(),
+                        &text,
+                        today,
+                    ) {
+                        Ok(path) => {
+                            emit(Update::Chat(ChatEvent::Card(alwaysbot_core::card::Card {
+                                icon: alwaysbot_core::card::CardIcon::Check,
+                                big: "Saved".to_string(),
+                                small: item.note_title().chars().take(60).collect(),
+                            })));
+                            emit(note(format!("saved to {}", path.display())));
+                        }
+                        Err(e) => emit(note(format!("could not save it: {e}"))),
+                    }
+                }
+            }
+        }
+        Action::Remember => {
+            let fact = item.fact().unwrap_or_default();
+            emit(Update::Chat(ChatEvent::You {
+                text: format!("Remember {}", item.label()),
+            }));
+            match memory.remember(&fact) {
+                Ok(true) => {
+                    emit(Update::Chat(ChatEvent::Card(alwaysbot_core::card::Card {
+                        icon: alwaysbot_core::card::CardIcon::Star,
+                        big: "Remembered".to_string(),
+                        small: item.preview(),
+                    })));
+                    emit(note(format!("remembered: {fact}")));
+                }
+                Ok(false) if memory.private().unwrap_or(false) => {
+                    emit(note("not saved: this conversation is private".to_string()))
+                }
+                Ok(false) => emit(note("already remembered".to_string())),
+                Err(e) => emit(note(format!("could not remember it: {e}"))),
+            }
+        }
+        Action::PutDown => emit(note(format!("put {} down", item.label()))),
+        Action::Summarize | Action::Ask(_) => {}
+    }
+    emit(Update::Chat(ChatEvent::Done));
+    None
+}
+
 /// Why the engine came to an end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -525,8 +955,12 @@ pub async fn run(
     // What the user said before a pause, when it sounded unfinished, and
     // how often the bot has listened on for the rest.
     let mut said_so_far: Option<String> = None;
+    // Something dropped on the bot that it holds until told what to do.
+    let mut holding: Option<Handed> = None;
+    // The Info Sheet title the next reply goes under, such as a summary.
+    let mut sheet_for: Option<String> = None;
     let mut listened_on = 0u8;
-    let ask = |text: String| -> Turn<'_> {
+    let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
@@ -534,9 +968,18 @@ pub async fn run(
             // It keeps the character's moves (`config.bot.moves`).
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
-            take_turn(brain.get(), memory, &live, session, &text, |event| {
-                let _ = sink.send(event.clone());
-            })
+            take_turn_with(
+                brain.get(),
+                memory,
+                &live,
+                session,
+                &text,
+                &stored,
+                sheet.as_deref(),
+                |event| {
+                    let _ = sink.send(event.clone());
+                },
+            )
             .await
             .map(|outcome| outcome.origin)
         })
@@ -556,6 +999,12 @@ pub async fn run(
     // The call the bot muted itself for, and what watches for calls. Only
     // a bot that can hear needs muting.
     let mut call: Option<String> = None;
+    // Reminders that wait, and the envelopes the bot carries.
+    let mut store = Reminders::load(&paths.reminders());
+    let mut carried: Vec<Envelope> = Vec::new();
+    let mut next_reply_envelope = 0u64;
+    // When the user last clicked, typed or talked.
+    let mut last_touch = 0u64;
     let mut call_watcher =
         (voice.is_some() && config.voice.mute_during_calls).then(|| CallWatcher::start(config));
 
@@ -576,9 +1025,26 @@ pub async fn run(
             let text = said_so_far.take().unwrap_or_default();
             listened_on = 0;
             if !text.is_empty() {
+                let (shown, sent) = match holding.take() {
+                    Some(item) => match use_held(
+                        &item,
+                        item.answer(&text),
+                        paths,
+                        config,
+                        memory,
+                        &mut sheet_for,
+                        &mut emit,
+                    ) {
+                        Some(request) => request,
+                        None => continue,
+                    },
+                    None => (text.clone(), text),
+                };
                 presence.asked();
-                emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                turn = Some(ask(text));
+                emit(Update::Chat(ChatEvent::You {
+                    text: shown.clone(),
+                }));
+                turn = Some(ask(sent, shown, sheet_for.take()));
                 spoken_turn = false;
             }
             continue;
@@ -656,6 +1122,27 @@ pub async fn run(
                     }));
                     deciding = Some(decide(held.id, false));
                 }
+                if now.is_multiple_of(TICKS_PER_SECOND) {
+                    let clock = chrono::Local::now().timestamp();
+                    let fresh: Vec<Reminder> = store
+                        .due(clock)
+                        .filter(|r| {
+                            !carried
+                                .iter()
+                                .any(|e| e.carried == Carried::Reminder((*r).clone()))
+                        })
+                        .cloned()
+                        .collect();
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    for reminder in fresh {
+                        let envelope = Envelope {
+                            id: format!("reminder-{}", reminder.id),
+                            carried: Carried::Reminder(reminder),
+                        };
+                        emit(Update::Chat(envelope.event(quiet)));
+                        carried.push(envelope);
+                    }
+                }
                 if presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     dnd = dnd_reason(paths, config);
                     presence.set_dnd(dnd.is_some());
@@ -681,10 +1168,26 @@ pub async fn run(
                         let fresh = held.into_iter().find(|held| !answered.contains(&held.id));
                         if let (Some(held), None, None) = (fresh, asking.as_ref(), deciding.as_ref()) {
                             answered.insert(held.id.clone());
-                            if asks {
+                            let standing = Standing::load(&paths.standing_answers()).get(&held.tool);
+                            if let (true, Some(allow)) = (asks, standing) {
+                                // Answered once and for all earlier.
+                                emit(Update::Chat(ChatEvent::Note {
+                                    text: if allow {
+                                        format!("{name} used {} (you said always)", held.tool)
+                                    } else {
+                                        format!(
+                                            "{name} wanted to use {}; turned down (you said never)",
+                                            held.tool
+                                        )
+                                    },
+                                }));
+                                deciding = Some(decide(held.id, allow));
+                            } else if asks {
                                 emit(Update::Chat(ChatEvent::Ask {
                                     id: held.id.clone(),
                                     text: approval::question(&name, &held),
+                                    tool: approval::spoken_tool(&held.tool),
+                                    to: approval::destination(&paths.symbiont(), &held.tool),
                                 }));
                                 if let Some(link) = voice.as_mut() {
                                     link.ask(&approval::spoken_question(&held));
@@ -744,7 +1247,7 @@ pub async fn run(
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
                 }
-                spoken_turn = false;
+                let was_spoken = std::mem::take(&mut spoken_turn);
                 presence.finished(result.is_ok());
                 match result {
                     Ok(origin) => {
@@ -761,6 +1264,28 @@ pub async fn run(
                     })),
                 }
                 emit(Update::Chat(ChatEvent::Done));
+                let away = presence.ticks().saturating_sub(last_touch) >= AWAY_TICKS;
+                if away && !was_spoken {
+                    next_reply_envelope += 1;
+                    let envelope = Envelope {
+                        id: format!("reply-{next_reply_envelope}"),
+                        carried: Carried::Reply,
+                    };
+                    // One reply envelope at a time; the newest says it.
+                    carried.retain(|e| {
+                        let keep = e.carried != Carried::Reply;
+                        if !keep {
+                            emit(Update::Chat(ChatEvent::Opened {
+                                id: e.id.clone(),
+                                what: e.kind().to_string(),
+                            }));
+                        }
+                        keep
+                    });
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    emit(Update::Chat(envelope.event(quiet)));
+                    carried.push(envelope);
+                }
             }
             input = voice_input(&mut voice) => {
                 let Some(link) = voice.as_mut() else { continue };
@@ -806,11 +1331,11 @@ pub async fn run(
                     if !text.is_empty() {
                         emit(Update::Chat(ChatEvent::You { text: text.to_string() }));
                     }
-                    match approval::answer(text) {
-                        Some(allow) if deciding.is_none() => {
+                    match approval::answer_said(text) {
+                        Some(said) if deciding.is_none() => {
                             let held = asking.take().map(|a| a.held).expect("asking");
-                            emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
-                            deciding = Some(decide(held.id, allow));
+                            settle(paths, &held, said, &mut emit);
+                            deciding = Some(decide(held.id, said.allows()));
                             // The talk is spoken now; the reply is said out loud.
                             spoken_turn = true;
                         }
@@ -833,6 +1358,10 @@ pub async fn run(
                     // listen on for the rest instead of answering a piece.
                     Ok(text)
                         if unfinished::sounds_unfinished(&text)
+                            // "Yes, please" to an offer is a whole answer.
+                            && holding
+                                .as_ref()
+                                .is_none_or(|item| matches!(item.answer(&text), Action::Ask(_)))
                             && listened_on < MAX_LISTEN_ON
                             && turn.is_none()
                             && link.thinking() =>
@@ -844,9 +1373,40 @@ pub async fn run(
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         listened_on = 0;
                         let text = text.trim().to_string();
+                        if holding.is_none()
+                            && about_reminders(
+                                &text,
+                                paths,
+                                &name,
+                                &mut store,
+                                &mut carried,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            )
+                        {
+                            continue;
+                        }
+                        let (shown, sent) = match holding.take() {
+                            Some(item) => match use_held(
+                                &item,
+                                item.answer(&text),
+                                paths,
+                                config,
+                                memory,
+                                &mut sheet_for,
+                                &mut emit,
+                            ) {
+                                Some(request) => request,
+                                None => continue,
+                            },
+                            None => (text.clone(), text),
+                        };
                         presence.asked();
-                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                        turn = Some(ask(text));
+                        emit(Update::Chat(ChatEvent::You {
+                            text: shown.clone(),
+                        }));
+                        turn = Some(ask(sent, shown, sheet_for.take()));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -877,7 +1437,14 @@ pub async fn run(
                     mic_stop = None;
                 }
             },
-            command = commands.recv() => match command {
+            command = commands.recv() => {
+                if !matches!(
+                    command,
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Quit)
+                ) {
+                    last_touch = presence.ticks();
+                }
+                match command {
                 None | Some(Command::Quit) => break,
                 Some(Command::MicTest(true)) => {
                     // A test that still runs is replaced.
@@ -936,7 +1503,12 @@ pub async fn run(
                     ended = Ended::Reload;
                     break;
                 }
-                Some(Command::Refresh) => shown = None,
+                Some(Command::Refresh) => {
+                    shown = None;
+                    for envelope in &carried {
+                        emit(Update::Chat(envelope.event(true)));
+                    }
+                }
                 Some(Command::Touch) => {
                     presence.touch();
                     if let Some(link) = voice.as_mut() {
@@ -967,6 +1539,27 @@ pub async fn run(
                         said_so_far = None;
                     }
                     on_call(who, &mut call, &mut voice, &mut emit);
+                }
+                Some(Command::Talk)
+                    if turn.is_none()
+                        && carried.iter().any(|e| matches!(e.carried, Carried::Reminder(_))) =>
+                {
+                    presence.touch();
+                    let id = carried
+                        .iter()
+                        .find(|e| matches!(e.carried, Carried::Reminder(_)))
+                        .map(|e| e.id.clone())
+                        .expect("a reminder");
+                    open_envelope(
+                        &id,
+                        paths,
+                        &name,
+                        &mut store,
+                        &mut carried,
+                        &mut presence,
+                        &mut voice,
+                        &mut emit,
+                    );
                 }
                 Some(Command::Talk) => match voice.as_mut() {
                     Some(_) if call.is_some() => {
@@ -1017,7 +1610,7 @@ pub async fn run(
                         }
                     }
                 }
-                Some(Command::Answer { id, allow }) => {
+                Some(Command::Answer { id, allow, always }) => {
                     let matches = asking.as_ref().is_some_and(|a| a.held.id == id);
                     if matches && deciding.is_none() {
                         let held = asking.take().map(|a| a.held).expect("asking");
@@ -1027,12 +1620,16 @@ pub async fn run(
                                 link.hush();
                             }
                         }
-                        emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
+                        let said = Said::new(allow, always);
+                        settle(paths, &held, said, &mut emit);
                         deciding = Some(decide(held.id, allow));
                     }
                 }
                 Some(Command::Cancel) => {
                     said_so_far = None;
+                    if holding.take().is_some() {
+                        emit(Update::Chat(ChatEvent::LetGo));
+                    }
                     listened_on = 0;
                     if let Some(held) = asking.take().map(|a| a.held) {
                         emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
@@ -1063,8 +1660,8 @@ pub async fn run(
                         continue;
                     }
                     emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                    match approval::answer(&text) {
-                        Some(allow) if deciding.is_none() => {
+                    match approval::answer_said(&text) {
+                        Some(said) if deciding.is_none() => {
                             let held = asking.take().map(|a| a.held).expect("asking");
                             if let Some(link) = voice.as_mut() {
                                 link.stop_asking();
@@ -1072,8 +1669,8 @@ pub async fn run(
                                     link.hush();
                                 }
                             }
-                            emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
-                            deciding = Some(decide(held.id, allow));
+                            settle(paths, &held, said, &mut emit);
+                            deciding = Some(decide(held.id, said.allows()));
                         }
                         _ => emit(Update::Chat(ChatEvent::Note {
                             text: "answer yes or no first".to_string(),
@@ -1118,8 +1715,89 @@ pub async fn run(
                     if command == Some(commands::Command::Clear) {
                         emit(Update::Chat(ChatEvent::Clear));
                     }
-                    emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                    turn = Some(ask(text));
+                    if command.is_none()
+                        && holding.is_none()
+                        && about_reminders(
+                            &text,
+                            paths,
+                            &name,
+                            &mut store,
+                            &mut carried,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        )
+                    {
+                        continue;
+                    }
+                    let (shown, sent) = match holding.take().filter(|_| command.is_none()) {
+                        Some(item) => match use_held(
+                            &item,
+                            item.answer(&text),
+                            paths,
+                            config,
+                            memory,
+                            &mut sheet_for,
+                            &mut emit,
+                        ) {
+                            Some(request) => request,
+                            None => continue,
+                        },
+                        None => (text.clone(), text),
+                    };
+                    emit(Update::Chat(ChatEvent::You {
+                        text: shown.clone(),
+                    }));
+                    turn = Some(ask(sent, shown, sheet_for.take()));
+                }
+                Some(Command::Catch(item)) => {
+                    presence.touch();
+                    if let Some(link) = voice.as_mut() {
+                        link.nudge();
+                    }
+                    catch(&item, paths, config, &mut voice, &mut emit);
+                    holding = Some(item);
+                }
+                Some(Command::LetGo) => {
+                    if holding.take().is_some() {
+                        emit(Update::Chat(ChatEvent::LetGo));
+                    }
+                }
+                Some(Command::Choose(id)) => {
+                    let Some(action) = handed::Action::from_id(&id) else {
+                        continue;
+                    };
+                    if turn.is_some() {
+                        continue;
+                    }
+                    let Some(item) = holding.take() else {
+                        continue;
+                    };
+                    presence.touch();
+                    if let Some((shown, sent)) =
+                        use_held(&item, action, paths, config, memory, &mut sheet_for, &mut emit)
+                    {
+                        presence.asked();
+                        emit(Update::Chat(ChatEvent::You {
+                            text: shown.clone(),
+                        }));
+                        turn = Some(ask(sent, shown, sheet_for.take()));
+                    }
+                }
+                Some(Command::Open(id)) => {
+                    if turn.is_none() {
+                        open_envelope(
+                            &id,
+                            paths,
+                            &name,
+                            &mut store,
+                            &mut carried,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        );
+                    }
+                }
                 }
             }
         }
@@ -1435,6 +2113,255 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_card_in_the_reply_reaches_the_window_and_is_not_said() {
+        let bench = bench();
+        let brain = Scripted(&[
+            "[happy] [card: rain | 12° | Rain until four] ",
+            "Take an umbrella.",
+        ]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("weather?".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let card = chat
+            .iter()
+            .find_map(|event| match event {
+                ChatEvent::Card(card) => Some(card.clone()),
+                _ => None,
+            })
+            .expect("a card");
+        assert_eq!(card.icon, alwaysbot_core::card::CardIcon::Rain);
+        assert_eq!(card.big, "12°");
+        assert_eq!(card.small, "Rain until four");
+        let said: Vec<_> = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::Bot { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Take an umbrella."]);
+        let json = serde_json::to_value(ChatEvent::Card(card)).unwrap();
+        assert_eq!(json["kind"], "card");
+        assert_eq!(json["icon"], "rain");
+    }
+
+    #[tokio::test]
+    async fn a_long_answer_goes_on_the_sheet_and_only_its_line_is_said() {
+        let bench = bench();
+        let brain = Scripted(&[
+            "[happy] Here is the list. [sheet: Packing] ",
+            "- socks\n- tent\n",
+        ]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what do I pack?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let said: Vec<_> = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::Bot { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Here is the list."]);
+        assert!(chat.contains(&ChatEvent::Sheet {
+            title: "Packing".to_string()
+        }));
+        let sheet: String = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::SheetText { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sheet, " - socks\n- tent\n");
+        // The history keeps the sheet, for questions about it.
+        let turns = bench.memory.recent_turns(10).unwrap();
+        assert!(turns.last().unwrap().text.contains("- tent"));
+    }
+
+    #[tokio::test]
+    async fn a_dropped_file_is_caught_and_summarize_is_offered_first() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] It is a packing list."]);
+        let file = Handed::new(
+            handed::Kind::File {
+                name: "trip.md".to_string(),
+            },
+            "- socks\n- tent",
+        )
+        .unwrap();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Catch(file)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Choose("summarize".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let Some(ChatEvent::Caught { label, choices, .. }) =
+            chat.iter().find(|e| matches!(e, ChatEvent::Caught { .. }))
+        else {
+            panic!("nothing caught: {chat:?}");
+        };
+        assert_eq!(label, "trip.md");
+        assert_eq!(choices[0].id, "summarize");
+        assert!(chat.contains(&ChatEvent::You {
+            text: "Summarize trip.md".to_string()
+        }));
+        assert!(chat.contains(&ChatEvent::SheetText {
+            text: "It is a packing list.".to_string()
+        }));
+        // The history keeps the short line, not the whole file.
+        let turns = bench.memory.recent_turns(10).unwrap();
+        assert_eq!(turns[0].text, "Summarize trip.md");
+    }
+
+    #[tokio::test]
+    async fn a_reminder_is_set_without_the_brain_and_kept() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] The brain answered."]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send(
+                "Remind me in 20 minutes to stretch".to_string(),
+            ))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+                if text.starts_with("Okay, I'll remind you ") && text.ends_with("to stretch."))),
+            "{chat:?}"
+        );
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Card(card) if card.small == "stretch")));
+        assert!(!chat.contains(&ChatEvent::Bot {
+            text: "The brain answered.".to_string()
+        }));
+        let kept = Reminders::load(&bench.paths.reminders());
+        assert_eq!(kept.waiting.len(), 1);
+        assert_eq!(kept.waiting[0].text, "stretch");
+    }
+
+    #[tokio::test]
+    async fn a_due_reminder_comes_as_an_envelope_and_opening_it_says_it() {
+        let bench = bench();
+        let mut store = Reminders::default();
+        let due = chrono::Local::now().timestamp() - 60;
+        store.add(due, "water the plants").unwrap();
+        store.save(&bench.paths.reminders()).unwrap();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            tokio::time::sleep(Duration::from_millis(1400)).await;
+            send.send(Command::Open("reminder-1".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let envelope = chat
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Envelope { what, .. } if what == "reminder"))
+            .unwrap_or_else(|| panic!("no envelope: {chat:?}"));
+        // What it says stays inside until it is opened.
+        assert!(!format!("{:?}", chat[envelope]).contains("water"));
+        let opened = chat
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Opened { id, .. } if id == "reminder-1"))
+            .expect("opened");
+        assert!(opened > envelope);
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "Reminder: water the plants.".to_string()
+        }));
+        assert!(Reminders::load(&bench.paths.reminders()).waiting.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_summary_goes_on_the_sheet_whole_and_only_one_line_is_said() {
+        static REPLIES: [&str; 1] =
+            ["[neutral] # Trip plan\n\n- Leave **Friday** at eight\n- Bring the camp stove"];
+        let bench = bench();
+        let brain = Scripted(&REPLIES);
+        let file = Handed::new(
+            handed::Kind::File {
+                name: "trip.md".to_string(),
+            },
+            "- socks\n- tent",
+        )
+        .unwrap();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Catch(file)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Choose("summarize".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let said: Vec<_> = chat
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::Bot { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["Here it is, on the Info Sheet."], "{chat:?}");
+        assert!(chat.contains(&ChatEvent::Sheet {
+            title: "Summary of trip.md".to_string()
+        }));
+        let sheet: String = chat
+            .iter()
+            .filter_map(|e| match e {
+                ChatEvent::SheetText { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sheet,
+            "# Trip plan\n\n- Leave **Friday** at eight\n- Bring the camp stove"
+        );
+    }
+
+    #[tokio::test]
+    async fn what_is_said_while_holding_something_is_about_it() {
+        let bench = bench();
+        let brain = Scripted(&["[neutral] Four digits."]);
+        let text = Handed::new(handed::Kind::Text, "the gate code is 4411").unwrap();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Catch(text.clone())).unwrap();
+            send.send(Command::Choose("remember".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Catch(text)).unwrap();
+            send.send(Command::Send("how long is it?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::Note {
+            text: "remembered: the gate code is 4411".to_string()
+        }));
+        assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
+        assert!(chat.contains(&ChatEvent::You {
+            text: "how long is it? (about this text)".to_string()
+        }));
+    }
+
+    #[tokio::test]
     async fn slash_clear_empties_the_chat_and_skips_the_brain() {
         let bench = bench();
         bench.memory.add_turn("old", Role::User, "hi").unwrap();
@@ -1517,6 +2444,48 @@ mod tests {
         assert!(faces.iter().any(|f| f.mood == "thinking"));
         assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_offering_to_summarize_it_listens_and_a_yes_summarizes() {
+        static REPLIES: [&str; 1] = ["[neutral] # Trip\n\n- tent"];
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, " Yes, please. ", Duration::ZERO);
+        let brain = Scripted(&REPLIES);
+        let file = Handed::new(
+            handed::Kind::File {
+                name: "trip.md".to_string(),
+            },
+            "- tent",
+        )
+        .unwrap();
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            send.send(Command::Catch(file)).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // No wake word: the bot asked, so it listens.
+            for frame in spoken_request().into_iter().skip(1) {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert_eq!(
+            synth.said().first().map(String::as_str),
+            Some("Got it. Shall I summarize it?")
+        );
+        assert!(
+            chat.contains(&ChatEvent::You {
+                text: "Summarize trip.md".to_string()
+            }),
+            "{chat:?}"
+        );
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::SheetText { text } if text.contains("tent"))));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -2214,8 +3183,9 @@ mod tests {
 
     fn asked(updates: &[Update]) -> Option<String> {
         chat(updates).into_iter().find_map(|event| match event {
-            ChatEvent::Ask { id, text } => {
+            ChatEvent::Ask { id, text, to, .. } => {
                 assert_eq!(id, "h-1");
+                assert_eq!(to, "this computer");
                 Some(text)
             }
             _ => None,
@@ -2237,6 +3207,7 @@ mod tests {
                 send.send(Command::Answer {
                     id: "h-1".to_string(),
                     allow: true,
+                    always: false,
                 })
                 .unwrap();
                 tokio::time::sleep(Duration::from_millis(300)).await;
@@ -2256,6 +3227,52 @@ mod tests {
         }));
         assert!(chat.contains(&ChatEvent::Bot {
             text: "The light is on.".to_string()
+        }));
+    }
+
+    #[tokio::test]
+    async fn always_is_kept_and_the_tool_is_not_asked_about_again() {
+        let bench = bench();
+        let desk = Desk::default();
+        let updates = play_gated(
+            &bench,
+            &Waits(&desk),
+            Some(&desk),
+            None,
+            |send| async move {
+                send.send(Command::Send("light on".to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                send.send(Command::Send("yes, always".to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                send.send(Command::Quit).unwrap();
+            },
+        )
+        .await;
+        assert!(asked(&updates).is_some());
+        assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
+        assert_eq!(
+            Standing::load(&bench.paths.standing_answers()).get("set_light"),
+            Some(true)
+        );
+
+        // Next time it runs without a question.
+        let desk = Desk::default();
+        let updates = play_gated(
+            &bench,
+            &Waits(&desk),
+            Some(&desk),
+            None,
+            |send| async move {
+                send.send(Command::Send("light on".to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                send.send(Command::Quit).unwrap();
+            },
+        )
+        .await;
+        assert!(asked(&updates).is_none());
+        assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
+        assert!(chat(&updates).contains(&ChatEvent::Note {
+            text: "Pixel used set_light (you said always)".to_string()
         }));
     }
 
@@ -2366,7 +3383,10 @@ mod tests {
         .await;
 
         assert!(asked(&updates).is_some());
-        assert_eq!(synth.said()[0], "May I use set light? Say yes or no.");
+        assert_eq!(
+            synth.said()[0],
+            "May I use set light? Say yes, no, always or never."
+        );
         assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
         assert!(chat(&updates).contains(&ChatEvent::You {
             text: "Yes, go ahead.".to_string()

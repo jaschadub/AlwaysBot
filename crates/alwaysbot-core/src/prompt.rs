@@ -1,6 +1,8 @@
 //! Builds the instructions sent to a brain with every request.
 
+use crate::card::CardIcon;
 use crate::config::BotConfig;
+use crate::journal::{self, Recall};
 use crate::memory::Fact;
 use crate::mood::{Mood, Trick};
 use crate::notes::{Excerpt, Shelf};
@@ -32,13 +34,14 @@ fn moves_line(moves: &[String]) -> String {
 pub fn system_prompt(
     bot: &BotConfig,
     facts: &[Fact],
-    summaries: &[String],
+    journal: &Recall,
     notes: &[String],
     shelf: Option<&Shelf>,
     excerpts: &[Excerpt],
 ) -> String {
     let moods: Vec<_> = Mood::REPLY_MOODS.iter().map(|m| m.as_str()).collect();
     let tricks: Vec<_> = Trick::OFFERED.iter().map(|t| t.as_str()).collect();
+    let icons: Vec<_> = CardIcon::ALL.iter().map(|i| i.as_str()).collect();
     let mut prompt = format!(
         "You are {name}, a small desktop companion who lives on the user's computer \
          and talks with them out loud.\n\
@@ -54,6 +57,19 @@ pub fn system_prompt(
          and shows them exactly what went, so just say you will let it go.\n\
          You have a body on screen and can do a small trick with a tag like [trick: wiggle]. \
          Allowed tricks: {tricks}. Use one only now and then, when it fits the moment.\n\
+         When the answer is a short value someone would glance at, such as the weather, \
+         a time, a date, a count or a fact you just remembered, also hold it up on a card \
+         with a tag like [card: rain | 12° | Rain in Berlin until four]: a picture, the \
+         value in a few characters, and one short line. Pictures: {icons}. \
+         The card is shown, not spoken, so still say the answer in one short sentence. \
+         At most one card per reply, and none for long answers.\n\
+         In the desktop app people can drop things on you: any plain text file (notes, \
+         Markdown, code, CSV, JSON, HTML, logs, also in older Windows encodings) up to 2 MB, \
+         a PDF with a text layer, a Word (.docx), OpenDocument (.odt) or RTF file up to 25 \
+         MB, selected text, or a web link (kept as its address; you cannot open it). \
+         Pictures, scanned PDFs, old .doc files, spreadsheets, slides, archives and \
+         programs are turned away for now. Only about the first 24,000 characters are \
+         read.\n\
          {moves}\
          Tags are never read aloud. Stay in character, and have fun with it.\n\
          Speak to the user directly as \"you\"; never talk about them as \"the user\" \
@@ -66,8 +82,20 @@ pub fn system_prompt(
         personality = bot.personality.trim(),
         moods = moods.join(", "),
         tricks = tricks.join(", "),
+        icons = icons.join(", "),
         moves = moves_line(&bot.moves),
     );
+
+    if bot.info_sheet {
+        prompt.push_str(
+            "\n\nWhen an answer is long, such as a summary, steps, a list or anything over \
+             about four sentences, say one short sentence about it, then add a tag like \
+             [sheet: Packing list for the trip] and write the full answer after the tag. \
+             Everything after that tag goes on the Info Sheet, a page that opens next to \
+             you; it is read, not spoken, so there it may use Markdown: headings, lists, \
+             bold and links. The sheet is always the end of the reply.",
+        );
+    }
 
     if !notes.is_empty() {
         prompt.push_str("\n\nRight now:");
@@ -84,13 +112,7 @@ pub fn system_prompt(
             prompt.push_str(&fact.text);
         }
     }
-    if !summaries.is_empty() {
-        prompt.push_str("\n\nEarlier conversations, oldest first:");
-        for summary in summaries {
-            prompt.push_str("\n- ");
-            prompt.push_str(summary);
-        }
-    }
+    prompt.push_str(&journal::prompt_section(journal));
     if let Some(shelf) = shelf {
         prompt.push_str(&shelf_section(shelf, excerpts.is_empty()));
     }
@@ -177,7 +199,11 @@ mod tests {
         let prompt = system_prompt(
             &bot,
             &facts,
-            &["Talked about tea.".to_string()],
+            &Recall {
+                lessons: vec!["Ask before guessing.".to_string()],
+                recent: vec!["Talked about tea.".to_string()],
+                ..Recall::default()
+            },
             &["It is your birthday.".to_string()],
             None,
             &[Excerpt {
@@ -191,8 +217,17 @@ mod tests {
         assert!(!prompt.contains("asleep"));
         assert!(prompt.contains("- likes green tea"));
         assert!(prompt.contains("- Talked about tea."));
+        assert!(prompt.contains("- Ask before guessing."));
         assert!(prompt.contains("- It is your birthday."));
         assert!(prompt.contains("wiggle"));
+        assert!(prompt.contains("[card: rain | 12° |"));
+        assert!(prompt.contains("partly"));
+        assert!(prompt.contains("[sheet: "));
+        let off = BotConfig {
+            info_sheet: false,
+            ..bot.clone()
+        };
+        assert!(!system_prompt(&off, &[], &Recall::default(), &[], None, &[]).contains("[sheet: "));
         assert!(prompt.contains("- Note \"Sourdough\": Feed the starter."));
     }
 
@@ -202,7 +237,7 @@ mod tests {
             name: "Pixel".to_string(),
             ..BotConfig::default()
         };
-        let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
+        let prompt = system_prompt(&bot, &[], &Recall::default(), &[], None, &[]);
         assert!(prompt.contains("never talk about them as \"the user\""));
         assert!(prompt.contains("you are Pixel: do not mention that program"));
         assert!(
@@ -213,13 +248,20 @@ mod tests {
 
     #[test]
     fn names_the_characters_own_moves() {
-        let plain = system_prompt(&BotConfig::default(), &[], &[], &[], None, &[]);
+        let plain = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            None,
+            &[],
+        );
         assert!(!plain.contains("signature moves"));
         let bot = BotConfig {
             moves: vec!["kick".into(), "flurry".into(), "Bad name!".into()],
             ..BotConfig::default()
         };
-        let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
+        let prompt = system_prompt(&bot, &[], &Recall::default(), &[], None, &[]);
         assert!(
             prompt.contains("like [trick: kick]: kick, flurry. When"),
             "{prompt}"
@@ -233,9 +275,16 @@ mod tests {
 
     #[test]
     fn omits_empty_memory_sections() {
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], None, &[]);
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            None,
+            &[],
+        );
         assert!(!prompt.contains("What you remember"));
-        assert!(!prompt.contains("Earlier conversations"));
+        assert!(!prompt.contains("journal"));
         assert!(!prompt.contains("Right now"));
         assert!(!prompt.contains("own notes"));
         assert!(!prompt.contains("The user's notes"));
@@ -255,7 +304,14 @@ mod tests {
     #[test]
     fn a_connected_vault_is_always_mentioned() {
         let shelf = shelf();
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], Some(&shelf), &[]);
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            Some(&shelf),
+            &[],
+        );
         assert!(prompt.contains("you have read access to one folder of the user's notes"));
         assert!(prompt.contains("holding 42 notes"));
         assert!(prompt.contains("Recently changed notes: \"Groceries\", \"Trip to Lisbon\"."));
@@ -271,7 +327,7 @@ mod tests {
         let prompt = system_prompt(
             &BotConfig::default(),
             &[],
-            &[],
+            &Recall::default(),
             &[],
             Some(&shelf),
             std::slice::from_ref(&excerpt),
@@ -288,7 +344,14 @@ mod tests {
             readable: 0,
             ..Shelf::default()
         };
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], Some(&shelf), &[]);
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            Some(&shelf),
+            &[],
+        );
         assert!(prompt.contains("connected 2 folders of notes, but none could be opened"));
         assert!(prompt.contains("alwaysbot doctor"));
         assert!(!prompt.contains("you have read access"));

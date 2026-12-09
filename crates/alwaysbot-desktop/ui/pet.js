@@ -31,11 +31,16 @@
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const say = document.getElementById("say");
+  const cardView = document.getElementById("card");
+  const choicesView = document.getElementById("choices");
+  // Envelopes it carries: reminders and replies that came while away.
+  const envelopes = window.AlwaysBotEnvelope.attach(pet, (id) => call("open_envelope", { id }));
   const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
   const sendButton = document.getElementById("send");
   const talkButton = document.getElementById("talk");
+  const stopButton = document.getElementById("stop");
   const muteButton = document.getElementById("mute");
   const dndButton = document.getElementById("dnd");
   const grip = document.getElementById("grip");
@@ -65,6 +70,24 @@
   let voiced = false;
   let playing = false;
   let streaming = null;
+  // The reply holds up an answer card.
+  let carded = false;
+  // Something dropped on the pet that it holds, waiting to hear what to do.
+  let holdingItem = null;
+  // Something is being dragged over the pet.
+  let catching = false;
+  // Whether the pet was told to stand still for a drop.
+  let still = false;
+  // A drop is on its way to Rust; it is caught or refused in a moment.
+  let landing = 0;
+  // It stands still while something is held over it or in its hands, so
+  // it is not a moving target.
+  function standStill() {
+    const want = catching || holdingItem !== null || landing !== 0;
+    if (want === still) return;
+    still = want;
+    call("pet_catching", { on: want });
+  }
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
   let lastPanel = "";
@@ -264,7 +287,32 @@
   function showPanel() {
     panel.classList.toggle("bubble-only", !chatOpen);
     panel.hidden = !(chatOpen || speaking);
+    // A card said out loud needs no words under it: they are in the chat.
+    panel.classList.toggle("card-voiced", carded && willSpeak(bot));
+    drawFace();
     placePanel();
+  }
+
+  // Holds up an answer card over the pet's head.
+  function holdCard(card) {
+    window.AlwaysBotCard.draw(cardView, card);
+    cardView.hidden = false;
+    cardView.classList.remove("raise");
+    // Restart the raise for a second card in a row.
+    void cardView.offsetWidth;
+    cardView.classList.add("raise");
+    carded = true;
+  }
+
+  function dropCard() {
+    carded = false;
+    cardView.hidden = true;
+    cardView.replaceChildren();
+  }
+
+  // Whether replies are said out loud now.
+  function willSpeak(face) {
+    return Boolean(face?.voice?.voiced && !face.voice.muted && !face.text_only);
   }
 
   // ---- Chat
@@ -275,6 +323,9 @@
     clearTimeout(bubbleTimer);
     call("pet_chat", { open: true });
     call("touch");
+    // The reply it carried is in the chat now.
+    const reply = envelopes.reply();
+    if (reply) call("open_envelope", { id: reply });
     showPanel();
     // Open at the newest line, where the bot is talking now.
     logView.jump();
@@ -294,25 +345,27 @@
   // as markup: it holds what the model asked for.
   function askLine(id, text) {
     const item = addLine("ask", text);
-    const answers = document.createElement("div");
-    answers.className = "answers";
-    for (const [label, allow] of [["Allow", true], ["Deny", false]]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.className = allow ? "allow" : "deny";
-      button.addEventListener("click", () => call("answer", { id, allow }));
-      answers.append(button);
-    }
-    item.append(answers);
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
     questions.set(id, item);
     logView.update();
+  }
+
+  // A line in the chat that opens the Info Sheet again.
+  function sheetLine(title) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sheet-link";
+    button.textContent = `Info Sheet: ${title}`;
+    button.title = "Open the Info Sheet";
+    button.addEventListener("click", () => call("show_sheet"));
+    return button;
   }
 
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
-    item.textContent = text;
+    if (text instanceof Node) item.append(text);
+    else item.textContent = text;
     log.append(item);
     while (log.children.length > KEEP_LINES) log.firstElementChild.remove();
     logView.update();
@@ -348,6 +401,7 @@
     }
     bubbleTimer = setTimeout(() => {
       speaking = false;
+      dropCard();
       showPanel();
     }, wait);
   }
@@ -360,6 +414,8 @@
   say.addEventListener("scroll", markSay);
   new ResizeObserver(markSay).observe(say);
   say.title = "Open the chat to read the whole answer";
+  cardView.title = "Open the chat";
+  cardView.addEventListener("click", openChat);
   say.addEventListener("click", () => {
     // Selecting text is not a click to open.
     if (String(window.getSelection())) return;
@@ -370,40 +426,103 @@
     switch (event.kind) {
       case "you":
         streaming = null;
+        dropCard();
         say.textContent = "";
         sayView.jump();
         markSay();
         addLine("you", event.text);
         logView.jump();
         break;
-      case "bot":
-        if (streaming) {
-          streaming.textContent += ` ${event.text}`;
-        } else {
-          streaming = addLine("bot", event.text);
-        }
-        say.textContent = streaming.textContent;
+      case "bot": {
+        if (!streaming) streaming = addLine("bot", "");
+        // Markdown in the reply is shown formatted, built from DOM nodes.
+        const text = window.AlwaysBotMarkdown.add(streaming, event.text);
+        window.AlwaysBotMarkdown.render(say, text, null);
         logView.update();
         showBubble();
         sayView.update();
         markSay();
         break;
+      }
       case "note":
         streaming = null;
         addLine("note", `(${event.text})`);
         break;
+      case "sheet":
+        // A long answer went onto the Info Sheet: the bot holds up a page,
+        // and the chat keeps a way back to it.
+        streaming = null;
+        addLine("sheet", sheetLine(event.title));
+        holdCard({ icon: "note", big: "Info Sheet", small: event.title });
+        showBubble();
+        break;
+      case "caught":
+        // Caught something dropped on it: it holds it up and offers what it
+        // can do. What is typed or said next is about it.
+        streaming = null;
+        holdingItem = event.label;
+        clearTimeout(landing);
+        landing = 0;
+        standStill();
+        replyDone = false;
+        say.textContent = "";
+        holdCard({ icon: "note", big: window.AlwaysBotDrop.short(event.label), small: event.preview });
+        window.AlwaysBotDrop.choices(choicesView, event.choices, {
+          choose: (id) => call("choose", { id }),
+          ask: () => {
+            openChat();
+            input.placeholder = `Ask about ${event.label}`;
+            input.focus();
+          },
+          letGo: () => call("let_go"),
+        });
+        choicesView.hidden = false;
+        speaking = true;
+        clearTimeout(bubbleTimer);
+        showPanel();
+        break;
+      case "let_go":
+        holdingItem = null;
+        standStill();
+        choicesView.hidden = true;
+        choicesView.replaceChildren();
+        input.placeholder = "Say something";
+        dropCard();
+        if (!streaming) {
+          speaking = false;
+          replyDone = true;
+        }
+        showPanel();
+        break;
+      case "card":
+        streaming = null;
+        addLine("card", window.AlwaysBotCard.build(event));
+        holdCard(event);
+        showBubble();
+        break;
       case "ask":
+        // The pet stops and holds up the question: what it wants to use
+        // and where that reaches. The chat has the same question in full.
         streaming = null;
         askLine(event.id, event.text);
-        openChat();
+        window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
+          call("answer", { id: event.id, allow, always }),
+        );
+        cardView.hidden = false;
+        carded = true;
+        replyDone = false;
+        showBubble();
         break;
       case "asked":
         questions.get(event.id)?.querySelector(".answers")?.remove();
         questions.delete(event.id);
+        if (cardView.dataset.ask === event.id) dropCard();
+        showPanel();
         break;
       case "clear":
         // The conversation was cleared; its lines go with it.
         streaming = null;
+        dropCard();
         say.textContent = "";
         log.replaceChildren();
         questions.clear();
@@ -418,6 +537,13 @@
         replyDone = true;
         fadeBubble();
         break;
+      case "envelope":
+        envelopes.add(event);
+        break;
+      case "opened":
+        envelopes.remove(event.id);
+        if (event.what === "reply") openChat();
+        break;
     }
     placePanel();
   }
@@ -425,7 +551,7 @@
   function drawFace() {
     // Falling, being carried or performing shows on the face, whatever the
     // mood. The body does the tricks; only a wink is the face's own.
-    const own = view?.mood;
+    const own = view?.mood ?? (catching ? "excited" : null);
     const mood = own ?? window.AlwaysBotCharacter.moodFor(view?.act, bot?.mood ?? "neutral");
     const classes = [`mood-${mood}`];
     if (!own && bot?.talking) classes.push("talking");
@@ -436,7 +562,10 @@
     if (view) {
       playMove();
       const trick = view.trick ? ` trick-${view.trick}` : "";
-      const wantedPet = `act-${view.act} ${view.facing} mood-${mood}${trick} ${packClasses}`.trim();
+      // Arms up while it holds a card over its head.
+      const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
+      const wantedPet =
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
@@ -499,6 +628,8 @@
     dndButton.setAttribute("aria-pressed", String(Boolean(next.dnd)));
     busy = next.busy;
     stoppable = next.stoppable;
+    stopButton.hidden = !stoppable;
+    pet.title = stoppable ? "Click to stop" : "Click to talk, drag to carry";
     sendButton.textContent = busy ? "Stop" : "Send";
   }
 
@@ -688,7 +819,10 @@
     }
     if (!press) return;
     if (letGo(event)) return;
-    if (chatOpen) {
+    if (stoppable && !chatOpen) {
+      // A click while it talks stops it; the next click opens the chat.
+      call("cancel");
+    } else if (chatOpen) {
       closeChat();
     } else {
       openChat();
@@ -782,6 +916,7 @@
   });
 
   talkButton.addEventListener("click", () => call("talk"));
+  stopButton.addEventListener("click", () => call("cancel"));
   muteButton.addEventListener("click", () => call("toggle_mute"));
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
@@ -795,6 +930,31 @@
   });
 
   new ResizeObserver(placePanel).observe(panel);
+
+  // Things dropped on the pet: it reaches up while they hover over it.
+  window.AlwaysBotDrop.attach(pet, {
+    over: (on) => {
+      catching = on;
+      standStill();
+      drawFace();
+    },
+    landed: () => {
+      clearTimeout(landing);
+      landing = setTimeout(() => {
+        landing = 0;
+        standStill();
+      }, 5000);
+    },
+    refused: (text) => {
+      clearTimeout(landing);
+      landing = 0;
+      standStill();
+      say.textContent = text;
+      showBubble();
+      replyDone = true;
+      fadeBubble();
+    },
+  });
 
   listen("character", (event) => useCharacter(event.payload));
   listen("pet", (event) => place(event.payload));

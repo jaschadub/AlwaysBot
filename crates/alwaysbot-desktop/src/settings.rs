@@ -78,6 +78,9 @@ pub struct Settings {
     /// The pet's big stunts across the screen: the rope swing.
     #[serde(default = "on")]
     pub pet_stunts: bool,
+    /// Long answers open on the Info Sheet.
+    #[serde(default = "on")]
+    pub info_sheet: bool,
     /// How big the pet is drawn: small, medium or large.
     #[serde(default = "medium")]
     pub pet_size: String,
@@ -740,6 +743,7 @@ impl Settings {
             pet_activity: config.bot.pet_activity,
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
+            info_sheet: config.bot.info_sheet,
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
@@ -846,6 +850,7 @@ impl Settings {
         next.bot.pet_activity = self.pet_activity;
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
+        next.bot.info_sheet = self.info_sheet;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
 
@@ -910,6 +915,16 @@ mod tests {
         settings.pet_stunts = false;
         settings.apply(&mut config).unwrap();
         assert!(!config.bot.pet_stunts && config.bot.pet_surprises);
+    }
+
+    #[test]
+    fn the_info_sheet_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.info_sheet);
+        settings.info_sheet = false;
+        settings.apply(&mut config).unwrap();
+        assert!(!config.bot.info_sheet);
     }
 
     #[test]

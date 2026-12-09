@@ -144,6 +144,9 @@ impl Presence {
             ReplyEvent::Remember(_)
             | ReplyEvent::Forget(_)
             | ReplyEvent::Note(_)
+            | ReplyEvent::Card(_)
+            | ReplyEvent::Sheet(_)
+            | ReplyEvent::SheetText(_)
             | ReplyEvent::Move(_) => {}
         }
     }

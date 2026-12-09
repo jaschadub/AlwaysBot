@@ -39,8 +39,18 @@ async fn say(
         ReplyEvent::Remember(_)
         | ReplyEvent::Forget(_)
         | ReplyEvent::Trick(_)
+        | ReplyEvent::Card(_)
         | ReplyEvent::Move(_)
         | ReplyEvent::Note(_) => {}
+        // The terminal has no sheet window: the sheet is printed as it is.
+        ReplyEvent::Sheet(title) => {
+            println!("\n  [Info Sheet: {title}]");
+            started = false;
+        }
+        ReplyEvent::SheetText(text) => {
+            print!("{text}");
+            let _ = std::io::stdout().flush();
+        }
     })
     .await?;
     if started {
@@ -53,8 +63,12 @@ async fn say(
             ReplyEvent::Forget(_) => {}
             ReplyEvent::Note(text) => println!("  ({text})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
+            ReplyEvent::Card(card) => println!("  [{}]", card.line()),
             ReplyEvent::Move(what) => println!("  *{name} does a {what} (in pet mode)*"),
-            ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
+            ReplyEvent::Mood(_)
+            | ReplyEvent::Sentence(_)
+            | ReplyEvent::Sheet(_)
+            | ReplyEvent::SheetText(_) => {}
         }
     }
     if let Some(origin) = outcome.origin.filter(|o| o.left_this_computer()) {

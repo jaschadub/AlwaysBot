@@ -1,0 +1,193 @@
+// A small Markdown reader for the Info Sheet. The text comes from a model,
+// so it is never handed to the page as markup: every piece becomes a DOM
+// node made here, with its text set as text. Headings, paragraphs, lists,
+// quotes, code, rules, bold, italics, inline code and links; anything else
+// shows as the plain text it is. Links are drawn as buttons that report
+// their address; the sheet decides what to do with them.
+
+(() => {
+  "use strict";
+
+  const el = (tag, className) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    return node;
+  };
+
+  // Inline: `code`, **bold**, *italic*, [text](url). Underscores are left
+  // alone: they are in too many names.
+  const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/;
+
+  function inline(parent, text, onLink) {
+    let rest = text;
+    while (rest) {
+      const m = INLINE.exec(rest);
+      if (!m) {
+        parent.append(rest);
+        break;
+      }
+      if (m.index > 0) parent.append(rest.slice(0, m.index));
+      const [whole, code, bold, italic, link] = m;
+      if (code) {
+        const node = el("code");
+        node.textContent = code.slice(1, -1);
+        parent.append(node);
+      } else if (bold) {
+        const node = el("strong");
+        inline(node, bold.slice(2, -2), onLink);
+        parent.append(node);
+      } else if (italic) {
+        const node = el("em");
+        inline(node, italic.slice(1, -1), onLink);
+        parent.append(node);
+      } else if (link && !onLink) {
+        // Where links cannot be opened, the address is shown as text.
+        const close = link.indexOf("](");
+        parent.append(`${link.slice(1, close)} (${link.slice(close + 2, -1)})`);
+      } else if (link) {
+        const close = link.indexOf("](");
+        const label = link.slice(1, close);
+        const url = link.slice(close + 2, -1);
+        const node = el("button", "link");
+        node.type = "button";
+        node.textContent = label;
+        node.title = url;
+        node.addEventListener("click", () => onLink(url));
+        parent.append(node);
+      }
+      rest = rest.slice(m.index + whole.length);
+    }
+  }
+
+  // Draws `text` into `root`, replacing what was there.
+  function render(root, text, onLink) {
+    root.replaceChildren();
+    const lines = text.replace(/\r\n?/g, "\n").split("\n");
+    let i = 0;
+    let paragraph = [];
+    let list = null;
+
+    const endParagraph = () => {
+      if (!paragraph.length) return;
+      const p = el("p");
+      inline(p, paragraph.join(" "), onLink);
+      root.append(p);
+      paragraph = [];
+    };
+    const endList = () => {
+      list = null;
+    };
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (trimmed.startsWith("```")) {
+        endParagraph();
+        endList();
+        const code = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          code.push(lines[i]);
+          i += 1;
+        }
+        i += 1;
+        const pre = el("pre");
+        const node = el("code");
+        node.textContent = code.join("\n");
+        pre.append(node);
+        root.append(pre);
+        continue;
+      }
+      if (!trimmed) {
+        endParagraph();
+        endList();
+        i += 1;
+        continue;
+      }
+      const heading = /^(#{1,6})\s+(.*)$/.exec(trimmed);
+      if (heading) {
+        endParagraph();
+        endList();
+        const level = Math.min(heading[1].length + 1, 4);
+        const node = el(`h${level}`);
+        inline(node, heading[2].replace(/\s+#+\s*$/, ""), onLink);
+        root.append(node);
+        i += 1;
+        continue;
+      }
+      if (/^([-*_])(\s*\1){2,}$/.test(trimmed)) {
+        endParagraph();
+        endList();
+        root.append(el("hr"));
+        i += 1;
+        continue;
+      }
+      const bullet = /^([-*+]|\d+[.)])\s+(.*)$/.exec(trimmed);
+      if (bullet) {
+        endParagraph();
+        const ordered = /\d/.test(bullet[1]);
+        const tag = ordered ? "ol" : "ul";
+        if (!list || list.tagName.toLowerCase() !== tag) {
+          list = el(tag);
+          if (ordered) {
+            const start = parseInt(bullet[1], 10);
+            if (start > 1) list.start = start;
+          }
+          root.append(list);
+        }
+        const item = el("li");
+        const task = /^\[([ xX])\]\s+(.*)$/.exec(bullet[2]);
+        if (task) {
+          item.className = task[1] === " " ? "task" : "task done";
+          inline(item, task[2], onLink);
+        } else {
+          inline(item, bullet[2], onLink);
+        }
+        list.append(item);
+        i += 1;
+        continue;
+      }
+      if (trimmed.startsWith(">")) {
+        endParagraph();
+        endList();
+        const quote = el("blockquote");
+        const parts = [];
+        while (i < lines.length && lines[i].trim().startsWith(">")) {
+          parts.push(lines[i].trim().replace(/^>\s?/, ""));
+          i += 1;
+        }
+        inline(quote, parts.join(" "), onLink);
+        root.append(quote);
+        continue;
+      }
+      // A line that continues a list item.
+      if (list && /^\s{2,}\S/.test(line) && list.lastElementChild) {
+        list.lastElementChild.append(" ");
+        inline(list.lastElementChild, trimmed, onLink);
+        i += 1;
+        continue;
+      }
+      endList();
+      paragraph.push(trimmed);
+      i += 1;
+    }
+    endParagraph();
+  }
+
+  // A reply in the chat arrives a sentence at a time, its line breaks
+  // gone; a sentence that starts a heading, a list item, a quote or a rule
+  // starts a new line again. `add` keeps the reply's text with its node
+  // and draws it again; links show their address and open nothing.
+  const BLOCK = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|-{3,}$|\*{3,}$)/;
+  const replies = new WeakMap();
+  function add(node, sentence) {
+    const before = replies.get(node);
+    const text = before === undefined ? sentence : `${before}${BLOCK.test(sentence) ? "\n" : " "}${sentence}`;
+    replies.set(node, text);
+    render(node, text, null);
+    return text;
+  }
+
+  window.AlwaysBotMarkdown = { render, add };
+})();

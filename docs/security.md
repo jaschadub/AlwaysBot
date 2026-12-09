@@ -50,7 +50,7 @@ starts listen on `127.0.0.1` only.
 
 Memory is a SQLite file in AlwaysBot's folder (`~/.config/alwaysbot`).
 Asking the bot to forget something removes every copy it can reach: the
-saved fact, past turns that mention it, sentences of the summary, and lines
+saved fact, past turns that mention it, sentences of the journal, and lines
 it wrote to your notes. `/private` turns saving off until you end it; the
 brain you chose still receives each message. A coding-agent brain keeps its own logs, which AlwaysBot cannot
 erase. See [Memory and notes](memory.md).

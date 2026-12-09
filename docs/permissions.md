@@ -40,6 +40,18 @@ no, an unclear answer is not taken, and no answer within a minute
 (`ask_seconds` under `[brain.symbiont]`) counts as no. Under `locked` held
 calls are turned down without asking.
 
+**Once, always, never.** In the desktop face and the pet the question comes
+up as a small card the bot holds, naming the tool and where it reaches
+("Reaches api.open-meteo.com", "your shared folders" or "this computer"),
+with four answers: **Yes, once**, **Always**, **No** and **Never**. Typed or
+spoken, "always" or "every time" means always and "never" means never. An
+always or never is kept per tool in `standing-answers.json` in AlwaysBot's
+folder, and the next held call of that tool is answered the same way without
+asking, with a line in the chat saying so. Symbiont still holds the call and
+journals the answer; AlwaysBot only answers for you. Settings lists every
+kept answer under Tools with an **Ask again** button that drops it. Under
+`locked` nothing is allowed, whatever was said before.
+
 From a terminal, `alwaysbot approvals` lists what waits, and
 `alwaysbot approvals allow <id>` or `deny <id>` answers. The terminal face and
 `alwaysbot chat` do not ask yet; answer from a second terminal or use the

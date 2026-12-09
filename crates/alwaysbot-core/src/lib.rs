@@ -5,6 +5,7 @@
 //! tested headless and reused by any front end.
 
 pub mod approval;
+pub mod card;
 pub mod character;
 pub mod clock;
 pub mod commands;
@@ -13,6 +14,8 @@ pub mod dnd;
 pub mod eggs;
 pub mod face;
 pub mod forgetting;
+pub mod handed;
+pub mod journal;
 pub mod look;
 pub mod memory;
 pub mod mic;
@@ -25,6 +28,7 @@ pub mod persona;
 pub mod presence;
 pub mod prompt;
 pub mod reach;
+pub mod reminders;
 pub mod reply;
 pub mod roam;
 pub mod saved;

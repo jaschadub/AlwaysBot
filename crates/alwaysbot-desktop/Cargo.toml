@@ -23,6 +23,12 @@ alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }
 anyhow.workspace = true
 chrono.workspace = true
+# Text out of dropped PDFs.
+pdf-extract = "0.12"
+# Text out of dropped Word, OpenDocument and older Windows-encoded files.
+zip = { version = "9", default-features = false, features = ["deflate"] }
+quick-xml = "0.42"
+encoding_rs = "0.8"
 serde.workspace = true
 serde_json.workspace = true
 # `macos-private-api` lets the window be see-through on a Mac; it changes

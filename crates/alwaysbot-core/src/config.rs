@@ -83,6 +83,12 @@ pub struct BotConfig {
     /// on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// Long answers, such as a summary, open on the Info Sheet: a window of
+    /// formatted text next to the bot, while the bot says one line. Off,
+    /// they are said in full and kept in the chat. Left out of the file
+    /// while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub info_sheet: bool,
     /// How big the pet is drawn: small, medium (the character's own size)
     /// or large. Left out of the file while medium; a size from a newer
     /// build counts as medium.
@@ -144,6 +150,7 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
             theme: ThemeChoice::System,

@@ -12,6 +12,7 @@
 
 use std::path::PathBuf;
 
+use crate::journal;
 use crate::memory::{Fact, Memory, MemoryError, REDACTED};
 use crate::notes::{self, Vault};
 
@@ -161,7 +162,17 @@ impl Mention {
 
 /// Takes out the sentences of `summary` that any of `mentions` finds.
 /// `None` when nothing changes, `Some(None)` when no sentence is left.
+/// A journal line keeps its label, such as `Lesson:`, in front of what is
+/// left.
 fn redact_summary(summary: &str, mentions: &[Mention]) -> Option<Option<String>> {
+    if let Some((kind, text)) = journal::split(summary) {
+        return redact_sentences(text, mentions)
+            .map(|left| left.map(|left| format!("{}: {left}", kind.label())));
+    }
+    redact_sentences(summary, mentions)
+}
+
+fn redact_sentences(summary: &str, mentions: &[Mention]) -> Option<Option<String>> {
     let sentences = sentences(summary);
     let kept: Vec<&str> = sentences
         .iter()
@@ -328,6 +339,14 @@ mod tests {
         );
         assert_eq!(redact_summary("Black coffee only!", &coffee), Some(None));
         assert_eq!(redact_summary("We talked about tea.", &coffee), None);
+        assert_eq!(
+            redact_summary("Topic: Brewing. The user takes coffee black.", &coffee),
+            Some(Some("Topic: Brewing.".to_string()))
+        );
+        assert_eq!(
+            redact_summary("Learned: The user takes coffee black.", &coffee),
+            Some(None)
+        );
     }
 
     #[test]

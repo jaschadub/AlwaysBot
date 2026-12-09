@@ -46,6 +46,7 @@
     "mute_during_calls",
     "pet_surprises",
     "pet_stunts",
+    "info_sheet",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
@@ -344,6 +345,30 @@
     broken.hidden = choices.broken_characters.length === 0;
   }
 
+  // Tools answered "always" or "never", each with a way to ask again.
+  function fillStanding() {
+    invoke("standing_answers")
+      .then((answers) => {
+        const list = byId("standing");
+        list.replaceChildren();
+        for (const { tool, allow } of answers) {
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          name.textContent = `${tool}: ${allow ? "always runs" : "never runs"}`;
+          const forget = document.createElement("button");
+          forget.type = "button";
+          forget.textContent = "Ask again";
+          forget.addEventListener("click", () =>
+            invoke("forget_standing", { tool }).then(fillStanding).catch((e) => say(String(e), true)),
+          );
+          item.append(name, forget);
+          list.append(item);
+        }
+        byId("standing_row").hidden = answers.length === 0;
+      })
+      .catch((error) => console.error("standing_answers", error));
+  }
+
   // ---- Light or dark and the accent. A choice shows in this window at
   // once; the other windows change when it is saved.
   let accents = [];
@@ -437,6 +462,7 @@
   }
 
   function fill(page) {
+    fillStanding();
     personas = page.choices.personas;
     addChoices(byId("theme"), page.choices.themes);
     fillAccents(page.choices.accents);

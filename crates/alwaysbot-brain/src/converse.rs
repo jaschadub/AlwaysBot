@@ -6,17 +6,16 @@ use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
 use alwaysbot_core::forgetting::{self, Target};
+use alwaysbot_core::journal::{self, Kind, Recall};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::system_prompt;
-use alwaysbot_core::reply::{spoken_text, ReplyEvent, ReplyParser};
+use alwaysbot_core::reply::{stored_text, ReplyEvent, ReplyParser};
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{Brain, BrainError, BrainRequest, Origin};
 
-/// How many session summaries are sent along with each request.
-const SUMMARIES_IN_PROMPT: usize = 5;
 /// How many titles of recently changed notes the brain is shown.
 const RECENT_NOTES_IN_PROMPT: usize = 5;
 
@@ -62,6 +61,44 @@ pub async fn take_turn(
     config: &Config,
     session: &str,
     user_text: &str,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_as(
+        brain, memory, config, session, user_text, user_text, on_event,
+    )
+    .await
+}
+
+/// [`take_turn`] for a message whose history entry differs from what the
+/// brain is sent, such as a file handed to the bot: the brain gets the
+/// file's text, the history keeps `stored_as` ("Summarize notes.md").
+pub async fn take_turn_as(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_with(
+        brain, memory, config, session, user_text, stored_as, None, on_event,
+    )
+    .await
+}
+
+/// [`take_turn_as`] whose whole reply goes on the Info Sheet under
+/// `sheet`, such as a summary of a file, when the Info Sheet is on. The
+/// bot says one line; the sheet gets the reply as it is, Markdown and all.
+#[allow(clippy::too_many_arguments)]
+pub async fn take_turn_with(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    sheet: Option<&str>,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let now = Local::now();
@@ -72,7 +109,7 @@ pub async fn take_turn(
         hour: now.hour(),
         entropy: u64::from(now.timestamp_subsec_nanos()),
     };
-    let mut parser = ReplyParser::new();
+    let mut parser = ReplyParser::with_sheet(config.bot.info_sheet);
     let mut events = Vec::new();
     let private = memory.private()?;
     // Nothing is saved in a private conversation, so a fact the brain asks
@@ -109,6 +146,14 @@ pub async fn take_turn(
         });
     }
     let mut origin = None;
+    if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
+        let line = ReplyEvent::Sentence("Here it is, on the Info Sheet.".to_string());
+        let open = parser.open_sheet(title);
+        for event in [line, open] {
+            on_event(&event);
+            events.push(event);
+        }
+    }
 
     let egg = config
         .bot
@@ -124,8 +169,9 @@ pub async fn take_turn(
     } else {
         let history = stamped(memory.recent_turns(config.memory.history_turns)?, &now);
         let facts = memory.facts(config.memory.max_facts)?;
-        let summaries = memory.summaries(SUMMARIES_IN_PROMPT)?;
-        let first_conversation = history.is_empty() && summaries.is_empty();
+        let entries = memory.latest_summaries(journal::LOOKBACK)?;
+        let recall = journal::recall(&entries, now.to_utc());
+        let first_conversation = history.is_empty() && entries.is_empty();
         // The clock comes first: every brain knows the time without a tool.
         let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
         day.extend(clock::place_note(&config.bot.location));
@@ -138,12 +184,22 @@ pub async fn take_turn(
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
         }
+        let reminders = alwaysbot_core::paths::Paths::discover()
+            .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
+            .unwrap_or_default();
+        day.push(alwaysbot_core::reminders::prompt_note(
+            &reminders,
+            now.with_timezone(&Local),
+        ));
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {
+            // A handed file is looked up by its short line, not its whole
+            // text: that would pull in unrelated notes and crowd the
+            // model's context.
             notes::look_up(
                 vaults,
-                user_text,
+                stored_as,
                 config.memory.note_excerpts,
                 config.memory.note_excerpt_chars,
                 RECENT_NOTES_IN_PROMPT,
@@ -157,7 +213,7 @@ pub async fn take_turn(
         // does not take the time from an earlier answer in the history.
         let user = format!("{} {user_text}", clock::sent_mark(&now, &now));
         let request = BrainRequest {
-            system: system_prompt(&config.bot, &facts, &summaries, &day, shelf, excerpts),
+            system: system_prompt(&config.bot, &facts, &recall, &day, shelf, excerpts),
             history,
             user: user.clone(),
             question_only: Some(Box::new(question_only(config, &now, user))),
@@ -187,8 +243,8 @@ pub async fn take_turn(
         events.push(event);
     }
 
-    let source = memory.add_turn(session, Role::User, user_text)?;
-    memory.add_turn(session, Role::Bot, &spoken_text(&events))?;
+    let source = memory.add_turn(session, Role::User, stored_as)?;
+    memory.add_turn(session, Role::Bot, &stored_text(&events))?;
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
     let mut notes_after = Vec::new();
     for event in &events {
@@ -223,6 +279,9 @@ pub async fn take_turn(
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Trick(_)
+            | ReplyEvent::Card(_)
+            | ReplyEvent::Sheet(_)
+            | ReplyEvent::SheetText(_)
             | ReplyEvent::Move(_)
             | ReplyEvent::Note(_) => {}
         }
@@ -243,7 +302,7 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
         ..config.bot.clone()
     };
     let day = [clock::now_note(now, clock::zone_name().as_deref())];
-    let mut system = system_prompt(&bot, &[], &[], &day, None, &[]);
+    let mut system = system_prompt(&bot, &[], &Recall::default(), &day, None, &[]);
     system.push_str("\n\n");
     system.push_str(QUESTION_ONLY_NOTE);
     BrainRequest {
@@ -268,9 +327,12 @@ fn stamped(mut history: Vec<Turn>, now: &DateTime<Local>) -> Vec<Turn> {
     history
 }
 
-/// Asks the brain for a short summary of a finished session and stores it.
-/// `exchanges` is how many exchanges the session had; short sessions are
-/// skipped because their turns are still in the recent history.
+/// Asks the brain what of a finished session is worth keeping and stores
+/// it in the journal (see [`journal`]): lessons, open items, things learned
+/// about the user and topics, one entry each. A session with nothing worth
+/// keeping leaves nothing. `exchanges` is how many exchanges the session
+/// had; short sessions are skipped because their turns are still in the
+/// recent history. Returns whether anything was kept.
 pub async fn summarise_session(
     brain: &dyn Brain,
     memory: &Memory,
@@ -278,7 +340,7 @@ pub async fn summarise_session(
     session: &str,
     exchanges: usize,
 ) -> Result<bool, TurnError> {
-    // A private conversation leaves no summary behind.
+    // A private conversation leaves nothing behind.
     if exchanges < 2 || memory.private()? {
         return Ok(false);
     }
@@ -287,28 +349,42 @@ pub async fn summarise_session(
     if history.len() < 4 {
         return Ok(false);
     }
+    let now = Local::now();
+    let earlier = journal::recall(&memory.latest_summaries(journal::LOOKBACK)?, now.to_utc());
+    let today = now.format("%A, %Y-%m-%d, %H:%M").to_string();
     let request = BrainRequest {
-        system: "You write one or two plain sentences that summarize a conversation between \
-                 a user and their desktop companion, for the companion's own memory. \
-                 No tags, no preamble."
-            .to_string(),
-        history,
-        user: "Summarize our conversation above.".to_string(),
-        // A summary is made of the conversation itself, so it is never sent
-        // to a fallback in the cloud.
+        system: journal::writer_prompt(&config.bot.name, &today, &earlier),
+        // The conversation goes in as one text to read, so the brain writes
+        // about it as a note-taker instead of carrying it on.
+        history: Vec::new(),
+        user: journal::transcript(&config.bot.name, &history),
+        // A journal entry is made of the conversation itself, so it is never
+        // sent to a fallback in the cloud.
         question_only: None,
         self_report: false,
     };
     let (sink, _chunks) = unbounded_channel();
-    let summary = brain.reply(&request, &sink).await?;
-    let summary = spoken_text(&alwaysbot_core::reply::parse_all(&summary));
-    if summary.is_empty() {
+    let reply = brain.reply(&request, &sink).await?;
+    let items = journal::parse(&reply, &earlier.open_texts());
+    if items.is_empty() {
         return Ok(false);
     }
-    memory.add_summary(session, &summary)?;
-    let today = Local::now().date_naive();
-    for vault in config.memory.vaults.iter().filter(|vault| vault.write) {
-        let _ = notes::write_summary(vault, &summary, today);
+    let today = now.date_naive();
+    let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
+    for item in &items {
+        let line = item.line();
+        memory.add_summary(session, &line)?;
+        // A fact the conversation missed with [remember] joins the facts,
+        // which every request carries.
+        if item.kind == Kind::Learned && memory.remember(&item.text)? {
+            for vault in writable() {
+                let _ = notes::write_fact(vault, &item.text, today);
+            }
+        }
+        for vault in writable() {
+            // The vault is a mirror; a failed write must not lose the entry.
+            let _ = notes::write_summary(vault, &line, today);
+        }
     }
     Ok(true)
 }
@@ -316,6 +392,7 @@ pub async fn summarise_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alwaysbot_core::reply::spoken_text;
     use alwaysbot_core::Mood;
     use async_trait::async_trait;
     use std::sync::Mutex;
@@ -580,6 +657,7 @@ mod tests {
             .unwrap()
             .contains("sourdough"));
 
+        let brain = Scripted::new(&["Topic: The user is learning to bake bread."]);
         assert!(summarise_session(&brain, &memory, &config, "s1", 2)
             .await
             .unwrap());
@@ -765,7 +843,7 @@ mod tests {
 
     #[tokio::test]
     async fn summarises_only_longer_sessions() {
-        let brain = Scripted::new(&["[neutral] We talked about tea."]);
+        let brain = Scripted::new(&["[neutral] Topic: Tea blends for the winter."]);
         let memory = Memory::in_memory().unwrap();
         let config = Config::default();
         for i in 0..3 {
@@ -778,7 +856,88 @@ mod tests {
         assert!(summarise_session(&brain, &memory, &config, "s1", 3)
             .await
             .unwrap());
-        assert_eq!(memory.summaries(5).unwrap(), ["We talked about tea."]);
+        assert_eq!(
+            memory.summaries(5).unwrap(),
+            ["Topic: Tea blends for the winter."]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_session_with_nothing_worth_keeping_leaves_no_entry() {
+        let brain = Scripted::new(&["The user asked the time and I told them.\nNothing"]);
+        let memory = Memory::in_memory().unwrap();
+        for i in 0..3 {
+            memory.add_turn("s1", Role::User, &format!("q{i}")).unwrap();
+            memory.add_turn("s1", Role::Bot, &format!("a{i}")).unwrap();
+        }
+        assert!(
+            !summarise_session(&brain, &memory, &Config::default(), "s1", 3)
+                .await
+                .unwrap()
+        );
+        assert!(memory.summaries(5).unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn journal_lessons_and_open_items_reach_later_requests() {
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        for (user, bot) in [
+            ("can you send me the packing list later?", "Sure, I will."),
+            ("what's the moon like tonight?", "It is full and bright."),
+            ("you can't see the sky, can you?", "No, I guessed. Sorry."),
+        ] {
+            memory.add_turn("s1", Role::User, user).unwrap();
+            memory.add_turn("s1", Role::Bot, bot).unwrap();
+        }
+        let writer = Scripted::new(&["Open: Send the user the packing list.\n\
+             Lesson: When I cannot see something live, say so instead of guessing.\n\
+             Learned: The user is going on a trip."]);
+        assert!(summarise_session(&writer, &memory, &config, "s1", 3)
+            .await
+            .unwrap());
+        {
+            // The writer reads the conversation as a text with both sides
+            // named, not as a chat to carry on.
+            let seen = writer.seen.lock().unwrap();
+            assert!(seen[0].history.is_empty());
+            assert!(seen[0]
+                .user
+                .contains("User: can you send me the packing list later?"));
+            assert!(seen[0].user.contains("Pixel: No, I guessed. Sorry."));
+            assert!(seen[0].system.contains("journal of Pixel"));
+            assert!(seen[0].question_only.is_none());
+        }
+        assert_eq!(
+            memory.facts(5).unwrap()[0].text,
+            "The user is going on a trip."
+        );
+
+        let brain = Scripted::new(&["[happy] Hi!"]);
+        take_turn(&brain, &memory, &config, "s2", "hello", |_| {})
+            .await
+            .unwrap();
+        let system = brain.seen.lock().unwrap()[0].system.clone();
+        assert!(system.contains("- When I cannot see something live, say so instead of guessing."));
+        assert!(system.contains(") Send the user the packing list."));
+        assert!(system.contains("- The user is going on a trip."));
+
+        // The next session closes the open item by its number.
+        let writer = Scripted::new(&["Done: 1"]);
+        assert!(summarise_session(&writer, &memory, &config, "s2", 3)
+            .await
+            .unwrap());
+        assert!(writer.seen.lock().unwrap()[0]
+            .system
+            .contains("Open list:\n1. ("));
+        let brain = Scripted::new(&["[happy] Hi!"]);
+        take_turn(&brain, &memory, &config, "s3", "hello", |_| {})
+            .await
+            .unwrap();
+        let system = brain.seen.lock().unwrap()[0].system.clone();
+        assert!(!system.contains("packing list"), "{system}");
+        assert!(system.contains("say so instead of guessing"));
     }
 
     #[tokio::test]

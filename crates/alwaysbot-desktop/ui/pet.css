@@ -1492,3 +1492,61 @@ body.pet-page {
     transform: scale(0.8, 1.02);
   }
 }
+
+/* An answer card (card.js) held up over the pet's head. With nothing else
+   to show, the panel itself disappears and the card is the bubble. */
+#panel #card {
+  align-self: center;
+}
+#panel:not(.bubble-only) #card {
+  display: none;
+}
+#panel.bubble-only.card-voiced #say {
+  display: none;
+}
+#panel.bubble-only.card-voiced {
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+#panel.bubble-only:has(#card:not([hidden])):not(.card-voiced) {
+  gap: 8px;
+  padding-top: 10px;
+}
+/* Holding it: both arms (or claws) up. */
+#pet.holding .arm.left {
+  animation: none;
+  transform: rotate(160deg);
+}
+#pet.holding .arm.right {
+  animation: none;
+  transform: rotate(-160deg);
+}
+#pet.holding .claw {
+  animation: none;
+  transform: rotate(calc(var(--snip) * -10deg)) translateY(-8px);
+}
+
+/* What the pet offers to do with something dropped on it. */
+#panel .choices {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  max-width: 260px;
+}
+#panel .choices[hidden] {
+  display: none;
+}
+
+/* The pet holds its envelope in front, low on the body. */
+#pet .envelope {
+  left: 50%;
+  bottom: 6px;
+  margin-left: -19px;
+}
+/* A floating character holds it in front of its body, clear of the
+   shadow on the ground below it. */
+#pet.floats .envelope {
+  bottom: 20%;
+}

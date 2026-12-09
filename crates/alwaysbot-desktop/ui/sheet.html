@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Info Sheet</title>
+    <link rel="stylesheet" href="sheet.css" />
+  </head>
+  <body>
+    <article id="sheet" class="rolled">
+      <div class="roll top" aria-hidden="true"></div>
+      <header id="bar" data-tauri-drag-region>
+        <h1 id="title" data-tauri-drag-region>Info Sheet</h1>
+        <div id="actions">
+          <button id="pin" type="button" title="Keep on top" aria-pressed="false">
+            <span aria-hidden="true">📌</span>
+          </button>
+          <button id="copy" type="button" title="Copy the text">Copy</button>
+          <button id="save" type="button" title="Save to your notes">Save to notes</button>
+          <button id="close" type="button" title="Roll it up (Esc)">
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+      </header>
+      <div id="page" tabindex="0" aria-live="polite"></div>
+      <p id="status" role="status" hidden></p>
+      <div id="ask" hidden>
+        <p>Open this link in your browser?</p>
+        <p id="ask-url"></p>
+        <div class="choices">
+          <button id="ask-yes" type="button">Open</button>
+          <button id="ask-no" type="button">Cancel</button>
+        </div>
+      </div>
+      <div class="roll bottom" aria-hidden="true"></div>
+    </article>
+    <script src="theme.js"></script>
+    <script src="markdown.js"></script>
+    <script src="sheet.js"></script>
+  </body>
+</html>

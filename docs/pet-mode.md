@@ -17,6 +17,88 @@ Switch it on and off from the tray ("Pet mode on/off"), with
 `alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
 chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
 
+Short answers come as a card the pet holds up over its head: the weather as
+a picture and a temperature, a time, a date, a coin flip. When the answer is
+also said out loud, the card is all the pet shows; the words are in the chat
+if you want them. Click the card to open the chat. The face window holds the
+same card over its bubble. The bot decides when an answer fits on a card;
+the pictures come from a small fixed set and the text is always shown as
+plain text, so a card cannot show anything but a picture and a few words.
+
+**Hand it things.** Drag a text file, some selected text or a link onto
+the pet (or onto the face in its window). It reaches up while you hold it
+over it, catches it and holds it up, and offers what it can do:
+**Summarize** first, then **Save to notes** (into `AlwaysBot/Inbox/` of the
+first notes folder AlwaysBot may write to) and, for short text or a link,
+**Remember it**. With a voice it asks "Shall I summarize it?" and then
+listens for a few seconds, no wake word needed: "yes" summarizes (for a
+link, saves), "no" puts it down, and naming a choice picks it. It only
+listens when it could say the question, so never while muted, on a call,
+in do-not-disturb or in text-only chat, and the microphone opens only
+after its own voice has stopped. Say or type a question instead and it
+answers about what it holds; ✕ or Esc puts it down. Only what you dropped is read, and only once
+you choose what to do with it does it go to the brain, marked as material
+to work on rather than instructions. Text files and PDFs are read as text
+(up to about 24,000 characters; a longer one is cut and the bot is told).
+A PDF's words are read by AlwaysBot itself, so a scanned PDF with no text
+in it is turned away, and so are pictures and office documents for now. A link is
+kept as its address: the bot does not fetch pages, so a link cannot be
+summarized. The history keeps "Summarize notes.md", not the file itself.
+
+What it takes:
+
+| Dropped | What happens | Limit |
+| --- | --- | --- |
+| A plain text file of any kind: `.md`, `.txt`, code, `.csv`, `.json`, `.html`, `.log`, `.svg` and so on, in UTF-8 or an older Windows encoding (Windows-1252, Latin-1) | Summarize, Save to notes, or a question about it | 2 MB; the first ~24,000 characters are read |
+| A PDF with a text layer | Its words are read by AlwaysBot itself, then as above | 25 MB, 20 seconds to read |
+| A Word (`.docx`) or OpenDocument (`.odt`) file | Its text is read (no pictures, macros or linked files), then as above | 25 MB, and at most 20 MB once unpacked |
+| An RTF file | Read without its formatting codes, then as above | 2 MB |
+| Selected text from another program | As a text file; short text can also be remembered | ~24,000 characters |
+| A link from a browser | Save to notes, remember it, or a question; the page is not fetched | One address |
+
+Turned away, with a line saying why: pictures, scanned PDFs (no text in
+them), old `.doc` files, spreadsheets and slides (`.xlsx`, `.ods`,
+`.pptx`, `.odp`), other archives, programs, audio and video, folders, and
+anything over the size limit. When several files are
+dropped at once, only the first is taken. A local model only sees as much
+as its context holds: Ollama's default context is smaller than 24,000
+characters and it quietly drops the start of a longer prompt, so raise it
+(`OLLAMA_CONTEXT_LENGTH=16384` for the Ollama service) to have whole long
+files summarized.
+
+Long answers, such as a summary or a list of steps, go on the **Info
+Sheet**: the bot says one line and holds up a page, and a sheet of paper
+unrolls next to it with the whole answer, formatted. Read it, pin it on top
+(📌), copy it, or save it to your notes (into `AlwaysBot/Sheets/` in the
+first notes folder AlwaysBot may write to); ✕ or Esc rolls it up again, and
+the line it leaves in the chat opens it again. The sheet shows text only:
+no pictures and nothing that runs, and a link asks before it opens in your
+browser. Turn it off with "Info Sheet for long answers" in the settings, or
+`info_sheet = false` under `[bot]`; long answers are then said in full and
+kept in the chat. The face window uses the same sheet.
+
+When the bot wants to use a tool that asks first, it holds up a card with
+a key on it, the tool's name and where it reaches, and four answers: **Yes,
+once**, **Always**, **No**, **Never**. Always and never are kept for that
+tool, so it is not asked about again; see [Permissions](permissions.md).
+
+**Envelopes and reminders.** Say or type "remind me in 20 minutes to
+stretch", "remind me at 3pm to call Sam" or "remind me Friday to send the
+report" (or "set a reminder for 12:18", or put the bot's name first) and
+AlwaysBot sets it itself, without the model, and keeps it in
+`reminders.json` in its folder, so it outlasts a restart (a reminder missed
+while AlwaysBot was closed comes when it starts). "What are my reminders?"
+lists them and "cancel my reminders" drops them. The model is told it
+cannot set reminders and which ones are set, so it does not pretend. When one is due the pet
+picks up an envelope and taps once, softly; no sound at all during
+do-not-disturb, a call, text-only chat or with the microphone muted. The
+envelope waits until you notice it: hover to see what it is ("A reminder,
+for 3:00 PM"), and click it, or press the talk key, to open it. Only then
+is the reminder shown and said. A reply that finishes after a minute
+without a click or a key from you comes as a blue envelope too; opening it,
+or the chat, shows the answer. The face window carries envelopes in the
+corner of its head.
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;
