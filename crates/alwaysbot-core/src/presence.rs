@@ -140,12 +140,14 @@ impl Presence {
                 self.talk_ticks = (self.talk_ticks + words * 2).clamp(6, 80);
             }
             ReplyEvent::Trick(trick) => self.trick = Some((*trick, 0)),
+            // Only the pet does a character's own moves.
             ReplyEvent::Remember(_)
             | ReplyEvent::Forget(_)
             | ReplyEvent::Note(_)
             | ReplyEvent::Card(_)
             | ReplyEvent::Sheet(_)
-            | ReplyEvent::SheetText(_) => {}
+            | ReplyEvent::SheetText(_)
+            | ReplyEvent::Move(_) => {}
         }
     }
 

@@ -20,17 +20,48 @@
   const EXTRAS = { asleep: "z Z" };
 
   let packClasses = "";
+  let spec = null;
   let size = null;
   let step = 0;
   let timer = null;
 
+  // The pack's looks for listening, speaking and working, if it has them:
+  // the mood (and talking) that brings each on.
+  const STATES = [
+    ["listening", "listening", false],
+    ["speaking", "happy", true],
+    ["working", "thinking", false],
+  ];
+
+  // The usual turns, then the pack's state looks, then each of its own
+  // moves.
+  function turns() {
+    const looks = spec?.states?.looks ?? {};
+    const states = STATES.filter(([name]) => looks[name]).map(([, mood, talking]) => [
+      "stand",
+      mood,
+      talking ? "talking" : null,
+      3000,
+    ]);
+    const own = (spec?.moves ?? []).map((m) => ["perform", "excited", m, m.seconds * 1000 + 600]);
+    return [...SHOW, ...states, ...own];
+  }
+
   function show() {
-    const [act, mood, trick, lasts] = SHOW[step % SHOW.length];
+    const all = turns();
+    const [act, mood, picked, lasts] = all[step % all.length];
     step += 1;
+    const own = typeof picked === "object" && picked !== null;
+    const talking = picked === "talking";
+    const trick = own ? "move" : talking ? null : picked;
+    window.AlwaysBotCharacter.stop(pet);
     const tricks = trick ? ` trick-${trick}` : "";
     pet.className = `act-${act} right mood-${mood}${tricks} ${packClasses}`.trim();
-    face.className = `mood-${mood}`;
+    face.className = `mood-${mood}${talking ? " talking" : ""}`;
+    const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, talking);
+    window.AlwaysBotCharacter.showState(pet, face, spec, state);
     extra.textContent = EXTRAS[mood] ?? "";
+    if (own) window.AlwaysBotCharacter.play(pet, spec, picked.name, false);
     timer = setTimeout(show, lasts);
   }
 
@@ -44,11 +75,17 @@
   window.addEventListener("message", (event) => {
     // Only the settings page that holds this one may send it a pack.
     if (event.source !== window.parent || window.parent === window) return;
-    const { spec, theme } = event.data ?? {};
-    if (theme) document.documentElement.dataset.theme = theme;
-    if (!spec) return;
+    const { spec: sent, theme, glow } = event.data ?? {};
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    // Only a plain color reaches the style.
+    if (typeof glow === "string" && /^#[0-9a-f]{6}$/i.test(glow)) {
+      document.documentElement.style.setProperty("--glow", glow);
+    }
+    if (!sent) return;
+    spec = sent;
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
     size = { width: spec.width, height: spec.height };
+    pet.style.setProperty("--stride", `${(0.5 / (spec.traits?.walk_speed ?? 1)).toFixed(3)}s`);
     place();
     clearTimeout(timer);
     step = 0;

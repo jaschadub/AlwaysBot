@@ -1,4 +1,4 @@
-/* AlwaysBot colours, taken from the app's own face and settings windows
+/* AlwaysBot colors, taken from the app's own face and settings windows
    (crates/alwaysbot-desktop/ui/style.css) so the docs match the bot and
    alwaysbot.org. */
 
@@ -52,7 +52,7 @@
   border-radius: 10px;
 }
 
-/* README-style centred figures keep their centre on the site too. */
+/* README-style centered figures keep their center on the site too. */
 .md-typeset p[align="center"] {
   text-align: center;
 }

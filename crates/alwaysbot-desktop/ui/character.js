@@ -1,5 +1,5 @@
 // Builds the pet's body from a character pack. Rust reads and checks the
-// pack (alwaysbot_core::character) and sends plain data: sizes, colours and
+// pack (alwaysbot_core::character) and sends plain data: sizes, colors and
 // images as data: URLs. Nothing in a pack is ever run or parsed as markup;
 // every value lands in a style property or a class name chosen here.
 
@@ -42,7 +42,7 @@
     if (part.fill === "eye") {
       element.classList.add("eye-fill");
     } else if (part.fill) {
-      // Colours were checked in Rust (#rgb or #rrggbb); pet.css picks the
+      // Colors were checked in Rust (#rgb or #rrggbb); pet.css picks the
       // one for the desktop's look.
       element.classList.add("filled");
       style.setProperty("--fill", part.fill);
@@ -59,11 +59,29 @@
   // face element into the part that carries it.
   function build(pet, face, spec) {
     pet.querySelector(".rig")?.remove();
+    delete pet.dataset.state;
+    face.style.removeProperty("--eye");
     const rig = document.createElement("div");
     rig.className = "rig";
     const body = document.createElement("div");
     body.className = "body";
     rig.append(body);
+
+    // A character that floats drifts up and down in a wrapper of its own,
+    // so nothing else that moves its parts or body has to know; parts
+    // named as ground (a shadow) stay put outside it.
+    const float = spec.states?.float;
+    const ground = new Set(float?.ground ?? []);
+    let floatBody = body;
+    let floatRig = rig;
+    if (float) {
+      floatBody = document.createElement("div");
+      floatBody.className = "float";
+      floatRig = document.createElement("div");
+      floatRig.className = "float";
+      body.append(floatBody);
+      rig.append(floatRig);
+    }
 
     const made = new Map();
     for (const part of spec.parts) {
@@ -71,8 +89,12 @@
       made.set(part.name, element);
       const parent = part.parent ? made.get(part.parent) : null;
       if (parent) parent.append(element);
-      else if (UPRIGHT.has(part.role)) rig.append(element);
-      else body.append(element);
+      else if (ground.has(part.name)) {
+        element.classList.add("ground");
+        // Drawn first: the ground is behind everything that floats.
+        body.insertBefore(element, floatBody === body ? null : floatBody);
+      } else if (UPRIGHT.has(part.role)) floatRig.append(element);
+      else floatBody.append(element);
     }
 
     const holder = made.get(spec.face.part);
@@ -90,11 +112,18 @@
     pet.style.setProperty("--crouch", px(spec.crouch ?? 8));
     if (area.eyes) pet.style.setProperty("--fixed-eye", area.eyes);
     else pet.style.removeProperty("--fixed-eye");
-    // The calm eye colour; moods set their own on the face and win.
+    // The calm eye color; moods set their own on the face and win.
     if (area.rest_eyes && !area.eyes) pet.style.setProperty("--eye", area.rest_eyes);
     else pet.style.removeProperty("--eye");
     if (area.mouth) pet.style.setProperty("--mouth", area.mouth);
     else pet.style.removeProperty("--mouth");
+    if (float) {
+      pet.style.setProperty("--float-bob", px(float.bob));
+      pet.style.setProperty("--float-seconds", `${float.seconds}s`);
+    } else {
+      pet.style.removeProperty("--float-bob");
+      pet.style.removeProperty("--float-seconds");
+    }
     pet.prepend(rig);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
@@ -107,6 +136,7 @@
     if (area.pupils) classes.push("pupils");
     if (area.mouth) classes.push("own-mouth");
     if (area.mouth_shape === "cat") classes.push("cat-mouth");
+    if (float) classes.push("floats");
     return classes.join(" ");
   }
 
@@ -124,5 +154,158 @@
     return AWAKE_ACTS.has(act) && DROWSY.has(mood) ? "neutral" : mood;
   }
 
-  window.AlwaysBotCharacter = { build, moodFor };
+  // What the bot is doing, as far as the body shows it: speaking while the
+  // mouth moves, listening, or working on an answer (thinking, tools).
+  // Null otherwise.
+  function stateFor(mood, talking) {
+    if (talking) return "speaking";
+    if (mood === "listening") return "listening";
+    if (mood === "thinking") return "working";
+    return null;
+  }
+
+  // ---- Signature moves. A move is a list of poses (alwaysbot_core::moves,
+  // checked in Rust: plain numbers inside fixed limits). Each pose turns,
+  // shifts and stretches the whole body and some parts; a part a pose
+  // leaves out is at rest in it, and every move starts and ends at rest.
+  // The page plays it with the Web Animations API on the separate
+  // translate, rotate and scale properties, so it adds to the pose a part
+  // already has and leaves the part's own transform alone.
+
+  const EASE = {
+    "in-out": "ease-in-out",
+    in: "ease-in",
+    out: "ease-out",
+    linear: "linear",
+    // Holds the pose before, then jumps at the new pose's time.
+    snap: "steps(1, end)",
+  };
+  const REST = { turn: 0, move: [0, 0], scale: [1, 1] };
+
+  const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+
+  function frame(shift, flip, offset) {
+    const turn = number(shift.turn, 0) * flip;
+    const [x, y] = shift.move ?? REST.move;
+    const [wide, tall] = shift.scale ?? REST.scale;
+    return {
+      offset,
+      translate: `${number(x, 0) * flip}px ${number(y, 0)}px`,
+      rotate: `${turn}deg`,
+      scale: `${number(wide, 1)} ${number(tall, 1)}`,
+    };
+  }
+
+  // Keyframes for one target: `pick` finds its shift in a pose.
+  function keyframes(poses, pick, flip) {
+    const frames = [];
+    if (!poses.length || poses[0].at > 0) frames.push(frame(REST, flip, 0));
+    for (const pose of poses) {
+      // A pose's ease says how it is reached: it belongs on the frame before.
+      if (frames.length) frames[frames.length - 1].easing = EASE[pose.ease] ?? "ease-in-out";
+      frames.push(frame(pick(pose) ?? REST, flip, Math.min(1, Math.max(0, pose.at))));
+    }
+    if (frames[frames.length - 1].offset < 1) {
+      frames[frames.length - 1].easing = "ease-in-out";
+      frames.push(frame(REST, flip, 1));
+    }
+    return frames;
+  }
+
+  // Plays the move called `name` on the pet built from `spec`; `left` says
+  // the pet faces left. Returns the animations, or none when the pack has
+  // no such move. Parts outside the mirrored body (the head and what sits
+  // in it) and the body as a whole are turned the other way by hand.
+  function play(pet, spec, name, left) {
+    stop(pet);
+    const found = (spec.moves ?? []).find((m) => m.name === name);
+    if (!found) return [];
+    const mirrored = left && spec.mirror;
+    const timing = { duration: found.seconds * 1000, fill: "none" };
+    const running = [];
+    const rig = pet.querySelector(".rig");
+    if (rig && found.poses.some((pose) => pose.body)) {
+      const frames = keyframes(found.poses, (pose) => pose.body, mirrored ? -1 : 1);
+      running.push(rig.animate(frames, timing));
+    }
+    const named = new Set(found.poses.flatMap((pose) => Object.keys(pose.parts ?? {})));
+    for (const part of named) {
+      const element = [...pet.querySelectorAll(".part")].find((e) => e.dataset.part === part);
+      if (!element) continue;
+      const flip = mirrored && !element.closest(".body") ? -1 : 1;
+      const frames = keyframes(found.poses, (pose) => pose.parts?.[part], flip);
+      running.push(element.animate(frames, timing));
+    }
+    for (const animation of running) animation.id = "signature";
+    return running;
+  }
+
+  // Stops any move under way.
+  function stop(pet) {
+    for (const animation of pet.getAnimations({ subtree: true })) {
+      if (animation.id === "signature") animation.cancel();
+    }
+  }
+
+  const partNamed = (pet, name) =>
+    [...pet.querySelectorAll(".part")].find((e) => e.dataset.part === name);
+
+  // Animations for a list of poses on the pet: the body (on .rig) and each
+  // part a pose names. `timing` says how they run.
+  function animatePoses(pet, poses, flip, timing, id) {
+    const running = [];
+    const rig = pet.querySelector(".rig");
+    if (rig && poses.some((pose) => pose.body)) {
+      running.push(rig.animate(keyframes(poses, (pose) => pose.body, flip), timing));
+    }
+    const named = new Set(poses.flatMap((pose) => Object.keys(pose.parts ?? {})));
+    for (const part of named) {
+      const element = partNamed(pet, part);
+      if (!element) continue;
+      running.push(element.animate(keyframes(poses, (pose) => pose.parts?.[part], 1), timing));
+    }
+    for (const animation of running) animation.id = id;
+    return running;
+  }
+
+  // ---- State looks (alwaysbot_core::states): while the bot listens,
+  // speaks or works, a pack may loop poses, swap some of its colors and
+  // color the eyes. `state` is what stateFor says, or null to go back to
+  // rest. Returns the loop's animations.
+  function showState(pet, face, spec, state) {
+    const wanted = state && spec?.states?.looks?.[state] ? state : "";
+    if ((pet.dataset.state ?? "") === wanted) return [];
+    pet.dataset.state = wanted;
+    for (const animation of pet.getAnimations({ subtree: true })) {
+      if (animation.id === "state") animation.cancel();
+    }
+    // Back to the pack's own colors and eyes.
+    for (const element of pet.querySelectorAll(".part[data-state-fill]")) {
+      const part = spec.parts.find((p) => p.name === element.dataset.part);
+      element.style.setProperty("--fill", part?.fill ?? "");
+      element.style.setProperty("--fill-light", part?.fill_light ?? part?.fill ?? "");
+      delete element.dataset.stateFill;
+    }
+    face.style.removeProperty("--eye");
+    if (spec?.face?.rest_eyes && !spec.face.eyes) pet.style.setProperty("--eye", spec.face.rest_eyes);
+    else pet.style.removeProperty("--eye");
+    if (!wanted) return [];
+    const look = spec.states.looks[wanted];
+    for (const { part, fill } of look.colors ?? []) {
+      const element = partNamed(pet, part);
+      if (!element) continue;
+      element.dataset.stateFill = "1";
+      element.style.setProperty("--fill", fill);
+      element.style.setProperty("--fill-light", fill);
+    }
+    if (look.eyes) {
+      face.style.setProperty("--eye", look.eyes);
+      pet.style.setProperty("--eye", look.eyes);
+    }
+    if (!look.poses?.length) return [];
+    const timing = { duration: look.seconds * 1000, iterations: Infinity };
+    return animatePoses(pet, look.poses, 1, timing, "state");
+  }
+
+  window.AlwaysBotCharacter = { build, moodFor, play, stop, stateFor, showState };
 })();

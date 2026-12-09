@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+
+{% block extrahead %}
+  {%- set title = (page.title ~ " · " ~ config.site_name) if page and page.title and page.title != "Home" else config.site_name ~ " documentation" %}
+  {%- set description = (page.meta.description if page and page.meta and page.meta.description else config.site_description) %}
+  {%- set image = config.site_url ~ "assets/social.png" %}
+  <meta name="theme-color" content="#16181f">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AlwaysBot documentation">
+  <meta property="og:title" content="{{ title }}">
+  <meta property="og:description" content="{{ description }}">
+  <meta property="og:url" content="{{ page.canonical_url if page and page.canonical_url else config.site_url }}">
+  <meta property="og:locale" content="en_US">
+  <meta property="og:image" content="{{ image }}">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="AlwaysBot documentation: a desk buddy you talk to, not type at. The bot's glowing face and its three characters.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="{{ title }}">
+  <meta name="twitter:description" content="{{ description }}">
+  <meta name="twitter:image" content="{{ image }}">
+  <meta name="twitter:image:alt" content="AlwaysBot documentation: the bot's glowing face and its three characters.">
+{% endblock %}

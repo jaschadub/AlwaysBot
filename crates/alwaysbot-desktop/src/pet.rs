@@ -17,9 +17,10 @@ use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use alwaysbot_core::character::{self, Spec};
+use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Liveliness, Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
+    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
 };
 use gtk::prelude::Cast;
 use tauri::{
@@ -33,6 +34,9 @@ use crate::Area;
 pub const LABEL: &str = "pet";
 
 const STEP: Duration = Duration::from_millis(1000 / STEPS_PER_SECOND as u64);
+/// How often to ask the desktop where the pointer is while the pet is
+/// carried, when it can say.
+const CARRY_STEP: Duration = Duration::from_millis(8);
 /// How often to look where the windows are.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
@@ -43,6 +47,19 @@ const ROAMING_HEIGHT: f64 = 280.0;
 const CHATTING_HEIGHT: f64 = 470.0;
 /// Room above the pet's head for its antenna.
 const HEADROOM: i32 = 8;
+/// What the window needs besides the pet and the chat panel: the gap
+/// between them, the antenna's headroom and the panel's shadow.
+const CHAT_EXTRA: i32 = 8 + HEADROOM + 12;
+/// The chat panel can be made no shorter than this by dragging.
+const CHAT_MIN: i32 = 150;
+/// The window that carries the pet where it cannot cover the screen, and
+/// how near its edge the pet may get before it moves.
+const CARRY_WIDTH: i32 = 720;
+const CARRY_HEIGHT: i32 = 600;
+const CARRY_MARGIN: i32 = 150;
+/// Taller than any screen: a chat this tall makes the window reach the
+/// screen's edge.
+const TALLEST_CHAT: i32 = 100_000;
 
 /// Where the pet's window is on the screen and how big, in whole logical
 /// pixels.
@@ -54,34 +71,123 @@ pub struct Frame {
     pub height: i32,
     /// No room above the pet: the chat goes below it.
     pub below: bool,
+    /// The tallest chat panel that fits between the pet and the edge of
+    /// the screen on the chat's side.
+    pub chat_room: i32,
 }
 
 impl Frame {
     /// A window around a pet this tall whose feet are at `x`, `y` on a
-    /// screen this big. The pet stands at the bottom, under room for the chat, unless it
-    /// is too close to the top of the screen; then it stands at the top.
-    pub fn around(x: i32, y: i32, pet_height: f64, screen: (f64, f64), chatting: bool) -> Self {
+    /// screen this big. The pet stands at the bottom, under room for the
+    /// chat, unless it is too close to the top of the screen; then it stands
+    /// at the top. `chat` is the height of the open chat's panel, if the
+    /// chat is open; a taller panel than usual makes the window taller, as
+    /// far as the screen's edge.
+    pub fn around(x: i32, y: i32, pet_height: f64, screen: (f64, f64), chat: Option<i32>) -> Self {
         let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
         let width = (BOX_WIDTH as i32).min(screen_width.max(1));
-        let height = (if chatting {
+        let pet_height = pet_height.round() as i32;
+        // A pet taller than the robot (a large pet size, a tall pack) needs
+        // as much more room, so the speech bubble and chat still fit.
+        let taller = (pet_height - Size::ROBOT.height as i32).max(0);
+        // Which side the chat goes is decided by the usual size, so that
+        // making the chat taller never flips it to the pet's other side.
+        let usual = (if chat.is_some() {
             CHATTING_HEIGHT
         } else {
             ROAMING_HEIGHT
-        } as i32)
+        } as i32
+            + taller)
             .min(screen_height.max(1));
-        let left = (x - width / 2).clamp(0, (screen_width - width).max(0));
-        let below = y - height < 0;
-        let top = if below {
-            (y - pet_height.round() as i32 - HEADROOM).clamp(0, (screen_height - height).max(0))
+        let wanted = chat.map_or(usual, |panel| {
+            usual.max(panel.max(CHAT_MIN) + pet_height + CHAT_EXTRA)
+        });
+        let below = y - usual < 0;
+        let (top, height) = if below {
+            let top = (y - pet_height - HEADROOM).clamp(0, (screen_height - usual).max(0));
+            (top, wanted.min((screen_height - top).max(usual)))
         } else {
-            y - height
+            let height = wanted.min(y.max(usual));
+            (y - height, height)
         };
+        let room = if below { screen_height - top } else { y };
         Self {
-            left,
+            left: (x - width / 2).clamp(0, (screen_width - width).max(0)),
             top,
             width,
             height,
             below,
+            chat_room: (room - pet_height - CHAT_EXTRA).max(CHAT_MIN),
+        }
+    }
+
+    /// The window for the pet as `view` shows it. While the user carries
+    /// the pet the window covers the whole screen and stays put: a window
+    /// that moved under the pointer would turn every mouse position into a
+    /// guess about where the window had got to, and the pet would jump
+    /// about instead of staying in the hand.
+    pub fn for_view(
+        view: &PetView,
+        pet_height: f64,
+        screen: (f64, f64),
+        chat: Option<i32>,
+    ) -> Self {
+        if view.act == "held" {
+            return Self::spanning(Rect::new(0.0, 0.0, screen.0, screen.1), screen);
+        }
+        if let Some(chute) = view.chute {
+            // Room for the open canopy above and beside the pet, the same
+            // all the way down, so the window only moves.
+            let (x, y) = (f64::from(view.x), f64::from(view.y));
+            let aside = f64::from(chute.aside).max(BOX_WIDTH / 2.0);
+            let above = f64::from(chute.above).max(pet_height + f64::from(HEADROOM));
+            let left = (x - aside).clamp(0.0, (screen.0 - 2.0 * aside).max(0.0));
+            let height = above + 4.0;
+            let top = (y - above).clamp(0.0, (screen.1 - height).max(0.0));
+            return Self::spanning(Rect::new(left, top, 2.0 * aside, height), screen);
+        }
+        match view.stage {
+            Some(stage) => Self::spanning(stage, screen),
+            None => Self::around(view.x, view.y, pet_height, screen, chat),
+        }
+    }
+
+    /// The window for a pet carried to `x`, `y` where the desktop would not
+    /// let the window grow to the whole screen (see [`Input::HoldSmall`]):
+    /// a box a good deal bigger than the pet, which stays put while the pet
+    /// is well inside it and jumps to center it when it nears an edge. Each
+    /// move of the window is a moment where the page cannot tell where the
+    /// window is, so it should move seldom.
+    pub fn carrying(
+        x: i32,
+        y: i32,
+        pet_height: f64,
+        screen: (f64, f64),
+        last: Option<Frame>,
+    ) -> Self {
+        let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
+        let width = CARRY_WIDTH.min(screen_width.max(1));
+        let height = CARRY_HEIGHT.min(screen_height.max(1));
+        let pet_height = pet_height.round() as i32;
+        let margin = CARRY_MARGIN;
+        if let Some(last) = last {
+            let inside = (last.width, last.height) == (width, height)
+                && x - margin >= last.left
+                && x + margin <= last.left + last.width
+                && y - pet_height - margin >= last.top
+                && y + margin <= last.top + last.height;
+            if inside {
+                return last;
+            }
+        }
+        let middle = y - pet_height / 2;
+        Self {
+            left: (x - width / 2).clamp(0, (screen_width - width).max(0)),
+            top: (middle - height / 2).clamp(0, (screen_height - height).max(0)),
+            width,
+            height,
+            below: true,
+            chat_room: CHAT_MIN,
         }
     }
 
@@ -101,6 +207,7 @@ impl Frame {
             width: right - left,
             height: bottom - top,
             below: true,
+            chat_room: CHAT_MIN,
         }
     }
 }
@@ -126,15 +233,23 @@ pub enum Input {
     /// The pet window is gone; stop.
     Stop,
     /// The user picked the pet up, carries it, let it go: screen points.
+    /// `grip` is where they took hold, from the middle of the pet's feet.
     Grab {
         x: f64,
         y: f64,
+        grip: Option<(f64, f64)>,
     },
     Carry {
         x: f64,
         y: f64,
     },
-    Drop,
+    /// Let go, the pointer moving this fast, in pixels a second.
+    Drop {
+        speed: (f64, f64),
+    },
+    /// The pet's window did not grow to the screen when the pet was picked
+    /// up: carry it in its small window from now on.
+    HoldSmall,
     /// The chat bubble's place in the pet's window, while it shows.
     Panel(Option<Area>),
     /// The pet's chat is open.
@@ -142,8 +257,18 @@ pub enum Input {
     /// Something is held over the pet, or it holds what was dropped on it:
     /// it stands still so it is easy to drop on.
     Catching(bool),
-    /// The user picked a character of this size.
-    Character(Size),
+    /// The height the user gave the chat's panel, `None` for its usual
+    /// size, and whether they are dragging its edge now.
+    ChatHeight {
+        height: Option<i32>,
+        dragging: bool,
+    },
+    /// The user picked a character of this size (as drawn, the pet size
+    /// already applied), with these moves, drawn this many times its
+    /// pack's own size.
+    Character(Size, Repertoire, f64),
+    /// Do the character's own move of this name, if it has one.
+    Move(String),
     /// How lively the pet should be.
     Liveliness(Liveliness),
     /// Which of the pet's surprises and stunts are on.
@@ -153,6 +278,8 @@ pub enum Input {
         asleep: bool,
         busy: bool,
         trick: Option<&'static str>,
+        /// The face's mood, such as "happy".
+        mood: &'static str,
     },
 }
 
@@ -186,18 +313,31 @@ struct Roaming {
     scene: Scene,
     pet: Option<Pet>,
     size: Size,
+    /// How many times its pack's own size the pet is drawn.
+    scale: Option<f64>,
+    repertoire: Repertoire,
     liveliness: Liveliness,
     extras: Extras,
+    mood: &'static str,
     desk: Option<Box<dyn Desk>>,
     active: bool,
     chat: bool,
     catching: bool,
+    chat_height: Option<i32>,
+    resizing: bool,
     asleep: bool,
     busy: bool,
     trick: Option<&'static str>,
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
+    hold_small: bool,
+    /// The pet is carried by the pointer as the desktop reports it, not as
+    /// the page works it out.
+    follows_pointer: bool,
+    /// Where the desktop's pointer was lately while the pet is carried,
+    /// newest last, for how fast it is thrown.
+    trail: std::collections::VecDeque<(Instant, f64, f64)>,
 }
 
 impl Roaming {
@@ -229,28 +369,99 @@ impl Roaming {
                 self.shown = None;
                 self.shape = None;
             }
-            Input::Grab { x, y } => {
+            Input::Grab { x, y, grip } => {
+                // The desktop knows where the pointer is for certain; the
+                // page only guesses where its window is.
+                let pointer = self.desk.as_mut().and_then(|desk| desk.pointer());
+                self.follows_pointer = pointer.is_some();
+                self.trail.clear();
+                if let Some((x, y)) = pointer {
+                    self.trail.push_back((Instant::now(), x, y));
+                }
+                let (x, y) = pointer.unwrap_or((x, y));
+                if debugging() {
+                    eprintln!(
+                        "Pet mode debug: grab at {x:.0},{y:.0}, grip {grip:?}, {}",
+                        if pointer.is_some() {
+                            "following the desktop's pointer"
+                        } else {
+                            "following the page"
+                        }
+                    );
+                }
                 if let Some(pet) = &mut self.pet {
-                    pet.grab(x, y);
+                    match grip {
+                        Some(grip) => pet.grab_by(x, y, grip),
+                        None => pet.grab(x, y),
+                    }
                 }
             }
             Input::Carry { x, y } => {
+                if self.follows_pointer {
+                    return;
+                }
                 if let Some(pet) = &mut self.pet {
                     pet.carry(x, y);
                 }
             }
-            Input::Drop => {
+            Input::Drop { speed } => {
+                self.follow_pointer();
+                // The desktop's own pointer tells how fast it was going far
+                // better than the page's guesses.
+                let page = speed;
+                let speed = if self.follows_pointer {
+                    throw_speed(&self.trail)
+                } else {
+                    page
+                };
+                if debugging() {
+                    eprintln!(
+                        "Pet mode debug: let go at {:.0},{:.0} px/s{} (the page said {:.0},{:.0})",
+                        speed.0,
+                        speed.1,
+                        if self.follows_pointer {
+                            " by the desktop's pointer"
+                        } else {
+                            ""
+                        },
+                        page.0,
+                        page.1
+                    );
+                }
+                self.follows_pointer = false;
+                self.trail.clear();
                 if let Some(pet) = &mut self.pet {
-                    pet.drop_down();
+                    pet.let_go(speed.0, speed.1);
                 }
             }
+            Input::HoldSmall => self.hold_small = true,
             Input::Panel(area) => self.panel = area,
-            Input::Chat(open) => self.chat = open,
+            Input::Chat(open) => {
+                self.chat = open;
+                if !open {
+                    self.resizing = false;
+                }
+            }
             Input::Catching(on) => self.catching = on,
-            Input::Character(size) => {
+            Input::ChatHeight { height, dragging } => {
+                self.chat_height = height;
+                self.resizing = dragging;
+            }
+            Input::Character(size, repertoire, scale) => {
                 self.size = size;
+                self.scale = Some(scale);
                 if let Some(pet) = &mut self.pet {
+                    pet.set_scale(scale);
                     pet.resize(size);
+                    if self.repertoire != repertoire {
+                        pet.set_repertoire(repertoire.clone());
+                    }
+                }
+                self.repertoire = repertoire;
+            }
+            Input::Move(name) => {
+                if let Some(pet) = &mut self.pet {
+                    pet.perform_move(&name);
                 }
             }
             Input::Liveliness(liveliness) => {
@@ -269,9 +480,19 @@ impl Roaming {
                 asleep,
                 busy,
                 trick,
+                mood,
             } => {
                 self.asleep = asleep;
                 self.busy = busy;
+                // A move made for a mood plays when the mood starts.
+                if mood != self.mood {
+                    self.mood = mood;
+                    if let (Some(pet), Ok(mood)) =
+                        (&mut self.pet, mood.parse::<alwaysbot_core::Mood>())
+                    {
+                        pet.mood_changed(mood);
+                    }
+                }
                 // A trick starts once, however often the face is redrawn.
                 if trick.is_some() && trick != self.trick {
                     if let (Some(pet), Some(name)) = (&mut self.pet, trick) {
@@ -280,6 +501,23 @@ impl Roaming {
                 }
                 self.trick = trick;
             }
+        }
+    }
+
+    /// Moves a carried pet to where the desktop says the pointer is.
+    fn follow_pointer(&mut self) {
+        if !self.follows_pointer {
+            return;
+        }
+        let Some((x, y)) = self.desk.as_mut().and_then(|desk| desk.pointer()) else {
+            return;
+        };
+        self.trail.push_back((Instant::now(), x, y));
+        while self.trail.len() > THROW_SAMPLES {
+            self.trail.pop_front();
+        }
+        if let Some(pet) = &mut self.pet {
+            pet.carry(x, y);
         }
     }
 
@@ -306,23 +544,42 @@ impl Roaming {
         let size = self.size;
         let liveliness = self.liveliness;
         let extras = self.extras;
+        let repertoire = &self.repertoire;
+        let scale = self.scale.unwrap_or(1.0);
         let pet = self.pet.get_or_insert_with(|| {
             let mut pet = Pet::sized(scene, seed(), size);
+            pet.set_scale(scale);
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
+            pet.set_repertoire(repertoire.clone());
             pet
         });
         let view = pet.step(scene, mind);
         let screen = (scene.width, scene.height);
-        let frame = match view.stage {
-            Some(stage) => Frame::spanning(stage, screen),
-            None => Frame::around(view.x, view.y, size.height, screen, self.chat),
+        // While the user drags the chat's edge the window is as tall as the
+        // chat can get and stays so; only the panel inside it changes. A
+        // window that resized under the pointer made the edge jump about.
+        let chat = self.chat.then(|| {
+            if self.resizing {
+                TALLEST_CHAT
+            } else {
+                self.chat_height.unwrap_or(0)
+            }
+        });
+        let frame = if view.act == "held" && self.hold_small {
+            let last = self.shown.as_ref().map(|shown| shown.frame);
+            Frame::carrying(view.x, view.y, size.height, screen, last)
+        } else {
+            Frame::for_view(&view, size.height, screen, chat)
         };
         Some(Shown {
             pet: PetView {
                 x: view.x - frame.left,
                 y: view.y - frame.top,
                 rope: view.rope.map(|rope| rope.shifted(-frame.left, -frame.top)),
+                chute: view
+                    .chute
+                    .map(|chute| chute.shifted(-frame.left, -frame.top)),
                 ..view
             },
             frame,
@@ -330,7 +587,9 @@ impl Roaming {
     }
 
     fn wanted_shape(&self, shown: &Shown) -> Shape {
-        if shown.pet.act == "held" {
+        // While carried or while the chat's edge is dragged the pointer may
+        // leave the pet and the chat; the window keeps it all the same.
+        if shown.pet.act == "held" || self.resizing {
             return Shape::Everything;
         }
         if shown.pet.hidden {
@@ -345,6 +604,44 @@ impl Roaming {
         }
         Shape::Only(areas)
     }
+}
+
+/// Enough pointer samples, taken every few milliseconds, for the last
+/// tenth of a second of a carry.
+const THROW_SAMPLES: usize = 64;
+/// How far back a throw's speed is measured.
+const THROW_WINDOW: Duration = Duration::from_millis(100);
+/// A step between two samples faster than this, in pixels a second, is no
+/// hand's doing and is left out.
+const FASTEST_HAND: f64 = 8000.0;
+
+/// How fast the pointer was going over the last moment of `trail`, in
+/// pixels a second. A pointer that held still at the end gives nothing.
+fn throw_speed(trail: &std::collections::VecDeque<(Instant, f64, f64)>) -> (f64, f64) {
+    let Some(&(last, _, _)) = trail.back() else {
+        return (0.0, 0.0);
+    };
+    let (mut dx, mut dy, mut seconds) = (0.0, 0.0, 0.0);
+    for (from, to) in trail.iter().zip(trail.iter().skip(1)) {
+        if last.duration_since(from.0) > THROW_WINDOW {
+            continue;
+        }
+        let step = to.0.duration_since(from.0).as_secs_f64();
+        if step <= 0.0 {
+            continue;
+        }
+        let (sx, sy) = (to.1 - from.1, to.2 - from.2);
+        if sx.hypot(sy) / step > FASTEST_HAND {
+            continue;
+        }
+        dx += sx;
+        dy += sy;
+        seconds += step;
+    }
+    if seconds < 0.01 {
+        return (0.0, 0.0);
+    }
+    (dx / seconds, dy / seconds)
 }
 
 /// The strip between the pet and its chat. Without it the pointer crosses
@@ -388,9 +685,16 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
             }
         };
         if let Some(input) = input {
-            let carried = matches!(input, Input::Carry { .. });
-            roaming.hear(input);
             // Follow the mouse at once rather than at the next step.
+            let carried = matches!(
+                input,
+                Input::Grab { .. }
+                    | Input::Carry { .. }
+                    | Input::Drop { .. }
+                    | Input::HoldSmall
+                    | Input::ChatHeight { .. }
+            );
+            roaming.hear(input);
             if !carried {
                 continue;
             }
@@ -400,7 +704,13 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
                 roaming.look();
                 next_look = now + LOOK_EVERY;
             }
-            next_step = now + STEP;
+            roaming.follow_pointer();
+            next_step = now
+                + if roaming.follows_pointer {
+                    CARRY_STEP
+                } else {
+                    STEP
+                };
         }
         if !roaming.active {
             continue;
@@ -413,6 +723,18 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
         };
         let last_frame = roaming.shown.as_ref().map(|shown| shown.frame);
         if last_frame != Some(shown.frame) {
+            if debugging() {
+                eprintln!(
+                    "Pet mode debug: window to {}x{} at {},{} ({}; screen {}x{})",
+                    shown.frame.width,
+                    shown.frame.height,
+                    shown.frame.left,
+                    shown.frame.top,
+                    shown.pet.act,
+                    roaming.scene.width,
+                    roaming.scene.height,
+                );
+            }
             place(&window, last_frame, shown.frame);
         }
         if roaming.shown.as_ref() != Some(&shown) {
@@ -581,22 +903,45 @@ pub fn character(link: State<'_, PetLink>, id: Option<String>) -> Result<Spec, S
     let (paths, config) = crate::load_config()?;
     let preview = id.is_some();
     let pack = character::chosen(&paths, id.as_deref().unwrap_or(&config.bot.character));
-    if !preview {
-        link.tell(Input::Character(pack.size()));
+    if preview {
+        return Ok(pack.spec());
     }
-    Ok(pack.spec())
+    link.tell(told(&pack, config.bot.pet_size));
+    Ok(drawn(&pack, config.bot.pet_size))
 }
 
-/// Shows the character in `config` on the pet, after the settings changed.
-pub fn show_character(app: &AppHandle, paths: &Paths, id: &str) {
+/// What the pet's thread is told about `pack` drawn at `size`.
+pub fn told(pack: &character::Pack, size: PetSize) -> Input {
+    let scale = size.scale();
+    Input::Character(pack.size().scaled(scale), pack.repertoire(), scale)
+}
+
+/// What the pet's page draws for `pack` at `size`.
+fn drawn(pack: &character::Pack, size: PetSize) -> Spec {
+    Spec {
+        scale: size.scale(),
+        ..pack.spec()
+    }
+}
+
+/// Shows the character in `config` on the pet at the pet size there,
+/// after the settings changed.
+pub fn show_character(app: &AppHandle, paths: &Paths, id: &str, size: PetSize) {
     let pack = character::chosen(paths, id);
-    app.state::<PetLink>().tell(Input::Character(pack.size()));
-    let _ = app.emit_to(LABEL, "character", pack.spec());
+    app.state::<PetLink>().tell(told(&pack, size));
+    let _ = app.emit_to(LABEL, "character", drawn(&pack, size));
 }
 
 #[tauri::command]
-pub fn pet_grab(link: State<'_, PetLink>, x: f64, y: f64) {
-    link.tell(Input::Grab { x, y });
+pub fn pet_grab(
+    link: State<'_, PetLink>,
+    x: f64,
+    y: f64,
+    grip_x: Option<f64>,
+    grip_y: Option<f64>,
+) {
+    let grip = grip_x.zip(grip_y);
+    link.tell(Input::Grab { x, y, grip });
 }
 
 #[tauri::command]
@@ -605,8 +950,38 @@ pub fn pet_carry(link: State<'_, PetLink>, x: f64, y: f64) {
 }
 
 #[tauri::command]
-pub fn pet_drop(link: State<'_, PetLink>) {
-    link.tell(Input::Drop);
+pub fn pet_drop(link: State<'_, PetLink>, vx: Option<f64>, vy: Option<f64>) {
+    let speed = (vx.unwrap_or(0.0), vy.unwrap_or(0.0));
+    link.tell(Input::Drop { speed });
+}
+
+/// The page found that the window did not grow to the screen for a
+/// carried pet; `detail` says what it saw.
+#[tauri::command]
+pub fn pet_hold_small(link: State<'_, PetLink>, detail: String) {
+    eprintln!(
+        "Pet mode: the pet's window did not grow to the whole screen when picked up \
+         ({detail}); carrying it in its small window instead."
+    );
+    link.tell(Input::HoldSmall);
+}
+
+/// Whether the pet's page should report what it does, and the line it
+/// reports when it should.
+#[tauri::command]
+pub fn pet_log(text: Option<String>) -> bool {
+    let on = debugging();
+    if let (true, Some(text)) = (on, text) {
+        eprintln!("Pet mode debug: {text}");
+    }
+    on
+}
+
+/// `ALWAYSBOT_PET_DEBUG=1` prints where the pet's window goes and what the
+/// page sees while the pet is carried.
+fn debugging() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ALWAYSBOT_PET_DEBUG").is_some_and(|v| v != "0"))
 }
 
 #[tauri::command]
@@ -623,6 +998,51 @@ pub fn pet_chat(link: State<'_, PetLink>, open: bool) {
 #[tauri::command]
 pub fn pet_catching(link: State<'_, PetLink>, on: bool) {
     link.tell(Input::Catching(on));
+}
+
+/// The user resized the chat: `height` is its panel's height, `None` for
+/// the usual size. Once they let go, the height is remembered.
+#[tauri::command]
+pub fn pet_chat_height(link: State<'_, PetLink>, height: Option<f64>, dragging: bool) {
+    let height = height.map(|height| height.round().max(f64::from(CHAT_MIN)) as i32);
+    link.tell(Input::ChatHeight { height, dragging });
+    if !dragging {
+        if let Ok(paths) = Paths::discover() {
+            remember_chat_height(&paths.home, height);
+        }
+    }
+}
+
+/// The chat height the user chose last, if they chose one.
+#[tauri::command]
+pub fn pet_chat_height_saved(link: State<'_, PetLink>) -> Option<i32> {
+    let height = Paths::discover()
+        .ok()
+        .and_then(|paths| remembered_chat_height(&paths.home));
+    link.tell(Input::ChatHeight {
+        height,
+        dragging: false,
+    });
+    height
+}
+
+/// Remembers the chat's height in a file of its own, like the mode below:
+/// a window size is not configuration, and older builds should not see it.
+fn remember_chat_height(home: &std::path::Path, height: Option<i32>) {
+    let file = home.join("pet-chat-height");
+    let _ = match height {
+        Some(height) => std::fs::write(file, format!("{height}\n")),
+        None => std::fs::remove_file(file),
+    };
+}
+
+fn remembered_chat_height(home: &std::path::Path) -> Option<i32> {
+    std::fs::read_to_string(home.join("pet-chat-height"))
+        .ok()?
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .map(|height| height.max(CHAT_MIN))
 }
 
 /// Remembers whether the bot starts as a pet. Kept in a file of its own so
@@ -664,7 +1084,7 @@ mod tests {
 
     #[test]
     fn the_window_sits_over_the_pet_with_room_above() {
-        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, false);
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, None);
         assert_eq!(
             frame,
             Frame {
@@ -672,12 +1092,105 @@ mod tests {
                 top: 800,
                 width: 320,
                 height: 280,
-                below: false
+                below: false,
+                chat_room: 1080 - 104 - CHAT_EXTRA,
             }
         );
         // Opening the chat makes room above.
-        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, true);
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
         assert_eq!((frame.top, frame.height, frame.below), (610, 470, false));
+    }
+
+    #[test]
+    fn a_large_pet_gets_as_much_more_room_above_it() {
+        let usual = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, None);
+        let large = Size::ROBOT.scaled(PetSize::Large.scale());
+        let frame = Frame::around(1000, 1080, large.height, SCREEN, None);
+        let more = (large.height - Size::ROBOT.height).round() as i32;
+        assert_eq!(frame.height, usual.height + more);
+        let small = Size::ROBOT.scaled(PetSize::Small.scale());
+        let frame = Frame::around(1000, 1080, small.height, SCREEN, None);
+        assert_eq!((frame.top, frame.height), (usual.top, usual.height));
+        let chatting = Frame::around(1000, 1080, large.height, SCREEN, Some(0));
+        let usual_chat = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
+        assert_eq!(chatting.height, usual_chat.height + more);
+    }
+
+    #[test]
+    fn a_throw_is_measured_from_the_last_moment_of_the_pointer() {
+        let start = Instant::now();
+        let at = |ms: u64, x: f64, y: f64| (start + Duration::from_millis(ms), x, y);
+        // Slow at first, then a quick flick right and up, every 8 ms.
+        let mut trail: std::collections::VecDeque<_> = (0..40)
+            .map(|i| at(i * 8, f64::from(i as u32), 500.0))
+            .collect();
+        let base = 39.0;
+        for i in 1..=13u32 {
+            trail.push_back(at(
+                312 + u64::from(i) * 8,
+                base + f64::from(i) * 16.0,
+                500.0 - f64::from(i) * 4.0,
+            ));
+        }
+        let (vx, vy) = throw_speed(&trail);
+        assert!(
+            (vx - 2000.0).abs() < 150.0 && (vy + 500.0).abs() < 60.0,
+            "{vx} {vy}"
+        );
+
+        // Held still for the last tenth of a second: no throw.
+        let still: std::collections::VecDeque<_> =
+            (0..30).map(|i| at(i * 8, 900.0, 400.0)).collect();
+        assert_eq!(throw_speed(&still), (0.0, 0.0));
+
+        // One misread point thousands of pixels off is left out.
+        let mut glitch: std::collections::VecDeque<_> =
+            (0..20).map(|i| at(i * 8, 900.0, 400.0)).collect();
+        glitch.push_back(at(160, 6099.0, 1417.0));
+        glitch.push_back(at(168, 900.0, 400.0));
+        assert_eq!(throw_speed(&glitch), (0.0, 0.0));
+        assert_eq!(throw_speed(&std::collections::VecDeque::new()), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_parachute_gets_a_window_of_one_size_with_the_canopy_inside() {
+        let scene = Scene {
+            width: SCREEN.0,
+            height: SCREEN.1,
+            sees_windows: true,
+            ..Scene::default()
+        };
+        let mut sizes = std::collections::BTreeSet::new();
+        let mut floated = false;
+        for seed in 1..=40 {
+            let mut pet = Pet::new(&scene, seed);
+            for _ in 0..60 {
+                pet.step(&scene, Mind::Free);
+            }
+            pet.grab(900.0, 1040.0);
+            pet.carry(900.0, 150.0);
+            pet.drop_down();
+            for _ in 0..(20 * STEPS_PER_SECOND) {
+                let view = pet.step(&scene, Mind::Free);
+                let Some(chute) = view.chute else { continue };
+                floated = true;
+                let frame = Frame::for_view(&view, Size::ROBOT.height, SCREEN, None);
+                sizes.insert((frame.width, frame.height));
+                let inside = |x: i32, y: i32| {
+                    x >= frame.left
+                        && x <= frame.left + frame.width
+                        && y >= frame.top
+                        && y <= frame.top + frame.height
+                };
+                assert!(inside(view.x, view.y), "{view:?} {frame:?}");
+                let half = chute.width / 2;
+                assert!(inside(chute.x - half, chute.y) && inside(chute.x + half, chute.y));
+                // Clipped only by the top of the screen.
+                assert!(chute.y - chute.height >= frame.top || frame.top == 0);
+            }
+        }
+        assert!(floated);
+        assert_eq!(sizes.len(), 1, "{sizes:?}");
     }
 
     #[test]
@@ -689,17 +1202,124 @@ mod tests {
 
     #[test]
     fn the_window_stays_on_the_screen() {
-        let frame = Frame::around(10, 1080, Size::ROBOT.height, SCREEN, false);
+        let frame = Frame::around(10, 1080, Size::ROBOT.height, SCREEN, None);
         assert_eq!(frame.left, 0);
-        let frame = Frame::around(1915, 1080, Size::ROBOT.height, SCREEN, false);
+        let frame = Frame::around(1915, 1080, Size::ROBOT.height, SCREEN, None);
         assert_eq!(frame.left, 1600);
     }
 
     #[test]
     fn near_the_top_the_chat_goes_below_the_pet() {
-        let frame = Frame::around(500, 300, Size::ROBOT.height, SCREEN, true);
+        let frame = Frame::around(500, 300, Size::ROBOT.height, SCREEN, Some(0));
         assert!(frame.below);
         assert_eq!(frame.top, 300 - Size::ROBOT.height as i32 - HEADROOM);
         assert!(frame.top + frame.height <= 1080);
+    }
+
+    #[test]
+    fn a_taller_chat_grows_the_window_up_to_the_screen_edge() {
+        // Above the pet: the window grows upward, its bottom stays at the
+        // pet's feet, and it stops at the top of the screen.
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(600));
+        assert!(!frame.below);
+        assert_eq!(frame.height, 600 + 104 + CHAT_EXTRA);
+        assert_eq!(frame.top + frame.height, 1080);
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(5000));
+        assert_eq!((frame.top, frame.height, frame.below), (0, 1080, false));
+        // Below the pet: it grows downward and stops at the bottom.
+        let frame = Frame::around(500, 300, Size::ROBOT.height, SCREEN, Some(5000));
+        assert!(frame.below);
+        assert_eq!(frame.top, 300 - 104 - HEADROOM);
+        assert_eq!(frame.top + frame.height, 1080);
+        assert_eq!(frame.chat_room, 1080 - frame.top - 104 - CHAT_EXTRA);
+        // A short chat never makes the window smaller than usual.
+        let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(10));
+        assert_eq!(frame.height, CHATTING_HEIGHT as i32);
+    }
+
+    #[test]
+    fn a_carried_pet_has_the_whole_screen_and_the_window_stays_put() {
+        let scene = Scene {
+            width: SCREEN.0,
+            height: SCREEN.1,
+            ..Scene::default()
+        };
+        let mut pet = Pet::sized(&scene, 7, Size::ROBOT);
+        let walking = pet.step(&scene, Mind::Free);
+        let roaming = Frame::for_view(&walking, Size::ROBOT.height, SCREEN, None);
+        assert_eq!(roaming.width, BOX_WIDTH as i32);
+        pet.grab(f64::from(walking.x), f64::from(walking.y) - 40.0);
+        let mut frames = Vec::new();
+        for (x, y) in [
+            (10.0, 60.0),
+            (960.0, 540.0),
+            (1910.0, 1070.0),
+            (1500.0, 5.0),
+        ] {
+            pet.carry(x, y);
+            let held = pet.step(&scene, Mind::Free);
+            frames.push(Frame::for_view(&held, Size::ROBOT.height, SCREEN, Some(0)));
+        }
+        let whole = Frame {
+            left: 0,
+            top: 0,
+            width: 1920,
+            height: 1080,
+            below: true,
+            chat_room: CHAT_MIN,
+        };
+        assert!(frames.iter().all(|frame| *frame == whole), "{frames:?}");
+        // Where the window would not grow, a smaller one carries the pet; it
+        // stays put for small moves and catches up when the pet nears an edge.
+        let first = Frame::carrying(960, 540, Size::ROBOT.height, SCREEN, None);
+        assert_eq!((first.width, first.height), (CARRY_WIDTH, CARRY_HEIGHT));
+        let nudged = Frame::carrying(1000, 560, Size::ROBOT.height, SCREEN, Some(first));
+        assert_eq!(nudged, first);
+        let far = Frame::carrying(1500, 560, Size::ROBOT.height, SCREEN, Some(first));
+        assert_ne!(far, first);
+        assert!(far.left + CARRY_MARGIN <= 1500 && 1500 + CARRY_MARGIN <= far.left + far.width);
+        let corner = Frame::carrying(5, 1080, Size::ROBOT.height, SCREEN, Some(far));
+        assert_eq!((corner.left, corner.top + corner.height), (0, 1080));
+        pet.drop_down();
+        let falling = pet.step(&scene, Mind::Free);
+        let after = Frame::for_view(&falling, Size::ROBOT.height, SCREEN, None);
+        assert_eq!(after.width, BOX_WIDTH as i32);
+    }
+
+    #[test]
+    fn the_window_holds_still_while_the_chat_edge_is_dragged() {
+        // Whatever height the chat is dragged to, the window already
+        // reaches the screen's edge, and the pet's side stays where it is.
+        for (x, y) in [(1000, 1080), (500, 300)] {
+            let resting = Frame::around(x, y, Size::ROBOT.height, SCREEN, Some(0));
+            let held = Frame::around(x, y, Size::ROBOT.height, SCREEN, Some(TALLEST_CHAT));
+            assert_eq!(held.below, resting.below);
+            assert_eq!(held.chat_room, resting.chat_room);
+            if held.below {
+                assert_eq!((held.top, held.top + held.height), (resting.top, 1080));
+            } else {
+                assert_eq!((held.top, held.top + held.height), (0, y));
+            }
+        }
+    }
+
+    #[test]
+    fn a_taller_chat_never_moves_it_to_the_other_side() {
+        // Room for the usual chat above, not for a tall one: the chat stays
+        // above and gets as tall as fits.
+        let frame = Frame::around(500, 600, Size::ROBOT.height, SCREEN, Some(900));
+        assert!(!frame.below);
+        assert_eq!((frame.top, frame.height), (0, 600));
+        assert_eq!(frame.chat_room, 600 - 104 - CHAT_EXTRA);
+    }
+
+    #[test]
+    fn the_chat_height_is_remembered() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(remembered_chat_height(home.path()), None);
+        remember_chat_height(home.path(), Some(420));
+        assert_eq!(remembered_chat_height(home.path()), Some(420));
+        remember_chat_height(home.path(), None);
+        assert_eq!(remembered_chat_height(home.path()), None);
     }
 }

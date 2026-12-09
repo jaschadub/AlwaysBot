@@ -5,6 +5,7 @@
   --text: #e8eaf0;
   --dim: #8a90a0;
   --accent: #5fd6e6;
+  --on-accent: #0e2023;
   --bad: #ff8a8a;
   --field: #14161c;
   color-scheme: dark;
@@ -23,12 +24,75 @@ body {
 }
 
 form {
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 16px 76px;
+}
+
+/* The tabs: a bar that stays at the top while a tab scrolls. */
+.tabs {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 2px;
+  margin: 0 -16px 14px;
+  padding: 10px 12px 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.tabs [role="tab"] {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 8px 4px 10px;
+  border: 0;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--dim);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.tabs [role="tab"]:hover {
+  color: var(--text);
+  background: var(--panel);
+}
+.tabs [role="tab"][aria-selected="true"] {
+  color: var(--text);
+  background: var(--panel);
+}
+/* The chosen tab's mark: a short bar in the accent, not a full underline. */
+.tabs [role="tab"][aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -1px;
+  width: 28px;
+  height: 3px;
+  border-radius: 3px 3px 0 0;
+  background: var(--accent);
+  translate: -50% 0;
+}
+.tabs [role="tab"]:focus-visible {
+  outline-offset: -2px;
+}
+
+.tab-panel {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-width: 560px;
-  margin: 0 auto;
-  padding: 16px 16px 76px;
+}
+.tab-panel[hidden] {
+  display: none;
+}
+.tab-panel:focus-visible {
+  outline: none;
 }
 
 fieldset {
@@ -149,7 +213,7 @@ footer {
   border: 0;
   border-radius: 8px;
   background: var(--accent);
-  color: #10222a;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -264,6 +328,115 @@ div[hidden] {
   color: var(--bad);
 }
 
+/* The accent picker: a swatch for each color. */
+.label {
+  margin-top: 6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+.accents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.accents label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 10px 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text);
+  cursor: pointer;
+}
+.accents label:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.accents input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.accents label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--swatch, var(--accent));
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 25%);
+}
+
+/* The pet size picker: three choices, each with a figure of its size. */
+.sizes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.sizes label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+.sizes label:has(input:checked) {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.sizes label:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sizes input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+/* A little head with two eyes, as much bigger as the pet size (settings.js
+   sets --tall). */
+.size-figure {
+  position: relative;
+  width: calc(var(--tall) * 0.8);
+  height: var(--tall);
+  border-radius: 30% 30% 22% 22%;
+  background: var(--dim);
+  opacity: 0.55;
+}
+.sizes label:has(input:checked) .size-figure {
+  background: var(--accent);
+  opacity: 1;
+}
+.size-figure::before,
+.size-figure::after {
+  content: "";
+  position: absolute;
+  top: 34%;
+  width: 16%;
+  height: 22%;
+  border-radius: 40%;
+  background: var(--panel);
+}
+.size-figure::before {
+  left: 24%;
+}
+.size-figure::after {
+  right: 24%;
+}
+
 /* Light desktops (see theme.js). */
 :root[data-theme="light"] {
   --bg: #f3f4f8;
@@ -271,7 +444,8 @@ div[hidden] {
   --line: #d3d7e0;
   --text: #1d2130;
   --dim: #5d6474;
-  --accent: #128596;
+  --accent: #136f7c;
+  --on-accent: #ffffff;
   --bad: #c62828;
   --field: #ffffff;
   color-scheme: light;
@@ -319,4 +493,50 @@ button.secondary {
 .standing button {
   font: inherit;
   font-size: 12px;
+}
+#store {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.store-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.store-item {
+  display: grid;
+  grid-template-columns: 64px 1fr;
+  gap: 10px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--field);
+}
+.store-item img,
+.store-item .no-picture {
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  border-radius: 8px;
+  background: var(--bg);
+}
+.store-item h3 {
+  margin: 0;
+  font-size: 1em;
+}
+.store-item p {
+  margin: 2px 0;
+}
+.store-item .actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.store-item .actions button {
+  margin-top: 2px;
 }

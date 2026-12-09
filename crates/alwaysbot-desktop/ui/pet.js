@@ -10,13 +10,19 @@
   const { listen } = window.__TAURI__.event;
 
   const GAP = 8;
-  // The pet's size and its pack's classes come with the character.
+  // The pet's size as drawn (its pack's size times the pet size the user
+  // chose) and its pack's classes come with the character.
   let petWidth = 76;
   let petHeight = 104;
+  let petScale = 1;
   let packClasses = "";
+  let spec = null;
+  // The move playing now, as "name take", so a repeat starts over.
+  let playingMove = "";
 
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
+  const chute = document.getElementById("chute");
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
   const panel = document.getElementById("panel");
@@ -37,9 +43,11 @@
   const stopButton = document.getElementById("stop");
   const muteButton = document.getElementById("mute");
   const dndButton = document.getElementById("dnd");
+  const grip = document.getElementById("grip");
 
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
-  const KEEP_LINES = 8;
+  // Enough lines to fill a chat made as tall as the screen.
+  const KEEP_LINES = 100;
   // How long the bubble stays once a reply is over. After a spoken reply it
   // lingers a moment past the end of the voice; a reply that was only shown
   // gets time to be read, longer for a longer reply.
@@ -83,21 +91,140 @@
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
   let lastPanel = "";
+  // The chat's height as the user chose it by dragging its edge, or null
+  // for its usual size. Rust remembers it and sizes the window for it.
+  const CHAT_MIN = 150;
+  let chatHeight = null;
+  let resize = null;
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
+  //
+  // `frames` are the window's latest places, newest last. Rust tells the
+  // page of a new place a moment before the window gets there, so the pet
+  // is drawn for the place the window is at now: the newest of the
+  // window's present size. Otherwise, as the window grows to the whole
+  // screen when the pet is picked up, the pet would flash somewhere else.
+
+  const frames = [];
+
+  function noteFrame(frame) {
+    const last = frames[frames.length - 1];
+    if (
+      last &&
+      last.left === frame.left &&
+      last.top === frame.top &&
+      last.width === frame.width &&
+      last.height === frame.height
+    ) {
+      return;
+    }
+    frames.push(frame);
+    if (frames.length > 4) frames.shift();
+  }
+
+  // How far a frame's size is from the window's: a desktop with a
+  // fractional scale may give the window a pixel more or less than asked.
+  const sizeGap = (frame) =>
+    Math.abs(frame.width - window.innerWidth) + Math.abs(frame.height - window.innerHeight);
+  const SIZE_SLACK = 8;
+
+  function windowNow() {
+    let best = frames.at(-1);
+    for (let i = frames.length - 1; i >= 0; i -= 1) {
+      if (sizeGap(frames[i]) < sizeGap(best)) best = frames[i];
+    }
+    return best && sizeGap(best) <= SIZE_SLACK ? best : frames.at(-1);
+  }
+
+  let told = null;
 
   function place(next) {
+    told = next;
+    noteFrame(next.frame);
+    const now = windowNow();
+    const dx = next.frame.left - now.left;
+    const dy = next.frame.top - now.top;
+    next = {
+      ...next,
+      x: next.x + dx,
+      y: next.y + dy,
+      rope: next.rope && {
+        ...next.rope,
+        hand_x: next.rope.hand_x + dx,
+        hand_y: next.rope.hand_y + dy,
+        anchor_x: next.rope.anchor_x + dx,
+        anchor_y: next.rope.anchor_y + dy,
+      },
+      chute: next.chute && {
+        ...next.chute,
+        x: next.chute.x + dx,
+        y: next.chute.y + dy,
+        harness_x: next.chute.harness_x + dx,
+        harness_y: next.chute.harness_y + dy,
+      },
+    };
     view = next;
     pet.hidden = next.hidden;
     drawFace();
-    pet.style.transform = `translate(${next.x - petWidth / 2}px, ${next.y - petHeight}px)`;
+    drawAt(next.x, next.y);
+    if (next.act === "held") drawHeld();
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
+    drawChute(next.hidden ? null : next.chute, next.tilt ?? 0);
     placePanel();
+  }
+
+  // The parachute: a striped dome on lines down to the pet's shoulders. It
+  // tips a little with the sway. Once the pet is down it folds away where
+  // it last was.
+  let chuteShown = false;
+  let foldTimer = null;
+
+  function drawChute(open, tilt) {
+    if (!open) {
+      if (chuteShown) {
+        chuteShown = false;
+        chute.classList.add("folding");
+        clearTimeout(foldTimer);
+        foldTimer = setTimeout(() => {
+          chute.classList.remove("folding");
+          chute.toggleAttribute("hidden", true);
+        }, 450);
+      }
+      return;
+    }
+    clearTimeout(foldTimer);
+    chute.classList.remove("folding");
+    chute.toggleAttribute("hidden", false);
+    chuteShown = true;
+    const { x, y, width, height } = open;
+    const half = width / 2;
+    const [left, right] = [x - half, x + half];
+    const top = y - height;
+    // The rim scallops up a little between the lines.
+    const dip = height * 0.18;
+    const parts = {
+      dome: `M${left},${y} C${left},${top - height * 0.3} ${right},${top - height * 0.3} ${right},${y} Q${x + half / 2},${y - dip} ${x},${y} Q${x - half / 2},${y - dip} ${left},${y} Z`,
+      gore: `M${x - width / 7},${y - dip * 0.5} C${x - width / 8},${top} ${x + width / 8},${top} ${x + width / 7},${y - dip * 0.5} Q${x},${y - dip * 1.4} ${x - width / 7},${y - dip * 0.5} Z`,
+      rim: `M${left},${y} Q${x - half / 2},${y - dip} ${x},${y} Q${x + half / 2},${y - dip} ${right},${y}`,
+    };
+    for (const [name, d] of Object.entries(parts)) chute.querySelector(`.${name}`).setAttribute("d", d);
+    for (const [side, end] of [["left", left], ["right", right]]) {
+      const cord = chute.querySelector(`.cord.${side}`);
+      cord.setAttribute("x1", end);
+      cord.setAttribute("y1", y);
+      cord.setAttribute("x2", open.harness_x);
+      cord.setAttribute("y2", open.harness_y);
+    }
+    // The canopy tips the other way from the pet, a little, about its
+    // middle; the lines stay on the pet.
+    const canopy = chute.querySelector(".canopy");
+    canopy.style.transformOrigin = `${x}px ${open.harness_y}px`;
+    canopy.style.rotate = `${(-tilt * 0.25).toFixed(2)}deg`;
   }
 
   // The line from the pet's hand to its hook, as far as it has flown.
@@ -126,12 +253,27 @@
       report(null);
       return;
     }
+    sizePanel();
+    panel.classList.toggle("below", Boolean(view.frame.below));
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     const x = Math.max(0, Math.min(view.x - width / 2, window.innerWidth - width));
     const y = view.frame.below ? view.y + GAP : view.y - petHeight - GAP - height;
     panel.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     report({ x: Math.round(x), y: Math.round(y), width, height });
+  }
+
+  // The open chat at the height the user chose, as far as the window has
+  // room for it now. Rust grows the window to fit, and then it all shows.
+  function sizePanel() {
+    const sized = chatOpen && chatHeight !== null;
+    panel.classList.toggle("sized", sized);
+    if (!sized) return;
+    const room = view.frame.below
+      ? window.innerHeight - view.y - GAP - 4
+      : view.y - petHeight - GAP - 4;
+    const height = Math.max(CHAT_MIN, Math.min(chatHeight, room));
+    panel.style.setProperty("--chat-height", `${Math.round(height)}px`);
   }
 
   // Tells Rust where the panel is, so that it takes clicks there.
@@ -418,21 +560,44 @@
     // Leaving the classes alone keeps a running trick from starting over.
     if (face.className !== wanted) face.className = wanted;
     if (view) {
+      playMove();
       const trick = view.trick ? ` trick-${view.trick}` : "";
       // Arms up while it holds a card over its head.
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
       const wantedPet =
         `act-${view.act} ${view.facing} mood-${mood}${trick}${holding} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
+      // The pack's look for listening, speaking or working, if it has one.
+      // Not in its sleep, where nothing is going on.
+      const state = view.act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(bot?.mood, bot?.talking);
+      if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
     }
     extra.textContent = EXTRAS[mood] ?? "";
   }
 
+  // Starts or stops the character's own move as Rust says.
+  function playMove() {
+    const wanted = view.signature ? `${view.signature} ${view.take}` : "";
+    if (wanted === playingMove) return;
+    playingMove = wanted;
+    if (!wanted || !spec) {
+      window.AlwaysBotCharacter.stop(pet);
+      return;
+    }
+    window.AlwaysBotCharacter.play(pet, spec, view.signature, view.facing === "left");
+  }
+
   // The chosen character pack, read and checked in Rust.
-  function useCharacter(spec) {
+  function useCharacter(next) {
+    spec = next;
+    playingMove = "";
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
-    petWidth = spec.width;
-    petHeight = spec.height;
+    petScale = spec.scale > 0 ? spec.scale : 1;
+    petWidth = spec.width * petScale;
+    petHeight = spec.height * petScale;
+    // A slow walker swings its legs slower to match.
+    const pace = spec.traits?.walk_speed ?? 1;
+    pet.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
     pet.className = "";
     if (view) place(view);
   }
@@ -469,42 +634,192 @@
   }
 
   // ---- The mouse: a click opens the chat, a drag carries the pet.
+  //
+  // The page sees the pointer only within its own window, and the window
+  // moves with the pet. Rust moves it a moment after it tells the page where
+  // to, so the place the page heard of last is not always where the window
+  // is yet; adding that place to the pointer made a carried pet jump about.
+  // So while the pet is held its window covers the screen and stays put,
+  // and a pointer position is turned into a screen position with whichever
+  // of the window's recent places puts it nearest to where it was a moment
+  // ago: the pointer moves a few pixels between events, and the window, as
+  // it turns from the pet's box into the whole screen, far more.
+
+  function onScreen(x, y, near) {
+    if (!frames.length) return { x, y };
+    if (!near) {
+      // No earlier point to go by: where the window is now.
+      const frame = windowNow();
+      return { x: x + frame.left, y: y + frame.top };
+    }
+    // The pointer is on the screen, so a place that puts it far off the
+    // screen is not where the window is, however near it is to the last.
+    const right = Math.max(...frames.map((f) => f.left + f.width));
+    const bottom = Math.max(...frames.map((f) => f.top + f.height));
+    const offScreen = (p) => p.x < -64 || p.y < -64 || p.x > right + 64 || p.y > bottom + 64;
+    let best = null;
+    let bestDistance = Infinity;
+    for (const frame of frames) {
+      const point = { x: x + frame.left, y: y + frame.top };
+      const distance =
+        Math.hypot(point.x - near.x, point.y - near.y) + (offScreen(point) ? 1e6 : 0);
+      if (distance <= bestDistance) {
+        best = point;
+        bestDistance = distance;
+      }
+    }
+    return best;
+  }
 
   let press = null;
-  const onScreen = (x, y) => ({ x: x + view.frame.left, y: y + view.frame.top });
   let carryFrame = 0;
   let carryTo = null;
+  // ALWAYSBOT_PET_DEBUG=1 has the page say what it sees, on the terminal.
+  let debug = false;
+  const note = (text) => debug && call("pet_log", { text });
+  invoke("pet_log", { text: null })
+    .then((on) => (debug = Boolean(on)))
+    .catch(() => {});
+  const sizes = () =>
+    frames.map((f) => `${f.width}x${f.height}@${f.left},${f.top}`).join(" ");
+
+  // A carried pet is drawn where the pointer is in the window, by the
+  // grip, whatever the page believes about where the window is: then it
+  // cannot slip out of the hand, and it shows wherever the window does.
+  function drawHeld() {
+    if (!press?.moved || !press.client) return;
+    const x = press.client.x - press.grip.x;
+    const y = press.client.y - press.grip.y;
+    drawAt(x, y);
+  }
+
+  // Draws the pet with its feet at x, y in the window. The pack is built in
+  // its own units and scaled as a whole, so every part, pose and trick
+  // grows with it.
+  function drawAt(x, y) {
+    const scale = petScale === 1 ? "" : ` scale(${petScale})`;
+    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)${scale}`;
+  }
+
+  // Once the pet is picked up its window should grow to the screen. Where
+  // it has not, soon after, Rust is told to carry it in its small window,
+  // which follows it about, instead.
+  let carriedSmall = false;
+
+  function checkGrown() {
+    if (!press?.moved || carriedSmall) return;
+    const whole = frames.at(-1);
+    const grown = whole && whole.width > 400 && sizeGap(whole) <= SIZE_SLACK;
+    note(`check after pickup: window ${window.innerWidth}x${window.innerHeight}, frames ${sizes()}`);
+    if (!grown) {
+      carriedSmall = true;
+      call("pet_hold_small", {
+        detail: `asked ${whole ? `${whole.width}x${whole.height}` : "nothing"}, got ${window.innerWidth}x${window.innerHeight}`,
+      });
+    }
+  }
 
   pet.addEventListener("mousedown", (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || !view) return;
     event.preventDefault();
-    press = { x: event.clientX, y: event.clientY, moved: false };
+    const at = onScreen(event.clientX, event.clientY, null);
+    press = {
+      at,
+      last: at,
+      // Where on the pet it was taken hold of, from the middle of its feet,
+      // as the page draws it: the pet stays under the pointer by this much.
+      grip: { x: event.clientX - view.x, y: event.clientY - view.y },
+      moved: false,
+      // The pointer's latest places and times, for how fast it was going
+      // when the user let go.
+      trail: [],
+    };
   });
 
   document.addEventListener("mousemove", (event) => {
-    if (!press) return;
-    if (!press.moved) {
-      if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < 4) return;
-      press.moved = true;
-      call("pet_grab", onScreen(press.x, press.y));
-      call("touch");
+    if (resize) {
+      if ((event.buttons & 1) === 0) endResize(event);
+      else resizeTo(event, true);
+      return;
     }
-    carryTo = onScreen(event.clientX, event.clientY);
+    if (!press) return;
+    // The button came up where the page did not hear it.
+    if (press.moved && (event.buttons & 1) === 0) {
+      letGo(event);
+      return;
+    }
+    const point = onScreen(event.clientX, event.clientY, press.last);
+    press.last = point;
+    press.client = { x: event.clientX, y: event.clientY };
+    press.trail.push({ ...point, t: event.timeStamp });
+    if (press.trail.length > 12) press.trail.shift();
+    if (!press.moved) {
+      if (Math.hypot(point.x - press.at.x, point.y - press.at.y) < 4) return;
+      press.moved = true;
+      note(`picked up at ${Math.round(point.x)},${Math.round(point.y)}, window ${window.innerWidth}x${window.innerHeight}, frames ${sizes()}`);
+      call("pet_grab", { x: point.x, y: point.y, gripX: press.grip.x, gripY: press.grip.y });
+      call("touch");
+      // The chat folds away while the pet is carried; a click on the pet
+      // opens it again, with what was typed still there.
+      closeChat();
+      setTimeout(checkGrown, 200);
+    }
+    drawHeld();
+    carryTo = point;
     if (!carryFrame) {
       carryFrame = requestAnimationFrame(() => {
         carryFrame = 0;
-        if (carryTo) call("pet_carry", carryTo);
+        if (carryTo && press?.moved) call("pet_carry", carryTo);
       });
     }
   });
 
-  document.addEventListener("mouseup", () => {
-    if (!press) return;
+  // How fast the pointer was moving at the end, in pixels a second: over
+  // its last tenth of a second or so, and nothing if it had stopped. Where
+  // the window is carried small and jumps to keep up with the pet, a point
+  // or two may be read against the wrong place of the window; a step faster
+  // than any hand moves is such a misreading and is left out, so it cannot
+  // fling the pet.
+  const THROW_WINDOW_MS = 100;
+  const STOPPED_MS = 60;
+  const FASTEST_HAND = 8000;
+
+  function speedAtEnd(trail, now) {
+    const last = trail.at(-1);
+    if (!last || now - last.t > STOPPED_MS) return { vx: 0, vy: 0 };
+    let [dx, dy, ms] = [0, 0, 0];
+    for (let i = 1; i < trail.length; i += 1) {
+      const [from, to] = [trail[i - 1], trail[i]];
+      const step = to.t - from.t;
+      if (last.t - from.t > THROW_WINDOW_MS || step <= 0) continue;
+      const moved = Math.hypot(to.x - from.x, to.y - from.y);
+      if ((moved / step) * 1000 > FASTEST_HAND) continue;
+      dx += to.x - from.x;
+      dy += to.y - from.y;
+      ms += step;
+    }
+    if (ms < 10) return { vx: 0, vy: 0 };
+    return { vx: (dx / ms) * 1000, vy: (dy / ms) * 1000 };
+  }
+
+  function letGo(event) {
     const moved = press.moved;
+    const speed = speedAtEnd(press.trail, event?.timeStamp ?? performance.now());
+    if (moved) note(`let go at ${Math.round(press.last.x)},${Math.round(press.last.y)}, window ${window.innerWidth}x${window.innerHeight}, speed ${Math.round(speed.vx)},${Math.round(speed.vy)}`);
     press = null;
-    if (moved) {
-      call("pet_drop");
-    } else if (stoppable && !chatOpen) {
+    carryTo = null;
+    if (moved) call("pet_drop", speed);
+    return moved;
+  }
+
+  document.addEventListener("mouseup", (event) => {
+    if (resize) {
+      endResize(event);
+      return;
+    }
+    if (!press) return;
+    if (letGo(event)) return;
+    if (stoppable && !chatOpen) {
       // A click while it talks stops it; the next click opens the chat.
       call("cancel");
     } else if (chatOpen) {
@@ -512,6 +827,65 @@
     } else {
       openChat();
     }
+  });
+
+  // ---- The chat's edge: drag it to make the chat taller or shorter, away
+  // from the pet to grow it; double-click for the usual size.
+
+  //
+  // The window grows with the chat, a moment after it is told to, so the
+  // pointer is measured on the screen, as for carrying the pet, rather than
+  // against a window edge that may not be where it will be. While the edge
+  // is dragged Rust makes the window as tall as the chat can get and keeps
+  // it so; only the panel changes.
+
+  grip.addEventListener("mousedown", (event) => {
+    if (event.button !== 0 || !view) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const at = onScreen(event.clientX, event.clientY, null);
+    resize = {
+      below: Boolean(view.frame.below),
+      height: panel.offsetHeight,
+      // The tallest the chat may get before it would leave the screen.
+      most: Math.max(CHAT_MIN, view.frame.chat_room),
+      from: at.y,
+      last: at,
+      moved: false,
+    };
+    panel.classList.add("resizing");
+    // Rust holds the window still from the first press.
+    call("pet_chat_height", { height: chatHeight ?? resize.height, dragging: true });
+  });
+
+  function resizeTo(event, dragging) {
+    const point = onScreen(event.clientX, event.clientY, resize.last);
+    resize.last = point;
+    // Away from the pet makes the chat taller.
+    const moved = resize.below ? point.y - resize.from : resize.from - point.y;
+    if (!resize.moved && Math.abs(moved) < 3) return;
+    resize.moved = true;
+    chatHeight = Math.round(Math.max(CHAT_MIN, Math.min(resize.most, resize.height + moved)));
+    call("pet_chat_height", { height: chatHeight, dragging });
+    placePanel();
+  }
+
+  function endResize(event) {
+    if (resize.moved) {
+      resizeTo(event, false);
+    } else {
+      // A press without a drag: let the window shrink back.
+      call("pet_chat_height", { height: chatHeight, dragging: false });
+    }
+    resize = null;
+    panel.classList.remove("resizing");
+  }
+
+  grip.addEventListener("dblclick", (event) => {
+    event.preventDefault();
+    chatHeight = null;
+    call("pet_chat_height", { height: null, dragging: false });
+    placePanel();
   });
 
   // ---- Controls
@@ -584,9 +958,27 @@
 
   listen("character", (event) => useCharacter(event.payload));
   listen("pet", (event) => place(event.payload));
+  // The window got to its new place and size: draw the pet for it.
+  window.addEventListener("resize", () => {
+    if (press?.moved && press.last) {
+      // The pointer's place in the window changed with the window; until
+      // the next move, work it out from the screen.
+      const frame = windowNow();
+      if (frame) press.client = { x: press.last.x - frame.left, y: press.last.y - frame.top };
+      note(`window now ${window.innerWidth}x${window.innerHeight}`);
+    }
+    if (told) place(told);
+  });
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", openChat);
+
+  invoke("pet_chat_height_saved")
+    .then((height) => {
+      chatHeight = height ?? null;
+      placePanel();
+    })
+    .catch((error) => console.error("pet_chat_height_saved", error));
 
   invoke("character")
     .then(useCharacter)

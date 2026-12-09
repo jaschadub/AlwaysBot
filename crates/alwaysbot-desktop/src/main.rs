@@ -11,6 +11,7 @@ mod pet;
 mod settings;
 mod setup;
 mod sheet;
+mod store;
 mod theme;
 
 use alwaysbot_core::paths::Paths;
@@ -277,13 +278,59 @@ fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String
         .map_err(|e| e.to_string())
 }
 
-/// Light or dark, following the desktop.
-struct CurrentTheme(std::sync::Mutex<theme::Theme>);
+/// Light or dark and the accent's tints, as the desktop and the user's
+/// choices say.
+struct CurrentLook(std::sync::Mutex<theme::LookState>);
 
-/// The look the pages should have now; later changes come as `theme` events.
+/// The look the pages should have now; later changes come as `look` events.
 #[tauri::command]
-fn current_theme(theme: State<'_, CurrentTheme>) -> theme::Theme {
-    *theme.0.lock().unwrap_or_else(|e| e.into_inner())
+fn current_look(look: State<'_, CurrentLook>) -> theme::Look {
+    look.0.lock().unwrap_or_else(|e| e.into_inner()).look()
+}
+
+/// The look a choice in the settings window would give, so the window can
+/// show it before it is saved.
+#[tauri::command]
+fn preview_look(
+    look: State<'_, CurrentLook>,
+    theme: String,
+    accent: String,
+    character: String,
+) -> Result<theme::Look, String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let desktop = look.0.lock().unwrap_or_else(|e| e.into_inner()).desktop;
+    let choice = alwaysbot_core::look::ThemeChoice::parse(&theme).unwrap_or_default();
+    let palette = alwaysbot_core::character::chosen(&paths, &character).palette(&accent);
+    Ok(theme::LookState::new(desktop, choice, palette).look())
+}
+
+/// Changes the look and tells every page and the tray when it changed.
+fn change_look(app: &AppHandle, change: impl FnOnce(&mut theme::LookState)) {
+    let look = {
+        let state = app.state::<CurrentLook>();
+        let mut state = state.0.lock().unwrap_or_else(|e| e.into_inner());
+        let before = state.look();
+        change(&mut state);
+        let after = state.look();
+        if after == before {
+            return;
+        }
+        after
+    };
+    tray_icon(app, look.theme);
+    let _ = app.emit("look", look);
+}
+
+/// The palette and theme choice `config` asks for.
+fn configured_look(
+    paths: &Paths,
+    config: &Config,
+) -> (
+    alwaysbot_core::look::ThemeChoice,
+    alwaysbot_core::look::Palette,
+) {
+    let pack = alwaysbot_core::character::chosen(paths, &config.bot.character);
+    (config.bot.theme, pack.palette(&config.bot.accent))
 }
 
 /// What this desktop does not let the app do, in words for the user.
@@ -377,15 +424,20 @@ fn save_settings(
         }
         None => settings,
     };
-    let before_character = config.bot.character.clone();
+    let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
-    let new_character = before_character != config.bot.character;
+    let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);
     if new_character {
-        pet::show_character(&app, &paths, &config.bot.character);
+        pet::show_character(&app, &paths, &config.bot.character, config.bot.pet_size);
     }
+    let (choice, palette) = configured_look(&paths, &config);
+    change_look(&app, |look| {
+        look.choice = choice;
+        look.palette = palette;
+    });
     app.state::<PetLink>()
         .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
     app.state::<PetLink>()
@@ -790,7 +842,9 @@ fn main() {
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
             let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
-            app.state::<PetLink>().tell(Input::Character(pack.size()));
+            let configured = (config.bot.theme, pack.palette(&config.bot.accent));
+            app.state::<PetLink>()
+                .tell(pet::told(&pack, config.bot.pet_size));
             app.state::<PetLink>()
                 .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
             app.state::<PetLink>()
@@ -805,8 +859,12 @@ fn main() {
                                 asleep: view.mood == "asleep",
                                 busy: view.busy || view.talking || view.stoppable,
                                 trick: view.trick,
+                                mood: view.mood,
                             });
                             let _ = handle.emit("face", view);
+                        }
+                        Update::Move(name) => {
+                            handle.state::<PetLink>().tell(Input::Move(name));
                         }
                         Update::Chat(event) => match &event {
                             // The sheet's text goes to the sheet only.
@@ -854,17 +912,13 @@ fn main() {
             }
             app.manage(notices);
             let handle = app.handle().clone();
-            let now = theme::watch(move |theme| {
-                *handle
-                    .state::<CurrentTheme>()
-                    .0
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner()) = theme;
-                let _ = handle.emit("theme", theme);
-                tray_icon(&handle, theme);
+            let desktop = theme::watch(move |theme| {
+                change_look(&handle, |look| look.desktop = theme);
             });
-            tray_icon(app.handle(), now);
-            app.manage(CurrentTheme(std::sync::Mutex::new(now)));
+            let (choice, palette) = configured;
+            let state = theme::LookState::new(desktop, choice, palette);
+            tray_icon(app.handle(), state.look().theme);
+            app.manage(CurrentLook(std::sync::Mutex::new(state)));
             if start_as_pet {
                 set_pet_mode(app.handle(), true);
             }
@@ -883,6 +937,13 @@ fn main() {
             open_envelope,
             caught_bytes,
             caught_path,
+            pet::pet_catching,
+            sheet::sheet_now,
+            sheet::show_sheet,
+            sheet::sheet_close,
+            sheet::sheet_pin,
+            sheet::sheet_save,
+            sheet::sheet_open_link,
             chat_commands,
             answer,
             cancel,
@@ -908,19 +969,21 @@ fn main() {
             open_setup,
             set_pet,
             pet::pet_grab,
+            pet::pet_hold_small,
+            pet::pet_log,
             pet::pet_carry,
             pet::pet_drop,
             pet::pet_panel,
             pet::pet_chat,
-            pet::pet_catching,
+            pet::pet_chat_height,
+            pet::pet_chat_height_saved,
             pet::character,
-            sheet::sheet_now,
-            sheet::show_sheet,
-            sheet::sheet_close,
-            sheet::sheet_pin,
-            sheet::sheet_save,
-            sheet::sheet_open_link,
-            current_theme
+            store::store_list,
+            store::store_try,
+            store::store_add,
+            store::store_remove,
+            current_look,
+            preview_look
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

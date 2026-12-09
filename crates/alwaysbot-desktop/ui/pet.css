@@ -17,6 +17,8 @@ body.pet-page {
   left: 0;
   top: 0;
   cursor: grab;
+  /* Scaled about its top left corner for the pet size (pet.js). */
+  transform-origin: 0 0;
   will-change: transform;
   transition: transform 50ms linear;
 }
@@ -50,7 +52,50 @@ body.pet-page {
   transform: scaleX(-1);
 }
 
-/* A part: placed, sized and coloured by its pack. */
+/* A pack that floats (states.toml [float]): everything but its ground
+   parts drifts up and down, and the ground parts (a shadow) shrink a
+   little as it rises. It holds still while it falls, is carried or thrown,
+   and while it sleeps. */
+#pet .float {
+  position: absolute;
+  inset: 0;
+}
+#pet.floats .float {
+  animation: pet-float var(--float-seconds, 3s) ease-in-out infinite;
+}
+#pet.floats .ground {
+  animation: pet-float-ground var(--float-seconds, 3s) ease-in-out infinite;
+}
+#pet.floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-splat, .act-slide, .act-sleep)
+  :is(.float, .ground) {
+  animation: none;
+}
+/* Off the ground, a shadow on the ground makes no sense. */
+#pet.floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-climb, .act-reel) .ground {
+  opacity: 0;
+}
+@keyframes pet-float {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 calc(-1 * var(--float-bob, 3px));
+  }
+}
+@keyframes pet-float-ground {
+  0%,
+  100% {
+    scale: 1;
+    opacity: 1;
+  }
+  50% {
+    scale: 0.85;
+    opacity: 0.75;
+  }
+}
+
+/* A part: placed, sized and colored by its pack. */
 #pet .part {
   position: absolute;
 }
@@ -64,6 +109,8 @@ body.pet-page {
 }
 #pet .filled {
   background-color: var(--fill);
+  /* A pack's state look may swap the color (character.js showState). */
+  transition: background-color 0.35s ease;
 }
 :root[data-theme="light"] #pet .filled {
   background-color: var(--fill-light);
@@ -113,7 +160,7 @@ body.pet-page {
   inset: auto;
   transform-origin: 0 0;
 }
-/* Faces drawn straight onto the body: no glow, the pack's eye colour. */
+/* Faces drawn straight onto the body: no glow, the pack's eye color. */
 #pet.fixed-eyes #face {
   --eye: var(--fixed-eye);
 }
@@ -148,7 +195,7 @@ body.pet-page {
   display: none;
 }
 
-/* Pupils: a dark middle with the eye's colour as a ring round it and a
+/* Pupils: a dark middle with the eye's color as a ring round it and a
    paler rim, while the eyes are open. */
 #pet.pupils #face:not(.mood-happy, .mood-sleepy, .mood-asleep) .eye {
   background: radial-gradient(
@@ -171,7 +218,7 @@ body.pet-page {
     transform: scale(1.1);
   }
 }
-/* The pack's own mouth colour: the mouth's rules all use --eye. */
+/* The pack's own mouth color: the mouth's rules all use --eye. */
 #pet.own-mouth #face .mouth {
   --eye: var(--mouth);
 }
@@ -255,22 +302,30 @@ body.pet-page {
 /* Falling and being carried: arms up, legs flailing. */
 #pet.act-fall .arm.left,
 #pet.act-held .arm.left,
-#pet.act-swing .arm.left {
+#pet.act-swing .arm.left,
+#pet.act-thrown .arm.left,
+#pet.act-parachute .arm.left {
   transform: rotate(120deg);
 }
 #pet.act-fall .arm.right,
 #pet.act-held .arm.right,
-#pet.act-swing .arm.right {
+#pet.act-swing .arm.right,
+#pet.act-thrown .arm.right,
+#pet.act-parachute .arm.right {
   transform: rotate(-120deg);
 }
 #pet.act-fall .leg.left,
 #pet.act-held .leg.left,
-#pet.act-swing .leg.left {
+#pet.act-swing .leg.left,
+#pet.act-thrown .leg.left,
+#pet.act-parachute .leg.left {
   animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate;
 }
 #pet.act-fall .leg.right,
 #pet.act-held .leg.right,
-#pet.act-swing .leg.right {
+#pet.act-swing .leg.right,
+#pet.act-thrown .leg.right,
+#pet.act-parachute .leg.right {
   animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate-reverse;
 }
 
@@ -334,6 +389,12 @@ body.pet-page {
 #pet.sit-crouch.act-sleep .part:not(.leg) {
   translate: 0 var(--crouch, 8px);
 }
+/* A part inside another sinks with it already; a ground part (a floating
+   pack's shadow) stays on the ground. */
+#pet.sit-crouch:is(.act-sit, .act-sleep) .part:not(.leg) .part,
+#pet.sit-crouch:is(.act-sit, .act-sleep) .part.ground {
+  translate: none;
+}
 #pet.sit-crouch.act-sleep .head {
   transform: none;
 }
@@ -361,9 +422,38 @@ body.pet-page {
 #pet.act-reel .claw {
   animation: snip 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
+/* A character's own walking pace (its pack's traits.walk_speed, set as
+   --stride by pet.js): a slow walker swings its legs slower. Running stays
+   quick. */
+#pet.act-walk .leg.left,
+#pet.act-climb .leg.left,
+#pet.act-walk .claw,
+#pet.act-climb .claw {
+  animation-duration: var(--stride, 0.5s);
+  animation-delay: calc(var(--phase, 0) * var(--stride, 0.5s));
+}
+#pet.act-walk .leg.right,
+#pet.act-climb .leg.right {
+  animation-duration: var(--stride, 0.5s);
+  animation-delay: calc((var(--phase, 0) - 0.5) * var(--stride, 0.5s));
+}
+#pet.act-walk .arm.left {
+  animation-duration: var(--stride, 0.5s);
+  animation-delay: calc(-0.5 * var(--stride, 0.5s));
+}
+#pet.act-walk .arm.right {
+  animation-duration: var(--stride, 0.5s);
+}
+#pet.act-walk .head,
+#pet.act-walk .antenna {
+  animation-duration: calc(0.5 * var(--stride, 0.5s));
+}
+
 #pet.act-fall .claw,
 #pet.act-held .claw,
-#pet.act-swing .claw {
+#pet.act-swing .claw,
+#pet.act-thrown .claw,
+#pet.act-parachute .claw {
   animation: snap 0.3s ease-in-out infinite alternate;
 }
 #pet.act-attend .claw.right {
@@ -507,7 +597,9 @@ body.pet-page {
 }
 #pet.act-fall .ear,
 #pet.act-held .ear,
-#pet.act-swing .ear {
+#pet.act-swing .ear,
+#pet.act-thrown .ear,
+#pet.act-parachute .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 18deg)) scaleY(1.1);
 }
@@ -563,7 +655,9 @@ body.pet-page {
 #pet.mood-surprised .tail,
 #pet.act-fall .tail,
 #pet.act-held .tail,
-#pet.act-swing .tail {
+#pet.act-swing .tail,
+#pet.act-thrown .tail,
+#pet.act-parachute .tail {
   animation: none;
   transform: rotate(-14deg) scale(1.08);
 }
@@ -715,8 +809,65 @@ body.pet-page {
 #panel.bubble-only #log,
 #panel.bubble-only #suggest,
 #panel.bubble-only #form,
-#panel.bubble-only #tools {
+#panel.bubble-only #tools,
+#panel.bubble-only #grip {
   display: none;
+}
+/* The handle that makes the open chat taller or shorter, on its free edge:
+   the top when the chat is above the pet, the bottom when below. */
+#grip {
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  top: 0;
+  height: 14px;
+  z-index: 1;
+  cursor: ns-resize;
+  touch-action: none;
+}
+#grip::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 4px;
+  width: 44px;
+  height: 5px;
+  translate: -50% 0;
+  border-radius: 3px;
+  background: var(--dim);
+  opacity: 0.6;
+  transition:
+    opacity 0.15s,
+    width 0.15s;
+}
+#panel.below #grip::before {
+  top: auto;
+  bottom: 4px;
+}
+#grip:hover::before,
+#panel.resizing #grip::before {
+  width: 72px;
+  opacity: 1;
+}
+#panel.below #grip {
+  top: auto;
+  bottom: 0;
+}
+#panel.resizing,
+#panel.resizing * {
+  cursor: ns-resize;
+  user-select: none;
+}
+/* A height the user chose: the log takes what the rest leaves. */
+#panel.sized {
+  height: var(--chat-height);
+}
+#panel.sized #log {
+  flex: 1 1 auto;
+  max-height: none;
+}
+#panel.sized #log:empty {
+  display: flex;
 }
 #status {
   margin: 0;
@@ -1101,7 +1252,7 @@ body.pet-page {
   }
 }
 
-/* Light desktops (see theme.js): packs give each part a light colour;
+/* Light desktops (see theme.js): packs give each part a light color;
    shadows get softer and glowing parts a little darker. */
 :root[data-theme="light"] #pet {
   --edge: rgb(30 34 44 / 45%);
@@ -1188,25 +1339,82 @@ body.pet-page {
   transform: none;
 }
 /* Splat: flattened against the side it bumped into, a little dazed. */
-#pet.act-splat .rig {
+#pet.act-splat .rig,
+#pet.act-slide .rig {
   transform-origin: 100% 60%;
   animation: egg-splat 1.5s ease-out forwards;
 }
-#pet.left.act-splat .rig {
+#pet.left.act-splat .rig,
+#pet.left.act-slide .rig {
   transform-origin: 0% 60%;
 }
-#pet.act-splat .arm.left {
+#pet.act-splat .arm.left,
+#pet.act-slide .arm.left {
   transform: rotate(150deg);
 }
-#pet.act-splat .arm.right {
+#pet.act-splat .arm.right,
+#pet.act-slide .arm.right {
   transform: rotate(-150deg);
 }
-#pet.act-splat .claw {
+#pet.act-splat .claw,
+#pet.act-slide .claw {
   transform: rotate(calc(var(--snip) * 30deg));
 }
-#pet.act-splat .ear {
+#pet.act-splat .ear,
+#pet.act-slide .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 60deg)) scaleY(0.8);
+}
+
+/* Thrown into the side: the splat, then a slow slide down it, still
+   flattened, with a little wobble. */
+#pet.act-slide .rig {
+  animation: egg-slide 0.5s ease-in-out infinite alternate;
+}
+
+/* Under the parachute: hands up on the lines, legs dangling slowly. */
+#pet.act-parachute .leg.left,
+#pet.act-parachute .leg.right {
+  animation-duration: 1.1s;
+}
+
+/* The parachute, drawn the same for every character. */
+#chute {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#chute[hidden] {
+  display: none;
+}
+#chute .dome {
+  fill: #ef6b57;
+  stroke: rgb(0 0 0 / 55%);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+#chute .gore {
+  fill: #fff4e2;
+}
+#chute .rim {
+  fill: none;
+  stroke: rgb(0 0 0 / 30%);
+  stroke-width: 1;
+}
+#chute .cord {
+  stroke: rgb(235 235 235 / 75%);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+:root[data-theme="light"] #chute .cord {
+  stroke: rgb(40 40 40 / 75%);
+}
+/* Folded away once the pet is down. */
+#chute.folding .canopy {
+  animation: egg-fold 0.45s ease-in forwards;
 }
 
 #rope {
@@ -1257,6 +1465,20 @@ body.pet-page {
   }
   100% {
     transform: rotate(-170deg);
+  }
+}
+@keyframes egg-slide {
+  from {
+    transform: scale(0.8, 1.02) rotate(-1.5deg);
+  }
+  to {
+    transform: scale(0.82, 1) rotate(1.5deg);
+  }
+}
+@keyframes egg-fold {
+  to {
+    opacity: 0;
+    scale: 0.2 0.05;
   }
 }
 @keyframes egg-splat {
@@ -1322,4 +1544,9 @@ body.pet-page {
   left: 50%;
   bottom: 6px;
   margin-left: -19px;
+}
+/* A floating character holds it in front of its body, clear of the
+   shadow on the ground below it. */
+#pet.floats .envelope {
+  bottom: 20%;
 }

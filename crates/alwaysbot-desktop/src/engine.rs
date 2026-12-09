@@ -215,6 +215,9 @@ pub enum ChatEvent {
 pub enum Update {
     Face(FaceView),
     Chat(ChatEvent),
+    /// The bot does one of its character's own moves, such as "kick".
+    /// Only the pet shows it.
+    Move(String),
     /// The microphone test's meter.
     MicLevel(mictest::Level),
     /// How the microphone test ended.
@@ -342,6 +345,7 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
             title: title.clone(),
         }),
         ReplyEvent::SheetText(text) => Some(ChatEvent::SheetText { text: text.clone() }),
+        ReplyEvent::Move(what) => note(format!("{name} does a {what}")),
     }
 }
 
@@ -364,6 +368,9 @@ fn deliver(
     }
     if let Some(line) = chat_line(name, event) {
         emit(Update::Chat(line));
+    }
+    if let ReplyEvent::Move(what) = event {
+        emit(Update::Move(what.clone()));
     }
 }
 
@@ -958,6 +965,7 @@ pub async fn run(
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
             // counts from now on.
+            // It keeps the character's moves (`config.bot.moves`).
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
             take_turn_with(
@@ -1467,14 +1475,14 @@ pub async fn run(
                 Some(Command::MicTest(false)) => {
                     emit(Update::MicLevel(mictest::Level::QUIET));
                     // Stop means "I am done": what was said so far is
-                    // recognised. A test with its own stream does the same
+                    // recognized. A test with its own stream does the same
                     // on its thread and reports as usual.
                     if let Some(stop) = mic_stop.as_ref() {
                         stop.store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     }
                     if mic_hearing.is_some() {
-                        // Already recognising what was said.
+                        // Already recognizing what was said.
                         continue;
                     }
                     match voice.as_mut().and_then(VoiceLink::stop_mic_check) {
@@ -1840,6 +1848,10 @@ pub fn run_blocking(
     };
 
     loop {
+        // The chosen character's own moves, so the bot knows it has them.
+        config.bot.moves = alwaysbot_core::character::chosen(&paths, &config.bot.character)
+            .repertoire()
+            .names();
         let brain = alwaysbot_brain::build(&config.brain);
         let gate = alwaysbot_brain::gatekeeper(&config.brain);
         // Voice joins in by itself once everything it needs is in place.
@@ -2593,7 +2605,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
             send.send(Command::MicTest(false)).unwrap();
             tokio::time::sleep(Duration::from_millis(100)).await;
-            // Stopped while talking: what was said is recognised.
+            // Stopped while talking: what was said is recognized.
             send.send(Command::MicTest(true)).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
             microphone

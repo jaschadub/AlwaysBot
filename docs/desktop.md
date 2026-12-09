@@ -2,7 +2,7 @@
 
 AlwaysBot has a face with moods: a small window on your desktop, a pet that
 roams your screen, or two eyes and a mouth in a terminal. All three are
-driven by the same behaviour.
+driven by the same behavior.
 
 ## On the desktop
 
@@ -13,7 +13,7 @@ alwaysbot-desktop        # installed from a package, or: cargo run --release -p 
 
 The same face as a small window that stays on top of your other windows:
 no frame, just the head. Drag it where you like. It shows the same moods and
-tricks, driven by the same behaviour as the terminal face.
+tricks, driven by the same behavior as the terminal face.
 
 - Start typing, double-click the face or press the speech-bubble button and
   it opens into a chat. Esc closes it again, or stops a reply that is taking
@@ -29,14 +29,14 @@ tricks, driven by the same behaviour as the terminal face.
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with
   readable names), the wake word's strictness, talking over the bot and
-  echo cancelling, the hotkey and quiet hours. Saving takes effect at once; everything else stays in the
+  echo canceling, the hotkey and quiet hours. Saving takes effect at once; everything else stays in the
   configuration file.
 
 <p align="center">
   <img src="images/chat.png" width="560" alt="The face window opened into a chat, in the dark and the light look: questions about the weather and a fact to remember, with the bot's answers">
 </p>
 
-Every mood, drawn by the same behaviour as the terminal face:
+Every mood, drawn by the same behavior as the terminal face:
 
 <p align="center">
   <img src="images/face-moods.png" width="840" alt="The face window in each mood: neutral, happy, excited, listening, thinking, surprised, confused, sad, angry, sleepy, asleep with do-not-disturb on, and neutral in the light look">
@@ -45,6 +45,13 @@ Every mood, drawn by the same behaviour as the terminal face:
 <p align="center">
   <img src="images/settings.png" width="700" alt="The settings window: name, personality, location and easter eggs; which brain answers and its fallback, the model, the tools preset and the voice">
 </p>
+
+The settings window has six tabs: **Bot** (name, personality, easter eggs),
+**Look** (light or dark, the accent color), **Pet** (character, size, how
+active it is, surprises and stunts), **Brain** (who answers, the fallback,
+models), **Voice** and **Privacy** (what tools may do, your location, quiet
+hours). Save works from every tab, and the window opens on the tab you used
+last.
 
 Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
 [Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
@@ -58,12 +65,31 @@ push-to-talk, spoken replies, hands-free and talking over, each marked ready
 or with what it still needs, and has a microphone test: a level bar and what
 the bot heard when you say something.
 
-The face, its chat and the settings are light or dark as your desktop is
-set, and follow a change at once. The choice is read from the GNOME interface
-settings (`color-scheme`, else a GTK theme with "dark" in its name), which
-Ubuntu's Appearance settings write; elsewhere set it with `gsettings set
-org.gnome.desktop.interface color-scheme prefer-light` (or `prefer-dark`).
-With nothing chosen it stays dark.
+### Light, dark and the accent color
+
+The face, its chat, the pet's chat and the settings are light or dark as
+your desktop is set, and follow a change at once. The choice is read from
+the GNOME interface settings (`color-scheme`, else a GTK theme with "dark"
+in its name), which Ubuntu's Appearance settings write; elsewhere set it
+with `gsettings set org.gnome.desktop.interface color-scheme prefer-light`
+(or `prefer-dark`). With nothing chosen it stays dark. To keep AlwaysBot
+light or dark whatever the desktop says, pick it under **Look** in the
+settings, or set `theme = "light"` (or `"dark"`, `"system"`) under `[bot]`.
+
+The **accent color** tints your side of the chat, the Send button,
+highlighted words and the face's resting glow, in the window and in pet
+mode. Pick one of six (teal, blue, violet, pink, orange, green) or keep
+**the character's color**, the default: a character pack can bring its
+own (Ferris is orange, the cat pink; one without stays teal). In the file
+it is `accent = "violet"` under `[bot]`, or `"character"`. There is no free
+color picker: AlwaysBot makes the light and dark tints from the color
+itself and keeps every text on them at a contrast of at least 4.5:1, so no
+choice makes the chat hard to read. The amber label on answers that left
+this computer is never tinted, so no color can hide it. Moods still color
+the eyes as before.
+
+Both settings are left out of the file while they are at their defaults,
+so older versions of AlwaysBot still read it.
 
 Only the head, its caption and the speech bubble take clicks; the see-through
 area around them lets clicks through to the window underneath.
@@ -90,6 +116,7 @@ work in every chat: the desktop face, the pet, `alwaysbot face` and
 | `/clear` | `/reset`, `/new` | starts the conversation fresh; saved facts and summaries stay ([Memory](memory.md)) |
 | `/private` | `/incognito` | turns a private conversation on or off; nothing is saved while it is on ([Memory](memory.md#private-conversation)) |
 | `/text` | `/textonly`, `/text-only`, `/typing` | switches to [text-only chat](voice.md#text-only-chat) and back |
+| `/move` | `/trick` | shows off a move: `/move dance`, a character's own such as `/move kick`, or any with no name ([Pet mode](pet-mode.md)) |
 | `/help` | `/commands` | lists the commands |
 
 Type `/` in the chat of the desktop face or the pet and a list of the

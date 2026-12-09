@@ -20,7 +20,8 @@ cargo test --locked --workspace
 See [AGENTS.md](https://github.com/jaschadub/AlwaysBot/blob/main/AGENTS.md) for the layout in more depth, the conventions
 and how to test by hand.
 
-What comes next is in the [roadmap](roadmap.md).
+What comes next is in the [roadmap](roadmap.md). How to send a change is
+in [Contributing](contributing.md).
 
 ## The documentation site
 

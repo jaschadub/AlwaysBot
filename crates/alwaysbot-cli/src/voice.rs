@@ -163,6 +163,7 @@ impl Session<'_> {
                 }
                 ReplyEvent::Mood(mood) => println!("  ({mood})"),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
+                ReplyEvent::Move(what) => println!("  *{name} does a {what}*"),
                 ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
                 ReplyEvent::Forget(_) => {}
                 ReplyEvent::Note(text) => println!("  ({text})"),
@@ -403,7 +404,7 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
         std::io::stdout().flush()?;
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line)? == 0 {
-            bail!("cancelled");
+            bail!("canceled");
         }
 
         let (frames_tx, frames_rx) = channel();

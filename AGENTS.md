@@ -16,7 +16,7 @@ open source under Apache-2.0 and the repository is public.
 
 | Path | Purpose |
 |---|---|
-| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs, the face's behaviour (`presence.rs`) and its text drawing. No I/O beyond files. |
+| `crates/alwaysbot-core` | Configuration, state machine, do-not-disturb, memory, reply parsing, personas, easter eggs, the face's behavior (`presence.rs`) and its text drawing. No I/O beyond files. |
 | `crates/alwaysbot-brain` | The `Brain` trait, backends (Symbiont, OpenAI-compatible, coding-agent CLIs), fallback, shared turn logic. |
 | `crates/alwaysbot-audio` | Speech detection, voice loop core, wake word, speech recognition, speech output. Real engines sit behind cargo features. |
 | `crates/alwaysbot-cli` | The `alwaysbot` command line, including the terminal face (`face.rs`). |
@@ -111,7 +111,7 @@ Check current model listings before changing the default; they move fast.
   only wraps C calls), clippy clean with `-D warnings`.
 - Keep logic testable without hardware or network: pure code in
   `alwaysbot-core` and behind traits in the other crates, with real engines
-  as thin adapters. New behaviour comes with unit tests.
+  as thin adapters. New behavior comes with unit tests.
 - Never pass user or model text through a shell. Spawn programs with
   explicit arguments.
 - A request that Symbiont refused must never be retried on another brain.
@@ -138,7 +138,7 @@ Check current model listings before changing the default; they move fast.
   terminal. A new mood or trick needs a drawing there.
 - How the bot behaves (mood, moving mouth, drowsiness, tricks) is decided in
   `alwaysbot-core/src/presence.rs` and nowhere else; front ends only draw it.
-  The desktop window's JavaScript holds no behaviour: Rust sends `face` and
+  The desktop window's JavaScript holds no behavior: Rust sends `face` and
   `chat` events and the page shows them. Its crate has its own, newer
   `rust-version` because Tauri needs it. Keep the page free of inline
   scripts and styles (the content security policy forbids them).
@@ -182,14 +182,14 @@ Check current model listings before changing the default; they move fast.
   sounds unfinished (`alwaysbot-core/src/unfinished.rs`) makes the desktop
   engine listen on without a chime (`VoiceLink::listen_on`) and join the
   parts; after two tries or silence it answers what it has.
-- Echo cancelling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
+- Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC
   AEC3 through the pure Rust `sonora` crate, feature `echo-cancel`) runs on
   its own thread. Without a canceller, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
-- Chat commands (`/clear`, `/private`, `/text`, `/help`; `alwaysbot-core/src/commands.rs`) are
+- Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
   terminal face's Tab completion all read it. They are
@@ -312,13 +312,20 @@ Check current model listings before changing the default; they move fast.
 - `theme.rs` reads light or dark from `org.gnome.desktop.interface` through
   GIO, follows changes, and the pages get it through `ui/theme.js`
   (`data-theme` on the root; light styles at the end of each style sheet).
+  `bot.theme` can pin light or dark. The accent (`bot.accent`: a preset or
+  `character`, the pack's `accent` named color) becomes tints in
+  `alwaysbot-core/src/look.rs`, which tests that text on them keeps 4.5:1
+  in both themes for every preset and any pack color; `theme.js` sets them
+  as `--accent`, `--on-accent`, `--you` and `--glow` (the eyes' rest
+  color). Style sheets use those variables, never a fixed accent. The
+  amber "left this computer" label is never tinted.
 - `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
   --talk` and friends reach the running face, and a second start shows the
   first. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
 - Audio device probing runs with the process's error output switched off
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
-- Tested on X11 under a virtual display only. Wayland behaviour comes from
+- Tested on X11 under a virtual display only. Wayland behavior comes from
   user reports.
 - Pet mode (experimental): how the pet moves is `alwaysbot-core/src/roam.rs`
   (pure, tested); `pet.rs` steps it 20 times a second on its own thread and
@@ -334,11 +341,31 @@ Check current model listings before changing the default; they move fast.
   has stopped (the face's `talking`, which with a voice is true exactly
   while it plays), then lingers briefly; a reply that was only shown stays
   for a reading time by length (`pet.js`, `fadeBubble`).
+- Signature moves: a pack's optional `moves.toml` holds its moves and
+  traits (`alwaysbot-core/src/moves.rs`; kept out of `character.toml`, which
+  stays format 1, so released versions that read only the manifest and its
+  pictures still load the pack): poses of checked numbers that
+  `ui/character.js` plays with the Web Animations API on the separate
+  `translate`/`rotate`/`scale` properties, so role animations and a part's
+  own transform stay untouched. Roaming (`roam.rs`) starts them on request
+  (`Input::Move`, from `ReplyEvent::Move`, which is `[trick: name]` for any
+  name that is not a built-in trick), on a mood change and as idle
+  show-offs; `PetView.signature`/`take` tell the page. `/move` is answered
+  in `take_turn` from `BotConfig::moves`, a runtime-only list the desktop
+  engine fills from the chosen pack.
+- State looks: a pack's optional `states.toml`
+  (`alwaysbot-core/src/states.rs`, a separate file for the same reason as
+  `moves.toml`) gives listening, speaking and working a looping pose,
+  swapped named colors and an eye color, and `[float]` makes the body
+  hover in a `.float` wrapper with `ground` parts left outside it.
+  `ui/character.js` (`stateFor`, `showState`) plays them on the same
+  translate/rotate/scale properties as moves; the state comes from the
+  face's mood (listening, thinking) and `talking`.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and
   `pet.css` animates by role, so new moves go there and work for every pack.
-  Packs stay data only: fixed manifest fields, colours and radii checked
+  Packs stay data only: fixed manifest fields, colors and radii checked
   before they reach a style, pictures as data: images (the page's CSP allows
   `img-src data:`), SVG checked for scripts and outside links, size limits.
   Moods show on the body too (`pet.css`, "Standing still, the body shows
@@ -346,7 +373,22 @@ Check current model listings before changing the default; they move fast.
   tails have their own moves. The pet's size comes from its pack (`roam::Size`). A new built-in pack is
   a folder in `characters/`; its test checks every one. Look at a change
   with `alwaysbot character preview <folder>` in a browser
-  (`?act=walk&theme=light&at=250` gives a still).
+  (`?act=walk&theme=light&at=250` gives a still; `embed=1` shows only the
+  pet, as the store's gallery does).
+- Character store: community packs live in the separate repository
+  jaschadub/alwaysbot-characters (`packs/<id>/`, a workflow-built and
+  cosign-signed `index.json`, the gallery in `site/`). `alwaysbot-core/src/store.rs`
+  reads and checks the index, builds it (`alwaysbot character index`, used
+  by that repository's workflow), and installs: every file must match the
+  index's size and SHA-256, then pass `Pack::parse`, and is written through
+  a dot-folder that `character::available` skips. A user's own pack with
+  the same name is never replaced; `remove` touches only packs recorded in
+  `characters/.store.json`. Downloads (`alwaysbot-brain/src/store.rs`) come
+  only from `STORE_BASE` over HTTPS (or `ALWAYSBOT_CHARACTER_STORE`, HTTPS or
+  loopback HTTP, for testing), follow no redirects and have size limits set
+  before they start. Nothing goes online or updates unless the user asks
+  (`character browse|add|remove`, the settings window's store list,
+  `alwaysbot-desktop/src/store.rs`).
 
 ## Packaging and releases
 
@@ -374,7 +416,7 @@ Built: text chat, brains, memory with note vaults, do-not-disturb, personas,
 easter eggs, the Symbiont scaffold, the terminal face with its chat panel and
 voice, the desktop window with chat, tray, voice and settings, Kokoro through
 a local speech server next to Piper, interrupting by wake word, button,
-hotkey and by talking over the bot with echo cancelling, signed Linux
+hotkey and by talking over the bot with echo canceling, signed Linux
 packages, the clock in every prompt, weather and user-added web APIs as
 narrowly scoped Symbiont tools, permissions presets with "ask first"
 approval (desktop face and `alwaysbot approvals`), tools that change things

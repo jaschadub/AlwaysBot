@@ -178,7 +178,7 @@ fn xml_text(xml: &[u8]) -> String {
     tidy(&out)
 }
 
-/// The words in an RTF file: groups that hold no text (fonts, colours,
+/// The words in an RTF file: groups that hold no text (fonts, colors,
 /// pictures, document data) are skipped, \par and \line end lines, \'hh
 /// and \uN characters are decoded.
 fn rtf_text(rtf: &str) -> String {

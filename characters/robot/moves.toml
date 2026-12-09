@@ -1,0 +1,116 @@
+# The robot's own moves, which AlwaysBot plays besides the ones every
+# character has. Each pose says where parts are at a point of the move
+# (`at`, 0 to 1); a part a pose leaves out is at rest there, and every move
+# starts and ends at rest. Turns are degrees, clockwise for the character
+# facing right. Versions of AlwaysBot from before moves ignore this file.
+
+# Powers down for a blink, then boots up with a jolt and arms out.
+[[moves]]
+name = "boot-up"
+seconds = 2.2
+moods = ["surprised"]
+
+[[moves.poses]]
+at = 0.25
+ease = "in"
+body = { move = [0, 3], scale = [1, 0.95] }
+parts.head = { turn = 18, move = [0, 4] }
+parts.antenna = { turn = 40, move = [16, 6] }
+parts.arm-left = { turn = -8 }
+parts.arm-right = { turn = 8 }
+
+[[moves.poses]]
+at = 0.45
+ease = "linear"
+body = { move = [0, 3], scale = [1, 0.95] }
+parts.head = { turn = 18, move = [0, 4] }
+parts.antenna = { turn = 40, move = [16, 6] }
+parts.arm-left = { turn = -8 }
+parts.arm-right = { turn = 8 }
+
+[[moves.poses]]
+at = 0.52
+ease = "snap"
+body = { move = [0, -6] }
+parts.head = { move = [0, -3] }
+parts.antenna = { move = [0, -3], scale = [1, 1.4] }
+parts.arm-left = { turn = 90 }
+parts.arm-right = { turn = -90 }
+
+[[moves.poses]]
+at = 0.8
+ease = "linear"
+parts.antenna = { turn = -12 }
+parts.arm-left = { turn = 90 }
+parts.arm-right = { turn = -90 }
+
+# Waves hello, arm high over its shoulder.
+[[moves]]
+name = "wave"
+seconds = 2.0
+moods = ["happy"]
+
+[[moves.poses]]
+at = 0.15
+ease = "out"
+parts.arm-right = { turn = -125, move = [3, -2] }
+parts.head = { turn = -5 }
+parts.antenna = { turn = -5, move = [-4, 0] }
+
+[[moves.poses]]
+at = 0.28
+parts.arm-right = { turn = -145, move = [3, -2] }
+parts.head = { turn = -5 }
+parts.antenna = { turn = -5, move = [-4, 0] }
+
+[[moves.poses]]
+at = 0.4
+parts.arm-right = { turn = -110, move = [3, -2] }
+parts.head = { turn = -5 }
+parts.antenna = { turn = -5, move = [-4, 0] }
+
+[[moves.poses]]
+at = 0.52
+parts.arm-right = { turn = -145, move = [3, -2] }
+parts.head = { turn = -5 }
+parts.antenna = { turn = -5, move = [-4, 0] }
+
+[[moves.poses]]
+at = 0.64
+parts.arm-right = { turn = -110, move = [3, -2] }
+parts.head = { turn = -5 }
+parts.antenna = { turn = -5, move = [-4, 0] }
+
+[[moves.poses]]
+at = 0.76
+parts.arm-right = { turn = -145, move = [3, -2] }
+parts.head = { turn = -5 }
+parts.antenna = { turn = -5, move = [-4, 0] }
+
+# Scans the room, head turning one way then the other, antenna twitching.
+[[moves]]
+name = "scan"
+seconds = 2.4
+moods = ["confused"]
+
+[[moves.poses]]
+at = 0.2
+parts.head = { turn = -12, move = [-2, 0] }
+parts.antenna = { turn = -20, move = [-13, 1] }
+
+[[moves.poses]]
+at = 0.4
+ease = "linear"
+parts.head = { turn = -12, move = [-2, 0] }
+parts.antenna = { turn = -4, move = [-13, 1] }
+
+[[moves.poses]]
+at = 0.6
+parts.head = { turn = 12, move = [2, 0] }
+parts.antenna = { turn = 20, move = [13, 1] }
+
+[[moves.poses]]
+at = 0.8
+ease = "linear"
+parts.head = { turn = 12, move = [2, 0] }
+parts.antenna = { turn = 4, move = [13, 1] }

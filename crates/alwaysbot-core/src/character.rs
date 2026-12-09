@@ -2,7 +2,7 @@
 //!
 //! A pack is a folder with a `character.toml` and the pictures it names. The
 //! body is a set of parts (head, arms, legs, claws...), each a box placed on
-//! the pet and either filled with a colour or showing a picture. The page
+//! the pet and either filled with a color or showing a picture. The page
 //! animates parts by their role, so a pack only draws; it never says how to
 //! move. The bot's face is always AlwaysBot's own, drawn onto the part the
 //! pack names, so every mood works with every character.
@@ -25,10 +25,14 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
 use crate::roam::Size;
+use crate::states::{self, StatesFile, StatesSpec, STATES};
 
-/// The version of the format this program reads.
+/// The version of the format this program reads. A pack's own moves and
+/// traits live in a separate, optional `moves.toml` (see [`crate::moves`]),
+/// so a pack that has them still loads in versions that came before them.
 pub const FORMAT: u32 = 1;
 /// The character used when none is chosen, or the chosen one is missing.
 pub const DEFAULT: &str = "robot";
@@ -134,7 +138,7 @@ pub struct Manifest {
     #[serde(default)]
     pub description: String,
     pub author: String,
-    /// An SPDX licence name, such as "CC0-1.0" or "Apache-2.0".
+    /// An SPDX license name, such as "CC0-1.0" or "Apache-2.0".
     pub license: String,
     /// Where the art comes from, if it is not the author's own.
     #[serde(default)]
@@ -156,7 +160,7 @@ pub struct Manifest {
     pub parts: Vec<Part>,
 }
 
-/// Named colours parts can use, with other values for light desktops.
+/// Named colors parts can use, with other values for light desktops.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Colors {
     #[serde(default)]
@@ -178,7 +182,7 @@ pub struct Face {
     /// A screen look (the robot's glow) rather than eyes drawn on the body.
     #[serde(default = "yes")]
     pub screen: bool,
-    /// A fixed eye colour; otherwise the eyes take the mood's colour.
+    /// A fixed eye color; otherwise the eyes take the mood's color.
     #[serde(default)]
     pub eyes: Option<String>,
     #[serde(default)]
@@ -186,15 +190,15 @@ pub struct Face {
     /// A white glint in each eye.
     #[serde(default)]
     pub glint: bool,
-    /// The eyes' colour when the mood has none of its own (calm, listening);
-    /// other moods still colour them. Ignored when `eyes` is set.
+    /// The eyes' color when the mood has none of its own (calm, listening);
+    /// other moods still color them. Ignored when `eyes` is set.
     #[serde(default)]
     pub rest_eyes: Option<String>,
-    /// Dark pupils with a ring of the eye colour around them, while the
+    /// Dark pupils with a ring of the eye color around them, while the
     /// eyes are open.
     #[serde(default)]
     pub pupils: bool,
-    /// A fixed mouth colour; otherwise the mouth takes the eyes' colour.
+    /// A fixed mouth color; otherwise the mouth takes the eyes' color.
     #[serde(default)]
     pub mouth: Option<String>,
     #[serde(default)]
@@ -225,13 +229,13 @@ pub struct Part {
     /// Show the picture mirrored, to use one drawing for both sides.
     #[serde(default)]
     pub flip: bool,
-    /// A colour: a name from [colors], "#rrggbb", or "eye" for the eyes'.
+    /// A color: a name from [colors], "#rrggbb", or "eye" for the eyes'.
     #[serde(default)]
     pub fill: Option<String>,
     /// Rounded corners, as in CSS: "4px", "50%", "10px 10px 12px 12px".
     #[serde(default)]
     pub radius: Option<String>,
-    /// Glows in the eyes' colour.
+    /// Glows in the eyes' color.
     #[serde(default)]
     pub glow: bool,
     /// A soft shadow and a thin edge, so it shows on any background.
@@ -256,6 +260,10 @@ pub struct Pack {
     pub id: String,
     pub manifest: Manifest,
     pub built_in: bool,
+    /// Its own moves and traits, from `moves.toml`; empty without one.
+    pub moves: MovesFile,
+    /// Its looks while listening, speaking and working, and floating.
+    pub states: StatesFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -283,6 +291,15 @@ pub struct Spec {
     pub crouch: Option<f64>,
     pub face: FaceSpec,
     pub parts: Vec<PartSpec>,
+    /// Its own moves, for the page to play.
+    pub moves: Vec<MoveSpec>,
+    pub traits: Traits,
+    /// Its looks while listening, speaking and working, and floating.
+    pub states: StatesSpec,
+    /// How much bigger than the sizes above the page draws the pet: 1 as
+    /// the pack is, more or less for the user's pet size. Every size and
+    /// place above stays in the pack's own units.
+    pub scale: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -338,6 +355,44 @@ impl Pack {
         let manifest: Manifest = toml::from_str(manifest)
             .map_err(|error| Problems(vec![format!("{MANIFEST}: {}", error.message())]))?;
         check_manifest(&manifest, &mut problems);
+        let mut own_moves = MovesFile::default();
+        if let Some(bytes) = files.get(MOVES) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<MovesFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let names: Vec<&str> = manifest.parts.iter().map(|p| p.name.as_str()).collect();
+                    moves::check_file(&parsed, &names, &mut problems);
+                    own_moves = parsed;
+                }
+                Err(error) => problems.push(format!("{MOVES}: {error}")),
+            }
+        }
+        let mut own_states = StatesFile::default();
+        if let Some(bytes) = files.get(STATES) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<StatesFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let parts: Vec<(&str, bool)> = manifest
+                        .parts
+                        .iter()
+                        .map(|p| (p.name.as_str(), p.parent.is_some()))
+                        .collect();
+                    let colors: Vec<&str> =
+                        manifest.colors.named.keys().map(String::as_str).collect();
+                    states::check_file(&parsed, &parts, &colors, &mut problems);
+                    own_states = parsed;
+                }
+                Err(error) => problems.push(format!("{STATES}: {error}")),
+            }
+        }
         for part in &manifest.parts {
             let Some(image) = &part.image else { continue };
             match files.get(image) {
@@ -364,6 +419,8 @@ impl Pack {
                 id: id.to_string(),
                 manifest,
                 built_in,
+                moves: own_moves,
+                states: own_states,
                 files,
             })
         } else {
@@ -404,6 +461,17 @@ impl Pack {
                 }
             }
         }
+        // The pack's own moves and state looks, if it has any.
+        for extra in [MOVES, STATES] {
+            if fs::symlink_metadata(folder.join(extra)).is_ok() {
+                match read_small(&folder.join(extra), extra) {
+                    Ok(bytes) => {
+                        files.insert(extra.to_string(), bytes);
+                    }
+                    Err(Problems(found)) => problems.extend(found),
+                }
+            }
+        }
         match Self::parse(&id, &text, files, false) {
             Ok(pack) if problems.is_empty() => Ok(pack),
             Ok(_) => Err(Problems(problems)),
@@ -413,6 +481,11 @@ impl Pack {
                 Err(Problems(problems))
             }
         }
+    }
+
+    /// The pictures the pack uses, by file name.
+    pub fn pictures(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.files
     }
 
     pub fn size(&self) -> Size {
@@ -435,7 +508,7 @@ impl Pack {
         }
     }
 
-    /// Files in a pack's folder that the manifest does not use. Licence and
+    /// Files in a pack's folder that the manifest does not use. License and
     /// read-me files are welcome.
     pub fn unused(&self, folder: &Path) -> Vec<String> {
         let mut unused = Vec::new();
@@ -446,6 +519,8 @@ impl Pack {
             let name = entry.file_name().to_string_lossy().into_owned();
             let upper = name.to_ascii_uppercase();
             let welcome = name == MANIFEST
+                || name == MOVES
+                || name == STATES
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -459,9 +534,31 @@ impl Pack {
     }
 
     /// What the page needs to draw the pack.
+    /// The accent color the pack suggests for the chat, from the color
+    /// named `accent` in its `[colors]` (and `[colors.light]`), already
+    /// checked as `#rrggbb`. None when it names none.
+    pub fn accent(&self) -> Option<(&str, Option<&str>)> {
+        let colors = &self.manifest.colors;
+        let dark = colors.named.get(crate::look::PACK_COLOR)?;
+        let light = colors.light.get(crate::look::PACK_COLOR);
+        Some((dark.as_str(), light.map(String::as_str)))
+    }
+
+    /// Both themes' tints for the chat with this pack and the user's accent
+    /// choice.
+    pub fn palette(&self, choice: &str) -> crate::look::Palette {
+        let (dark, light) = crate::look::seeds(choice, self.accent());
+        crate::look::palette(&dark, &light)
+    }
+
     pub fn spec(&self) -> Spec {
         let manifest = &self.manifest;
         let colors = &manifest.colors;
+        let fills: Vec<(&str, Option<&str>)> = manifest
+            .parts
+            .iter()
+            .map(|p| (p.name.as_str(), p.fill.as_deref()))
+            .collect();
         let resolve = |fill: &str, light: bool| -> String {
             if fill == "eye" || fill.starts_with('#') {
                 return fill.to_string();
@@ -528,7 +625,16 @@ impl Pack {
                 mouth_shape: face.mouth_shape,
             },
             parts,
+            moves: moves::specs(&self.moves.moves),
+            traits: self.moves.traits.unwrap_or_default(),
+            states: self.states.spec(&fills),
+            scale: 1.0,
         }
+    }
+
+    /// What the pet's roaming needs: its moves and traits.
+    pub fn repertoire(&self) -> Repertoire {
+        moves::repertoire(&self.moves.moves, self.moves.traits)
     }
 }
 
@@ -578,7 +684,11 @@ pub fn available(paths: &Paths) -> (Vec<Pack>, Vec<Broken>) {
     folders.sort();
     for folder in folders {
         let is_folder = fs::symlink_metadata(&folder).is_ok_and(|meta| meta.is_dir());
-        if !is_folder {
+        // Names starting with a dot are AlwaysBot's own work folders.
+        let hidden = folder
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with('.'));
+        if !is_folder || hidden {
             continue;
         }
         match Pack::load(&folder) {
@@ -714,7 +824,7 @@ fn radius_ok(text: &str) -> bool {
         })
 }
 
-fn picture_name_ok(name: &str) -> bool {
+pub(crate) fn picture_name_ok(name: &str) -> bool {
     let Some((stem, extension)) = name.rsplit_once('.') else {
         return false;
     };
@@ -760,27 +870,25 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
 
     let colors = &manifest.colors;
     if colors.named.len() + colors.light.len() > MAX_COLORS {
-        problems.push(format!("use at most {MAX_COLORS} colours"));
+        problems.push(format!("use at most {MAX_COLORS} colors"));
     }
     for (name, value) in &colors.named {
         if !slug_ok(name, 24) || name == "eye" {
-            problems.push(format!("colour name \"{name}\" must be lowercase letters, digits or dashes, and not \"eye\""));
+            problems.push(format!("color name \"{name}\" must be lowercase letters, digits or dashes, and not \"eye\""));
         }
         if !color_ok(value) {
-            problems.push(format!(
-                "colour {name} = \"{value}\" must look like #rrggbb"
-            ));
+            problems.push(format!("color {name} = \"{value}\" must look like #rrggbb"));
         }
     }
     for (name, value) in &colors.light {
         if !colors.named.contains_key(name) {
             problems.push(format!(
-                "colors.light.{name} has no colour of that name to change"
+                "colors.light.{name} has no color of that name to change"
             ));
         }
         if !color_ok(value) {
             problems.push(format!(
-                "colour light.{name} = \"{value}\" must look like #rrggbb"
+                "color light.{name} = \"{value}\" must look like #rrggbb"
             ));
         }
     }
@@ -899,7 +1007,7 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
         if let Some(fill) = &part.fill {
             if fill != "eye" && !color_ok(fill) && !colors.named.contains_key(fill) {
                 problems.push(format!(
-                    "{label}: fill \"{fill}\" is not #rrggbb, \"eye\" or a colour from [colors]"
+                    "{label}: fill \"{fill}\" is not #rrggbb, \"eye\" or a color from [colors]"
                 ));
             }
         }
@@ -937,7 +1045,8 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
     }
 }
 
-fn check_picture(name: &str, bytes: &[u8], problems: &mut Vec<String>) {
+/// Checks one picture the way a pack's pictures are checked.
+pub fn check_picture(name: &str, bytes: &[u8], problems: &mut Vec<String>) {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         problems.push(format!(
             "{name} is {} KB; keep each file under {} KB",
@@ -1045,7 +1154,8 @@ fn has_event_attribute(lower: &str) -> bool {
     false
 }
 
-fn base64(bytes: &[u8]) -> String {
+/// Standard base64, for data: addresses.
+pub fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
     for chunk in bytes.chunks(3) {
@@ -1109,6 +1219,33 @@ radius = "50%"
     }
 
     #[test]
+    fn a_pack_suggests_its_accent_as_a_named_color() {
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert_eq!(plain.accent(), None);
+        assert_eq!(
+            plain.palette("character"),
+            crate::look::palette("#5fd6e6", "#5fd6e6")
+        );
+        let manifest = TINY.replace(
+            "[face]",
+            "[colors]\naccent = \"#4b5bd6\"\n\n[colors.light]\naccent = \"#333399\"\n\n[face]",
+        );
+        let pack = Pack::parse("blob", &manifest, BTreeMap::new(), false).unwrap();
+        assert_eq!(pack.accent(), Some(("#4b5bd6", Some("#333399"))));
+        assert_eq!(
+            pack.palette("character"),
+            crate::look::palette("#4b5bd6", "#333399")
+        );
+        assert_eq!(
+            pack.palette("green"),
+            crate::look::palette("#5fd68a", "#5fd68a")
+        );
+        // Anything else is refused like any other color.
+        let bad = TINY.replace("[face]", "[colors]\naccent = \"red; x: y\"\n\n[face]");
+        assert!(problems(Pack::parse("blob", &bad, BTreeMap::new(), false)).contains("#rrggbb"));
+    }
+
+    #[test]
     fn the_built_in_packs_pass_their_checks() {
         for (id, files) in BUILT_IN {
             let pack =
@@ -1118,6 +1255,58 @@ radius = "50%"
         let ids: Vec<_> = built_in().into_iter().map(|pack| pack.id).collect();
         assert!(ids.contains(&DEFAULT.to_string()), "{ids:?}");
         assert!(ids.contains(&"ferris".to_string()), "{ids:?}");
+    }
+
+    #[test]
+    fn moves_come_from_their_own_file_and_reach_the_spec() {
+        let moves = "[traits]\nwalk_speed = 0.5\n\n[[moves]]\nname = \"wobble\"\nseconds = 1\nmoods = [\"happy\"]\n[[moves.poses]]\nat = 0.5\nbody = { turn = 10 }\nparts.body = { scale = [1.2, 0.8] }\n";
+        let with = |text: &str| BTreeMap::from([(MOVES.to_string(), text.as_bytes().to_vec())]);
+        let pack = Pack::parse("blob", TINY, with(moves), false).expect("passes");
+        let spec = pack.spec();
+        assert_eq!(spec.moves[0].name, "wobble");
+        assert_eq!(spec.traits.walk_speed, 0.5);
+        assert_eq!(pack.repertoire().names(), ["wobble"]);
+        let wrong = moves.replace("parts.body", "parts.tail");
+        assert!(problems(Pack::parse("blob", TINY, with(&wrong), false))
+            .contains("moves.toml: move \"wobble\", pose 1: there is no part called \"tail\""));
+        assert!(
+            problems(Pack::parse("blob", TINY, with("script = 1"), false))
+                .starts_with("moves.toml: unknown field")
+        );
+        // The manifest itself has no moves: older versions read it as before.
+        let inline = format!("{TINY}\n{moves}");
+        assert!(Pack::parse("blob", &inline, BTreeMap::new(), false).is_err());
+        // Packs without moves have none and the usual traits.
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert!(plain.spec().moves.is_empty());
+        assert_eq!(plain.repertoire(), Repertoire::default());
+    }
+
+    #[test]
+    fn state_looks_come_from_their_own_file_and_reach_the_spec() {
+        let manifest = TINY.replace("fill = \"#336699\"", "fill = \"skin\"")
+            + "\n[colors]\nskin = \"#336699\"\n";
+        let states = "[float]\nbob = 2\n\n[working]\nseconds = 1\neyes = \"#ffb547\"\ncolors = { skin = \"#ffb547\" }\n[[working.poses]]\nat = 0.5\nparts.body = { turn = 10 }\n";
+        let with = |text: &str| BTreeMap::from([(STATES.to_string(), text.as_bytes().to_vec())]);
+        let pack = Pack::parse("blob", &manifest, with(states), false).expect("passes");
+        let spec = pack.spec();
+        let working = &spec.states.looks["working"];
+        assert_eq!(working.colors[0].part, "body");
+        assert_eq!(working.colors[0].fill, "#ffb547");
+        assert_eq!(spec.states.float.as_ref().unwrap().bob, 2.0);
+        assert!(!spec.states.looks.contains_key("listening"));
+        assert!(
+            problems(Pack::parse("blob", &manifest, with("[thinking]\n"), false))
+                .starts_with("states.toml: unknown field")
+        );
+        let wrong = states.replace("skin = ", "hide = ");
+        assert!(
+            problems(Pack::parse("blob", &manifest, with(&wrong), false))
+                .contains("no color called \"hide\"")
+        );
+        // A pack without the file has no looks and stands.
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert_eq!(plain.spec().states, StatesSpec::default());
     }
 
     #[test]
@@ -1139,7 +1328,7 @@ radius = "50%"
     }
 
     #[test]
-    fn named_colours_have_light_versions() {
+    fn named_colors_have_light_versions() {
         let manifest = TINY
             .replace("fill = \"#336699\"", "fill = \"shell\"")
             .replace(
@@ -1199,7 +1388,7 @@ radius = "50%"
     }
 
     #[test]
-    fn face_colours_and_ears_are_checked() {
+    fn face_colors_and_ears_are_checked() {
         let cat = TINY.replace(
             "height = 30\n",
             "height = 30\nrest_eyes = \"#8fd14f\"\npupils = true\nmouth = \"#ff9fc4\"\nmouth_shape = \"cat\"\n",

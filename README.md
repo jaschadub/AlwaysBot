@@ -20,10 +20,10 @@ anywhere.
   Kokoro, or Piper on modest hardware. After each answer it keeps listening
   for a moment, so a conversation flows without repeating its name.
 - **Talk over it.** Start speaking while it talks and it stops and listens
-  from your first word. Built-in echo cancelling (WebRTC AEC3) takes its own
+  from your first word. Built-in echo canceling (WebRTC AEC3) takes its own
   voice out of what the microphone hears, so this works on speakers.
 - **Local if you want it, all of it.** Wake word, speech recognition, echo
-  cancelling, memory and notes always run on your machine. Add Kokoro or
+  canceling, memory and notes always run on your machine. Add Kokoro or
   Piper and a local model through Ollama and nothing leaves it. Cloud
   models, coding agents and web tools are there if you choose them, and
   off until you do. See [Running fully local](docs/local.md).
@@ -53,7 +53,7 @@ anywhere.
 </p>
 <p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
 
-> **Status: beta (0.3.0-beta), Linux only.** Text chat, the brains,
+> **Status: beta (0.4.0-beta), Linux only.** Text chat, the brains,
 > memory, do-not-disturb and the desktop face work today. Voice, talking over
 > the bot and pet mode are new and still being tried on real hardware,
 > especially on Wayland, so expect rough edges and please report them.
@@ -67,7 +67,7 @@ building from source). On Ubuntu, with a local model from
 [Ollama](https://ollama.com):
 
 ```sh
-sudo apt install ./AlwaysBot_0.3.0-beta_amd64.deb
+sudo apt install ./AlwaysBot_0.4.0-beta_amd64.deb
 ```
 
 Open AlwaysBot from your app launcher. On the first start it looks for
@@ -104,18 +104,20 @@ with search. The same pages are in [docs/](docs/README.md):
 |---|---|
 | [Install](docs/install.md) | Packages, signature checks, building from source |
 | [Running fully local](docs/local.md) | What runs where; a setup where nothing leaves your machine |
-| [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo cancelling, microphones |
+| [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](docs/brains.md) | Ollama, cloud APIs, Symbiont, Claude Code, Codex and Cursor |
 | [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
 | [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |
 | [Permissions](docs/permissions.md) | Open, ask and locked presets, approvals |
 | [Time, weather and web APIs](docs/tools.md) | Tools and adding your own API safely |
+| [Security](docs/security.md) | What stays local, how tools are gated, reporting a vulnerability |
 | [Memory and notes](docs/memory.md) | What it remembers, `/clear`, Obsidian vaults |
 | [Personality and do-not-disturb](docs/personality.md) | Personas, moods, easter eggs, quiet hours |
 | [Configuration](docs/configuration.md) | The configuration file |
 | [Troubleshooting](docs/troubleshooting.md) | When it is silent, slow or deaf |
 | [Development](docs/development.md) | Building, checks and crates |
+| [Contributing](docs/contributing.md) | Bug reports, pull requests, characters |
 | [Roadmap](docs/roadmap.md) | Where AlwaysBot is going next |
 
 ## How it fits together
@@ -132,6 +134,12 @@ you ─► AlwaysBot (wake word, ears, voice, face, memory, moods)
 
 AlwaysBot is the body; the brain is yours to pick.
 
+## Contributing and security
+
+Issues, pull requests and new characters are welcome; see
+[CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems
+privately, as [SECURITY.md](SECURITY.md) describes.
+
 ## Credits
 
 Made by [Jascha Wanger](https://jascha.me), including the built-in robot,
@@ -145,5 +153,5 @@ Inspired by [desktop-ai-buddy](https://github.com/gtradigo/desktop-ai-buddy).
 Copyright 2026 [Jascha Wanger](https://jascha.me) and AlwaysBot contributors.
 
 Licensed under the [Apache License 2.0](LICENSE). The built-in character art
-is under the licence named in each pack's `character.toml`. See
+is under the license named in each pack's `character.toml`. See
 [NOTICE](NOTICE).

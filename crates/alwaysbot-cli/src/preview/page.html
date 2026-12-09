@@ -16,6 +16,10 @@
       #pet.outline { outline: 1px solid rgb(255 0 128 / 70%); }
       #controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
       #help { max-width: 640px; opacity: 0.8; }
+      /* ?embed=1: only the pet, on a clear background, for the store's gallery. */
+      :root[data-embed] body.preview { background: transparent; padding: 0; overflow: hidden; }
+      :root[data-embed] #controls, :root[data-embed] #help { display: none; }
+      :root[data-embed] #stage { outline: none; margin: 0 auto; }
     </style>
   </head>
   <body class="preview">
@@ -42,7 +46,10 @@
       Pick an act and mood to see the pack as AlwaysBot draws it. For a still
       picture, open this page with a query such as
       <code>?act=walk&amp;mood=happy&amp;theme=light&amp;at=250</code>: <code>at</code>
-      pauses every animation that many milliseconds in.
+      pauses every animation that many milliseconds in. The pack's own moves
+      are in the Trick list after the usual tricks (<code>?trick=kick&amp;at=400</code>).
+      A pack's state looks (<code>states.toml</code>) show with mood listening,
+      with talking ticked (speaking) and with mood thinking (working).
     </p>
     <script>
 /*SCRIPT*/
@@ -55,15 +62,17 @@
         "use strict";
         const ACTS = [
           "stand", "walk", "sit", "sleep", "fall", "land", "climb", "attend", "held", "perform",
-          "run", "tada", "shoot", "reel", "swing", "splat",
+          "run", "tada", "shoot", "reel", "swing", "splat", "thrown", "slide", "parachute",
         ];
         const MOODS = ["neutral", "happy", "excited", "sad", "angry", "surprised", "confused", "sleepy", "asleep", "listening", "thinking"];
         const TRICKS = ["", "dance", "spin", "bounce", "wiggle", "wink"];
+        // The pack's own moves come after the tricks every pack has.
+        const MOVES = (window.SPEC.moves ?? []).map((m) => m.name);
         const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
         const byId = (id) => document.getElementById(id);
         const pet = byId("pet");
         const face = byId("face");
-        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", TRICKS]]) {
+        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", [...TRICKS, ...MOVES]]]) {
           for (const value of values) {
             const option = document.createElement("option");
             option.value = value;
@@ -72,6 +81,7 @@
           }
         }
         const query = new URLSearchParams(location.search);
+        if (query.get("embed") === "1") document.documentElement.dataset.embed = "";
         for (const id of ["act", "mood", "trick", "facing", "theme"]) {
           if (query.has(id)) byId(id).value = query.get(id);
         }
@@ -87,12 +97,26 @@
           // As the pet window shows it: no sleepy face while walking.
           const mood = window.AlwaysBotCharacter.moodFor(act, byId("mood").value);
           const trick = byId("trick").value;
-          const classes = [`act-${act}`, byId("facing").value, `mood-${mood}`];
-          if (trick) classes.push(`trick-${trick}`);
+          const own = MOVES.includes(trick);
+          const classes = [`act-${own ? "perform" : act}`, byId("facing").value, `mood-${mood}`];
+          if (trick) classes.push(own ? "trick-move" : `trick-${trick}`);
           if (byId("box").checked) classes.push("outline");
           pet.className = `${classes.join(" ")} ${packClasses}`.trim();
           face.className = `mood-${mood}${byId("talking").checked ? " talking" : ""}`;
+          // The pack's look for listening (mood listening), speaking (talking)
+          // or working (mood thinking), as the pet window shows it.
+          const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, byId("talking").checked);
+          window.AlwaysBotCharacter.showState(pet, face, spec, state);
           byId("extra").textContent = EXTRAS[mood] ?? "";
+          if (own) {
+            const left = byId("facing").value === "left";
+            for (const animation of window.AlwaysBotCharacter.play(pet, spec, trick, left)) {
+              // Over and over, with a breath between, so it can be watched.
+              animation.effect.updateTiming({ iterations: Infinity, endDelay: 600 });
+            }
+          } else {
+            window.AlwaysBotCharacter.stop(pet);
+          }
         }
         for (const id of ["act", "mood", "trick", "facing", "theme", "talking", "box"]) {
           byId(id).addEventListener("change", draw);

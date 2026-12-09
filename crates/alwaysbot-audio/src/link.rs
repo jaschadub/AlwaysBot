@@ -102,7 +102,7 @@ pub fn talk_over_allowed(
             false,
             Some(
                 "This build has no echo canceller, so talking over the bot is off. \
-                 With a headset, turn echo cancelling off in the settings to use it."
+                 With a headset, turn echo canceling off in the settings to use it."
                     .to_string(),
             ),
         );

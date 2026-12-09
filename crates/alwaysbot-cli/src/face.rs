@@ -270,6 +270,7 @@ impl App {
                     last.text.push_str(text);
                 }
             }
+            ReplyEvent::Move(what) => self.note(format!("{} does a {what}", self.name)),
         }
     }
 
@@ -410,10 +411,10 @@ impl App {
 
     fn draw_face(&self, frame: &mut Frame, area: Rect) {
         let pose = self.pose();
-        let colour = mood_colour(pose.mood);
+        let color = mood_colour(pose.mood);
         let lines: Vec<Line> = face::render(&pose)
             .into_iter()
-            .map(|row| Line::styled(row, Style::new().fg(colour)))
+            .map(|row| Line::styled(row, Style::new().fg(color)))
             .collect();
         frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
     }
@@ -628,7 +629,7 @@ const NO_VOICE: &str = "voice is not set up; `alwaysbot doctor` says what is mis
 
 /// Runs until the user quits. Returns how many exchanges took place.
 #[allow(clippy::too_many_arguments)]
-async fn event_loop<B: Backend>(
+async fn event_loop<B>(
     terminal: &mut Terminal<B>,
     mut keys: impl Stream<Item = std::io::Result<Event>> + Unpin,
     paths: &Paths,
@@ -637,7 +638,11 @@ async fn event_loop<B: Backend>(
     memory: &Memory,
     session: &str,
     mut voice: Option<VoiceLink>,
-) -> Result<usize> {
+) -> Result<usize>
+where
+    B: Backend,
+    B::Error: Send + Sync + 'static,
+{
     let mut app = App::new(&config.bot.name);
     let wake_phrase = config.bot.wake_phrase();
     let dnd = dnd_reason(paths, config);

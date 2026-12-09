@@ -9,7 +9,9 @@ A character pack is how AlwaysBot's pet looks when it roams the desktop. You
 draw the body as a few separate parts; AlwaysBot moves them, and draws the
 bot's own face (eyes and mouth, with every mood) onto the part you choose.
 You never write animation code, CSS or scripts: a pack is a manifest and
-pictures, nothing else.
+pictures, nothing else. A character can also have signature moves of its
+own, such as a kick (step 6), written as plain numbers in `moves.toml`,
+and a look of its own while the bot listens, speaks or works (step 7).
 
 Work through the steps in order. Check and look at the result after every
 change; a pack that passes its checks can still look wrong.
@@ -31,9 +33,9 @@ From the reference image or description, decide:
   it sit with legs forward (`sit = "legs-forward"`) or crouch
   (`sit = "crouch"`)?
 
-Licence first: only use art the user made, or art released under a licence
+License first: only use art the user made, or art released under a license
 that allows copying and changing it (CC0, CC BY, Apache-2.0, MIT and
-similar). Record the author, the licence and the `source` address. Do not
+similar). Record the author, the license and the `source` address. Do not
 make packs of logos or characters owned by someone else without permission.
 A new drawing "in the style of" a character is still that character.
 
@@ -81,7 +83,7 @@ One picture per part, sized to the part's box, transparent around it.
 
 - **SVG is best**: small, sharp at any size, easy to edit. Use plain
   shapes (`path`, `circle`, `ellipse`, `rect`, `polygon`, `g`) with fills
-  and strokes, a `viewBox`, and colours as `#rrggbb`. Gradients are fine
+  and strokes, a `viewBox`, and colors as `#rrggbb`. Gradients are fine
   when they are defined in the same file and used as `url(#id)`.
 - **Not allowed in SVG** (the check refuses the pack): `<script>`, `on...`
   event attributes, `<foreignObject>`, `<image>` or `href` pointing at any
@@ -97,7 +99,7 @@ One picture per part, sized to the part's box, transparent around it.
   from the bottom. AlwaysBot rotates them around the `pivot` you give.
 - One drawing can serve both sides: draw the right one and use
   `flip = true` on the left part.
-- Simple shapes in a block colour (the robot needs no pictures at all, just
+- Simple shapes in a block color (the robot needs no pictures at all, just
   `fill` and `radius`) read best at pet size. Use a darker shade for parts
   further back.
 - The face is drawn over the body: leave its area free of eyes, mouths or
@@ -110,7 +112,7 @@ format = 1                      # always 1
 name = "Ferris"                 # up to 32 characters, shown in the picker
 description = "One line on what it is."   # optional, up to 200
 author = "Who drew it"
-license = "CC0-1.0"             # SPDX name of the art's licence
+license = "CC0-1.0"             # SPDX name of the art's license
 source = "https://..."          # optional: where the original art is from
 width = 112                     # the pet's box, 24 to 160
 height = 72
@@ -118,8 +120,9 @@ mirror = false                  # turn round when walking left (default true)
 sit = "crouch"                  # or "legs-forward" (default)
 crouch = 7                      # optional: pixels a crouching pet sinks
 
-[colors]                        # optional named colours for `fill`
+[colors]                        # optional named colors for `fill`
 shell = "#16181f"
+accent = "#f74c00"              # optional: the chat's color (see below)
 [colors.light]                  # optional: other values on light desktops
 shell = "#eef1f6"
 
@@ -130,13 +133,13 @@ y = 23
 width = 54                      # the face keeps its 208 x 150 shape best
 height = 39                     #   when width : height is about 1.39
 screen = false                  # true: glowing eyes on a dark screen (robot)
-eyes = "#000000"                # optional fixed eye colour; else mood colours
+eyes = "#000000"                # optional fixed eye color; else mood colors
 eye_shape = "round"             # or "screen" (rounded rectangles, default)
 glint = true                    # a white highlight in each eye
-rest_eyes = "#8ad13f"           # optional calm eye colour; moods still
-                                #   colour the eyes (ignored with `eyes`)
-pupils = true                   # dark pupils ringed by the eye colour
-mouth = "#ff9fc4"               # optional fixed mouth colour
+rest_eyes = "#8ad13f"           # optional calm eye color; moods still
+                                #   color the eyes (ignored with `eyes`)
+pupils = true                   # dark pupils ringed by the eye color
+mouth = "#ff9fc4"               # optional fixed mouth color
 mouth_shape = "cat"             # or "line" (default): the calm mouth
 
 [[parts]]                       # listed back to front: later parts cover earlier ones
@@ -144,7 +147,7 @@ name = "leg-left"               # lowercase, unique
 role = "leg"
 side = "left"
 image = "leg.svg"               # a picture, or instead:
-# fill = "shell"                # a colour: a name above, "#rrggbb" or "eye"
+# fill = "shell"                # a color: a name above, "#rrggbb" or "eye"
 # radius = "4px"                # rounded corners for a fill: px or %, 1 to 4 values
 flip = true                     # mirror the picture
 x = 29                          # the part's box, in the pet's box
@@ -156,7 +159,7 @@ phase = 0.5                     # optional, 0 to 1
 # parent = "leg-left"           # put it inside an earlier part (feet in legs)
 # shadow = true                 # soft shadow and thin edge, for dark bodies
 # edge = true                   # only the thin edge
-# glow = true                   # glows in the eyes' colour
+# glow = true                   # glows in the eyes' color
 ```
 
 Order matters: draw what is behind first. Legs and claws usually come
@@ -167,7 +170,139 @@ Dark parts vanish on dark desktops: give them `shadow = true` or
 `edge = true` (on a picture the edge follows the drawing's outline), or a light version under `[colors.light]` and check both
 looks.
 
-## 6. Check it
+**The chat's color.** A color named `accent` in `[colors]` is the
+character's suggestion for the chat: users who keep "the character's
+color" (the default) get their side of the chat, the buttons and the
+face's resting glow in it. Pick the color the character is known by, such
+as Ferris's orange. It is an ordinary named color (`#rrggbb`, and a part
+may `fill` with it too), so versions of AlwaysBot from before accents load
+the pack as before. You do not have to make it readable: AlwaysBot makes
+light and dark tints from it that keep text at a contrast of at least
+4.5:1, and leaves the amber "left this computer" label alone. An optional
+`accent` under `[colors.light]` is used as the starting point on light
+desktops. Without one, the character's color is AlwaysBot's teal.
+
+## 6. Give it moves of its own (optional)
+
+Every character does AlwaysBot's moves: walking, climbing, the dance and
+the other tricks. A character can also have up to eight **signature moves**
+that only it does, such as a karate kid's kick, and **traits** for how it
+carries itself. They go in a second file beside the manifest,
+`moves.toml`, so that versions of AlwaysBot from before moves still load
+the pack (they ignore that file). `character.toml` stays as it is.
+
+```toml
+# moves.toml
+[traits]                        # optional
+walk_speed = 0.4                # share of the usual walking speed, 0.25 to 2
+show_off = 1.5                  # how often it shows off on its own, 0 to 3
+
+[[moves]]
+name = "kick"                   # lowercase letters, digits, dashes; not a
+                                #   built-in trick (spin, dance, ...)
+seconds = 1.3                   # 0.3 to 6
+idle = true                     # may do it on its own (default true)
+moods = ["excited"]             # also when the bot turns this mood (up to 4)
+
+[[moves.poses]]                 # in time order, up to 16
+at = 0.36                       # when: 0 is the move's start, 1 its end
+ease = "in"                     # how it gets here: in-out (default), in,
+                                #   out, linear or snap
+body = { turn = -15, move = [-7, -3] }      # the whole character, about its feet
+parts.leg-right = { turn = -100, scale = [1, 1.12] }
+parts.arm-right = { turn = 25 }
+```
+
+How poses work:
+
+- A pose says where things are at its `at`; AlwaysBot eases from pose to
+  pose. **A part a pose leaves out is at rest in that pose**, and every move
+  starts and ends at rest, so to hold a position, repeat it in the next pose.
+- `turn` is degrees about the part's `pivot`, clockwise for a character
+  facing right: a leg that hangs down swings **forward with a negative
+  turn**, an arm comes up in front with about -90. `move` is pixels
+  `[right, down]`; `scale` is `[wide, tall]`, where 1 is its own size and
+  -1 its mirror image (going 1, -1, 1 on `body` looks like a spin on the
+  spot).
+- A part that sits on top of another without being inside it (the robot's
+  antenna on its head) does not follow when that part turns: move it along
+  with it, or turn the head only a little. The same goes for arms on a
+  torso that bends: turn them as far as the torso and move them to where
+  its shoulders end up, or they look as if they come off. Everything is drawn for a character facing right; AlwaysBot
+  mirrors it when the character faces left.
+- Limits: `body` turns up to 720 degrees either way and shifts up to 80 to
+  either side, 100 up and 10 down; a part turns up to 360 and shifts up to
+  60. Scale is -2.5 to 2.5. The character stays in its window.
+- The turn goes about each part's pivot, so put pivots at the joints: hips
+  for legs, shoulders for arms, the waist (bottom middle) of a torso that
+  should bow. A limb that kicks or punches across the body reads better
+  drawn after the body.
+
+The pet does a move when the user asks (`/move kick` in the chat, or just
+"do your kick": the bot is told its character's moves and asks with the tag
+`[trick: kick]`), now and then on its own when `idle` is on, and when the
+bot's mood turns to one in `moods` (at most every 20 seconds). Moods are
+neutral, happy, excited, sad, angry, surprised, confused and sleepy. Keep
+moves short and friendly: a karate kick into the air is fine, anything
+aimed at someone is not.
+
+## 7. Show what the bot is doing (optional)
+
+Every character shows on its face when the bot listens, talks or works on
+an answer. Someone glancing at the pet should know which of the three it
+is in without reading anything, so a character can also give each of them
+a look of the whole body, and a character without legs can hover. That
+goes in a third file beside the manifest, `states.toml`, which versions of
+AlwaysBot from before state looks ignore (the character then stands and
+shows the states on its face only).
+
+```toml
+# states.toml
+[float]                         # optional: it hovers instead of standing
+bob = 4                         # pixels it drifts up and down, 0 to 12
+seconds = 3.2                   # one drift up and down, 1 to 8
+ground = ["shadow"]             # parts that stay on the ground (up to 4,
+                                #   not inside another part)
+
+[listening]                     # also [speaking] and [working]
+seconds = 1.8                   # one round of the loop, 0.3 to 6
+eyes = "#3ee6a8"                # optional: eye color (and glow) meanwhile
+colors = { core = "#3ee6a8" }   # named colors from [colors], swapped meanwhile
+
+[[listening.poses]]             # the loop: poses as in moves.toml
+at = 0
+parts.ring = { scale = [1.2, 0.6] }
+
+[[listening.poses]]
+at = 1
+parts.ring = { scale = [1.2, 0.6] }
+```
+
+- **listening** is while the bot hears the user, **speaking** while its
+  mouth moves (also when replies are only shown), **working** while it
+  works on an answer: thinking, or running a tool. Not while it sleeps.
+- The loop plays over and over for as long as the state lasts, then the
+  character goes back to rest. Give it a pose at 0 and a matching one at 1
+  so the loop has no seam; a part the poses leave out stays at rest. A
+  signature move that starts meanwhile plays over the loop.
+- `colors` swaps a named color for every part filled with it, in both
+  looks; the change fades in. Pictures keep their colors, so draw what
+  should change color as a `fill` part (with `radius` for round shapes)
+  and put shading on top as a picture inside it.
+- Make the three differ in more than one way at once (color, shape and
+  motion), so they read even at the small size and out of the corner of an
+  eye.
+- A floating character is drawn clear of the ground inside its box; the
+  `ground` parts (a soft shadow) stay at the bottom, shrink a little as it
+  rises, and hide while it is carried, falls or climbs. It holds still in
+  the air while it falls, is carried, thrown or asleep.
+- The loops play the same whichever way the character faces; keep them
+  symmetric or on parts that turn with it.
+
+In the preview page, mood `listening` shows the listening look, "talking"
+ticked shows speaking, and mood `thinking` shows working.
+
+## 8. Check it
 
 ```sh
 alwaysbot character check path/to/pack
@@ -176,7 +311,7 @@ alwaysbot character check path/to/pack
 It runs the same checks as loading and prints every problem with what to
 change. Fix them all; it also lists files the manifest does not use.
 
-## 7. Look at it
+## 9. Look at it
 
 ```sh
 alwaysbot character preview path/to/pack --out preview.html
@@ -188,7 +323,9 @@ the box" on to see the pet's box. With a headless browser, take still
 pictures with a query, for example
 `preview.html?act=walk&mood=happy&theme=light&at=250`, where `at` pauses
 the animations that many milliseconds in. Walking is clearest at `at=10`
-and `at=260`.
+and `at=260`. The pack's own moves are at the end of the Trick list
+(`preview.html?trick=kick&at=500`); the page plays them over and over, and
+the settings window's preview plays each once after the usual acts.
 
 Look for: parts that come apart at the joints when they swing (move the
 pivot to the joint, or let the body cover it), a face that sits off the
@@ -199,11 +336,15 @@ the bottom edge of its box.
 Compare with the reference, change, check and look again until it reads as
 the character at a glance at its small size.
 
-## 8. Use or share it
+## 10. Use or share it
 
 - Use it: copy the folder into the folder `alwaysbot character folder`
   prints, then `alwaysbot character use <folder-name>` or pick it in the
   settings window.
-- Share it: follow "Sending one in" in `characters/README.md` of the
-  AlwaysBot repository. Add a `README.md` with the credits and licence and a
-  `preview.png`.
+- Share it: send it to the character store,
+  <https://github.com/jaschadub/alwaysbot-characters>, as a pull request
+  that adds `packs/<folder-name>/`; its `CONTRIBUTING.md` has the rules.
+  Add a `README.md` with the credits and license and a `preview.png`. Only
+  original art under an open license (CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0,
+  Apache-2.0 or MIT), and no lookalikes of characters, mascots or logos
+  that belong to someone else.

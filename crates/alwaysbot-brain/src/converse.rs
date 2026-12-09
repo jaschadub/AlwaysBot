@@ -129,9 +129,14 @@ pub async fn take_turn_with(
                 memory.set_private(on)?;
                 usize::from(on)
             }
-            Command::Help | Command::TextOnly | Command::Unknown(_) => 0,
+            Command::Help | Command::TextOnly | Command::Move(_) | Command::Unknown(_) => 0,
         };
-        let reply = commands::reply(&command, cleared);
+        let reply = match &command {
+            Command::Move(name) => {
+                commands::move_reply(name.as_deref(), &config.bot.moves, eggs.entropy)
+            }
+            _ => commands::reply(&command, cleared),
+        };
         for event in parser.push(&reply).into_iter().chain(parser.finish()) {
             on_event(&event);
             events.push(event);
@@ -277,6 +282,7 @@ pub async fn take_turn_with(
             | ReplyEvent::Card(_)
             | ReplyEvent::Sheet(_)
             | ReplyEvent::SheetText(_)
+            | ReplyEvent::Move(_)
             | ReplyEvent::Note(_) => {}
         }
     }
@@ -341,12 +347,12 @@ pub async fn summarise_session(
         return Ok(false);
     }
     let request = BrainRequest {
-        system: "You write one or two plain sentences that summarise a conversation between \
+        system: "You write one or two plain sentences that summarize a conversation between \
                  a user and their desktop companion, for the companion's own memory. \
                  No tags, no preamble."
             .to_string(),
         history,
-        user: "Summarise our conversation above.".to_string(),
+        user: "Summarize our conversation above.".to_string(),
         // A summary is made of the conversation itself, so it is never sent
         // to a fallback in the cloud.
         question_only: None,
@@ -464,6 +470,26 @@ mod tests {
         let result = take_turn(&brain, &memory, &config, "s1", "Do a barrel roll!", |_| {}).await;
         assert!(result.is_err());
         assert_eq!(brain.seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn move_asks_the_pet_for_the_characters_own_move_without_the_brain() {
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+        config.bot.moves = vec!["kick".to_string()];
+        let events = take_turn(&brain, &memory, &config, "s1", "/move kick", |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(events.contains(&ReplyEvent::Move("kick".to_string())));
+        let events = take_turn(&brain, &memory, &config, "s1", "/trick dance", |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(events.contains(&ReplyEvent::Trick(alwaysbot_core::Trick::Dance)));
+        assert!(brain.seen.lock().unwrap().is_empty());
+        assert!(memory.recent_turns(5).unwrap().is_empty(), "not stored");
     }
 
     #[tokio::test]

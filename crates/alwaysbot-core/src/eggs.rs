@@ -1,5 +1,5 @@
 //! Easter eggs: small surprises the bot answers on its own, without asking a
-//! brain, plus notes that colour a normal reply on special occasions.
+//! brain, plus notes that color a normal reply on special occasions.
 //!
 //! Local replies use the same tags as brain replies (`[mood]`, `[trick: x]`),
 //! so every front end handles them the same way.
@@ -157,7 +157,7 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
             "[sleepy] [trick: wink] Good night. I'll keep one eye open.".to_string()
         }
         "i love you" | "love you" => {
-            "[happy] [trick: wiggle] Aw. You're my favourite human.".to_string()
+            "[happy] [trick: wiggle] Aw. You're my favorite human.".to_string()
         }
         "are you alive" | "are you real" => {
             "[thinking] I blink, I nap and I get excited about coin flips. \
@@ -176,7 +176,7 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
 }
 
 /// Notes added to the brain's instructions on special occasions, so ordinary
-/// replies pick up some colour.
+/// replies pick up some color.
 pub fn day_notes(ctx: &EggContext, first_conversation: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if first_conversation {
