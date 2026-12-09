@@ -56,8 +56,12 @@
   window.addEventListener("message", (event) => {
     // Only the settings page that holds this one may send it a pack.
     if (event.source !== window.parent || window.parent === window) return;
-    const { spec: sent, theme } = event.data ?? {};
-    if (theme) document.documentElement.dataset.theme = theme;
+    const { spec: sent, theme, glow } = event.data ?? {};
+    if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+    // Only a plain colour reaches the style.
+    if (typeof glow === "string" && /^#[0-9a-f]{6}$/i.test(glow)) {
+      document.documentElement.style.setProperty("--glow", glow);
+    }
     if (!sent) return;
     spec = sent;
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);

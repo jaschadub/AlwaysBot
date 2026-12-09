@@ -8,6 +8,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::dnd::QuietHours;
+use crate::look::ThemeChoice;
 use crate::notes::Vault;
 use crate::reach::Reach;
 
@@ -87,6 +88,24 @@ pub struct BotConfig {
     /// the character pack, so the bot can be told about them.
     #[serde(skip)]
     pub moves: Vec<String>,
+    /// Light or dark windows, or as the desktop is set. Left out of the
+    /// file while it follows the desktop, so older builds can still read it.
+    #[serde(skip_serializing_if = "is_system")]
+    pub theme: ThemeChoice,
+    /// The accent colour of the chat and the face's glow: a preset from
+    /// [`crate::look::PRESETS`] or "character" for the character's own
+    /// colour. A name this build does not know counts as "character". Left
+    /// out of the file while it is "character".
+    #[serde(skip_serializing_if = "is_character")]
+    pub accent: String,
+}
+
+fn is_system(value: &ThemeChoice) -> bool {
+    *value == ThemeChoice::System
+}
+
+fn is_character(value: &String) -> bool {
+    value == crate::look::CHARACTER
 }
 
 fn is_on(value: &bool) -> bool {
@@ -110,6 +129,8 @@ impl Default for BotConfig {
             pet_surprises: true,
             pet_stunts: true,
             moves: Vec::new(),
+            theme: ThemeChoice::System,
+            accent: crate::look::CHARACTER.to_string(),
         }
     }
 }
@@ -1324,6 +1345,23 @@ mod tests {
         assert!(text.contains("pet_stunts = false") && !text.contains("pet_surprises"));
         let back: Config = toml::from_str(&text).unwrap();
         assert!(!back.bot.pet_stunts && back.bot.pet_surprises);
+    }
+
+    #[test]
+    fn theme_and_accent_are_left_out_of_the_file_until_chosen() {
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert_eq!(config.bot.theme, crate::look::ThemeChoice::System);
+        assert_eq!(config.bot.accent, "character");
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("theme") && !text.contains("accent"));
+
+        let mut config = config;
+        config.bot.theme = crate::look::ThemeChoice::Dark;
+        config.bot.accent = "green".into();
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("theme = \"dark\"") && text.contains("accent = \"green\""));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.bot, config.bot);
     }
 
     #[test]

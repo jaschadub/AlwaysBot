@@ -494,6 +494,23 @@ impl Pack {
     }
 
     /// What the page needs to draw the pack.
+    /// The accent colour the pack suggests for the chat, from the colour
+    /// named `accent` in its `[colors]` (and `[colors.light]`), already
+    /// checked as `#rrggbb`. None when it names none.
+    pub fn accent(&self) -> Option<(&str, Option<&str>)> {
+        let colors = &self.manifest.colors;
+        let dark = colors.named.get(crate::look::PACK_COLOR)?;
+        let light = colors.light.get(crate::look::PACK_COLOR);
+        Some((dark.as_str(), light.map(String::as_str)))
+    }
+
+    /// Both themes' tints for the chat with this pack and the user's accent
+    /// choice.
+    pub fn palette(&self, choice: &str) -> crate::look::Palette {
+        let (dark, light) = crate::look::seeds(choice, self.accent());
+        crate::look::palette(&dark, &light)
+    }
+
     pub fn spec(&self) -> Spec {
         let manifest = &self.manifest;
         let colors = &manifest.colors;
@@ -1148,6 +1165,33 @@ radius = "50%"
 
     fn problems(result: Result<Pack, Problems>) -> String {
         result.expect_err("should be refused").to_string()
+    }
+
+    #[test]
+    fn a_pack_suggests_its_accent_as_a_named_colour() {
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert_eq!(plain.accent(), None);
+        assert_eq!(
+            plain.palette("character"),
+            crate::look::palette("#5fd6e6", "#5fd6e6")
+        );
+        let manifest = TINY.replace(
+            "[face]",
+            "[colors]\naccent = \"#4b5bd6\"\n\n[colors.light]\naccent = \"#333399\"\n\n[face]",
+        );
+        let pack = Pack::parse("blob", &manifest, BTreeMap::new(), false).unwrap();
+        assert_eq!(pack.accent(), Some(("#4b5bd6", Some("#333399"))));
+        assert_eq!(
+            pack.palette("character"),
+            crate::look::palette("#4b5bd6", "#333399")
+        );
+        assert_eq!(
+            pack.palette("green"),
+            crate::look::palette("#5fd68a", "#5fd68a")
+        );
+        // Anything else is refused like any other colour.
+        let bad = TINY.replace("[face]", "[colors]\naccent = \"red; x: y\"\n\n[face]");
+        assert!(problems(Pack::parse("blob", &bad, BTreeMap::new(), false)).contains("#rrggbb"));
     }
 
     #[test]

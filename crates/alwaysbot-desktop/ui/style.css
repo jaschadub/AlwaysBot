@@ -1,5 +1,11 @@
 :root {
-  --eye: #5fd6e6;
+  /* The accent and its tints; theme.js replaces them with the user's
+     choice, worked out in Rust (alwaysbot-core look.rs) so that text on
+     them stays readable. The eyes rest in the accent's glow. */
+  --glow: #5fd6e6;
+  --you: #37707b;
+  --on-accent: #0e2023;
+  --eye: var(--glow);
   --head: #16181f;
   --edge: rgb(255 255 255 / 55%);
   --panel: #1d2029;
@@ -588,7 +594,7 @@ input:focus-visible {
 }
 #log li.you {
   align-self: flex-end;
-  background: #2f6f7a;
+  background: var(--you);
 }
 #log li.bot {
   align-self: flex-start;
@@ -608,7 +614,8 @@ input:focus-visible {
   color: var(--dim);
   font-size: 11px;
 }
-/* An answer from outside this computer stands out. */
+/* An answer from outside this computer stands out, in amber whatever the
+   accent: no colour choice can hide it. */
 #log li.origin.away {
   color: #e0a43a;
 }
@@ -683,7 +690,7 @@ input:focus-visible {
   border: 0;
   border-radius: 10px;
   background: var(--accent);
-  color: #10222a;
+  color: var(--on-accent);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -696,7 +703,9 @@ input:focus-visible {
   --panel: #f8f9fc;
   --text: #1d2130;
   --dim: #5d6474;
-  --accent: #128596;
+  --accent: #136f7c;
+  --you: #d7f5f9;
+  --on-accent: #ffffff;
   --edge: rgb(30 34 44 / 45%);
   color-scheme: light;
 }
@@ -726,9 +735,6 @@ input:focus-visible {
 :root[data-theme="light"] #chat {
   box-shadow: 0 2px 10px rgb(0 0 0 / 20%);
 }
-:root[data-theme="light"] #log li.you {
-  background: #cfeef2;
-}
 :root[data-theme="light"] #log li.bot {
   background: #e7e9ef;
 }
@@ -746,12 +752,6 @@ input:focus-visible {
 :root[data-theme="light"] #suggest li[aria-selected="true"],
 :root[data-theme="light"] #suggest li:hover {
   background: #e7e9ef;
-}
-:root[data-theme="light"] #suggest .name {
-  color: #1f7f8c;
-}
-:root[data-theme="light"] #send {
-  color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -27,6 +27,7 @@
     "quiet_hours",
     "permissions",
     "character",
+    "theme",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -257,7 +258,17 @@
     const theme = document.documentElement.dataset.theme ?? "dark";
     // The pack is no secret; "*" because the app's pages may have an opaque
     // origin. Replies are trusted by where they come from, not by origin.
-    preview.contentWindow.postMessage({ spec: previewSpec, theme }, "*");
+    preview.contentWindow.postMessage({ spec: previewSpec, theme, glow: currentGlow() }, "*");
+  }
+
+  const currentGlow = () =>
+    document.documentElement.style.getPropertyValue("--glow").trim() || undefined;
+
+  // A new accent: the preview's eyes take its glow without starting over.
+  function sendGlow() {
+    if (!previewReady) return;
+    const theme = document.documentElement.dataset.theme ?? "dark";
+    preview.contentWindow.postMessage({ theme, glow: currentGlow() }, "*");
   }
 
   function showCharacter() {
@@ -294,8 +305,69 @@
     broken.hidden = choices.broken_characters.length === 0;
   }
 
+  // ---- Light or dark and the accent. A choice shows in this window at
+  // once; the other windows change when it is saved.
+  let accents = [];
+  function fillAccents(list) {
+    accents = list;
+    const box = byId("accents");
+    box.replaceChildren();
+    for (const accent of list) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "accent";
+      input.value = accent.value;
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.dataset.accent = accent.value;
+      label.append(input, swatch, accent.label);
+      box.append(label);
+    }
+  }
+
+  function readAccent() {
+    return form.querySelector('input[name="accent"]:checked')?.value ?? "character";
+  }
+
+  function showAccent(value) {
+    const known = form.querySelector(`input[name="accent"][value="${CSS.escape(value)}"]`);
+    // A colour from a newer version: nothing is ticked, and it is kept.
+    for (const input of form.querySelectorAll('input[name="accent"]')) input.checked = false;
+    if (known) known.checked = true;
+  }
+
+  // Swatches in the colours of the theme the window shows; the character's
+  // own from the character picked above.
+  function paintSwatches(theme, characterTints) {
+    for (const swatch of form.querySelectorAll(".swatch")) {
+      const accent = accents.find((a) => a.value === swatch.dataset.accent);
+      const colour = accent?.value === "character" ? characterTints?.accent : accent?.[theme];
+      if (colour) swatch.style.setProperty("--swatch", colour);
+    }
+  }
+
+  async function previewLook() {
+    const character = byId("character").value;
+    const theme = byId("theme").value || "system";
+    try {
+      const [look, own] = await Promise.all([
+        invoke("preview_look", { theme, accent: readAccent(), character }),
+        invoke("preview_look", { theme, accent: "character", character }),
+      ]);
+      window.alwaysbotPreviewing = true;
+      window.alwaysbotLook(look);
+      sendGlow();
+      paintSwatches(look.theme, own.palette[look.theme]);
+    } catch (error) {
+      console.error("preview_look", error);
+    }
+  }
+
   function fill(page) {
     personas = page.choices.personas;
+    addChoices(byId("theme"), page.choices.themes);
+    fillAccents(page.choices.accents);
     addOptions(byId("brain"), page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
@@ -355,6 +427,8 @@
     showActivity();
     showCharacter();
     showTextOnly();
+    showAccent(settings.accent);
+    previewLook();
   }
 
   // With text only on, the voice's own options do not matter.
@@ -371,6 +445,7 @@
     for (const id of TEXT) settings[id] = byId(id).value;
     for (const id of CHECKS) settings[id] = byId(id).checked;
     for (const key of Object.values(AGENTS)) settings[`${key}_model`] = readModel(key);
+    settings.accent = form.querySelector('input[name="accent"]:checked')?.value ?? loaded?.accent ?? "character";
     return settings;
   }
 
@@ -382,7 +457,12 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
-  byId("character").addEventListener("change", showCharacter);
+  byId("character").addEventListener("change", () => {
+    showCharacter();
+    previewLook();
+  });
+  byId("theme").addEventListener("change", previewLook);
+  byId("accents").addEventListener("change", previewLook);
   byId("text_only").addEventListener("change", showTextOnly);
   for (const id of ["brain", "fallback"]) {
     byId(id).addEventListener("change", () => {
@@ -401,6 +481,7 @@
     save.disabled = true;
     try {
       const switched = await invoke("save_settings", { settings: read(), loaded });
+      window.alwaysbotPreviewing = false;
       await refresh();
       say(switched ? "Saved. Restart Symbiont for the new permissions." : "Saved.");
     } catch (error) {
@@ -424,6 +505,10 @@
     showValues(values);
     loaded = page.settings;
   }
+
+  // The desktop turned light or dark: show the window's choice in the new
+  // theme.
+  listen("look", () => previewLook());
 
   listen("config-changed", () => {
     refresh()

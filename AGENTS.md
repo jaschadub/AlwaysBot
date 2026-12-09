@@ -312,6 +312,13 @@ Check current model listings before changing the default; they move fast.
 - `theme.rs` reads light or dark from `org.gnome.desktop.interface` through
   GIO, follows changes, and the pages get it through `ui/theme.js`
   (`data-theme` on the root; light styles at the end of each style sheet).
+  `bot.theme` can pin light or dark. The accent (`bot.accent`: a preset or
+  `character`, the pack's `accent` named colour) becomes tints in
+  `alwaysbot-core/src/look.rs`, which tests that text on them keeps 4.5:1
+  in both themes for every preset and any pack colour; `theme.js` sets them
+  as `--accent`, `--on-accent`, `--you` and `--glow` (the eyes' rest
+  colour). Style sheets use those variables, never a fixed accent. The
+  amber "left this computer" label is never tinted.
 - `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
   --talk` and friends reach the running face, and a second start shows the
   first. On Wayland the app does not register the global hotkey (it would
