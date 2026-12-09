@@ -99,6 +99,122 @@ body.pet-page {
   }
 }
 
+/* Signs AlwaysBot draws for every character (character.js placeCues), so
+   what the bot is doing never depends on the pack. Listening: sound arcs
+   come in toward the face from both sides. Working on an answer: three
+   dots by its head take turns. They sit just outside the pet's box and
+   grow with the pet size. */
+#pet .cue {
+  position: absolute;
+  display: none;
+  pointer-events: none;
+  color: var(--glow);
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 70%));
+}
+:root[data-theme="light"] #pet .cue {
+  color: var(--accent);
+  filter: drop-shadow(0 0 1px rgb(255 255 255 / 90%));
+}
+#pet.mood-listening:not(.act-sleep) .cue.hear,
+#pet.mood-thinking:not(.act-sleep) .cue.busy {
+  display: block;
+}
+#pet .cue.hear {
+  top: calc(var(--face-mid, 50%) - 13px);
+  width: 22px;
+  height: 26px;
+}
+#pet .cue.hear.left {
+  right: calc(100% + 1px);
+}
+#pet .cue.hear.right {
+  left: calc(100% + 1px);
+}
+#pet .cue.hear span {
+  position: absolute;
+  top: 50%;
+  border: 3px solid transparent;
+  border-radius: 50%;
+  opacity: 0;
+  animation: cue-hear 1.2s ease-in infinite;
+}
+/* Arcs round the face: the outer one first, so the sound travels in. */
+#pet .cue.hear span:nth-child(1) {
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  animation-delay: 0.6s;
+}
+#pet .cue.hear span:nth-child(2) {
+  width: 26px;
+  height: 26px;
+  margin-top: -13px;
+  animation-delay: 0.3s;
+}
+#pet .cue.hear span:nth-child(3) {
+  width: 38px;
+  height: 38px;
+  margin-top: -19px;
+}
+#pet .cue.hear.right span {
+  right: 100%;
+  margin-right: -2px;
+  translate: 50% 0;
+  border-right-color: currentColor;
+}
+#pet .cue.hear.left span {
+  left: 100%;
+  margin-left: -2px;
+  translate: -50% 0;
+  border-left-color: currentColor;
+}
+@keyframes cue-hear {
+  0% {
+    opacity: 0;
+  }
+  25% {
+    opacity: 1;
+  }
+  70%,
+  100% {
+    opacity: 0;
+  }
+}
+#pet .cue.busy {
+  left: calc(100% + 3px);
+  top: calc(var(--face-top, 0px) - 6px);
+  display: none;
+  gap: 3px;
+}
+#pet.mood-thinking:not(.act-sleep) .cue.busy {
+  display: flex;
+}
+#pet .cue.busy span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: cue-busy 0.9s ease-in-out infinite;
+}
+#pet .cue.busy span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+#pet .cue.busy span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+@keyframes cue-busy {
+  0%,
+  60%,
+  100% {
+    translate: 0 0;
+    opacity: 0.45;
+  }
+  30% {
+    translate: 0 -5px;
+    opacity: 1;
+  }
+}
+
 /* A part: placed, sized and colored by its pack. */
 #pet .part {
   position: absolute;

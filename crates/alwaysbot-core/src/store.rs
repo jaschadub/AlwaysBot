@@ -419,6 +419,16 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
             LICENSES.join(", ")
         ));
     }
+    // Every character in the store must show at a glance whether the bot
+    // is listening, speaking or working.
+    let missing = pack.states.missing();
+    if !missing.is_empty() {
+        problems.push(format!(
+            "give it a look of its own while {} in {} (see \"Show what the bot is doing\" in SKILL.md)",
+            missing.join(", "),
+            crate::states::STATES
+        ));
+    }
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
@@ -715,9 +725,14 @@ mod tests {
         )
         .expect("write");
         fs::write(kitten.join("notes.txt"), "hello").expect("stray");
+        fs::remove_file(kitten.join(crate::states::STATES)).expect("no looks");
         let problems = build_index(store.path()).expect_err("refused").join("\n");
         assert!(problems.contains("not one the store takes"), "{problems}");
         assert!(problems.contains("notes.txt"), "{problems}");
+        assert!(
+            problems.contains("while listening, speaking, working in states.toml"),
+            "{problems}"
+        );
     }
 
     #[test]

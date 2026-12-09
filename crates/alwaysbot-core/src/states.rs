@@ -137,6 +137,17 @@ impl StatesFile {
             .filter_map(|(name, look)| look.as_ref().map(|look| (name, look)))
     }
 
+    /// The states the file gives no look of its own. AlwaysBot's own signs
+    /// still show for them; the store wants all three.
+    pub fn missing(&self) -> Vec<&'static str> {
+        NAMES
+            .into_iter()
+            .zip([&self.listening, &self.speaking, &self.working])
+            .filter(|(_, look)| look.is_none())
+            .map(|(name, _)| name)
+            .collect()
+    }
+
     /// What the page needs, given each part's name and the color name it
     /// is filled with, if any.
     pub fn spec(&self, fills: &[(&str, Option<&str>)]) -> StatesSpec {

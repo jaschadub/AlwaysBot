@@ -1,0 +1,89 @@
+# How this character shows what the bot is doing. AlwaysBot also draws its
+# own signs beside every character (sound arcs while listening, dots while
+# working); these looks add the character's body language. Versions of
+# AlwaysBot from before state looks ignore this file.
+
+[listening]
+seconds = 1.6
+
+[[listening.poses]]
+at = 0
+body = { turn = -3 }
+parts.shell = { turn = -8, move = [1, 0] }
+parts.claw-left = { turn = -14 }
+parts.claw-right = { turn = -10 }
+
+[[listening.poses]]
+at = 0.5
+body = { turn = -3 }
+parts.shell = { turn = -11, move = [1, 0] }
+parts.claw-left = { turn = -20 }
+parts.claw-right = { turn = -10 }
+
+[[listening.poses]]
+at = 1
+body = { turn = -3 }
+parts.shell = { turn = -8, move = [1, 0] }
+parts.claw-left = { turn = -14 }
+parts.claw-right = { turn = -10 }
+
+[speaking]
+seconds = 0.6
+
+[[speaking.poses]]
+at = 0
+parts.shell = { turn = 0, move = [0, 0] }
+parts.claw-right = { turn = 0 }
+parts.claw-left = { turn = 0 }
+
+[[speaking.poses]]
+at = 0.5
+ease = "out"
+body = { move = [0, -1] }
+parts.shell = { turn = 3, move = [0, -2] }
+parts.claw-right = { turn = 14 }
+parts.claw-left = { turn = -10 }
+
+[[speaking.poses]]
+at = 1
+parts.shell = { turn = 0, move = [0, 0] }
+parts.claw-right = { turn = 0 }
+parts.claw-left = { turn = 0 }
+
+[working]
+seconds = 1.2
+
+[[working.poses]]
+at = 0
+body = { turn = -1.5 }
+parts.shell = { turn = 7 }
+parts.claw-right = { turn = 0 }
+parts.claw-left = { turn = 20 }
+
+[[working.poses]]
+at = 0.25
+body = { turn = 0 }
+parts.shell = { turn = 8 }
+parts.claw-right = { turn = -20 }
+parts.claw-left = { turn = 0 }
+
+[[working.poses]]
+at = 0.5
+body = { turn = 1.5 }
+parts.shell = { turn = 9 }
+parts.claw-right = { turn = 0 }
+parts.claw-left = { turn = 20 }
+
+[[working.poses]]
+at = 0.75
+body = { turn = 0 }
+parts.shell = { turn = 8 }
+parts.claw-right = { turn = -20 }
+parts.claw-left = { turn = 0 }
+
+[[working.poses]]
+at = 1
+body = { turn = -1.5 }
+parts.shell = { turn = 7 }
+parts.claw-right = { turn = 0 }
+parts.claw-left = { turn = 20 }

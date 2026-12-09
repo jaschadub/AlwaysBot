@@ -1,0 +1,99 @@
+# How this character shows what the bot is doing. AlwaysBot also draws its
+# own signs beside every character (sound arcs while listening, dots while
+# working); these looks add the character's body language. Versions of
+# AlwaysBot from before state looks ignore this file.
+
+[listening]
+seconds = 1.6
+eyes = "#3ee6a8"
+
+[[listening.poses]]
+at = 0
+body = { turn = -3 }
+parts.head = { turn = -8, move = [1, 0] }
+parts.antenna = { turn = -16, move = [-4, 1] }
+parts.arm-left = { turn = 150, move = [2, -2] }
+
+[[listening.poses]]
+at = 0.5
+body = { turn = -3 }
+parts.head = { turn = -11, move = [1, 0] }
+parts.antenna = { turn = -22, move = [-4, 1] }
+parts.arm-left = { turn = 156, move = [2, -2] }
+
+[[listening.poses]]
+at = 1
+body = { turn = -3 }
+parts.head = { turn = -8, move = [1, 0] }
+parts.antenna = { turn = -16, move = [-4, 1] }
+parts.arm-left = { turn = 150, move = [2, -2] }
+
+[speaking]
+seconds = 0.6
+
+[[speaking.poses]]
+at = 0
+parts.head = { turn = 0, move = [0, 0] }
+parts.antenna = { turn = 0, move = [0, 0] }
+parts.arm-right = { turn = 0 }
+parts.arm-left = { turn = 0 }
+
+[[speaking.poses]]
+at = 0.5
+ease = "out"
+body = { move = [0, -1] }
+parts.head = { turn = 3, move = [0, -2] }
+parts.antenna = { turn = 10, move = [1, -2] }
+parts.arm-right = { turn = -45 }
+parts.arm-left = { turn = 25 }
+
+[[speaking.poses]]
+at = 1
+parts.head = { turn = 0, move = [0, 0] }
+parts.antenna = { turn = 0, move = [0, 0] }
+parts.arm-right = { turn = 0 }
+parts.arm-left = { turn = 0 }
+
+[working]
+seconds = 1.2
+eyes = "#ffb547"
+
+[[working.poses]]
+at = 0
+body = { turn = -1.5 }
+parts.head = { turn = 7 }
+parts.antenna = { turn = 20, move = [6, 1] }
+parts.arm-right = { turn = -130 }
+parts.leg-right = { turn = 0 }
+
+[[working.poses]]
+at = 0.25
+body = { turn = 0 }
+parts.head = { turn = 8 }
+parts.antenna = { turn = 0, move = [0, 1] }
+parts.arm-right = { turn = -138 }
+parts.leg-right = { turn = -10 }
+
+[[working.poses]]
+at = 0.5
+body = { turn = 1.5 }
+parts.head = { turn = 9 }
+parts.antenna = { turn = -20, move = [-6, 1] }
+parts.arm-right = { turn = -130 }
+parts.leg-right = { turn = 0 }
+
+[[working.poses]]
+at = 0.75
+body = { turn = 0 }
+parts.head = { turn = 8 }
+parts.antenna = { turn = 0, move = [0, 1] }
+parts.arm-right = { turn = -138 }
+parts.leg-right = { turn = -10 }
+
+[[working.poses]]
+at = 1
+body = { turn = -1.5 }
+parts.head = { turn = 7 }
+parts.antenna = { turn = 20, move = [6, 1] }
+parts.arm-right = { turn = -130 }
+parts.leg-right = { turn = 0 }

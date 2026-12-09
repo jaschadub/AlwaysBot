@@ -117,6 +117,7 @@
     else pet.style.removeProperty("--eye");
     if (area.mouth) pet.style.setProperty("--mouth", area.mouth);
     else pet.style.removeProperty("--mouth");
+    placeCues(pet, spec);
     if (float) {
       pet.style.setProperty("--float-bob", px(float.bob));
       pet.style.setProperty("--float-seconds", `${float.seconds}s`);
@@ -138,6 +139,39 @@
     if (area.mouth_shape === "cat") classes.push("cat-mouth");
     if (float) classes.push("floats");
     return classes.join(" ");
+  }
+
+  // The signs AlwaysBot draws beside every character, whatever the pack:
+  // sound arcs coming in at both sides of its face while it listens, and
+  // three dots by its head while it works on an answer (pet.css shows them
+  // by mood). They sit just outside the pet's box, at the face's height,
+  // so they never cover the drawing.
+  function placeCues(pet, spec) {
+    pet.querySelectorAll(".cue").forEach((cue) => cue.remove());
+    // Where the face is in the pet's box: its part's place plus every
+    // parent's.
+    let top = spec.face.y;
+    let name = spec.face.part;
+    while (name) {
+      const part = spec.parts.find((p) => p.name === name);
+      if (!part) break;
+      top += part.y;
+      name = part.parent;
+    }
+    pet.style.setProperty("--face-mid", px(top + spec.face.height / 2));
+    pet.style.setProperty("--face-top", px(top));
+    for (const side of ["left", "right"]) {
+      const hear = document.createElement("div");
+      hear.className = `cue hear ${side}`;
+      hear.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < 3; i++) hear.append(document.createElement("span"));
+      pet.append(hear);
+    }
+    const busy = document.createElement("div");
+    busy.className = "cue busy";
+    busy.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 3; i++) busy.append(document.createElement("span"));
+    pet.append(busy);
   }
 
   // Acts where the pet is up and moving about. A bot that has been left alone
