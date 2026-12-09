@@ -263,6 +263,9 @@ impl App {
             }
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
             ReplyEvent::Card(card) => self.note(card.line()),
+            ReplyEvent::Remind { when, what } => self.note(format!(
+                "reminders ring only in the desktop app; not set: {when} {what}"
+            )),
             ReplyEvent::Sheet(title) => {
                 self.streaming = false;
                 self.note(format!("Info Sheet: {title}"));

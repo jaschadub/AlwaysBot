@@ -1,10 +1,12 @@
-//! Simple reminders: "remind me in 20 minutes to stretch", "remind me at
-//! 3pm to call Sam". Understood here, without a model, kept in a file so
+//! Simple reminders, alarms and timers: "remind me in 20 minutes to
+//! stretch", "set an alarm for 2pm", "remind me 2pm take walk". Understood
+//! here, without a model where the words allow (the model can hand one
+//! over with a `[remind: when | what]` tag otherwise), kept in a file so
 //! they outlast a restart, and handed over as envelopes when they are due.
 
 use std::path::Path;
 
-use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Timelike};
+use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
 
 /// Longest reminder text kept.
@@ -40,6 +42,10 @@ impl Reminder {
 pub struct Reminders {
     #[serde(default)]
     pub waiting: Vec<Reminder>,
+    /// A question about a missing piece and when it was asked (seconds
+    /// since 1970). Kept in memory only.
+    #[serde(skip)]
+    pub asking: Option<(Missing, i64)>,
 }
 
 impl Reminders {
@@ -82,6 +88,23 @@ impl Reminders {
         self.waiting.iter().filter(move |r| r.due <= now)
     }
 
+    /// Gives a waiting reminder its text. False when it is gone.
+    pub fn rename(&mut self, id: u64, text: &str) -> bool {
+        match self.waiting.iter_mut().find(|r| r.id == id) {
+            Some(reminder) => {
+                reminder.text = text.to_string();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The open question, if it was asked lately; an old one is dropped.
+    pub fn take_asking(&mut self, now: i64) -> Option<Missing> {
+        let (missing, since) = self.asking.take()?;
+        (now - since <= ASKING_SECONDS).then_some(missing)
+    }
+
     /// Takes a reminder away (it was read).
     pub fn remove(&mut self, id: u64) -> Option<Reminder> {
         let at = self.waiting.iter().position(|r| r.id == id)?;
@@ -89,27 +112,96 @@ impl Reminders {
     }
 }
 
+/// What kind of thing was asked for. They are all kept and handed over the
+/// same way; only the words around them differ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Reminder,
+    Alarm,
+    Timer,
+}
+
+impl Kind {
+    /// "reminder", "alarm", "timer".
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Reminder => "reminder",
+            Kind::Alarm => "alarm",
+            Kind::Timer => "timer",
+        }
+    }
+
+    /// The question asked when only the time is missing.
+    pub fn when_question(self) -> &'static str {
+        match self {
+            Kind::Reminder => "When should I remind you?",
+            Kind::Alarm => "What time should the alarm go off?",
+            Kind::Timer => "How long should the timer run?",
+        }
+    }
+}
+
 /// What the user asked about reminders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Asked {
-    /// Set one: when, and what.
-    Set { due: DateTime<Local>, text: String },
-    /// "remind me ..." that could not be understood; says how to put it.
-    Unclear(String),
+    /// Set one: when, and what ([`NO_TEXT`] when nothing was said).
+    Set {
+        due: DateTime<Local>,
+        text: String,
+        kind: Kind,
+    },
+    /// A reminder, alarm or timer was asked for, but the time is missing or
+    /// cannot be used (`why` says so). Ask for the time only; `text` is
+    /// what to remind of, possibly empty.
+    NeedWhen {
+        text: String,
+        kind: Kind,
+        why: Option<String>,
+    },
     /// "what are my reminders"
     List,
     /// "cancel my reminders", "forget my reminders"
     CancelAll,
 }
 
+/// The piece of a request still missing, kept between two messages so a
+/// short answer ("at 2", "take a walk") finishes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Missing {
+    /// The time, for a reminder of this text (possibly empty).
+    When { text: String, kind: Kind },
+    /// What a reminder that is already set is for.
+    What { id: u64 },
+}
+
+/// A short answer to the question for a [`Missing`] piece.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Answer {
+    /// The time came: set it.
+    Set {
+        due: DateTime<Local>,
+        text: String,
+        kind: Kind,
+    },
+    /// The time came but cannot be used; ask again.
+    Again { why: String },
+    /// The reminder with this id is for this.
+    Named { id: u64, text: String },
+    /// "never mind": nothing is set.
+    Dropped,
+}
+
+/// How long a question about a missing piece stays open.
+pub const ASKING_SECONDS: i64 = 180;
+
 /// Reads a message for a reminder. `None` when it is not about reminders.
 pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
-    let lower = text.trim().to_lowercase();
-    let lower = lower.trim_end_matches(['.', '!', '?']).trim();
-    let words = without_opening(lower);
+    let lower = tidy(text);
+    let words = without_opening(&lower);
     let words = words
         .trim_end_matches(", please")
-        .trim_end_matches(" please");
+        .trim_end_matches(" please")
+        .trim();
     if matches!(
         words,
         "what are my reminders"
@@ -119,6 +211,11 @@ pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
             | "my reminders"
             | "reminders"
             | "any reminders"
+            | "what alarms do i have"
+            | "what are my alarms"
+            | "my alarms"
+            | "what timers do i have"
+            | "my timers"
     ) {
         return Some(Asked::List);
     }
@@ -130,32 +227,242 @@ pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
             | "forget my reminders"
             | "clear my reminders"
             | "delete my reminders"
+            | "cancel my alarms"
+            | "cancel my alarm"
+            | "cancel the alarm"
+            | "cancel my timer"
+            | "cancel the timer"
+            | "cancel my timers"
     ) {
         return Some(Asked::CancelAll);
     }
-    let rest = asked_for(words)?;
-    let rest = rest.as_str();
-    Some(match when_and_what(rest, now) {
-        Some((due, _)) if due <= now => Asked::Unclear(format!(
-            "{} has passed already; say another time",
-            due.format("%-I:%M %p")
-        )),
-        Some((due, _)) if due - now > Duration::days(MAX_AHEAD_DAYS) => {
-            Asked::Unclear(format!("I keep reminders for up to {MAX_AHEAD_DAYS} days"))
+    let (kind, strong, rest) = asked_for(words)?;
+    match when_and_what(&rest, now) {
+        Some((due, what)) => Some(checked(due, text, &what, kind, now)),
+        // "remind me to stretch", "set an alarm": only the time is missing.
+        None if strong => Some(Asked::NeedWhen {
+            text: what_only(text, &rest),
+            kind,
+            why: None,
+        }),
+        // "ping me ..." with no time in it is not a request.
+        None => None,
+    }
+}
+
+/// A short answer to the question asked for a missing piece: "at 2",
+/// "in 20 minutes", "2 p.m.", or for a reminder's text "take a walk".
+/// `None` when the message is not such an answer; it then goes on as an
+/// ordinary message.
+pub fn answer(missing: &Missing, text: &str, now: DateTime<Local>) -> Option<Answer> {
+    let lower = tidy(text);
+    let words = without_opening(&lower)
+        .trim_end_matches(" please")
+        .trim_end_matches(" thanks")
+        .trim_end_matches(',')
+        .trim();
+    if matches!(
+        words,
+        "never mind"
+            | "nevermind"
+            | "forget it"
+            | "cancel"
+            | "cancel it"
+            | "no"
+            | "nope"
+            | "no thanks"
+            | "don't"
+            | "stop"
+    ) {
+        return Some(Answer::Dropped);
+    }
+    match missing {
+        Missing::When { text: what, kind } => {
+            let words = words
+                .strip_prefix("make it ")
+                .or_else(|| words.strip_prefix("how about "))
+                .or_else(|| words.strip_prefix("um "))
+                .unwrap_or(words);
+            // A whole time, and perhaps what it is for: "2pm to walk".
+            let (due, more) = match when_from(words, now, true) {
+                Some(due) => (due, String::new()),
+                None => when_and_what(words, now)?,
+            };
+            let what = if what.is_empty() {
+                original_case(text, &more)
+            } else {
+                what.clone()
+            };
+            Some(
+                match checked(due, &what, &what.to_lowercase(), *kind, now) {
+                    Asked::Set { due, text, kind } => Answer::Set { due, text, kind },
+                    Asked::NeedWhen { why, .. } => Answer::Again {
+                        why: why.unwrap_or_default(),
+                    },
+                    _ => return None,
+                },
+            )
         }
-        Some((due, what)) if what.is_empty() => Asked::Set {
-            due,
-            text: NO_TEXT.to_string(),
-        },
-        Some((due, what)) => Asked::Set {
-            due,
-            text: clean(&original_case(text, &what)),
-        },
-        None => Asked::Unclear(
-            "say it like \"remind me in 20 minutes to stretch\" or \"remind me at 3pm to call Sam\""
-                .to_string(),
-        ),
+        Missing::What { id } => {
+            if words.is_empty()
+                || text.contains('?')
+                || text.trim_start().starts_with('/')
+                || words.split_whitespace().count() > 12
+            {
+                return None;
+            }
+            let first = words.split_whitespace().next().unwrap_or("");
+            if matches!(
+                first,
+                "what"
+                    | "when"
+                    | "where"
+                    | "who"
+                    | "why"
+                    | "how"
+                    | "is"
+                    | "are"
+                    | "can"
+                    | "could"
+                    | "do"
+                    | "does"
+                    | "will"
+                    | "would"
+                    | "should"
+                    | "tell"
+                    | "show"
+                    | "open"
+                    | "play"
+                    | "hey"
+            ) {
+                return None;
+            }
+            let what = ["it's to ", "it is to ", "to ", "that ", "about ", "for "]
+                .iter()
+                .find_map(|p| words.strip_prefix(p))
+                .unwrap_or(words);
+            let text = clean(&original_case(text, what));
+            (!text.is_empty()).then_some(Answer::Named { id: *id, text })
+        }
+    }
+}
+
+/// Reads a reminder the model asked for with a `[remind: when | what]`
+/// tag, where `when` is a time like "14:00", "2pm", "tomorrow 9:00", "in 20
+/// minutes" or "2026-03-10 14:00". Says why when it cannot be set.
+pub fn from_model(
+    when: &str,
+    what: &str,
+    now: DateTime<Local>,
+) -> Result<(DateTime<Local>, String), String> {
+    let when_lower = tidy(when);
+    let due = dated(&when_lower, now)
+        .or_else(|| twenty_four_hour(&when_lower, now))
+        .or_else(|| when_from(&when_lower, now, true))
+        .ok_or_else(|| format!("I could not read the time \"{}\"", clean(when)))?;
+    match checked(due, what, &what.to_lowercase(), Kind::Reminder, now) {
+        Asked::Set { due, text, .. } => Ok((due, text)),
+        Asked::NeedWhen { why, .. } => Err(why.unwrap_or_default()),
+        _ => Err("that time cannot be used".to_string()),
+    }
+}
+
+/// "14:00" from the model is a 24-hour time: today, or tomorrow once it
+/// has passed (never "2 in the afternoon" for "02:00").
+fn twenty_four_hour(when: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    let (h, m) = when.split_once(':')?;
+    if h.is_empty() || h.len() > 2 || m.len() != 2 {
+        return None;
+    }
+    let time = NaiveTime::from_hms_opt(h.parse().ok()?, m.parse().ok()?, 0)?;
+    let due = Local
+        .from_local_datetime(&now.date_naive().and_time(time))
+        .earliest()?;
+    Some(if due <= now {
+        due + Duration::days(1)
+    } else {
+        due
     })
+}
+
+/// "2026-03-10 14:00" or "2026-03-10T14:00".
+fn dated(when: &str, _now: DateTime<Local>) -> Option<DateTime<Local>> {
+    let when = when.replace('t', " ");
+    let (day, time) = when.split_once(' ')?;
+    let day = chrono::NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d").ok()?;
+    let (time, ..) = clock_time(time.trim())?;
+    Local.from_local_datetime(&day.and_time(time)).earliest()
+}
+
+/// Turns a time and the words for what into an answer: set, or ask for
+/// another time when this one has passed or is too far ahead.
+fn checked(
+    due: DateTime<Local>,
+    original: &str,
+    what: &str,
+    kind: Kind,
+    now: DateTime<Local>,
+) -> Asked {
+    let text = if what.trim().is_empty() {
+        String::new()
+    } else {
+        clean(&original_case(original, what))
+    };
+    let why = if due <= now {
+        Some(format!("{} has passed already", due.format("%-I:%M %p")))
+    } else if due - now > Duration::days(MAX_AHEAD_DAYS) {
+        Some(format!("I keep reminders for up to {MAX_AHEAD_DAYS} days"))
+    } else {
+        None
+    };
+    match why {
+        Some(why) => Asked::NeedWhen {
+            text,
+            kind,
+            why: Some(why),
+        },
+        None => Asked::Set {
+            due,
+            text: if text.is_empty() {
+                NO_TEXT.to_string()
+            } else {
+                text
+            },
+            kind,
+        },
+    }
+}
+
+/// What to remind of when no time was found: "to stretch" -> "stretch".
+fn what_only(original: &str, rest: &str) -> String {
+    let what = ["to ", "that ", "about ", "for "]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p))
+        .unwrap_or(rest)
+        .trim();
+    if what.is_empty() {
+        String::new()
+    } else {
+        clean(&original_case(original, what))
+    }
+}
+
+/// Lower case, end punctuation off, and "2.30" read as "2:30". Commas are
+/// kept apart from the time they follow.
+fn tidy(text: &str) -> String {
+    let lower = text.trim().to_lowercase();
+    let lower = lower.trim_end_matches(['.', '!', '?']).trim();
+    let chars: Vec<char> = lower.chars().collect();
+    let mut out = String::with_capacity(lower.len());
+    for (i, c) in chars.iter().enumerate() {
+        let digit = |j: usize| chars.get(j).is_some_and(|c| c.is_ascii_digit());
+        if *c == '.' && i > 0 && digit(i - 1) && digit(i + 1) && digit(i + 2) && !digit(i + 3) {
+            out.push(':');
+        } else {
+            out.push(*c);
+        }
+    }
+    out
 }
 
 /// Takes off what people put before a request: "hey", "please", "can
@@ -170,12 +477,24 @@ fn without_opening(text: &str) -> &str {
             "ok",
             "okay",
             "so",
+            "um",
+            "uh",
             "please",
             "can you",
             "could you",
             "would you",
             "will you",
             "you",
+            "i want you to",
+            "i need you to",
+            "i'd like you to",
+            "i would like you to",
+            "i want to",
+            "i'd like to",
+            "i would like to",
+            "i need",
+            "i want",
+            "go ahead and",
         ] {
             if let Some(rest) = words.strip_prefix(opening) {
                 if rest.is_empty() || rest.starts_with([' ', ',']) {
@@ -195,37 +514,69 @@ fn without_opening(text: &str) -> &str {
     }
 }
 
-/// What follows "remind me", "set a reminder", "add a reminder" and the
-/// like: "in 20 minutes to stretch". `None` when it is not such a request.
-fn asked_for(words: &str) -> Option<String> {
-    for opening in [
-        "remind me",
-        "set a reminder",
-        "set me a reminder",
-        "add a reminder",
-        "make a reminder",
-        "create a reminder",
-        "set up a reminder",
-        "new reminder",
-        "reminder",
+/// Finds a request for a reminder, alarm or timer: "remind me ...", "set
+/// an alarm for ...", "timer 10 minutes", "wake me up at 7". Returns its
+/// kind, whether it is plainly such a request even without a time, and
+/// what follows ("in 20 minutes to stretch").
+fn asked_for(words: &str) -> Option<(Kind, bool, String)> {
+    let after = |words: &str, opening: &str| -> Option<String> {
+        let rest = words.strip_prefix(opening)?;
+        if rest.is_empty() || rest.starts_with([' ', ':', ',']) {
+            Some(rest.trim_start_matches([':', ',']).trim().to_string())
+        } else {
+            None
+        }
+    };
+    // Verbs that need no noun after them.
+    for (opening, kind, strong) in [
+        ("remind me", Kind::Reminder, true),
+        ("remember to remind me", Kind::Reminder, true),
+        ("don't let me forget", Kind::Reminder, true),
+        ("do not let me forget", Kind::Reminder, true),
+        ("make sure i remember", Kind::Reminder, true),
+        ("wake me up", Kind::Alarm, true),
+        ("wake me", Kind::Alarm, true),
+        ("ping me", Kind::Reminder, false),
+        ("nudge me", Kind::Reminder, false),
+        ("alert me", Kind::Reminder, false),
+        ("let me know", Kind::Reminder, false),
     ] {
-        if let Some(rest) = words.strip_prefix(opening) {
-            if rest.is_empty() || rest.starts_with([' ', ':', ',']) {
-                let rest = rest.trim_start_matches([':', ',']).trim();
-                // "for 3pm" is "at 3pm"; "for tomorrow" stays a day.
-                let rest = match rest.strip_prefix("for ") {
-                    Some(after)
-                        if after.starts_with(|c: char| c.is_ascii_digit())
-                            || after.starts_with("noon")
-                            || after.starts_with("midnight") =>
-                    {
-                        return Some(format!("at {after}"));
-                    }
-                    Some(after) => after,
-                    None => rest,
-                };
-                return Some(rest.to_string());
+        if let Some(rest) = after(words, opening) {
+            return Some((kind, strong, rest));
+        }
+    }
+    // "[set|add|make|create|start|put|schedule] [me|up] [a|an|another] noun".
+    let mut rest = words;
+    let mut verb = false;
+    for v in [
+        "set up", "set", "add", "make", "create", "start", "put in", "put", "schedule", "new",
+    ] {
+        if let Some(r) = rest.strip_prefix(v) {
+            if r.starts_with(' ') {
+                rest = r.trim_start();
+                verb = true;
+                break;
             }
+        }
+    }
+    if verb {
+        for filler in ["me ", "up ", "myself "] {
+            rest = rest.strip_prefix(filler).unwrap_or(rest);
+        }
+    }
+    for article in ["a ", "an ", "another ", "one ", "the "] {
+        rest = rest.strip_prefix(article).unwrap_or(rest);
+    }
+    for (noun, kind) in [
+        ("reminder", Kind::Reminder),
+        ("alarm clock", Kind::Alarm),
+        ("alarm", Kind::Alarm),
+        ("timer", Kind::Timer),
+    ] {
+        if let Some(rest) = after(rest, noun) {
+            // A bare noun ("reminder ...", "alarm ...") is a request only
+            // with a time in it, so "alarm clocks are loud" is not.
+            return Some((kind, verb, rest));
         }
     }
     None
@@ -250,7 +601,10 @@ fn clean(text: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let text = text.trim_end_matches(['.', '!', '?']).to_string();
+    let text = text
+        .trim_end_matches(['.', '!', '?', ','])
+        .trim_end_matches(" please")
+        .to_string();
     if text.chars().count() > MAX_TEXT {
         let cut: String = text.chars().take(MAX_TEXT - 1).collect();
         format!("{cut}…")
@@ -259,37 +613,46 @@ fn clean(text: &str) -> String {
     }
 }
 
-/// Splits "in 20 minutes to stretch" or "to stretch at 3pm" into a time
-/// and what to remind of.
+/// Splits "in 20 minutes to stretch", "2pm today take walk" or "to
+/// stretch at 3pm" into a time and what to remind of (possibly empty).
 fn when_and_what(rest: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
-    // When first: "in 20 minutes to x", "at 3pm to x", "tomorrow at 9 to x".
-    for joiner in [" to ", " that ", " about ", ", ", " "] {
-        let mut from = 0;
-        while let Some(found) = rest[from..].find(joiner) {
-            let at = from + found;
-            let (when, what) = (&rest[..at], &rest[at + joiner.len()..]);
-            if let Some(due) = when_from(when.trim(), now) {
-                let what = what.trim();
-                if !what.is_empty() {
-                    return Some((due, what.to_string()));
-                }
-            }
-            from = at + joiner.len();
-        }
+    let rest = rest.trim().trim_end_matches(',');
+    if rest.is_empty() {
+        return None;
     }
-    // What first: "to stretch in 20 minutes", "to call Sam at 3pm".
-    // Only a time: "set a reminder for 12:18".
-    if let Some(due) = when_from(rest, now) {
+    // Only a time: "for 12:18", "in 10 minutes".
+    if let Some(due) = when_from(rest, now, false) {
         return Some((due, String::new()));
     }
-    let what_first = rest
-        .strip_prefix("to ")
-        .or_else(|| rest.strip_prefix("that "))
-        .or_else(|| rest.strip_prefix("about "))
+    // When first: "in 20 minutes to x", "at 3pm, x", "2pm today take walk".
+    // The longest time wins, so "2pm today" is not "2pm" and "today ...".
+    for joiner in [" to ", " that ", " about ", ", ", " "] {
+        let mut best = None;
+        for (at, _) in rest.match_indices(joiner) {
+            let (when, what) = (&rest[..at], rest[at + joiner.len()..].trim());
+            if what.is_empty() {
+                continue;
+            }
+            if let Some(due) = when_from(when.trim(), now, false) {
+                best = Some((due, what));
+            }
+        }
+        if let Some((due, what)) = best {
+            let what = ["to ", "that ", "about "]
+                .iter()
+                .find_map(|p| what.strip_prefix(p))
+                .unwrap_or(what);
+            return Some((due, what.to_string()));
+        }
+    }
+    // What first: "to stretch in 20 minutes", "take a walk 2pm".
+    let what_first = ["to ", "that ", "about ", "for "]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p))
         .unwrap_or(rest);
     for (at, _) in what_first.match_indices(' ') {
         let (what, when) = (what_first[..at].trim(), what_first[at..].trim());
-        if let Some(due) = when_from(when, now) {
+        if let Some(due) = when_from(when, now, false) {
             if !what.is_empty() {
                 return Some((due, what.to_string()));
             }
@@ -298,30 +661,75 @@ fn when_and_what(rest: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, S
     None
 }
 
-/// "in 20 minutes", "in an hour", "in half an hour", "in 1 hour 30
-/// minutes", "at 3pm", "at 15:30", "tomorrow at 9", "tomorrow", "on
-/// Friday", "Friday at 4pm", "at 4pm on Friday".
-fn when_from(when: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
-    if let Some(span) = when.strip_prefix("in ") {
-        return span_from(span).map(|span| now + span);
+/// "in 20 minutes", "in half an hour", "20 minutes from now", "for 10
+/// minutes", "at 3pm", "2 p.m.", "two thirty pm", "at 15:30", "noon",
+/// "tomorrow at 9", "2pm today", "tomorrow", "on Friday", "Friday at 4pm".
+/// A bare hour ("9") counts only after "at" or when `lenient` (an answer
+/// to "when?"), so "remind me 5 things" holds no time.
+fn when_from(when: &str, now: DateTime<Local>, lenient: bool) -> Option<DateTime<Local>> {
+    let when = when.trim().trim_end_matches(',').trim();
+    if when.is_empty() {
+        return None;
     }
+    for suffix in [" from now", " later"] {
+        if let Some(span) = when.strip_suffix(suffix) {
+            return span_from(span).map(|span| now + span);
+        }
+    }
+    for prefix in ["in ", "after ", "within "] {
+        if let Some(span) = when.strip_prefix(prefix) {
+            return span_from(span).map(|span| now + span);
+        }
+    }
+    // "for 10 minutes" (a timer) or "for 3pm" (a time).
+    if let Some(after) = when.strip_prefix("for ") {
+        if let Some(span) = span_from(after) {
+            return Some(now + span);
+        }
+        return at_time(after, true, now);
+    }
+    // "set a timer 10 minutes"
+    if let Some(span) = span_from(when) {
+        return Some(now + span);
+    }
+    at_time(when, lenient, now)
+}
+
+/// A time of day, a day, or both in either order: "at 3pm", "2pm today",
+/// "tomorrow at 9", "friday 4pm", "at 4pm on friday".
+fn at_time(when: &str, lenient: bool, now: DateTime<Local>) -> Option<DateTime<Local>> {
     let today = now.date_naive();
     let morning = NaiveTime::from_hms_opt(9, 0, 0)?;
-    let (day, time, said) = if let Some(at) = when.strip_prefix("at ") {
-        // "at 3pm", or "at 3pm tomorrow" / "at 3pm on friday".
-        let whole = clock_time(at.trim()).map(|time| (None, time, at));
-        let split = at.match_indices(' ').find_map(|(i, _)| {
-            let time = clock_time(at[..i].trim())?;
-            let day = day_from(at[i..].trim(), today)?;
-            Some((Some(day), time, &at[..i]))
-        });
-        whole.or(split)?
-    } else {
-        match when.split_once(" at ") {
-            Some((day, at)) => (Some(day_from(day, today)?), clock_time(at.trim())?, at),
-            None => (Some(day_from(when, today)?), morning, "9am"),
-        }
+    // A time with "at" in front may be a bare hour; without, it must say
+    // am/pm, have minutes, or be noon or midnight.
+    let time = |words: &str| -> Option<(NaiveTime, bool)> {
+        let words = words.trim();
+        let (words, had_at) = match ["at ", "around ", "about ", "by "]
+            .iter()
+            .find_map(|p| words.strip_prefix(p))
+        {
+            Some(rest) => (rest, true),
+            None => (words, lenient),
+        };
+        let (time, vague, ambiguous) = clock_time(words.trim())?;
+        (had_at || !vague).then_some((time, ambiguous))
     };
+    let found = time(when)
+        .map(|(t, plain)| (None, t, plain))
+        .or_else(|| day_from(when, today).map(|d| (Some(d), morning, false)))
+        .or_else(|| {
+            when.match_indices(' ').find_map(|(i, _)| {
+                let (left, right) = (&when[..i], &when[i..]);
+                if let (Some((t, plain)), Some(d)) = (time(left), day_from(right, today)) {
+                    return Some((Some(d), t, plain));
+                }
+                let (Some(d), Some((t, plain))) = (day_from(left, today), time(right)) else {
+                    return None;
+                };
+                Some((Some(d), t, plain))
+            })
+        });
+    let (day, time, plain) = found?;
     let mut due = Local
         .from_local_datetime(&day.unwrap_or(today).and_time(time))
         .earliest()?;
@@ -329,12 +737,18 @@ fn when_from(when: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
     // 9 tonight when that is still ahead.
     if day.is_none() && due <= now {
         let later = due + Duration::hours(12);
-        let is_bare = !said.contains("am") && !said.contains("pm") && time.hour() < 12;
-        due = if is_bare && later > now {
+        due = if plain && later > now {
             later
         } else {
             due + Duration::days(1)
         };
+    }
+    // "today at 9" said at ten in the morning: nine tonight.
+    if day == Some(today) && due <= now && plain {
+        let later = due + Duration::hours(12);
+        if later > now {
+            due = later;
+        }
     }
     Some(due)
 }
@@ -345,9 +759,12 @@ fn day_from(day: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
     let day = day.trim();
     let day = day.strip_prefix("on ").unwrap_or(day).trim();
     let day = day.strip_prefix("next ").unwrap_or(day);
+    let day = day.strip_prefix("this ").unwrap_or(day);
     match day {
-        "today" | "tonight" => return Some(today),
-        "tomorrow" => return today.succ_opt(),
+        "today" | "tonight" | "this afternoon" | "this evening" | "afternoon" | "evening" => {
+            return Some(today)
+        }
+        "tomorrow" | "tomorrow morning" | "tmrw" | "tomorow" => return today.succ_opt(),
         _ => {}
     }
     use chrono::{Datelike, Weekday};
@@ -366,39 +783,98 @@ fn day_from(day: &str, today: chrono::NaiveDate) -> Option<chrono::NaiveDate> {
     today.checked_add_days(chrono::Days::new(u64::from(ahead)))
 }
 
+/// A number said as a word, up to sixty.
+fn number_word(word: &str) -> Option<i64> {
+    const ONES: [&str; 20] = [
+        "zero",
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+    ];
+    if let Some(n) = ONES.iter().position(|w| *w == word) {
+        return Some(n as i64);
+    }
+    let (tens, ones) = word.split_once('-').unwrap_or((word, ""));
+    let tens = match tens {
+        "twenty" => 20,
+        "thirty" => 30,
+        "forty" => 40,
+        "fifty" => 50,
+        "sixty" => 60,
+        _ => return None,
+    };
+    if ones.is_empty() {
+        return Some(tens);
+    }
+    let ones = ONES
+        .iter()
+        .position(|w| *w == ones)
+        .filter(|n| (1..10).contains(n))?;
+    Some(tens + ones as i64)
+}
+
 fn span_from(span: &str) -> Option<Duration> {
     let span = span.trim();
+    let span = span.strip_prefix("about ").unwrap_or(span);
     match span {
         "a minute" | "one minute" => return Some(Duration::minutes(1)),
-        "half an hour" | "half hour" | "30 min" => return Some(Duration::minutes(30)),
+        "half an hour" | "half hour" | "a half hour" | "30 min" => {
+            return Some(Duration::minutes(30))
+        }
         "an hour" | "one hour" | "a hour" => return Some(Duration::hours(1)),
-        "an hour and a half" | "one and a half hours" => return Some(Duration::minutes(90)),
-        "a quarter of an hour" | "a quarter hour" => return Some(Duration::minutes(15)),
+        "an hour and a half" | "one and a half hours" | "an hour and half" => {
+            return Some(Duration::minutes(90))
+        }
+        "a quarter of an hour" | "a quarter hour" | "quarter of an hour" | "quarter hour" => {
+            return Some(Duration::minutes(15))
+        }
+        "a few minutes" | "a couple minutes" | "a couple of minutes" => {
+            return Some(Duration::minutes(5))
+        }
         _ => {}
     }
-    // "1 hour 30 minutes", "2 hours and 10 minutes", "20 minutes", "90 min"
+    // "1 hour 30 minutes", "2 hours and 10 minutes", "20 minutes", "90 min",
+    // "twenty five minutes"
     let mut total = Duration::zero();
     let mut words = span.split_whitespace().filter(|w| *w != "and").peekable();
     let mut any = false;
     while let Some(word) = words.next() {
         let (number, unit) = match word.find(|c: char| !c.is_ascii_digit()) {
             // "20m", "2h"
-            Some(at) if at > 0 => (&word[..at], word[at..].to_string()),
-            _ => (word, words.next()?.to_string()),
+            Some(at) if at > 0 => (word[..at].to_string(), word[at..].to_string()),
+            _ => {
+                let mut number = word.to_string();
+                // "twenty five"
+                if let (Some(tens), Some(next)) = (number_word(word), words.peek()) {
+                    if tens % 10 == 0 && tens >= 20 {
+                        if let Some(ones) = number_word(next).filter(|n| (1..10).contains(n)) {
+                            number = (tens + ones).to_string();
+                            words.next();
+                        }
+                    }
+                }
+                (number, words.next()?.to_string())
+            }
         };
-        let number: i64 = match number {
-            "a" | "an" | "one" => 1,
-            "two" => 2,
-            "three" => 3,
-            "five" => 5,
-            "ten" => 10,
-            "fifteen" => 15,
-            "twenty" => 20,
-            "thirty" => 30,
-            "forty" => 40,
-            "forty-five" => 45,
-            "fifty" => 50,
-            n => n.parse().ok()?,
+        let number: i64 = match number.as_str() {
+            "a" | "an" => 1,
+            n => n.parse().ok().or_else(|| number_word(n))?,
         };
         if !(1..=10_000).contains(&number) {
             return None;
@@ -415,48 +891,120 @@ fn span_from(span: &str) -> Option<Duration> {
     any.then_some(total)
 }
 
-/// "3pm", "3 pm", "3:30pm", "15:30", "9", "noon", "midnight".
-fn clock_time(time: &str) -> Option<NaiveTime> {
+/// "3pm", "3 pm", "2 p.m.", "3:30pm", "15:30", "9", "two pm", "two thirty
+/// pm", "half past two", "noon", "midnight". Also says whether it was a
+/// plain hour with nothing to tell morning from evening.
+fn clock_time(time: &str) -> Option<(NaiveTime, bool, bool)> {
+    let time = time.trim();
+    let time = time.strip_suffix(" sharp").unwrap_or(time);
     match time {
-        "noon" | "midday" => return NaiveTime::from_hms_opt(12, 0, 0),
-        "midnight" => return NaiveTime::from_hms_opt(0, 0, 0),
+        "noon" | "midday" | "12 noon" | "lunchtime" => {
+            return Some((NaiveTime::from_hms_opt(12, 0, 0)?, false, false))
+        }
+        "midnight" => return Some((NaiveTime::from_hms_opt(0, 0, 0)?, false, false)),
         _ => {}
     }
-    let compact: String = time.chars().filter(|c| !c.is_whitespace()).collect();
-    let compact = compact.replace('.', "");
+    // Words to digits: "two thirty p.m." -> "2 30 pm".
+    let mut tokens: Vec<String> = Vec::new();
+    for word in time.split_whitespace() {
+        let word = word.replace('.', "");
+        match word.as_str() {
+            "am" | "pm" | "oclock" | "o'clock" => tokens.push(word),
+            "in" | "the" => {}
+            "morning" => tokens.push("am".into()),
+            "afternoon" | "evening" | "night" | "tonight" => tokens.push("pm".into()),
+            "oh" => tokens.push("0".into()),
+            w => match number_word(w) {
+                Some(n) => tokens.push(n.to_string()),
+                None => tokens.push(w.to_string()),
+            },
+        }
+    }
+    // "half past 2", "quarter past 2", "quarter to 3".
+    let phrase = tokens.join(" ");
+    let phrase = phrase.strip_prefix("a ").unwrap_or(&phrase);
+    for (lead, minutes, back) in [
+        ("half past ", 30, false),
+        ("quarter past ", 15, false),
+        ("quarter after ", 15, false),
+        ("quarter to ", 45, true),
+        ("quarter of ", 45, true),
+    ] {
+        if let Some(rest) = phrase.strip_prefix(lead) {
+            let (hour_part, suffix) = rest.split_once(' ').unwrap_or((rest, ""));
+            let hour: u32 = hour_part.parse().ok()?;
+            let hour = if back { (hour + 11) % 12 } else { hour };
+            let hour = if hour == 0 { 12 } else { hour };
+            return clock_time(&format!("{hour}:{minutes} {suffix}"));
+        }
+    }
+    // "2 30 pm" -> "2:30pm"; "2 0 5" (two oh five) -> "2:05".
+    let numbers: Vec<&String> = tokens
+        .iter()
+        .take_while(|t| t.chars().all(|c| c.is_ascii_digit()))
+        .collect();
+    let compact = if numbers.len() >= 2 && numbers.len() <= 3 && !tokens[0].contains(':') {
+        let minutes: String = numbers[1..].iter().map(|s| s.as_str()).collect();
+        let rest: String = tokens[numbers.len()..].concat();
+        format!("{}:{}{}", numbers[0], minutes, rest)
+    } else {
+        tokens.concat()
+    };
     let (digits, half) = if let Some(d) = compact.strip_suffix("am") {
         (d, Some(false))
     } else if let Some(d) = compact.strip_suffix("pm") {
         (d, Some(true))
-    } else if let Some(d) = compact.strip_suffix("o'clock") {
+    } else if let Some(d) = compact
+        .strip_suffix("o'clock")
+        .or_else(|| compact.strip_suffix("oclock"))
+    {
         (d, None)
     } else {
         (compact.as_str(), None)
     };
+    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit() || c == ':') {
+        return None;
+    }
+    let colon = digits.contains(':');
     let (hour, minute) = match digits.split_once(':') {
-        Some((h, m)) => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        Some((h, m)) if m.len() == 2 => (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?),
+        Some(_) => return None,
+        // "230pm", "1430"
+        None if digits.len() >= 3 && digits.len() <= 4 => {
+            let (h, m) = digits.split_at(digits.len() - 2);
+            (h.parse::<u32>().ok()?, m.parse::<u32>().ok()?)
+        }
         None => (digits.parse::<u32>().ok()?, 0),
     };
     if minute > 59 {
         return None;
     }
+    let oclock = compact.ends_with("o'clock") || compact.ends_with("oclock");
     let hour = match half {
         Some(pm) if (1..=12).contains(&hour) => hour % 12 + if pm { 12 } else { 0 },
         Some(_) => return None,
         None if hour <= 23 => hour,
         None => return None,
     };
-    NaiveTime::from_hms_opt(hour, minute, 0)
+    // Nothing but a number: a time only after "at".
+    let vague = half.is_none() && !colon && !oclock;
+    // Could be morning or evening.
+    let ambiguous = half.is_none() && hour < 12;
+    NaiveTime::from_hms_opt(hour, minute, 0).map(|t| (t, vague, ambiguous))
 }
 
 /// What the model is told about reminders with every message, so that it
 /// never claims to have set one and can say what is set.
 pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
-    let rule = "You cannot set, keep or deliver reminders yourself. AlwaysBot sets them \
-                when a message asks like \"remind me at 3pm to call Sam\" or \"set a \
-                reminder for 12:18\", before it reaches you. Never say you set or will \
-                give a reminder. If someone asks for one in a way that reached you, tell \
-                them to say \"remind me at <time> to <what>\".";
+    let rule = "Reminders, alarms and timers: AlwaysBot understands most requests for \
+                them itself, before they reach you. If one still reaches you, set it \
+                with a tag like [remind: 14:00 | take a walk]: first the time, as \
+                24-hour HH:MM for today, \"tomorrow HH:MM\", a weekday and HH:MM, \
+                \"in 20 minutes\" or YYYY-MM-DD HH:MM, then what it is for (may be \
+                empty). AlwaysBot checks the time, sets it and shows it on a card, so \
+                say one short line such as \"I'll remind you at 2 PM.\" If the time is \
+                missing, ask only for the time. Never tell anyone to word a reminder \
+                differently, and never say one is set without the tag.";
     let set: Vec<String> = reminders
         .waiting
         .iter()
@@ -496,7 +1044,7 @@ mod tests {
 
     fn set(text: &str, now: DateTime<Local>) -> (DateTime<Local>, String) {
         match understand(text, now) {
-            Some(Asked::Set { due, text }) => (due, text),
+            Some(Asked::Set { due, text, .. }) => (due, text),
             other => panic!("{text:?} gave {other:?}"),
         }
     }
@@ -613,11 +1161,11 @@ mod tests {
         let now = at(10, 0);
         assert!(matches!(
             understand("remind me about it later", now),
-            Some(Asked::Unclear(_))
+            Some(Asked::NeedWhen { why: None, .. })
         ));
         assert!(matches!(
             understand("remind me in 30 days to renew", now),
-            Some(Asked::Unclear(_))
+            Some(Asked::NeedWhen { why: Some(_), .. })
         ));
         assert_eq!(understand("what is the weather", now), None);
         assert_eq!(understand("reminders are useful, right", now), None);
@@ -627,6 +1175,223 @@ mod tests {
             understand("cancel my reminders", now),
             Some(Asked::CancelAll)
         );
+    }
+
+    fn kind_of(text: &str, now: DateTime<Local>) -> Kind {
+        match understand(text, now) {
+            Some(Asked::Set { kind, .. }) => kind,
+            other => panic!("{text:?} gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_two_requests_from_the_bug_report() {
+        let now = at(10, 0);
+        assert_eq!(
+            set("Set an alarm for 2pm today to take a walk.", now),
+            (at(14, 0), "take a walk".to_string())
+        );
+        assert_eq!(
+            kind_of("Set an alarm for 2pm today to take a walk.", now),
+            Kind::Alarm
+        );
+        assert_eq!(
+            set("remind me 2pm take walk", now),
+            (at(14, 0), "take walk".to_string())
+        );
+    }
+
+    #[test]
+    fn alarms_timers_and_spoken_times() {
+        let now = at(10, 0);
+        let walk = |text: &str| set(text, now);
+        for text in [
+            "remind me 2pm take walk",
+            "Remind me 2 PM take walk",
+            "remind me at 2 p.m. to take walk",
+            "remind me 2 p.m. take walk",
+            "remind me two pm take walk",
+            "remind me at 2:00 to take walk",
+            "remind me at 14:00 to take walk",
+            "remind me 14:00 take walk",
+            "remind me at 2 to take walk",
+            "remind me today at 2pm to take walk",
+            "remind me to take walk at 2pm today",
+            "remind me to take walk 2pm",
+            "set an alarm at 2pm to take walk",
+            "set alarm 2pm take walk",
+            "alarm at 2pm take walk",
+            "can you set me an alarm for 2pm to take walk",
+            "I want you to remind me at 2pm to take walk",
+            "ping me at 2pm to take walk",
+            "don't let me forget to take walk at 2pm",
+        ] {
+            assert_eq!(walk(text), (at(14, 0), "take walk".to_string()), "{text}");
+        }
+        assert_eq!(
+            set("remind me two thirty pm to call mom", now).0,
+            at(14, 30)
+        );
+        assert_eq!(
+            set("remind me at half past two pm to call mom", now).0,
+            at(14, 30)
+        );
+        assert_eq!(set("remind me 2.30pm call mom", now).0, at(14, 30));
+        assert_eq!(
+            set("remind me noon lunch", now),
+            (at(12, 0), "lunch".to_string())
+        );
+        assert_eq!(
+            set("remind me in half an hour to stretch", now).0,
+            at(10, 30)
+        );
+        assert_eq!(
+            set("remind me in twenty five minutes to stretch", now).0,
+            at(10, 25)
+        );
+        assert_eq!(
+            set("remind me 20 minutes from now to stretch", now).0,
+            at(10, 20)
+        );
+        assert_eq!(
+            set("remind me tomorrow 9am dentist", now),
+            (at(9, 0) + Duration::days(1), "dentist".to_string())
+        );
+        assert_eq!(
+            set("Set a timer for 10 minutes", now),
+            (at(10, 10), NO_TEXT.to_string())
+        );
+        assert_eq!(kind_of("set a timer for 10 minutes", now), Kind::Timer);
+        assert_eq!(set("timer 5 minutes", now).0, at(10, 5));
+        assert_eq!(
+            set("wake me up at 6:30 tomorrow", now).0,
+            at(6, 30) + Duration::days(1)
+        );
+        assert_eq!(kind_of("wake me up at 6:30 tomorrow", now), Kind::Alarm);
+        // 7am when it is ten already is tomorrow.
+        assert_eq!(
+            set("set an alarm for 7am", now).0,
+            at(7, 0) + Duration::days(1)
+        );
+    }
+
+    #[test]
+    fn a_missing_time_is_asked_for_alone() {
+        let now = at(10, 0);
+        assert_eq!(
+            understand("remind me to take a walk", now),
+            Some(Asked::NeedWhen {
+                text: "take a walk".into(),
+                kind: Kind::Reminder,
+                why: None
+            })
+        );
+        assert_eq!(
+            understand("Set an alarm", now),
+            Some(Asked::NeedWhen {
+                text: String::new(),
+                kind: Kind::Alarm,
+                why: None
+            })
+        );
+        assert!(matches!(
+            understand("set an alarm for 9am today to walk", now),
+            Some(Asked::NeedWhen { why: Some(_), .. })
+        ));
+        // Not requests at all.
+        for text in [
+            "alarm clocks are loud",
+            "the timer is broken",
+            "let me know what you think",
+            "set the table",
+            "what time is it",
+        ] {
+            assert_eq!(understand(text, now), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn short_answers_finish_the_request() {
+        let now = at(10, 0);
+        let walk = Missing::When {
+            text: "take a walk".into(),
+            kind: Kind::Reminder,
+        };
+        for (said, due) in [
+            ("2pm", at(14, 0)),
+            ("at 2", at(14, 0)),
+            ("2", at(14, 0)),
+            ("two p.m.", at(14, 0)),
+            ("in 20 minutes", at(10, 20)),
+            ("make it 3:15", at(15, 15)),
+            ("tomorrow at 8am", at(8, 0) + Duration::days(1)),
+        ] {
+            assert_eq!(
+                answer(&walk, said, now),
+                Some(Answer::Set {
+                    due,
+                    text: "take a walk".into(),
+                    kind: Kind::Reminder
+                }),
+                "{said}"
+            );
+        }
+        let alarm = Missing::When {
+            text: String::new(),
+            kind: Kind::Alarm,
+        };
+        assert_eq!(
+            answer(&alarm, "2pm take a walk", now),
+            Some(Answer::Set {
+                due: at(14, 0),
+                text: "take a walk".into(),
+                kind: Kind::Alarm
+            })
+        );
+        assert_eq!(answer(&walk, "never mind", now), Some(Answer::Dropped));
+        assert!(matches!(
+            answer(&walk, "at 9am today", now),
+            Some(Answer::Again { .. })
+        ));
+        assert_eq!(answer(&walk, "what's the weather like", now), None);
+
+        let named = Missing::What { id: 3 };
+        assert_eq!(
+            answer(&named, "To take a walk.", now),
+            Some(Answer::Named {
+                id: 3,
+                text: "take a walk".into()
+            })
+        );
+        assert_eq!(answer(&named, "what is the weather?", now), None);
+        assert_eq!(answer(&named, "how are you", now), None);
+    }
+
+    #[test]
+    fn the_model_can_hand_over_a_reminder() {
+        let now = at(10, 0);
+        assert_eq!(
+            from_model("14:00", "take a walk", now),
+            Ok((at(14, 0), "take a walk".to_string()))
+        );
+        // 24-hour times are what they say; a passed one is tomorrow.
+        assert_eq!(
+            from_model("08:00", "x", now).unwrap().0,
+            at(8, 0) + Duration::days(1)
+        );
+        assert_eq!(
+            from_model("tomorrow 09:00", "x", now).unwrap().0,
+            at(9, 0) + Duration::days(1)
+        );
+        assert_eq!(from_model("in 20 minutes", "x", now).unwrap().0, at(10, 20));
+        assert_eq!(
+            from_model("2026-03-10 15:30", "x", now).unwrap().0,
+            at(15, 30)
+        );
+        assert_eq!(from_model("2pm", "", now).unwrap().1, NO_TEXT);
+        assert!(from_model("2026-03-09 15:30", "x", now).is_err());
+        assert!(from_model("whenever", "x", now).is_err());
+        assert!(from_model("2026-05-01 15:30", "x", now).is_err());
     }
 
     #[test]

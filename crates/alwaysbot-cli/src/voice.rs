@@ -171,6 +171,9 @@ impl Session<'_> {
                 ReplyEvent::Forget(_) => {}
                 ReplyEvent::Note(text) => println!("  ({text})"),
                 ReplyEvent::Card(card) => println!("  [{}]", card.line()),
+                ReplyEvent::Remind { when, what } => {
+                    println!("  (reminders ring only in the desktop app; not set: {when} {what})")
+                }
                 ReplyEvent::Sheet(title) => println!("  [Info Sheet: {title}]"),
                 ReplyEvent::SheetText(text) => print!("{text}"),
             },

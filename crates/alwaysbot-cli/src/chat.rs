@@ -47,6 +47,7 @@ async fn say(
         | ReplyEvent::Forget(_)
         | ReplyEvent::Trick(_)
         | ReplyEvent::Card(_)
+        | ReplyEvent::Remind { .. }
         | ReplyEvent::Move(_)
         | ReplyEvent::Note(_) => {}
         // The terminal has no sheet window: the sheet is printed as it is.
@@ -71,6 +72,9 @@ async fn say(
             ReplyEvent::Note(text) => println!("  ({text})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
             ReplyEvent::Card(card) => println!("  [{}]", card.line()),
+            ReplyEvent::Remind { when, what } => {
+                println!("  (reminders ring only in the desktop app; not set: {when} {what})")
+            }
             ReplyEvent::Move(what) => println!("  *{name} does a {what} (in pet mode)*"),
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
