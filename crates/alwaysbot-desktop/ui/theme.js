@@ -1,15 +1,34 @@
-// Light or dark, as the desktop is set. Rust reads the desktop's choice and
-// says when it changes; the style sheets do the rest.
+// Light or dark, and the accent's colors. Rust works out both (the
+// desktop's theme, the user's choices, tints that stay readable) and says
+// when they change; this sets data-theme and the color variables, and the
+// style sheets do the rest. The settings window also calls
+// window.alwaysbotLook(look) to show a choice before it is saved.
 
 (() => {
   "use strict";
 
-  const set = (theme) => {
-    document.documentElement.dataset.theme = theme;
+  const root = document.documentElement;
+
+  const apply = (look) => {
+    if (!look) return;
+    root.dataset.theme = look.theme;
+    const tints = look.palette?.[look.theme];
+    if (!tints) return;
+    root.style.setProperty("--accent", tints.accent);
+    root.style.setProperty("--on-accent", tints.on_accent);
+    root.style.setProperty("--you", tints.you);
+    root.style.setProperty("--glow", tints.glow);
   };
+  window.alwaysbotLook = apply;
+
   window.__TAURI__.core
-    .invoke("current_theme")
-    .then(set)
-    .catch((error) => console.error("current_theme", error));
-  window.__TAURI__.event.listen("theme", (event) => set(event.payload));
+    .invoke("current_look")
+    .then(apply)
+    .catch((error) => console.error("current_look", error));
+  window.__TAURI__.event.listen("look", (event) => {
+    // While the settings window shows a choice that is not saved, the
+    // saved look does not undo it.
+    if (window.alwaysbotPreviewing) return;
+    apply(event.payload);
+  });
 })();

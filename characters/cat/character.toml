@@ -12,6 +12,8 @@ mirror = true
 sit = "legs-forward"
 
 [colors]
+# The chat's accent when the user keeps "the character's color".
+accent = "#ff6fa5"
 blush = "#ff8fc8"
 collar = "#ff6fa5"
 bell = "#ffcf4a"

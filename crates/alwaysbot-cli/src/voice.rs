@@ -401,7 +401,7 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
         std::io::stdout().flush()?;
         let mut line = String::new();
         if std::io::stdin().read_line(&mut line)? == 0 {
-            bail!("cancelled");
+            bail!("canceled");
         }
 
         let (frames_tx, frames_rx) = channel();

@@ -395,10 +395,10 @@ impl App {
 
     fn draw_face(&self, frame: &mut Frame, area: Rect) {
         let pose = self.pose();
-        let colour = mood_colour(pose.mood);
+        let color = mood_colour(pose.mood);
         let lines: Vec<Line> = face::render(&pose)
             .into_iter()
-            .map(|row| Line::styled(row, Style::new().fg(colour)))
+            .map(|row| Line::styled(row, Style::new().fg(color)))
             .collect();
         frame.render_widget(Paragraph::new(lines).alignment(Alignment::Center), area);
     }

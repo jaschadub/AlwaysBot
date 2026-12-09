@@ -14,6 +14,8 @@ sit = "crouch"
 crouch = 7
 
 [colors]
+# The chat's accent when the user keeps "the character's color".
+accent = "#f74c00"
 blush = "#ffb0c4"
 
 [face]

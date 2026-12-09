@@ -27,6 +27,7 @@
     "quiet_hours",
     "permissions",
     "character",
+    "theme",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -69,6 +70,45 @@
   const activity = byId("pet_activity");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
+
+  // ---- Tabs. The window opens on the tab used last.
+  const TAB_KEY = "alwaysbot.settings.tab";
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+
+  function showTab(name, focus = false) {
+    const tab = tabs.find((t) => t.dataset.tab === name) ?? tabs[0];
+    for (const other of tabs) {
+      const chosen = other === tab;
+      other.setAttribute("aria-selected", String(chosen));
+      other.tabIndex = chosen ? 0 : -1;
+      byId(other.getAttribute("aria-controls")).hidden = !chosen;
+    }
+    if (focus) tab.focus();
+    try {
+      localStorage.setItem(TAB_KEY, tab.dataset.tab);
+    } catch {
+      // Nowhere to remember it; the window opens on the first tab.
+    }
+    window.scrollTo(0, 0);
+    // The preview was drawn while hidden: draw it again at its size.
+    if (tab.dataset.tab === "pet") sendPreview();
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => showTab(tab.dataset.tab));
+    tab.addEventListener("keydown", (event) => {
+      const at = tabs.indexOf(tab);
+      const to = {
+        ArrowRight: at + 1,
+        ArrowLeft: at - 1,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      showTab(tabs[(to + tabs.length) % tabs.length].dataset.tab, true);
+    });
+  }
 
   function say(text, bad = false) {
     status.textContent = text;
@@ -257,7 +297,17 @@
     const theme = document.documentElement.dataset.theme ?? "dark";
     // The pack is no secret; "*" because the app's pages may have an opaque
     // origin. Replies are trusted by where they come from, not by origin.
-    preview.contentWindow.postMessage({ spec: previewSpec, theme }, "*");
+    preview.contentWindow.postMessage({ spec: previewSpec, theme, glow: currentGlow() }, "*");
+  }
+
+  const currentGlow = () =>
+    document.documentElement.style.getPropertyValue("--glow").trim() || undefined;
+
+  // A new accent: the preview's eyes take its glow without starting over.
+  function sendGlow() {
+    if (!previewReady) return;
+    const theme = document.documentElement.dataset.theme ?? "dark";
+    preview.contentWindow.postMessage({ theme, glow: currentGlow() }, "*");
   }
 
   function showCharacter() {
@@ -294,8 +344,102 @@
     broken.hidden = choices.broken_characters.length === 0;
   }
 
+  // ---- Light or dark and the accent. A choice shows in this window at
+  // once; the other windows change when it is saved.
+  let accents = [];
+  function fillAccents(list) {
+    accents = list;
+    const box = byId("accents");
+    box.replaceChildren();
+    for (const accent of list) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "accent";
+      input.value = accent.value;
+      const swatch = document.createElement("span");
+      swatch.className = "swatch";
+      swatch.dataset.accent = accent.value;
+      label.append(input, swatch, accent.label);
+      box.append(label);
+    }
+  }
+
+  // ---- The pet's size: small, medium or large.
+  // How tall each choice's figure is drawn: as the pet sizes are to each
+  // other (0.75, 1, 1.5).
+  const FIGURE = { small: 18, medium: 24, large: 36 };
+  function fillSizes(list) {
+    const box = byId("pet_sizes");
+    box.replaceChildren();
+    for (const size of list) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "pet_size";
+      input.value = size.value;
+      // A figure that grows with the size, to pick by eye.
+      const figure = document.createElement("span");
+      figure.className = "size-figure";
+      figure.style.setProperty("--tall", `${FIGURE[size.value] ?? FIGURE.medium}px`);
+      figure.setAttribute("aria-hidden", "true");
+      label.append(input, figure, size.label);
+      box.append(label);
+    }
+  }
+
+  function showSize(value) {
+    for (const input of form.querySelectorAll('input[name="pet_size"]')) {
+      input.checked = input.value === value;
+    }
+  }
+
+  function readSize() {
+    return form.querySelector('input[name="pet_size"]:checked')?.value ?? loaded?.pet_size ?? "medium";
+  }
+
+  function readAccent() {
+    return form.querySelector('input[name="accent"]:checked')?.value ?? "character";
+  }
+
+  function showAccent(value) {
+    const known = form.querySelector(`input[name="accent"][value="${CSS.escape(value)}"]`);
+    // A color from a newer version: nothing is ticked, and it is kept.
+    for (const input of form.querySelectorAll('input[name="accent"]')) input.checked = false;
+    if (known) known.checked = true;
+  }
+
+  // Swatches in the colors of the theme the window shows; the character's
+  // own from the character picked above.
+  function paintSwatches(theme, characterTints) {
+    for (const swatch of form.querySelectorAll(".swatch")) {
+      const accent = accents.find((a) => a.value === swatch.dataset.accent);
+      const color = accent?.value === "character" ? characterTints?.accent : accent?.[theme];
+      if (color) swatch.style.setProperty("--swatch", color);
+    }
+  }
+
+  async function previewLook() {
+    const character = byId("character").value;
+    const theme = byId("theme").value || "system";
+    try {
+      const [look, own] = await Promise.all([
+        invoke("preview_look", { theme, accent: readAccent(), character }),
+        invoke("preview_look", { theme, accent: "character", character }),
+      ]);
+      window.alwaysbotPreviewing = true;
+      window.alwaysbotLook(look);
+      sendGlow();
+      paintSwatches(look.theme, own.palette[look.theme]);
+    } catch (error) {
+      console.error("preview_look", error);
+    }
+  }
+
   function fill(page) {
     personas = page.choices.personas;
+    addChoices(byId("theme"), page.choices.themes);
+    fillAccents(page.choices.accents);
     addOptions(byId("brain"), page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
@@ -306,7 +450,8 @@
     addChoices(byId("language"), page.choices.languages);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
-    byId("permissions_row").hidden = page.choices.permissions.length === 0;
+    byId("tools_box").hidden = page.choices.permissions.length === 0;
+    fillSizes(page.choices.pet_sizes);
     byId("voice_hint").textContent = page.choices.voices_from_server
       ? "These are the voices your speech server has."
       : "The speech server is not running, so these are Kokoro's usual English voices.";
@@ -355,6 +500,9 @@
     showActivity();
     showCharacter();
     showTextOnly();
+    showAccent(settings.accent);
+    showSize(settings.pet_size);
+    previewLook();
   }
 
   // With text only on, the voice's own options do not matter.
@@ -371,6 +519,8 @@
     for (const id of TEXT) settings[id] = byId(id).value;
     for (const id of CHECKS) settings[id] = byId(id).checked;
     for (const key of Object.values(AGENTS)) settings[`${key}_model`] = readModel(key);
+    settings.pet_size = readSize();
+    settings.accent = form.querySelector('input[name="accent"]:checked')?.value ?? loaded?.accent ?? "character";
     return settings;
   }
 
@@ -382,7 +532,12 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
-  byId("character").addEventListener("change", showCharacter);
+  byId("character").addEventListener("change", () => {
+    showCharacter();
+    previewLook();
+  });
+  byId("theme").addEventListener("change", previewLook);
+  byId("accents").addEventListener("change", previewLook);
   byId("text_only").addEventListener("change", showTextOnly);
   for (const id of ["brain", "fallback"]) {
     byId(id).addEventListener("change", () => {
@@ -401,6 +556,7 @@
     save.disabled = true;
     try {
       const switched = await invoke("save_settings", { settings: read(), loaded });
+      window.alwaysbotPreviewing = false;
       await refresh();
       say(switched ? "Saved. Restart Symbiont for the new permissions." : "Saved.");
     } catch (error) {
@@ -425,15 +581,151 @@
     loaded = page.settings;
   }
 
+  // The desktop turned light or dark: show the window's choice in the new
+  // theme.
+  listen("look", () => previewLook());
+
   listen("config-changed", () => {
     refresh()
       .then(() => say("Updated with a change made in another window."))
       .catch((error) => console.error("refresh", error));
   });
 
+  // ---- The character store. Only a click goes online; Rust does the
+  // downloading and checking and hands back plain data.
+  const store = byId("store");
+  const storeItems = byId("store_items");
+  const storeStatus = byId("store_status");
+
+  function storeButton(label, action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "secondary";
+    button.textContent = label;
+    button.addEventListener("click", () => action(button));
+    return button;
+  }
+
+  function busy(text) {
+    storeStatus.textContent = text;
+    for (const button of storeItems.querySelectorAll("button")) button.disabled = true;
+  }
+
+  function refilled(list, choose) {
+    const picker = byId("character");
+    const current = picker.value;
+    picker.replaceChildren();
+    fillCharacters(list);
+    const ids = list.characters.map((c) => c.value);
+    picker.value = choose && ids.includes(choose) ? choose : ids.includes(current) ? current : "robot";
+    showCharacter();
+    previewLook();
+  }
+
+  function storeItem(item) {
+    const li = document.createElement("li");
+    li.className = "store-item";
+    if (item.picture) {
+      const img = document.createElement("img");
+      img.src = item.picture;
+      img.alt = "";
+      li.append(img);
+    } else {
+      const blank = document.createElement("div");
+      blank.className = "no-picture";
+      li.append(blank);
+    }
+    const text = document.createElement("div");
+    const name = document.createElement("h3");
+    name.textContent = item.name;
+    const about = document.createElement("p");
+    about.className = "hint";
+    about.textContent = item.description;
+    const by = document.createElement("p");
+    by.className = "hint";
+    by.textContent = `By ${item.author}, ${item.license}, ${item.size}.`;
+    const actions = document.createElement("div");
+    actions.className = "actions";
+    actions.append(
+      storeButton("Show", () => {
+        busy(`Downloading ${item.name} to show it…`);
+        invoke("store_try", { id: item.id })
+          .then((spec) => {
+            previewSpec = spec;
+            sendPreview();
+            byId("character_about").textContent = `${item.name}, from the store. Not added yet.`;
+            storeStatus.textContent = `Showing ${item.name} above.`;
+          })
+          .catch((error) => (storeStatus.textContent = String(error)))
+          .finally(openStore.refresh);
+      }),
+    );
+    if (item.state !== "added") {
+      const label = item.state === "update" ? "Update" : "Add";
+      actions.append(
+        storeButton(label, () => {
+          busy(`Adding ${item.name}…`);
+          invoke("store_add", { id: item.id })
+            .then((list) => {
+              refilled(list, item.id);
+              storeStatus.textContent = `${item.name} is added and picked above. Save to use it.`;
+              item.state = "added";
+            })
+            .catch((error) => (storeStatus.textContent = String(error)))
+            .finally(openStore.refresh);
+        }),
+      );
+    }
+    if (item.state !== "new") {
+      actions.append(
+        storeButton("Remove", () => {
+          busy(`Removing ${item.name}…`);
+          invoke("store_remove", { id: item.id })
+            .then((list) => {
+              refilled(list, null);
+              storeStatus.textContent = `${item.name} was removed.`;
+              item.state = "new";
+            })
+            .catch((error) => (storeStatus.textContent = String(error)))
+            .finally(openStore.refresh);
+        }),
+      );
+    }
+    text.append(name, about, by, actions);
+    li.append(text);
+    return li;
+  }
+
+  let storePage = null;
+  function openStore() {
+    store.hidden = false;
+    busy("Asking the character store…");
+    invoke("store_list")
+      .then((page) => {
+        storePage = page;
+        byId("store_where").textContent = `Browse them, or send in your own, at ${page.page}.`;
+        storeStatus.textContent = page.items.length === 0 ? "The store has no characters yet." : "";
+        openStore.refresh();
+      })
+      .catch((error) => (storeStatus.textContent = `The store could not be reached: ${error}`));
+  }
+  openStore.refresh = () => {
+    if (!storePage) return;
+    storeItems.replaceChildren(...storePage.items.map(storeItem));
+  };
+  byId("store_open").addEventListener("click", openStore);
+
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });
+
+  let lastTab = null;
+  try {
+    lastTab = localStorage.getItem(TAB_KEY);
+  } catch {
+    // As if never opened.
+  }
+  showTab(lastTab ?? "bot");
 
   invoke("get_settings")
     .then(fill)

@@ -619,13 +619,13 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     }
     match alwaysbot_audio::talk_over_allowed(voice, have_canceller) {
         (true, _) if voice.echo_cancel => report.ok(&format!(
-            "talking over the bot stops it (echo cancelled in AlwaysBot, talk_over_level {}; \
+            "talking over the bot stops it (echo canceled in AlwaysBot, talk_over_level {}; \
                  `alwaysbot echo-test` measures your room)",
             voice.talk_over_level
         )),
         (true, _) => report.note(
-            "talking over the bot stops it, without AlwaysBot's echo cancelling: use a \
-             headset or the desktop's echo cancelling, or the bot will stop by itself",
+            "talking over the bot stops it, without AlwaysBot's echo canceling: use a \
+             headset or the desktop's echo canceling, or the bot will stop by itself",
         ),
         (false, Some(why)) => report.note(&why),
         (false, None) => report.note("talking over the bot is off (voice.talk_over)"),

@@ -76,10 +76,10 @@ impl Canvas {
         }
     }
 
-    /// Writes `text` with its middle on column `centre`.
-    fn stamp_centred(&mut self, centre: i32, y: i32, text: &str) {
+    /// Writes `text` with its middle on column `center`.
+    fn stamp_centred(&mut self, center: i32, y: i32, text: &str) {
         let width = text.chars().count() as i32;
-        self.stamp(centre - width / 2, y, text);
+        self.stamp(center - width / 2, y, text);
     }
 
     fn lines(&self) -> Vec<String> {
@@ -185,7 +185,7 @@ pub fn render(pose: &Pose) -> Vec<String> {
     let mut canvas = Canvas::new();
     let motion = motion(trick, mood, tick);
     let (dx, dy) = (motion.dx, motion.dy);
-    let centre = WIDTH as i32 / 2 + dx;
+    let center = WIDTH as i32 / 2 + dx;
 
     let (mut left, mut right) = eyes_for(mood, tick);
     if blinking(mood, tick) {
@@ -214,7 +214,7 @@ pub fn render(pose: &Pose) -> Vec<String> {
             canvas.stamp(RIGHT_EYE_X + dx + 5, BROW_Y + dy, "?");
         }
         Mood::Surprised => {
-            canvas.stamp_centred(centre, 0, "!");
+            canvas.stamp_centred(center, 0, "!");
         }
         Mood::Listening => {
             // Sound waves at both sides, pulsing outwards.
@@ -242,7 +242,7 @@ pub fn render(pose: &Pose) -> Vec<String> {
     } else {
         mouth_for(mood, tick)
     };
-    canvas.stamp_centred(centre, MOUTH_Y + dy, mouth);
+    canvas.stamp_centred(center, MOUTH_Y + dy, mouth);
 
     canvas.lines()
 }

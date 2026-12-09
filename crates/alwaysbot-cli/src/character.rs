@@ -1,22 +1,32 @@
 //! `alwaysbot character`: list, check and choose the pet's character packs.
 
+use std::io::Write as _;
 use std::path::Path;
 
+use alwaysbot_brain::store::StoreClient;
 use alwaysbot_core::character::{self, Pack};
 use alwaysbot_core::paths::Paths;
+use alwaysbot_core::store::{self, Entry};
 use alwaysbot_core::Config;
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 
 /// Prints the packs to choose from, marking the chosen one.
 pub fn list(paths: &Paths, config: &Config) {
     let (packs, broken) = character::available(paths);
+    let from_store = store::installed(paths);
     for pack in &packs {
         let chosen = if pack.id == config.bot.character {
             "* "
         } else {
             "  "
         };
-        let mine = if pack.built_in { "" } else { ", yours" };
+        let mine = if pack.built_in {
+            ""
+        } else if from_store.contains_key(&pack.id) {
+            ", from the store"
+        } else {
+            ", yours"
+        };
         let manifest = &pack.manifest;
         println!("{chosen}{} ({}{mine})", pack.id, manifest.name);
         if !manifest.description.is_empty() {
@@ -124,6 +134,10 @@ pub fn preview(folder: &Path, out: &Path) -> Result<bool> {
 
 /// Chooses the pack the pet wears.
 pub fn choose(paths: &Paths, config: &mut Config, id: &str) -> Result<()> {
+    choose_pack(paths, config, id)
+}
+
+fn choose_pack(paths: &Paths, config: &mut Config, id: &str) -> Result<()> {
     let (packs, broken) = character::available(paths);
     let Some(pack) = packs.iter().find(|pack| pack.id == id) else {
         if let Some(pack) = broken.iter().find(|pack| pack.folder.ends_with(id)) {
@@ -150,6 +164,181 @@ pub fn folder(paths: &Paths) -> Result<()> {
     std::fs::create_dir_all(&folder)?;
     println!("{}", folder.display());
     Ok(())
+}
+
+/// Sizes for people: "12 KB".
+fn size(bytes: u64) -> String {
+    format!("{} KB", bytes.div_ceil(1024).max(1))
+}
+
+fn describe(entry: &Entry) {
+    println!("{} ({})", entry.id, entry.name);
+    if !entry.description.is_empty() {
+        println!("    {}", entry.description);
+    }
+    println!(
+        "    by {}, {}, {}",
+        entry.author,
+        entry.license,
+        size(entry.bytes())
+    );
+    if let Some(source) = &entry.source {
+        println!("    art from {source}");
+    }
+}
+
+/// Lists what the store has, marking what is already added.
+pub async fn browse(paths: &Paths) -> Result<()> {
+    let client = StoreClient::new().map_err(|error| anyhow!(error))?;
+    println!("Asking the character store at {}", client.base());
+    let index = client.index().await.map_err(|error| anyhow!(error))?;
+    let added = store::installed(paths);
+    if index.packs.is_empty() {
+        println!("The store has no characters yet.");
+    }
+    for entry in &index.packs {
+        let mark = match added.get(&entry.id) {
+            Some(revision) if *revision == entry.revision => "  (added)",
+            Some(_) => "  (added; a newer version is in the store)",
+            None => "",
+        };
+        println!();
+        describe(entry);
+        if !mark.is_empty() {
+            println!("   {mark}");
+        }
+    }
+    println!(
+        "\nSee them moving at {}. Add one with `alwaysbot character add <name>`.",
+        store::STORE_PAGE
+    );
+    Ok(())
+}
+
+/// Adds a pack from the store, after asking. Returns whether it was added.
+pub async fn add(
+    paths: &Paths,
+    config: &mut Config,
+    id: &str,
+    yes: bool,
+    choose: bool,
+) -> Result<bool> {
+    let client = StoreClient::new().map_err(|error| anyhow!(error))?;
+    let index = client.index().await.map_err(|error| anyhow!(error))?;
+    let Some(entry) = index.find(id) else {
+        bail!(
+            "the store has no character called \"{id}\"; `alwaysbot character browse` lists them"
+        );
+    };
+    let update = store::installed(paths).get(id).cloned();
+    if update.as_deref() == Some(entry.revision.as_str()) {
+        println!("{} is already added and up to date.", entry.name);
+        if choose {
+            choose_pack(paths, config, id)?;
+        }
+        return Ok(true);
+    }
+    describe(entry);
+    if !yes {
+        let verb = if update.is_some() { "Update" } else { "Add" };
+        print!(
+            "{verb} it to {}? [y/N] ",
+            character::user_folder(paths).display()
+        );
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes" | "Yes") {
+            println!("Nothing was added.");
+            return Ok(false);
+        }
+    }
+    let files = client
+        .download(entry)
+        .await
+        .map_err(|error| anyhow!(error))?;
+    match store::install(paths, entry, &files) {
+        Ok(folder) => println!("Added {} in {}.", entry.name, folder.display()),
+        Err(error) => {
+            println!("Nothing was added: {error}");
+            return Ok(false);
+        }
+    }
+    if choose {
+        choose_pack(paths, config, id)?;
+    } else {
+        println!("Choose it with `alwaysbot character use {id}` or in the settings window.");
+    }
+    Ok(true)
+}
+
+/// Removes a pack that came from the store. If it was the pet's character,
+/// the default comes back.
+pub fn remove(paths: &Paths, config: &mut Config, id: &str) -> Result<()> {
+    store::remove(paths, id)?;
+    println!("Removed {id}.");
+    if config.bot.character == id {
+        config.bot.character = character::DEFAULT.to_string();
+        config.save(&paths.config())?;
+        println!(
+            "It was the pet's character, so the {} is back.",
+            character::DEFAULT
+        );
+    }
+    Ok(())
+}
+
+/// Builds the store's `index.json` and one preview page per pack. Used by
+/// the store's own checks; returns whether every pack passed.
+pub fn index(packs: &Path, out: &Path) -> Result<bool> {
+    let index = match store::build_index(packs) {
+        Ok(index) => index,
+        Err(problems) => {
+            println!("Some packs do not pass:");
+            for problem in problems {
+                println!("  - {problem}");
+            }
+            return Ok(false);
+        }
+    };
+    let previews = out.join("previews");
+    std::fs::create_dir_all(&previews)?;
+    for entry in &index.packs {
+        let pack = Pack::load(&packs.join(&entry.id)).map_err(|problems| anyhow!("{problems}"))?;
+        std::fs::write(
+            previews.join(format!("{}.html", entry.id)),
+            preview_page(&pack)?,
+        )?;
+    }
+    // The characters that ship with AlwaysBot, for the gallery's own
+    // shelf, so its credits always match the program's.
+    let mut packs = character::built_in();
+    packs.sort_by(|a, b| {
+        (a.id != character::DEFAULT, &a.manifest.name)
+            .cmp(&(b.id != character::DEFAULT, &b.manifest.name))
+    });
+    let built_in: Vec<_> = packs
+        .iter()
+        .map(|pack| {
+            std::fs::write(
+                previews.join(format!("built-in-{}.html", pack.id)),
+                preview_page(pack)?,
+            )?;
+            Ok(pack.summary())
+        })
+        .collect::<Result<_>>()?;
+    std::fs::write(
+        out.join("built-in.json"),
+        serde_json::to_string_pretty(&built_in)? + "\n",
+    )?;
+    std::fs::write(out.join(store::INDEX), index.to_json())?;
+    println!(
+        "{} packs pass; wrote {} and {}.",
+        index.packs.len(),
+        out.join(store::INDEX).display(),
+        previews.display()
+    );
+    Ok(true)
 }
 
 #[cfg(test)]
