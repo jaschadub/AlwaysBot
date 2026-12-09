@@ -158,9 +158,10 @@ Two more are yours to set off, and they are separate from each other:
   ends, then slides down the side or peels off and drops, and looks dazed
   for a moment once it is down. A gentle throw just bounces off the side.
 
-During the swing the pet's window briefly covers the part of the screen it
-swings across, so the swing costs more CPU than walking for those few
-seconds; clicks still go through everywhere but on the pet.
+During the swing, and on the way down under the parachute, the pet's window
+briefly covers the part of the screen the pet moves through and holds still
+there, which keeps the motion smooth. That costs more CPU than walking for
+those few seconds; clicks still go through everywhere but on the pet.
 
 These extras come in two groups you can switch off on the settings window's
 Pet tab, or under `[bot]` in the configuration:

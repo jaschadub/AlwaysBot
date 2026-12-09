@@ -135,17 +135,6 @@ impl Frame {
         if view.act == "held" {
             return Self::spanning(Rect::new(0.0, 0.0, screen.0, screen.1), screen);
         }
-        if let Some(chute) = view.chute {
-            // Room for the open canopy above and beside the pet, the same
-            // all the way down, so the window only moves.
-            let (x, y) = (f64::from(view.x), f64::from(view.y));
-            let aside = f64::from(chute.aside).max(BOX_WIDTH / 2.0);
-            let above = f64::from(chute.above).max(pet_height + f64::from(HEADROOM));
-            let left = (x - aside).clamp(0.0, (screen.0 - 2.0 * aside).max(0.0));
-            let height = above + 4.0;
-            let top = (y - above).clamp(0.0, (screen.1 - height).max(0.0));
-            return Self::spanning(Rect::new(left, top, 2.0 * aside, height), screen);
-        }
         match view.stage {
             Some(stage) => Self::spanning(stage, screen),
             None => Self::around(view.x, view.y, pet_height, screen, chat),
@@ -1280,6 +1269,11 @@ mod tests {
         assert!(far.left + CARRY_MARGIN <= 1500 && 1500 + CARRY_MARGIN <= far.left + far.width);
         let corner = Frame::carrying(5, 1080, Size::ROBOT.height, SCREEN, Some(far));
         assert_eq!((corner.left, corner.top + corner.height), (0, 1080));
+        // Without the parachute, which has a window of its own.
+        pet.set_extras(Extras {
+            surprises: false,
+            stunts: true,
+        });
         pet.drop_down();
         let falling = pet.step(&scene, Mind::Free);
         let after = Frame::for_view(&falling, Size::ROBOT.height, SCREEN, None);
