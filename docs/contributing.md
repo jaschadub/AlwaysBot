@@ -37,8 +37,10 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-CI runs the same three. Always build with `--locked`: `Cargo.lock` pins
-`half` to 2.4.x on purpose.
+CI runs the same three. Build with `--locked` so the versions in
+`Cargo.lock` are the ones tested. The wake word engine, rustpotter, is built
+from `vendor/rustpotter` with a few changes listed in
+`vendor/rustpotter/ALWAYSBOT.md`.
 
 ## Pull requests
 

@@ -37,10 +37,13 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Run all three before every commit; CI runs the same commands. Always build
-with `--locked`: `Cargo.lock` pins `half` to 2.4.x because rustpotter 3 does
-not compile with newer versions. After a `cargo update`, restore the pin with
-`cargo update -p half --precise 2.4.1`.
+Run all three before every commit; CI runs the same commands. Build with
+`--locked` so the versions in `Cargo.lock` are the ones tested.
+
+rustpotter (the wake word engine) is built from `vendor/rustpotter`, not
+crates.io: its neural network models, which pull in candle 0.2 and with it
+old, vulnerable `zip` and `memmap2` releases, are behind a feature that is
+off. See `vendor/rustpotter/ALWAYSBOT.md` before changing it.
 
 ## Testing by hand
 

@@ -1,0 +1,34 @@
+[package]
+name = "rustpotter"
+version = "3.0.2"
+edition = "2021"
+license = "Apache-2.0"
+description = "An open source wakeword spotter forged in rust."
+authors = ["Miguel Álvarez Díez <miguelwork92@gmail.com>"]
+repository = "https://github.com/GiviMAD/rustpotter"
+exclude = [
+    ".vscode/*",
+    "tests/*",
+    "tools/*",
+    "square-icon.png",
+]
+
+[dependencies]
+candle-core = { version = "0.2.2", optional = true }
+candle-nn = { version = "0.2.2", optional = true }
+ciborium = "0.2.1"
+hound = "3.4.5"
+rubato = { version = "0.14.1", default-features = false }
+rustfft = { version = "6.1.0", default-features = false }
+serde =  { version = "1.0.188", features = ["derive"], default-features = false }
+
+[features]
+default = ["debug"]
+debug = []
+display = []
+audio = []
+record = []
+# The neural network wake word models. Off here: AlwaysBot only uses
+# reference wake words, and candle 0.2 carries old zip and memmap2.
+nn = ["dep:candle-core", "dep:candle-nn"]
+
