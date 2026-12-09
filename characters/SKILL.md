@@ -284,6 +284,10 @@ the character at a glance at its small size.
 - Use it: copy the folder into the folder `alwaysbot character folder`
   prints, then `alwaysbot character use <folder-name>` or pick it in the
   settings window.
-- Share it: follow "Sending one in" in `characters/README.md` of the
-  AlwaysBot repository. Add a `README.md` with the credits and license and a
-  `preview.png`.
+- Share it: send it to the character store,
+  <https://github.com/jaschadub/alwaysbot-characters>, as a pull request
+  that adds `packs/<folder-name>/`; its `CONTRIBUTING.md` has the rules.
+  Add a `README.md` with the credits and license and a `preview.png`. Only
+  original art under an open license (CC0-1.0, CC-BY-4.0, CC-BY-SA-4.0,
+  Apache-2.0 or MIT), and no lookalikes of characters, mascots or logos
+  that belong to someone else.

@@ -139,6 +139,31 @@ with their whole body as well as the face: they droop when sad, jump when
 surprised, tilt their heads when puzzled and blush when pleased.
 `alwaysbot character list` shows them all.
 
+### More from the character store
+
+Characters other people made are in the
+[character store](https://characters.alwaysbot.org/), where you can see them
+move. To add one, press **Get more characters…** under "Pet" in the settings
+window, then **Show** to try one in the preview and **Add** to keep it; or
+from a terminal:
+
+```sh
+alwaysbot character browse           # what the store has
+alwaysbot character add <name>       # shows who made it, asks, then adds it
+alwaysbot character add <name> --use # and makes it the pet
+alwaysbot character remove <name>    # removes one that came from the store
+```
+
+AlwaysBot goes online for the store only when you do one of these, and never
+adds or updates a character by itself; `browse` and the settings window say
+when a newer version of one you added is in the store, and adding it again
+updates it. The list and the files come only from the store's repository on
+GitHub over HTTPS. Every file must match the size and SHA-256 in the list,
+and the character passes the same checks as one you make yourself before it
+is written to your characters folder. A character of your own with the same
+name is never replaced, and `remove` touches only characters that came from
+the store.
+
 <p align="center">
   <img src="images/pet-poses.png" width="900" alt="The robot in the dark look, Ferris in the light look and the kitten in the dark look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">
 </p>
@@ -160,5 +185,5 @@ works. Put it in the folder `alwaysbot character folder` prints;
 A pack can give its character its own moves and walking speed.
 [characters/SKILL.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) is the step-by-step guide (a
 coding agent can follow it to make a pack from a picture), and
-[characters/README.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/README.md) says how to send one in. Packs
+the [character store](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md) says how to share one. Packs
 are pictures and settings only; nothing in one is ever run.

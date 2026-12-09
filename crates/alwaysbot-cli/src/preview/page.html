@@ -16,6 +16,10 @@
       #pet.outline { outline: 1px solid rgb(255 0 128 / 70%); }
       #controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
       #help { max-width: 640px; opacity: 0.8; }
+      /* ?embed=1: only the pet, on a clear background, for the store's gallery. */
+      :root[data-embed] body.preview { background: transparent; padding: 0; overflow: hidden; }
+      :root[data-embed] #controls, :root[data-embed] #help { display: none; }
+      :root[data-embed] #stage { outline: none; margin: 0 auto; }
     </style>
   </head>
   <body class="preview">
@@ -75,6 +79,7 @@
           }
         }
         const query = new URLSearchParams(location.search);
+        if (query.get("embed") === "1") document.documentElement.dataset.embed = "";
         for (const id of ["act", "mood", "trick", "facing", "theme"]) {
           if (query.has(id)) byId(id).value = query.get(id);
         }

@@ -43,17 +43,18 @@ alwaysbot character check path/to/pack      # the same checks as loading
 alwaysbot character preview path/to/pack     # a page that shows it moving
 ```
 
-## Sending one in
+## Sharing one
 
-1. Make the pack and check it (above). Look at it in the preview page in
-   both looks (dark and light) and in each act.
-2. Add the folder here, with a `README.md` that says who drew it and under
-   what license. Only art you made yourself or that is released under a
-   license that allows it (CC0, CC BY, Apache-2.0, MIT and the like); say
-   where it came from in `source`. No logos or characters owned by someone
-   else without their permission.
-3. Add a `preview.png` (the preview page's stage, idle, is enough) and a
-   row to the table above.
-4. Run `cargo test --locked -p alwaysbot-core character`: every pack in
-   this folder is built in and must pass its checks.
-5. Open a pull request.
+Shared characters go to the character store,
+[jaschadub/alwaysbot-characters](https://github.com/jaschadub/alwaysbot-characters),
+not into this folder: people add them from the settings window ("Get more
+characters…") or with `alwaysbot character add <name>`. Its
+[CONTRIBUTING.md](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md)
+says how to send one in: your own original art under an open license (CC0,
+CC BY, CC BY-SA, Apache-2.0 or MIT), as a pull request that adds the pack's
+folder under `packs/`.
+
+This folder holds only the characters that ship with AlwaysBot. A new
+built-in one also needs a `preview.png`, a row in the table above, and
+`cargo test --locked -p alwaysbot-core character` to pass: every pack here
+is built in and must pass its checks.
