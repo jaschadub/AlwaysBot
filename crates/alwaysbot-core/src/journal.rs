@@ -136,6 +136,89 @@ fn says_nothing(text: &str) -> bool {
     matches!(text.as_str(), "" | "nothing" | "none" | "n/a" | "-")
 }
 
+/// Words of a line that only says there was nothing to keep, as small
+/// models write when they feel every label needs a line.
+const ABSENCE: &[&str] = &[
+    "no personal fact",
+    "no personal information",
+    "no personal detail",
+    "no new fact",
+    "no fact",
+    "no lasting fact",
+    "no preference",
+    "no new information",
+    "nothing personal",
+    "nothing new",
+    "nothing to note",
+    "nothing worth",
+    "no lesson",
+    "no open item",
+    "no topic",
+];
+
+/// What a Learned line must not rest on: that nothing was said, what the
+/// user asked about, or a guess. A question's subject is not a fact about
+/// the person asking. (Kept to Learned lines: a lesson may well say "when
+/// the user did not say a time, ask".)
+const NOT_LEARNED: &[&str] = &[
+    "nothing was",
+    "nothing about",
+    "nothing else",
+    "not stated",
+    "did not share",
+    "did not state",
+    "did not say",
+    "didn't share",
+    "didn't state",
+    "didn't say",
+    "not mentioned",
+    "asked about",
+    "asked who",
+    "asked what",
+    "asked when",
+    "asked where",
+    "asked why",
+    "asked how",
+    "asked whether",
+    "asked if",
+    "asked for the",
+    "question",
+    "seems",
+    "seem to",
+    "appears",
+    "may be",
+    "might be",
+    "maybe",
+    "probably",
+    "likely",
+    "perhaps",
+    "possibly",
+    "curious about",
+];
+
+fn holds(text: &str, phrases: &[&str]) -> bool {
+    let text = format!(" {} ", text.to_lowercase().replace('’', "'"));
+    phrases.iter().any(|phrase| {
+        text.match_indices(phrase).any(|(at, _)| {
+            // Whole words only, so "know" does not match "no"; a plural
+            // ("no new facts") still counts.
+            let before = text[..at].chars().next_back();
+            let rest = &text[at + phrase.len()..];
+            let rest = rest.strip_prefix('s').unwrap_or(rest);
+            let after = rest.chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        })
+    })
+}
+
+/// Whether a line keeps nothing: it says there was nothing, or, for a
+/// Learned line, it guesses about the user from what they asked.
+fn empty_line(kind: Kind, text: &str) -> bool {
+    says_nothing(text)
+        || holds(text, ABSENCE)
+        || (kind == Kind::Learned && holds(text, NOT_LEARNED))
+}
+
 /// Reads the journal writer's reply. `open` is the numbered list of open
 /// items it was shown, so `Done: 2` closes the second. Lines without a
 /// label are dropped: a retelling is not what the journal is for.
@@ -151,7 +234,7 @@ pub fn parse(reply: &str, open: &[String]) -> Vec<Item> {
         let Some((kind, text)) = split(line) else {
             continue;
         };
-        if says_nothing(text) {
+        if empty_line(kind, text) {
             continue;
         }
         let text = if kind == Kind::Done {
@@ -288,7 +371,11 @@ pub fn writer_prompt(name: &str, today: &str, earlier: &Recall) -> String {
          conversation {name} just had with the user. Write down only what will help \
          {name} in later conversations, one item per line, each line starting with \
          one of these labels:\n\
-         Learned: a lasting fact about the user, or a preference they stated.\n\
+         Learned: a lasting fact the user told {name} about themselves, such as \
+         their name, their family, their work or a preference (\"I take my coffee \
+         black\"). What the user asked about is not a fact about them: never guess \
+         their interests, plans or situation from a question. If they said nothing \
+         about themselves, write no Learned line at all.\n\
          Open: something not finished: a reminder or timer that was asked for, \
          something {name} promised to do or look into, a question left unanswered. \
          Write dates and times in full, like 2026-03-14 at 3 PM, never \"today\" or \
@@ -305,8 +392,10 @@ pub fn writer_prompt(name: &str, today: &str, earlier: &Recall) -> String {
          Leave out greetings, small talk and quick questions that were answered and \
          need nothing more, such as asking the time or what a word means. Do not \
          retell the conversation. Use short plain sentences; call the user \"the \
-         user\" and {name} \"I\". Most conversations need one or two lines. If \
-         nothing is worth keeping, write only: Nothing\n\n\
+         user\" and {name} \"I\". Most conversations need one or two lines. Leave \
+         a label out when there is nothing for it; never write a line to say that \
+         nothing was learned or stated. If nothing is worth keeping, write only: \
+         Nothing\n\n\
          It is now {today}."
     );
     if !earlier.lessons.is_empty() {
@@ -401,6 +490,38 @@ mod tests {
     }
 
     #[test]
+    fn a_question_is_not_a_fact_about_the_user() {
+        let reply = "Learned: The user is in election-related questions but no personal \
+                     fact was stated.\n\
+                     Learned: The user asked who won the cup final.\n\
+                     Learned: The user seems to like football.\n\
+                     Learned: No new facts about the user.\n\
+                     Topic: Nothing new was discussed.\n\
+                     Learned: The user did not share anything about themselves.\n\
+                     Lesson: When the user did not say a time, ask for one.\n\
+                     Lesson: No lesson from this conversation.\n\
+                     Lesson: For current office holders I answered from memory; say the \
+                     answer may be out of date.";
+        let items = parse(reply, &[]);
+        assert_eq!(items.len(), 2, "{items:?}");
+        assert!(items.iter().all(|item| item.kind == Kind::Lesson));
+    }
+
+    #[test]
+    fn facts_the_user_stated_are_kept() {
+        for fact in [
+            "The user's name is Sam.",
+            "The user takes their coffee black.",
+            "The user asked me to call them Sam.",
+            "The user knows Rust well.",
+            "The user works night shifts and sleeps until noon.",
+        ] {
+            let items = parse(&format!("Learned: {fact}"), &[]);
+            assert_eq!(items.len(), 1, "{fact}");
+        }
+    }
+
+    #[test]
     fn done_closes_an_open_item_by_number_or_text() {
         let open = vec!["Send the user the packing list.".to_string()];
         assert_eq!(
@@ -488,7 +609,9 @@ mod tests {
         assert!(prompt.contains("journal of Pixel"));
         assert!(prompt.contains("do not write them again:\n- Ask first."));
         assert!(prompt.contains("Open list:\n1. ("));
-        assert!(prompt.contains("If nothing is worth keeping, write only: Nothing"));
+        assert!(prompt.contains("If nothing is worth keeping, write only:"));
+        assert!(prompt.contains("What the user asked about is not a fact about them"));
+        assert!(prompt.contains("never write a line to say that nothing was learned"));
     }
 
     #[test]

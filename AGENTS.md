@@ -217,7 +217,9 @@ Check current model listings before changing the default; they move fast.
   lines are dropped and "Nothing" keeps nothing. One row per line.
   `journal::recall` picks what every prompt gets: the newest lessons, open
   items not yet closed by a `Done:` and under two weeks old, and the last
-  few topics. Learned lines also become facts. Rows without a label are
+  few topics. Learned lines also become facts, so `parse` drops Learned
+  lines that only say nothing was learned, rest on what the user asked or
+  guess (`ABSENCE`, `NOT_LEARNED`). Rows without a label are
   summaries from older versions and count as recent conversations.
 - `/private` sets a `meta` flag: messages then go to a TEMP table that
   lives only as long as the connection, and facts and summaries are not
