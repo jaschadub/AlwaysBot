@@ -5,7 +5,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use alwaysbot_brain::ModelStatus;
-use alwaysbot_core::config::{BrainKind, Config, DirectConfig, VoiceEngine};
+use alwaysbot_core::agent_access::{self, web_access, WebAccess};
+use alwaysbot_core::config::{BrainKind, CliAgentConfig, Config, DirectConfig, VoiceEngine};
 use alwaysbot_core::notes::{self, Access};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
@@ -280,7 +281,83 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
                 report.problem(&format!("`{program}` is not installed"));
             }
             report.ok(&agent_model_line(config, kind));
+            check_agent_access(report, agent, kind);
         }
+    }
+}
+
+/// Where a coding agent starts and whether its own settings let it search
+/// the web. It acts with the user's own permissions for that agent, so
+/// this only reads them and says what to change.
+fn check_agent_access(report: &mut Report, agent: &CliAgentConfig, kind: BrainKind) {
+    let home = agent_access::home_folder();
+    let (Some(folder), Some(home)) = (agent.working_folder(), home) else {
+        report.warn("could not find the home folder the agent starts in");
+        return;
+    };
+    if !folder.is_dir() {
+        report.problem(&format!(
+            "the agent's folder {} does not exist (set `folder` under [brain.{}])",
+            folder.display(),
+            kind.as_str().replace('-', "_")
+        ));
+        return;
+    }
+    report.note(&format!(
+        "starts in {} and acts with your own {} permissions there, outside Symbiont",
+        folder.display(),
+        agent_name(kind)
+    ));
+    for line in web_access_lines(&web_access(kind, &folder, &home), kind) {
+        match line {
+            Line::Ok(text) => report.ok(&text),
+            Line::Warn(text) => report.warn(&text),
+            Line::Note(text) => report.note(&text),
+        }
+    }
+}
+
+fn agent_name(kind: BrainKind) -> &'static str {
+    match kind {
+        BrainKind::ClaudeCode => "Claude Code",
+        BrainKind::Codex => "Codex",
+        BrainKind::Cursor => "Cursor",
+        BrainKind::Symbiont | BrainKind::Direct => "agent",
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Line {
+    Ok(String),
+    Warn(String),
+    Note(String),
+}
+
+/// What doctor says about web search, with the fix when it is off.
+fn web_access_lines(access: &WebAccess, kind: BrainKind) -> Vec<Line> {
+    let name = agent_name(kind);
+    match access {
+        WebAccess::Allowed { by, detail } => vec![Line::Ok(format!(
+            "{name} may search the web ({detail}, in {})",
+            by.display()
+        ))],
+        WebAccess::Denied { by, detail } => vec![Line::Warn(format!(
+            "{name} may not search the web ({detail}, in {}), so the bot answers from memory",
+            by.display()
+        ))],
+        WebAccess::NotAllowed => vec![
+            Line::Warn(format!(
+                "{name} is not allowed to search the web on its own, so the bot answers from memory"
+            )),
+            Line::Note(
+                "to allow it, add \"WebSearch\" (and \"WebFetch\" to open pages) to \
+                 permissions.allow in ~/.claude/settings.json"
+                    .to_string(),
+            ),
+        ],
+        WebAccess::Unknown => vec![Line::Note(format!(
+            "web search is whatever {name}'s own settings allow; AlwaysBot cannot check them"
+        ))],
     }
 }
 
@@ -664,6 +741,23 @@ mod tests {
         assert_eq!(
             agent_model_line(&config, BrainKind::Codex),
             "model: gpt-6.1-terra"
+        );
+    }
+
+    #[test]
+    fn says_how_to_allow_web_search() {
+        let lines = web_access_lines(&WebAccess::NotAllowed, BrainKind::ClaudeCode);
+        assert!(matches!(&lines[0], Line::Warn(text) if text.contains("answers from memory")));
+        assert!(matches!(&lines[1], Line::Note(text) if text.contains("\"WebSearch\"")));
+        let lines = web_access_lines(
+            &WebAccess::Allowed {
+                by: "/home/sam/.codex/config.toml".into(),
+                detail: "web_search = \"live\"".to_string(),
+            },
+            BrainKind::Codex,
+        );
+        assert!(
+            matches!(&lines[0], Line::Ok(text) if text.starts_with("Codex may search the web"))
         );
     }
 

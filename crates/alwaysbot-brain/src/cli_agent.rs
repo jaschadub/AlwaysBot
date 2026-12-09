@@ -4,7 +4,14 @@
 //! output is the reply. Arguments are passed directly to the program, never
 //! through a shell. The chosen model goes to the agent as `--model <name>`,
 //! which Claude Code, Codex and Cursor all understand.
+//!
+//! The agent is not given any permission flags: it starts in the configured
+//! folder (the home folder by default) and acts with the tools and
+//! permissions the user set up for it there, as if they ran it themselves.
+//! Since nobody can answer its permission prompts, anything that would ask
+//! is refused by the agent.
 
+use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -21,6 +28,8 @@ pub struct CliAgentBrain {
     command: Vec<String>,
     /// Empty to leave the choice to the agent.
     model: String,
+    /// Where the agent starts; `None` leaves the current folder.
+    folder: Option<PathBuf>,
     timeout: Duration,
 }
 
@@ -32,6 +41,7 @@ impl CliAgentBrain {
             name: name.to_string(),
             command: config.command.clone(),
             model: model.trim().to_string(),
+            folder: config.working_folder(),
             timeout,
         }
     }
@@ -87,7 +97,17 @@ impl CliAgentBrain {
             .split_first()
             .ok_or_else(|| BrainError::failed(&self.name, "the command is empty"))?;
 
-        let mut child = Command::new(program)
+        let mut command = Command::new(program);
+        if let Some(folder) = &self.folder {
+            if !folder.is_dir() {
+                return Err(BrainError::unavailable(
+                    &self.name,
+                    format!("its folder {} does not exist", folder.display()),
+                ));
+            }
+            command.current_dir(folder);
+        }
+        let mut child = command
             .args(rest)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -178,6 +198,7 @@ mod tests {
             command: command.iter().map(|a| (*a).to_string()).collect(),
             model: None,
             reach: None,
+            folder: None,
         };
         CliAgentBrain::new("test-agent", &config, model, Duration::from_secs(5))
     }
@@ -287,11 +308,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_agent_starts_in_its_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        let config = CliAgentConfig {
+            command: vec!["sh".into(), "-c".into(), "pwd".into(), "{prompt}".into()],
+            model: None,
+            reach: None,
+            folder: Some(folder.path().to_path_buf()),
+        };
+        let brain = CliAgentBrain::new("here", &config, "", Duration::from_secs(5));
+        let (tx, _rx) = unbounded_channel();
+        let reply = brain.reply(&request(), &tx).await.unwrap();
+        let expected = folder.path().canonicalize().unwrap();
+        assert_eq!(
+            std::path::Path::new(&reply).canonicalize().unwrap(),
+            expected
+        );
+
+        let gone = CliAgentConfig {
+            folder: Some(folder.path().join("missing")),
+            ..config
+        };
+        let brain = CliAgentBrain::new("here", &gone, "", Duration::from_secs(5));
+        let error = brain.reply(&request(), &tx).await.unwrap_err();
+        assert!(matches!(error, BrainError::Unavailable { .. }));
+        assert!(error.to_string().contains("does not exist"));
+    }
+
+    #[tokio::test]
     async fn a_slow_program_times_out() {
         let config = CliAgentConfig {
             command: vec!["sleep".to_string(), "5".to_string()],
             model: None,
             reach: None,
+            folder: None,
         };
         let brain = CliAgentBrain::new("slow", &config, "", Duration::from_millis(100));
         let (tx, _rx) = unbounded_channel();
