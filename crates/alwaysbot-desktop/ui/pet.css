@@ -17,10 +17,14 @@ body.pet-page {
   left: 0;
   top: 0;
   cursor: grab;
-  /* Scaled about its top left corner for the pet size (pet.js). */
-  transform-origin: 0 0;
   will-change: transform;
   transition: transform 50ms linear;
+}
+/* The pet size: the pack is built in its own units and zoomed, so every
+   part, pose and trick grows with it and is drawn sharp at that size
+   (pet.js sets --pet-zoom and the box's size). */
+#pet > * {
+  zoom: var(--pet-zoom, 1);
 }
 #pet[hidden],
 #panel[hidden] {
