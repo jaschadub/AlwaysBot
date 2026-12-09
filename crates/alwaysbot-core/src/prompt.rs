@@ -2,6 +2,7 @@
 
 use crate::card::CardIcon;
 use crate::config::BotConfig;
+use crate::journal::{self, Recall};
 use crate::memory::Fact;
 use crate::mood::{Mood, Trick};
 use crate::notes::{Excerpt, Shelf};
@@ -33,7 +34,7 @@ fn moves_line(moves: &[String]) -> String {
 pub fn system_prompt(
     bot: &BotConfig,
     facts: &[Fact],
-    summaries: &[String],
+    journal: &Recall,
     notes: &[String],
     shelf: Option<&Shelf>,
     excerpts: &[Excerpt],
@@ -111,13 +112,7 @@ pub fn system_prompt(
             prompt.push_str(&fact.text);
         }
     }
-    if !summaries.is_empty() {
-        prompt.push_str("\n\nEarlier conversations, oldest first:");
-        for summary in summaries {
-            prompt.push_str("\n- ");
-            prompt.push_str(summary);
-        }
-    }
+    prompt.push_str(&journal::prompt_section(journal));
     if let Some(shelf) = shelf {
         prompt.push_str(&shelf_section(shelf, excerpts.is_empty()));
     }
@@ -204,7 +199,11 @@ mod tests {
         let prompt = system_prompt(
             &bot,
             &facts,
-            &["Talked about tea.".to_string()],
+            &Recall {
+                lessons: vec!["Ask before guessing.".to_string()],
+                recent: vec!["Talked about tea.".to_string()],
+                ..Recall::default()
+            },
             &["It is your birthday.".to_string()],
             None,
             &[Excerpt {
@@ -218,6 +217,7 @@ mod tests {
         assert!(!prompt.contains("asleep"));
         assert!(prompt.contains("- likes green tea"));
         assert!(prompt.contains("- Talked about tea."));
+        assert!(prompt.contains("- Ask before guessing."));
         assert!(prompt.contains("- It is your birthday."));
         assert!(prompt.contains("wiggle"));
         assert!(prompt.contains("[card: rain | 12° |"));
@@ -227,7 +227,7 @@ mod tests {
             info_sheet: false,
             ..bot.clone()
         };
-        assert!(!system_prompt(&off, &[], &[], &[], None, &[]).contains("[sheet: "));
+        assert!(!system_prompt(&off, &[], &Recall::default(), &[], None, &[]).contains("[sheet: "));
         assert!(prompt.contains("- Note \"Sourdough\": Feed the starter."));
     }
 
@@ -237,7 +237,7 @@ mod tests {
             name: "Pixel".to_string(),
             ..BotConfig::default()
         };
-        let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
+        let prompt = system_prompt(&bot, &[], &Recall::default(), &[], None, &[]);
         assert!(prompt.contains("never talk about them as \"the user\""));
         assert!(prompt.contains("you are Pixel: do not mention that program"));
         assert!(
@@ -248,13 +248,20 @@ mod tests {
 
     #[test]
     fn names_the_characters_own_moves() {
-        let plain = system_prompt(&BotConfig::default(), &[], &[], &[], None, &[]);
+        let plain = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            None,
+            &[],
+        );
         assert!(!plain.contains("signature moves"));
         let bot = BotConfig {
             moves: vec!["kick".into(), "flurry".into(), "Bad name!".into()],
             ..BotConfig::default()
         };
-        let prompt = system_prompt(&bot, &[], &[], &[], None, &[]);
+        let prompt = system_prompt(&bot, &[], &Recall::default(), &[], None, &[]);
         assert!(
             prompt.contains("like [trick: kick]: kick, flurry. When"),
             "{prompt}"
@@ -268,9 +275,16 @@ mod tests {
 
     #[test]
     fn omits_empty_memory_sections() {
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], None, &[]);
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            None,
+            &[],
+        );
         assert!(!prompt.contains("What you remember"));
-        assert!(!prompt.contains("Earlier conversations"));
+        assert!(!prompt.contains("journal"));
         assert!(!prompt.contains("Right now"));
         assert!(!prompt.contains("own notes"));
         assert!(!prompt.contains("The user's notes"));
@@ -290,7 +304,14 @@ mod tests {
     #[test]
     fn a_connected_vault_is_always_mentioned() {
         let shelf = shelf();
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], Some(&shelf), &[]);
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            Some(&shelf),
+            &[],
+        );
         assert!(prompt.contains("you have read access to one folder of the user's notes"));
         assert!(prompt.contains("holding 42 notes"));
         assert!(prompt.contains("Recently changed notes: \"Groceries\", \"Trip to Lisbon\"."));
@@ -306,7 +327,7 @@ mod tests {
         let prompt = system_prompt(
             &BotConfig::default(),
             &[],
-            &[],
+            &Recall::default(),
             &[],
             Some(&shelf),
             std::slice::from_ref(&excerpt),
@@ -323,7 +344,14 @@ mod tests {
             readable: 0,
             ..Shelf::default()
         };
-        let prompt = system_prompt(&BotConfig::default(), &[], &[], &[], Some(&shelf), &[]);
+        let prompt = system_prompt(
+            &BotConfig::default(),
+            &[],
+            &Recall::default(),
+            &[],
+            Some(&shelf),
+            &[],
+        );
         assert!(prompt.contains("connected 2 folders of notes, but none could be opened"));
         assert!(prompt.contains("alwaysbot doctor"));
         assert!(!prompt.contains("you have read access"));
