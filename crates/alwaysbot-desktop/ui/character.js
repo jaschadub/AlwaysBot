@@ -1,5 +1,5 @@
 // Builds the pet's body from a character pack. Rust reads and checks the
-// pack (alwaysbot_core::character) and sends plain data: sizes, colours and
+// pack (alwaysbot_core::character) and sends plain data: sizes, colors and
 // images as data: URLs. Nothing in a pack is ever run or parsed as markup;
 // every value lands in a style property or a class name chosen here.
 
@@ -42,7 +42,7 @@
     if (part.fill === "eye") {
       element.classList.add("eye-fill");
     } else if (part.fill) {
-      // Colours were checked in Rust (#rgb or #rrggbb); pet.css picks the
+      // Colors were checked in Rust (#rgb or #rrggbb); pet.css picks the
       // one for the desktop's look.
       element.classList.add("filled");
       style.setProperty("--fill", part.fill);
@@ -90,7 +90,7 @@
     pet.style.setProperty("--crouch", px(spec.crouch ?? 8));
     if (area.eyes) pet.style.setProperty("--fixed-eye", area.eyes);
     else pet.style.removeProperty("--fixed-eye");
-    // The calm eye colour; moods set their own on the face and win.
+    // The calm eye color; moods set their own on the face and win.
     if (area.rest_eyes && !area.eyes) pet.style.setProperty("--eye", area.rest_eyes);
     else pet.style.removeProperty("--eye");
     if (area.mouth) pet.style.setProperty("--mouth", area.mouth);

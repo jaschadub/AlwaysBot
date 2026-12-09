@@ -33,7 +33,7 @@ pub struct AudioDevice {
     /// What goes into `voice.input_device` or `voice.output_device`. Empty
     /// for the system default, which is what leaving the setting out means.
     pub name: String,
-    /// A name a person recognises, such as "USB Webcam".
+    /// A name a person recognizes, such as "USB Webcam".
     pub label: String,
 }
 
@@ -118,7 +118,7 @@ fn parse_pcms(text: &str) -> Vec<(u32, u32, String, bool, bool)> {
         .collect()
 }
 
-/// The sound cards' devices under names people recognise.
+/// The sound cards' devices under names people recognize.
 fn hardware(cards: &str, pcms: &str, direction: Direction) -> Vec<AudioDevice> {
     let cards = parse_cards(cards);
     let pcms: Vec<_> = parse_pcms(pcms)
@@ -406,7 +406,7 @@ impl Microphone {
             }),
             Some((tap, mut canceller)) => {
                 // The played sound is matched with the frame here, as it is
-                // recorded; cancelling runs on its own thread, away from the
+                // recorded; canceling runs on its own thread, away from the
                 // sound system's callback.
                 let (raw_tx, raw_rx) = std::sync::mpsc::channel::<(Vec<f32>, Vec<f32>)>();
                 std::thread::spawn(move || {

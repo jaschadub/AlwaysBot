@@ -42,7 +42,7 @@ pub enum Event {
     ReplyFailed,
     /// Nothing happened for the configured idle period.
     IdleTimeout,
-    /// The user cancelled whatever is going on.
+    /// The user canceled whatever is going on.
     Cancel,
     /// The user clicked the bot or typed to it: a sleeping bot wakes up.
     Touched,

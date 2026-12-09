@@ -1,6 +1,6 @@
 //! The tray icon, drawn here so that it can follow the desktop's light or
-//! dark look: the head in the face's colours with a thin edge in the
-//! opposite tone, so it stays visible whatever colour the panel is.
+//! dark look: the head in the face's colors with a thin edge in the
+//! opposite tone, so it stays visible whatever color the panel is.
 
 use crate::theme::Theme;
 
@@ -16,7 +16,7 @@ const LIGHT_HEAD: Rgba = [0.933, 0.945, 0.965, 1.0]; // #eef1f6
 const LIGHT_EDGE: Rgba = [0.118, 0.133, 0.173, 0.75];
 const LIGHT_EYES: Rgba = [0.141, 0.690, 0.784, 1.0]; // eyes as the light face shows them
 
-/// A rounded box: centre, half size, corner radius.
+/// A rounded box: center, half size, corner radius.
 struct Shape {
     cx: f32,
     cy: f32,
@@ -36,7 +36,7 @@ impl Shape {
         }
     }
 
-    /// How much of the pixel whose centre is (x, y) the shape covers, 0 to 1.
+    /// How much of the pixel whose center is (x, y) the shape covers, 0 to 1.
     fn cover(&self, x: f32, y: f32) -> f32 {
         let qx = (x - self.cx).abs() - self.hw + self.r;
         let qy = (y - self.cy).abs() - self.hh + self.r;
@@ -73,11 +73,11 @@ pub fn pixels(theme: Theme) -> Vec<u8> {
     for y in 0..SIZE {
         for x in 0..SIZE {
             let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let mut colour = over([0.0; 4], edge, outer.cover(px, py));
-            colour = over(colour, head, inner.cover(px, py));
-            colour = over(colour, eyes, left_eye.cover(px, py));
-            colour = over(colour, eyes, right_eye.cover(px, py));
-            bytes.extend(colour.map(|c| (c * 255.0).round() as u8));
+            let mut color = over([0.0; 4], edge, outer.cover(px, py));
+            color = over(color, head, inner.cover(px, py));
+            color = over(color, eyes, left_eye.cover(px, py));
+            color = over(color, eyes, right_eye.cover(px, py));
+            bytes.extend(color.map(|c| (c * 255.0).round() as u8));
         }
     }
     bytes

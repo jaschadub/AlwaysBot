@@ -47,8 +47,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# The echo canceller runs on every microphone frame; unoptimised it uses
-# a good part of a core. Optimise it in debug builds too.
+# The echo canceller runs on every microphone frame; unoptimized it uses
+# a good part of a core. Optimize it in debug builds too.
 [profile.dev.package.sonora]
 opt-level = 3
 [profile.dev.package.sonora-aec3]

@@ -7,7 +7,7 @@ listens or is surprised, droop when it is sad or sleepy, flatten when it is
 angry, and the tail wags when it is happy and curls down while it sleeps.
 The face is AlwaysBot's own, drawn with pupils and a small cat's mouth.
 
-## Art and licence
+## Art and license
 
 Drawn for AlwaysBot by [Jascha Wanger](https://jascha.me), as plain SVG
 shapes. Released under

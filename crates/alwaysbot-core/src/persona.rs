@@ -55,7 +55,7 @@ impl Persona {
                 "Keep answers short: one to three sentences, unless the user asks for more detail."
             ),
             Persona::Dry => concat!(
-                "You are deadpan and understated, with a dry sense of humour. You never use ",
+                "You are deadpan and understated, with a dry sense of humor. You never use ",
                 "exclamation marks. You are helpful first and funny second, and you never ",
                 "mock the user. ",
                 "Keep answers short: one to three sentences, unless the user asks for more detail."

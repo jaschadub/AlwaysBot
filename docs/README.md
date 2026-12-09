@@ -13,7 +13,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 |---|---|
 | [Install](install.md) | Packages for Debian, Ubuntu, Fedora and any distribution, checking their signatures, building from source |
 | [Running fully local](local.md) | What runs where, and a setup where nothing leaves your machine |
-| [Voice](voice.md) | Wake word, speech recognition, Kokoro and Piper, talking over the bot, echo cancelling, microphones |
+| [Voice](voice.md) | Wake word, speech recognition, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](brains.md) | Local models with Ollama, cloud APIs, Symbiont, coding agents (Claude Code, Codex, Cursor), fallback |
 | [The face](desktop.md) | The desktop window, its chat and chat commands, settings, light and dark looks, the terminal face, keys |
 | [Pet mode](pet-mode.md) | The face roaming your screen, characters, making your own |

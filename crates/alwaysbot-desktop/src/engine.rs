@@ -908,14 +908,14 @@ pub async fn run(
                 Some(Command::MicTest(false)) => {
                     emit(Update::MicLevel(mictest::Level::QUIET));
                     // Stop means "I am done": what was said so far is
-                    // recognised. A test with its own stream does the same
+                    // recognized. A test with its own stream does the same
                     // on its thread and reports as usual.
                     if let Some(stop) = mic_stop.as_ref() {
                         stop.store(true, std::sync::atomic::Ordering::SeqCst);
                         continue;
                     }
                     if mic_hearing.is_some() {
-                        // Already recognising what was said.
+                        // Already recognizing what was said.
                         continue;
                     }
                     match voice.as_mut().and_then(VoiceLink::stop_mic_check) {
@@ -1636,7 +1636,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
             send.send(Command::MicTest(false)).unwrap();
             tokio::time::sleep(Duration::from_millis(100)).await;
-            // Stopped while talking: what was said is recognised.
+            // Stopped while talking: what was said is recognized.
             send.send(Command::MicTest(true)).unwrap();
             tokio::time::sleep(Duration::from_millis(50)).await;
             microphone

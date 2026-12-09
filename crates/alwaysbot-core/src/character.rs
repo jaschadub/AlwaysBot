@@ -2,7 +2,7 @@
 //!
 //! A pack is a folder with a `character.toml` and the pictures it names. The
 //! body is a set of parts (head, arms, legs, claws...), each a box placed on
-//! the pet and either filled with a colour or showing a picture. The page
+//! the pet and either filled with a color or showing a picture. The page
 //! animates parts by their role, so a pack only draws; it never says how to
 //! move. The bot's face is always AlwaysBot's own, drawn onto the part the
 //! pack names, so every mood works with every character.
@@ -137,7 +137,7 @@ pub struct Manifest {
     #[serde(default)]
     pub description: String,
     pub author: String,
-    /// An SPDX licence name, such as "CC0-1.0" or "Apache-2.0".
+    /// An SPDX license name, such as "CC0-1.0" or "Apache-2.0".
     pub license: String,
     /// Where the art comes from, if it is not the author's own.
     #[serde(default)]
@@ -159,7 +159,7 @@ pub struct Manifest {
     pub parts: Vec<Part>,
 }
 
-/// Named colours parts can use, with other values for light desktops.
+/// Named colors parts can use, with other values for light desktops.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Colors {
     #[serde(default)]
@@ -181,7 +181,7 @@ pub struct Face {
     /// A screen look (the robot's glow) rather than eyes drawn on the body.
     #[serde(default = "yes")]
     pub screen: bool,
-    /// A fixed eye colour; otherwise the eyes take the mood's colour.
+    /// A fixed eye color; otherwise the eyes take the mood's color.
     #[serde(default)]
     pub eyes: Option<String>,
     #[serde(default)]
@@ -189,15 +189,15 @@ pub struct Face {
     /// A white glint in each eye.
     #[serde(default)]
     pub glint: bool,
-    /// The eyes' colour when the mood has none of its own (calm, listening);
-    /// other moods still colour them. Ignored when `eyes` is set.
+    /// The eyes' color when the mood has none of its own (calm, listening);
+    /// other moods still color them. Ignored when `eyes` is set.
     #[serde(default)]
     pub rest_eyes: Option<String>,
-    /// Dark pupils with a ring of the eye colour around them, while the
+    /// Dark pupils with a ring of the eye color around them, while the
     /// eyes are open.
     #[serde(default)]
     pub pupils: bool,
-    /// A fixed mouth colour; otherwise the mouth takes the eyes' colour.
+    /// A fixed mouth color; otherwise the mouth takes the eyes' color.
     #[serde(default)]
     pub mouth: Option<String>,
     #[serde(default)]
@@ -228,13 +228,13 @@ pub struct Part {
     /// Show the picture mirrored, to use one drawing for both sides.
     #[serde(default)]
     pub flip: bool,
-    /// A colour: a name from [colors], "#rrggbb", or "eye" for the eyes'.
+    /// A color: a name from [colors], "#rrggbb", or "eye" for the eyes'.
     #[serde(default)]
     pub fill: Option<String>,
     /// Rounded corners, as in CSS: "4px", "50%", "10px 10px 12px 12px".
     #[serde(default)]
     pub radius: Option<String>,
-    /// Glows in the eyes' colour.
+    /// Glows in the eyes' color.
     #[serde(default)]
     pub glow: bool,
     /// A soft shadow and a thin edge, so it shows on any background.
@@ -291,6 +291,10 @@ pub struct Spec {
     /// Its own moves, for the page to play.
     pub moves: Vec<MoveSpec>,
     pub traits: Traits,
+    /// How much bigger than the sizes above the page draws the pet: 1 as
+    /// the pack is, more or less for the user's pet size. Every size and
+    /// place above stays in the pack's own units.
+    pub scale: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -469,7 +473,7 @@ impl Pack {
         }
     }
 
-    /// Files in a pack's folder that the manifest does not use. Licence and
+    /// Files in a pack's folder that the manifest does not use. License and
     /// read-me files are welcome.
     pub fn unused(&self, folder: &Path) -> Vec<String> {
         let mut unused = Vec::new();
@@ -494,6 +498,23 @@ impl Pack {
     }
 
     /// What the page needs to draw the pack.
+    /// The accent color the pack suggests for the chat, from the color
+    /// named `accent` in its `[colors]` (and `[colors.light]`), already
+    /// checked as `#rrggbb`. None when it names none.
+    pub fn accent(&self) -> Option<(&str, Option<&str>)> {
+        let colors = &self.manifest.colors;
+        let dark = colors.named.get(crate::look::PACK_COLOR)?;
+        let light = colors.light.get(crate::look::PACK_COLOR);
+        Some((dark.as_str(), light.map(String::as_str)))
+    }
+
+    /// Both themes' tints for the chat with this pack and the user's accent
+    /// choice.
+    pub fn palette(&self, choice: &str) -> crate::look::Palette {
+        let (dark, light) = crate::look::seeds(choice, self.accent());
+        crate::look::palette(&dark, &light)
+    }
+
     pub fn spec(&self) -> Spec {
         let manifest = &self.manifest;
         let colors = &manifest.colors;
@@ -565,6 +586,7 @@ impl Pack {
             parts,
             moves: moves::specs(&self.moves.moves),
             traits: self.moves.traits.unwrap_or_default(),
+            scale: 1.0,
         }
     }
 
@@ -802,27 +824,25 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
 
     let colors = &manifest.colors;
     if colors.named.len() + colors.light.len() > MAX_COLORS {
-        problems.push(format!("use at most {MAX_COLORS} colours"));
+        problems.push(format!("use at most {MAX_COLORS} colors"));
     }
     for (name, value) in &colors.named {
         if !slug_ok(name, 24) || name == "eye" {
-            problems.push(format!("colour name \"{name}\" must be lowercase letters, digits or dashes, and not \"eye\""));
+            problems.push(format!("color name \"{name}\" must be lowercase letters, digits or dashes, and not \"eye\""));
         }
         if !color_ok(value) {
-            problems.push(format!(
-                "colour {name} = \"{value}\" must look like #rrggbb"
-            ));
+            problems.push(format!("color {name} = \"{value}\" must look like #rrggbb"));
         }
     }
     for (name, value) in &colors.light {
         if !colors.named.contains_key(name) {
             problems.push(format!(
-                "colors.light.{name} has no colour of that name to change"
+                "colors.light.{name} has no color of that name to change"
             ));
         }
         if !color_ok(value) {
             problems.push(format!(
-                "colour light.{name} = \"{value}\" must look like #rrggbb"
+                "color light.{name} = \"{value}\" must look like #rrggbb"
             ));
         }
     }
@@ -941,7 +961,7 @@ fn check_manifest(manifest: &Manifest, problems: &mut Vec<String>) {
         if let Some(fill) = &part.fill {
             if fill != "eye" && !color_ok(fill) && !colors.named.contains_key(fill) {
                 problems.push(format!(
-                    "{label}: fill \"{fill}\" is not #rrggbb, \"eye\" or a colour from [colors]"
+                    "{label}: fill \"{fill}\" is not #rrggbb, \"eye\" or a color from [colors]"
                 ));
             }
         }
@@ -1151,6 +1171,33 @@ radius = "50%"
     }
 
     #[test]
+    fn a_pack_suggests_its_accent_as_a_named_color() {
+        let plain = Pack::parse("blob", TINY, BTreeMap::new(), false).unwrap();
+        assert_eq!(plain.accent(), None);
+        assert_eq!(
+            plain.palette("character"),
+            crate::look::palette("#5fd6e6", "#5fd6e6")
+        );
+        let manifest = TINY.replace(
+            "[face]",
+            "[colors]\naccent = \"#4b5bd6\"\n\n[colors.light]\naccent = \"#333399\"\n\n[face]",
+        );
+        let pack = Pack::parse("blob", &manifest, BTreeMap::new(), false).unwrap();
+        assert_eq!(pack.accent(), Some(("#4b5bd6", Some("#333399"))));
+        assert_eq!(
+            pack.palette("character"),
+            crate::look::palette("#4b5bd6", "#333399")
+        );
+        assert_eq!(
+            pack.palette("green"),
+            crate::look::palette("#5fd68a", "#5fd68a")
+        );
+        // Anything else is refused like any other color.
+        let bad = TINY.replace("[face]", "[colors]\naccent = \"red; x: y\"\n\n[face]");
+        assert!(problems(Pack::parse("blob", &bad, BTreeMap::new(), false)).contains("#rrggbb"));
+    }
+
+    #[test]
     fn the_built_in_packs_pass_their_checks() {
         for (id, files) in BUILT_IN {
             let pack =
@@ -1206,7 +1253,7 @@ radius = "50%"
     }
 
     #[test]
-    fn named_colours_have_light_versions() {
+    fn named_colors_have_light_versions() {
         let manifest = TINY
             .replace("fill = \"#336699\"", "fill = \"shell\"")
             .replace(
@@ -1266,7 +1313,7 @@ radius = "50%"
     }
 
     #[test]
-    fn face_colours_and_ears_are_checked() {
+    fn face_colors_and_ears_are_checked() {
         let cat = TINY.replace(
             "height = 30\n",
             "height = 30\nrest_eyes = \"#8fd14f\"\npupils = true\nmouth = \"#ff9fc4\"\nmouth_shape = \"cat\"\n",

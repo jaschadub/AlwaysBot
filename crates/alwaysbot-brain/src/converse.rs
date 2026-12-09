@@ -288,12 +288,12 @@ pub async fn summarise_session(
         return Ok(false);
     }
     let request = BrainRequest {
-        system: "You write one or two plain sentences that summarise a conversation between \
+        system: "You write one or two plain sentences that summarize a conversation between \
                  a user and their desktop companion, for the companion's own memory. \
                  No tags, no preamble."
             .to_string(),
         history,
-        user: "Summarise our conversation above.".to_string(),
+        user: "Summarize our conversation above.".to_string(),
         // A summary is made of the conversation itself, so it is never sent
         // to a fallback in the cloud.
         question_only: None,

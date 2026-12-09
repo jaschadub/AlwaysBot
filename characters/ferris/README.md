@@ -4,7 +4,7 @@ Ferris the crab, the unofficial mascot of the Rust programming language, as
 an AlwaysBot pet. It walks sideways, snips its claws, crouches to sit and
 wears AlwaysBot's face on its shell.
 
-## Art and licence
+## Art and license
 
 The original Ferris was drawn by Karen Rustad Tölva, who released it into
 the public domain under

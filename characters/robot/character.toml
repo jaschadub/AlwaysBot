@@ -1,5 +1,5 @@
 # AlwaysBot's own robot: the face on a screen, a small metal body. Drawn
-# with plain coloured shapes, so it needs no image files.
+# with plain colored shapes, so it needs no image files.
 format = 1
 name = "Robot"
 description = "The original AlwaysBot: a screen face on a small metal body."

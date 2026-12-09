@@ -30,11 +30,20 @@ stays open until you close it or click the pet again. Drag the small handle
 on the chat's free edge (the top when the chat is above the pet, the bottom
 when it is below) to make it taller or shorter, up to the edge of the screen;
 double-click the handle for the usual size. The height is remembered in
-`pet-chat-height` in AlwaysBot's folder. The pet follows the desktop's light
-or dark setting like the window does.
+`pet-chat-height` in AlwaysBot's folder. The pet's chat is light or dark and
+takes the accent color like the window does (see
+[Light, dark and the accent color](desktop.md#light-dark-and-the-accent-color)).
 
-How active it is is up to you: the "How active" slider in the settings
-window's Pet section (or `pet_activity = 1` to `5` under `[bot]` in the
+How big it is is up to you too: small, medium or large under "Size" on the
+settings window's Pet tab (or `pet_size = "small"`, `"medium"` or `"large"`
+under `[bot]`). Medium is the character's own size; small is three quarters
+of it and large half as big again. Everything about the pet grows with it:
+its parts and poses, the room for its speech bubble, its parachute, and how
+fast it walks, climbs and runs, so a large pet does not crawl. Falling and
+being thrown go at the same speed at every size.
+
+How active it is is up to you: the "How active" slider on the settings
+window's Pet tab (or `pet_activity = 1` to `5` under `[bot]` in the
 configuration) goes from calm, which mostly sits and naps, to lively, which
 roams, climbs and now and then shows off a trick on its own. The middle is
 the default. A calmer pet also costs less CPU, since a pet that sits still
@@ -44,25 +53,42 @@ Left to itself, it has a few surprises. Now and then it shoots a line up to
 the top of the screen, swings across and bumps into the far side (say
 "Tarzan" or "do a swing" to ask for it). A big drop can end in a proud ta-da
 pose, a window dragged about fast with the pet on it is a fun ride, and on
-an empty desktop it runs laps. The livelier the pet, the more often these
+an empty desktop it runs laps.
+
+Two more are yours to set off, and they are separate from each other:
+
+- **Parachute.** Carry the pet up near the top of the screen and let go
+  without flinging it. Now and then, instead of dropping, it pulls a cord,
+  a striped parachute blooms over its head and it floats down, swaying a
+  little, onto the floor or a window. It folds the parachute away once it
+  lands. Every character gets the same parachute; packs need nothing for
+  it.
+- **Throw.** Let go while you are still moving the mouse and the pet flies
+  on the way you threw it, bouncing off the top of the screen. Thrown hard
+  into a side of the screen, it smacks into it flat, the way the rope swing
+  ends, then slides down the side or peels off and drops, and looks dazed
+  for a moment once it is down. A gentle throw just bounces off the side. The livelier the pet, the more often these
 happen; the calmest pet never swings. During the swing the pet's window
 briefly covers the part of the screen it swings across, so the swing costs
 more CPU than walking for those few seconds; clicks still go through
 everywhere but on the pet.
 
-These extras come in two groups you can switch off in the settings window's
-Pet section, or under `[bot]` in the configuration:
+These extras come in two groups you can switch off on the settings window's
+Pet tab, or under `[bot]` in the configuration:
 
 | Group | What it covers | Setting |
 |---|---|---|
 | Always on | Walking, climbing, falling, sitting, napping, being carried | none |
-| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own | `pet_surprises = false` |
-| Big stunts | Swinging across the screen on a rope | `pet_stunts = false` |
+| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute | `pet_surprises = false` |
+| Big stunts | Swinging across the screen on a rope, throwing the pet into a side | `pet_stunts = false` |
 
 How often the extras that are on happen is up to the activity slider. The
 "Easter eggs in the chat" switch (`easter_eggs`) is separate: it covers the
 playful requests the bot answers itself, such as "flip a coin". Asking for a
-swing with stunts off gets a bounce instead.
+swing with stunts off gets a bounce instead. With stunts off, a pet you
+let go of drops straight down however fast the mouse moved. How often the
+parachute opens goes with the activity slider; the throw happens every time
+you throw.
 
 ## Trying it on Ubuntu with Hyprland
 
@@ -88,15 +114,21 @@ On Hyprland the pet is a layer surface with the namespace `alwaysbot-pet`,
 so `layerrule`s can match it; window rules do not. On X11 it needs a
 compositor for the see-through parts.
 
+While you carry the pet its window covers the whole screen, so the pet
+stays exactly under the pointer. If the desktop does not let the window
+grow, the terminal says so once and the pet is carried in a smaller window
+that catches up with it instead. To see what the pet's window does while
+you carry it, start the app with `ALWAYSBOT_PET_DEBUG=1`.
+
 Without a graphics card doing the drawing the roaming pet costs about a third
 of a CPU core, against about a fifth for the face in its window, so switch it
 back when you need the power. Pet mode is new: it has been tried on Sway and
-X11 but not yet on Hyprland itself, and some behaviour may still change.
+X11 but not yet on Hyprland itself, and some behavior may still change.
 
 ## Characters
 
 The pet is the robot by default; choose another look in the settings window
-("Pet", with a moving preview) or with `alwaysbot character use ferris`.
+(the "Pet" tab, with a moving preview) or with `alwaysbot character use ferris`.
 Characters other people made are in the
 [character store](https://characters.alwaysbot.org/), where you can see
 them move.
@@ -116,7 +148,7 @@ surprised, tilt their heads when puzzled and blush when pleased.
 </p>
 
 <p align="center">
-  <img src="images/character-picker.png" width="360" alt="The Pet section of the settings window with the cat chosen, a moving preview of the kitten and who made it">
+  <img src="images/character-picker.png" width="360" alt="The Pet tab of the settings window with the cat chosen, a moving preview of the kitten and who made it">
 </p>
 
 Make your own: a character pack is a folder with a `character.toml` and a few
