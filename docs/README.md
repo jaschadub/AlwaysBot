@@ -23,7 +23,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Time, weather and web APIs](tools.md) | The clock, the weather tool, adding your own API safely |
 | [Security](security.md) | What stays on your computer, how tools and packs are kept in check, reporting a vulnerability |
 | [Memory and notes](memory.md) | What the bot remembers, `/clear`, Obsidian and other notes folders |
-| [Personality and do-not-disturb](personality.md) | Personas, moods, tricks, easter eggs, quiet hours |
+| [Personality and do-not-disturb](personality.md) | Personas, writing your own personality, moods, tricks, easter eggs, quiet hours |
 | [Configuration](configuration.md) | The configuration file |
 | [Troubleshooting](troubleshooting.md) | When it is silent, slow, deaf or stays in its window |
 | [Development](development.md) | Building, checking and the crates |
