@@ -16,6 +16,7 @@ pub mod eggs;
 pub mod face;
 pub mod forgetting;
 pub mod handed;
+pub mod hearing;
 pub mod journal;
 pub mod look;
 pub mod memory;

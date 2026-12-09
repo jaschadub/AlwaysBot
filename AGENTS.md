@@ -186,6 +186,23 @@ Check current model listings before changing the default; they move fast.
   sounds unfinished (`alwaysbot-core/src/unfinished.rs`) makes the desktop
   engine listen on without a chime (`VoiceLink::listen_on`) and join the
   parts; after two tries or silence it answers what it has.
+  Front ends that hear through a microphone use `Recorder::listening`,
+  which also asks a small neural voice detector (earshot): noise neither
+  starts nor prolongs a recording, and a voice far under the user's own
+  level (a television) counts as a pause; tests that feed made-up sound
+  use `Recorder::new` (loudness only, `VoiceCore::set_voice_detector`).
+- Recognizing during the pause: after `QUICK_PAUSE_SECONDS` of quiet the
+  core hands out what was said (`CoreOutput::Paused`) and `VoiceLink`
+  recognizes it on its own thread; when the full pause ends with nothing
+  said since, `transcribe` answers with that text instead of recognizing
+  again. With `voice.quick_finish` the link also ends the recording right
+  then if the text `sounds_complete` (`unfinished.rs`). Whisper reads only
+  the recorded audio (`audio_ctx`, `whisper.rs`) and gets the bot's name and
+  `voice.words` as its prompt (`alwaysbot-core/src/hearing.rs`).
+  `alwaysbot hearing-bench` (`alwaysbot-audio/src/bench.rs`,
+  `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
+  waits and time to text on recordings with known words; run it before and
+  after any change to this path.
 - Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC

@@ -34,11 +34,93 @@ pub enum RecorderStatus {
     Silence,
 }
 
+/// A small neural voice detector (earshot, pure Rust): tells speech from
+/// fans, hum, keyboards and other noise that loudness alone cannot.
+pub struct VoiceDetector {
+    detector: earshot::Detector,
+    pending: Vec<f32>,
+    /// The latest score, 0 to 1.
+    score: f32,
+}
+
+/// Samples the detector judges at a time (16 ms).
+const DETECTOR_FRAME: usize = 256;
+
+impl std::fmt::Debug for VoiceDetector {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VoiceDetector")
+            .field("score", &self.score)
+            .finish()
+    }
+}
+
+impl Default for VoiceDetector {
+    fn default() -> Self {
+        Self {
+            detector: earshot::Detector::default(),
+            pending: Vec::with_capacity(DETECTOR_FRAME),
+            score: 0.0,
+        }
+    }
+}
+
+impl VoiceDetector {
+    /// Feeds samples; returns the highest score among the 16 ms pieces
+    /// completed by them, or the latest score when none was completed.
+    pub fn push(&mut self, samples: &[f32]) -> f32 {
+        let mut best: Option<f32> = None;
+        for &sample in samples {
+            self.pending.push(sample);
+            if self.pending.len() == DETECTOR_FRAME {
+                let score = self.detector.predict(&self.pending[..]).as_f32();
+                self.pending.clear();
+                self.score = score;
+                best = Some(best.map_or(score, |b: f32| b.max(score)));
+            }
+        }
+        best.unwrap_or(self.score)
+    }
+}
+
+/// Score from which sound counts as a voice to start a recording.
+const VOICE_TO_START: f32 = 0.5;
+/// Score under which, once the user talks, sound counts as a pause. Lower
+/// than the start, so a soft syllable does not end the sentence.
+const VOICE_TO_GO_ON: f32 = 0.3;
+
+/// For this long after a voice, sound that the loudness rules take for
+/// speech still counts: the quiet ends of words, which score low as a
+/// voice. Noise gets no more than this.
+const VOICE_EDGE_SECONDS: f32 = 0.3;
+
+/// With a voice detector, a voice this far under the user's own speech
+/// level (about 12 dB) counts as a pause: a television or a conversation
+/// in the next room, not the user.
+const VOICE_UNDER_SPEECH: f32 = 0.3;
+
+/// Speech at least this loud against the user's level (about -6 dB) is
+/// taken as theirs and moves the level.
+const OWN_VOICE: f32 = 0.5;
+
 /// Collects one utterance. Feed it frames until it stops returning
 /// [`RecorderStatus::Recording`].
 #[derive(Debug)]
 pub struct Recorder {
     settings: RecorderSettings,
+    /// Tells voices from noise; `None` judges by loudness alone.
+    voice: Option<VoiceDetector>,
+    /// After this many quiet samples, hand out what was said so far once,
+    /// so it can be recognized while the pause goes on.
+    quick: Option<usize>,
+    /// What was said up to the short pause, waiting to be taken.
+    quick_take: Option<Vec<f32>>,
+    /// This pause was handed out already.
+    quick_done: bool,
+    /// Frames that counted as speech so far: when it changes, the user
+    /// went on talking.
+    speech_frames: u64,
+    /// Samples since the voice detector last heard the user.
+    since_voice: usize,
     samples: Vec<f32>,
     /// Samples since the last frame that counted as speech.
     quiet: usize,
@@ -110,9 +192,16 @@ fn to_samples(seconds: f32) -> usize {
 }
 
 impl Recorder {
+    /// A recorder that judges speech by loudness alone.
     pub fn new(settings: RecorderSettings) -> Self {
         Self {
             settings,
+            voice: None,
+            quick: None,
+            quick_take: None,
+            quick_done: false,
+            speech_frames: 0,
+            since_voice: usize::MAX / 2,
             samples: Vec::new(),
             quiet: 0,
             seen: 0,
@@ -121,6 +210,36 @@ impl Recorder {
             speech_level: None,
             recent: std::collections::VecDeque::new(),
         }
+    }
+
+    /// A recorder that also asks a voice detector, so noise neither starts
+    /// a recording nor keeps one going. What the microphone feeds uses it.
+    pub fn listening(settings: RecorderSettings) -> Self {
+        Self {
+            voice: Some(VoiceDetector::default()),
+            ..Self::new(settings)
+        }
+    }
+
+    /// Hands out what was said once the user has paused `seconds`, shorter
+    /// than the pause that ends the recording ([`Self::take_quick`]).
+    pub fn set_quick_pause(&mut self, seconds: f32) {
+        let quick = to_samples(seconds.min(self.settings.silence_seconds));
+        self.quick = (quick > 0 && seconds < self.settings.silence_seconds).then_some(quick);
+    }
+
+    /// What was said before the short pause, once per pause, with
+    /// [`Self::speech_frames`] at that moment.
+    pub fn take_quick(&mut self) -> Option<(Vec<f32>, u64)> {
+        self.quick_take
+            .take()
+            .map(|samples| (samples, self.speech_frames))
+    }
+
+    /// How many frames have counted as speech: the user went on talking
+    /// when this grew.
+    pub fn speech_frames(&self) -> u64 {
+        self.speech_frames
     }
 
     /// The loudness that counts as speech right now. It is the configured
@@ -160,7 +279,20 @@ impl Recorder {
     /// not be far under the user's own speech. It never has to be louder
     /// than the threshold, so a microphone whose gain drops when a loud
     /// noise starts still hears the rest of the sentence.
-    fn is_speech(&self, loudness: f32) -> bool {
+    fn is_speech(&self, loudness: f32, voice: Option<f32>) -> bool {
+        if let Some(voice) = voice {
+            // The soft edges of words score low as a voice but are still
+            // speech by loudness; noise scores lower still.
+            return self.is_voice(loudness, voice)
+                || (self.heard_speech
+                    && self.since_voice < to_samples(VOICE_EDGE_SECONDS)
+                    && self.is_loud_speech(loudness));
+        }
+        self.is_loud_speech(loudness)
+    }
+
+    /// Whether a frame counts as speech by loudness alone.
+    fn is_loud_speech(&self, loudness: f32) -> bool {
         let threshold = self.threshold();
         let Some(level) = self.speech_level.filter(|_| self.heard_speech) else {
             return loudness >= threshold;
@@ -171,6 +303,21 @@ impl Recorder {
         let over_floor = if over_floor <= level { over_floor } else { 0.0 };
         let needed = over_floor.max(level * PAUSE_UNDER_SPEECH);
         loudness >= needed.max(MIN_SPEECH_LEVEL.min(threshold))
+    }
+
+    /// With a voice detector: before speech it has to be a voice and loud
+    /// enough to stand out from the room; once the user talks, any voice
+    /// not far under their own level goes on. Noise, however loud or
+    /// uneven, is never speech.
+    fn is_voice(&self, loudness: f32, voice: f32) -> bool {
+        let threshold = self.threshold();
+        match self.speech_level.filter(|_| self.heard_speech) {
+            None => voice >= VOICE_TO_START && loudness >= threshold,
+            Some(level) => {
+                voice >= VOICE_TO_GO_ON
+                    && loudness >= (level * VOICE_UNDER_SPEECH).max(MIN_SPEECH_LEVEL.min(threshold))
+            }
+        }
     }
 
     /// The quietest recent frame before the one being judged; 0 when
@@ -224,15 +371,33 @@ impl Recorder {
         self.samples.extend_from_slice(frame);
 
         let loudness = rms(frame);
+        let voice = self.voice.as_mut().map(|detector| detector.push(frame));
         self.remember(loudness, frame.len());
-        if self.is_speech(loudness) {
+        if voice.is_some_and(|voice| self.is_voice(loudness, voice)) {
+            self.since_voice = 0;
+        } else {
+            self.since_voice = self.since_voice.saturating_add(frame.len());
+        }
+        if self.is_speech(loudness, voice) {
             self.heard_speech = true;
-            self.follow_speech(loudness, frame.len());
+            // With a voice detector, only the user's own clear speech sets
+            // their level, so a quieter voice in the room cannot lower it.
+            let own = voice.is_none()
+                || self
+                    .speech_level
+                    .is_none_or(|level| loudness >= level * OWN_VOICE);
+            if own {
+                self.follow_speech(loudness, frame.len());
+            }
             self.quiet = 0;
+            self.speech_frames += 1;
+            self.quick_done = false;
+            self.quick_take = None;
         } else {
             self.quiet += frame.len();
         }
-        if loudness < self.threshold() || self.noise.is_none() {
+        let noise_only = voice.is_some_and(|v| v < VOICE_TO_GO_ON);
+        if loudness < self.threshold() || noise_only || self.noise.is_none() {
             self.follow_noise(loudness, frame.len());
         }
 
@@ -249,6 +414,12 @@ impl Recorder {
             return RecorderStatus::Recording;
         }
 
+        if let Some(quick) = self.quick {
+            if self.quiet >= quick && !self.quick_done {
+                self.quick_done = true;
+                self.quick_take = Some(self.samples.clone());
+            }
+        }
         let paused = self.quiet >= to_samples(self.settings.silence_seconds);
         let too_long = self.samples.len() >= to_samples(self.settings.max_seconds);
         if paused || too_long {
@@ -485,6 +656,82 @@ mod tests {
                 "{i}"
             );
         }
+    }
+
+    #[test]
+    fn a_short_pause_hands_out_what_was_said_once() {
+        let mut recorder = Recorder::new(settings());
+        recorder.set_quick_pause(0.2);
+        recorder.push(&quiet());
+        recorder.push(&loud());
+        recorder.push(&loud());
+        assert_eq!(recorder.take_quick(), None);
+        recorder.push(&quiet());
+        assert_eq!(recorder.take_quick(), None);
+        recorder.push(&quiet());
+        let (samples, mark) = recorder.take_quick().expect("handed out after 0.2 s");
+        assert_eq!(samples.len(), 5 * FRAME);
+        assert_eq!(mark, recorder.speech_frames());
+        recorder.push(&quiet());
+        assert_eq!(recorder.take_quick(), None, "once per pause");
+        // Talking again starts a new pause.
+        recorder.push(&loud());
+        assert!(recorder.speech_frames() > mark);
+        recorder.push(&quiet());
+        recorder.push(&quiet());
+        assert!(recorder.take_quick().is_some());
+    }
+
+    #[test]
+    fn no_short_pause_when_it_is_not_shorter() {
+        let mut recorder = Recorder::new(settings());
+        recorder.set_quick_pause(0.5);
+        recorder.push(&loud());
+        for _ in 0..4 {
+            recorder.push(&quiet());
+        }
+        assert_eq!(recorder.take_quick(), None);
+    }
+
+    /// Loud random noise, like a fan close to the microphone.
+    fn hiss(frames: usize, level: f32) -> Vec<Vec<f32>> {
+        let mut seed: u32 = 12345;
+        (0..frames)
+            .map(|_| {
+                (0..FRAME)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        ((seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0) * level
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn with_a_voice_detector_loud_noise_does_not_keep_a_recording_going() {
+        // The detector takes the first moments of a noise that starts out
+        // of silence for a voice, but not the noise that goes on.
+        let mut recorder = Recorder::listening(settings());
+        let mut ended = None;
+        for (i, frame) in hiss(30, 0.2).iter().enumerate() {
+            if recorder.push(frame) != RecorderStatus::Recording {
+                ended = Some(i);
+                break;
+            }
+        }
+        let ended = ended.expect("the noise ended the recording");
+        assert!(ended < 15, "ended only after {ended} frames");
+        // By loudness alone the same noise runs to the maximum length.
+        let mut recorder = Recorder::new(settings());
+        let mut frames = 0;
+        for frame in hiss(30, 0.2) {
+            frames += 1;
+            if recorder.push(&frame) != RecorderStatus::Recording {
+                break;
+            }
+        }
+        assert_eq!(frames, 30);
     }
 
     #[test]

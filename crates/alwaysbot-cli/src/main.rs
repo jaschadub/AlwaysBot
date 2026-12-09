@@ -5,6 +5,7 @@ mod chat;
 mod doctor;
 mod echotest;
 mod face;
+mod hearbench;
 mod paths;
 mod runtime;
 mod scaffold;
@@ -38,6 +39,68 @@ use crate::scaffold::Preset;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum HearingBenchAction {
+    /// Read sentences aloud to make a test set with your voice and microphone
+    Record {
+        /// Folder for the recordings; `hearing-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// How many sentences to read
+        #[arg(long, default_value_t = 20)]
+        count: usize,
+    },
+    /// Measure end-of-speech detection and speech recognition on a test set
+    Run {
+        /// Folder of recordings; `hearing-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// Whisper model files to compare; the configured one by default
+        #[arg(long = "model")]
+        models: Vec<PathBuf>,
+        /// Use Whisper's own settings instead of the tuned ones, to compare
+        #[arg(long)]
+        untuned: bool,
+        /// Processor threads for speech recognition
+        #[arg(long)]
+        threads: Option<i32>,
+        /// Words to expect instead of the bot's name and voice.words ("" for none)
+        #[arg(long)]
+        prompt: Option<String>,
+        /// Pause in seconds that ends speech, instead of voice.silence_seconds
+        #[arg(long)]
+        silence: Option<f32>,
+        /// Recognize each recording whole, skipping end-of-speech detection
+        #[arg(long)]
+        whole: bool,
+        /// Show every recording, not only the misheard ones
+        #[arg(long, short)]
+        verbose: bool,
+        /// Change one Whisper setting, as name=on or name=off (fit_audio,
+        /// fast_decode, fallback, gpu); may be given more than once
+        #[arg(long)]
+        set: Vec<String>,
+        /// End speech by loudness alone, as before the voice detector
+        #[arg(long)]
+        loudness_only: bool,
+        /// Finish early on whole requests (on) or always wait the full pause
+        /// (off), instead of voice.quick_finish
+        #[arg(long)]
+        quick: Option<OnOff>,
+        /// Do not recognize during short pauses: every recording is
+        /// recognized after the full pause, as before
+        #[arg(long)]
+        no_ahead: bool,
+        /// The short pause in seconds after which a whole request is recognized ahead
+        #[arg(long)]
+        quick_pause: Option<f32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -85,6 +148,11 @@ enum Command {
         /// Seconds to wait for you to start talking
         #[arg(long, default_value_t = 8.0)]
         wait: f32,
+    },
+    /// Measure how fast and how well the bot understands speech
+    HearingBench {
+        #[command(subcommand)]
+        action: HearingBenchAction,
     },
     /// Show whether the bot thinks you are on a call, and who is using the
     /// microphone or camera (what auto-mute in the desktop app looks at)
@@ -1119,6 +1187,47 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => voice::train_wake_word(&paths, &config, recordings)?,
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
+        Command::HearingBench { action } => match action {
+            HearingBenchAction::Record { dir, count } => hearbench::record(
+                &paths,
+                &config,
+                &dir.unwrap_or_else(|| paths.home.join("hearing-bench")),
+                count,
+            )?,
+            HearingBenchAction::Run {
+                dir,
+                models,
+                untuned,
+                threads,
+                prompt,
+                silence,
+                whole,
+                verbose,
+                set,
+                loudness_only,
+                quick,
+                no_ahead,
+                quick_pause,
+            } => hearbench::run(
+                &paths,
+                &config,
+                hearbench::RunOptions {
+                    dir: dir.unwrap_or_else(|| paths.home.join("hearing-bench")),
+                    models,
+                    untuned,
+                    threads,
+                    prompt,
+                    silence_seconds: silence,
+                    whole,
+                    verbose,
+                    set,
+                    loudness_only,
+                    quick: quick.map(|q| q == OnOff::On),
+                    no_ahead,
+                    quick_pause,
+                },
+            )?,
+        },
         Command::Calls { watch } => calls(&config, watch),
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,

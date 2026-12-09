@@ -827,6 +827,10 @@ pub struct VoiceConfig {
     pub stt_model: Option<PathBuf>,
     /// Language spoken to the bot, as a two-letter code.
     pub language: String,
+    /// Names and words the bot should expect to hear, such as people,
+    /// places or programs it often mishears. The bot's own name is always
+    /// included.
+    pub words: Vec<String>,
     /// What speaks the replies.
     pub engine: VoiceEngine,
     /// The speech server, for the `server` and `auto` engines.
@@ -845,6 +849,10 @@ pub struct VoiceConfig {
     /// Pause that ends what the user is saying.
     #[serde(serialize_with = "tidy")]
     pub silence_seconds: f32,
+    /// Answer after a short pause when what was said is clearly a whole
+    /// request, instead of waiting the full `silence_seconds`. Faster, but
+    /// a pause between two sentences can end the request early.
+    pub quick_finish: bool,
     /// Longest single request.
     #[serde(serialize_with = "tidy")]
     pub max_listen_seconds: f32,
@@ -891,6 +899,7 @@ impl Default for VoiceConfig {
             wake_threshold: 0.5,
             stt_model: None,
             language: "en".to_string(),
+            words: Vec::new(),
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
             hotkey: "ctrl+alt+space".to_string(),
@@ -898,6 +907,7 @@ impl Default for VoiceConfig {
             voice_model: None,
             speech_level: 0.02,
             silence_seconds: 0.8,
+            quick_finish: false,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
             follow_up_seconds: 4.0,

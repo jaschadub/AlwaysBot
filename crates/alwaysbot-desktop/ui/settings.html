@@ -258,6 +258,21 @@
             Longer if it answers while you are still thinking. A sentence that trails off ("what
             is…") makes it wait for the rest anyway.
           </p>
+          <label class="check">
+            <input id="quick_finish" type="checkbox" /> Answer quickly when a request is clearly
+            done
+          </label>
+          <p class="hint">
+            Answers after a short pause when what you said is a whole question or request, instead
+            of waiting the full pause. Faster, but a pause between two sentences can end your
+            request early.
+          </p>
+          <label for="hearing_words">Names and words it should know</label>
+          <input id="hearing_words" type="text" placeholder="Hyprland, Priya, Ollama" />
+          <p class="hint">
+            Comma separated. Speech recognition spells these the way you write them here, so it
+            stops mishearing them. Its own name is always included.
+          </p>
           <label for="wake_threshold">
             Wake word strictness <output id="wake_value" for="wake_threshold"></output>
           </label>
