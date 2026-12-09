@@ -208,7 +208,7 @@ allowed:
 
   `WebFetch` lets it open the pages it found. Leave it out if search
   results are enough.
-- **Codex** searches a cached web index by default. `web_search = "live"`
+- **Codex** searches a cached web index by default, so nothing needs adding. `web_search = "live"`
   in `~/.codex/config.toml` gives it live results, and `"disabled"` turns
   search off.
 - **Cursor** follows its own permission settings; AlwaysBot cannot check
