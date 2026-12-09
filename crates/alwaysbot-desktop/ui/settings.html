@@ -88,8 +88,18 @@
               the same checks as your own packs before it is added, and nothing changes on its own.
               <span id="store_where"></span>
             </p>
+            <div class="store-tools" id="store_tools" hidden>
+              <label for="store_find">Find</label>
+              <input id="store_find" type="search" maxlength="40" placeholder="Name or description" />
+              <label for="store_sort">Order</label>
+              <select id="store_sort">
+                <option value="newest">Newest first</option>
+                <option value="name">A to Z</option>
+              </select>
+            </div>
             <p class="hint" id="store_status" role="status"></p>
             <ul id="store_items" class="store-items"></ul>
+            <button id="store_more" type="button" class="secondary" hidden></button>
           </div>
           <span class="label" id="pet_size_label">Size</span>
           <div id="pet_sizes" class="sizes" role="radiogroup" aria-labelledby="pet_size_label"></div>

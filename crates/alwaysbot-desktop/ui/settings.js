@@ -648,19 +648,41 @@
     previewLook();
   }
 
+  // Pictures come one by one as items are shown, and are kept while the
+  // window is open.
+  const storePictures = new Map();
+  function storePicture(item, holder) {
+    if (!item.has_picture) return;
+    const shown = (src) => {
+      if (!src) return;
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = "";
+      holder.replaceWith(img);
+    };
+    if (storePictures.has(item.id)) {
+      storePictures.get(item.id).then(shown);
+      return;
+    }
+    holder.classList.add("loading");
+    const asked = invoke("store_picture", { id: item.id }).catch(() => null);
+    storePictures.set(item.id, asked);
+    asked.then(shown).finally(() => holder.classList.remove("loading"));
+  }
+
+  function addedOn(day) {
+    const date = day ? new Date(`${day}T12:00:00`) : null;
+    if (!date || Number.isNaN(date.getTime())) return "";
+    return `Added ${date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}.`;
+  }
+
   function storeItem(item) {
     const li = document.createElement("li");
     li.className = "store-item";
-    if (item.picture) {
-      const img = document.createElement("img");
-      img.src = item.picture;
-      img.alt = "";
-      li.append(img);
-    } else {
-      const blank = document.createElement("div");
-      blank.className = "no-picture";
-      li.append(blank);
-    }
+    const blank = document.createElement("div");
+    blank.className = "no-picture";
+    li.append(blank);
+    storePicture(item, blank);
     const text = document.createElement("div");
     const name = document.createElement("h3");
     name.textContent = item.name;
@@ -669,7 +691,7 @@
     about.textContent = item.description;
     const by = document.createElement("p");
     by.className = "hint";
-    by.textContent = `By ${item.author}, ${item.license}, ${item.size}.`;
+    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)}`.trim();
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(
@@ -722,14 +744,36 @@
     return li;
   }
 
+  // The list grows with the store, so it shows a page at a time, in the
+  // order picked, narrowed by what is typed in Find.
+  const STORE_PAGE_SIZE = 6;
   let storePage = null;
+  let storeShown = STORE_PAGE_SIZE;
+  const storeMore = byId("store_more");
+  const storeFind = byId("store_find");
+  const storeSort = byId("store_sort");
+
+  function storeOrdered() {
+    const words = storeFind.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const found = storePage.items.filter((item) => {
+      const text = `${item.name} ${item.description} ${item.author}`.toLowerCase();
+      return words.every((word) => text.includes(word));
+    });
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    if (storeSort.value === "name") return found.sort(byName);
+    // Newest first; packs without a day go last, by name.
+    return found.sort((a, b) => (b.added ?? "").localeCompare(a.added ?? "") || byName(a, b));
+  }
+
   function openStore() {
     store.hidden = false;
     busy("Asking the character store…");
     invoke("store_list")
       .then((page) => {
         storePage = page;
+        storeShown = STORE_PAGE_SIZE;
         byId("store_where").textContent = `Browse them, or send in your own, at ${page.page}.`;
+        byId("store_tools").hidden = page.items.length <= STORE_PAGE_SIZE;
         storeStatus.textContent = page.items.length === 0 ? "The store has no characters yet." : "";
         openStore.refresh();
       })
@@ -737,8 +781,31 @@
   }
   openStore.refresh = () => {
     if (!storePage) return;
-    storeItems.replaceChildren(...storePage.items.map(storeItem));
+    const ordered = storeOrdered();
+    storeItems.replaceChildren(...ordered.slice(0, storeShown).map(storeItem));
+    const left = ordered.length - storeShown;
+    storeMore.hidden = left <= 0;
+    storeMore.textContent = `Show ${Math.min(left, STORE_PAGE_SIZE)} more (${left} not shown)`;
+    if (storePage.items.length > 0 && ordered.length === 0) {
+      storeStatus.textContent = "No character in the store matches that.";
+    } else if (storeStatus.textContent === "No character in the store matches that.") {
+      storeStatus.textContent = "";
+    }
   };
+  storeMore.addEventListener("click", () => {
+    storeShown += STORE_PAGE_SIZE;
+    openStore.refresh();
+  });
+  const storeStartOver = () => {
+    storeShown = STORE_PAGE_SIZE;
+    openStore.refresh();
+  };
+  storeFind.addEventListener("input", storeStartOver);
+  // Enter in Find must not save the settings.
+  storeFind.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") event.preventDefault();
+  });
+  storeSort.addEventListener("change", storeStartOver);
   byId("store_open").addEventListener("click", openStore);
 
   byId("find_models").addEventListener("click", () => {

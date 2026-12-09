@@ -309,6 +309,11 @@ Idle behavior treated as a release feature:
 - Asking first from the terminal face and `alwaysbot chat`, not only the
   desktop face.
 - macOS and Windows, later.
+- Sorting the character store by popularity. The store's list can already
+  be sorted by newest or by name; popularity needs a source of numbers that
+  respects privacy, and AlwaysBot will not count or report what you add.
+  Open question: a hand-picked "featured" order, or signals GitHub already
+  has (stars or reactions on each character), or something else.
 
 ## Touch commands
 
