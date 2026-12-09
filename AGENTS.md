@@ -353,6 +353,14 @@ Check current model listings before changing the default; they move fast.
   show-offs; `PetView.signature`/`take` tell the page. `/move` is answered
   in `take_turn` from `BotConfig::moves`, a runtime-only list the desktop
   engine fills from the chosen pack.
+- State looks: a pack's optional `states.toml`
+  (`alwaysbot-core/src/states.rs`, a separate file for the same reason as
+  `moves.toml`) gives listening, speaking and working a looping pose,
+  swapped named colors and an eye color, and `[float]` makes the body
+  hover in a `.float` wrapper with `ground` parts left outside it.
+  `ui/character.js` (`stateFor`, `showState`) plays them on the same
+  translate/rotate/scale properties as moves; the state comes from the
+  face's mood (listening, thinking) and `talking`.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and

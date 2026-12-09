@@ -53,7 +53,7 @@ anywhere.
 </p>
 <p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
 
-> **Status: beta (0.3.0-beta), Linux only.** Text chat, the brains,
+> **Status: beta (0.4.0-beta), Linux only.** Text chat, the brains,
 > memory, do-not-disturb and the desktop face work today. Voice, talking over
 > the bot and pet mode are new and still being tried on real hardware,
 > especially on Wayland, so expect rough edges and please report them.
@@ -67,7 +67,7 @@ building from source). On Ubuntu, with a local model from
 [Ollama](https://ollama.com):
 
 ```sh
-sudo apt install ./AlwaysBot_0.3.0-beta_amd64.deb
+sudo apt install ./AlwaysBot_0.4.0-beta_amd64.deb
 ```
 
 Open AlwaysBot from your app launcher. On the first start it looks for

@@ -223,6 +223,54 @@ Open questions: which of the two, whether AlwaysBot's own memory stays on
 alongside the agent's, and whether a "bring your own agent" preset list
 should also cover other agents with the same kind of endpoint.
 
+## Notice video and music
+
+Proposed, not started. AlwaysBot could notice when you are watching a
+video or listening to music and behave to match, with options you set and
+moves each character can have.
+
+**How it would know.** On Linux, players announce what they are doing
+over MPRIS on the session bus: playing or paused, and the title and
+artist. Sound streams that are playing show up in PipeWire, the same way
+the call auto-mute already sees programs using the microphone. Telling
+video from music is less certain: a player that names its content helps,
+and so does a full-screen window while sound plays, but a browser tab can
+be either. On macOS, "now playing" is not open to apps, so it may only
+know that something is playing.
+
+**What you could set**, separately for video and for music:
+
+- Stay quiet: no spoken replies, chimes or idle tricks while a video
+  plays, so it does not talk over a film.
+- Listen harder for the wake word while music plays, so lyrics do not
+  wake it.
+- Keep the pet off a full-screen video (it walks to the edge or sits
+  in a corner).
+- Let the pet join in: nod or dance along to music, sit and watch a video.
+- Mention what is playing, or never mention it.
+
+**What a character could bring.** Packs stay data only, so a character
+would add, for example:
+
+- its own pose for "watching" and "listening", such as headphones or a
+  bowl of popcorn as extra parts that show only then;
+- how it moves to music (nodding, swaying, tapping a foot), picked from the
+  moves AlwaysBot draws for every character;
+- whether it is the type to watch along or to wander off.
+
+A character that defines nothing gets plain defaults from its body's parts,
+as moods do today.
+
+**Privacy.** Only what the system already shows every program is read:
+that something plays, which program, and the title the player announces.
+No audio is recorded or analyzed. Titles stay on this computer and reach
+the brain only if you turn "mention what is playing" on.
+
+Open questions: whether video and music should be one switch or two at
+first; whether titles are read at all or only "something is playing";
+which player and browser cases count as video; and whether stay quiet
+during video should be on by default.
+
 ## Always on, lightly
 
 Idle behavior treated as a release feature:
