@@ -5,7 +5,7 @@ Everything lives in one folder: `~/.config/alwaysbot`, or `$ALWAYSBOT_HOME`.
 ```toml
 [bot]
 name = "Pixel"
-personality = "You are curious, warm and a little playful."
+personality = "You are curious, warm and a little playful."   # tips: personality.md
 
 [brain]
 kind = "direct"         # the default for a new install; "symbiont" adds tools
