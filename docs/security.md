@@ -14,7 +14,7 @@ What is in scope and which versions get fixes is in
 
 ## Local first
 
-Wake word, speech recognition, echo cancelling, memory and notes search
+Wake word, speech recognition, echo canceling, memory and notes search
 always run on your computer. The voice and the brain run there too when you
 pick Kokoro or Piper and a local model. Nothing else is sent anywhere unless
 you choose a cloud brain, a remote speech server or a web tool.

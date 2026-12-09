@@ -44,7 +44,7 @@ CI runs the same three. Always build with `--locked`: `Cargo.lock` pins
 
 1. Fork the repository and make a branch for your change.
 2. Keep to one change per pull request. Add or update tests for anything
-   that changes behaviour.
+   that changes behavior.
 3. Update the documentation with it. The README stays a short pitch;
    details go in the page under `docs/` for that subject, and a new page
    also needs a line in `zensical.toml` and in `docs/README.md`.
@@ -66,8 +66,8 @@ guide is
 - **Original characters only.** Draw your own character. No lookalikes of
   existing characters, mascots, logos or brands, including a redrawing "in
   the style of" one.
-- **Your art, a licence that allows sharing.** Say who drew it and under
-  which licence (CC0, CC BY, Apache-2.0, MIT and the like).
+- **Your art, a license that allows sharing.** Say who drew it and under
+  which license (CC0, CC BY, Apache-2.0, MIT and the like).
 - **Check it first** with `alwaysbot character check <folder>` and look at
   it with `alwaysbot character preview <folder>` in both looks.
 
@@ -77,9 +77,9 @@ pick characters to add. Until it opens, send packs to this repository as
 [characters/README.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/README.md)
 describes.
 
-## Licence
+## License
 
 AlwaysBot is open source under the
-[Apache 2.0 licence](https://github.com/jaschadub/AlwaysBot/blob/main/LICENSE).
-Anything you contribute is under the same licence, as section 5 of the
-licence says. There is no separate agreement to sign.
+[Apache 2.0 license](https://github.com/jaschadub/AlwaysBot/blob/main/LICENSE).
+Anything you contribute is under the same license, as section 5 of the
+license says. There is no separate agreement to sign.

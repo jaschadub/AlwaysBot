@@ -37,7 +37,7 @@ pub const INDEX_FORMAT: u32 = 1;
 pub const MAX_INDEX_BYTES: u64 = 2 * 1024 * 1024;
 /// A pack's optional picture for the store's list.
 pub const PREVIEW: &str = "preview.png";
-/// Licences a pack in the store may use: open ones that let anyone share
+/// Licenses a pack in the store may use: open ones that let anyone share
 /// and change the art.
 pub const LICENSES: &[&str] = &["CC0-1.0", "CC-BY-4.0", "CC-BY-SA-4.0", "Apache-2.0", "MIT"];
 
@@ -296,7 +296,7 @@ impl Entry {
             || manifest.license != self.license
         {
             return Err(Problems(vec![
-                "the pack's name, author or licence differ from the store's list".into(),
+                "the pack's name, author or license differ from the store's list".into(),
             ]));
         }
         // Every file downloaded must be used: no extra baggage on disk.
@@ -658,7 +658,7 @@ mod tests {
     }
 
     #[test]
-    fn built_in_names_odd_licences_and_stray_files_are_refused() {
+    fn built_in_names_odd_licenses_and_stray_files_are_refused() {
         let store = tempfile::tempdir().expect("temp");
         let cat = store.path().join("cat");
         fs::create_dir(&cat).expect("folder");

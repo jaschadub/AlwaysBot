@@ -8,264 +8,306 @@
   </head>
   <body>
     <form id="form" autocomplete="off" novalidate>
-      <fieldset>
-        <legend>Your bot</legend>
-        <label for="name">Name</label>
-        <input id="name" type="text" maxlength="32" required />
-        <p class="hint">
-          The wake phrase follows the name. After renaming, teach it again with
-          <code>alwaysbot wake train</code>.
-        </p>
+      <nav class="tabs" role="tablist" aria-label="Settings">
+        <button type="button" role="tab" id="tab_button_bot" aria-controls="tab_bot" aria-selected="true" tabindex="0" data-tab="bot">Bot</button>
+        <button type="button" role="tab" id="tab_button_look" aria-controls="tab_look" aria-selected="false" tabindex="-1" data-tab="look">Look</button>
+        <button type="button" role="tab" id="tab_button_pet" aria-controls="tab_pet" aria-selected="false" tabindex="-1" data-tab="pet">Pet</button>
+        <button type="button" role="tab" id="tab_button_brain" aria-controls="tab_brain" aria-selected="false" tabindex="-1" data-tab="brain">Brain</button>
+        <button type="button" role="tab" id="tab_button_voice" aria-controls="tab_voice" aria-selected="false" tabindex="-1" data-tab="voice">Voice</button>
+        <button type="button" role="tab" id="tab_button_privacy" aria-controls="tab_privacy" aria-selected="false" tabindex="-1" data-tab="privacy">Privacy</button>
+      </nav>
 
-        <label for="persona">Personality</label>
-        <select id="persona">
-          <option value="">Keep what is written below</option>
-        </select>
-        <textarea id="personality" rows="5" aria-label="Personality, in your own words"></textarea>
-
-        <label for="location">Where you are</label>
-        <input id="location" type="text" maxlength="80" placeholder="Lisbon, Portugal" />
-        <p class="hint">
-          Optional. The bot is told with every request, so "what's the weather?" needs no place.
-          It goes to whichever model answers.
-        </p>
-
-        <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs in the chat</label>
-        <p class="hint">Playful requests it answers itself, such as "flip a coin" or "do a barrel roll".</p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Pet</legend>
-        <label for="character">Character</label>
-        <select id="character"></select>
-        <iframe
-          id="character_preview"
-          src="preview.html"
-          title="How the character looks"
-          tabindex="-1"
-        ></iframe>
-        <p class="hint" id="character_about"></p>
-        <p class="hint">
-          How the bot looks in pet mode. To add your own, put a character pack in
-          <code id="characters_folder"></code> and open the settings again. See
-          <code>characters/SKILL.md</code> in AlwaysBot's repository for how to make one.
-        </p>
-        <p class="notice" id="broken_characters" hidden></p>
-        <button id="store_open" type="button" class="secondary">Get more characters…</button>
-        <div id="store" hidden>
+      <section class="tab-panel" id="tab_bot" role="tabpanel" aria-labelledby="tab_button_bot" tabindex="0">
+        <fieldset>
+          <legend>Your bot</legend>
+          <label for="name">Name</label>
+          <input id="name" type="text" maxlength="32" required />
           <p class="hint">
-            Characters other people made, from the AlwaysBot character store. Each one passes
-            the same checks as your own packs before it is added, and nothing changes on its own.
-            <span id="store_where"></span>
+            The wake phrase follows the name. After renaming, teach it again with
+            <code>alwaysbot wake train</code>.
           </p>
-          <p class="hint" id="store_status" role="status"></p>
-          <ul id="store_items" class="store-items"></ul>
-        </div>
-        <label for="pet_activity">
-          How active <output id="pet_activity_value" for="pet_activity"></output>
-        </label>
-        <input id="pet_activity" type="range" min="1" max="5" step="1" />
-        <p class="hint">From calm, which mostly sits and naps, to lively, which roams, climbs and shows off tricks on its own. A calmer pet also uses less of the computer.</p>
-        <p class="hint">Walking, climbing, falling and napping are always on. These come on top, as often as the activity above allows:</p>
-        <label class="check"><input id="pet_surprises" type="checkbox" /> Little surprises</label>
-        <p class="hint">A ta-da after a big drop, delight at a fast ride on a window, laps on an empty desktop, a trick now and then.</p>
-        <label class="check"><input id="pet_stunts" type="checkbox" /> Big stunts across the screen</label>
-        <p class="hint">Swinging across the screen on a rope. While a stunt lasts, the pet takes a few seconds of extra drawing.</p>
-      </fieldset>
 
-      <fieldset>
-        <legend>Brain</legend>
-        <label for="brain">Who answers</label>
-        <select id="brain"></select>
-        <label for="fallback">If that one is not running</label>
-        <select id="fallback">
-          <option value="">Nobody; say so</option>
-        </select>
-        <div id="cloud_fallback_row" hidden>
-          <label for="cloud_fallback">When that one runs in the cloud</label>
-          <select id="cloud_fallback">
-            <option value="just-the-question">Send just the question</option>
-            <option value="everything">Send everything, as to the main brain</option>
-            <option value="never">Never use it</option>
+          <label for="persona">Personality</label>
+          <select id="persona">
+            <option value="">Keep what is written below</option>
           </select>
-          <p class="hint">
-            Counts when the main brain runs on this computer or your own server and the
-            fallback does not. Just the question leaves out what the bot remembers, your
-            notes, your location and the conversation so far. Each answer in the chat
-            says where it came from.
-          </p>
-        </div>
-        <div id="direct">
-          <label for="direct_url">Model address</label>
-          <input id="direct_url" type="url" />
-          <label for="direct_model">Model</label>
-          <input id="direct_model" type="text" />
-          <button id="find_models" type="button" class="secondary">Find models on this computer…</button>
-        </div>
-        <div id="claude_code_row" class="agent-model" hidden>
-          <label for="claude_code_pick">Claude Code model</label>
-          <select id="claude_code_pick"></select>
-          <input
-            id="claude_code_model"
-            type="text"
-            maxlength="100"
-            spellcheck="false"
-            aria-label="Claude Code model name"
-            placeholder="model name"
-            hidden
-          />
-          <p class="hint">Haiku answers fastest, which suits chatting and talking. Sonnet and Opus think harder and take longer.</p>
-        </div>
-        <div id="codex_row" class="agent-model" hidden>
-          <label for="codex_pick">Codex model</label>
-          <select id="codex_pick"></select>
-          <input
-            id="codex_model"
-            type="text"
-            maxlength="100"
-            spellcheck="false"
-            aria-label="Codex model name"
-            placeholder="model name"
-            hidden
-          />
-          <p class="hint">Codex has no short names for its models. Pick one here, or type any model Codex knows under “Another model”.</p>
-        </div>
-        <div id="cursor_row" class="agent-model" hidden>
-          <label for="cursor_pick">Cursor model</label>
-          <select id="cursor_pick"></select>
-          <input
-            id="cursor_model"
-            type="text"
-            maxlength="100"
-            spellcheck="false"
-            aria-label="Cursor model name"
-            placeholder="model name"
-            hidden
-          />
-          <p class="hint">Which models Cursor offers depends on your plan; type one under “Another model”.</p>
-        </div>
-        <div id="permissions_row">
-          <label for="permissions">Tools</label>
-          <select id="permissions"></select>
-          <p class="hint">
-            Only the Symbiont brain uses tools. With "Ask first" the bot asks
-            in the chat, and out loud when it has a voice, before every tool
-            call; answer with the buttons, by typing or by saying yes or no.
-            Tools that change something always ask. Restart Symbiont
-            (<code>symbi up</code>) after a change.
-          </p>
-        </div>
-      </fieldset>
+          <textarea id="personality" rows="5" aria-label="Personality, in your own words"></textarea>
 
-      <fieldset>
-        <legend>Voice</legend>
-        <label class="check">
-          <input id="text_only" type="checkbox" /> Text only: just type, no microphone and no
-          spoken replies
-        </label>
-        <p class="hint">
-          The microphone stays closed and nothing is said out loud, also after a restart.
-          <code>/text</code> in the chat or the tray menu switches it too.
-        </p>
-        <div id="voice_options">
-        <p class="hint">Each part works as soon as it is set up, without the others.</p>
-        <ul id="voice_status" class="features"></ul>
-        <label for="mic_test">Microphone test</label>
-        <div class="mic-test">
-          <div class="meter" id="mic_meter" role="meter" aria-label="Microphone level"
-            aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-            <div class="meter-fill" id="mic_level"></div>
-            <div class="meter-mark" id="mic_mark"></div>
+          <label class="check"><input id="easter_eggs" type="checkbox" /> Easter eggs in the chat</label>
+          <p class="hint">Playful requests it answers itself, such as "flip a coin" or "do a barrel roll".</p>
+        </fieldset>
+      </section>
+
+      <section class="tab-panel" id="tab_look" role="tabpanel" aria-labelledby="tab_button_look" tabindex="0" hidden>
+        <fieldset>
+          <legend>Colors</legend>
+          <label for="theme">Light or dark</label>
+          <select id="theme"></select>
+          <span class="label" id="accent_label">Accent color</span>
+          <div id="accents" class="accents" role="radiogroup" aria-labelledby="accent_label"></div>
+          <p class="hint">
+            Tints your side of the chat, the buttons and the face's glow, in the window and in pet
+            mode. Characters can bring their own color. Answers that left this computer are always
+            marked in amber, whatever the color.
+          </p>
+        </fieldset>
+        <fieldset id="desktop_notes" hidden>
+          <legend>This desktop</legend>
+          <p class="notice" id="window_notice"></p>
+        </fieldset>
+      </section>
+
+      <section class="tab-panel" id="tab_pet" role="tabpanel" aria-labelledby="tab_button_pet" tabindex="0" hidden>
+        <fieldset>
+          <legend>How it looks</legend>
+          <label for="character">Character</label>
+          <select id="character"></select>
+          <iframe
+            id="character_preview"
+            src="preview.html"
+            title="How the character looks"
+            tabindex="-1"
+          ></iframe>
+          <p class="hint" id="character_about"></p>
+          <p class="hint">
+            How the bot looks in pet mode. To add your own, put a character pack in
+            <code id="characters_folder"></code> and open the settings again. See
+            <code>characters/SKILL.md</code> in AlwaysBot's repository for how to make one.
+          </p>
+          <p class="notice" id="broken_characters" hidden></p>
+          <button id="store_open" type="button" class="secondary">Get more characters…</button>
+          <div id="store" hidden>
+            <p class="hint">
+              Characters other people made, from the AlwaysBot character store. Each one passes
+              the same checks as your own packs before it is added, and nothing changes on its own.
+              <span id="store_where"></span>
+            </p>
+            <p class="hint" id="store_status" role="status"></p>
+            <ul id="store_items" class="store-items"></ul>
           </div>
-          <button type="button" id="mic_test">Say something</button>
-        </div>
-        <p class="hint" id="mic_result" aria-live="polite">
-          Press the button and say a few words: the bar shows what the microphone hears, and
-          then you see what the bot understood. It uses the saved microphone and language.
-        </p>
-        <label for="voice_engine">Speaks with</label>
-        <select id="voice_engine"></select>
-        <div id="server_voice">
-          <label for="voice_name">Voice</label>
-          <select id="voice_name"></select>
-          <p class="hint" id="voice_hint"></p>
-        </div>
-        <div id="piper_voice_row">
-          <label for="piper_voice">Piper voice</label>
-          <select id="piper_voice"></select>
+          <span class="label" id="pet_size_label">Size</span>
+          <div id="pet_sizes" class="sizes" role="radiogroup" aria-labelledby="pet_size_label"></div>
+          <p class="hint">Medium is the character's own size. Everything grows with it: its speech bubble, how fast it walks and climbs, its parachute and rope.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Roaming</legend>
+          <label for="pet_activity">
+            How active <output id="pet_activity_value" for="pet_activity"></output>
+          </label>
+          <input id="pet_activity" type="range" min="1" max="5" step="1" />
+          <p class="hint">From calm, which mostly sits and naps, to lively, which roams, climbs and shows off tricks on its own. A calmer pet also uses less of the computer.</p>
+          <p class="hint">Walking, climbing, falling and napping are always on. These come on top, as often as the activity above allows:</p>
+          <label class="check"><input id="pet_surprises" type="checkbox" /> Little surprises</label>
+          <p class="hint">A ta-da after a big drop, delight at a fast ride on a window, laps on an empty desktop, a trick now and then, a parachute now and then when you let it go up high.</p>
+          <label class="check"><input id="pet_stunts" type="checkbox" /> Big stunts across the screen</label>
+          <p class="hint">Swinging across the screen on a rope, and being thrown into the side of the screen when you let go of it mid-fling. While a stunt lasts, the pet takes a few seconds of extra drawing.</p>
+        </fieldset>
+      </section>
+
+      <section class="tab-panel" id="tab_brain" role="tabpanel" aria-labelledby="tab_button_brain" tabindex="0" hidden>
+        <fieldset>
+          <label for="brain">Who answers</label>
+          <select id="brain"></select>
+          <label for="fallback">If that one is not running</label>
+          <select id="fallback">
+            <option value="">Nobody; say so</option>
+          </select>
+          <div id="cloud_fallback_row" hidden>
+            <label for="cloud_fallback">When that one runs in the cloud</label>
+            <select id="cloud_fallback">
+              <option value="just-the-question">Send just the question</option>
+              <option value="everything">Send everything, as to the main brain</option>
+              <option value="never">Never use it</option>
+            </select>
+            <p class="hint">
+              Counts when the main brain runs on this computer or your own server and the
+              fallback does not. Just the question leaves out what the bot remembers, your
+              notes, your location and the conversation so far. Each answer in the chat
+              says where it came from.
+            </p>
+          </div>
+          <div id="direct">
+            <label for="direct_url">Model address</label>
+            <input id="direct_url" type="url" />
+            <label for="direct_model">Model</label>
+            <input id="direct_model" type="text" />
+            <button id="find_models" type="button" class="secondary">Find models on this computer…</button>
+          </div>
+          <div id="claude_code_row" class="agent-model" hidden>
+            <label for="claude_code_pick">Claude Code model</label>
+            <select id="claude_code_pick"></select>
+            <input
+              id="claude_code_model"
+              type="text"
+              maxlength="100"
+              spellcheck="false"
+              aria-label="Claude Code model name"
+              placeholder="model name"
+              hidden
+            />
+            <p class="hint">Haiku answers fastest, which suits chatting and talking. Sonnet and Opus think harder and take longer.</p>
+          </div>
+          <div id="codex_row" class="agent-model" hidden>
+            <label for="codex_pick">Codex model</label>
+            <select id="codex_pick"></select>
+            <input
+              id="codex_model"
+              type="text"
+              maxlength="100"
+              spellcheck="false"
+              aria-label="Codex model name"
+              placeholder="model name"
+              hidden
+            />
+            <p class="hint">Codex has no short names for its models. Pick one here, or type any model Codex knows under “Another model”.</p>
+          </div>
+          <div id="cursor_row" class="agent-model" hidden>
+            <label for="cursor_pick">Cursor model</label>
+            <select id="cursor_pick"></select>
+            <input
+              id="cursor_model"
+              type="text"
+              maxlength="100"
+              spellcheck="false"
+              aria-label="Cursor model name"
+              placeholder="model name"
+              hidden
+            />
+            <p class="hint">Which models Cursor offers depends on your plan; type one under “Another model”.</p>
+          </div>
+        </fieldset>
+      </section>
+
+      <section class="tab-panel" id="tab_voice" role="tabpanel" aria-labelledby="tab_button_voice" tabindex="0" hidden>
+        <fieldset>
+          <label class="check">
+            <input id="text_only" type="checkbox" /> Text only: just type, no microphone and no
+            spoken replies
+          </label>
           <p class="hint">
-            Voices are the <code>.onnx</code> files in the <code>models</code> folder next to the
-            configuration file.
+            The microphone stays closed and nothing is said out loud, also after a restart.
+            <code>/text</code> in the chat or the tray menu switches it too.
           </p>
-        </div>
-        <label for="microphone">Microphone</label>
-        <select id="microphone"></select>
-        <label for="speakers">Speakers</label>
-        <select id="speakers"></select>
-        <p class="hint" id="devices_hint">
-          The system default follows your desktop's sound settings and is usually the right
-          choice.
-        </p>
-        <p class="notice" id="device_notice" hidden></p>
-        <label for="language">Language you speak</label>
-        <select id="language"></select>
-        <p class="hint">
-          Other languages than English need a speech recognition model that is not English-only
-          (a file without <code>.en</code> in its name).
-        </p>
-        <label for="pause_seconds">
-          Pause before it answers <output id="pause_value" for="pause_seconds"></output>
-        </label>
-        <input id="pause_seconds" type="range" min="0.5" max="2.5" step="0.1" />
-        <p class="hint">
-          Longer if it answers while you are still thinking. A sentence that trails off ("what
-          is…") makes it wait for the rest anyway.
-        </p>
-        <label for="wake_threshold">
-          Wake word strictness <output id="wake_value" for="wake_threshold"></output>
-        </label>
-        <input id="wake_threshold" type="range" min="0" max="1" step="0.05" />
-        <p class="hint">Higher if it wakes by accident, lower if it ignores you.</p>
-        <label class="check">
-          <input id="follow_up" type="checkbox" /> Keep listening after a reply
-        </label>
-        <label class="check">
-          <input id="talk_over" type="checkbox" /> Stop and listen when I talk over it
-        </label>
-        <label class="check">
-          <input id="echo_cancel" type="checkbox" /> Cancel echo, so it does not hear itself
-        </label>
-        <p class="hint">
-          Keep echo cancelling on with speakers. Turn it off with a headset, or when your
-          desktop's sound settings already cancel echo.
-        </p>
-        <label class="check">
-          <input id="mute_during_calls" type="checkbox" /> Mute while I'm on a call
-        </label>
-        <p class="hint">
-          A call is another program using the microphone or the camera, such as Zoom, Meet or
-          Discord. It listens again a little after the call ends.
-        </p>
-        <label for="hotkey">Hotkey to talk or interrupt</label>
-        <input id="hotkey" type="text" placeholder="none" />
-        <p class="hint">
-          A new hotkey works after AlwaysBot is restarted. A key bound to
-          <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
-        </p>
-        <p class="notice" id="hotkey_notice" hidden></p>
-        </div>
-      </fieldset>
+          <div id="voice_options">
+          <p class="hint">Each part works as soon as it is set up, without the others.</p>
+          <ul id="voice_status" class="features"></ul>
+          <label for="mic_test">Microphone test</label>
+          <div class="mic-test">
+            <div class="meter" id="mic_meter" role="meter" aria-label="Microphone level"
+              aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+              <div class="meter-fill" id="mic_level"></div>
+              <div class="meter-mark" id="mic_mark"></div>
+            </div>
+            <button type="button" id="mic_test">Say something</button>
+          </div>
+          <p class="hint" id="mic_result" aria-live="polite">
+            Press the button and say a few words: the bar shows what the microphone hears, and
+            then you see what the bot understood. It uses the saved microphone and language.
+          </p>
+          <label for="voice_engine">Speaks with</label>
+          <select id="voice_engine"></select>
+          <div id="server_voice">
+            <label for="voice_name">Voice</label>
+            <select id="voice_name"></select>
+            <p class="hint" id="voice_hint"></p>
+          </div>
+          <div id="piper_voice_row">
+            <label for="piper_voice">Piper voice</label>
+            <select id="piper_voice"></select>
+            <p class="hint">
+              Voices are the <code>.onnx</code> files in the <code>models</code> folder next to the
+              configuration file.
+            </p>
+          </div>
+          <label for="microphone">Microphone</label>
+          <select id="microphone"></select>
+          <label for="speakers">Speakers</label>
+          <select id="speakers"></select>
+          <p class="hint" id="devices_hint">
+            The system default follows your desktop's sound settings and is usually the right
+            choice.
+          </p>
+          <p class="notice" id="device_notice" hidden></p>
+          <label for="language">Language you speak</label>
+          <select id="language"></select>
+          <p class="hint">
+            Other languages than English need a speech recognition model that is not English-only
+            (a file without <code>.en</code> in its name).
+          </p>
+          <label for="pause_seconds">
+            Pause before it answers <output id="pause_value" for="pause_seconds"></output>
+          </label>
+          <input id="pause_seconds" type="range" min="0.5" max="2.5" step="0.1" />
+          <p class="hint">
+            Longer if it answers while you are still thinking. A sentence that trails off ("what
+            is…") makes it wait for the rest anyway.
+          </p>
+          <label for="wake_threshold">
+            Wake word strictness <output id="wake_value" for="wake_threshold"></output>
+          </label>
+          <input id="wake_threshold" type="range" min="0" max="1" step="0.05" />
+          <p class="hint">Higher if it wakes by accident, lower if it ignores you.</p>
+          <label class="check">
+            <input id="follow_up" type="checkbox" /> Keep listening after a reply
+          </label>
+          <label class="check">
+            <input id="talk_over" type="checkbox" /> Stop and listen when I talk over it
+          </label>
+          <label class="check">
+            <input id="echo_cancel" type="checkbox" /> Cancel echo, so it does not hear itself
+          </label>
+          <p class="hint">
+            Keep echo canceling on with speakers. Turn it off with a headset, or when your
+            desktop's sound settings already cancel echo.
+          </p>
+          <label class="check">
+            <input id="mute_during_calls" type="checkbox" /> Mute while I'm on a call
+          </label>
+          <p class="hint">
+            A call is another program using the microphone or the camera, such as Zoom, Meet or
+            Discord. It listens again a little after the call ends.
+          </p>
+          <label for="hotkey">Hotkey to talk or interrupt</label>
+          <input id="hotkey" type="text" placeholder="none" />
+          <p class="hint">
+            A new hotkey works after AlwaysBot is restarted. A key bound to
+            <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
+          </p>
+          <p class="notice" id="hotkey_notice" hidden></p>
+          </div>
+        </fieldset>
+      </section>
 
-      <fieldset id="desktop_notes" hidden>
-        <legend>This desktop</legend>
-        <p class="notice" id="window_notice"></p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Do not disturb</legend>
-        <label for="quiet_hours">Quiet hours, every day</label>
-        <input id="quiet_hours" type="text" placeholder="22:00-07:00, 13:00-14:00" />
-      </fieldset>
+      <section class="tab-panel" id="tab_privacy" role="tabpanel" aria-labelledby="tab_button_privacy" tabindex="0" hidden>
+        <fieldset id="tools_box">
+          <legend>Tools</legend>
+          <div id="permissions_row">
+            <label for="permissions">What the bot may do</label>
+            <select id="permissions"></select>
+            <p class="hint">
+              Only the Symbiont brain uses tools. With "Ask first" the bot asks
+              in the chat, and out loud when it has a voice, before every tool
+              call; answer with the buttons, by typing or by saying yes or no.
+              Tools that change something always ask. Restart Symbiont
+              (<code>symbi up</code>) after a change.
+            </p>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>What the bot is told</legend>
+          <label for="location">Where you are</label>
+          <input id="location" type="text" maxlength="80" placeholder="Lisbon, Portugal" />
+          <p class="hint">
+            Optional. The bot is told with every request, so "what's the weather?" needs no place.
+            It goes to whichever model answers.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend>Do not disturb</legend>
+          <label for="quiet_hours">Quiet hours, every day</label>
+          <input id="quiet_hours" type="text" placeholder="22:00-07:00, 13:00-14:00" />
+        </fieldset>
+      </section>
 
       <footer>
         <p id="status" role="status" aria-live="polite"></p>

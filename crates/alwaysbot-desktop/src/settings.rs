@@ -8,9 +8,11 @@ use std::str::FromStr;
 use alwaysbot_core::character;
 use alwaysbot_core::config::{BrainKind, CloudFallback, Config, VoiceEngine};
 use alwaysbot_core::dnd::QuietHours;
+use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::persona::Persona;
+use alwaysbot_core::roam::PetSize;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,11 +78,32 @@ pub struct Settings {
     /// The pet's big stunts across the screen: the rope swing.
     #[serde(default = "on")]
     pub pet_stunts: bool,
+    /// How big the pet is drawn: small, medium or large.
+    #[serde(default = "medium")]
+    pub pet_size: String,
+    /// Light, dark or `system` (as the desktop is set).
+    #[serde(default = "system")]
+    pub theme: String,
+    /// The chat's accent: a preset's name or `character`.
+    #[serde(default = "character_accent")]
+    pub accent: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+}
+
+fn system() -> String {
+    look::ThemeChoice::System.as_str().to_string()
+}
+
+fn medium() -> String {
+    PetSize::Medium.as_str().to_string()
+}
+
+fn character_accent() -> String {
+    look::CHARACTER.to_string()
 }
 
 fn on() -> bool {
@@ -117,9 +140,44 @@ impl Choice {
     }
 }
 
+/// An accent the window offers, with the color of its swatch in each
+/// theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AccentChoice {
+    pub value: String,
+    pub label: String,
+    pub dark: String,
+    pub light: String,
+}
+
+/// The accents: the character's own color first, then the presets.
+fn accent_choices() -> Vec<AccentChoice> {
+    let mut choices = vec![AccentChoice {
+        value: look::CHARACTER.to_string(),
+        label: "The character's color".to_string(),
+        // The page fills these in for the character being looked at.
+        dark: String::new(),
+        light: String::new(),
+    }];
+    choices.extend(look::PRESETS.iter().map(|preset| {
+        let palette = look::palette(preset.seed, preset.seed);
+        AccentChoice {
+            value: preset.id.to_string(),
+            label: preset.label.to_string(),
+            dark: palette.dark.accent,
+            light: palette.light.accent,
+        }
+    }));
+    choices
+}
+
 /// What the window's pickers offer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Choices {
+    /// Light, dark or as the desktop is set.
+    pub themes: Vec<Choice>,
+    pub pet_sizes: Vec<Choice>,
+    pub accents: Vec<AccentChoice>,
     pub brains: Vec<&'static str>,
     /// Models offered for each coding agent brain. Others can be typed in.
     pub claude_code_models: Vec<Choice>,
@@ -144,7 +202,7 @@ pub struct Choices {
     pub permissions: Vec<Choice>,
     /// The character packs: built-in ones, then the user's.
     pub characters: Vec<Choice>,
-    /// For each pack, who made it and under what licence.
+    /// For each pack, who made it and under what license.
     pub character_details: Vec<Choice>,
     /// The folder for the user's own packs, and packs there that failed
     /// their checks, with why.
@@ -431,7 +489,7 @@ pub fn apply_permissions(paths: &Paths, chosen: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// A line about a pack: what it is, who made it and its licence.
+/// A line about a pack: what it is, who made it and its license.
 fn character_detail(pack: &character::Pack) -> String {
     let manifest = &pack.manifest;
     let mut line = manifest.description.trim().to_string();
@@ -549,6 +607,17 @@ impl Choices {
         let devices = alwaysbot_audio::devices::list();
         let characters = character_choices(paths, &config.bot.character);
         Self {
+            pet_sizes: vec![
+                Choice::new("small", "Small"),
+                Choice::new("medium", "Medium"),
+                Choice::new("large", "Large"),
+            ],
+            themes: vec![
+                Choice::new("system", "As the desktop is set"),
+                Choice::new("light", "Light"),
+                Choice::new("dark", "Dark"),
+            ],
+            accents: accent_choices(),
             brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
@@ -671,6 +740,9 @@ impl Settings {
             pet_activity: config.bot.pet_activity,
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
+            pet_size: config.bot.pet_size.as_str().to_string(),
+            theme: config.bot.theme.as_str().to_string(),
+            accent: config.bot.accent.clone(),
             permissions: String::new(),
         }
     }
@@ -774,6 +846,18 @@ impl Settings {
         next.bot.pet_activity = self.pet_activity;
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
+        next.bot.pet_size = PetSize::parse(self.pet_size.trim())
+            .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
+
+        next.bot.theme = look::ThemeChoice::parse(self.theme.trim())
+            .ok_or_else(|| format!("'{}' is not light, dark or system", self.theme))?;
+        let accent = self.accent.trim();
+        // A name from a newer version stays as it is until the user picks
+        // another.
+        if !look::accent_ok(accent) && accent != config.bot.accent {
+            return Err(format!("'{accent}' is not one of the accent colors"));
+        }
+        next.bot.accent = accent.to_string();
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -940,6 +1024,10 @@ mod tests {
         reject(|s| s.pause_seconds = 9.0, "pause before answering");
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
+        reject(
+            |s| s.pet_size = "huge".to_string(),
+            "small, medium or large",
+        );
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");
         reject(|s| s.quiet_hours = "25:00-07:00".to_string(), "time of day");
     }
@@ -1102,5 +1190,38 @@ mod tests {
         // Saving other settings leaves a hand-edited policy alone.
         assert!(!apply_permissions(&paths, CUSTOM_PERMISSIONS).unwrap());
         assert!(apply_permissions(&paths, "everything").is_err());
+    }
+
+    #[test]
+    fn theme_and_accent_are_saved_and_checked() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(
+            (settings.theme.as_str(), settings.accent.as_str()),
+            ("system", "character")
+        );
+        settings.theme = "light".into();
+        settings.accent = "violet".into();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.bot.theme, look::ThemeChoice::Light);
+        assert_eq!(config.bot.accent, "violet");
+
+        for (field, value) in [("theme", "sepia"), ("accent", "#ff0000")] {
+            let mut settings = Settings::from_config(&config);
+            if field == "theme" {
+                settings.theme = value.into();
+            } else {
+                settings.accent = value.into();
+            }
+            let before = config.clone();
+            assert!(settings.apply(&mut config).is_err());
+            assert_eq!(config, before);
+        }
+
+        // A color a newer version saved is kept while the user leaves it.
+        config.bot.accent = "plaid".into();
+        let settings = Settings::from_config(&config);
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.bot.accent, "plaid");
     }
 }

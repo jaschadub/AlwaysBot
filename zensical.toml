@@ -63,7 +63,7 @@ features = [
   "content.action.edit",
 ]
 
-# Dark first, like the bot's own face; colours come from the app (extra.css).
+# Dark first, like the bot's own face; colors come from the app (extra.css).
 [[project.theme.palette]]
 scheme = "slate"
 primary = "custom"

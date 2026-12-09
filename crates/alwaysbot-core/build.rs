@@ -26,7 +26,7 @@ fn main() {
             .unwrap_or_default();
         files.sort();
         // Only what the pet needs: the manifest and pictures. Read-me,
-        // licence and preview files stay in the repository.
+        // license and preview files stay in the repository.
         let wanted = |path: &Path| {
             let name = path
                 .file_name()

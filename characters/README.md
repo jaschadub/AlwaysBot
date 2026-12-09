@@ -15,7 +15,7 @@ one in the settings window or with `alwaysbot character use <name>`.
 
 A folder, named in lowercase letters, digits and dashes, holding:
 
-- `character.toml`, the manifest: name, author, licence, the pet's size,
+- `character.toml`, the manifest: name, author, license, the pet's size,
   where the face goes, and a list of parts;
 - optionally `moves.toml`, the character's own signature moves and traits
   (walking speed, how often it shows off);
@@ -50,7 +50,7 @@ Shared characters go to the character store,
 not into this folder: people add them from the settings window ("Get more
 characters…") or with `alwaysbot character add <name>`. Its
 [CONTRIBUTING.md](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md)
-says how to send one in: your own original art under an open licence (CC0,
+says how to send one in: your own original art under an open license (CC0,
 CC BY, CC BY-SA, Apache-2.0 or MIT), as a pull request that adds the pack's
 folder under `packs/`.
 

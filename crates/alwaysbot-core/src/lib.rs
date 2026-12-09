@@ -13,6 +13,7 @@ pub mod dnd;
 pub mod eggs;
 pub mod face;
 pub mod forgetting;
+pub mod look;
 pub mod memory;
 pub mod mic;
 pub mod mood;
