@@ -595,6 +595,14 @@
     petScale = spec.scale > 0 ? spec.scale : 1;
     petWidth = spec.width * petScale;
     petHeight = spec.height * petScale;
+    // The pet size is laid out, not stretched: the pet's box takes the
+    // size as drawn, and what is inside it is zoomed (pet.css), so the
+    // browser draws every picture and edge afresh at that size. A scale()
+    // transform instead blew up a picture drawn at the pack's own size,
+    // which looked pixelated and smeared on a large pet.
+    pet.style.width = `${petWidth}px`;
+    pet.style.height = `${petHeight}px`;
+    pet.style.setProperty("--pet-zoom", String(petScale));
     // A slow walker swings its legs slower to match.
     const pace = spec.traits?.walk_speed ?? 1;
     pet.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
@@ -693,12 +701,9 @@
     drawAt(x, y);
   }
 
-  // Draws the pet with its feet at x, y in the window. The pack is built in
-  // its own units and scaled as a whole, so every part, pose and trick
-  // grows with it.
+  // Draws the pet with its feet at x, y in the window.
   function drawAt(x, y) {
-    const scale = petScale === 1 ? "" : ` scale(${petScale})`;
-    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)${scale}`;
+    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)`;
   }
 
   // Once the pet is picked up its window should grow to the screen. Where
