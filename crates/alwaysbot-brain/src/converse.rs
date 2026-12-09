@@ -305,6 +305,7 @@ pub async fn take_turn_with(
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Trick(_)
             | ReplyEvent::Card(_)
+            | ReplyEvent::Remind { .. }
             | ReplyEvent::Sheet(_)
             | ReplyEvent::SheetText(_)
             | ReplyEvent::Move(_)

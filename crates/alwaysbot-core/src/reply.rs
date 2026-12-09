@@ -5,6 +5,7 @@
 //! * `[happy]` (any [`Mood`] name) sets the face's expression.
 //! * `[remember: likes green tea]` asks to store a fact in memory.
 //! * `[forget: green tea]` asks to drop matching facts from memory.
+//! * `[remind: 14:00 | take a walk]` asks the app to set a reminder.
 //! * `[card: rain | 12° | Rain until four]` is a short answer to hold up
 //!   (see [`Card`]).
 //! * `[sheet: Backup plan]` starts the Info Sheet: everything after it is a
@@ -47,6 +48,10 @@ pub enum ReplyEvent {
     Trick(Trick),
     /// A short answer for the pet to hold up.
     Card(Card),
+    /// The model asks AlwaysBot to set a reminder: when (as the model
+    /// wrote it) and what for. The app reads and checks the time (see
+    /// [`crate::reminders::from_model`]).
+    Remind { when: String, what: String },
     /// The Info Sheet starts, with this title. What follows is
     /// [`ReplyEvent::SheetText`].
     Sheet(String),
@@ -249,6 +254,17 @@ impl ReplyParser {
             let what = value.trim();
             if !what.is_empty() {
                 out.push(ReplyEvent::Forget(what.to_string()));
+            }
+            return true;
+        }
+        if key.eq_ignore_ascii_case("remind") || key.eq_ignore_ascii_case("reminder") {
+            let (when, what) = value.split_once('|').unwrap_or((value, ""));
+            let when = when.trim();
+            if !when.is_empty() {
+                out.push(ReplyEvent::Remind {
+                    when: when.to_string(),
+                    what: what.trim().to_string(),
+                });
             }
             return true;
         }

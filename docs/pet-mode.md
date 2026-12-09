@@ -82,14 +82,21 @@ a key on it, the tool's name and where it reaches, and four answers: **Yes,
 once**, **Always**, **No**, **Never**. Always and never are kept for that
 tool, so it is not asked about again; see [Permissions](permissions.md).
 
-**Envelopes and reminders.** Say or type "remind me in 20 minutes to
-stretch", "remind me at 3pm to call Sam" or "remind me Friday to send the
-report" (or "set a reminder for 12:18", or put the bot's name first) and
-AlwaysBot sets it itself, without the model, and keeps it in
-`reminders.json` in its folder, so it outlasts a restart (a reminder missed
-while AlwaysBot was closed comes when it starts). "What are my reminders?"
-lists them and "cancel my reminders" drops them. The model is told it
-cannot set reminders and which ones are set, so it does not pretend. When one is due the pet
+**Envelopes and reminders.** Ask for a reminder, alarm or timer the way you
+would ask a person: "remind me in 20 minutes to stretch", "set an alarm for
+2pm today to take a walk", "remind me 2pm take walk", "set a timer for 10
+minutes", "wake me up at 6:30 tomorrow", "remind me Friday to send the
+report". Spoken times work too ("2 p.m.", "two thirty pm", "half past two",
+"noon", "14:00"). AlwaysBot sets it itself, without the model, and keeps it
+in `reminders.json` in its folder, so it outlasts a restart (a reminder
+missed while AlwaysBot was closed comes when it starts). If only the time
+is missing it asks for the time and takes a short answer ("at 2", "in half
+an hour"); a reminder with a time but no words asks what it is for. Anything
+it cannot read itself goes to the model, which hands the reminder back to
+AlwaysBot with a `[remind: 14:00 | take a walk]` tag; AlwaysBot checks the
+time before setting it. You are never asked to say it differently.
+Reminders reach up to 7 days ahead. "What are my reminders?" lists them and
+"cancel my reminders" drops them. When one is due the pet
 picks up an envelope and taps once, softly; no sound at all during
 do-not-disturb, a call, text-only chat or with the microphone muted. The
 envelope waits until you notice it: hover to see what it is ("A reminder,

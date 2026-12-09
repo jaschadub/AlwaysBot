@@ -28,7 +28,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::mictest;
-use alwaysbot_core::reminders::{self, Reminder, Reminders};
+use alwaysbot_core::reminders::{self, Answer, Asked, Missing, Reminder, Reminders};
 use alwaysbot_core::unfinished;
 
 /// How long the bot listens on for the rest of a thought that sounded
@@ -365,6 +365,8 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
         }),
         ReplyEvent::SheetText(text) => Some(ChatEvent::SheetText { text: text.clone() }),
         ReplyEvent::Move(what) => note(format!("{name} does a {what}")),
+        // Set by the engine before it gets here (see `model_reminder`).
+        ReplyEvent::Remind { .. } => None,
     }
 }
 
@@ -445,6 +447,7 @@ impl Envelope {
 }
 
 /// Answers a message about reminders here, without the brain: sets one,
+/// asks for the one piece that is missing and takes the short answer,
 /// lists them or cancels them. Returns false when it is not about
 /// reminders.
 #[allow(clippy::too_many_arguments)]
@@ -459,43 +462,73 @@ fn about_reminders(
     emit: &mut impl FnMut(Update),
 ) -> bool {
     let now = chrono::Local::now();
-    let Some(asked) = reminders::understand(text, now) else {
-        return false;
+    let asking = store.take_asking(now.timestamp());
+    // A whole new request wins over a short answer to the last question.
+    let asked = reminders::understand(text, now);
+    let answered = match (&asked, &asking) {
+        (None, Some(missing)) => reminders::answer(missing, text, now),
+        _ => None,
     };
+    if asked.is_none() && answered.is_none() {
+        return false;
+    }
     emit(Update::Chat(ChatEvent::You {
         text: text.to_string(),
     }));
     let mut events = Vec::new();
-    match asked {
-        reminders::Asked::Set { due, text } => match store.add(due.timestamp(), &text) {
-            Ok(_) => match store.save(&paths.reminders()) {
-                Ok(()) => {
-                    let when = reminders::when_said(due, now);
-                    events.push(ReplyEvent::Sentence(if text == reminders::NO_TEXT {
-                        format!("Okay, I'll remind you {when}.")
-                    } else {
-                        format!("Okay, I'll remind you {when} to {text}.")
-                    }));
-                    events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
-                        icon: alwaysbot_core::card::CardIcon::Clock,
-                        big: due.format("%-I:%M %p").to_string(),
-                        small: alwaysbot_core::card::plain(&text, alwaysbot_core::card::MAX_SMALL),
-                    }));
-                }
-                Err(e) => events.push(ReplyEvent::Note(format!(
-                    "the reminder could not be saved: {e}"
-                ))),
-            },
-            Err(why) => events.push(ReplyEvent::Sentence(format!("I can't: {why}."))),
-        },
-        reminders::Asked::Unclear(how) => {
-            events.push(ReplyEvent::Sentence(format!(
-                "I didn't catch when. {}{}.",
-                how[..1].to_uppercase(),
-                &how[1..]
-            )));
+    match (asked, answered) {
+        (_, Some(Answer::Set { due, text, kind })) | (Some(Asked::Set { due, text, kind }), _) => {
+            set_reminder(paths, store, due, &text, kind, now, &mut events);
         }
-        reminders::Asked::List => {
+        (_, Some(Answer::Again { why })) => {
+            if let Some(missing @ Missing::When { kind, .. }) = asking {
+                events.push(ReplyEvent::Sentence(format!(
+                    "{}. {}",
+                    capitalized(&why),
+                    kind.when_question()
+                )));
+                store.asking = Some((missing, now.timestamp()));
+            }
+        }
+        (_, Some(Answer::Named { id, text })) => {
+            let due = store
+                .waiting
+                .iter()
+                .find(|r| r.id == id)
+                .map(|r| r.due_local());
+            match due {
+                Some(due) if store.rename(id, &text) => {
+                    if let Err(e) = store.save(&paths.reminders()) {
+                        events.push(ReplyEvent::Note(format!(
+                            "the reminder could not be saved: {e}"
+                        )));
+                    }
+                    let when = reminders::when_said(due, now);
+                    events.push(ReplyEvent::Sentence(format!(
+                        "Got it, I'll remind you {when} to {text}."
+                    )));
+                    events.push(clock_card(due, &text));
+                }
+                _ => events.push(ReplyEvent::Sentence(
+                    "That reminder has gone off already.".to_string(),
+                )),
+            }
+        }
+        (_, Some(Answer::Dropped)) => {
+            events.push(ReplyEvent::Sentence(match asking {
+                Some(Missing::What { .. }) => "Okay, I'll leave it as it is.".to_string(),
+                _ => "Okay, no reminder then.".to_string(),
+            }));
+        }
+        (Some(Asked::NeedWhen { text, kind, why }), None) => {
+            let question = kind.when_question();
+            events.push(ReplyEvent::Sentence(match why {
+                Some(why) => format!("{}. {question}", capitalized(&why)),
+                None => question.to_string(),
+            }));
+            store.asking = Some((Missing::When { text, kind }, now.timestamp()));
+        }
+        (Some(Asked::List), None) => {
             let list: Vec<String> = store
                 .waiting
                 .iter()
@@ -508,7 +541,7 @@ fn about_reminders(
             };
             events.push(ReplyEvent::Sentence(sentence));
         }
-        reminders::Asked::CancelAll => {
+        (Some(Asked::CancelAll), None) => {
             let count = store.waiting.len();
             store.waiting.clear();
             if let Err(e) = store.save(&paths.reminders()) {
@@ -533,9 +566,97 @@ fn about_reminders(
                 }));
             }
         }
+        (None, None) => {}
     }
     local_reply(name, presence, voice, &events, emit);
     true
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// The card for a reminder: its time, and what it is for.
+fn clock_card(due: chrono::DateTime<chrono::Local>, text: &str) -> ReplyEvent {
+    ReplyEvent::Card(alwaysbot_core::card::Card {
+        icon: alwaysbot_core::card::CardIcon::Clock,
+        big: due.format("%-I:%M %p").to_string(),
+        small: alwaysbot_core::card::plain(text, alwaysbot_core::card::MAX_SMALL),
+    })
+}
+
+/// Sets a reminder the user asked for and says so. A reminder without
+/// words asks what it is for; the next short answer names it.
+fn set_reminder(
+    paths: &Paths,
+    store: &mut Reminders,
+    due: chrono::DateTime<chrono::Local>,
+    text: &str,
+    kind: reminders::Kind,
+    now: chrono::DateTime<chrono::Local>,
+    events: &mut Vec<ReplyEvent>,
+) {
+    let reminder = match store.add(due.timestamp(), text) {
+        Ok(reminder) => reminder,
+        Err(why) => {
+            events.push(ReplyEvent::Sentence(format!("I can't: {why}.")));
+            return;
+        }
+    };
+    if let Err(e) = store.save(&paths.reminders()) {
+        events.push(ReplyEvent::Note(format!(
+            "the reminder could not be saved: {e}"
+        )));
+        return;
+    }
+    let when = reminders::when_said(due, now);
+    let named = text != reminders::NO_TEXT;
+    let sentence = match (kind, named) {
+        (reminders::Kind::Reminder, true) => format!("Okay, I'll remind you {when} to {text}."),
+        (reminders::Kind::Reminder, false) => {
+            store.asking = Some((Missing::What { id: reminder.id }, now.timestamp()));
+            format!("Okay, I'll remind you {when}. What is it for?")
+        }
+        (reminders::Kind::Alarm, true) => format!("Okay, the alarm goes off {when}: {text}."),
+        (reminders::Kind::Alarm, false) => format!("Okay, the alarm goes off {when}."),
+        (reminders::Kind::Timer, true) => format!("Okay, the timer rings {when}: {text}."),
+        (reminders::Kind::Timer, false) => format!("Okay, the timer rings {when}."),
+    };
+    events.push(ReplyEvent::Sentence(sentence));
+    events.push(clock_card(due, text));
+}
+
+/// A reminder the model asked for with a `[remind: ...]` tag is set here,
+/// after its time is checked; it shows as a card, or the reason it could
+/// not be set is said. Other events pass through.
+fn model_reminder(event: ReplyEvent, paths: &Paths, store: &mut Reminders) -> Vec<ReplyEvent> {
+    let ReplyEvent::Remind { when, what } = event else {
+        return vec![event];
+    };
+    let now = chrono::Local::now();
+    let outcome = reminders::from_model(&when, &what, now).and_then(|(due, text)| {
+        let reminder = store.add(due.timestamp(), &text)?;
+        store
+            .save(&paths.reminders())
+            .map_err(|e| format!("it could not be saved: {e}"))?;
+        Ok(reminder)
+    });
+    match outcome {
+        Ok(reminder) => vec![
+            ReplyEvent::Note(format!(
+                "reminder set {}",
+                reminders::when_said(reminder.due_local(), now)
+            )),
+            clock_card(reminder.due_local(), &reminder.text),
+        ],
+        Err(why) => vec![ReplyEvent::Sentence(format!(
+            "I couldn't set that reminder: {why}."
+        ))],
+    }
 }
 
 /// Whether an envelope must arrive without a sound: do-not-disturb, a
@@ -1258,7 +1379,9 @@ pub async fn run(
                 }
             }
             Some(event) = events.recv() => {
-                deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                for event in model_reminder(event, paths, &mut store) {
+                    deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                }
             }
             playing = media_change(&mut media_watcher) => {
                 media = playing;
@@ -1352,7 +1475,9 @@ pub async fn run(
                 }
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
-                    deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                    for event in model_reminder(event, paths, &mut store) {
+                        deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                    }
                 }
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
@@ -2419,6 +2544,62 @@ mod tests {
         let kept = Reminders::load(&bench.paths.reminders());
         assert_eq!(kept.waiting.len(), 1);
         assert_eq!(kept.waiting[0].text, "stretch");
+    }
+
+    #[tokio::test]
+    async fn a_missing_time_is_asked_for_and_the_short_answer_sets_it() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] The brain answered."]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("remind me to take a walk".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send("in 20 minutes".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "When should I remind you?".to_string()
+        }));
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+                if text.starts_with("Okay, I'll remind you ") && text.ends_with("to take a walk."))),
+            "{chat:?}"
+        );
+        assert!(!chat.contains(&ChatEvent::Bot {
+            text: "The brain answered.".to_string()
+        }));
+        let kept = Reminders::load(&bench.paths.reminders());
+        assert_eq!(kept.waiting.len(), 1);
+        assert_eq!(kept.waiting[0].text, "take a walk");
+    }
+
+    #[tokio::test]
+    async fn a_reminder_the_model_hands_over_is_checked_and_set() {
+        let bench = bench();
+        let brain =
+            Scripted(&["[happy] [remind: in 20 minutes | take a walk] Sure, in twenty minutes."]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send(
+                "nudge me about the walk thing a bit later, like twenty-ish".to_string(),
+            ))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(
+            chat.iter()
+                .any(|e| matches!(e, ChatEvent::Card(card) if card.small == "take a walk")),
+            "{chat:?}"
+        );
+        let kept = Reminders::load(&bench.paths.reminders());
+        assert_eq!(kept.waiting.len(), 1);
+        assert_eq!(kept.waiting[0].text, "take a walk");
     }
 
     #[tokio::test]
