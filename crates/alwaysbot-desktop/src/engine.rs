@@ -1820,6 +1820,15 @@ pub async fn run(
     ended
 }
 
+/// Shows the notes that were not shown at the last start and remembers
+/// these as the ones shown.
+fn show_new_notes(notes: Vec<String>, shown: &mut Vec<String>, emit: &mut impl FnMut(Update)) {
+    for note in notes.iter().filter(|note| !shown.contains(note)) {
+        emit(Update::Chat(ChatEvent::Note { text: note.clone() }));
+    }
+    *shown = notes;
+}
+
 /// Opens the memory and runs the engine on this thread, starting it again
 /// with fresh configuration whenever it asks for that.
 pub fn run_blocking(
@@ -1847,6 +1856,10 @@ pub fn run_blocking(
         }
     };
 
+    // Voice notes from the last start. A restart after a settings save
+    // repeats only the ones that changed, so saving many times in a row does
+    // not stack the same lines in the chat.
+    let mut shown_notes: Vec<String> = Vec::new();
     loop {
         // The chosen character's own moves, so the bot knows it has them.
         config.bot.moves = alwaysbot_core::character::chosen(&paths, &config.bot.character)
@@ -1858,19 +1871,20 @@ pub fn run_blocking(
         let voice = if with_voice && !config.voice.text_only && VoiceLink::ready(&paths, &config) {
             match VoiceLink::open(&paths, &config) {
                 Ok(link) => {
-                    for note in link.notes() {
-                        emit(Update::Chat(ChatEvent::Note { text: note.clone() }));
-                    }
+                    show_new_notes(link.notes().to_vec(), &mut shown_notes, &mut emit);
                     Some(link)
                 }
                 Err(e) => {
-                    emit(Update::Chat(ChatEvent::Note {
-                        text: format!("voice is off for now: {e}"),
-                    }));
+                    show_new_notes(
+                        vec![format!("voice is off for now: {e}")],
+                        &mut shown_notes,
+                        &mut emit,
+                    );
                     None
                 }
             }
         } else {
+            shown_notes.clear();
             None
         };
         let ended = runtime.block_on(run(
@@ -1889,14 +1903,9 @@ pub fn run_blocking(
             break;
         }
         match Config::load(&paths.config()) {
-            Ok(fresh) => {
-                config = fresh;
-                if ended == Ended::Reload {
-                    emit(Update::Chat(ChatEvent::Note {
-                        text: "settings saved".to_string(),
-                    }));
-                }
-            }
+            // The settings window confirms a save itself, so the chat
+            // stays quiet about it.
+            Ok(fresh) => config = fresh,
             Err(e) => emit(Update::Chat(ChatEvent::Note {
                 text: format!("the new settings could not be read, keeping the old ones: {e}"),
             })),
@@ -1914,6 +1923,35 @@ mod tests {
     use alwaysbot_brain::{BrainError, BrainRequest};
     use alwaysbot_core::memory::Role;
     use tokio::sync::mpsc::UnboundedSender;
+
+    #[test]
+    fn a_restart_repeats_only_changed_voice_notes() {
+        let mut shown = Vec::new();
+        let mut seen = Vec::new();
+        let mut emit = |update: Update| {
+            if let Update::Chat(ChatEvent::Note { text }) = update {
+                seen.push(text);
+            }
+        };
+        let notes = vec!["Replies are not spoken: no voice".to_string()];
+        show_new_notes(notes.clone(), &mut shown, &mut emit);
+        show_new_notes(notes.clone(), &mut shown, &mut emit);
+        show_new_notes(notes.clone(), &mut shown, &mut emit);
+        show_new_notes(
+            vec!["voice is off for now: busy".to_string()],
+            &mut shown,
+            &mut emit,
+        );
+        show_new_notes(notes, &mut shown, &mut emit);
+        assert_eq!(
+            seen,
+            [
+                "Replies are not spoken: no voice",
+                "voice is off for now: busy",
+                "Replies are not spoken: no voice",
+            ]
+        );
+    }
 
     /// A brain that streams a fixed reply in small pieces.
     struct Scripted(&'static [&'static str]);
