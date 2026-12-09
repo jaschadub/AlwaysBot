@@ -232,9 +232,10 @@ surprised, tilt their heads when puzzled and blush when pleased.
 
 Characters other people made are in the
 [character store](https://characters.alwaysbot.org/), where you can see them
-move. To add one, press **Get more characters…** under "Pet" in the settings
-window, then **Show** to try one in the preview and **Add** to keep it; or
-from a terminal:
+move. To add one, press **Get more characters…** in the settings window's
+Pet tab, then **Show** to try one in the preview and **Add** to keep it. The
+list shows six at a time, newest first or from A to Z, and **Find** narrows
+it by name or description. Or from a terminal:
 
 ```sh
 alwaysbot character browse           # what the store has

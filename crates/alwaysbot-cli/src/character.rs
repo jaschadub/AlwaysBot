@@ -222,6 +222,26 @@ pub async fn browse(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
+/// The day a pack's manifest first appeared in the store repository's
+/// history, when `packs` is inside a git checkout with its history.
+fn added_day(packs: &Path, id: &str) -> Option<String> {
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(packs)
+        .args(["log", "--diff-filter=A", "--format=%cs", "--"])
+        .arg(format!("{id}/{}", character::MANIFEST))
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    // Oldest last; a pack removed and added again keeps its first day.
+    let text = String::from_utf8(output.stdout).ok()?;
+    let day = text.lines().last()?.trim();
+    store::day_ok(day).then(|| day.to_owned())
+}
+
 /// Adds a pack from the store, after asking. Returns whether it was added.
 pub async fn add(
     paths: &Paths,
@@ -298,7 +318,7 @@ pub fn remove(paths: &Paths, config: &mut Config, id: &str) -> Result<()> {
 /// Builds the store's `index.json` and one preview page per pack. Used by
 /// the store's own checks; returns whether every pack passed.
 pub fn index(packs: &Path, out: &Path) -> Result<bool> {
-    let index = match store::build_index(packs) {
+    let mut index = match store::build_index(packs) {
         Ok(index) => index,
         Err(problems) => {
             println!("Some packs do not pass:");
@@ -308,6 +328,9 @@ pub fn index(packs: &Path, out: &Path) -> Result<bool> {
             return Ok(false);
         }
     };
+    for entry in &mut index.packs {
+        entry.added = added_day(packs, &entry.id);
+    }
     let previews = out.join("previews");
     std::fs::create_dir_all(&previews)?;
     for entry in &index.packs {

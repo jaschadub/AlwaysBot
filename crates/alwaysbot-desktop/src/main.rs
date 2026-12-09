@@ -979,6 +979,7 @@ fn main() {
             pet::pet_chat_height_saved,
             pet::character,
             store::store_list,
+            store::store_picture,
             store::store_try,
             store::store_add,
             store::store_remove,
