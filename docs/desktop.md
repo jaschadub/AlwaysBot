@@ -18,6 +18,8 @@ tricks, driven by the same behavior as the terminal face.
 - Start typing, double-click the face or press the speech-bubble button and
   it opens into a chat. Esc closes it again, or stops a reply that is taking
   too long.
+- Short answers come on a card the face holds up; long ones, such as a
+  summary, open on the [Info Sheet](pet-mode.md) next to it.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
 - The tray icon brings it back, opens the chat, switches do-not-disturb, the
   microphone and a [private conversation](memory.md#private-conversation),

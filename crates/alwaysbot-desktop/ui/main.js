@@ -14,6 +14,11 @@
   const doing = document.getElementById("doing");
   const bubble = document.getElementById("bubble");
   const bubbleView = window.AlwaysBotFollow.follow(bubble);
+  const cardView = document.getElementById("card");
+  const choicesView = document.getElementById("choices");
+  const head = document.getElementById("head");
+  // Envelopes it carries: reminders and replies that came while away.
+  const envelopes = window.AlwaysBotEnvelope.attach(head, (id) => call("open_envelope", { id }));
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -33,6 +38,8 @@
   let expanded = false;
   // The chat entry the reply is streaming into.
   let streaming = null;
+  // Whether replies are said out loud now.
+  let speaks = false;
   // Questions about tool calls that wait for a yes or no, by id.
   const questions = new Map();
 
@@ -42,7 +49,7 @@
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
   // the whole window is in use.
-  const SOLID = ["head", "buttons", "caption", "bubble"].map((id) => document.getElementById(id));
+  const SOLID = ["head", "buttons", "caption", "card", "choices", "bubble"].map((id) => document.getElementById(id));
   let lastAreas = "";
   function updateClickAreas() {
     const areas = expanded
@@ -86,6 +93,7 @@
     stoppable = view.stoppable;
     dndButton.setAttribute("aria-pressed", String(Boolean(view.dnd)));
 
+    speaks = Boolean(view.voice?.voiced && !muted && !view.text_only);
     busy = view.busy;
     sendButton.textContent = busy ? "Stop" : "Send";
     updateClickAreas();
@@ -95,67 +103,133 @@
   // as markup: it holds what the model asked for.
   function askLine(id, text) {
     const item = addLine("ask", text);
-    const answers = document.createElement("div");
-    answers.className = "answers";
-    for (const [label, allow] of [["Allow", true], ["Deny", false]]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.className = allow ? "allow" : "deny";
-      button.addEventListener("click", () => call("answer", { id, allow }));
-      answers.append(button);
-    }
-    item.append(answers);
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
     questions.set(id, item);
     logView.update();
+  }
+
+  // A line in the chat that opens the Info Sheet again.
+  function sheetLine(title) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "sheet-link";
+    button.textContent = `Info Sheet: ${title}`;
+    button.title = "Open the Info Sheet";
+    button.addEventListener("click", () => call("show_sheet"));
+    return button;
   }
 
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
-    item.textContent = text;
+    if (text instanceof Node) item.append(text);
+    else item.textContent = text;
     log.append(item);
     logView.update();
     return item;
   }
 
+  // Holds up an answer card over the bubble. Said out loud, the card is
+  // enough; the words are in the chat.
+  function holdCard(card) {
+    window.AlwaysBotCard.draw(cardView, card);
+    cardView.hidden = false;
+    cardView.classList.remove("raise");
+    void cardView.offsetWidth;
+    cardView.classList.add("raise");
+    app.classList.toggle("card-voiced", speaks);
+    updateClickAreas();
+  }
+
+  function dropCard() {
+    cardView.hidden = true;
+    cardView.replaceChildren();
+    app.classList.remove("card-voiced");
+    updateClickAreas();
+  }
+
   function showChat(event) {
     switch (event.kind) {
+      case "sheet":
+        // A long answer went onto the Info Sheet: the bot holds up a page,
+        // and the chat keeps a way back to it.
+        streaming = null;
+        addLine("sheet", sheetLine(event.title));
+        holdCard({ icon: "note", big: "Info Sheet", small: event.title });
+        break;
+      case "caught":
+        // Caught something dropped on it: it holds it up and offers what it
+        // can do. What is typed or said next is about it.
+        streaming = null;
+        bubble.textContent = "";
+        holdCard({ icon: "note", big: window.AlwaysBotDrop.short(event.label), small: event.preview });
+        window.AlwaysBotDrop.choices(choicesView, event.choices, {
+          choose: (id) => call("choose", { id }),
+          ask: () => {
+            setExpanded(true);
+            input.placeholder = `Ask about ${event.label}`;
+            input.focus();
+          },
+          letGo: () => call("let_go"),
+        });
+        choicesView.hidden = false;
+        updateClickAreas();
+        break;
+      case "let_go":
+        choicesView.hidden = true;
+        choicesView.replaceChildren();
+        input.placeholder = "Say something";
+        dropCard();
+        break;
+      case "card":
+        streaming = null;
+        addLine("card", window.AlwaysBotCard.build(event));
+        holdCard(event);
+        break;
       case "you":
         streaming = null;
+        dropCard();
         bubble.textContent = "";
         bubbleView.jump();
         markBubble();
         addLine("you", event.text);
         logView.jump();
         break;
-      case "bot":
-        if (streaming) {
-          streaming.textContent += ` ${event.text}`;
-          logView.update();
-        } else {
-          streaming = addLine("bot", event.text);
-        }
-        bubble.textContent = streaming.textContent;
+      case "bot": {
+        if (!streaming) streaming = addLine("bot", "");
+        // Markdown in the reply is shown formatted, built from DOM nodes.
+        const text = window.AlwaysBotMarkdown.add(streaming, event.text);
+        window.AlwaysBotMarkdown.render(bubble, text, null);
+        logView.update();
         bubbleView.update();
         markBubble();
         break;
+      }
       case "note":
         streaming = null;
         addLine("note", `(${event.text})`);
         break;
       case "ask":
+        // The face holds up the question: what it wants to use and where
+        // that reaches. The chat has the same question in full.
         streaming = null;
         askLine(event.id, event.text);
-        setExpanded(true);
+        window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
+          call("answer", { id: event.id, allow, always }),
+        );
+        cardView.hidden = false;
+        app.classList.remove("card-voiced");
+        updateClickAreas();
         break;
       case "asked":
         questions.get(event.id)?.querySelector(".answers")?.remove();
         questions.delete(event.id);
+        if (cardView.dataset.ask === event.id) dropCard();
         break;
       case "clear":
         // The conversation was cleared; its lines go with it.
         streaming = null;
+        dropCard();
         bubble.textContent = "";
         log.replaceChildren();
         questions.clear();
@@ -168,6 +242,15 @@
       case "done":
         streaming = null;
         break;
+      case "envelope":
+        envelopes.add(event);
+        updateClickAreas();
+        break;
+      case "opened":
+        envelopes.remove(event.id);
+        if (event.what === "reply") setExpanded(true);
+        updateClickAreas();
+        break;
     }
   }
 
@@ -179,6 +262,11 @@
   bubble.addEventListener("scroll", markBubble);
   new ResizeObserver(markBubble).observe(bubble);
   bubble.title = "Open the chat to read the whole answer";
+  cardView.title = "Open the chat";
+  cardView.addEventListener("click", () => {
+    call("touch");
+    setExpanded(true);
+  });
   bubble.addEventListener("click", () => {
     // Selecting text is not a click to open.
     if (String(window.getSelection())) return;
@@ -198,6 +286,9 @@
     if (open) updateClickAreas();
     call("set_expanded", { expanded: open });
     if (open) {
+      // The reply it carried is in the chat now.
+      const reply = envelopes.reply();
+      if (reply) call("open_envelope", { id: reply });
       input.focus();
       // Open at the newest line, where the bot is talking now.
       logView.jump();
@@ -283,6 +374,16 @@
   new ResizeObserver(updateClickAreas).observe(document.body);
   for (const part of SOLID) new ResizeObserver(updateClickAreas).observe(part);
   window.addEventListener("resize", updateClickAreas);
+
+  // Things dropped on the face: it lights up while they hover over it.
+  window.AlwaysBotDrop.attach(head, {
+    over: (on) => app.classList.toggle("catching", on),
+    refused: (text) => {
+      bubble.textContent = text;
+      markBubble();
+      updateClickAreas();
+    },
+  });
 
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));

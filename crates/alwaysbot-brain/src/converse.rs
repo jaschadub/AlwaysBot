@@ -10,7 +10,7 @@ use alwaysbot_core::journal::{self, Kind, Recall};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::system_prompt;
-use alwaysbot_core::reply::{spoken_text, ReplyEvent, ReplyParser};
+use alwaysbot_core::reply::{stored_text, ReplyEvent, ReplyParser};
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -61,6 +61,44 @@ pub async fn take_turn(
     config: &Config,
     session: &str,
     user_text: &str,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_as(
+        brain, memory, config, session, user_text, user_text, on_event,
+    )
+    .await
+}
+
+/// [`take_turn`] for a message whose history entry differs from what the
+/// brain is sent, such as a file handed to the bot: the brain gets the
+/// file's text, the history keeps `stored_as` ("Summarize notes.md").
+pub async fn take_turn_as(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_with(
+        brain, memory, config, session, user_text, stored_as, None, on_event,
+    )
+    .await
+}
+
+/// [`take_turn_as`] whose whole reply goes on the Info Sheet under
+/// `sheet`, such as a summary of a file, when the Info Sheet is on. The
+/// bot says one line; the sheet gets the reply as it is, Markdown and all.
+#[allow(clippy::too_many_arguments)]
+pub async fn take_turn_with(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    sheet: Option<&str>,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
     let now = Local::now();
@@ -71,7 +109,7 @@ pub async fn take_turn(
         hour: now.hour(),
         entropy: u64::from(now.timestamp_subsec_nanos()),
     };
-    let mut parser = ReplyParser::new();
+    let mut parser = ReplyParser::with_sheet(config.bot.info_sheet);
     let mut events = Vec::new();
     let private = memory.private()?;
     // Nothing is saved in a private conversation, so a fact the brain asks
@@ -108,6 +146,14 @@ pub async fn take_turn(
         });
     }
     let mut origin = None;
+    if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
+        let line = ReplyEvent::Sentence("Here it is, on the Info Sheet.".to_string());
+        let open = parser.open_sheet(title);
+        for event in [line, open] {
+            on_event(&event);
+            events.push(event);
+        }
+    }
 
     let egg = config
         .bot
@@ -138,12 +184,22 @@ pub async fn take_turn(
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
         }
+        let reminders = alwaysbot_core::paths::Paths::discover()
+            .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
+            .unwrap_or_default();
+        day.push(alwaysbot_core::reminders::prompt_note(
+            &reminders,
+            now.with_timezone(&Local),
+        ));
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {
+            // A handed file is looked up by its short line, not its whole
+            // text: that would pull in unrelated notes and crowd the
+            // model's context.
             notes::look_up(
                 vaults,
-                user_text,
+                stored_as,
                 config.memory.note_excerpts,
                 config.memory.note_excerpt_chars,
                 RECENT_NOTES_IN_PROMPT,
@@ -187,8 +243,8 @@ pub async fn take_turn(
         events.push(event);
     }
 
-    let source = memory.add_turn(session, Role::User, user_text)?;
-    memory.add_turn(session, Role::Bot, &spoken_text(&events))?;
+    let source = memory.add_turn(session, Role::User, stored_as)?;
+    memory.add_turn(session, Role::Bot, &stored_text(&events))?;
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
     let mut notes_after = Vec::new();
     for event in &events {
@@ -223,6 +279,9 @@ pub async fn take_turn(
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Trick(_)
+            | ReplyEvent::Card(_)
+            | ReplyEvent::Sheet(_)
+            | ReplyEvent::SheetText(_)
             | ReplyEvent::Move(_)
             | ReplyEvent::Note(_) => {}
         }
@@ -333,6 +392,7 @@ pub async fn summarise_session(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alwaysbot_core::reply::spoken_text;
     use alwaysbot_core::Mood;
     use async_trait::async_trait;
     use std::sync::Mutex;

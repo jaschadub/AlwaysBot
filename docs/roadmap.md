@@ -25,8 +25,11 @@ Small, reliable things worth summoning the bot for every day, answered by
 AlwaysBot itself even when no model is running (as "flip a coin" already
 is):
 
-- Timers and reminders ("remind me in 20 minutes") that survive a restart
-  and respect do-not-disturb and quiet hours.
+- Reminders ("remind me in 20 minutes to stretch", "remind me Friday at
+  4pm to send the report") are understood without a model, survive a
+  restart and arrive as envelopes the pet carries. Still to come: repeating
+  reminders, timers with a countdown, and holding the tap until a
+  full-screen window is gone.
 - "Save this as a note", into a connected notes folder.
 - "Mute until 3" and similar, by voice or text (today do-not-disturb for a
   set time is `alwaysbot dnd on --minutes`).
@@ -295,3 +298,23 @@ Idle behavior treated as a release feature:
 - Asking first from the terminal face and `alwaysbot chat`, not only the
   desktop face.
 - macOS and Windows, later.
+
+## Touch commands
+
+Talking to the pet with your hands instead of words, using the mouse
+gestures it already feels:
+
+| Gesture | Meaning |
+| --- | --- |
+| Stroke it (move the pointer back and forth over it) | It purrs or glows: a calm, wordless "I'm here". Nothing is sent anywhere. |
+| Poke it (a quick click on the body) | "What's up?": it shows the newest envelope or card, or says what it is doing. |
+| Shake it (carry it and wiggle) | Stop: cuts off speech and the reply on its way, like the stop button. |
+| Flick it away (throw it toward a screen edge) | "Not now": it hides at that edge until called, with do-not-disturb on. |
+| Tuck it into a corner | Do-not-disturb until it is pulled out again; it curls up and sleeps there. |
+| Throw something at it | Same as handing it a file or text: it catches it and offers what it can do. |
+
+Each gesture needs a clear, forgiving threshold so that ordinary carrying
+never turns into a command, a short visible reaction so you know it was
+understood, and a way to turn gestures off. Pointer input on Hyprland and
+other Wayland desktops needs testing before this is built.
+

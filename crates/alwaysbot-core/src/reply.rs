@@ -5,6 +5,10 @@
 //! * `[happy]` (any [`Mood`] name) sets the face's expression.
 //! * `[remember: likes green tea]` asks to store a fact in memory.
 //! * `[forget: green tea]` asks to drop matching facts from memory.
+//! * `[card: rain | 12° | Rain until four]` is a short answer to hold up
+//!   (see [`Card`]).
+//! * `[sheet: Backup plan]` starts the Info Sheet: everything after it is a
+//!   long answer in Markdown, shown in its own window and never spoken.
 //! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick;
 //!   any other move name, such as `[trick: kick]`, asks the pet for one of
 //!   its character's own moves ([`ReplyEvent::Move`]).
@@ -12,10 +16,15 @@
 //! The parser strips the tags and cuts the remaining text into sentences, so
 //! speech can start before the whole reply has arrived.
 
+use crate::card::Card;
 use crate::mood::{Mood, Trick};
 
 /// Longest tag body the parser waits for before treating `[` as plain text.
 const MAX_TAG_LEN: usize = 256;
+/// The Info Sheet's title is cut to this many characters.
+pub const MAX_SHEET_TITLE: usize = 80;
+/// The Info Sheet holds at most this many characters; the rest is dropped.
+pub const MAX_SHEET_CHARS: usize = 40_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReplyEvent {
@@ -29,6 +38,13 @@ pub enum ReplyEvent {
     Forget(String),
     /// A trick for the bot to perform.
     Trick(Trick),
+    /// A short answer for the pet to hold up.
+    Card(Card),
+    /// The Info Sheet starts, with this title. What follows is
+    /// [`ReplyEvent::SheetText`].
+    Sheet(String),
+    /// The next piece of the Info Sheet's Markdown, as it streams in.
+    SheetText(String),
     /// One of the character's own moves, such as "kick" (see
     /// [`crate::moves`]). Only the pet can do it; a character without such a
     /// move ignores it.
@@ -45,16 +61,95 @@ pub struct ReplyParser {
     pending: String,
     /// Text of the sentence being assembled.
     sentence: String,
+    /// `[sheet: …]` opens the Info Sheet. Without it the tag is dropped and
+    /// the long answer is read as ordinary sentences.
+    sheets: bool,
+    /// Characters written to the Info Sheet so far; `None` before it opens.
+    on_sheet: Option<usize>,
+    /// The sheet was opened before the reply began, and tags such as a
+    /// mood at its very start are still being taken off.
+    leading: bool,
 }
 
 impl ReplyParser {
+    /// A parser that reads `[sheet: …]` as ordinary text after a dropped tag.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A parser that opens the Info Sheet on `[sheet: …]`.
+    pub fn with_sheet(on: bool) -> Self {
+        Self {
+            sheets: on,
+            ..Self::default()
+        }
+    }
+
+    /// Opens the Info Sheet before the reply begins: the whole reply goes on
+    /// it, as it is, apart from tags at its very start (a mood is kept).
+    pub fn open_sheet(&mut self, title: &str) -> ReplyEvent {
+        self.sheets = true;
+        self.on_sheet = Some(0);
+        self.leading = true;
+        ReplyEvent::Sheet(title.chars().take(MAX_SHEET_TITLE).collect())
+    }
+
+    /// Takes tags off the start of a reply that goes on the sheet. Returns
+    /// false while it cannot tell yet whether more of a tag is coming.
+    fn take_leading_tags(&mut self, out: &mut Vec<ReplyEvent>) -> bool {
+        loop {
+            let rest = self.pending.trim_start();
+            if !rest.starts_with('[') {
+                self.pending = rest.to_string();
+                return true;
+            }
+            match rest.find(']') {
+                Some(end) if end <= 40 => {
+                    if let Ok(mood) = rest[1..end].trim().parse::<Mood>() {
+                        out.push(ReplyEvent::Mood(mood));
+                    }
+                    self.pending = rest[end + 1..].to_string();
+                }
+                // Not a tag after all, such as a Markdown link.
+                Some(_) => return true,
+                None if rest.len() > 40 => return true,
+                None => return false,
+            }
+        }
+    }
+
+    /// Passes streamed text on to the open Info Sheet, up to its limit.
+    fn feed_sheet(&mut self, text: &str, out: &mut Vec<ReplyEvent>) {
+        let Some(written) = self.on_sheet.as_mut() else {
+            return;
+        };
+        let room = MAX_SHEET_CHARS.saturating_sub(*written);
+        let piece: String = text.chars().take(room).collect();
+        if piece.is_empty() {
+            return;
+        }
+        *written += piece.chars().count();
+        out.push(ReplyEvent::SheetText(piece));
     }
 
     /// Feeds the next chunk of streamed text and returns what it completed.
     pub fn push(&mut self, chunk: &str) -> Vec<ReplyEvent> {
         let mut out = Vec::new();
+        if self.leading {
+            self.pending.push_str(chunk);
+            if !self.take_leading_tags(&mut out) {
+                return out;
+            }
+            self.leading = false;
+            let text = std::mem::take(&mut self.pending);
+            self.feed_sheet(&text, &mut out);
+            return out;
+        }
+        if self.on_sheet.is_some() {
+            // Everything after the sheet's tag belongs to the sheet, as it is.
+            self.feed_sheet(chunk, &mut out);
+            return out;
+        }
         self.pending.push_str(chunk);
         let input = std::mem::take(&mut self.pending);
         let mut rest = input.as_str();
@@ -69,6 +164,11 @@ impl ReplyParser {
                         self.feed_text(&rest[open..open + close + 2], &mut out);
                     }
                     rest = &after[close + 1..];
+                    if self.on_sheet.is_some() {
+                        let sheet = rest.to_string();
+                        self.feed_sheet(&sheet, &mut out);
+                        return out;
+                    }
                 }
                 None if after.len() <= MAX_TAG_LEN => {
                     // The tag may still be closed by a later chunk.
@@ -88,7 +188,15 @@ impl ReplyParser {
     /// Flushes whatever is left once the stream has ended.
     pub fn finish(&mut self) -> Vec<ReplyEvent> {
         let mut out = Vec::new();
+        if self.leading {
+            self.take_leading_tags(&mut out);
+            self.leading = false;
+        }
         let pending = std::mem::take(&mut self.pending);
+        if self.on_sheet.is_some() {
+            self.feed_sheet(&pending, &mut out);
+            return out;
+        }
         self.feed_text(&pending, &mut out);
         self.flush_sentence(&mut out);
         out
@@ -114,6 +222,35 @@ impl ReplyParser {
             let what = value.trim();
             if !what.is_empty() {
                 out.push(ReplyEvent::Forget(what.to_string()));
+            }
+            return true;
+        }
+        if key.eq_ignore_ascii_case("card") {
+            // A card without a value is dropped rather than read aloud.
+            if let Some(card) = Card::parse(value) {
+                out.push(ReplyEvent::Card(card));
+            }
+            return true;
+        }
+        if key.eq_ignore_ascii_case("sheet") {
+            if self.sheets && self.on_sheet.is_none() {
+                // What was said so far is complete; the rest is the sheet.
+                self.flush_sentence(out);
+                let title: String = value
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .filter(|c| !c.is_control())
+                    .take(MAX_SHEET_TITLE)
+                    .collect();
+                let title = if title.is_empty() {
+                    "Info Sheet".to_string()
+                } else {
+                    title
+                };
+                out.push(ReplyEvent::Sheet(title));
+                self.on_sheet = Some(0);
             }
             return true;
         }
@@ -166,6 +303,83 @@ pub fn parse_all(text: &str) -> Vec<ReplyEvent> {
     let mut events = parser.push(text);
     events.extend(parser.finish());
     events
+}
+
+/// What is kept of a reply in the conversation history: its sentences and,
+/// when it had one, the Info Sheet under its title, so a follow-up question
+/// about the sheet has something to go on.
+pub fn stored_text(events: &[ReplyEvent]) -> String {
+    let mut text = spoken_text(events);
+    let mut sheet = String::new();
+    for event in events {
+        match event {
+            ReplyEvent::Sheet(title) => {
+                sheet.push_str(&format!("\n\n[Info Sheet: {title}]\n"));
+            }
+            ReplyEvent::SheetText(piece) => sheet.push_str(piece),
+            _ => {}
+        }
+    }
+    if !sheet.is_empty() {
+        text.push_str(sheet.trim_end());
+    }
+    text.trim().to_string()
+}
+
+/// A sentence as it should be said: Markdown marks taken off (a heading's
+/// #, a list's bullet, bold and code marks, a link's address), and `None`
+/// for a line with nothing to say, such as a rule or a code fence.
+pub fn speakable(sentence: &str) -> Option<String> {
+    let mut text = sentence.trim();
+    if text.starts_with("```")
+        || text
+            .chars()
+            .all(|c| matches!(c, '-' | '*' | '_' | '=' | ' '))
+    {
+        return None;
+    }
+    text = text.trim_start_matches('#').trim_start();
+    text = text.strip_prefix("> ").unwrap_or(text);
+    for bullet in ["- ", "* ", "+ "] {
+        if let Some(rest) = text.strip_prefix(bullet) {
+            text = rest;
+        }
+    }
+    // "1. " starts a numbered item; a number alone ("3.") is left.
+    if let Some(at) = text.find(['.', ')']) {
+        if at > 0
+            && at <= 3
+            && text[..at].chars().all(|c| c.is_ascii_digit())
+            && text[at + 1..].starts_with(' ')
+        {
+            text = text[at + 1..].trim_start();
+        }
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        // [label](address) is said as its label.
+        let tail = &rest[open..];
+        match (tail.find("]("), tail.find(')')) {
+            (Some(mid), Some(close)) if mid < close => {
+                out.push_str(&rest[..open]);
+                out.push_str(&tail[1..mid]);
+                rest = &tail[close + 1..];
+            }
+            _ => {
+                out.push_str(&rest[..=open]);
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    let out = out
+        .replace("**", "")
+        .replace('`', "")
+        .replace(" *", " ")
+        .replace("* ", " ");
+    let out = out.trim_matches('*').trim().to_string();
+    (!out.is_empty()).then_some(out)
 }
 
 /// Joins the sentences of `events` back into display text.
@@ -258,6 +472,103 @@ mod tests {
                 ReplyEvent::Forget("green tea".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn parses_cards_and_drops_empty_ones() {
+        assert_eq!(
+            parse_all("[happy] [card: sun | 21° | Clear all day] Lovely day. [card: |]"),
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                ReplyEvent::Card(Card::parse("sun | 21° | Clear all day").unwrap()),
+                s("Lovely day."),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_sheet_takes_the_rest_of_the_reply_as_it_is() {
+        let mut p = ReplyParser::with_sheet(true);
+        let mut events = p.push("[happy] Here is the summary. [sheet:  Backup ");
+        events.extend(p.push("plan ] # Steps\n\n- one [x]\n"));
+        events.extend(p.push("- two\n"));
+        events.extend(p.finish());
+        assert_eq!(
+            events,
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                s("Here is the summary."),
+                ReplyEvent::Sheet("Backup plan".to_string()),
+                ReplyEvent::SheetText(" # Steps\n\n- one [x]\n".to_string()),
+                ReplyEvent::SheetText("- two\n".to_string()),
+            ]
+        );
+        assert_eq!(
+            stored_text(&events),
+            "Here is the summary.\n\n[Info Sheet: Backup plan]\n # Steps\n\n- one [x]\n- two"
+        );
+    }
+
+    #[test]
+    fn without_the_sheet_a_long_answer_is_said() {
+        assert_eq!(
+            parse_all("Here it is. [sheet: Notes] First point. Second point."),
+            vec![s("Here it is."), s("First point."), s("Second point.")]
+        );
+    }
+
+    #[test]
+    fn a_sheet_opened_first_takes_the_whole_reply_but_its_mood() {
+        let mut p = ReplyParser::with_sheet(true);
+        assert_eq!(
+            p.open_sheet("Summary of a.md"),
+            ReplyEvent::Sheet("Summary of a.md".to_string())
+        );
+        let mut events = p.push("[hap");
+        events.extend(p.push("py] # Ombuntu\n\n**Pinned** [docs](https://x.org)."));
+        events.extend(p.finish());
+        assert_eq!(
+            events,
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                ReplyEvent::SheetText("# Ombuntu\n\n**Pinned** [docs](https://x.org).".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn markdown_marks_are_not_said() {
+        assert_eq!(speakable("## 🛡 Security").as_deref(), Some("🛡 Security"));
+        assert_eq!(
+            speakable("*   **Strict Pinning:** Every download is `pinned`.").as_deref(),
+            Some("Strict Pinning: Every download is pinned.")
+        );
+        assert_eq!(
+            speakable("1. First, the [docs](https://x.org).").as_deref(),
+            Some("First, the docs.")
+        );
+        assert_eq!(
+            speakable("It costs 3.50 today.").as_deref(),
+            Some("It costs 3.50 today.")
+        );
+        assert_eq!(speakable("---"), None);
+        assert_eq!(speakable("***"), None);
+    }
+
+    #[test]
+    fn the_sheet_has_a_limit() {
+        let mut p = ReplyParser::with_sheet(true);
+        let mut events = p.push("[sheet: Long]");
+        events.extend(p.push(&"x".repeat(MAX_SHEET_CHARS + 50)));
+        events.extend(p.push("more"));
+        let written: usize = events
+            .iter()
+            .map(|e| match e {
+                ReplyEvent::SheetText(t) => t.chars().count(),
+                _ => 0,
+            })
+            .sum();
+        assert_eq!(written, MAX_SHEET_CHARS);
     }
 
     #[test]

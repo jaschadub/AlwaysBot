@@ -3,12 +3,14 @@
 
 mod control;
 mod desk;
+mod dropped;
 mod engine;
 mod icon;
 mod mictest;
 mod pet;
 mod settings;
 mod setup;
+mod sheet;
 mod store;
 mod theme;
 
@@ -54,8 +56,42 @@ fn chat_commands() -> Vec<alwaysbot_core::commands::CommandInfo> {
 }
 
 #[tauri::command]
-fn answer(link: State<'_, Link>, id: String, allow: bool) {
-    link.tell(Command::Answer { id, allow });
+fn answer(link: State<'_, Link>, id: String, allow: bool, always: Option<bool>) {
+    link.tell(Command::Answer {
+        id,
+        allow,
+        always: always.unwrap_or(false),
+    });
+}
+
+/// A tool the user answered "always" or "never" for.
+#[derive(serde::Serialize)]
+struct StandingAnswer {
+    tool: String,
+    allow: bool,
+}
+
+#[tauri::command]
+fn standing_answers() -> Result<Vec<StandingAnswer>, String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let standing = alwaysbot_core::approval::Standing::load(&paths.standing_answers());
+    Ok(standing
+        .tools
+        .into_iter()
+        .map(|(tool, allow)| StandingAnswer { tool, allow })
+        .collect())
+}
+
+/// Forgets "always" or "never" for a tool: it is asked about again.
+#[tauri::command]
+fn forget_standing(tool: String) -> Result<(), String> {
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    let path = paths.standing_answers();
+    let mut standing = alwaysbot_core::approval::Standing::load(&path);
+    if standing.forget(&tool) {
+        standing.save(&path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -86,6 +122,89 @@ fn touch(link: State<'_, Link>) {
 #[tauri::command]
 fn composing(link: State<'_, Link>, on: bool) {
     link.tell(Command::Composing(on));
+}
+
+/// Something was dropped on the pet or the face. Only what was dropped
+/// arrives here, read by the page: a file's name and text, some text, or a
+/// link. Refused when it is not something the bot can hold.
+#[tauri::command]
+fn caught(
+    link: State<'_, Link>,
+    kind: String,
+    name: Option<String>,
+    text: String,
+) -> Result<(), String> {
+    use alwaysbot_core::handed::{Handed, Kind};
+    let kind = match kind.as_str() {
+        "file" => Kind::File {
+            name: name.unwrap_or_default(),
+        },
+        "link" => Kind::Link,
+        _ => Kind::Text,
+    };
+    let item = Handed::new(kind, &text).map_err(|e| e.to_string())?;
+    link.tell(Command::Catch(item));
+    Ok(())
+}
+
+/// A dropped file the page could not read as text, such as a PDF: its
+/// bytes in the body and its name, URL-encoded, in `x-file-name`.
+#[tauri::command]
+async fn caught_bytes(
+    link: State<'_, Link>,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("no file came with it".to_string());
+    };
+    let name = request
+        .headers()
+        .get("x-file-name")
+        .and_then(|name| name.to_str().ok())
+        .and_then(|name| dropped::path_of(&format!("file:///{name}")).ok())
+        .and_then(|path| path.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .unwrap_or_else(|| "the file".to_string());
+    let bytes = bytes.clone();
+    let reading = name.clone();
+    let text = tauri::async_runtime::spawn_blocking(move || dropped::text_of(&reading, &bytes))
+        .await
+        .map_err(|e| e.to_string())??;
+    catch_file(&link, name, &text)
+}
+
+/// A dropped file the desktop gave only as a `file://` address.
+#[tauri::command]
+async fn caught_path(link: State<'_, Link>, uri: String) -> Result<(), String> {
+    let (name, text) = tauri::async_runtime::spawn_blocking(move || dropped::read_uri(&uri))
+        .await
+        .map_err(|e| e.to_string())??;
+    catch_file(&link, name, &text)
+}
+
+fn catch_file(link: &Link, name: String, text: &str) -> Result<(), String> {
+    use alwaysbot_core::handed::{Handed, Kind};
+    let item = Handed::new(Kind::File { name }, text).map_err(|e| e.to_string())?;
+    link.tell(Command::Catch(item));
+    Ok(())
+}
+
+/// What to do with the thing the bot holds: `summarize`, `save` or
+/// `remember`.
+#[tauri::command]
+fn choose(link: State<'_, Link>, id: String) {
+    link.tell(Command::Choose(id));
+}
+
+/// Put down what the bot holds.
+#[tauri::command]
+fn let_go(link: State<'_, Link>) {
+    link.tell(Command::LetGo);
+}
+
+/// Open the envelope the bot carries.
+#[tauri::command]
+fn open_envelope(id: String, link: State<'_, Link>) {
+    link.tell(Command::Open(id));
 }
 
 #[tauri::command]
@@ -685,159 +804,188 @@ fn main() {
         }
     };
 
-    let result =
-        tauri::Builder::default()
-            .setup(move |app| {
-                let paths = Paths::discover()?;
-                let first_run = Config::is_first_run(&paths.config());
-                let (config, unknown) = Config::load_reporting(&paths.config())?;
-                for key in unknown {
-                    eprintln!(
-                        "`{key}` in config.toml is not a setting this AlwaysBot knows; \
+    let result = tauri::Builder::default()
+        .setup(move |app| {
+            let paths = Paths::discover()?;
+            let first_run = Config::is_first_run(&paths.config());
+            let (config, unknown) = Config::load_reporting(&paths.config())?;
+            for key in unknown {
+                eprintln!(
+                    "`{key}` in config.toml is not a setting this AlwaysBot knows; \
                          it is ignored and kept as it is"
-                    );
+                );
+            }
+            app.manage(FirstRun(first_run));
+            app.manage(sheet::Sheet::default());
+            let name = config.bot.name.clone();
+            let keys = config.voice.hotkey.clone();
+
+            // Requests from `alwaysbot-desktop --talk` and the like. A
+            // face that already runs is shown instead of starting twice.
+            let socket = control::socket_path(&paths);
+            let handle = app.handle().clone();
+            match control::serve(&socket, move |signal| obey(&handle, signal)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                    let _ = control::send(&socket, Signal::Show);
+                    eprintln!("{name} is already running; showing that one.");
+                    std::process::exit(0);
                 }
-                app.manage(FirstRun(first_run));
-                let name = config.bot.name.clone();
-                let keys = config.voice.hotkey.clone();
-
-                // Requests from `alwaysbot-desktop --talk` and the like. A
-                // face that already runs is shown instead of starting twice.
-                let socket = control::socket_path(&paths);
-                let handle = app.handle().clone();
-                match control::serve(&socket, move |signal| obey(&handle, signal)) {
-                    Ok(()) => {}
-                    Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
-                        let _ = control::send(&socket, Signal::Show);
-                        eprintln!("{name} is already running; showing that one.");
-                        std::process::exit(0);
-                    }
-                    Err(e) => {
-                        eprintln!("Requests such as `alwaysbot-desktop --talk` will not work: {e}")
-                    }
+                Err(e) => {
+                    eprintln!("Requests such as `alwaysbot-desktop --talk` will not work: {e}")
                 }
+            }
 
-                let (commands_in, commands) = unbounded_channel();
-                app.manage(Link(commands_in));
-                app.manage(PetMode(std::sync::Mutex::new(false)));
-                app.manage(pet::spawn(app.handle().clone()));
-                let start_as_pet = pet::remembered(&paths.home);
-                let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
-                let configured = (config.bot.theme, pack.palette(&config.bot.accent));
-                app.state::<PetLink>()
-                    .tell(pet::told(&pack, config.bot.pet_size));
-                app.state::<PetLink>()
-                    .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
-                app.state::<PetLink>()
-                    .tell(Input::Extras(pet_extras(&config)));
+            let (commands_in, commands) = unbounded_channel();
+            app.manage(Link(commands_in));
+            app.manage(PetMode(std::sync::Mutex::new(false)));
+            app.manage(pet::spawn(app.handle().clone()));
+            let start_as_pet = pet::remembered(&paths.home);
+            let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
+            let configured = (config.bot.theme, pack.palette(&config.bot.accent));
+            app.state::<PetLink>()
+                .tell(pet::told(&pack, config.bot.pet_size));
+            app.state::<PetLink>()
+                .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
+            app.state::<PetLink>()
+                .tell(Input::Extras(pet_extras(&config)));
 
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    engine::run_blocking(paths, config, with_voice, commands, move |update| {
-                        match update {
-                            Update::Face(view) => {
-                                handle.state::<PetLink>().tell(Input::Bot {
-                                    asleep: view.mood == "asleep",
-                                    busy: view.busy || view.talking || view.stoppable,
-                                    trick: view.trick,
-                                    mood: view.mood,
-                                });
-                                let _ = handle.emit("face", view);
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                engine::run_blocking(paths, config, with_voice, commands, move |update| {
+                    match update {
+                        Update::Face(view) => {
+                            handle.state::<PetLink>().tell(Input::Bot {
+                                asleep: view.mood == "asleep",
+                                busy: view.busy || view.talking || view.stoppable,
+                                trick: view.trick,
+                                mood: view.mood,
+                            });
+                            let _ = handle.emit("face", view);
+                        }
+                        Update::Move(name) => {
+                            handle.state::<PetLink>().tell(Input::Move(name));
+                        }
+                        Update::Chat(event) => match &event {
+                            // The sheet's text goes to the sheet only.
+                            engine::ChatEvent::SheetText { text } => {
+                                sheet::append(&handle, text);
                             }
-                            Update::Move(name) => {
-                                handle.state::<PetLink>().tell(Input::Move(name));
-                            }
-                            Update::Chat(event) => {
+                            engine::ChatEvent::Sheet { title } => {
+                                sheet::start(&handle, title);
                                 let _ = handle.emit("chat", event);
                             }
-                            Update::MicLevel(level) => {
-                                let _ = handle.emit_to("settings", "mic-level", level);
+                            engine::ChatEvent::Done => {
+                                sheet::finish(&handle);
+                                let _ = handle.emit("chat", event);
                             }
-                            Update::MicHeard(outcome) => {
-                                let _ = handle.emit_to("settings", "mic-heard", outcome);
+                            _ => {
+                                let _ = handle.emit("chat", event);
                             }
-                            Update::Stopped => {
-                                let _ = std::fs::remove_file(&socket);
-                                handle.exit(0);
-                            }
+                        },
+                        Update::MicLevel(level) => {
+                            let _ = handle.emit_to("settings", "mic-level", level);
                         }
-                    });
+                        Update::MicHeard(outcome) => {
+                            let _ = handle.emit_to("settings", "mic-heard", outcome);
+                        }
+                        Update::Stopped => {
+                            let _ = std::fs::remove_file(&socket);
+                            handle.exit(0);
+                        }
+                    }
                 });
+            });
 
-                if let Some(window) = main_window(app.handle()) {
-                    let _ = window.set_title(&name);
-                    let _ = fix_size(&window, FACE_SIZE);
-                }
-                tray(app, &name)?;
-                let wayland = control::on_wayland();
-                let notices = Notices {
-                    hotkey: hotkey(app, &keys, wayland),
-                    window: wayland.then(|| WAYLAND_WINDOW.to_string()),
-                };
-                for line in notices.lines() {
-                    eprintln!("{line}");
-                }
-                app.manage(notices);
-                let handle = app.handle().clone();
-                let desktop = theme::watch(move |theme| {
-                    change_look(&handle, |look| look.desktop = theme);
-                });
-                let (choice, palette) = configured;
-                let state = theme::LookState::new(desktop, choice, palette);
-                tray_icon(app.handle(), state.look().theme);
-                app.manage(CurrentLook(std::sync::Mutex::new(state)));
-                if start_as_pet {
-                    set_pet_mode(app.handle(), true);
-                }
-                if first_run {
-                    show_setup(app.handle())?;
-                }
-                Ok(())
-            })
-            .invoke_handler(tauri::generate_handler![
-                send,
-                chat_commands,
-                answer,
-                cancel,
-                talk,
-                toggle_mute,
-                toggle_dnd,
-                touch,
-                composing,
-                refresh,
-                set_expanded,
-                set_click_areas,
-                startup_notes,
-                hide,
-                get_settings,
-                save_settings,
-                mic_test,
-                mic_test_stop,
-                open_settings,
-                setup_scan,
-                setup_download,
-                setup_hello,
-                setup_finish,
-                open_setup,
-                set_pet,
-                pet::pet_grab,
-                pet::pet_hold_small,
-                pet::pet_log,
-                pet::pet_carry,
-                pet::pet_drop,
-                pet::pet_panel,
-                pet::pet_chat,
-                pet::pet_chat_height,
-                pet::pet_chat_height_saved,
-                pet::character,
-                store::store_list,
-                store::store_try,
-                store::store_add,
-                store::store_remove,
-                current_look,
-                preview_look
-            ])
-            .run(tauri::generate_context!());
+            if let Some(window) = main_window(app.handle()) {
+                let _ = window.set_title(&name);
+                let _ = fix_size(&window, FACE_SIZE);
+            }
+            tray(app, &name)?;
+            let wayland = control::on_wayland();
+            let notices = Notices {
+                hotkey: hotkey(app, &keys, wayland),
+                window: wayland.then(|| WAYLAND_WINDOW.to_string()),
+            };
+            for line in notices.lines() {
+                eprintln!("{line}");
+            }
+            app.manage(notices);
+            let handle = app.handle().clone();
+            let desktop = theme::watch(move |theme| {
+                change_look(&handle, |look| look.desktop = theme);
+            });
+            let (choice, palette) = configured;
+            let state = theme::LookState::new(desktop, choice, palette);
+            tray_icon(app.handle(), state.look().theme);
+            app.manage(CurrentLook(std::sync::Mutex::new(state)));
+            if start_as_pet {
+                set_pet_mode(app.handle(), true);
+            }
+            if first_run {
+                show_setup(app.handle())?;
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            send,
+            standing_answers,
+            forget_standing,
+            caught,
+            choose,
+            let_go,
+            open_envelope,
+            caught_bytes,
+            caught_path,
+            pet::pet_catching,
+            sheet::sheet_now,
+            sheet::show_sheet,
+            sheet::sheet_close,
+            sheet::sheet_pin,
+            sheet::sheet_save,
+            sheet::sheet_open_link,
+            chat_commands,
+            answer,
+            cancel,
+            talk,
+            toggle_mute,
+            toggle_dnd,
+            touch,
+            composing,
+            refresh,
+            set_expanded,
+            set_click_areas,
+            startup_notes,
+            hide,
+            get_settings,
+            save_settings,
+            mic_test,
+            mic_test_stop,
+            open_settings,
+            setup_scan,
+            setup_download,
+            setup_hello,
+            setup_finish,
+            open_setup,
+            set_pet,
+            pet::pet_grab,
+            pet::pet_hold_small,
+            pet::pet_log,
+            pet::pet_carry,
+            pet::pet_drop,
+            pet::pet_panel,
+            pet::pet_chat,
+            pet::pet_chat_height,
+            pet::pet_chat_height_saved,
+            pet::character,
+            store::store_list,
+            store::store_try,
+            store::store_add,
+            store::store_remove,
+            current_look,
+            preview_look
+        ])
+        .run(tauri::generate_context!());
     if let Err(e) = result {
         eprintln!("AlwaysBot could not start its window: {e}");
         std::process::exit(1);

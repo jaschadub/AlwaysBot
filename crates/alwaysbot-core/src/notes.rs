@@ -410,6 +410,78 @@ pub fn write_fact(vault: &Vault, fact: &str, today: NaiveDate) -> std::io::Resul
     )
 }
 
+/// Saves an Info Sheet as a note of its own in the vault's `AlwaysBot/Sheets`
+/// folder, named after the day and its title. A sheet saved twice on one day
+/// gets a number rather than replacing the first. Returns the note's path.
+pub fn write_sheet(
+    vault: &Vault,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    write_page(vault, "Sheets", title, text, today)
+}
+
+/// Saves something handed to the bot as a note in the vault's
+/// `AlwaysBot/Inbox` folder. Returns the note's path.
+pub fn write_inbox(
+    vault: &Vault,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    write_page(vault, "Inbox", title, text, today)
+}
+
+/// A note of its own in `AlwaysBot/<folder>`, named after the day and its
+/// title, never replacing one that is there.
+fn write_page(
+    vault: &Vault,
+    folder: &str,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    let folder = vault.path.join(BOT_FOLDER).join(folder);
+    fs::create_dir_all(&folder)?;
+    let name = file_name(title);
+    let mut path = folder.join(format!("{today} {name}.md"));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("{today} {name} {n}.md"));
+        n += 1;
+    }
+    let body = format!("# {}\n\n{}\n", one_line(title), text.trim());
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?;
+    file.write_all(body.as_bytes())?;
+    Ok(path)
+}
+
+/// A title as a file name: letters, digits, spaces and a few marks, at most
+/// 60 characters, never empty and never a path.
+fn file_name(title: &str) -> String {
+    let kept: String = title
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '(' | ')' | ',') {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let name: String = one_line(&kept).chars().take(60).collect();
+    let name = name.trim().to_string();
+    if name.is_empty() {
+        "Info Sheet".to_string()
+    } else {
+        name
+    }
+}
+
 /// Removes a fact written by [`write_fact`] from the vault's `Memory.md`.
 /// Returns whether a line was removed.
 pub fn remove_fact(vault: &Vault, fact: &str) -> std::io::Result<bool> {
@@ -507,6 +579,30 @@ pub fn write_summary(vault: &Vault, summary: &str, today: NaiveDate) -> std::io:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sheet_is_saved_as_its_own_note_and_never_overwritten() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault {
+            path: dir.path().to_path_buf(),
+            write: true,
+        };
+        let day = NaiveDate::from_ymd_opt(2026, 12, 7).unwrap();
+        let first = write_sheet(&vault, "../Backup: plan/*", "- one\n- two\n", day).unwrap();
+        assert_eq!(
+            first,
+            dir.path()
+                .join("AlwaysBot/Sheets/2026-12-07 Backup plan.md")
+        );
+        assert_eq!(
+            std::fs::read_to_string(&first).unwrap(),
+            "# ../Backup: plan/*\n\n- one\n- two\n"
+        );
+        let second = write_sheet(&vault, "Backup plan", "again", day).unwrap();
+        assert!(second.ends_with("2026-12-07 Backup plan 2.md"));
+        let blank = write_sheet(&vault, "///", "x", day).unwrap();
+        assert!(blank.ends_with("2026-12-07 Info Sheet.md"));
+    }
+
     use super::*;
 
     fn vault(write: bool) -> (tempfile::TempDir, Vault) {

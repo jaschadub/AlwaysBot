@@ -1,5 +1,6 @@
 //! Builds the instructions sent to a brain with every request.
 
+use crate::card::CardIcon;
 use crate::config::BotConfig;
 use crate::journal::{self, Recall};
 use crate::memory::Fact;
@@ -40,6 +41,7 @@ pub fn system_prompt(
 ) -> String {
     let moods: Vec<_> = Mood::REPLY_MOODS.iter().map(|m| m.as_str()).collect();
     let tricks: Vec<_> = Trick::OFFERED.iter().map(|t| t.as_str()).collect();
+    let icons: Vec<_> = CardIcon::ALL.iter().map(|i| i.as_str()).collect();
     let mut prompt = format!(
         "You are {name}, a small desktop companion who lives on the user's computer \
          and talks with them out loud.\n\
@@ -55,6 +57,19 @@ pub fn system_prompt(
          and shows them exactly what went, so just say you will let it go.\n\
          You have a body on screen and can do a small trick with a tag like [trick: wiggle]. \
          Allowed tricks: {tricks}. Use one only now and then, when it fits the moment.\n\
+         When the answer is a short value someone would glance at, such as the weather, \
+         a time, a date, a count or a fact you just remembered, also hold it up on a card \
+         with a tag like [card: rain | 12° | Rain in Berlin until four]: a picture, the \
+         value in a few characters, and one short line. Pictures: {icons}. \
+         The card is shown, not spoken, so still say the answer in one short sentence. \
+         At most one card per reply, and none for long answers.\n\
+         In the desktop app people can drop things on you: any plain text file (notes, \
+         Markdown, code, CSV, JSON, HTML, logs, also in older Windows encodings) up to 2 MB, \
+         a PDF with a text layer, a Word (.docx), OpenDocument (.odt) or RTF file up to 25 \
+         MB, selected text, or a web link (kept as its address; you cannot open it). \
+         Pictures, scanned PDFs, old .doc files, spreadsheets, slides, archives and \
+         programs are turned away for now. Only about the first 24,000 characters are \
+         read.\n\
          {moves}\
          Tags are never read aloud. Stay in character, and have fun with it.\n\
          Speak to the user directly as \"you\"; never talk about them as \"the user\" \
@@ -67,8 +82,20 @@ pub fn system_prompt(
         personality = bot.personality.trim(),
         moods = moods.join(", "),
         tricks = tricks.join(", "),
+        icons = icons.join(", "),
         moves = moves_line(&bot.moves),
     );
+
+    if bot.info_sheet {
+        prompt.push_str(
+            "\n\nWhen an answer is long, such as a summary, steps, a list or anything over \
+             about four sentences, say one short sentence about it, then add a tag like \
+             [sheet: Packing list for the trip] and write the full answer after the tag. \
+             Everything after that tag goes on the Info Sheet, a page that opens next to \
+             you; it is read, not spoken, so there it may use Markdown: headings, lists, \
+             bold and links. The sheet is always the end of the reply.",
+        );
+    }
 
     if !notes.is_empty() {
         prompt.push_str("\n\nRight now:");
@@ -193,6 +220,14 @@ mod tests {
         assert!(prompt.contains("- Ask before guessing."));
         assert!(prompt.contains("- It is your birthday."));
         assert!(prompt.contains("wiggle"));
+        assert!(prompt.contains("[card: rain | 12° |"));
+        assert!(prompt.contains("partly"));
+        assert!(prompt.contains("[sheet: "));
+        let off = BotConfig {
+            info_sheet: false,
+            ..bot.clone()
+        };
+        assert!(!system_prompt(&off, &[], &Recall::default(), &[], None, &[]).contains("[sheet: "));
         assert!(prompt.contains("- Note \"Sourdough\": Feed the starter."));
     }
 

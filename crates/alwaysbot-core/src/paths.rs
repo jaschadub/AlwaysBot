@@ -73,6 +73,17 @@ impl Paths {
             .unwrap_or_else(|| self.home.join("models").join("voice.onnx"))
     }
 
+    /// Tools the user said "always" or "never" to, so they are not asked
+    /// about again.
+    pub fn standing_answers(&self) -> PathBuf {
+        self.home.join("standing-answers.json")
+    }
+
+    /// Reminders that wait to be handed over.
+    pub fn reminders(&self) -> PathBuf {
+        self.home.join("reminders.json")
+    }
+
     /// The Symbiont project that holds the bot's agent, tools and policies.
     pub fn symbiont(&self) -> PathBuf {
         self.home.join("symbiont")

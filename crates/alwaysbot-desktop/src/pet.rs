@@ -254,6 +254,9 @@ pub enum Input {
     Panel(Option<Area>),
     /// The pet's chat is open.
     Chat(bool),
+    /// Something is held over the pet, or it holds what was dropped on it:
+    /// it stands still so it is easy to drop on.
+    Catching(bool),
     /// The height the user gave the chat's panel, `None` for its usual
     /// size, and whether they are dragging its edge now.
     ChatHeight {
@@ -319,6 +322,7 @@ struct Roaming {
     desk: Option<Box<dyn Desk>>,
     active: bool,
     chat: bool,
+    catching: bool,
     chat_height: Option<i32>,
     resizing: bool,
     asleep: bool,
@@ -338,7 +342,7 @@ struct Roaming {
 
 impl Roaming {
     fn mind(&self) -> Mind {
-        if self.chat || self.busy {
+        if self.chat || self.busy || self.catching {
             Mind::Attending
         } else if self.asleep {
             Mind::Sleepy
@@ -438,6 +442,7 @@ impl Roaming {
                     self.resizing = false;
                 }
             }
+            Input::Catching(on) => self.catching = on,
             Input::ChatHeight { height, dragging } => {
                 self.chat_height = height;
                 self.resizing = dragging;
@@ -850,6 +855,9 @@ pub fn open(
         .title(title)
         .decorations(false)
         .transparent(true)
+        // Files and links dropped from other programs arrive as the
+        // window's drop event (drop.js takes them); selected text still
+        // reaches the page.
         .shadow(false)
         .skip_taskbar(true)
         .always_on_top(true)
@@ -984,6 +992,12 @@ pub fn pet_panel(link: State<'_, PetLink>, area: Option<Area>) {
 #[tauri::command]
 pub fn pet_chat(link: State<'_, PetLink>, open: bool) {
     link.tell(Input::Chat(open));
+}
+
+/// Something is held over the pet or in its hands: it stands still.
+#[tauri::command]
+pub fn pet_catching(link: State<'_, PetLink>, on: bool) {
+    link.tell(Input::Catching(on));
 }
 
 /// The user resized the chat: `height` is its panel's height, `None` for
