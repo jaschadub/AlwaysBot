@@ -291,6 +291,10 @@ pub struct Spec {
     /// Its own moves, for the page to play.
     pub moves: Vec<MoveSpec>,
     pub traits: Traits,
+    /// How much bigger than the sizes above the page draws the pet: 1 as
+    /// the pack is, more or less for the user's pet size. Every size and
+    /// place above stays in the pack's own units.
+    pub scale: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -582,6 +586,7 @@ impl Pack {
             parts,
             moves: moves::specs(&self.moves.moves),
             traits: self.moves.traits.unwrap_or_default(),
+            scale: 1.0,
         }
     }
 

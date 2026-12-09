@@ -20,7 +20,7 @@ use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Liveliness, Mind, Pet, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
+    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
 };
 use gtk::prelude::Cast;
 use tauri::{
@@ -84,13 +84,17 @@ impl Frame {
         let (screen_width, screen_height) = (screen.0.round() as i32, screen.1.round() as i32);
         let width = (BOX_WIDTH as i32).min(screen_width.max(1));
         let pet_height = pet_height.round() as i32;
+        // A pet taller than the robot (a large pet size, a tall pack) needs
+        // as much more room, so the speech bubble and chat still fit.
+        let taller = (pet_height - Size::ROBOT.height as i32).max(0);
         // Which side the chat goes is decided by the usual size, so that
         // making the chat taller never flips it to the pet's other side.
         let usual = (if chat.is_some() {
             CHATTING_HEIGHT
         } else {
             ROAMING_HEIGHT
-        } as i32)
+        } as i32
+            + taller)
             .min(screen_height.max(1));
         let wanted = chat.map_or(usual, |panel| {
             usual.max(panel.max(CHAT_MIN) + pet_height + CHAT_EXTRA)
@@ -253,8 +257,10 @@ pub enum Input {
         height: Option<i32>,
         dragging: bool,
     },
-    /// The user picked a character of this size, with these moves.
-    Character(Size, Repertoire),
+    /// The user picked a character of this size (as drawn, the pet size
+    /// already applied), with these moves, drawn this many times its
+    /// pack's own size.
+    Character(Size, Repertoire, f64),
     /// Do the character's own move of this name, if it has one.
     Move(String),
     /// How lively the pet should be.
@@ -301,6 +307,8 @@ struct Roaming {
     scene: Scene,
     pet: Option<Pet>,
     size: Size,
+    /// How many times its pack's own size the pet is drawn.
+    scale: Option<f64>,
     repertoire: Repertoire,
     liveliness: Liveliness,
     extras: Extras,
@@ -378,9 +386,11 @@ impl Roaming {
                 self.chat_height = height;
                 self.resizing = dragging;
             }
-            Input::Character(size, repertoire) => {
+            Input::Character(size, repertoire, scale) => {
                 self.size = size;
+                self.scale = Some(scale);
                 if let Some(pet) = &mut self.pet {
+                    pet.set_scale(scale);
                     pet.resize(size);
                     if self.repertoire != repertoire {
                         pet.set_repertoire(repertoire.clone());
@@ -457,8 +467,10 @@ impl Roaming {
         let liveliness = self.liveliness;
         let extras = self.extras;
         let repertoire = &self.repertoire;
+        let scale = self.scale.unwrap_or(1.0);
         let pet = self.pet.get_or_insert_with(|| {
             let mut pet = Pet::sized(scene, seed(), size);
+            pet.set_scale(scale);
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
             pet.set_repertoire(repertoire.clone());
@@ -766,18 +778,33 @@ pub fn character(link: State<'_, PetLink>, id: Option<String>) -> Result<Spec, S
     let (paths, config) = crate::load_config()?;
     let preview = id.is_some();
     let pack = character::chosen(&paths, id.as_deref().unwrap_or(&config.bot.character));
-    if !preview {
-        link.tell(Input::Character(pack.size(), pack.repertoire()));
+    if preview {
+        return Ok(pack.spec());
     }
-    Ok(pack.spec())
+    link.tell(told(&pack, config.bot.pet_size));
+    Ok(drawn(&pack, config.bot.pet_size))
 }
 
-/// Shows the character in `config` on the pet, after the settings changed.
-pub fn show_character(app: &AppHandle, paths: &Paths, id: &str) {
+/// What the pet's thread is told about `pack` drawn at `size`.
+pub fn told(pack: &character::Pack, size: PetSize) -> Input {
+    let scale = size.scale();
+    Input::Character(pack.size().scaled(scale), pack.repertoire(), scale)
+}
+
+/// What the pet's page draws for `pack` at `size`.
+fn drawn(pack: &character::Pack, size: PetSize) -> Spec {
+    Spec {
+        scale: size.scale(),
+        ..pack.spec()
+    }
+}
+
+/// Shows the character in `config` on the pet at the pet size there,
+/// after the settings changed.
+pub fn show_character(app: &AppHandle, paths: &Paths, id: &str, size: PetSize) {
     let pack = character::chosen(paths, id);
-    app.state::<PetLink>()
-        .tell(Input::Character(pack.size(), pack.repertoire()));
-    let _ = app.emit_to(LABEL, "character", pack.spec());
+    app.state::<PetLink>().tell(told(&pack, size));
+    let _ = app.emit_to(LABEL, "character", drawn(&pack, size));
 }
 
 #[tauri::command]
@@ -941,6 +968,21 @@ mod tests {
         // Opening the chat makes room above.
         let frame = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
         assert_eq!((frame.top, frame.height, frame.below), (610, 470, false));
+    }
+
+    #[test]
+    fn a_large_pet_gets_as_much_more_room_above_it() {
+        let usual = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, None);
+        let large = Size::ROBOT.scaled(PetSize::Large.scale());
+        let frame = Frame::around(1000, 1080, large.height, SCREEN, None);
+        let more = (large.height - Size::ROBOT.height).round() as i32;
+        assert_eq!(frame.height, usual.height + more);
+        let small = Size::ROBOT.scaled(PetSize::Small.scale());
+        let frame = Frame::around(1000, 1080, small.height, SCREEN, None);
+        assert_eq!((frame.top, frame.height), (usual.top, usual.height));
+        let chatting = Frame::around(1000, 1080, large.height, SCREEN, Some(0));
+        let usual_chat = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
+        assert_eq!(chatting.height, usual_chat.height + more);
     }
 
     #[test]

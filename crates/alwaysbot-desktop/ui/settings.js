@@ -71,6 +71,45 @@
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
 
+  // ---- Tabs. The window opens on the tab used last.
+  const TAB_KEY = "alwaysbot.settings.tab";
+  const tabs = [...document.querySelectorAll('[role="tab"]')];
+
+  function showTab(name, focus = false) {
+    const tab = tabs.find((t) => t.dataset.tab === name) ?? tabs[0];
+    for (const other of tabs) {
+      const chosen = other === tab;
+      other.setAttribute("aria-selected", String(chosen));
+      other.tabIndex = chosen ? 0 : -1;
+      byId(other.getAttribute("aria-controls")).hidden = !chosen;
+    }
+    if (focus) tab.focus();
+    try {
+      localStorage.setItem(TAB_KEY, tab.dataset.tab);
+    } catch {
+      // Nowhere to remember it; the window opens on the first tab.
+    }
+    window.scrollTo(0, 0);
+    // The preview was drawn while hidden: draw it again at its size.
+    if (tab.dataset.tab === "pet") sendPreview();
+  }
+
+  for (const tab of tabs) {
+    tab.addEventListener("click", () => showTab(tab.dataset.tab));
+    tab.addEventListener("keydown", (event) => {
+      const at = tabs.indexOf(tab);
+      const to = {
+        ArrowRight: at + 1,
+        ArrowLeft: at - 1,
+        Home: 0,
+        End: tabs.length - 1,
+      }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      showTab(tabs[(to + tabs.length) % tabs.length].dataset.tab, true);
+    });
+  }
+
   function say(text, bad = false) {
     status.textContent = text;
     status.classList.toggle("bad", bad);
@@ -326,6 +365,39 @@
     }
   }
 
+  // ---- The pet's size: small, medium or large.
+  // How tall each choice's figure is drawn: as the pet sizes are to each
+  // other (0.75, 1, 1.5).
+  const FIGURE = { small: 18, medium: 24, large: 36 };
+  function fillSizes(list) {
+    const box = byId("pet_sizes");
+    box.replaceChildren();
+    for (const size of list) {
+      const label = document.createElement("label");
+      const input = document.createElement("input");
+      input.type = "radio";
+      input.name = "pet_size";
+      input.value = size.value;
+      // A figure that grows with the size, to pick by eye.
+      const figure = document.createElement("span");
+      figure.className = "size-figure";
+      figure.style.setProperty("--tall", `${FIGURE[size.value] ?? FIGURE.medium}px`);
+      figure.setAttribute("aria-hidden", "true");
+      label.append(input, figure, size.label);
+      box.append(label);
+    }
+  }
+
+  function showSize(value) {
+    for (const input of form.querySelectorAll('input[name="pet_size"]')) {
+      input.checked = input.value === value;
+    }
+  }
+
+  function readSize() {
+    return form.querySelector('input[name="pet_size"]:checked')?.value ?? loaded?.pet_size ?? "medium";
+  }
+
   function readAccent() {
     return form.querySelector('input[name="accent"]:checked')?.value ?? "character";
   }
@@ -378,7 +450,8 @@
     addChoices(byId("language"), page.choices.languages);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
-    byId("permissions_row").hidden = page.choices.permissions.length === 0;
+    byId("tools_box").hidden = page.choices.permissions.length === 0;
+    fillSizes(page.choices.pet_sizes);
     byId("voice_hint").textContent = page.choices.voices_from_server
       ? "These are the voices your speech server has."
       : "The speech server is not running, so these are Kokoro's usual English voices.";
@@ -428,6 +501,7 @@
     showCharacter();
     showTextOnly();
     showAccent(settings.accent);
+    showSize(settings.pet_size);
     previewLook();
   }
 
@@ -445,6 +519,7 @@
     for (const id of TEXT) settings[id] = byId(id).value;
     for (const id of CHECKS) settings[id] = byId(id).checked;
     for (const key of Object.values(AGENTS)) settings[`${key}_model`] = readModel(key);
+    settings.pet_size = readSize();
     settings.accent = form.querySelector('input[name="accent"]:checked')?.value ?? loaded?.accent ?? "character";
     return settings;
   }
@@ -519,6 +594,14 @@
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });
+
+  let lastTab = null;
+  try {
+    lastTab = localStorage.getItem(TAB_KEY);
+  } catch {
+    // As if never opened.
+  }
+  showTab(lastTab ?? "bot");
 
   invoke("get_settings")
     .then(fill)

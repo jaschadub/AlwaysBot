@@ -170,7 +170,7 @@ Switch it any of these ways:
 - type `/text` in the chat of the desktop face, the pet or the terminal
   face, and `/text` again to bring voice back;
 - "Text-only chat on/off" in the tray menu;
-- "Text only" at the top of the voice section in the settings window;
+- "Text only" at the top of the Voice tab in the settings window;
 - `alwaysbot text-only on` or `off` from a terminal (without either it says
   whether it is on); a desktop face that is running follows at once;
 - `alwaysbot-desktop --toggle-text-only`, `--text-only-on` or

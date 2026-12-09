@@ -10,9 +10,11 @@
   const { listen } = window.__TAURI__.event;
 
   const GAP = 8;
-  // The pet's size and its pack's classes come with the character.
+  // The pet's size as drawn (its pack's size times the pet size the user
+  // chose) and its pack's classes come with the character.
   let petWidth = 76;
   let petHeight = 104;
+  let petScale = 1;
   let packClasses = "";
   let spec = null;
   // The move playing now, as "name take", so a repeat starts over.
@@ -145,7 +147,7 @@
     view = next;
     pet.hidden = next.hidden;
     drawFace();
-    pet.style.transform = `translate(${next.x - petWidth / 2}px, ${next.y - petHeight}px)`;
+    drawAt(next.x, next.y);
     if (next.act === "held") drawHeld();
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
@@ -457,8 +459,9 @@
     spec = next;
     playingMove = "";
     packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
-    petWidth = spec.width;
-    petHeight = spec.height;
+    petScale = spec.scale > 0 ? spec.scale : 1;
+    petWidth = spec.width * petScale;
+    petHeight = spec.height * petScale;
     // A slow walker swings its legs slower to match.
     const pace = spec.traits?.walk_speed ?? 1;
     pet.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
@@ -546,7 +549,15 @@
     if (!press?.moved || !press.client) return;
     const x = press.client.x - press.grip.x;
     const y = press.client.y - press.grip.y;
-    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)`;
+    drawAt(x, y);
+  }
+
+  // Draws the pet with its feet at x, y in the window. The pack is built in
+  // its own units and scaled as a whole, so every part, pose and trick
+  // grows with it.
+  function drawAt(x, y) {
+    const scale = petScale === 1 ? "" : ` scale(${petScale})`;
+    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)${scale}`;
   }
 
   // Once the pet is picked up its window should grow to the screen. Where

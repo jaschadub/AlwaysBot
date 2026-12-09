@@ -34,8 +34,16 @@ double-click the handle for the usual size. The height is remembered in
 takes the accent colour like the window does (see
 [Light, dark and the accent colour](desktop.md#light-dark-and-the-accent-colour)).
 
-How active it is is up to you: the "How active" slider in the settings
-window's Pet section (or `pet_activity = 1` to `5` under `[bot]` in the
+How big it is is up to you too: small, medium or large under "Size" on the
+settings window's Pet tab (or `pet_size = "small"`, `"medium"` or `"large"`
+under `[bot]`). Medium is the character's own size; small is three quarters
+of it and large half as big again. Everything about the pet grows with it:
+its parts and poses, the room for its speech bubble, its parachute, and how
+fast it walks, climbs and runs, so a large pet does not crawl. Falling and
+being thrown go at the same speed at every size.
+
+How active it is is up to you: the "How active" slider on the settings
+window's Pet tab (or `pet_activity = 1` to `5` under `[bot]` in the
 configuration) goes from calm, which mostly sits and naps, to lively, which
 roams, climbs and now and then shows off a trick on its own. The middle is
 the default. A calmer pet also costs less CPU, since a pet that sits still
@@ -65,8 +73,8 @@ briefly covers the part of the screen it swings across, so the swing costs
 more CPU than walking for those few seconds; clicks still go through
 everywhere but on the pet.
 
-These extras come in two groups you can switch off in the settings window's
-Pet section, or under `[bot]` in the configuration:
+These extras come in two groups you can switch off on the settings window's
+Pet tab, or under `[bot]` in the configuration:
 
 | Group | What it covers | Setting |
 |---|---|---|
@@ -120,7 +128,7 @@ X11 but not yet on Hyprland itself, and some behaviour may still change.
 ## Characters
 
 The pet is the robot by default; choose another look in the settings window
-("Pet", with a moving preview) or with `alwaysbot character use ferris`.
+(the "Pet" tab, with a moving preview) or with `alwaysbot character use ferris`.
 Characters other people made are in the
 [character store](https://characters.alwaysbot.org/), where you can see
 them move.
@@ -140,7 +148,7 @@ surprised, tilt their heads when puzzled and blush when pleased.
 </p>
 
 <p align="center">
-  <img src="images/character-picker.png" width="360" alt="The Pet section of the settings window with the cat chosen, a moving preview of the kitten and who made it">
+  <img src="images/character-picker.png" width="360" alt="The Pet tab of the settings window with the cat chosen, a moving preview of the kitten and who made it">
 </p>
 
 Make your own: a character pack is a folder with a `character.toml` and a few

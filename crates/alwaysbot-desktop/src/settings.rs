@@ -12,6 +12,7 @@ use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::persona::Persona;
+use alwaysbot_core::roam::PetSize;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -77,6 +78,9 @@ pub struct Settings {
     /// The pet's big stunts across the screen: the rope swing.
     #[serde(default = "on")]
     pub pet_stunts: bool,
+    /// How big the pet is drawn: small, medium or large.
+    #[serde(default = "medium")]
+    pub pet_size: String,
     /// Light, dark or `system` (as the desktop is set).
     #[serde(default = "system")]
     pub theme: String,
@@ -92,6 +96,10 @@ pub struct Settings {
 
 fn system() -> String {
     look::ThemeChoice::System.as_str().to_string()
+}
+
+fn medium() -> String {
+    PetSize::Medium.as_str().to_string()
 }
 
 fn character_accent() -> String {
@@ -168,6 +176,7 @@ fn accent_choices() -> Vec<AccentChoice> {
 pub struct Choices {
     /// Light, dark or as the desktop is set.
     pub themes: Vec<Choice>,
+    pub pet_sizes: Vec<Choice>,
     pub accents: Vec<AccentChoice>,
     pub brains: Vec<&'static str>,
     /// Models offered for each coding agent brain. Others can be typed in.
@@ -569,6 +578,11 @@ impl Choices {
         let devices = alwaysbot_audio::devices::list();
         let characters = character_choices(paths, &config.bot.character);
         Self {
+            pet_sizes: vec![
+                Choice::new("small", "Small"),
+                Choice::new("medium", "Medium"),
+                Choice::new("large", "Large"),
+            ],
             themes: vec![
                 Choice::new("system", "As the desktop is set"),
                 Choice::new("light", "Light"),
@@ -697,6 +711,7 @@ impl Settings {
             pet_activity: config.bot.pet_activity,
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
+            pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
             permissions: String::new(),
@@ -802,6 +817,8 @@ impl Settings {
         next.bot.pet_activity = self.pet_activity;
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
+        next.bot.pet_size = PetSize::parse(self.pet_size.trim())
+            .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
 
         next.bot.theme = look::ThemeChoice::parse(self.theme.trim())
             .ok_or_else(|| format!("'{}' is not light, dark or system", self.theme))?;
@@ -978,6 +995,10 @@ mod tests {
         reject(|s| s.pause_seconds = 9.0, "pause before answering");
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
+        reject(
+            |s| s.pet_size = "huge".to_string(),
+            "small, medium or large",
+        );
         reject(|s| s.quiet_hours = "late".to_string(), "22:00-07:00");
         reject(|s| s.quiet_hours = "25:00-07:00".to_string(), "time of day");
     }

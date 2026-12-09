@@ -17,6 +17,8 @@ body.pet-page {
   left: 0;
   top: 0;
   cursor: grab;
+  /* Scaled about its top left corner for the pet size (pet.js). */
+  transform-origin: 0 0;
   will-change: transform;
   transition: transform 50ms linear;
 }

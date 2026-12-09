@@ -44,6 +44,13 @@ Every mood, drawn by the same behaviour as the terminal face:
   <img src="images/settings.png" width="700" alt="The settings window: name, personality, location and easter eggs; which brain answers and its fallback, the model, the tools preset and the voice">
 </p>
 
+The settings window has six tabs: **Bot** (name, personality, easter eggs),
+**Look** (light or dark, the accent colour), **Pet** (character, size, how
+active it is, surprises and stunts), **Brain** (who answers, the fallback,
+models), **Voice** and **Privacy** (what tools may do, your location, quiet
+hours). Save works from every tab, and the window opens on the tab you used
+last.
+
 Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
 [Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
 face: three more buttons appear for talking right now, switching the

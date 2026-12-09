@@ -304,14 +304,14 @@ fn save_settings(
         }
         None => settings,
     };
-    let before_character = config.bot.character.clone();
+    let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
-    let new_character = before_character != config.bot.character;
+    let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);
     if new_character {
-        pet::show_character(&app, &paths, &config.bot.character);
+        pet::show_character(&app, &paths, &config.bot.character, config.bot.pet_size);
     }
     let (choice, palette) = configured_look(&paths, &config);
     change_look(&app, |look| {
@@ -724,7 +724,7 @@ fn main() {
                 let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
                 let configured = (config.bot.theme, pack.palette(&config.bot.accent));
                 app.state::<PetLink>()
-                    .tell(Input::Character(pack.size(), pack.repertoire()));
+                    .tell(pet::told(&pack, config.bot.pet_size));
                 app.state::<PetLink>()
                     .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
                 app.state::<PetLink>()

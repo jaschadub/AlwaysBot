@@ -32,6 +32,52 @@ impl Default for Size {
     }
 }
 
+/// How big the user wants the pet: its pack's own size is medium. Packs
+/// are drawn as vector art or scaled pictures, so every size stays sharp.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PetSize {
+    Small,
+    #[default]
+    Medium,
+    Large,
+}
+
+impl PetSize {
+    pub const ALL: [PetSize; 3] = [PetSize::Small, PetSize::Medium, PetSize::Large];
+
+    /// How much bigger than its pack's own size the pet is drawn.
+    pub fn scale(self) -> f64 {
+        match self {
+            PetSize::Small => 0.75,
+            PetSize::Medium => 1.0,
+            PetSize::Large => 1.5,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PetSize::Small => "small",
+            PetSize::Medium => "medium",
+            PetSize::Large => "large",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|size| size.as_str() == text)
+    }
+}
+
+impl Size {
+    /// This size made `scale` times bigger.
+    pub fn scaled(self, scale: f64) -> Size {
+        Size {
+            width: self.width * scale,
+            height: self.height * scale,
+        }
+    }
+}
+
 /// How lively the pet is, from 1 (mostly sits, rarely wanders) to 5 (roams,
 /// climbs and shows off a trick now and then). 3 is the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -565,6 +611,9 @@ pub struct Pet {
     chute: Option<Chute>,
     /// Steps left of looking dazed after hitting the side of the screen.
     dazed: u32,
+    /// How much bigger than its pack's own size the pet is drawn (see
+    /// [`Pet::set_scale`]). Its own speeds grow with it.
+    scale: f64,
 }
 
 /// A mood starts a move at most this often.
@@ -607,6 +656,7 @@ impl Pet {
             released: false,
             chute: None,
             dazed: 0,
+            scale: 1.0,
         }
     }
 
@@ -645,6 +695,21 @@ impl Pet {
 
     pub fn size(&self) -> Size {
         self.size
+    }
+
+    /// How much bigger the pet is drawn than its pack's own size, 1 for as
+    /// the pack is. [`Pet::resize`] takes the drawn size; this makes the
+    /// pet's own movement (walking, climbing, running, sliding, sinking
+    /// under its parachute, its reach to the next ledge) keep pace with
+    /// it, so a big pet does not crawl and a small one does not race. What
+    /// the screen does to it, such as falling and being thrown, stays the
+    /// same at any size.
+    pub fn set_scale(&mut self, scale: f64) {
+        self.scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
     }
 
     /// Takes on a character's own moves and traits. A move of the old
@@ -1030,7 +1095,7 @@ impl Pet {
             self.fall_speed = (self.fall_speed + GRAVITY * STEP).min(MAX_FALL_SPEED);
         } else {
             // The canopy catches the air.
-            self.fall_speed += (CHUTE_SPEED - self.fall_speed) * 0.3;
+            self.fall_speed += (CHUTE_SPEED * self.scale - self.fall_speed) * 0.3;
         }
         self.y += self.fall_speed * STEP;
         let open = Self::chute_open(chute);
@@ -1100,7 +1165,7 @@ impl Pet {
             return;
         }
         let before = self.y;
-        self.y += SLIDE_SPEED * STEP;
+        self.y += SLIDE_SPEED * self.scale * STEP;
         if let Some(ledge) = self.landing(before, ledges, scene) {
             self.peel_off();
             self.y = ledge.y;
@@ -1117,7 +1182,7 @@ impl Pet {
     }
 
     fn climb(&mut self, ledges: &[Ledge], scene: &Scene) {
-        self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * STEP;
+        self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
         if let Some(goal) = self.goal {
             // Up the side of a window, as long as it is still there.
             let Some(top) = ledges
@@ -1343,9 +1408,9 @@ impl Pet {
     fn walk(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) {
         let before = self.x;
         let speed = if self.act == Act::Run {
-            RUN_SPEED
+            RUN_SPEED * self.scale
         } else {
-            WALK_SPEED * self.repertoire.traits.walk_speed
+            WALK_SPEED * self.repertoire.traits.walk_speed * self.scale
         };
         self.x += self.facing * speed * STEP;
         if let Some(side) = self.window_side(before, ledges, scene) {
@@ -1382,7 +1447,10 @@ impl Pet {
         let next = ledges
             .iter()
             .filter(|other| **other != ledge && (other.y - ledge.y).abs() <= SAME_HEIGHT)
-            .find(|other| self.x >= other.from - STRIDE && self.x <= other.to + STRIDE)
+            .find(|other| {
+                let stride = STRIDE * self.scale;
+                self.x >= other.from - stride && self.x <= other.to + stride
+            })
             .copied();
         match next {
             Some(other) => {
@@ -2182,6 +2250,37 @@ mod tests {
             }
         }
         assert!(kicks > 0, "a lively pet kicks on its own");
+    }
+
+    #[test]
+    fn a_bigger_pet_walks_as_much_faster_and_falls_as_fast() {
+        let scene = screen(vec![]);
+        let mut usual = Pet::new(&scene, 5);
+        let mut large = Pet::new(&scene, 5);
+        large.set_scale(PetSize::Large.scale());
+        large.resize(Size::ROBOT.scaled(PetSize::Large.scale()));
+        for pet in [&mut usual, &mut large] {
+            run(pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+            pet.act = Act::Walk;
+            pet.left = 10 * STEPS_PER_SECOND;
+        }
+        let start = (usual.x, large.x);
+        run(&mut usual, &scene, Mind::Free, STEPS_PER_SECOND);
+        run(&mut large, &scene, Mind::Free, STEPS_PER_SECOND);
+        let went = ((usual.x - start.0).abs(), (large.x - start.1).abs());
+        assert!((went.1 - went.0 * 1.5).abs() < 1.0, "{went:?}");
+
+        // Dropped from the same height, both land at the same moment.
+        let landing = |pet: &mut Pet| {
+            pet.start_falling();
+            pet.y = 200.0;
+            (1..200).find(|_| pet.step(&scene, Mind::Attending).act != "fall")
+        };
+        assert_eq!(landing(&mut usual), landing(&mut large));
+
+        let mut odd = Pet::new(&scene, 5);
+        odd.set_scale(f64::NAN);
+        assert_eq!(odd.scale, 1.0);
     }
 
     /// A pet picked up off the floor and carried to this point.
