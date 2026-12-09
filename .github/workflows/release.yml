@@ -135,16 +135,21 @@ jobs:
           path: dist/
           if-no-files-found: error
 
-      - name: Attach to a draft release
+      - name: Attach to the release
         if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
-        # A tag with a hyphen, such as v0.3.0-alpha, is marked as a
-        # pre-release.
+        # Without a release for the tag, make a draft (a pre-release when the
+        # tag has a hyphen, such as v0.3.0-alpha). A release made by hand
+        # for the tag keeps its title and notes and gets the files added.
         run: |
-          prerelease=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" dist/* \
-            --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --generate-notes "${prerelease[@]}" \
-            --title "AlwaysBot ${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            prerelease=()
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
+            gh release create "$GITHUB_REF_NAME" dist/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft --verify-tag --generate-notes "${prerelease[@]}" \
+              --title "AlwaysBot ${GITHUB_REF_NAME#v}"
+          fi
