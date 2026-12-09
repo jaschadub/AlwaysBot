@@ -269,6 +269,13 @@ sound is read. `alwaysbot media --watch` shows what it sees.
   brain.
 - macOS, where "now playing" is not open to apps, so it may only know that
   something plays.
+- Now playing in the pet's chat: while music plays, the chat popup shows
+  the song (title and artist, as the player announces them) with
+  previous, play/pause and next buttons under the chat, sent to the player
+  over MPRIS. Titles show on screen only; they still stay out of the
+  journal and memory and are not given to the brain.
+- Proposed: pause the music when the wake word is heard and resume it once
+  the answer is done.
 
 ## Always on, lightly
 
