@@ -113,7 +113,7 @@ local brain they stay home.
 A fallback in the cloud behind a local main brain gets just your question:
 the bot's name and personality, the time, and what you just said. It does
 not get your memory, notes, location or earlier messages, and it is told
-that it cannot see them. Session summaries, which are made from the
+that it cannot see them. Journal entries, which are made from the
 conversation, are never sent to it. The answer is marked "just the
 question". To change that, set `cloud_fallback` under `[brain]` to
 `everything` or `never`, with `alwaysbot brain cloud-fallback` or in the

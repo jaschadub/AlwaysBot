@@ -91,11 +91,12 @@ pub fn overview(
 
     let summaries = memory.stored_summaries()?;
     if summaries.is_empty() {
-        let _ = writeln!(out, "\nSummaries of past conversations: none.");
+        let _ = writeln!(out, "\nJournal of past conversations: empty.");
     } else {
         let _ = writeln!(
             out,
-            "\nSummaries of past conversations ({}):",
+            "\nJournal of past conversations ({} entries; the newest lessons, open items \
+             and topics go with every message):",
             summaries.len()
         );
         for summary in &summaries {
@@ -108,7 +109,7 @@ pub fn overview(
     for vault in &writable {
         let _ = writeln!(
             out,
-            "  {} (copies of facts and summaries)",
+            "  {} (copies of facts and the journal)",
             vault.path.join(notes::BOT_FOLDER).display()
         );
     }

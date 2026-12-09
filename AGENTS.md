@@ -210,6 +210,15 @@ Check current model listings before changing the default; they move fast.
   from its report after the fact, never the brain's claim; front ends show
   `Note` and ignore `Forget`. `saved.rs` is the readable account behind
   `memory show`.
+- The journal (`alwaysbot-core/src/journal.rs`, rows of the `summaries`
+  table): after a session `summarise_session` hands the brain the
+  conversation as a transcript and asks for labeled lines (`Learned:`,
+  `Open:`, `Done:`, `Lesson:`, `Topic:`), never a retelling; unlabeled
+  lines are dropped and "Nothing" keeps nothing. One row per line.
+  `journal::recall` picks what every prompt gets: the newest lessons, open
+  items not yet closed by a `Done:` and under two weeks old, and the last
+  few topics. Learned lines also become facts. Rows without a label are
+  summaries from older versions and count as recent conversations.
 - `/private` sets a `meta` flag: messages then go to a TEMP table that
   lives only as long as the connection, and facts and summaries are not
   saved. Ending it drops those messages.
