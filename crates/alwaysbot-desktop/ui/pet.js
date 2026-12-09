@@ -517,11 +517,17 @@
       const frame = windowNow();
       return { x: x + frame.left, y: y + frame.top };
     }
+    // The pointer is on the screen, so a place that puts it far off the
+    // screen is not where the window is, however near it is to the last.
+    const right = Math.max(...frames.map((f) => f.left + f.width));
+    const bottom = Math.max(...frames.map((f) => f.top + f.height));
+    const offScreen = (p) => p.x < -64 || p.y < -64 || p.x > right + 64 || p.y > bottom + 64;
     let best = null;
     let bestDistance = Infinity;
     for (const frame of frames) {
       const point = { x: x + frame.left, y: y + frame.top };
-      const distance = Math.hypot(point.x - near.x, point.y - near.y);
+      const distance =
+        Math.hypot(point.x - near.x, point.y - near.y) + (offScreen(point) ? 1e6 : 0);
       if (distance <= bestDistance) {
         best = point;
         bestDistance = distance;

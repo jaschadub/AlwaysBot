@@ -34,6 +34,9 @@ use crate::Area;
 pub const LABEL: &str = "pet";
 
 const STEP: Duration = Duration::from_millis(1000 / STEPS_PER_SECOND as u64);
+/// How often to ask the desktop where the pointer is while the pet is
+/// carried, when it can say.
+const CARRY_STEP: Duration = Duration::from_millis(8);
 /// How often to look where the windows are.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
@@ -325,6 +328,12 @@ struct Roaming {
     shown: Option<Shown>,
     shape: Option<Shape>,
     hold_small: bool,
+    /// The pet is carried by the pointer as the desktop reports it, not as
+    /// the page works it out.
+    follows_pointer: bool,
+    /// Where the desktop's pointer was lately while the pet is carried,
+    /// newest last, for how fast it is thrown.
+    trail: std::collections::VecDeque<(Instant, f64, f64)>,
 }
 
 impl Roaming {
@@ -357,6 +366,25 @@ impl Roaming {
                 self.shape = None;
             }
             Input::Grab { x, y, grip } => {
+                // The desktop knows where the pointer is for certain; the
+                // page only guesses where its window is.
+                let pointer = self.desk.as_mut().and_then(|desk| desk.pointer());
+                self.follows_pointer = pointer.is_some();
+                self.trail.clear();
+                if let Some((x, y)) = pointer {
+                    self.trail.push_back((Instant::now(), x, y));
+                }
+                let (x, y) = pointer.unwrap_or((x, y));
+                if debugging() {
+                    eprintln!(
+                        "Pet mode debug: grab at {x:.0},{y:.0}, grip {grip:?}, {}",
+                        if pointer.is_some() {
+                            "following the desktop's pointer"
+                        } else {
+                            "following the page"
+                        }
+                    );
+                }
                 if let Some(pet) = &mut self.pet {
                     match grip {
                         Some(grip) => pet.grab_by(x, y, grip),
@@ -365,11 +393,39 @@ impl Roaming {
                 }
             }
             Input::Carry { x, y } => {
+                if self.follows_pointer {
+                    return;
+                }
                 if let Some(pet) = &mut self.pet {
                     pet.carry(x, y);
                 }
             }
             Input::Drop { speed } => {
+                self.follow_pointer();
+                // The desktop's own pointer tells how fast it was going far
+                // better than the page's guesses.
+                let page = speed;
+                let speed = if self.follows_pointer {
+                    throw_speed(&self.trail)
+                } else {
+                    page
+                };
+                if debugging() {
+                    eprintln!(
+                        "Pet mode debug: let go at {:.0},{:.0} px/s{} (the page said {:.0},{:.0})",
+                        speed.0,
+                        speed.1,
+                        if self.follows_pointer {
+                            " by the desktop's pointer"
+                        } else {
+                            ""
+                        },
+                        page.0,
+                        page.1
+                    );
+                }
+                self.follows_pointer = false;
+                self.trail.clear();
                 if let Some(pet) = &mut self.pet {
                     pet.let_go(speed.0, speed.1);
                 }
@@ -440,6 +496,23 @@ impl Roaming {
                 }
                 self.trick = trick;
             }
+        }
+    }
+
+    /// Moves a carried pet to where the desktop says the pointer is.
+    fn follow_pointer(&mut self) {
+        if !self.follows_pointer {
+            return;
+        }
+        let Some((x, y)) = self.desk.as_mut().and_then(|desk| desk.pointer()) else {
+            return;
+        };
+        self.trail.push_back((Instant::now(), x, y));
+        while self.trail.len() > THROW_SAMPLES {
+            self.trail.pop_front();
+        }
+        if let Some(pet) = &mut self.pet {
+            pet.carry(x, y);
         }
     }
 
@@ -528,6 +601,44 @@ impl Roaming {
     }
 }
 
+/// Enough pointer samples, taken every few milliseconds, for the last
+/// tenth of a second of a carry.
+const THROW_SAMPLES: usize = 64;
+/// How far back a throw's speed is measured.
+const THROW_WINDOW: Duration = Duration::from_millis(100);
+/// A step between two samples faster than this, in pixels a second, is no
+/// hand's doing and is left out.
+const FASTEST_HAND: f64 = 8000.0;
+
+/// How fast the pointer was going over the last moment of `trail`, in
+/// pixels a second. A pointer that held still at the end gives nothing.
+fn throw_speed(trail: &std::collections::VecDeque<(Instant, f64, f64)>) -> (f64, f64) {
+    let Some(&(last, _, _)) = trail.back() else {
+        return (0.0, 0.0);
+    };
+    let (mut dx, mut dy, mut seconds) = (0.0, 0.0, 0.0);
+    for (from, to) in trail.iter().zip(trail.iter().skip(1)) {
+        if last.duration_since(from.0) > THROW_WINDOW {
+            continue;
+        }
+        let step = to.0.duration_since(from.0).as_secs_f64();
+        if step <= 0.0 {
+            continue;
+        }
+        let (sx, sy) = (to.1 - from.1, to.2 - from.2);
+        if sx.hypot(sy) / step > FASTEST_HAND {
+            continue;
+        }
+        dx += sx;
+        dy += sy;
+        seconds += step;
+    }
+    if seconds < 0.01 {
+        return (0.0, 0.0);
+    }
+    (dx / seconds, dy / seconds)
+}
+
 /// The strip between the pet and its chat. Without it the pointer crosses
 /// a gap on its way to the chat, and a desktop where focus follows the mouse
 /// hands the keyboard to the window underneath.
@@ -588,7 +699,13 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
                 roaming.look();
                 next_look = now + LOOK_EVERY;
             }
-            next_step = now + STEP;
+            roaming.follow_pointer();
+            next_step = now
+                + if roaming.follows_pointer {
+                    CARRY_STEP
+                } else {
+                    STEP
+                };
         }
         if !roaming.active {
             continue;
@@ -983,6 +1100,42 @@ mod tests {
         let chatting = Frame::around(1000, 1080, large.height, SCREEN, Some(0));
         let usual_chat = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
         assert_eq!(chatting.height, usual_chat.height + more);
+    }
+
+    #[test]
+    fn a_throw_is_measured_from_the_last_moment_of_the_pointer() {
+        let start = Instant::now();
+        let at = |ms: u64, x: f64, y: f64| (start + Duration::from_millis(ms), x, y);
+        // Slow at first, then a quick flick right and up, every 8 ms.
+        let mut trail: std::collections::VecDeque<_> = (0..40)
+            .map(|i| at(i * 8, f64::from(i as u32), 500.0))
+            .collect();
+        let base = 39.0;
+        for i in 1..=13u32 {
+            trail.push_back(at(
+                312 + u64::from(i) * 8,
+                base + f64::from(i) * 16.0,
+                500.0 - f64::from(i) * 4.0,
+            ));
+        }
+        let (vx, vy) = throw_speed(&trail);
+        assert!(
+            (vx - 2000.0).abs() < 150.0 && (vy + 500.0).abs() < 60.0,
+            "{vx} {vy}"
+        );
+
+        // Held still for the last tenth of a second: no throw.
+        let still: std::collections::VecDeque<_> =
+            (0..30).map(|i| at(i * 8, 900.0, 400.0)).collect();
+        assert_eq!(throw_speed(&still), (0.0, 0.0));
+
+        // One misread point thousands of pixels off is left out.
+        let mut glitch: std::collections::VecDeque<_> =
+            (0..20).map(|i| at(i * 8, 900.0, 400.0)).collect();
+        glitch.push_back(at(160, 6099.0, 1417.0));
+        glitch.push_back(at(168, 900.0, 400.0));
+        assert_eq!(throw_speed(&glitch), (0.0, 0.0));
+        assert_eq!(throw_speed(&std::collections::VecDeque::new()), (0.0, 0.0));
     }
 
     #[test]
