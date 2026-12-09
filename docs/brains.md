@@ -177,7 +177,10 @@ model in use.
 
 Claude Code gets AlwaysBot's instructions in place of its own
 (`--system-prompt`), so it answers as your bot rather than as a coding
-assistant. Chat commands such as `/clear` are handled by AlwaysBot and never
+assistant. Its reply streams (`--output-format stream-json`), so the voice
+starts with the first sentence, and messages are not saved as Claude Code
+sessions (`--no-session-persistence`), so they stay out of your
+`claude --resume` list. Chat commands such as `/clear` are handled by AlwaysBot and never
 reach the agent.
 
 ### What a coding agent may do

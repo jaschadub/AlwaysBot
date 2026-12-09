@@ -103,14 +103,6 @@ pub fn system_prompt(
         );
     }
 
-    if !notes.is_empty() {
-        prompt.push_str("\n\nRight now:");
-        for note in notes {
-            prompt.push_str("\n- ");
-            prompt.push_str(note);
-        }
-    }
-
     if !facts.is_empty() {
         prompt.push_str("\n\nWhat you remember about the user:");
         for fact in facts {
@@ -119,6 +111,26 @@ pub fn system_prompt(
         }
     }
     prompt.push_str(&journal::prompt_section(journal));
+    prompt.push_str(&turn_context(notes, shelf, excerpts));
+    prompt
+}
+
+/// What changes from one message to the next: the clock and other notes
+/// about today (`notes`), what is on the user's shelf of note vaults and
+/// the excerpts that match this message. [`system_prompt`] ends with it;
+/// a conversation sends it with the newest message instead, so the
+/// instructions, memory and earlier messages stay the same from turn to
+/// turn and a model server can reuse its work on them instead of reading
+/// them all again. Starts with a blank line unless it is empty.
+pub fn turn_context(notes: &[String], shelf: Option<&Shelf>, excerpts: &[Excerpt]) -> String {
+    let mut prompt = String::new();
+    if !notes.is_empty() {
+        prompt.push_str("\n\nRight now:");
+        for note in notes {
+            prompt.push_str("\n- ");
+            prompt.push_str(note);
+        }
+    }
     if let Some(shelf) = shelf {
         prompt.push_str(&shelf_section(shelf, excerpts.is_empty()));
     }

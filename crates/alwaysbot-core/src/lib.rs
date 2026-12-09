@@ -16,6 +16,7 @@ pub mod eggs;
 pub mod face;
 pub mod forgetting;
 pub mod handed;
+pub mod hearing;
 pub mod journal;
 pub mod look;
 pub mod memory;
@@ -37,6 +38,7 @@ pub mod state;
 pub mod states;
 pub mod store;
 pub mod symbiont_env;
+pub mod timing;
 pub mod unfinished;
 
 pub use config::Config;

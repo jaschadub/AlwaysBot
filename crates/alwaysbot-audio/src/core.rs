@@ -15,6 +15,10 @@ pub enum CoreOutput {
     Effect(Effect),
     /// The user finished saying something; transcribe it and ask the brain.
     Utterance(Vec<f32>),
+    /// The user paused briefly: what they said so far, to recognize ahead
+    /// while the pause goes on, and the recorder's speech count to hand to
+    /// [`VoiceCore::finish_early`].
+    Paused(Vec<f32>, u64),
 }
 
 pub struct VoiceCore {
@@ -35,7 +39,17 @@ pub struct VoiceCore {
     /// How long the next recording waits for speech, once, in place of the
     /// usual time.
     next_wait: Option<f32>,
+    /// Recordings ask a voice detector, not only loudness.
+    voice_detector: bool,
+    /// Pause after which what was said so far is handed out, if any.
+    quick_pause: Option<f32>,
+    /// The speech count of the recording that ended last.
+    last_mark: Option<u64>,
 }
+
+/// The short pause after which a clearly whole request is recognized
+/// ahead, while the user's full pause runs.
+pub const QUICK_PAUSE_SECONDS: f32 = 0.3;
 
 /// Whether `ALWAYSBOT_VOICE_DEBUG` asks for the talk-over readout.
 fn debug_wanted() -> bool {
@@ -57,7 +71,50 @@ impl VoiceCore {
             detector: TalkOverDetector::new(level),
             debug: debug_wanted(),
             next_wait: None,
+            voice_detector: false,
+            quick_pause: None,
+            last_mark: None,
         }
+    }
+
+    /// Recordings ask a neural voice detector whether sound is a voice, so
+    /// noise neither starts nor prolongs them. Off for tests that feed
+    /// made-up sound.
+    pub fn set_voice_detector(&mut self, on: bool) {
+        self.voice_detector = on;
+    }
+
+    /// Hands out what was said after a short pause
+    /// ([`CoreOutput::Paused`]); `None` turns it off.
+    pub fn set_quick_pause(&mut self, seconds: Option<f32>) {
+        self.quick_pause = seconds;
+    }
+
+    /// Ends the recording now, as if the full pause had passed, when the
+    /// user has not gone on talking since the short pause `mark` came from.
+    pub fn finish_early(&mut self, mark: u64) -> Vec<CoreOutput> {
+        if self.machine.state() != State::Listening {
+            return Vec::new();
+        }
+        let Some(recorder) = self.recorder.as_mut() else {
+            return Vec::new();
+        };
+        if recorder.speech_frames() != mark {
+            return Vec::new();
+        }
+        let Some(samples) = recorder.finish() else {
+            return Vec::new();
+        };
+        self.last_mark = Some(mark);
+        let mut out = self.event(Event::SpeechCaptured);
+        out.push(CoreOutput::Utterance(samples));
+        out
+    }
+
+    /// The speech count ([`crate::Recorder::speech_frames`]) of the
+    /// recording that ended last.
+    pub fn last_mark(&self) -> Option<u64> {
+        self.last_mark
     }
 
     /// The voice settings the core works with.
@@ -146,9 +203,13 @@ impl VoiceCore {
                     return Vec::new();
                 };
                 match recorder.push(frame) {
-                    RecorderStatus::Recording => Vec::new(),
+                    RecorderStatus::Recording => match recorder.take_quick() {
+                        Some((samples, mark)) => vec![CoreOutput::Paused(samples, mark)],
+                        None => Vec::new(),
+                    },
                     RecorderStatus::Silence => self.event(Event::SilenceTimeout),
                     RecorderStatus::Done(samples) => {
+                        self.last_mark = Some(recorder.speech_frames());
                         let mut out = self.event(Event::SpeechCaptured);
                         out.push(CoreOutput::Utterance(samples));
                         out
@@ -232,12 +293,21 @@ impl VoiceCore {
                     } else {
                         self.settings.wait_seconds
                     };
-                    self.recorder = Some(Recorder::new(RecorderSettings {
+                    let settings = RecorderSettings {
                         speech_level: self.settings.speech_level,
                         silence_seconds: self.settings.silence_seconds,
                         max_seconds: self.settings.max_listen_seconds,
                         wait_seconds,
-                    }));
+                    };
+                    let mut recorder = if self.voice_detector {
+                        Recorder::listening(settings)
+                    } else {
+                        Recorder::new(settings)
+                    };
+                    if let Some(seconds) = self.quick_pause {
+                        recorder.set_quick_pause(seconds);
+                    }
+                    self.recorder = Some(recorder);
                 }
                 Effect::StopCapture => self.recorder = None,
                 Effect::Chime | Effect::StopSpeaking => {}

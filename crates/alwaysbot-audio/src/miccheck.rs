@@ -176,8 +176,7 @@ pub fn listen_once(
     if let Err(missing) = readiness.hearing {
         return Err(crate::AudioError::Missing(missing));
     }
-    let mut transcriber =
-        crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
+    let mut transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
     let (frames_tx, frames_rx) = channel();
     let microphone =
         crate::devices::Microphone::open(voice.input_device.as_deref(), frames_tx, None)?;

@@ -189,6 +189,23 @@ Check current model listings before changing the default; they move fast.
   sounds unfinished (`alwaysbot-core/src/unfinished.rs`) makes the desktop
   engine listen on without a chime (`VoiceLink::listen_on`) and join the
   parts; after two tries or silence it answers what it has.
+  Front ends that hear through a microphone use `Recorder::listening`,
+  which also asks a small neural voice detector (earshot): noise neither
+  starts nor prolongs a recording, and a voice far under the user's own
+  level (a television) counts as a pause; tests that feed made-up sound
+  use `Recorder::new` (loudness only, `VoiceCore::set_voice_detector`).
+- Recognizing during the pause: after `QUICK_PAUSE_SECONDS` of quiet the
+  core hands out what was said (`CoreOutput::Paused`) and `VoiceLink`
+  recognizes it on its own thread; when the full pause ends with nothing
+  said since, `transcribe` answers with that text instead of recognizing
+  again. With `voice.quick_finish` the link also ends the recording right
+  then if the text `sounds_complete` (`unfinished.rs`). Whisper reads only
+  the recorded audio (`audio_ctx`, `whisper.rs`) and gets the bot's name and
+  `voice.words` as its prompt (`alwaysbot-core/src/hearing.rs`).
+  `alwaysbot hearing-bench` (`alwaysbot-audio/src/bench.rs`,
+  `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
+  waits and time to text on recordings with known words; run it before and
+  after any change to this path.
 - Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC
@@ -272,6 +289,20 @@ Check current model listings before changing the default; they move fast.
   `BrainKind::suggested_models`; prefer an agent's own aliases over dated
   model names, and keep "Another model…" for the rest. Names are checked
   (`validate_model`) so one can never pass as an option.
+- Timings: `alwaysbot-core/src/timing.rs` prints one line per stage of a
+  turn to the error output when `ALWAYSBOT_TIMING=1`. Front ends call
+  `timing::begin` when the user stops talking; `take_turn` continues it
+  (`begin_unless_running`, which begins one for typed messages); any
+  stage anywhere adds `timing::mark`. Keep new slow steps marked.
+- The prompt is split so model servers can reuse their work between turns:
+  `prompt::system_prompt` (instructions, facts, journal) stays the same
+  from message to message, and `prompt::turn_context` (the clock, today's
+  notes, note matches) is sent at the top of the newest user message.
+  Nothing that changes every message goes in the system prompt.
+- Claude Code streams `--output-format stream-json` with partial
+  messages; `alwaysbot-brain/src/agent_stream.rs` reads it (text deltas
+  of the main conversation only, a line break where a tool starts or a new
+  message begins, the result's error and refused tools).
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time

@@ -57,6 +57,12 @@ pub struct Settings {
     pub wake_threshold: f32,
     /// How long a pause ends what the user says, in seconds.
     pub pause_seconds: f32,
+    /// Answer right after a short pause when a request is clearly whole.
+    #[serde(default)]
+    pub quick_finish: bool,
+    /// Names and words to expect, comma separated.
+    #[serde(default)]
+    pub hearing_words: String,
     /// Take the bot's own voice out of the microphone's sound.
     pub echo_cancel: bool,
     /// Talking over the bot interrupts it.
@@ -417,6 +423,15 @@ fn device_choices(
 }
 
 /// The notice for sound cards named directly while a sound server runs.
+/// Words written comma separated, or one per line, as a list without
+/// empty entries.
+fn words_list(text: &str) -> Vec<String> {
+    text.split([',', '\n'])
+        .map(|word| word.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
 fn card_notice(server: &str, voice: &alwaysbot_core::config::VoiceConfig) -> Option<String> {
     let named: Vec<&str> = [
         voice.input_device.as_deref(),
@@ -745,6 +760,8 @@ impl Settings {
             language: config.voice.language.clone(),
             wake_threshold: config.voice.wake_threshold,
             pause_seconds: config.voice.silence_seconds,
+            quick_finish: config.voice.quick_finish,
+            hearing_words: config.voice.words.join(", "),
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
             mute_during_calls: config.voice.mute_during_calls,
@@ -840,6 +857,8 @@ impl Settings {
             return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
         }
         next.voice.silence_seconds = self.pause_seconds;
+        next.voice.quick_finish = self.quick_finish;
+        next.voice.words = words_list(&self.hearing_words);
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
         next.voice.mute_during_calls = self.mute_during_calls;
@@ -1008,6 +1027,8 @@ mod tests {
         settings.text_only = true;
         settings.talk_over = false;
         settings.mute_during_calls = false;
+        settings.quick_finish = true;
+        settings.hearing_words = " Hyprland,  Priya\nOllama , ,".to_string();
         settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
         settings.apply(&mut config).unwrap();
 
@@ -1037,6 +1058,8 @@ mod tests {
         assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);
         assert!(!config.voice.mute_during_calls);
+        assert!(config.voice.quick_finish);
+        assert_eq!(config.voice.words, vec!["Hyprland", "Priya", "Ollama"]);
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);

@@ -33,6 +33,7 @@ sonora = { version = "0.3", optional = true }
 thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
+earshot = "2"
 
 [dev-dependencies]
 tempfile.workspace = true

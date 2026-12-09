@@ -12,6 +12,8 @@
 //! All audio inside the crate is mono, 16 kHz, `f32` in the range -1 to 1,
 //! except synthesised speech, which keeps the voice's own sample rate.
 
+#[cfg(feature = "stt-whisper")]
+pub mod bench;
 pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
@@ -35,7 +37,7 @@ pub mod wav;
 #[cfg(feature = "stt-whisper")]
 pub mod whisper;
 
-pub use crate::core::{CoreOutput, VoiceCore};
+pub use crate::core::{CoreOutput, VoiceCore, QUICK_PAUSE_SECONDS};
 pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
     open_synth, speech_engine, talk_over_allowed, NoVoice, NoWake, SpeechEngine, VoiceInput,

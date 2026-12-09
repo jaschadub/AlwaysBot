@@ -9,6 +9,7 @@
 //! * [`CliAgentBrain`]: a coding agent's command line (Claude Code, Codex,
 //!   Cursor).
 
+mod agent_stream;
 pub mod approvals;
 mod cli_agent;
 pub mod converse;
@@ -79,6 +80,15 @@ pub struct BrainRequest {
     /// where they run, written by whichever brain takes the request, so a
     /// fallback describes itself and not the brain it stands in for.
     pub self_report: bool,
+}
+
+#[cfg(test)]
+impl BrainRequest {
+    /// The instructions and the newest message together, for tests that
+    /// only care whether something reaches the brain.
+    pub(crate) fn full(&self) -> String {
+        format!("{}\n\n{}", self.system, self.user)
+    }
 }
 
 impl BrainRequest {
@@ -299,10 +309,14 @@ pub fn abilities(kind: BrainKind) -> String {
     format!(
         "You run inside {agent} with the tools and permissions the user set up for \
          {agent} on this computer, which usually include searching the web and opening \
-         web pages. When the answer depends on anything that may have changed since \
-         your training, such as news, who holds an office, prices, weather, scores, \
-         opening hours or software versions, look it up with your web search tool \
-         before you answer. Then say only the answer, in one short sentence, without \
+         web pages. Searching takes several seconds while the user waits, so search \
+         only when the answer depends on something that may have changed since your \
+         training, such as news, who holds an office, prices, weather, scores, opening \
+         hours or software versions. Greetings, small talk, jokes, general knowledge, \
+         math, advice and anything about the user or this conversation need no tool: \
+         answer those at once. When you do search, you may first say two or three \
+         words such as \"Let me check.\" and nothing more, then search once. Then say \
+         only the answer, in one short sentence, without \
          saying that you searched, and put the pages you used after a [sources] tag at \
          the end. Never say you cannot check current information unless your search \
          tool is missing or was refused; if it was refused, say that web search is not \
@@ -505,7 +519,8 @@ mod tests {
             .unwrap();
         assert!(system.contains("the coding agent Claude Code, running in the cloud"));
         assert!(system.contains("\"haiku\", Claude Code's name for its newest Haiku model"));
-        assert!(system.contains("look it up with your web search tool"));
+        assert!(system.contains("search only when the answer depends on something"));
+        assert!(system.contains("need no tool"));
         assert!(system.contains("not allowed in Claude Code's own settings"));
 
         // A request that does not ask, such as a session summary, is sent

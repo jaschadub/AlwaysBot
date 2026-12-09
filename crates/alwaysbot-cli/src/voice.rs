@@ -99,6 +99,9 @@ impl Session<'_> {
                     self.core.set_playing(false);
                 }
                 CoreOutput::Effect(Effect::StartCapture | Effect::StopCapture) => {}
+                // Recognizing ahead is the desktop face's; here the full
+                // pause ends what was said.
+                CoreOutput::Paused(..) => {}
                 CoreOutput::Utterance(samples) => {
                     queue.extend(self.answer(samples).await);
                     // Audio that arrived while the brain was busy is stale.
@@ -252,7 +255,7 @@ pub async fn listen(
     } else {
         Box::new(NoWake)
     };
-    let transcriber = WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
+    let transcriber = WhisperTranscriber::for_config(paths, config)?;
     let synth: Option<Box<dyn Synth>> = match &readiness.speaking {
         Ok(_) => match open_synth(paths, config) {
             Ok(synth) => Some(synth),
@@ -355,6 +358,7 @@ pub async fn listen(
         hands_free,
     };
     session.core.set_talk_over(talk_over);
+    session.core.set_voice_detector(true);
     if hands_free {
         println!(
             "{} is listening through the {} brain. Say \"{}\", or press Enter to talk. \

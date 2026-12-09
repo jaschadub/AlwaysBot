@@ -64,9 +64,11 @@ impl SpeechQueue {
                         if stop_flag.load(Ordering::SeqCst) {
                             continue; // Cut off: drop what was still queued.
                         }
-                        let spoken = synth
-                            .synthesise(&text)
-                            .and_then(|audio| player.play(&audio, &stop_flag));
+                        let made = std::time::Instant::now();
+                        let spoken = synth.synthesise(&text).and_then(|audio| {
+                            alwaysbot_core::timing::first_sound(made.elapsed());
+                            player.play(&audio, &stop_flag)
+                        });
                         if let Err(e) = spoken {
                             let _ = events.send(SpeechEvent::Failed(e.to_string()));
                         }
