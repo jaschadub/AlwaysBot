@@ -55,10 +55,12 @@ the default. A calmer pet also costs less CPU, since a pet that sits still
 needs no drawing.
 
 Left to itself, it has a few surprises. Now and then it shoots a line up to
-the top of the screen, swings across and bumps into the far side (say
-"Tarzan" or "do a swing" to ask for it). A big drop can end in a proud ta-da
-pose, a window dragged about fast with the pet on it is a fun ride, and on
-an empty desktop it runs laps.
+the top of the screen, swings across, smacks flat into the far side and
+slides down it, looking dazed once it is down (say "Tarzan" or "do a swing"
+to ask for it). A big drop can end in a proud ta-da pose, a window dragged
+about fast with the pet on it is a fun ride, and on an empty desktop it runs
+laps. The livelier the pet, the more often these happen; the calmest pet
+never swings.
 
 Two more are yours to set off, and they are separate from each other:
 
@@ -72,11 +74,11 @@ Two more are yours to set off, and they are separate from each other:
   on the way you threw it, bouncing off the top of the screen. Thrown hard
   into a side of the screen, it smacks into it flat, the way the rope swing
   ends, then slides down the side or peels off and drops, and looks dazed
-  for a moment once it is down. A gentle throw just bounces off the side. The livelier the pet, the more often these
-happen; the calmest pet never swings. During the swing the pet's window
-briefly covers the part of the screen it swings across, so the swing costs
-more CPU than walking for those few seconds; clicks still go through
-everywhere but on the pet.
+  for a moment once it is down. A gentle throw just bounces off the side.
+
+During the swing the pet's window briefly covers the part of the screen it
+swings across, so the swing costs more CPU than walking for those few
+seconds; clicks still go through everywhere but on the pet.
 
 These extras come in two groups you can switch off on the settings window's
 Pet tab, or under `[bot]` in the configuration:

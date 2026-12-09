@@ -1395,9 +1395,10 @@ impl Pet {
             _ => {
                 self.left = self.left.saturating_sub(1);
                 if self.left == 0 {
-                    // Peel off the wall and drop, facing away from it.
-                    self.facing = -self.facing;
-                    self.start_falling();
+                    // Slide down the side, as after a hard throw.
+                    self.rope = None;
+                    self.act = Act::Slide;
+                    self.dazed = DAZED_STEPS;
                     return;
                 }
             }
@@ -1949,6 +1950,41 @@ mod tests {
     }
 
     #[test]
+    fn at_every_size_the_swing_ends_sliding_down_the_side() {
+        let scene = screen(vec![]);
+        for size in PetSize::ALL {
+            let mut pet = Pet::new(&scene, 7);
+            pet.set_scale(size.scale());
+            pet.resize(Size::ROBOT.scaled(size.scale()));
+            run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+            pet.x = 1500.0;
+            pet.act = Act::Stand;
+            pet.left = 10 * STEPS_PER_SECOND;
+            pet.perform("swing");
+            let wall = (Size::ROBOT.width * size.scale() / 2.0).round() as i32;
+            let mut acts = Vec::new();
+            for _ in 0..30 * STEPS_PER_SECOND {
+                let view = pet.step(&scene, Mind::Attending);
+                if acts.last() != Some(&view.act) {
+                    acts.push(view.act);
+                }
+                if view.act == "slide" {
+                    assert_eq!(view.x, wall, "{size:?}");
+                }
+                if view.act == "land" || view.act == "attend" {
+                    break;
+                }
+            }
+            assert_eq!(
+                acts,
+                ["shoot", "reel", "swing", "splat", "slide", "land"],
+                "{size:?}"
+            );
+            assert_eq!(pet.view().y, 1080, "{size:?}");
+        }
+    }
+
+    #[test]
     fn it_swings_across_on_a_rope_and_bumps_into_the_far_side() {
         let scene = screen(vec![window(1, 700.0, 500.0, 600.0, 400.0)]);
         // Nearer the right: it swings to the left, where there is more room.
@@ -1975,21 +2011,32 @@ mod tests {
                 assert!(pet_area.x >= area.x - 1.0 && pet_area.right() <= area.right() + 1.0);
                 assert!(f64::from(view.y) <= area.bottom() + 1.0);
             }
-            if view.act == "splat" {
+            if view.act == "splat" || view.act == "slide" {
                 assert_eq!(view.x, 38, "against the left side");
                 assert_eq!(view.mood, Some("confused"));
                 assert!(view.rope.is_none());
             }
-            if acts.len() > 4 && view.act != "fall" && view.act != "splat" {
+            if view.act == "slide" {
+                assert!(view.stage.is_none(), "back to its small window");
+            }
+            if acts.len() > 5 && view.act != "slide" {
                 break;
             }
         }
-        assert_eq!(&acts[..5], ["shoot", "reel", "swing", "splat", "fall"]);
+        // It slides down the side, as after a hard throw, and is dazed.
+        assert_eq!(
+            &acts[..6],
+            ["shoot", "reel", "swing", "splat", "slide", "land"]
+        );
+        let down = pet.view();
+        assert_eq!(
+            (down.y, down.facing, down.mood),
+            (1080, "right", Some("confused"))
+        );
         assert!(lowest <= 1080 - SWING_CLEARANCE as i32 + 1, "{lowest}");
         // Back on the floor and back to its small self.
         let view = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
         assert!(view.stage.is_none() && view.rope.is_none());
-        assert!(view.y == 1080 || view.y == 500, "{}", view.y);
     }
 
     #[test]
