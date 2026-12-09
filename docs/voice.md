@@ -31,6 +31,10 @@ the ones after it:
 `alwaysbot doctor` and the Voice part of the desktop face's settings show
 which of these work and what each missing one needs.
 
+Spoken answers are kept as short as the question allows, usually one
+sentence. Sources, links and web addresses are never read out: they stay
+in the chat under the answer, and long answers go on the Info Sheet.
+
 1. **Ears.** Get a Whisper model for speech recognition:
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models

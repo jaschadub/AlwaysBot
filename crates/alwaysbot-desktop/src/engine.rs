@@ -148,6 +148,11 @@ pub enum ChatEvent {
     Bot {
         text: String,
     },
+    /// A line of the reply that is shown on a line of its own and never
+    /// spoken, such as a source or a link.
+    Shown {
+        text: String,
+    },
     /// Something that happened, such as a remembered fact.
     Note {
         text: String,
@@ -335,6 +340,7 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
     match event {
         ReplyEvent::Mood(_) => None,
         ReplyEvent::Sentence(text) => Some(ChatEvent::Bot { text: text.clone() }),
+        ReplyEvent::Shown(text) => Some(ChatEvent::Shown { text: text.clone() }),
         ReplyEvent::Remember(fact) => note(format!("remembered: {fact}")),
         // What was really forgotten comes as a note once it is done.
         ReplyEvent::Forget(_) => None,

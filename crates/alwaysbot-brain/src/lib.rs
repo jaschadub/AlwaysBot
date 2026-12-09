@@ -302,8 +302,9 @@ pub fn abilities(kind: BrainKind) -> String {
          web pages. When the answer depends on anything that may have changed since \
          your training, such as news, who holds an office, prices, weather, scores, \
          opening hours or software versions, look it up with your web search tool \
-         before you answer, then answer in a sentence or two and say briefly where it \
-         came from. Never say you cannot check current information unless your search \
+         before you answer. Then say only the answer, in one short sentence, without \
+         saying that you searched, and put the pages you used after a [sources] tag at \
+         the end. Never say you cannot check current information unless your search \
          tool is missing or was refused; if it was refused, say that web search is not \
          allowed in {agent}'s own settings yet. Use other tools, such as running \
          commands or changing files, only when the user clearly asks for that \

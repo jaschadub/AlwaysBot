@@ -253,6 +253,14 @@ impl App {
             // What was really forgotten comes as a note once it is done.
             ReplyEvent::Forget(_) => {}
             ReplyEvent::Note(text) => self.note(text.clone()),
+            // Sources and links: shown under the answer, never spoken.
+            ReplyEvent::Shown(line) => {
+                self.streaming = false;
+                self.transcript.push(Entry {
+                    who: Who::Bot,
+                    text: line.clone(),
+                });
+            }
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
             ReplyEvent::Card(card) => self.note(card.line()),
             ReplyEvent::Sheet(title) => {
@@ -621,7 +629,9 @@ async fn understood(hearing: &mut Option<Hearing>) -> Result<String, String> {
 fn deliver(app: &mut App, voice: &mut Option<VoiceLink>, event: &ReplyEvent) {
     app.on_reply(event);
     if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
-        link.say(sentence);
+        if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
+            link.say(&words);
+        }
     }
 }
 

@@ -441,10 +441,12 @@
         addLine("you", event.text);
         logView.jump();
         break;
-      case "bot": {
+      case "bot":
+      case "shown": {
         if (!streaming) streaming = addLine("bot", "");
         // Markdown in the reply is shown formatted, built from DOM nodes.
-        const text = window.AlwaysBotMarkdown.add(streaming, event.text);
+        // A shown line (a source, a link) goes on a line of its own.
+        const text = window.AlwaysBotMarkdown.add(streaming, event.text, event.kind === "shown");
         window.AlwaysBotMarkdown.render(say, text, null);
         logView.update();
         showBubble();

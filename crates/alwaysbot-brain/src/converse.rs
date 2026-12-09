@@ -283,6 +283,7 @@ pub async fn take_turn_with(
             | ReplyEvent::Sheet(_)
             | ReplyEvent::SheetText(_)
             | ReplyEvent::Move(_)
+            | ReplyEvent::Shown(_)
             | ReplyEvent::Note(_) => {}
         }
     }

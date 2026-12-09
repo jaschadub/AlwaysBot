@@ -158,9 +158,12 @@ impl Session<'_> {
                 ReplyEvent::Sentence(sentence) => {
                     println!("{name}: {sentence}");
                     if may_speak {
-                        speech.say(sentence);
+                        if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
+                            speech.say(&words);
+                        }
                     }
                 }
+                ReplyEvent::Shown(line) => println!("  {line}"),
                 ReplyEvent::Mood(mood) => println!("  ({mood})"),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
                 ReplyEvent::Move(what) => println!("  *{name} does a {what}*"),
