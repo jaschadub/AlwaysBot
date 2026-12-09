@@ -9,7 +9,7 @@ use alwaysbot_core::forgetting::{self, Target};
 use alwaysbot_core::journal::{self, Kind, Recall};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
-use alwaysbot_core::prompt::system_prompt;
+use alwaysbot_core::prompt::{system_prompt, turn_context};
 use alwaysbot_core::reply::{stored_text, ReplyEvent, ReplyParser};
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
@@ -101,6 +101,7 @@ pub async fn take_turn_with(
     sheet: Option<&str>,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
+    alwaysbot_core::timing::begin_unless_running("message goes to the bot");
     let now = Local::now();
     let eggs = EggContext {
         bot_name: &config.bot.name,
@@ -205,6 +206,9 @@ pub async fn take_turn_with(
                 RECENT_NOTES_IN_PROMPT,
             )
         });
+        if found.is_some() {
+            alwaysbot_core::timing::mark("notes searched");
+        }
         let (shelf, excerpts) = match &found {
             Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
             None => (None, &[][..]),
@@ -212,13 +216,26 @@ pub async fn take_turn_with(
         // The time of this message sits right next to it, so the brain
         // does not take the time from an earlier answer in the history.
         let user = format!("{} {user_text}", clock::sent_mark(&now, &now));
+        // What changes every message (the clock, matching notes) goes with
+        // the message, so everything before it stays the same and a model
+        // server can reuse its work on it (`prompt::turn_context`).
+        let context = turn_context(&day, shelf, excerpts);
+        let sent = format!(
+            "{CONTEXT_HEAD}{context}\n\n{MESSAGE_HEAD}\n{user}",
+            context = context.trim_end()
+        );
         let request = BrainRequest {
-            system: system_prompt(&config.bot, &facts, &recall, &day, shelf, excerpts),
+            system: system_prompt(&config.bot, &facts, &recall, &[], None, &[]),
             history,
-            user: user.clone(),
+            user: sent,
             question_only: Some(Box::new(question_only(config, &now, user))),
             self_report: true,
         };
+        alwaysbot_core::timing::mark(&format!(
+            "prompt ready ({} characters of instructions, {} earlier messages); asking the brain",
+            request.system.chars().count(),
+            request.history.len()
+        ));
 
         let (sink, mut chunks) = unbounded_channel::<String>();
         let reply = async {
@@ -227,14 +244,22 @@ pub async fn take_turn_with(
             result
         };
         let consume = async {
+            let mut first = true;
             while let Some(chunk) = chunks.recv().await {
+                if std::mem::take(&mut first) {
+                    alwaysbot_core::timing::mark("first words from the brain");
+                }
                 for event in parser.push(&chunk) {
+                    if matches!(event, ReplyEvent::Sentence(_)) {
+                        alwaysbot_core::timing::first_sentence();
+                    }
                     on_event(&event);
                     events.push(event);
                 }
             }
         };
         let (result, ()) = tokio::join!(reply, consume);
+        alwaysbot_core::timing::mark("the brain finished its reply");
         origin = Some(result?.origin);
     }
 
@@ -297,6 +322,12 @@ pub async fn take_turn_with(
 
 /// The request without anything private: who the bot is, the time and the
 /// question. No memory, summaries, notes, history or location.
+/// What the newest message starts with, before this turn's context.
+const CONTEXT_HEAD: &str =
+    "Context added by AlwaysBot for this message (the user did not write this):";
+/// What comes between the context and the user's own words.
+const MESSAGE_HEAD: &str = "The user's message:";
+
 fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainRequest {
     let bot = alwaysbot_core::config::BotConfig {
         location: String::new(),
@@ -466,7 +497,7 @@ mod tests {
             .await
             .unwrap();
         let requests = brain.seen.lock().unwrap();
-        assert!(requests[1].system.contains("- name is Sam"));
+        assert!(requests[1].full().contains("- name is Sam"));
         assert_eq!(requests[1].history.len(), 2);
     }
 
@@ -541,8 +572,8 @@ mod tests {
             .unwrap();
         let requests = brain.seen.lock().unwrap();
         assert!(requests[1].history.is_empty());
-        assert!(requests[1].system.contains("cleared your conversation at"));
-        assert!(requests[1].system.contains("- name is Sam"));
+        assert!(requests[1].full().contains("cleared your conversation at"));
+        assert!(requests[1].full().contains("- name is Sam"));
     }
 
     #[tokio::test]
@@ -560,8 +591,8 @@ mod tests {
                 .unwrap();
         }
         let requests = brain.seen.lock().unwrap();
-        assert!(requests[0].system.contains("cleared your conversation"));
-        assert!(!requests[1].system.contains("cleared your conversation"));
+        assert!(requests[0].full().contains("cleared your conversation"));
+        assert!(!requests[1].full().contains("cleared your conversation"));
     }
 
     #[tokio::test]
@@ -610,11 +641,11 @@ mod tests {
             .await
             .unwrap();
         let requests = brain.seen.lock().unwrap();
-        assert!(requests[0].system.contains("very first conversation"));
+        assert!(requests[0].full().contains("very first conversation"));
         // Every request carries the clock, so no brain has to guess the time.
-        assert!(requests[0].system.contains("Right now:\n- It is "));
-        assert!(requests[1].system.contains("(UTC"));
-        assert!(!requests[1].system.contains("very first conversation"));
+        assert!(requests[0].full().contains("Right now:\n- It is "));
+        assert!(requests[1].full().contains("(UTC"));
+        assert!(!requests[1].full().contains("very first conversation"));
     }
 
     #[tokio::test]
@@ -640,7 +671,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let system = brain.seen.lock().unwrap()[0].system.clone();
+        let system = brain.seen.lock().unwrap()[0].full();
         assert!(system.contains("Note \"Sourdough\": Feed the starter every 12 hours."));
         assert!(system.contains("you have read access to one folder of the user's notes"));
         let mirror = dir.join("AlwaysBot").join("Memory.md");
@@ -758,7 +789,7 @@ mod tests {
                 "not saved: this conversation is private".to_string()
             ))
         );
-        let system = brain.seen.lock().unwrap()[0].system.clone();
+        let system = brain.seen.lock().unwrap()[0].full();
         assert!(system.contains("This conversation is private"));
         // The bot still follows the private conversation while it lasts...
         assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
@@ -791,14 +822,16 @@ mod tests {
         let requests = brain.seen.lock().unwrap();
         let second = &requests[1];
         // The new message is marked with the time it was sent ...
-        assert!(second.user.starts_with("(sent "), "{}", second.user);
+        let said = second.user.rsplit(MESSAGE_HEAD).next().unwrap().trim();
+        assert!(said.starts_with("(sent "), "{}", second.user);
+        assert!(second.user.starts_with(CONTEXT_HEAD), "{}", second.user);
         assert!(second.user.ends_with(") and now?"), "{}", second.user);
         // ... and so is the earlier question, while the bot's old answer is
         // left as it was, so the brain can tell that it is stale.
         assert!(second.history[0].text.starts_with("(sent "));
         assert!(second.history[0].text.ends_with(") what time is it?"));
         assert_eq!(second.history[1].text, "It is 20:05.");
-        assert!(second.system.contains("out of date now"));
+        assert!(second.full().contains("out of date now"));
         // Memory keeps the words as they were said.
         assert_eq!(memory.recent_turns(5).unwrap()[2].text, "and now?");
     }
@@ -919,7 +952,7 @@ mod tests {
         take_turn(&brain, &memory, &config, "s2", "hello", |_| {})
             .await
             .unwrap();
-        let system = brain.seen.lock().unwrap()[0].system.clone();
+        let system = brain.seen.lock().unwrap()[0].full();
         assert!(system.contains("- When I cannot see something live, say so instead of guessing."));
         assert!(system.contains(") Send the user the packing list."));
         assert!(system.contains("- The user is going on a trip."));
@@ -936,7 +969,7 @@ mod tests {
         take_turn(&brain, &memory, &config, "s3", "hello", |_| {})
             .await
             .unwrap();
-        let system = brain.seen.lock().unwrap()[0].system.clone();
+        let system = brain.seen.lock().unwrap()[0].full();
         assert!(!system.contains("packing list"), "{system}");
         assert!(system.contains("say so instead of guessing"));
     }
@@ -962,7 +995,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let system = brain.seen.lock().unwrap()[0].system.clone();
+        let system = brain.seen.lock().unwrap()[0].full();
         assert!(system.contains("you have read access to one folder of the user's notes"));
         assert!(system.contains("holding 1 note."));
         assert!(system.contains("Recently changed notes: \"Garden\"."));
@@ -975,7 +1008,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!brain.seen.lock().unwrap()[0]
-            .system
+            .full()
             .contains("user's notes"));
     }
 
@@ -1128,7 +1161,7 @@ mod tests {
         let seen = brain.seen.lock().unwrap();
         let sent = &seen[0];
         for private in ["Quillon", "alarm code", "Lisbon", "blue pot"] {
-            assert!(sent.system.contains(private), "{private}");
+            assert!(sent.full().contains(private), "{private}");
         }
         assert_eq!(sent.history.len(), 2);
         // The plain version rides along for a fallback, and holds nothing.

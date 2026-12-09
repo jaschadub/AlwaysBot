@@ -257,6 +257,20 @@ Check current model listings before changing the default; they move fast.
   `BrainKind::suggested_models`; prefer an agent's own aliases over dated
   model names, and keep "Another model…" for the rest. Names are checked
   (`validate_model`) so one can never pass as an option.
+- Timings: `alwaysbot-core/src/timing.rs` prints one line per stage of a
+  turn to the error output when `ALWAYSBOT_TIMING=1`. Front ends call
+  `timing::begin` when the user stops talking; `take_turn` continues it
+  (`begin_unless_running`, which begins one for typed messages); any
+  stage anywhere adds `timing::mark`. Keep new slow steps marked.
+- The prompt is split so model servers can reuse their work between turns:
+  `prompt::system_prompt` (instructions, facts, journal) stays the same
+  from message to message, and `prompt::turn_context` (the clock, today's
+  notes, note matches) is sent at the top of the newest user message.
+  Nothing that changes every message goes in the system prompt.
+- Claude Code streams `--output-format stream-json` with partial
+  messages; `alwaysbot-brain/src/agent_stream.rs` reads it (text deltas
+  of the main conversation only, a line break where a tool starts or a new
+  message begins, the result's error and refused tools).
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time

@@ -1318,6 +1318,11 @@ pub async fn run(
                     }
                 }
                 if let Some(samples) = utterance {
+                    alwaysbot_core::timing::begin(&format!(
+                        "you stopped talking ({:.1} s of speech, then {:.1} s of silence waited for)",
+                        samples.len() as f32 / alwaysbot_audio::SAMPLE_RATE as f32,
+                        config.voice.silence_seconds
+                    ));
                     if asking.is_some() && hearing.is_none() {
                         hearing = Some(link.transcribe(samples));
                     } else if turn.is_some() || hearing.is_some() {
@@ -1330,6 +1335,10 @@ pub async fn run(
             }
             heard = understood(&mut hearing) => {
                 hearing = None;
+                alwaysbot_core::timing::mark(&match &heard {
+                    Ok(text) => format!("speech recognized ({} characters)", text.chars().count()),
+                    Err(_) => "speech recognition failed".to_string(),
+                });
                 let Some(link) = voice.as_mut() else { continue };
                 if asking.is_some() {
                     let text = heard.unwrap_or_default();
@@ -1374,6 +1383,9 @@ pub async fn run(
                     {
                         listened_on += 1;
                         said_so_far = Some(text.trim().to_string());
+                        alwaysbot_core::timing::mark(&format!(
+                            "sounds unfinished; listening up to {LISTEN_ON_SECONDS} s more"
+                        ));
                         link.listen_on(LISTEN_ON_SECONDS);
                     }
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {

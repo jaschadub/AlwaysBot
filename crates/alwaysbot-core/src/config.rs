@@ -332,7 +332,10 @@ impl BrainConfig {
     /// up to date.
     fn fill_commands(&mut self) {
         let usual = BrainConfig::default();
-        if self.claude_code.command == OLD_CLAUDE_CODE_COMMAND {
+        if OLD_CLAUDE_CODE_COMMANDS
+            .iter()
+            .any(|old| self.claude_code.command == *old)
+        {
             self.claude_code.command = usual.claude_code.command.clone();
         }
         for kind in BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent()) {
@@ -627,16 +630,28 @@ const CODEX_MODELS: [AgentModel; 3] = [
 /// Cursor's models depend on the plan, so only its own choice is offered.
 const CURSOR_MODELS: [AgentModel; 1] = [model("", "Cursor's own default")];
 
-/// Claude Code's default command before it replaced Claude Code's own
-/// instructions. Files that still hold it get the current one.
-const OLD_CLAUDE_CODE_COMMAND: [&str; 7] = [
-    "claude",
-    "-p",
-    "{prompt}",
-    "--append-system-prompt",
-    "{system}",
-    "--output-format",
-    "text",
+/// Claude Code's earlier default commands: before it replaced Claude
+/// Code's own instructions, and before it streamed. Files that still hold
+/// one get the current one.
+const OLD_CLAUDE_CODE_COMMANDS: [&[&str]; 2] = [
+    &[
+        "claude",
+        "-p",
+        "{prompt}",
+        "--append-system-prompt",
+        "{system}",
+        "--output-format",
+        "text",
+    ],
+    &[
+        "claude",
+        "-p",
+        "{prompt}",
+        "--system-prompt",
+        "{system}",
+        "--output-format",
+        "text",
+    ],
 ];
 
 impl CliAgentConfig {
@@ -659,8 +674,16 @@ impl CliAgentConfig {
                 // not answer as a coding assistant.
                 "--system-prompt",
                 "{system}",
+                // Streams the reply as it is written, so the voice starts
+                // with the first sentence instead of after the last.
                 "--output-format",
-                "text",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                // Every message is a fresh run; keeping each one as a
+                // resumable session only costs time and fills the
+                // agent's session list.
+                "--no-session-persistence",
             ],
             BrainKind::ClaudeCode.default_model(),
         )
@@ -1294,6 +1317,19 @@ mod tests {
             .claude_code
             .command
             .contains(&"--system-prompt".to_string()));
+
+        // The text-output default from before streaming is updated too.
+        let text = r#"
+            [brain.claude_code]
+            command = ["claude", "-p", "{prompt}", "--system-prompt", "{system}", "--output-format", "text"]
+        "#;
+        std::fs::write(&path, text).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert!(config
+            .brain
+            .claude_code
+            .command
+            .contains(&"stream-json".to_string()));
 
         // A command the user changed is theirs.
         let own = "[brain.claude_code]\ncommand = [\"claude\", \"-p\", \"{prompt}\"]\n";
