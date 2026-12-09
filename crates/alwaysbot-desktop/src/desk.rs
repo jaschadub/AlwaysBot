@@ -29,6 +29,12 @@ pub trait Desk: Send {
     fn look(&mut self) -> Option<Sighting>;
     /// A word for the logs: which desktop this is.
     fn name(&self) -> &'static str;
+    /// Where the mouse pointer is, from the same corner as the windows, if
+    /// the desktop says. A page only knows the pointer within its own
+    /// window, and a window that moves or animates makes that a guess.
+    fn pointer(&mut self) -> Option<(f64, f64)> {
+        None
+    }
 }
 
 /// For desktops that tell nothing: the pet keeps to the screen's edges.
@@ -70,6 +76,8 @@ pub struct Hyprland {
     /// The monitor the pet is on: the one that had focus when it started,
     /// which is where the desktop puts a new layer window.
     monitor: Option<String>,
+    /// That monitor's top left corner, in the desktop's layout.
+    origin: Option<(f64, f64)>,
 }
 
 impl Hyprland {
@@ -88,6 +96,7 @@ impl Hyprland {
             socket,
             own_pid: i64::from(std::process::id()),
             monitor: None,
+            origin: None,
         })
     }
 
@@ -110,11 +119,18 @@ impl Desk for Hyprland {
         if self.monitor.is_none() {
             self.monitor = monitor["name"].as_str().map(str::to_string);
         }
+        self.origin = Some((number(&monitor["x"]), number(&monitor["y"])));
         Some(hyprland_sighting(monitor, &clients, self.own_pid))
     }
 
     fn name(&self) -> &'static str {
         "Hyprland"
+    }
+
+    fn pointer(&mut self) -> Option<(f64, f64)> {
+        let origin = self.origin?;
+        let at: Value = serde_json::from_str(&self.ask("j/cursorpos").ok()?).ok()?;
+        Some((at["x"].as_f64()? - origin.0, at["y"].as_f64()? - origin.1))
     }
 }
 
@@ -492,6 +508,21 @@ impl Desk for X11 {
     fn name(&self) -> &'static str {
         "X11"
     }
+
+    fn pointer(&mut self) -> Option<(f64, f64)> {
+        use x11rb::protocol::xproto::ConnectionExt;
+        let at = self
+            .connection
+            .query_pointer(self.root)
+            .ok()?
+            .reply()
+            .ok()?;
+        let scale = self.screen.scale;
+        Some((
+            (f64::from(at.root_x) - self.screen.x) / scale,
+            (f64::from(at.root_y) - self.screen.y) / scale,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -604,11 +635,12 @@ mod tests {
         let path = folder.path().join(".socket.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
-            for mut stream in listener.incoming().flatten().take(2) {
+            for mut stream in listener.incoming().flatten().take(3) {
                 let mut request = [0u8; 64];
                 let read = stream.read(&mut request).unwrap();
                 let answer = match &request[..read] {
                     b"j/monitors" => MONITORS,
+                    b"j/cursorpos" => r#"{"x": 2500, "y": 300}"#,
                     _ => CLIENTS,
                 };
                 stream.write_all(answer.as_bytes()).unwrap();
@@ -618,9 +650,14 @@ mod tests {
             socket: path,
             own_pid: 4242,
             monitor: None,
+            origin: None,
         };
+        // Where the pointer is needs the monitor's corner from a look.
+        assert_eq!(desk.pointer(), None);
         let sighting = desk.look().unwrap();
         assert_eq!(sighting.windows.len(), 3);
         assert_eq!(desk.monitor.as_deref(), Some("HDMI-A-1"));
+        let origin = desk.origin.unwrap();
+        assert_eq!(desk.pointer(), Some((2500.0 - origin.0, 300.0 - origin.1)));
     }
 }

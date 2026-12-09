@@ -34,6 +34,9 @@ use crate::Area;
 pub const LABEL: &str = "pet";
 
 const STEP: Duration = Duration::from_millis(1000 / STEPS_PER_SECOND as u64);
+/// How often to ask the desktop where the pointer is while the pet is
+/// carried, when it can say.
+const CARRY_STEP: Duration = Duration::from_millis(8);
 /// How often to look where the windows are.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
@@ -303,6 +306,9 @@ struct Roaming {
     shown: Option<Shown>,
     shape: Option<Shape>,
     hold_small: bool,
+    /// The pet is carried by the pointer as the desktop reports it, not as
+    /// the page works it out.
+    follows_pointer: bool,
 }
 
 impl Roaming {
@@ -335,6 +341,21 @@ impl Roaming {
                 self.shape = None;
             }
             Input::Grab { x, y, grip } => {
+                // The desktop knows where the pointer is for certain; the
+                // page only guesses where its window is.
+                let pointer = self.desk.as_mut().and_then(|desk| desk.pointer());
+                self.follows_pointer = pointer.is_some();
+                let (x, y) = pointer.unwrap_or((x, y));
+                if debugging() {
+                    eprintln!(
+                        "Pet mode debug: grab at {x:.0},{y:.0}, grip {grip:?}, {}",
+                        if pointer.is_some() {
+                            "following the desktop's pointer"
+                        } else {
+                            "following the page"
+                        }
+                    );
+                }
                 if let Some(pet) = &mut self.pet {
                     match grip {
                         Some(grip) => pet.grab_by(x, y, grip),
@@ -343,11 +364,16 @@ impl Roaming {
                 }
             }
             Input::Carry { x, y } => {
+                if self.follows_pointer {
+                    return;
+                }
                 if let Some(pet) = &mut self.pet {
                     pet.carry(x, y);
                 }
             }
             Input::Drop => {
+                self.follow_pointer();
+                self.follows_pointer = false;
                 if let Some(pet) = &mut self.pet {
                     pet.drop_down();
                 }
@@ -416,6 +442,19 @@ impl Roaming {
                 }
                 self.trick = trick;
             }
+        }
+    }
+
+    /// Moves a carried pet to where the desktop says the pointer is.
+    fn follow_pointer(&mut self) {
+        if !self.follows_pointer {
+            return;
+        }
+        let Some((x, y)) = self.desk.as_mut().and_then(|desk| desk.pointer()) else {
+            return;
+        };
+        if let Some(pet) = &mut self.pet {
+            pet.carry(x, y);
         }
     }
 
@@ -559,7 +598,13 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
                 roaming.look();
                 next_look = now + LOOK_EVERY;
             }
-            next_step = now + STEP;
+            roaming.follow_pointer();
+            next_step = now
+                + if roaming.follows_pointer {
+                    CARRY_STEP
+                } else {
+                    STEP
+                };
         }
         if !roaming.active {
             continue;
