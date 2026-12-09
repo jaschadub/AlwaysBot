@@ -1,5 +1,5 @@
 //! Light or dark, as the desktop is set or as the user chose, and the
-//! chat's accent colours (see `alwaysbot_core::look`).
+//! chat's accent colors (see `alwaysbot_core::look`).
 //!
 //! Light or dark, as the desktop is set. Read from the GNOME interface
 //! settings that GTK and most desktops (Ubuntu's included) keep, through
@@ -59,7 +59,7 @@ fn read(settings: &gio::Settings, schema: &gio::SettingsSchema) -> Theme {
 }
 
 /// What the pages need to look right: light or dark now, and both themes'
-/// tints, so a change of theme needs no new colours.
+/// tints, so a change of theme needs no new colors.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Look {
     pub theme: Theme,

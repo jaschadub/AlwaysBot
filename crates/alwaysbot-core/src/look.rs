@@ -1,11 +1,11 @@
 //! How the windows look: light, dark or as the desktop is set, and the
-//! accent colour that tints the chat (the user's own bubbles, the send
+//! accent color that tints the chat (the user's own bubbles, the send
 //! button, highlighted words) and the face's resting glow.
 //!
-//! The accent is one of a few presets or the chosen character's own colour.
-//! Whatever the colour, the tints made from it keep text readable: every
+//! The accent is one of a few presets or the chosen character's own color.
+//! Whatever the color, the tints made from it keep text readable: every
 //! pair of text and background meets the WCAG AA contrast ratio of 4.5:1 in
-//! both light and dark. Packs come from strangers, so a pack's colour is
+//! both light and dark. Packs come from strangers, so a pack's color is
 //! only ever a checked `#rrggbb` that goes through the same rules.
 //!
 //! The amber label on answers that left this computer is not tinted: no
@@ -40,16 +40,16 @@ impl ThemeChoice {
     }
 }
 
-/// The accent choice that takes the character's own colour.
+/// The accent choice that takes the character's own color.
 pub const CHARACTER: &str = "character";
 
-/// The colour a pack names in its `[colors]` to suggest an accent. It is an
-/// ordinary named colour, so versions of AlwaysBot from before accents load
+/// The color a pack names in its `[colors]` to suggest an accent. It is an
+/// ordinary named color, so versions of AlwaysBot from before accents load
 /// the pack as before.
 pub const PACK_COLOR: &str = "accent";
 
 /// An accent the user can pick: its name in the configuration, its name in
-/// the settings window, and the colour the tints are made from.
+/// the settings window, and the color the tints are made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Preset {
     pub id: &'static str,
@@ -58,7 +58,7 @@ pub struct Preset {
 }
 
 /// The presets, in the order the settings window shows them. Teal is the
-/// colour AlwaysBot always had, and the accent of a character with none.
+/// color AlwaysBot always had, and the accent of a character with none.
 pub const PRESETS: [Preset; 6] = [
     Preset {
         id: "teal",
@@ -96,14 +96,14 @@ pub const PRESETS: [Preset; 6] = [
 pub const DEFAULT_SEED: &str = PRESETS[0].seed;
 
 /// Whether `id` is something the user may choose: a preset or the
-/// character's colour.
+/// character's color.
 pub fn accent_ok(id: &str) -> bool {
     id == CHARACTER || PRESETS.iter().any(|preset| preset.id == id)
 }
 
-/// The colours the tints are made from, for dark and for light windows.
+/// The colors the tints are made from, for dark and for light windows.
 /// `choice` is the configured accent; `pack` is the character's suggestion
-/// (its `accent` colour and the light one, when it gives them). A choice
+/// (its `accent` color and the light one, when it gives them). A choice
 /// this version does not know, from a newer one, counts as the character's.
 pub fn seeds(choice: &str, pack: Option<(&str, Option<&str>)>) -> (String, String) {
     if let Some(preset) = PRESETS.iter().find(|preset| preset.id == choice) {
@@ -115,16 +115,16 @@ pub fn seeds(choice: &str, pack: Option<(&str, Option<&str>)>) -> (String, Strin
     }
 }
 
-/// The colours one theme needs, as `#rrggbb`.
+/// The colors one theme needs, as `#rrggbb`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Tints {
     /// Buttons, highlighted words, focus rings.
     pub accent: String,
-    /// Text on an accent-coloured button.
+    /// Text on an accent-colored button.
     pub on_accent: String,
     /// The background of the user's own chat lines.
     pub you: String,
-    /// The face's eyes when the mood gives them no colour of their own.
+    /// The face's eyes when the mood gives them no color of their own.
     pub glow: String,
 }
 
@@ -173,8 +173,8 @@ const WHITE: Rgb = [255.0, 255.0, 255.0];
 const BLACK: Rgb = [0.0, 0.0, 0.0];
 
 fn dark_tints(seed: Rgb) -> Tints {
-    let surfaces = colours(&surface::DARK);
-    let text = parse(surface::DARK_TEXT).expect("colour");
+    let surfaces = colors(&surface::DARK);
+    let text = parse(surface::DARK_TEXT).expect("color");
     // Light enough to read on every dark surface.
     let accent = shade(seed, true, |c| min_contrast(c, &surfaces) >= READABLE);
     // The user's lines: the accent sunk into the panel, dark enough for the
@@ -183,7 +183,7 @@ fn dark_tints(seed: Rgb) -> Tints {
         contrast(c, text) >= READABLE
     });
     let glow = until(seed, WHITE, |c| {
-        contrast(c, parse(surface::DARK_HEAD).expect("colour")) >= 3.0
+        contrast(c, parse(surface::DARK_HEAD).expect("color")) >= 3.0
     });
     Tints {
         accent: hex(accent),
@@ -194,16 +194,16 @@ fn dark_tints(seed: Rgb) -> Tints {
 }
 
 fn light_tints(seed: Rgb) -> Tints {
-    let surfaces = colours(&surface::LIGHT);
-    let text = parse(surface::LIGHT_TEXT).expect("colour");
+    let surfaces = colors(&surface::LIGHT);
+    let text = parse(surface::LIGHT_TEXT).expect("color");
     let accent = shade(seed, false, |c| min_contrast(c, &surfaces) >= READABLE);
     let you = until(mix(seed, WHITE, 0.25), WHITE, |c| {
         contrast(c, text) >= READABLE
     });
-    // The face dims its eyes a little on light desktops; a pale colour also
+    // The face dims its eyes a little on light desktops; a pale color also
     // needs to stand off the pale head.
     let glow = until(seed, BLACK, |c| {
-        contrast(c, parse(surface::LIGHT_HEAD).expect("colour")) >= 1.5
+        contrast(c, parse(surface::LIGHT_HEAD).expect("color")) >= 1.5
     });
     Tints {
         accent: hex(accent),
@@ -307,9 +307,9 @@ fn mix(a: Rgb, b: Rgb, share: f64) -> Rgb {
     round([0, 1, 2].map(|i| a[i] * share + b[i] * (1.0 - share)))
 }
 
-fn colours(list: &[&str]) -> Vec<Rgb> {
+fn colors(list: &[&str]) -> Vec<Rgb> {
     list.iter()
-        .map(|text| parse(text).expect("colour"))
+        .map(|text| parse(text).expect("color"))
         .collect()
 }
 
@@ -364,7 +364,7 @@ fn contrast(a: Rgb, b: Rgb) -> f64 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// The contrast ratio of two `#rrggbb` colours, for tests and checks.
+/// The contrast ratio of two `#rrggbb` colors, for tests and checks.
 pub fn contrast_of(a: &str, b: &str) -> Option<f64> {
     Some(contrast(parse(a)?, parse(b)?))
 }
@@ -401,8 +401,8 @@ mod tests {
     }
 
     #[test]
-    fn any_colour_a_pack_gives_reads_too() {
-        // A grid over the whole colour cube, extremes included.
+    fn any_color_a_pack_gives_reads_too() {
+        // A grid over the whole color cube, extremes included.
         let steps = [0, 51, 102, 153, 204, 255];
         for r in steps {
             for g in steps {

@@ -31,8 +31,8 @@ on the chat's free edge (the top when the chat is above the pet, the bottom
 when it is below) to make it taller or shorter, up to the edge of the screen;
 double-click the handle for the usual size. The height is remembered in
 `pet-chat-height` in AlwaysBot's folder. The pet's chat is light or dark and
-takes the accent colour like the window does (see
-[Light, dark and the accent colour](desktop.md#light-dark-and-the-accent-colour)).
+takes the accent color like the window does (see
+[Light, dark and the accent color](desktop.md#light-dark-and-the-accent-color)).
 
 How big it is is up to you too: small, medium or large under "Size" on the
 settings window's Pet tab (or `pet_size = "small"`, `"medium"` or `"large"`
@@ -123,7 +123,7 @@ you carry it, start the app with `ALWAYSBOT_PET_DEBUG=1`.
 Without a graphics card doing the drawing the roaming pet costs about a third
 of a CPU core, against about a fifth for the face in its window, so switch it
 back when you need the power. Pet mode is new: it has been tried on Sway and
-X11 but not yet on Hyprland itself, and some behaviour may still change.
+X11 but not yet on Hyprland itself, and some behavior may still change.
 
 ## Characters
 

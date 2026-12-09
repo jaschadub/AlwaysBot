@@ -90,7 +90,7 @@ while it is still thinking, and it listens to you instead:
 
 Esc, or the stop button, just makes it quiet without listening.
 
-### Echo cancelling
+### Echo canceling
 
 Talking over the bot works on speakers because AlwaysBot cancels its own
 echo: it knows what it plays and takes that sound out of what the microphone
@@ -103,7 +103,7 @@ settings).
 
 `alwaysbot echo-test` measures how well it works in your room: the bot
 talks twice, once while you stay quiet and once while you talk over it, and
-the test prints how loud its echo is before and after cancelling, how loud
+the test prints how loud its echo is before and after canceling, how loud
 your voice is, whether the bot would stop, and a `voice.talk_over_level` to
 use if the current one does not fit (0.02 by default; the bar also rises by
 itself with echo that is left over). If the bot stops by itself, raise it; if
@@ -112,7 +112,7 @@ with `ALWAYSBOT_VOICE_DEBUG=1`: twice a second while the bot talks it prints
 the loudest sound heard, the echo left, the level needed and how long you
 have been talking. `alwaysbot doctor` says whether talking over is on.
 
-### Echo cancelling for the whole desktop
+### Echo canceling for the whole desktop
 
 PipeWire can also cancel echo for the whole desktop, which helps calls in
 other programs too. Load its module and make its devices the default:
@@ -124,7 +124,7 @@ pactl set-default-source echo_cancel_source
 pactl set-default-sink echo_cancel_sink
 ```
 
-Then set `echo_cancel = false` under `[voice]` so the echo is not cancelled
+Then set `echo_cancel = false` under `[voice]` so the echo is not canceled
 twice. `pactl unload-module module-echo-cancel` undoes it; a file in
 `~/.config/pipewire/pipewire.conf.d/` makes it stay (see PipeWire's
 `module-echo-cancel` documentation).
@@ -271,7 +271,7 @@ answering the piece, and answers what it has if nothing more comes.
 Tuning lives under `[voice]` in the configuration: raise `wake_threshold` if
 the bot wakes by accident, lower `speech_level` if it does not hear you (in a
 quiet room the bot already lowers it by itself, down to about a fifth, and
-raises quiet recordings before recognising them; noise that starts while you
+raises quiet recordings before recognizing them; noise that starts while you
 talk, such as an air conditioner, neither cuts you off nor keeps it
 listening), and
 set `language` plus a multilingual Whisper model for other languages.

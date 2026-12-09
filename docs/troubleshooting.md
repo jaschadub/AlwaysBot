@@ -77,7 +77,7 @@ problems that stop the bot from answering at all.
 
 ## Talking over the bot does not work, or it stops by itself
 
-Run `alwaysbot echo-test`. It measures the echo before and after cancelling
+Run `alwaysbot echo-test`. It measures the echo before and after canceling
 in your room and suggests a `voice.talk_over_level`: raise it if the bot
 stops by itself, lower it if it ignores you. Start the face from a terminal
 with `ALWAYSBOT_VOICE_DEBUG=1` to watch the levels live. With a headset, or

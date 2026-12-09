@@ -140,7 +140,7 @@ impl Choice {
     }
 }
 
-/// An accent the window offers, with the colour of its swatch in each
+/// An accent the window offers, with the color of its swatch in each
 /// theme.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AccentChoice {
@@ -150,11 +150,11 @@ pub struct AccentChoice {
     pub light: String,
 }
 
-/// The accents: the character's own colour first, then the presets.
+/// The accents: the character's own color first, then the presets.
 fn accent_choices() -> Vec<AccentChoice> {
     let mut choices = vec![AccentChoice {
         value: look::CHARACTER.to_string(),
-        label: "The character's colour".to_string(),
+        label: "The character's color".to_string(),
         // The page fills these in for the character being looked at.
         dark: String::new(),
         light: String::new(),
@@ -202,7 +202,7 @@ pub struct Choices {
     pub permissions: Vec<Choice>,
     /// The character packs: built-in ones, then the user's.
     pub characters: Vec<Choice>,
-    /// For each pack, who made it and under what licence.
+    /// For each pack, who made it and under what license.
     pub character_details: Vec<Choice>,
     /// The folder for the user's own packs, and packs there that failed
     /// their checks, with why.
@@ -489,7 +489,7 @@ pub fn apply_permissions(paths: &Paths, chosen: &str) -> Result<bool, String> {
     Ok(true)
 }
 
-/// A line about a pack: what it is, who made it and its licence.
+/// A line about a pack: what it is, who made it and its license.
 fn character_detail(pack: &character::Pack) -> String {
     let manifest = &pack.manifest;
     let mut line = manifest.description.trim().to_string();
@@ -826,7 +826,7 @@ impl Settings {
         // A name from a newer version stays as it is until the user picks
         // another.
         if !look::accent_ok(accent) && accent != config.bot.accent {
-            return Err(format!("'{accent}' is not one of the accent colours"));
+            return Err(format!("'{accent}' is not one of the accent colors"));
         }
         next.bot.accent = accent.to_string();
 
@@ -1189,7 +1189,7 @@ mod tests {
             assert_eq!(config, before);
         }
 
-        // A colour a newer version saved is kept while the user leaves it.
+        // A color a newer version saved is kept while the user leaves it.
         config.bot.accent = "plaid".into();
         let settings = Settings::from_config(&config);
         settings.apply(&mut config).unwrap();

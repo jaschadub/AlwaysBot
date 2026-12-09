@@ -58,7 +58,7 @@
     if (event.source !== window.parent || window.parent === window) return;
     const { spec: sent, theme, glow } = event.data ?? {};
     if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-    // Only a plain colour reaches the style.
+    // Only a plain color reaches the style.
     if (typeof glow === "string" && /^#[0-9a-f]{6}$/i.test(glow)) {
       document.documentElement.style.setProperty("--glow", glow);
     }

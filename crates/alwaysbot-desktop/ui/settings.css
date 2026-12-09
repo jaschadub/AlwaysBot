@@ -328,7 +328,7 @@ div[hidden] {
   color: var(--bad);
 }
 
-/* The accent picker: a swatch for each colour. */
+/* The accent picker: a swatch for each color. */
 .label {
   margin-top: 6px;
   color: var(--dim);

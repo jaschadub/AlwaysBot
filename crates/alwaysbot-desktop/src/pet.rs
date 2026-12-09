@@ -155,7 +155,7 @@ impl Frame {
     /// The window for a pet carried to `x`, `y` where the desktop would not
     /// let the window grow to the whole screen (see [`Input::HoldSmall`]):
     /// a box a good deal bigger than the pet, which stays put while the pet
-    /// is well inside it and jumps to centre it when it nears an edge. Each
+    /// is well inside it and jumps to center it when it nears an edge. Each
     /// move of the window is a moment where the page cannot tell where the
     /// window is, so it should move seldom.
     pub fn carrying(

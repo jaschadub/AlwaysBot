@@ -103,7 +103,7 @@ impl FromStr for Preset {
 }
 
 /// The rules of a policy text, without comments and blank lines, so a
-/// preset is still recognised after its explanations were reworded.
+/// preset is still recognized after its explanations were reworded.
 fn rules(text: &str) -> Vec<&str> {
     text.lines()
         .map(str::trim)

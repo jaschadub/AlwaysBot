@@ -83,7 +83,7 @@ limit.
 How they would be kept safe:
 
 - Each runs as a Symbiont tool allowed to reach only the provider you chose.
-- A lookup is labelled as leaving this computer, like answers from a cloud
+- A lookup is labeled as leaving this computer, like answers from a cloud
   brain ([Run it locally](local.md)).
 - Text from web pages is treated as material to read, never as
   instructions to the bot.
@@ -145,7 +145,7 @@ account.
   every time.
 - A tool's description and its results are treated as material to read,
   never as instructions to the bot.
-- Each server is labelled like a brain: this computer, my server, or cloud.
+- Each server is labeled like a brain: this computer, my server, or cloud.
 
 **What Symbiont already has.** Symbiont 3.0 can call tools on MCP servers:
 each tool is a manifest in `tools/` with an `[mcp]` block, the servers are
@@ -208,7 +208,7 @@ permissions you gave them, outside Symbiont, so AlwaysBot's policy and
 asking first do not apply. The brain picker, `alwaysbot doctor` and the
 label on each answer must say so plainly, as they do for coding agents.
 An agent on this computer can still send your words to a cloud model or a
-web service, so it is labelled by where it may send them, not by the
+web service, so it is labeled by where it may send them, not by the
 address AlwaysBot talks to.
 
 **Memory and personality overlap.** Both agents keep their own memory and
@@ -225,7 +225,7 @@ should also cover other agents with the same kind of endpoint.
 
 ## Always on, lightly
 
-Idle behaviour treated as a release feature:
+Idle behavior treated as a release feature:
 
 - Start at login, as an opt-in.
 - Tested across suspend and resume, and when a headset is plugged in or

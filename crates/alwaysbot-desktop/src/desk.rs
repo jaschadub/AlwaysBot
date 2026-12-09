@@ -151,7 +151,7 @@ fn number(value: &Value) -> f64 {
 }
 
 /// Hyprland has said `fullscreen` as true or false, and later as a number
-/// where 2 is full screen and 1 maximised.
+/// where 2 is full screen and 1 maximized.
 fn is_fullscreen(value: &Value) -> bool {
     value.as_bool().unwrap_or(false) || value.as_i64() == Some(2)
 }

@@ -52,7 +52,7 @@ body.pet-page {
   transform: scaleX(-1);
 }
 
-/* A part: placed, sized and coloured by its pack. */
+/* A part: placed, sized and colored by its pack. */
 #pet .part {
   position: absolute;
 }
@@ -115,7 +115,7 @@ body.pet-page {
   inset: auto;
   transform-origin: 0 0;
 }
-/* Faces drawn straight onto the body: no glow, the pack's eye colour. */
+/* Faces drawn straight onto the body: no glow, the pack's eye color. */
 #pet.fixed-eyes #face {
   --eye: var(--fixed-eye);
 }
@@ -150,7 +150,7 @@ body.pet-page {
   display: none;
 }
 
-/* Pupils: a dark middle with the eye's colour as a ring round it and a
+/* Pupils: a dark middle with the eye's color as a ring round it and a
    paler rim, while the eyes are open. */
 #pet.pupils #face:not(.mood-happy, .mood-sleepy, .mood-asleep) .eye {
   background: radial-gradient(
@@ -173,7 +173,7 @@ body.pet-page {
     transform: scale(1.1);
   }
 }
-/* The pack's own mouth colour: the mouth's rules all use --eye. */
+/* The pack's own mouth color: the mouth's rules all use --eye. */
 #pet.own-mouth #face .mouth {
   --eye: var(--mouth);
 }
@@ -1201,7 +1201,7 @@ body.pet-page {
   }
 }
 
-/* Light desktops (see theme.js): packs give each part a light colour;
+/* Light desktops (see theme.js): packs give each part a light color;
    shadows get softer and glowing parts a little darker. */
 :root[data-theme="light"] #pet {
   --edge: rgb(30 34 44 / 45%);

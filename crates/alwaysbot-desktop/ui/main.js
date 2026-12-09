@@ -1,5 +1,5 @@
 // The window's side of AlwaysBot: draws what the engine says and passes on
-// what the user does. All behaviour (moods, timing, memory) lives in Rust.
+// what the user does. All behavior (moods, timing, memory) lives in Rust.
 
 (() => {
   "use strict";

@@ -404,18 +404,18 @@
 
   function showAccent(value) {
     const known = form.querySelector(`input[name="accent"][value="${CSS.escape(value)}"]`);
-    // A colour from a newer version: nothing is ticked, and it is kept.
+    // A color from a newer version: nothing is ticked, and it is kept.
     for (const input of form.querySelectorAll('input[name="accent"]')) input.checked = false;
     if (known) known.checked = true;
   }
 
-  // Swatches in the colours of the theme the window shows; the character's
+  // Swatches in the colors of the theme the window shows; the character's
   // own from the character picked above.
   function paintSwatches(theme, characterTints) {
     for (const swatch of form.querySelectorAll(".swatch")) {
       const accent = accents.find((a) => a.value === swatch.dataset.accent);
-      const colour = accent?.value === "character" ? characterTints?.accent : accent?.[theme];
-      if (colour) swatch.style.setProperty("--swatch", colour);
+      const color = accent?.value === "character" ? characterTints?.accent : accent?.[theme];
+      if (color) swatch.style.setProperty("--swatch", color);
     }
   }
 

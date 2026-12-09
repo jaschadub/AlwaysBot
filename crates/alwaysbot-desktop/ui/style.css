@@ -615,7 +615,7 @@ input:focus-visible {
   font-size: 11px;
 }
 /* An answer from outside this computer stands out, in amber whatever the
-   accent: no colour choice can hide it. */
+   accent: no color choice can hide it. */
 #log li.origin.away {
   color: #e0a43a;
 }
@@ -697,7 +697,7 @@ input:focus-visible {
 }
 
 /* Light desktops (see theme.js): a pale head and panels, and the eyes a
-   little deeper so every mood's colour still reads on them. */
+   little deeper so every mood's color still reads on them. */
 :root[data-theme="light"] {
   --head: #eef1f6;
   --panel: #f8f9fc;

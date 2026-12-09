@@ -20,10 +20,10 @@ anywhere.
   Kokoro, or Piper on modest hardware. After each answer it keeps listening
   for a moment, so a conversation flows without repeating its name.
 - **Talk over it.** Start speaking while it talks and it stops and listens
-  from your first word. Built-in echo cancelling (WebRTC AEC3) takes its own
+  from your first word. Built-in echo canceling (WebRTC AEC3) takes its own
   voice out of what the microphone hears, so this works on speakers.
 - **Local if you want it, all of it.** Wake word, speech recognition, echo
-  cancelling, memory and notes always run on your machine. Add Kokoro or
+  canceling, memory and notes always run on your machine. Add Kokoro or
   Piper and a local model through Ollama and nothing leaves it. Cloud
   models, coding agents and web tools are there if you choose them, and
   off until you do. See [Running fully local](docs/local.md).
@@ -104,7 +104,7 @@ with search. The same pages are in [docs/](docs/README.md):
 |---|---|
 | [Install](docs/install.md) | Packages, signature checks, building from source |
 | [Running fully local](docs/local.md) | What runs where; a setup where nothing leaves your machine |
-| [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo cancelling, microphones |
+| [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](docs/brains.md) | Ollama, cloud APIs, Symbiont, Claude Code, Codex and Cursor |
 | [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
 | [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
@@ -153,5 +153,5 @@ Inspired by [desktop-ai-buddy](https://github.com/gtradigo/desktop-ai-buddy).
 Copyright 2026 [Jascha Wanger](https://jascha.me) and AlwaysBot contributors.
 
 Licensed under the [Apache License 2.0](LICENSE). The built-in character art
-is under the licence named in each pack's `character.toml`. See
+is under the license named in each pack's `character.toml`. See
 [NOTICE](NOTICE).

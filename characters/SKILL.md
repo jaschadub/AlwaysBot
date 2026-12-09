@@ -32,9 +32,9 @@ From the reference image or description, decide:
   it sit with legs forward (`sit = "legs-forward"`) or crouch
   (`sit = "crouch"`)?
 
-Licence first: only use art the user made, or art released under a licence
+License first: only use art the user made, or art released under a license
 that allows copying and changing it (CC0, CC BY, Apache-2.0, MIT and
-similar). Record the author, the licence and the `source` address. Do not
+similar). Record the author, the license and the `source` address. Do not
 make packs of logos or characters owned by someone else without permission.
 A new drawing "in the style of" a character is still that character.
 
@@ -82,7 +82,7 @@ One picture per part, sized to the part's box, transparent around it.
 
 - **SVG is best**: small, sharp at any size, easy to edit. Use plain
   shapes (`path`, `circle`, `ellipse`, `rect`, `polygon`, `g`) with fills
-  and strokes, a `viewBox`, and colours as `#rrggbb`. Gradients are fine
+  and strokes, a `viewBox`, and colors as `#rrggbb`. Gradients are fine
   when they are defined in the same file and used as `url(#id)`.
 - **Not allowed in SVG** (the check refuses the pack): `<script>`, `on...`
   event attributes, `<foreignObject>`, `<image>` or `href` pointing at any
@@ -98,7 +98,7 @@ One picture per part, sized to the part's box, transparent around it.
   from the bottom. AlwaysBot rotates them around the `pivot` you give.
 - One drawing can serve both sides: draw the right one and use
   `flip = true` on the left part.
-- Simple shapes in a block colour (the robot needs no pictures at all, just
+- Simple shapes in a block color (the robot needs no pictures at all, just
   `fill` and `radius`) read best at pet size. Use a darker shade for parts
   further back.
 - The face is drawn over the body: leave its area free of eyes, mouths or
@@ -111,7 +111,7 @@ format = 1                      # always 1
 name = "Ferris"                 # up to 32 characters, shown in the picker
 description = "One line on what it is."   # optional, up to 200
 author = "Who drew it"
-license = "CC0-1.0"             # SPDX name of the art's licence
+license = "CC0-1.0"             # SPDX name of the art's license
 source = "https://..."          # optional: where the original art is from
 width = 112                     # the pet's box, 24 to 160
 height = 72
@@ -119,9 +119,9 @@ mirror = false                  # turn round when walking left (default true)
 sit = "crouch"                  # or "legs-forward" (default)
 crouch = 7                      # optional: pixels a crouching pet sinks
 
-[colors]                        # optional named colours for `fill`
+[colors]                        # optional named colors for `fill`
 shell = "#16181f"
-accent = "#f74c00"              # optional: the chat's colour (see below)
+accent = "#f74c00"              # optional: the chat's color (see below)
 [colors.light]                  # optional: other values on light desktops
 shell = "#eef1f6"
 
@@ -132,13 +132,13 @@ y = 23
 width = 54                      # the face keeps its 208 x 150 shape best
 height = 39                     #   when width : height is about 1.39
 screen = false                  # true: glowing eyes on a dark screen (robot)
-eyes = "#000000"                # optional fixed eye colour; else mood colours
+eyes = "#000000"                # optional fixed eye color; else mood colors
 eye_shape = "round"             # or "screen" (rounded rectangles, default)
 glint = true                    # a white highlight in each eye
-rest_eyes = "#8ad13f"           # optional calm eye colour; moods still
-                                #   colour the eyes (ignored with `eyes`)
-pupils = true                   # dark pupils ringed by the eye colour
-mouth = "#ff9fc4"               # optional fixed mouth colour
+rest_eyes = "#8ad13f"           # optional calm eye color; moods still
+                                #   color the eyes (ignored with `eyes`)
+pupils = true                   # dark pupils ringed by the eye color
+mouth = "#ff9fc4"               # optional fixed mouth color
 mouth_shape = "cat"             # or "line" (default): the calm mouth
 
 [[parts]]                       # listed back to front: later parts cover earlier ones
@@ -146,7 +146,7 @@ name = "leg-left"               # lowercase, unique
 role = "leg"
 side = "left"
 image = "leg.svg"               # a picture, or instead:
-# fill = "shell"                # a colour: a name above, "#rrggbb" or "eye"
+# fill = "shell"                # a color: a name above, "#rrggbb" or "eye"
 # radius = "4px"                # rounded corners for a fill: px or %, 1 to 4 values
 flip = true                     # mirror the picture
 x = 29                          # the part's box, in the pet's box
@@ -158,7 +158,7 @@ phase = 0.5                     # optional, 0 to 1
 # parent = "leg-left"           # put it inside an earlier part (feet in legs)
 # shadow = true                 # soft shadow and thin edge, for dark bodies
 # edge = true                   # only the thin edge
-# glow = true                   # glows in the eyes' colour
+# glow = true                   # glows in the eyes' color
 ```
 
 Order matters: draw what is behind first. Legs and claws usually come
@@ -169,17 +169,17 @@ Dark parts vanish on dark desktops: give them `shadow = true` or
 `edge = true` (on a picture the edge follows the drawing's outline), or a light version under `[colors.light]` and check both
 looks.
 
-**The chat's colour.** A colour named `accent` in `[colors]` is the
+**The chat's color.** A color named `accent` in `[colors]` is the
 character's suggestion for the chat: users who keep "the character's
-colour" (the default) get their side of the chat, the buttons and the
-face's resting glow in it. Pick the colour the character is known by, such
-as Ferris's orange. It is an ordinary named colour (`#rrggbb`, and a part
+color" (the default) get their side of the chat, the buttons and the
+face's resting glow in it. Pick the color the character is known by, such
+as Ferris's orange. It is an ordinary named color (`#rrggbb`, and a part
 may `fill` with it too), so versions of AlwaysBot from before accents load
 the pack as before. You do not have to make it readable: AlwaysBot makes
 light and dark tints from it that keep text at a contrast of at least
 4.5:1, and leaves the amber "left this computer" label alone. An optional
 `accent` under `[colors.light]` is used as the starting point on light
-desktops. Without one, the character's colour is AlwaysBot's teal.
+desktops. Without one, the character's color is AlwaysBot's teal.
 
 ## 6. Give it moves of its own (optional)
 
@@ -285,5 +285,5 @@ the character at a glance at its small size.
   prints, then `alwaysbot character use <folder-name>` or pick it in the
   settings window.
 - Share it: follow "Sending one in" in `characters/README.md` of the
-  AlwaysBot repository. Add a `README.md` with the credits and licence and a
+  AlwaysBot repository. Add a `README.md` with the credits and license and a
   `preview.png`.

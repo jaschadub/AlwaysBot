@@ -97,9 +97,9 @@ pub struct BotConfig {
     /// file while it follows the desktop, so older builds can still read it.
     #[serde(skip_serializing_if = "is_system")]
     pub theme: ThemeChoice,
-    /// The accent colour of the chat and the face's glow: a preset from
+    /// The accent color of the chat and the face's glow: a preset from
     /// [`crate::look::PRESETS`] or "character" for the character's own
-    /// colour. A name this build does not know counts as "character". Left
+    /// color. A name this build does not know counts as "character". Left
     /// out of the file while it is "character".
     #[serde(skip_serializing_if = "is_character")]
     pub accent: String,

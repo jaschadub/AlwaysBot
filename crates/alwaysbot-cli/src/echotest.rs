@@ -93,12 +93,12 @@ pub struct Findings {
     pub mic_works: bool,
     /// The speakers' copy for the canceller had sound in it.
     pub tap_works: bool,
-    /// The bot's voice at the microphone, before cancelling.
+    /// The bot's voice at the microphone, before canceling.
     pub echo: f32,
-    /// What is left of it after cancelling (loud end).
+    /// What is left of it after canceling (loud end).
     pub echo_left: f32,
     pub reduction_db: f32,
-    /// The user's voice after cancelling, while the bot talked.
+    /// The user's voice after canceling, while the bot talked.
     pub voice: f32,
     /// What the detector, as configured, does in each round.
     pub stops_by_itself: bool,
@@ -154,14 +154,14 @@ pub fn explain(findings: &Findings, level: f32, stats: EchoStats) -> String {
         return out;
     }
     line(format!(
-        "Bot's voice at the microphone: {:.3}. Left after cancelling: {:.3} ({:.0} dB quieter).",
+        "Bot's voice at the microphone: {:.3}. Left after canceling: {:.3} ({:.0} dB quieter).",
         findings.echo, findings.echo_left, findings.reduction_db
     ));
     if let Some(delay) = stats.delay_ms {
         line(format!("The echo arrives {delay} ms after it is played."));
     }
     line(format!(
-        "Your voice while the bot talked, after cancelling: {:.3}.",
+        "Your voice while the bot talked, after canceling: {:.3}.",
         findings.voice
     ));
     line(format!(
@@ -266,7 +266,7 @@ pub fn run(paths: &Paths, config: &Config) -> Result<()> {
     );
     if !voice.echo_cancel {
         println!(
-            "Note: echo cancelling is off in your configuration (voice.echo_cancel); this test \
+            "Note: echo canceling is off in your configuration (voice.echo_cancel); this test \
              used it anyway."
         );
     }
@@ -281,7 +281,7 @@ mod tests {
     use super::*;
 
     /// A round of `seconds` where the bot plays at 0.2 and the microphone
-    /// hears `heard` before and `left` after cancelling.
+    /// hears `heard` before and `left` after canceling.
     fn round(seconds: usize, heard: f32, left: f32) -> Round {
         let n = seconds * SAMPLE_RATE as usize;
         let wave = |level: f32| -> Vec<f32> {

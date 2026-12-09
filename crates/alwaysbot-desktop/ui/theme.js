@@ -1,6 +1,6 @@
-// Light or dark, and the accent's colours. Rust works out both (the
+// Light or dark, and the accent's colors. Rust works out both (the
 // desktop's theme, the user's choices, tints that stay readable) and says
-// when they change; this sets data-theme and the colour variables, and the
+// when they change; this sets data-theme and the color variables, and the
 // style sheets do the rest. The settings window also calls
 // window.alwaysbotLook(look) to show a choice before it is saved.
 
