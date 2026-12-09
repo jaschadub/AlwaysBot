@@ -124,5 +124,88 @@
     return AWAKE_ACTS.has(act) && DROWSY.has(mood) ? "neutral" : mood;
   }
 
-  window.AlwaysBotCharacter = { build, moodFor };
+  // ---- Signature moves. A move is a list of poses (alwaysbot_core::moves,
+  // checked in Rust: plain numbers inside fixed limits). Each pose turns,
+  // shifts and stretches the whole body and some parts; a part a pose
+  // leaves out is at rest in it, and every move starts and ends at rest.
+  // The page plays it with the Web Animations API on the separate
+  // translate, rotate and scale properties, so it adds to the pose a part
+  // already has and leaves the part's own transform alone.
+
+  const EASE = {
+    "in-out": "ease-in-out",
+    in: "ease-in",
+    out: "ease-out",
+    linear: "linear",
+    // Holds the pose before, then jumps at the new pose's time.
+    snap: "steps(1, end)",
+  };
+  const REST = { turn: 0, move: [0, 0], scale: [1, 1] };
+
+  const number = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+
+  function frame(shift, flip, offset) {
+    const turn = number(shift.turn, 0) * flip;
+    const [x, y] = shift.move ?? REST.move;
+    const [wide, tall] = shift.scale ?? REST.scale;
+    return {
+      offset,
+      translate: `${number(x, 0) * flip}px ${number(y, 0)}px`,
+      rotate: `${turn}deg`,
+      scale: `${number(wide, 1)} ${number(tall, 1)}`,
+    };
+  }
+
+  // Keyframes for one target: `pick` finds its shift in a pose.
+  function keyframes(poses, pick, flip) {
+    const frames = [];
+    if (!poses.length || poses[0].at > 0) frames.push(frame(REST, flip, 0));
+    for (const pose of poses) {
+      // A pose's ease says how it is reached: it belongs on the frame before.
+      if (frames.length) frames[frames.length - 1].easing = EASE[pose.ease] ?? "ease-in-out";
+      frames.push(frame(pick(pose) ?? REST, flip, Math.min(1, Math.max(0, pose.at))));
+    }
+    if (frames[frames.length - 1].offset < 1) {
+      frames[frames.length - 1].easing = "ease-in-out";
+      frames.push(frame(REST, flip, 1));
+    }
+    return frames;
+  }
+
+  // Plays the move called `name` on the pet built from `spec`; `left` says
+  // the pet faces left. Returns the animations, or none when the pack has
+  // no such move. Parts outside the mirrored body (the head and what sits
+  // in it) and the body as a whole are turned the other way by hand.
+  function play(pet, spec, name, left) {
+    stop(pet);
+    const found = (spec.moves ?? []).find((m) => m.name === name);
+    if (!found) return [];
+    const mirrored = left && spec.mirror;
+    const timing = { duration: found.seconds * 1000, fill: "none" };
+    const running = [];
+    const rig = pet.querySelector(".rig");
+    if (rig && found.poses.some((pose) => pose.body)) {
+      const frames = keyframes(found.poses, (pose) => pose.body, mirrored ? -1 : 1);
+      running.push(rig.animate(frames, timing));
+    }
+    const named = new Set(found.poses.flatMap((pose) => Object.keys(pose.parts ?? {})));
+    for (const part of named) {
+      const element = [...pet.querySelectorAll(".part")].find((e) => e.dataset.part === part);
+      if (!element) continue;
+      const flip = mirrored && !element.closest(".body") ? -1 : 1;
+      const frames = keyframes(found.poses, (pose) => pose.parts?.[part], flip);
+      running.push(element.animate(frames, timing));
+    }
+    for (const animation of running) animation.id = "signature";
+    return running;
+  }
+
+  // Stops any move under way.
+  function stop(pet) {
+    for (const animation of pet.getAnimations({ subtree: true })) {
+      if (animation.id === "signature") animation.cancel();
+    }
+  }
+
+  window.AlwaysBotCharacter = { build, moodFor, play, stop };
 })();

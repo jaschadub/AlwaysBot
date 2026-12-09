@@ -2,6 +2,7 @@
 name = "alwaysbot-desktop"
 description = "AlwaysBot's face as a small desktop window"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 # The window toolkit needs a newer compiler than the rest of the workspace.
 rust-version = "1.92"

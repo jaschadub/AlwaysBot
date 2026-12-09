@@ -2,6 +2,7 @@
 name = "alwaysbot-layer"
 description = "Native window calls for AlwaysBot: the Wayland overlay layer on Linux, the window list on macOS"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version = "1.92"
 license.workspace = true

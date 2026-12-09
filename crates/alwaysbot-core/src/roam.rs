@@ -8,6 +8,9 @@
 //! as a [`Scene`], call [`Pet::step`] [`STEPS_PER_SECOND`] times a second and
 //! draw the [`PetView`] it returns.
 
+use crate::mood::Mood;
+use crate::moves::Repertoire;
+
 /// The space the pet takes up, in the screen's logical pixels. Each
 /// character pack has its own; the robot's is the default.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -379,8 +382,14 @@ pub struct PetView {
     /// The face the pet pulls while this lasts, over the bot's own mood:
     /// startled while falling, delighted while carried.
     pub mood: Option<&'static str>,
-    /// The trick being performed, such as "dance".
+    /// The trick being performed, such as "dance", or "move" for one of
+    /// the character's own moves.
     pub trick: Option<&'static str>,
+    /// The character's own move being performed, such as "kick".
+    pub signature: Option<String>,
+    /// How many moves have started so far, so the page can tell the same
+    /// move done twice in a row from one still going.
+    pub take: u32,
     /// The line during the rope stunt.
     pub rope: Option<RopeView>,
     /// How far the pet leans, in degrees clockwise about its feet, while it
@@ -436,7 +445,17 @@ pub struct Pet {
     /// Asked to do the rope stunt; it starts at the next chance.
     wants_rope: bool,
     extras: Extras,
+    /// The character's own moves and traits.
+    repertoire: Repertoire,
+    /// The move being performed, with `trick` set to "move".
+    signature: Option<String>,
+    take: u32,
+    /// Steps until a mood may start a move again.
+    mood_rest: u32,
 }
+
+/// A mood starts a move at most this often.
+const MOOD_MOVE_EVERY: u32 = 20 * STEPS_PER_SECOND;
 
 impl Pet {
     /// A pet that drops in from the top of the screen. `seed` makes its
@@ -467,6 +486,10 @@ impl Pet {
             rope: None,
             wants_rope: false,
             extras: Extras::default(),
+            repertoire: Repertoire::default(),
+            signature: None,
+            take: 0,
+            mood_rest: 0,
         }
     }
 
@@ -504,6 +527,62 @@ impl Pet {
         self.size
     }
 
+    /// Takes on a character's own moves and traits. A move of the old
+    /// character still going is cut short.
+    pub fn set_repertoire(&mut self, repertoire: Repertoire) {
+        if self.signature.is_some() && self.act == Act::Perform {
+            self.act = Act::Stand;
+            self.left = STEPS_PER_SECOND;
+            self.trick = None;
+        }
+        self.signature = None;
+        self.repertoire = repertoire;
+    }
+
+    /// Starts the character's own move called `name`, when it has one and
+    /// its feet are on something. Returns whether it started.
+    pub fn perform_move(&mut self, name: &str) -> bool {
+        if !self.act.grounded() {
+            return false;
+        }
+        let Some(signature) = self.repertoire.get(name) else {
+            return false;
+        };
+        let steps = (signature.seconds * f64::from(STEPS_PER_SECOND)).ceil() as u32;
+        self.signature = Some(signature.name.clone());
+        self.take = self.take.wrapping_add(1);
+        self.act = Act::Perform;
+        self.trick = Some("move");
+        // A beat to land in the end pose before anything else.
+        self.left = steps.max(1) + STEPS_PER_SECOND / 4;
+        true
+    }
+
+    /// The bot's mood changed to `mood`: a move made for it may play, now
+    /// and then, while the pet is free and standing about.
+    pub fn mood_changed(&mut self, mood: Mood) {
+        if self.mood_rest > 0 || !self.extras.surprises {
+            return;
+        }
+        if !matches!(self.act, Act::Stand | Act::Walk | Act::Sit | Act::Attend) {
+            return;
+        }
+        let fitting: Vec<String> = self
+            .repertoire
+            .moves
+            .iter()
+            .filter(|m| m.moods.contains(&mood))
+            .map(|m| m.name.clone())
+            .collect();
+        if fitting.is_empty() {
+            return;
+        }
+        let pick = self.between(0, fitting.len() as u32 - 1) as usize;
+        if self.perform_move(&fitting[pick]) {
+            self.mood_rest = MOOD_MOVE_EVERY;
+        }
+    }
+
     pub fn view(&self) -> PetView {
         let rope = self.rope.filter(|_| self.act.on_the_rope());
         let hanging = matches!(self.act, Act::Reel | Act::Swing);
@@ -534,6 +613,10 @@ impl Pet {
                 _ => None,
             },
             trick: (self.act == Act::Perform).then_some(self.trick).flatten(),
+            signature: (self.act == Act::Perform && self.trick == Some("move"))
+                .then(|| self.signature.clone())
+                .flatten(),
+            take: self.take,
             rope: rope
                 .filter(|_| self.act != Act::Splat)
                 .map(|rope| self.rope_view(rope)),
@@ -583,6 +666,7 @@ impl Pet {
         let seconds = if trick == "dance" { 8 } else { 3 };
         self.act = Act::Perform;
         self.trick = Some(trick);
+        self.signature = None;
         self.left = seconds * STEPS_PER_SECOND;
     }
 
@@ -620,6 +704,7 @@ impl Pet {
         self.x = self.x.clamp(half, (scene.width - half).max(half));
         let ledges = scene.ledges(self.size);
         self.riding = self.riding.saturating_sub(1);
+        self.mood_rest = self.mood_rest.saturating_sub(1);
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
             Act::Climb => self.climb(&ledges, scene),
@@ -669,7 +754,7 @@ impl Pet {
     }
 
     fn climb(&mut self, ledges: &[Ledge], scene: &Scene) {
-        self.y -= CLIMB_SPEED * STEP;
+        self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * STEP;
         if let Some(goal) = self.goal {
             // Up the side of a window, as long as it is still there.
             let Some(top) = ledges
@@ -747,6 +832,7 @@ impl Pet {
             self.left = self.left.saturating_sub(1);
             if self.left == 0 {
                 self.trick = None;
+                self.signature = None;
                 self.act = Act::Stand;
                 self.left = STEPS_PER_SECOND;
             }
@@ -896,7 +982,7 @@ impl Pet {
         let speed = if self.act == Act::Run {
             RUN_SPEED
         } else {
-            WALK_SPEED
+            WALK_SPEED * self.repertoire.traits.walk_speed
         };
         self.x += self.facing * speed * STEP;
         if let Some(side) = self.window_side(before, ledges, scene) {
@@ -983,10 +1069,31 @@ impl Pet {
             self.left = self.between(3, 6) * STEPS_PER_SECOND;
             return;
         }
-        let show_off = lively.pick([0, 0, 0, 4, 8]);
+        // A character with moves of its own shows off a little at the
+        // middle setting too.
+        let own: Vec<String> = self
+            .repertoire
+            .moves
+            .iter()
+            .filter(|m| m.idle)
+            .map(|m| m.name.clone())
+            .collect();
+        let usual = if own.is_empty() {
+            lively.pick([0, 0, 0, 4, 8])
+        } else {
+            lively.pick([0, 0, 2, 5, 9])
+        };
+        let show_off = (f64::from(usual) * self.repertoire.traits.show_off).round() as u32;
         if self.extras.surprises && show_off > 0 && self.chance(show_off) {
-            let trick = OWN_TRICKS[self.between(0, OWN_TRICKS.len() as u32 - 1) as usize];
-            self.perform(trick);
+            // Its own moves come up more often than the usual tricks.
+            let count = OWN_TRICKS.len() + 2 * own.len();
+            let pick = self.between(0, count as u32 - 1) as usize;
+            if pick < OWN_TRICKS.len() {
+                self.perform(OWN_TRICKS[pick]);
+            } else {
+                let name = own[(pick - OWN_TRICKS.len()) / 2].clone();
+                self.perform_move(&name);
+            }
             return;
         }
         // Out of 100: this many walk, then this many stand; the rest sit.
@@ -1572,5 +1679,101 @@ mod tests {
         pet.left = 10 * STEPS_PER_SECOND;
         scene.windows[0].rect.x += 150.0;
         assert_eq!(pet.step(&scene, Mind::Free).mood, None);
+    }
+
+    fn kicker() -> Repertoire {
+        use crate::moves::{Signature, Traits};
+        Repertoire {
+            moves: vec![Signature {
+                name: "kick".into(),
+                seconds: 1.0,
+                idle: true,
+                moods: vec![Mood::Happy],
+            }],
+            traits: Traits {
+                walk_speed: 0.5,
+                show_off: 1.0,
+            },
+        }
+    }
+
+    #[test]
+    fn it_does_its_own_moves_when_asked() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        pet.set_repertoire(kicker());
+        assert!(!pet.perform_move("kick"), "not while falling");
+        run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        assert!(!pet.perform_move("flurry"), "only moves it has");
+        assert!(pet.perform_move("kick"));
+        let kicking = pet.step(&scene, Mind::Attending);
+        assert_eq!(kicking.act, "perform");
+        assert_eq!(kicking.trick, Some("move"));
+        assert_eq!(kicking.signature.as_deref(), Some("kick"));
+        let take = kicking.take;
+        let done = run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        assert_eq!((done.act, done.signature), ("attend", None));
+        pet.perform_move("kick");
+        assert_eq!(pet.view().take, take + 1, "a second kick is a new take");
+        pet.perform("spin");
+        assert_eq!(pet.view().signature, None);
+    }
+
+    #[test]
+    fn a_mood_starts_a_move_now_and_then() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        pet.set_repertoire(kicker());
+        run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        pet.mood_changed(Mood::Sad);
+        assert_eq!(pet.view().act, "attend");
+        pet.mood_changed(Mood::Happy);
+        assert_eq!(pet.view().signature.as_deref(), Some("kick"));
+        run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        pet.mood_changed(Mood::Happy);
+        assert_eq!(pet.view().act, "attend", "not again so soon");
+        run(&mut pet, &scene, Mind::Attending, MOOD_MOVE_EVERY);
+        pet.mood_changed(Mood::Happy);
+        assert_eq!(pet.view().act, "perform");
+
+        let mut quiet = Pet::new(&scene, 3);
+        quiet.set_repertoire(kicker());
+        quiet.set_extras(Extras {
+            surprises: false,
+            stunts: true,
+        });
+        run(&mut quiet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        quiet.mood_changed(Mood::Happy);
+        assert_eq!(quiet.view().act, "attend", "surprises are off");
+    }
+
+    #[test]
+    fn a_slow_character_walks_slowly_and_shows_off_on_its_own() {
+        let scene = screen(vec![]);
+        let mut usual = Pet::new(&scene, 5);
+        let mut slow = Pet::new(&scene, 5);
+        slow.set_repertoire(kicker());
+        for pet in [&mut usual, &mut slow] {
+            run(pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+            pet.act = Act::Walk;
+            pet.left = 10 * STEPS_PER_SECOND;
+        }
+        let start = (usual.x, slow.x);
+        run(&mut usual, &scene, Mind::Free, STEPS_PER_SECOND);
+        run(&mut slow, &scene, Mind::Free, STEPS_PER_SECOND);
+        let went = ((usual.x - start.0).abs(), (slow.x - start.1).abs());
+        assert!((went.1 * 2.0 - went.0).abs() < 1.0, "{went:?}");
+
+        let mut lively = Pet::new(&scene, 11);
+        lively.set_repertoire(kicker());
+        lively.set_liveliness(Liveliness::new(5));
+        let mut kicks = 0;
+        for _ in 0..(20 * 60 * STEPS_PER_SECOND) {
+            let view = lively.step(&scene, Mind::Free);
+            if view.signature.is_some() {
+                kicks += 1;
+            }
+        }
+        assert!(kicks > 0, "a lively pet kicks on its own");
     }
 }

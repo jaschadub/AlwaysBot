@@ -9,5 +9,6 @@ The face is AlwaysBot's own, drawn with pupils and a small cat's mouth.
 
 ## Art and licence
 
-Drawn for AlwaysBot by its contributors, as plain SVG shapes. Released under
+Drawn for AlwaysBot by [Jascha Wanger](https://jascha.me), as plain SVG
+shapes. Released under
 [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/).

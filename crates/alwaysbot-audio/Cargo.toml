@@ -2,6 +2,7 @@
 name = "alwaysbot-audio"
 description = "Wake word, speech capture, speech recognition and speech output for AlwaysBot"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true

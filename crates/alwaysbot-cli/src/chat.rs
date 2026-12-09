@@ -39,6 +39,7 @@ async fn say(
         ReplyEvent::Remember(_)
         | ReplyEvent::Forget(_)
         | ReplyEvent::Trick(_)
+        | ReplyEvent::Move(_)
         | ReplyEvent::Note(_) => {}
     })
     .await?;
@@ -52,6 +53,7 @@ async fn say(
             ReplyEvent::Forget(_) => {}
             ReplyEvent::Note(text) => println!("  ({text})"),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
+            ReplyEvent::Move(what) => println!("  *{name} does a {what} (in pet mode)*"),
             ReplyEvent::Mood(_) | ReplyEvent::Sentence(_) => {}
         }
     }

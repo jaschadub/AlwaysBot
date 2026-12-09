@@ -648,7 +648,8 @@ fn main() {
                 app.manage(pet::spawn(app.handle().clone()));
                 let start_as_pet = pet::remembered(&paths.home);
                 let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
-                app.state::<PetLink>().tell(Input::Character(pack.size()));
+                app.state::<PetLink>()
+                    .tell(Input::Character(pack.size(), pack.repertoire()));
                 app.state::<PetLink>()
                     .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
                 app.state::<PetLink>()
@@ -663,8 +664,12 @@ fn main() {
                                     asleep: view.mood == "asleep",
                                     busy: view.busy || view.talking || view.stoppable,
                                     trick: view.trick,
+                                    mood: view.mood,
                                 });
                                 let _ = handle.emit("face", view);
+                            }
+                            Update::Move(name) => {
+                                handle.state::<PetLink>().tell(Input::Move(name));
                             }
                             Update::Chat(event) => {
                                 let _ = handle.emit("chat", event);
@@ -748,6 +753,8 @@ fn main() {
                 pet::pet_drop,
                 pet::pet_panel,
                 pet::pet_chat,
+                pet::pet_chat_height,
+                pet::pet_chat_height_saved,
                 pet::character,
                 current_theme
             ])

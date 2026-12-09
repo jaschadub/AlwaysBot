@@ -2,6 +2,7 @@
 name = "alwaysbot"
 description = "A local, always-on desktop AI buddy that runs inside Symbiont"
 version.workspace = true
+authors.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
