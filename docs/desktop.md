@@ -111,7 +111,7 @@ work in every chat: the desktop face, the pet, `alwaysbot face` and
 
 | Command | Also | What it does |
 |---|---|---|
-| `/clear` | `/reset`, `/new` | starts the conversation fresh; saved facts and summaries stay ([Memory](memory.md)) |
+| `/clear` | `/reset`, `/new` | starts the conversation fresh; saved facts and the journal stay ([Memory](memory.md)) |
 | `/private` | `/incognito` | turns a private conversation on or off; nothing is saved while it is on ([Memory](memory.md#private-conversation)) |
 | `/text` | `/textonly`, `/text-only`, `/typing` | switches to [text-only chat](voice.md#text-only-chat) and back |
 | `/move` | `/trick` | shows off a move: `/move dance`, a character's own such as `/move kick`, or any with no name ([Pet mode](pet-mode.md)) |

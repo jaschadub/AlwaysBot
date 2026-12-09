@@ -1,7 +1,7 @@
 # Memory and notes
 
-The bot keeps the conversation, facts you tell it and short summaries of past
-sessions in a local SQLite file. Nothing leaves your machine except what the
+The bot keeps the conversation, facts you tell it and a journal of what is
+worth keeping from past sessions in a local SQLite file. Nothing leaves your machine except what the
 brain you chose sends to its model.
 
 ```sh
@@ -22,10 +22,38 @@ what I said about coffee".
 In any chat (the desktop face, the pet, `alwaysbot face` and `alwaysbot
 chat`), type `/clear` to start the conversation fresh: the bot deletes the
 conversation so far and will not see it again, while the facts it remembers
-and the summaries of earlier sessions stay. Afterwards it knows that it was
+and the journal of earlier sessions stays. Afterwards it knows that it was
 cleared, so "was it cleared?" gets a true answer. `/help` lists the commands, and typing `/` shows them
 ([Chat commands](desktop.md#chat-commands)).
 These are handled by AlwaysBot itself and never sent to the brain.
+
+## The journal
+
+When a conversation ends (you close the chat, the face or the pet), the bot
+writes down what is worth keeping from it, not a retelling. Each line has a
+label:
+
+| Label | What it holds | What happens with it |
+|---|---|---|
+| `Lesson:` | something that went wrong and what to do next time, such as a guess given as fact or a reminder that never came | the five newest go with every message, so the bot acts on them |
+| `Open:` | something not finished: a reminder asked for, a promise, an unanswered question | goes with every message for two weeks, or until a later conversation marks it `Done:` |
+| `Done:` | an open item that was finished or dropped | closes it |
+| `Learned:` | a lasting fact about you or a preference | also saved as a remembered fact |
+| `Topic:` | a subject you work on or want to come back to | the three newest go with every message |
+
+Greetings, small talk and quick questions such as the time are left out, so a
+conversation with nothing worth keeping leaves nothing. For example:
+
+```
+- Lesson: When nothing I have can check it live, say so plainly instead of guessing.
+- Open: Remind the user to call the plumber on 2026-03-14 at 9 AM.
+- Topic: The user is reading the guide of a networking library and wants a short summary of each chapter.
+```
+
+`alwaysbot memory show` lists every entry, and with a writable notes folder
+they also go to `AlwaysBot/Journal/`. Plain summaries written by older
+versions stay and count as recent conversations. The brain you chose writes
+these lines, so a small local model may miss a lesson now and then.
 
 ## What forgetting removes
 
@@ -38,7 +66,7 @@ the list of facts:
   with "(removed: the user asked me to forget this)", so the bot sees that
   something was taken out but not what. When you ask out loud, your request
   to forget, which repeats the thing, goes too;
-- the sentences of session summaries that mention it (a summary with
+- the sentences of journal entries that mention it (an entry with
   nothing left is deleted);
 - with a writable notes folder, its line in `AlwaysBot/Memory.md` and the
   journal sentences in `AlwaysBot/Journal/` that mention it.

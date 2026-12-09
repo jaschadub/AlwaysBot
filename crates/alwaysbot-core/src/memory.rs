@@ -64,11 +64,13 @@ pub struct StoredTurn {
     pub turn: Turn,
 }
 
-/// A stored session summary with its number.
+/// A stored journal entry (see [`crate::journal`]) with its number. Older
+/// entries are plain session summaries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredSummary {
     pub id: i64,
     pub text: String,
+    pub at: DateTime<Utc>,
 }
 
 pub struct Memory {
@@ -363,14 +365,26 @@ impl Memory {
 
     /// Every session summary, oldest first, with its number.
     pub fn stored_summaries(&self) -> Result<Vec<StoredSummary>, MemoryError> {
-        let mut stmt = self
-            .db
-            .prepare("SELECT id, text FROM summaries ORDER BY id")?;
+        self.query_summaries("SELECT id, text, at FROM summaries WHERE ?1 ORDER BY id", 1)
+    }
+
+    /// The newest `limit` journal entries, newest first.
+    pub fn latest_summaries(&self, limit: usize) -> Result<Vec<StoredSummary>, MemoryError> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        self.query_summaries(
+            "SELECT id, text, at FROM summaries ORDER BY id DESC LIMIT ?1",
+            limit,
+        )
+    }
+
+    fn query_summaries(&self, sql: &str, value: i64) -> Result<Vec<StoredSummary>, MemoryError> {
+        let mut stmt = self.db.prepare(sql)?;
         let summaries = stmt
-            .query_map([], |row| {
+            .query_map([value], |row| {
                 Ok(StoredSummary {
                     id: row.get(0)?,
                     text: row.get(1)?,
+                    at: parse_at(row.get(2)?),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
