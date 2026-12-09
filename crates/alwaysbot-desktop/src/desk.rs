@@ -582,6 +582,11 @@ impl Desk for Mac {
     fn name(&self) -> &'static str {
         "macOS"
     }
+
+    fn pointer(&mut self) -> Option<(f64, f64)> {
+        let (x, y) = alwaysbot_layer::macos::pointer()?;
+        Some((x - self.left, y - self.top))
+    }
 }
 
 /// One entry of the Mac's window list, in points on the whole desktop.

@@ -44,6 +44,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build AlwaysBot.app and the disk image
         working-directory: crates/alwaysbot-desktop
+        env:
+          # As in the release build: speech recognition not tuned to this
+          # runner's processor.
+          CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
         # Unsigned: macOS asks before opening it the first time (see
         # docs/macos.md).
         run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked

@@ -3,7 +3,7 @@
 //! only their titles would (screen recording), and those are not read.
 
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
+use objc2_core_graphics::{CGEvent, CGWindowListCopyWindowInfo, CGWindowListOption};
 
 /// A window that shows on a screen, in points from the top left corner of
 /// the main screen.
@@ -75,6 +75,14 @@ pub fn windows() -> Vec<OnScreen> {
             read(info)
         })
         .collect()
+}
+
+/// Where the mouse pointer is, in points from the top left corner of the
+/// main screen, like [`windows`]. Needs no permission.
+pub fn pointer() -> Option<(f64, f64)> {
+    let event = CGEvent::new(None)?;
+    let point = CGEvent::location(Some(&event));
+    Some((point.x, point.y))
 }
 
 // ------------------------------------------------------------ microphones

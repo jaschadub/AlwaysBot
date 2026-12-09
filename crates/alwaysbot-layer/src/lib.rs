@@ -3,8 +3,9 @@
 //!
 //! - Linux: putting a GTK window on a Wayland desktop's overlay layer
 //!   ([`make_layer`], [`move_to`]).
-//! - macOS: where the other windows on the screen are ([`macos::windows`]),
-//!   and which programs record from a microphone ([`macos::recording`]).
+//! - macOS: where the other windows on the screen are ([`macos::windows`])
+//!   and the pointer ([`macos::pointer`]), and which programs record from a
+//!   microphone ([`macos::recording`]).
 
 #[cfg(target_os = "linux")]
 mod wayland;
