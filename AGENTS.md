@@ -384,7 +384,12 @@ Check current model listings before changing the default; they move fast.
   hover in a `.float` wrapper with `ground` parts left outside it.
   `ui/character.js` (`stateFor`, `showState`) plays them on the same
   translate/rotate/scale properties as moves; the state comes from the
-  face's mood (listening, thinking) and `talking`.
+  face's mood (listening, thinking) and `talking`. Every built-in and
+  store character must have all three looks (`StatesFile::missing`; the
+  built-in test and the store's index refuse packs without them); a user's
+  own pack still loads without. Besides, `placeCues` in `ui/character.js`
+  draws AlwaysBot's own signs for every pack (sound arcs while listening,
+  dots while working; `pet.css` shows them by mood).
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and

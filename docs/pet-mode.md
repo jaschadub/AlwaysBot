@@ -106,9 +106,12 @@ spin, bounce, wiggle and wink work with the whole body too. Characters also
 have signature moves of their own: the robot boots up, waves and scans the
 room, Ferris pinches and shuffles, the cat pounces and stretches. Ask for
 one ("give me a wave"), type `/move wave` (or just `/move` for any), and the
-pet shows them off now and then by itself and when its mood fits. Some
-characters also show with their whole body what the bot is doing, so you
-can tell at a glance: the Orb from the character store turns mint and
+pet shows them off now and then by itself and when its mood fits. You can
+always tell what the bot is doing at a glance: sound arcs appear at both
+sides of the pet's face while it listens and three dots bounce by its head
+while it works on an answer, whatever the character. Every character also
+shows it with its whole body: a hand goes up to its ear while it listens,
+it gestures while it speaks, it taps its chin while it works. The Orb from the character store turns mint and
 spreads its ring when it listens, pink and pulsing when it speaks, and amber
 with three small orbs circling it while it works on an answer. It has no
 legs and hovers instead. The chat opens

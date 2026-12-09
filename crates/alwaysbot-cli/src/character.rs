@@ -75,6 +75,14 @@ pub fn check(folder: &Path) -> bool {
             if !looks.is_empty() {
                 println!("Its own looks while {}.", looks.join(", "));
             }
+            let missing = pack.states.missing();
+            if !missing.is_empty() {
+                println!(
+                    "No look of its own while {}. AlwaysBot's own signs still show, but the character store needs all three in {}.",
+                    missing.join(", "),
+                    alwaysbot_core::states::STATES
+                );
+            }
             if pack.states.float.is_some() {
                 println!("It floats.");
             }

@@ -1,0 +1,118 @@
+# How this character shows what the bot is doing. AlwaysBot also draws its
+# own signs beside every character (sound arcs while listening, dots while
+# working); these looks add the character's body language. Versions of
+# AlwaysBot from before state looks ignore this file.
+
+[listening]
+seconds = 1.6
+eyes = "#3ee6a8"
+
+[[listening.poses]]
+at = 0
+body = { turn = -3 }
+parts.head = { turn = -8, move = [1, 0] }
+parts.ear-left = { scale = [1.08, 1.16] }
+parts.ear-right = { scale = [1.08, 1.16] }
+parts.arm-left = { turn = 150, move = [2, -2] }
+parts.tail = { turn = 0 }
+
+[[listening.poses]]
+at = 0.5
+body = { turn = -3 }
+parts.head = { turn = -11, move = [1, 0] }
+parts.ear-left = { scale = [1.08, 1.22] }
+parts.ear-right = { scale = [1.08, 1.22] }
+parts.arm-left = { turn = 156, move = [2, -2] }
+parts.tail = { turn = -6 }
+
+[[listening.poses]]
+at = 1
+body = { turn = -3 }
+parts.head = { turn = -8, move = [1, 0] }
+parts.ear-left = { scale = [1.08, 1.16] }
+parts.ear-right = { scale = [1.08, 1.16] }
+parts.arm-left = { turn = 150, move = [2, -2] }
+parts.tail = { turn = 0 }
+
+[speaking]
+seconds = 0.6
+
+[[speaking.poses]]
+at = 0
+parts.head = { turn = 0, move = [0, 0] }
+parts.ear-left = { turn = 0 }
+parts.ear-right = { turn = 0 }
+parts.arm-right = { turn = 0 }
+parts.arm-left = { turn = 0 }
+
+[[speaking.poses]]
+at = 0.5
+ease = "out"
+body = { move = [0, -1] }
+parts.head = { turn = 3, move = [0, -2] }
+parts.ear-left = { turn = 6 }
+parts.ear-right = { turn = 6 }
+parts.arm-right = { turn = -45 }
+parts.arm-left = { turn = 25 }
+
+[[speaking.poses]]
+at = 1
+parts.head = { turn = 0, move = [0, 0] }
+parts.ear-left = { turn = 0 }
+parts.ear-right = { turn = 0 }
+parts.arm-right = { turn = 0 }
+parts.arm-left = { turn = 0 }
+
+[working]
+seconds = 1.2
+eyes = "#ffb547"
+
+[[working.poses]]
+at = 0
+body = { turn = -1.5 }
+parts.head = { turn = 7 }
+parts.ear-left = { turn = 0 }
+parts.ear-right = { turn = 0 }
+parts.arm-right = { turn = -130 }
+parts.leg-right = { turn = 0 }
+parts.tail = { turn = 14 }
+
+[[working.poses]]
+at = 0.25
+body = { turn = 0 }
+parts.head = { turn = 8 }
+parts.ear-left = { turn = -4 }
+parts.ear-right = { turn = -4 }
+parts.arm-right = { turn = -138 }
+parts.leg-right = { turn = -10 }
+parts.tail = { turn = 0 }
+
+[[working.poses]]
+at = 0.5
+body = { turn = 1.5 }
+parts.head = { turn = 9 }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = -8 }
+parts.arm-right = { turn = -130 }
+parts.leg-right = { turn = 0 }
+parts.tail = { turn = -14 }
+
+[[working.poses]]
+at = 0.75
+body = { turn = 0 }
+parts.head = { turn = 8 }
+parts.ear-left = { turn = -4 }
+parts.ear-right = { turn = -4 }
+parts.arm-right = { turn = -138 }
+parts.leg-right = { turn = -10 }
+parts.tail = { turn = 0 }
+
+[[working.poses]]
+at = 1
+body = { turn = -1.5 }
+parts.head = { turn = 7 }
+parts.ear-left = { turn = 0 }
+parts.ear-right = { turn = 0 }
+parts.arm-right = { turn = -130 }
+parts.leg-right = { turn = 0 }
+parts.tail = { turn = 14 }
