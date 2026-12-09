@@ -1370,6 +1370,12 @@ body.pet-page {
   transform: rotate(calc(var(--ear) * 60deg)) scaleY(0.8);
 }
 
+/* Hitting the side changes the face at once: an eye still fading out of
+   the swing's excited look read as a bigger, pink-eyed pet stuck to it. */
+#pet:is(.act-splat, .act-slide) .eye {
+  transition: none;
+}
+
 /* Thrown into the side: the splat, then a slow slide down it, still
    flattened, with a little wobble. */
 #pet.act-slide .rig {

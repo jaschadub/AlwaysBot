@@ -123,7 +123,15 @@
       return;
     }
     frames.push(frame);
-    if (frames.length > 4) frames.shift();
+    // Drop the oldest place first, but keep the newest of each size: a
+    // window that is slow to change size (a stunt ending while the pet
+    // goes on moving) is still found by its size, however many places
+    // came since.
+    while (frames.length > 4) {
+      const sameSize = (a, b) => a.width === b.width && a.height === b.height;
+      const old = frames.findIndex((f, i) => frames.slice(i + 1).some((g) => sameSize(f, g)));
+      frames.splice(old >= 0 && frames.length <= 6 ? old : 0, 1);
+    }
   }
 
   // How far a frame's size is from the window's: a desktop with a

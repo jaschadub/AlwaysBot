@@ -203,6 +203,9 @@ const CHUTE_LINE: f64 = 1.6;
 const CHUTE_SWAY: f64 = 0.2;
 /// One sway there and back, in steps.
 const CHUTE_SWAY_STEPS: f64 = 2.6 * STEPS_PER_SECOND as f64;
+/// How far the breeze may carry the canopy from where the pet was let go,
+/// in pet widths.
+const CHUTE_DRIFT: f64 = 1.5;
 /// The open canopy's width, in pet widths, and its height, in its widths.
 const CANOPY_WIDTH: f64 = 1.6;
 const CANOPY_HEIGHT: f64 = 0.45;
@@ -482,6 +485,9 @@ struct Chute {
     phase: f64,
     /// A little breeze, in pixels a second.
     wind: f64,
+    /// How far the breeze may carry the canopy, either way.
+    from: f64,
+    to: f64,
 }
 
 /// The parachute, for drawing.
@@ -611,6 +617,9 @@ pub struct Pet {
     chute: Option<Chute>,
     /// Steps left of looking dazed after hitting the side of the screen.
     dazed: u32,
+    /// All the room the parachute, or the slide down the side after the
+    /// rope swing, takes, so the window can stay still over it.
+    stage: Option<Rect>,
     /// How much bigger than its pack's own size the pet is drawn (see
     /// [`Pet::set_scale`]). Its own speeds grow with it.
     scale: f64,
@@ -656,6 +665,7 @@ impl Pet {
             released: false,
             chute: None,
             dazed: 0,
+            stage: None,
             scale: 1.0,
         }
     }
@@ -824,7 +834,9 @@ impl Pet {
                 .map(|chute| self.chute_view(chute)),
             tilt,
             size: self.size,
-            stage: rope.map(|rope| rope.stage),
+            stage: rope.map(|rope| rope.stage).or(self
+                .stage
+                .filter(|_| matches!(self.act, Act::Parachute | Act::Slide))),
         }
     }
 
@@ -927,6 +939,7 @@ impl Pet {
         self.act = Act::Held;
         self.rope = None;
         self.chute = None;
+        self.stage = None;
         self.drift = 0.0;
         self.dazed = 0;
         self.released = false;
@@ -993,12 +1006,28 @@ impl Pet {
         }
         let released = std::mem::take(&mut self.released);
         if released && self.act == Act::Fall && self.wants_parachute(scene, mind) {
-            self.chute = Some(Chute {
+            let half = self.size.width / 2.0;
+            let room = CHUTE_DRIFT * self.size.width;
+            let chute = Chute {
                 x: self.x,
                 steps: 0,
                 phase: 0.0,
                 wind: f64::from(self.between(0, 30)) - 15.0,
+                from: (self.x - room).max(half),
+                to: (self.x + room).min((scene.width - half).max(half)),
+            };
+            // One still window over all the way down: a window moved every
+            // step lags behind the page, and the pet stutters as it sinks.
+            let view = self.chute_view(Chute {
+                steps: CHUTE_FREE_STEPS + CHUTE_OPEN_STEPS,
+                ..chute
             });
+            let aside = f64::from(view.aside);
+            let left = (chute.from - aside).max(0.0);
+            let right = (chute.to + aside).min(scene.width);
+            let top = (self.y - f64::from(view.above)).max(0.0);
+            self.stage = Some(Rect::new(left, top, right - left, scene.height - top));
+            self.chute = Some(chute);
             self.act = Act::Parachute;
         }
         match self.act {
@@ -1017,6 +1046,7 @@ impl Pet {
         self.goal = None;
         self.rope = None;
         self.chute = None;
+        self.stage = None;
         self.drift = 0.0;
         self.drop_from = self.y;
         self.act = Act::Fall;
@@ -1058,6 +1088,7 @@ impl Pet {
         self.fall_speed = 0.0;
         self.drift = 0.0;
         self.chute = None;
+        self.stage = None;
         let proud = self.liveliness.pick([15, 25, 35, 45, 55]);
         let big = self.y - self.drop_from >= BIG_DROP;
         if self.dazed > 0 {
@@ -1101,7 +1132,7 @@ impl Pet {
         let open = Self::chute_open(chute);
         chute.phase += std::f64::consts::TAU / CHUTE_SWAY_STEPS * open;
         let half = self.size.width / 2.0;
-        chute.x = (chute.x + chute.wind * open * STEP).clamp(half, (scene.width - half).max(half));
+        chute.x = (chute.x + chute.wind * open * STEP).clamp(chute.from, chute.to.max(chute.from));
         let line = self.chute_line(open);
         self.x = (chute.x + line * self.chute_angle(chute).sin())
             .clamp(half, (scene.width - half).max(half));
@@ -1330,7 +1361,8 @@ impl Pet {
         let margin = self.size.height;
         let left = (low - margin).max(0.0);
         let right = (high + margin).min(scene.width);
-        let bottom = (self.y.max(anchor.1 + length) + 4.0).min(scene.height);
+        // Down to the bottom, for the slide down the far side at the end.
+        let bottom = scene.height;
         self.rope = Some(Rope {
             anchor,
             length,
@@ -1395,7 +1427,10 @@ impl Pet {
             _ => {
                 self.left = self.left.saturating_sub(1);
                 if self.left == 0 {
-                    // Slide down the side, as after a hard throw.
+                    // Slide down the side, as after a hard throw, with the
+                    // window as it was until the pet is down: a window that
+                    // changed size at the side lagged behind the page.
+                    self.stage = Some(rope.stage);
                     self.rope = None;
                     self.act = Act::Slide;
                     self.dazed = DAZED_STEPS;
@@ -2017,7 +2052,8 @@ mod tests {
                 assert!(view.rope.is_none());
             }
             if view.act == "slide" {
-                assert!(view.stage.is_none(), "back to its small window");
+                // The window stays as it was for the swing until it is down.
+                assert_eq!(view.stage, stage, "the stage stays put");
             }
             if acts.len() > 5 && view.act != "slide" {
                 break;
