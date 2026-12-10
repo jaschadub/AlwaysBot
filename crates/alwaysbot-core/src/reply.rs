@@ -84,6 +84,8 @@ pub struct ReplyParser {
     /// The rest of the reply is shown, not spoken (after `[sources]` or a
     /// "Sources:" line).
     quiet: bool,
+    /// Note excerpts the reply cited (`[cite: N1]`), in order.
+    cited: Vec<String>,
 }
 
 impl ReplyParser {
@@ -217,9 +219,31 @@ impl ReplyParser {
         out
     }
 
+    /// The note excerpts the reply cited so far, such as `N1` (see
+    /// [`crate::notes::sources`]). The tags themselves are never said.
+    pub fn cited(&self) -> &[String] {
+        &self.cited
+    }
+
+    fn cite(&mut self, body: &str) {
+        // "twice a day [cite: N1]." reads "twice a day."
+        let kept = self.sentence.trim_end().len();
+        self.sentence.truncate(kept);
+        for id in crate::notes::sources::cited_ids(body) {
+            if !self.cited.contains(&id) {
+                self.cited.push(id);
+            }
+        }
+    }
+
     fn feed_tag(&mut self, body: &str, out: &mut Vec<ReplyEvent>) -> bool {
         if let Ok(mood) = body.parse::<Mood>() {
             out.push(ReplyEvent::Mood(mood));
+            return true;
+        }
+        // A bare excerpt id, such as [N1] or [N1, N2], cites it too.
+        if body.split(',').all(crate::notes::sources::is_excerpt_id) {
+            self.cite(body);
             return true;
         }
         if ["sources", "source", "links"]
@@ -241,6 +265,10 @@ impl ReplyParser {
             if !value.is_empty() {
                 out.push(ReplyEvent::Shown(value.to_string()));
             }
+            return true;
+        }
+        if key.eq_ignore_ascii_case("cite") {
+            self.cite(value);
             return true;
         }
         if key.eq_ignore_ascii_case("remember") {
@@ -781,5 +809,22 @@ mod tests {
     fn spoken_text_drops_tags() {
         let events = parse_all("[sad] Oh no. [remember: x] Sorry!");
         assert_eq!(spoken_text(&events), "Oh no. Sorry!");
+    }
+
+    #[test]
+    fn cited_notes_are_collected_and_never_said() {
+        let mut parser = ReplyParser::new();
+        let mut events = parser.push("[happy] Feed it twice a day [cite: N2, n1]. ");
+        events.extend(parser.push("Bake it hot [N3]. [N1] [n 4]"));
+        events.extend(parser.finish());
+        assert_eq!(parser.cited(), ["N2", "N1", "N3"]);
+        assert_eq!(
+            spoken_text(&events),
+            "Feed it twice a day. Bake it hot. [n 4]"
+        );
+        let mut parser = ReplyParser::new();
+        parser.push("[happy] Nothing cited.");
+        parser.finish();
+        assert!(parser.cited().is_empty());
     }
 }

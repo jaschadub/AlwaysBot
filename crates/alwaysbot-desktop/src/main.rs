@@ -979,6 +979,7 @@ fn main() {
             sheet::sheet_pin,
             sheet::sheet_save,
             sheet::sheet_open_link,
+            sheet::open_note_link,
             chat_commands,
             answer,
             music_button,
