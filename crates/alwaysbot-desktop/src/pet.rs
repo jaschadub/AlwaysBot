@@ -78,9 +78,6 @@ const PAGE_LOAD: Duration = Duration::from_secs(1);
 /// whether or not the page said it was done: a little more than the puff
 /// takes (`magic-vanish` in pet.css).
 pub const VANISH_LONGEST: Duration = Duration::from_millis(1300);
-/// How long the pet takes to vanish in its puff before it goes to another
-/// monitor (`magic-vanish` in pet.css, which the page plays for "leave").
-const LEAVE: Duration = Duration::from_millis(950);
 
 /// Where the pet's window is on the screen and how big, in whole logical
 /// pixels.
@@ -254,8 +251,6 @@ enum Magic {
     Appear(Instant),
     /// The app is quitting: the pet vanishes in a puff and moves no more.
     Vanish,
-    /// The pet vanishes in a puff to go to another monitor, at this time.
-    Leave(Instant),
 }
 
 /// What the pet's thread hears about.
@@ -1000,8 +995,8 @@ impl Roaming {
     }
 
     /// Follows `[pet] monitor` and `workspace` where the desktop says
-    /// where its monitors are (Hyprland): plans a move to another monitor,
-    /// in a puff when puffs are on, and hides the pet while another
+    /// where its monitors are (Hyprland): moves it to another monitor at
+    /// once and with no animation, and hides the pet while another
     /// workspace than its own is shown.
     fn place_on_outputs(&mut self) {
         let Some(found) = self.desk.as_ref().map(|desk| desk.outputs()) else {
@@ -1017,12 +1012,11 @@ impl Roaming {
         let free = self.mind() == Mind::Free && !held && self.magic.is_none();
         let first = self.placement.current.is_none();
         let now = Instant::now();
-        let decision = self.placement.decide(&found, now, free);
+        let decision = self.placement.decide(&found, free);
         self.away = decision.away;
         let Some(target) = decision.move_to else {
             return;
         };
-        let showing = self.shown.as_ref().is_some_and(|shown| !shown.pet.hidden);
         if first && target.focused && !std::mem::take(&mut self.remap) {
             // A new layer window opens on the focused monitor already.
             self.placement.moved(&target.name, target.workspace);
@@ -1031,16 +1025,11 @@ impl Roaming {
             }
             return;
         }
-        if first || decision.urgent || !self.puffs() || !showing {
-            self.moving = Some((target, now));
-        } else {
-            self.magic_take += 1;
-            self.magic = Some(Magic::Leave(now + LEAVE));
-            self.moving = Some((target, now + LEAVE));
-        }
+        // Desktop switches are always seamless: no puff, no wait.
+        self.moving = Some((target, now));
     }
 
-    /// The monitor the pet should go to now, once its puff is over.
+    /// The monitor the pet should go to now.
     fn due_move(&self, now: Instant) -> Option<Output> {
         self.moving
             .as_ref()
@@ -1048,10 +1037,11 @@ impl Roaming {
             .map(|(output, _)| output.clone())
     }
 
-    /// The pet's window is on `output` now: the pet starts afresh there,
-    /// dropping in as it does when it starts, in a puff when it left in one.
+    /// The pet's window is on `output` now: the pet stands on its floor at
+    /// once, as far along as it was, with no drop and no puff, so a desktop
+    /// switch is seamless.
     fn arrived(&mut self, output: &Output) {
-        let left_in_a_puff = matches!(self.magic, Some(Magic::Leave(_)));
+        let share = self.pet.as_ref().map(|pet| pet.share_of(&self.scene));
         self.moving = None;
         self.placement.moved(&output.name, output.workspace);
         if let Some(desk) = self.desk.as_mut() {
@@ -1060,16 +1050,11 @@ impl Roaming {
         self.scene.width = output.width;
         self.scene.height = output.height;
         self.scene.windows.clear();
-        self.pet = None;
+        if let (Some(pet), Some(share)) = (self.pet.as_mut(), share) {
+            pet.settle_on(&self.scene, share);
+        }
         self.shown = None;
         self.shape = None;
-        self.magic = if left_in_a_puff && self.puffs() {
-            Some(self.start_appearing(Instant::now()))
-        } else if left_in_a_puff {
-            None
-        } else {
-            self.magic
-        };
         if debugging() {
             eprintln!(
                 "Pet mode debug: now on monitor {} ({}x{})",
@@ -1093,7 +1078,6 @@ impl Roaming {
             Magic::Waiting(_) => return None,
             Magic::Appear(_) => "appear",
             Magic::Vanish => "vanish",
-            Magic::Leave(_) => "leave",
         };
         Some(MagicView {
             kind,
@@ -1124,8 +1108,6 @@ impl Roaming {
                 told
             }
             Some(Magic::Vanish) => told,
-            // Stands still in its puff; the move happens when it is over.
-            Some(Magic::Leave(_)) => told,
         }
     }
 
@@ -1831,7 +1813,7 @@ mod tests {
     }
 
     #[test]
-    fn the_pet_goes_to_the_focused_monitor_in_a_puff_and_appears_there() {
+    fn the_pet_is_simply_there_on_the_focused_monitor_with_no_puff_or_wait() {
         let (mut roaming, shared) = on_two_monitors();
         assert_eq!(roaming.placement.current.as_deref(), Some("eDP-1"));
         assert!(
@@ -1844,24 +1826,17 @@ mod tests {
             monitors[1].focused = true;
         }
         roaming.look();
-        assert!(roaming.moving.is_none(), "a glance moves nothing");
-        std::thread::sleep(outputs::FOLLOW_AFTER);
-        roaming.look();
         let shown = show(&mut roaming);
-        assert_eq!(shown.magic.map(|m| m.kind), Some("leave"));
-        assert!(
-            roaming.held_by_magic(Instant::now()),
-            "it stands still in its puff"
-        );
-        assert!(roaming.due_move(Instant::now()).is_none());
+        assert_eq!(shown.magic, None, "no puff for a desktop switch");
         let output = roaming
-            .due_move(Instant::now() + LEAVE)
-            .expect("goes once the puff is over");
+            .due_move(Instant::now())
+            .expect("it goes at once, with no wait");
         roaming.arrived(&output);
         assert_eq!(roaming.placement.current.as_deref(), Some("DP-1"));
         assert_eq!((roaming.scene.width, roaming.scene.height), (1280.0, 720.0));
         let shown = show(&mut roaming);
-        assert_eq!(shown.magic.map(|m| m.kind), Some("appear"));
+        assert_eq!(shown.magic, None, "and none when it is there");
+        assert_ne!(shown.pet.act, "fall", "it stands, it does not drop in");
     }
 
     #[test]
