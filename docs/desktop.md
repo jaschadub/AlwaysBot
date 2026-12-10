@@ -21,6 +21,13 @@ tricks, driven by the same behavior as the terminal face.
 - Short answers come on a card the face holds up; long ones, such as a
   summary, open on the [Info Sheet](pet-mode.md) next to it.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
+- To make the face larger or smaller, drag the small corner at the bottom
+  right of the head (it shows with the buttons), or hold Ctrl and turn the
+  mouse wheel over the face. The whole face scales, from three quarters of
+  its usual size to two and a half times, and is drawn sharp at every size.
+  With the chat open, the corner at the bottom right of the chat sets its
+  width and height. Double-click either corner for the usual size. Both
+  sizes are remembered (in `face-size` in AlwaysBot's folder).
 - The tray icon brings it back, opens the chat, switches do-not-disturb, the
   microphone and a [private conversation](memory.md#private-conversation),
   finds a model on this computer (the [first start](install.md#first-start)
