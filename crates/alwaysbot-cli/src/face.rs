@@ -94,6 +94,8 @@ pub struct App {
     wake_phrase: String,
     /// Whether a tool call waits for the user's answer.
     asking: bool,
+    /// The character's own moves; any other move is not claimed.
+    moves: Vec<String>,
 }
 
 impl App {
@@ -109,7 +111,13 @@ impl App {
             dnd: None,
             wake_phrase: String::new(),
             asking: false,
+            moves: Vec::new(),
         }
+    }
+
+    /// The character's own moves, the only ones the face claims.
+    pub fn set_moves(&mut self, moves: &[String]) {
+        self.moves = moves.to_vec();
     }
 
     /// Sets why do-not-disturb is active, or `None` when it is off.
@@ -313,7 +321,11 @@ impl App {
                     last.text.push_str(&clean(text));
                 }
             }
-            ReplyEvent::Move(what) => self.note(format!("{} does a {what}", self.name)),
+            // Only a move the character has is claimed.
+            ReplyEvent::Move(what) if self.moves.contains(what) => {
+                self.note(format!("{} does a {what}", self.name))
+            }
+            ReplyEvent::Move(_) => {}
         }
     }
 
@@ -737,6 +749,7 @@ where
     B::Error: Send + Sync + 'static,
 {
     let mut app = App::new(&config.bot.name);
+    app.set_moves(&config.bot.moves);
     let wake_phrase = config.bot.wake_phrase();
     let dnd = dnd_reason(paths, config);
     if let Some(link) = voice.as_mut() {
@@ -1540,6 +1553,18 @@ mod tests {
         assert!(app.expanded);
         app.handle_key(key(KeyCode::Esc));
         assert!(!app.expanded);
+    }
+
+    #[test]
+    fn only_the_characters_own_moves_are_claimed() {
+        let mut app = App::new("Pixel");
+        app.on_reply(&ReplyEvent::Move("xyzzy".to_string()));
+        assert!(app.transcript.is_empty());
+        app.set_moves(&["kick".to_string()]);
+        app.on_reply(&ReplyEvent::Move("kick".to_string()));
+        app.on_reply(&ReplyEvent::Move("xyzzy".to_string()));
+        assert_eq!(app.transcript.len(), 1);
+        assert!(app.transcript[0].text.contains("does a kick"));
     }
 
     #[test]
