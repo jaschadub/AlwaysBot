@@ -416,11 +416,11 @@ pub fn plan(api: &NewApi) -> Result<Plan> {
     })
 }
 
-fn manifest_path(project: &Path, name: &str) -> PathBuf {
+pub(crate) fn manifest_path(project: &Path, name: &str) -> PathBuf {
     project.join("tools").join(format!("{name}.clad.toml"))
 }
 
-fn read_project(project: &Path) -> Result<DocumentMut> {
+pub(crate) fn read_project(project: &Path) -> Result<DocumentMut> {
     let path = project.join("symbiont.toml");
     let text = fs::read_to_string(&path).with_context(|| {
         format!(
@@ -432,7 +432,7 @@ fn read_project(project: &Path) -> Result<DocumentMut> {
         .with_context(|| format!("{} is not valid TOML", path.display()))
 }
 
-fn write_project(project: &Path, document: &DocumentMut) -> Result<()> {
+pub(crate) fn write_project(project: &Path, document: &DocumentMut) -> Result<()> {
     let path = project.join("symbiont.toml");
     fs::write(&path, document.to_string())
         .with_context(|| format!("could not write {}", path.display()))
@@ -509,7 +509,7 @@ pub fn share_vaults(project: &Path, vaults: &[Vault]) -> Result<bool> {
     Ok(true)
 }
 
-fn child<'a>(table: &'a mut Table, key: &str) -> &'a mut Table {
+pub(crate) fn child<'a>(table: &'a mut Table, key: &str) -> &'a mut Table {
     let item = table.entry(key).or_insert_with(|| {
         let mut table = Table::new();
         table.set_implicit(true);

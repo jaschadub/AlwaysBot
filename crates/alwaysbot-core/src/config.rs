@@ -43,6 +43,8 @@ pub struct Config {
     pub dnd: DndConfig,
     pub memory: MemoryConfig,
     pub voice: VoiceConfig,
+    /// Looking things up on the web (`alwaysbot search`).
+    pub search: crate::web::SearchConfig,
 }
 
 /// Who the bot is.

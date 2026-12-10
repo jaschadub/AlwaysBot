@@ -139,11 +139,15 @@ pub fn apply(project: &Path, preset: Preset) -> Result<Vec<String>, PermissionsE
 }
 
 /// Whether a manifest describes a tool that changes something: a web call
-/// with any method but GET or HEAD.
+/// with any method but GET or HEAD, except the searches that are sent with
+/// POST but only read (`web::READ_ONLY_POSTS`).
 pub fn changes_things(manifest: &DocumentMut) -> bool {
-    manifest
-        .get("http")
-        .and_then(|http| http.get("method"))
+    let http = manifest.get("http");
+    let url = http.and_then(|http| http.get("url")).and_then(Item::as_str);
+    if url.is_some_and(|url| crate::web::READ_ONLY_POSTS.contains(&url)) {
+        return false;
+    }
+    http.and_then(|http| http.get("method"))
         .and_then(Item::as_str)
         .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"))
 }
@@ -302,6 +306,20 @@ mod tests {
         let locked = rules(Preset::Locked.policy());
         assert_eq!(locked.len(), 2);
         assert!(locked.iter().all(|rule| !rule.contains("tool_call")));
+    }
+
+    #[test]
+    fn searches_sent_with_post_only_read() {
+        let manifest = |url: &str| {
+            format!("[tool]\nname = \"search\"\n\n[http]\nmethod = \"POST\"\nurl = \"{url}\"\n")
+                .parse::<DocumentMut>()
+                .unwrap()
+        };
+        for url in crate::web::READ_ONLY_POSTS {
+            assert!(!changes_things(&manifest(url)), "{url}");
+        }
+        assert!(changes_things(&manifest("https://api.tavily.com/search/x")));
+        assert!(changes_things(&manifest("https://example.com/search")));
     }
 
     #[test]
