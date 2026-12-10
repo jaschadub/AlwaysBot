@@ -9,7 +9,6 @@ mod doctor;
 mod doctor_fix;
 mod echotest;
 mod face;
-mod gog;
 mod hearbench;
 mod lookup;
 mod mcp;
@@ -237,17 +236,12 @@ enum Command {
         #[command(subcommand)]
         action: SearchAction,
     },
-    /// Calendar and mail for a Google account, read through gog
-    Google {
-        #[command(subcommand)]
-        action: gog::GoogleAction,
-    },
     /// Programs on this computer that speak MCP: add them, turn tools on
     Mcp {
         #[command(subcommand)]
         action: mcp::McpAction,
     },
-    /// Run AlwaysBot's bridge for calendar, mail and MCP tools (started by
+    /// Run AlwaysBot's bridge for MCP tools (started by
     /// `alwaysbot symbiont up` when something is turned on)
     Bridge {
         /// Stop when this process ends
@@ -1721,16 +1715,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 lookup::serve(&paths, &config, with_parent).await?
             }
         },
-        Command::Google { action } => {
-            let symbiont = &config.brain.symbiont;
-            let mut reserved: Vec<u16> = [&symbiont.url, &symbiont.api_url]
-                .into_iter()
-                .filter_map(|url| runtime::port_of(url))
-                .collect();
-            // The web helper's port is taken too.
-            reserved.push(config.search.helper_port);
-            gog::command(&paths, &paths.symbiont(), &reserved, action)?
-        }
+        Command::Approvals { action } => approvals(&config, action).await?,
         Command::Mcp { action } => {
             let symbiont = &config.brain.symbiont;
             let reserved = [

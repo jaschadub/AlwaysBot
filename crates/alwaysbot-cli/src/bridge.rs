@@ -1,9 +1,8 @@
-//! AlwaysBot's bridge: a small web server on 127.0.0.1 that runs calendar
-//! and mail reads through gog and calls local MCP servers, on behalf of
-//! Symbiont tools.
+//! AlwaysBot's bridge: a small web server on 127.0.0.1 that calls local
+//! MCP servers on behalf of Symbiont tools.
 //!
 //! Symbiont runs command tools in its sandbox, with no network, no home
-//! folder and no session bus, so a program that needs the keyring (gog) or a
+//! folder and no session bus, so a program that needs the keyring or a
 //! desktop app (a mail app's MCP server) cannot run there. Its web tools can
 //! reach one exact loopback address, though, with a key from the
 //! environment. So each of these tools is a GET to this bridge, with the
@@ -22,13 +21,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use alwaysbot_core::symbiont_env;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::gog;
 use crate::mcp;
 use crate::paths::Paths;
 
@@ -48,10 +46,10 @@ const MAX_HEAD: usize = 16 * 1024;
 /// same for such tools by itself; this says it in policy too.
 pub const POLICY_FILE: &str = "policies/alwaysbot-tools.cedar";
 const POLICY: &str = "\
-// Written by AlwaysBot for calendar, mail and local MCP tools.
+// Written by AlwaysBot for local MCP tools.
 //
-// A tool marked risk_tier = \"high\" or \"critical\" (mail search, a local
-// program's tool that may send, change or delete) never runs without your
+// A tool marked risk_tier = \"high\" or \"critical\" (a local program's
+// tool that may send, change or delete) never runs without your
 // yes for that exact call, whichever permissions preset is on. The presets
 // leave this file alone; delete it only together with those tools.
 
@@ -64,10 +62,6 @@ unless { context has has_human_approval && context.has_human_approval == true };
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub port: u16,
-    pub calendar: bool,
-    pub mail: bool,
-    /// The Google account gog uses, when the user named one.
-    pub account: Option<String>,
     pub servers: BTreeMap<String, mcp::Server>,
 }
 
@@ -75,9 +69,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             port: DEFAULT_PORT,
-            calendar: false,
-            mail: false,
-            account: None,
             servers: BTreeMap::new(),
         }
     }
@@ -100,7 +91,6 @@ impl Settings {
 
     pub fn parse(text: &str) -> Result<Self> {
         let value: Value = serde_json::from_str(text)?;
-        let flag = |key: &str| value.pointer(key).and_then(Value::as_bool).unwrap_or(false);
         let mut servers = BTreeMap::new();
         for (name, server) in value
             .get("mcp")
@@ -119,12 +109,6 @@ impl Settings {
                 .and_then(|p| u16::try_from(p).ok())
                 .filter(|p| *p >= 1024)
                 .unwrap_or(DEFAULT_PORT),
-            calendar: flag("/google/calendar"),
-            mail: flag("/google/mail"),
-            account: value
-                .pointer("/google/account")
-                .and_then(Value::as_str)
-                .map(str::to_string),
             servers,
         })
     }
@@ -137,7 +121,6 @@ impl Settings {
             .collect();
         json!({
             "port": self.port,
-            "google": {"calendar": self.calendar, "mail": self.mail, "account": self.account},
             "mcp": servers,
         })
     }
@@ -159,7 +142,7 @@ impl Settings {
 
     /// Whether the bridge has anything to serve.
     pub fn anything_on(&self) -> bool {
-        self.calendar || self.mail || self.servers.values().any(|s| !s.tools.is_empty())
+        self.servers.values().any(|s| !s.tools.is_empty())
     }
 }
 
@@ -212,90 +195,16 @@ pub fn scrub_environment(command: &mut Command) {
     }
 }
 
-/// What a program printed, cut off at a limit.
-#[derive(Debug, Default)]
-pub struct Output {
-    pub status_ok: bool,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-}
-
-/// Runs a program with explicit arguments (never a shell), no input, a
-/// scrubbed environment, a time limit and a cap on what it may print.
-pub fn run_program(argv: &[String], timeout: Duration, max: usize) -> Result<Output> {
-    let (program, args) = argv.split_first().context("nothing to run")?;
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    scrub_environment(&mut command);
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("could not start `{program}`"))?;
-    let capture = |stream: Option<Box<dyn Read + Send>>, cap: usize| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(stream) = stream {
-                let _ = stream.take(cap as u64).read_to_end(&mut bytes);
-            }
-            bytes
-        })
-    };
-    let stdout = capture(child.stdout.take().map(|s| Box::new(s) as _), max);
-    let stderr = capture(child.stderr.take().map(|s| Box::new(s) as _), 8192);
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        if let Some(status) = child.try_wait()? {
-            break Some(status);
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
-            break None;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    };
-    let output = Output {
-        status_ok: status.is_some_and(|s| s.success()),
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    };
-    if status.is_none() {
-        bail!(
-            "`{program}` took longer than {} s and was stopped",
-            timeout.as_secs()
-        );
-    }
-    Ok(output)
-}
-
 /// What the bridge does for a request, behind a trait so tests can stand in
-/// for gog and MCP servers.
+/// for MCP servers.
 pub trait Backend {
-    fn gog(&self, argv: &[String]) -> Result<Vec<u8>, String>;
     fn mcp(&self, server: &mcp::Server, tool: &str, arguments: Value) -> Result<Value, String>;
 }
 
-/// The real thing: runs gog and talks to MCP servers.
+/// The real thing: talks to MCP servers.
 pub struct Live;
 
 impl Backend for Live {
-    fn gog(&self, argv: &[String]) -> Result<Vec<u8>, String> {
-        let output = run_program(argv, Duration::from_secs(40), 4 * 1024 * 1024)
-            .map_err(|e| e.to_string())?;
-        if !output.status_ok {
-            let said = String::from_utf8_lossy(&output.stderr);
-            let first = said
-                .lines()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("no reason given");
-            return Err(format!("gog failed: {}", mcp::clean(first, 300)));
-        }
-        Ok(output.stdout)
-    }
-
     fn mcp(&self, server: &mcp::Server, tool: &str, arguments: Value) -> Result<Value, String> {
         mcp::call(server, tool, arguments).map_err(|e| format!("{e:#}"))
     }
@@ -362,40 +271,9 @@ pub fn answer(
     if request.method != "GET" {
         return refuse(405, "only GET");
     }
-    match request.path.as_str() {
-        "/gog/calendar_events" => {
-            if !settings.calendar {
-                return refuse(
-                    403,
-                    "the calendar is turned off (`alwaysbot google connect calendar`)",
-                );
-            }
-            let argv = match gog::calendar_argv(settings.account.as_deref(), &request.query) {
-                Ok(argv) => argv,
-                Err(e) => return refuse(400, &e),
-            };
-            match backend.gog(&argv) {
-                Ok(out) => (200, gog::shape_calendar(&out)),
-                Err(e) => refuse(502, &e),
-            }
-        }
-        "/gog/mail_search" => {
-            if !settings.mail {
-                return refuse(403, "mail is turned off (`alwaysbot google connect mail`)");
-            }
-            let argv = match gog::mail_argv(settings.account.as_deref(), &request.query) {
-                Ok(argv) => argv,
-                Err(e) => return refuse(400, &e),
-            };
-            match backend.gog(&argv) {
-                Ok(out) => (200, gog::shape_mail(&out)),
-                Err(e) => refuse(502, &e),
-            }
-        }
-        path => match path.strip_prefix("/mcp/") {
-            Some(name) => call_mcp(name, request, settings, backend),
-            None => refuse(404, "no such tool"),
-        },
+    match request.path.strip_prefix("/mcp/") {
+        Some(name) => call_mcp(name, request, settings, backend),
+        None => refuse(404, "no such tool"),
     }
 }
 
@@ -483,7 +361,7 @@ pub fn serve(paths: &Paths, project: &Path, parent: Option<u32>) -> Result<()> {
     let token = symbiont_env::lookup_in(project, TOKEN_ENV, TOKEN_ENV).with_context(|| {
         format!(
             "the bridge has no token yet; turn something on first \
-             (`alwaysbot google connect calendar` or `alwaysbot mcp enable`), which puts \
+             (`alwaysbot mcp enable`), which puts \
              {TOKEN_ENV} in {}",
             symbiont_env::env_file(project).display()
         )
@@ -549,7 +427,7 @@ pub fn start_beside_runtime(paths: &Paths) -> Result<()> {
         .spawn()
         .context("could not start AlwaysBot's bridge")?;
     println!(
-        "  started AlwaysBot's bridge on 127.0.0.1:{} for calendar, mail and MCP tools",
+        "  started AlwaysBot's bridge on 127.0.0.1:{} for MCP tools",
         settings.port
     );
     Ok(())
@@ -562,16 +440,10 @@ mod tests {
 
     #[derive(Default)]
     struct Stand {
-        ran: RefCell<Vec<Vec<String>>>,
         called: RefCell<Vec<(String, Value)>>,
     }
 
     impl Backend for Stand {
-        fn gog(&self, argv: &[String]) -> Result<Vec<u8>, String> {
-            self.ran.borrow_mut().push(argv.to_vec());
-            Ok(br#"{"events": [], "messages": []}"#.to_vec())
-        }
-
         fn mcp(&self, _: &mcp::Server, tool: &str, arguments: Value) -> Result<Value, String> {
             self.called.borrow_mut().push((tool.to_string(), arguments));
             Ok(json!({"content": [{"type": "text", "text": "ok"}]}))
@@ -586,10 +458,7 @@ mod tests {
     }
 
     fn settings() -> Settings {
-        let mut settings = Settings {
-            calendar: true,
-            ..Settings::default()
-        };
+        let mut settings = Settings::default();
         let mut server = mcp::Server {
             command: vec!["mail-mcp".into()],
             ..mcp::Server::default()
@@ -657,25 +526,6 @@ mod tests {
     }
 
     #[test]
-    fn calendar_and_mail_are_separate_switches() {
-        let stand = Stand::default();
-        let mut s = settings();
-        let calendar = get("/gog/calendar_events?from=2026-12-10&to=2026-12-11", "k");
-        let mail = get("/gog/mail_search?query=from%3Alandlord", "k");
-        assert_eq!(answer(&calendar, "k", &s, &stand).0, 200);
-        assert_eq!(answer(&mail, "k", &s, &stand).0, 403, "mail is off");
-        s.mail = true;
-        assert_eq!(answer(&mail, "k", &s, &stand).0, 200);
-        let bad = get("/gog/calendar_events?from=tomorrow", "k");
-        assert_eq!(answer(&bad, "k", &s, &stand).0, 400);
-        s.calendar = false;
-        assert_eq!(answer(&calendar, "k", &s, &stand).0, 403);
-        let ran = stand.ran.borrow();
-        assert_eq!(ran.len(), 2, "refused requests run nothing");
-        assert_eq!(ran[1].last().map(String::as_str), Some("from:landlord"));
-    }
-
-    #[test]
     fn mcp_calls_go_through_with_typed_arguments() {
         let stand = Stand::default();
         let s = settings();
@@ -702,33 +552,6 @@ mod tests {
             Settings::parse("{\"port\": 80}").unwrap().port,
             DEFAULT_PORT
         );
-    }
-
-    #[test]
-    fn programs_run_with_limits() {
-        let out = run_program(
-            &["echo".into(), "a; rm -rf /".into()],
-            Duration::from_secs(5),
-            1024,
-        )
-        .unwrap();
-        assert!(out.status_ok);
-        assert_eq!(
-            out.stdout, b"a; rm -rf /\n",
-            "arguments are never a shell's"
-        );
-        // `yes` prints forever: the output is capped and the program ends.
-        if let Ok(capped) = run_program(&["yes".into()], Duration::from_secs(2), 100) {
-            assert!(!capped.status_ok);
-            assert_eq!(capped.stdout.len(), 100);
-        }
-        let slow = run_program(
-            &["sleep".into(), "5".into()],
-            Duration::from_millis(200),
-            10,
-        );
-        assert!(slow.unwrap_err().to_string().contains("was stopped"));
-        assert!(run_program(&["no-such-program-xyz".into()], Duration::from_secs(1), 10).is_err());
     }
 
     #[test]
