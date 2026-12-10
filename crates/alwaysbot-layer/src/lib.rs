@@ -29,6 +29,7 @@ type WithWindow = unsafe extern "C" fn(*mut c_void);
 type WithInt = unsafe extern "C" fn(*mut c_void, c_int);
 type WithTwoInts = unsafe extern "C" fn(*mut c_void, c_int, c_int);
 type WithText = unsafe extern "C" fn(*mut c_void, *const c_char);
+type WithPointer = unsafe extern "C" fn(*mut c_void, *mut c_void);
 
 struct Calls {
     is_supported: IsSupported,
@@ -41,6 +42,7 @@ struct Calls {
     /// Added in gtk-layer-shell 0.6; older versions only have
     /// `set_keyboard_interactivity`, which takes the keyboard for good.
     set_keyboard_mode: Option<WithInt>,
+    set_monitor: Option<WithPointer>,
     // Keeps the functions above valid.
     _library: Library,
 }
@@ -101,6 +103,9 @@ fn resolve(library: Library) -> Result<Calls, String> {
             set_keyboard_mode: get(b"gtk_layer_set_keyboard_mode\0")
                 .ok()
                 .map(|f| std::mem::transmute::<*const c_void, WithInt>(f)),
+            set_monitor: get(b"gtk_layer_set_monitor\0")
+                .ok()
+                .map(|f| std::mem::transmute::<*const c_void, WithPointer>(f)),
             _library: library,
         };
         Ok(calls)
@@ -166,5 +171,25 @@ pub fn move_to(window: &gtk::Window, left: i32, top: i32) -> Result<(), String> 
         (calls.set_margin)(raw, EDGE_LEFT, left);
         (calls.set_margin)(raw, EDGE_TOP, top);
     }
+    Ok(())
+}
+
+/// Puts a window made by [`make_layer`] on `monitor`; `None` leaves the
+/// choice to the desktop (the focused monitor, when it is shown). A window
+/// that shows is shown again there. Call it from the GTK thread.
+pub fn set_monitor(
+    window: &gtk::Window,
+    monitor: Option<&gtk::gdk::Monitor>,
+) -> Result<(), String> {
+    let calls = calls()?;
+    let set_monitor = calls
+        .set_monitor
+        .ok_or("this gtk-layer-shell cannot choose a monitor")?;
+    let raw = window.as_ptr().cast::<c_void>();
+    let monitor = monitor.map_or(std::ptr::null_mut(), |m| m.as_ptr().cast::<c_void>());
+    // SAFETY: as in `make_layer`; `monitor` is a live GdkMonitor owned by
+    // the display for the whole call, or null, which the library takes as
+    // "the desktop decides".
+    unsafe { set_monitor(raw, monitor) };
     Ok(())
 }

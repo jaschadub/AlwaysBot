@@ -33,7 +33,8 @@ The speech recognition built into the packages needs a processor with AVX2
 (Intel since 2013, AMD since 2015). On an older one, build from source.
 
 The packages are built by the release workflow in this repository and are
-not on a package server yet, so updates come from the releases page.
+not on a package server yet, so updates come from the releases page (see
+[Updates](#updates)).
 
 ### Experimental Mac test build
 
@@ -115,6 +116,60 @@ cosign verify-blob AlwaysBot_0.4.0-beta.2_amd64.deb \
 `Verified OK` means the file was built by that workflow from that tag and
 has not changed since. `SHA256SUMS` is signed the same way; once it is
 checked, `sha256sum -c --ignore-missing SHA256SUMS` checks the rest.
+
+## Updates
+
+AlwaysBot looks for a newer release once a day. **This contacts
+api.github.com**: one plain request for the list of releases, with
+`AlwaysBot/<version>` as its only identifying header; no account, token or
+anything about you. It keeps only the time of the last look and the newest
+version it saw, in `update.json` in its folder. To turn it off, untick "Look
+for a newer version once a day" on the settings window's Privacy tab, or
+put this in `config.toml`:
+
+```toml
+[updates]
+check = false
+```
+
+`channel = "stable"` under `[updates]` skips betas; on a beta build the
+default, `beta`, includes them (betas count as betas from their version,
+even when the release is not marked as a pre-release).
+
+When a new version is out, the bot brings you an envelope, quietly: no sound
+and no window. Open it for the version and a link to its release notes
+(shown, never read aloud). The settings window's Privacy tab says the same,
+with **Look now** and **Download and verify**:
+
+1. It works out how AlwaysBot was installed: from an AppImage, the .deb
+   package (`dpkg -S`) or the .rpm package (`rpm -qf`). Built from source or
+   from the tarball, it only shows the release page.
+2. It downloads the matching file into `~/Downloads`, with its
+   `.sigstore.json` signature.
+3. It checks the file's SHA-256 against the release's `SHA256SUMS`, then
+   its signature with
+   `cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v<version> --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>`
+   when [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+   is installed. Without cosign it says that the checksum matched but the
+   signature could not be checked. On Ubuntu, cosign's own `.deb` from
+   [its releases](https://github.com/sigstore/cosign/releases) installs with
+   `sudo apt install ./cosign_<version>_amd64.deb`.
+4. A file that fails either check is deleted, and nothing is kept.
+5. It never installs anything. It shows the command, for example:
+
+   ```sh
+   sudo apt install /home/you/Downloads/AlwaysBot_0.4.1_amd64.deb
+   ```
+
+   (`sudo dnf install …` for the .rpm; for an AppImage, `chmod +x` and a
+   move over the old file.)
+
+From a terminal:
+
+```sh
+alwaysbot update check       # look now, whatever the daily setting
+alwaysbot update download    # download, check and show the install command
+```
 
 ## From source
 

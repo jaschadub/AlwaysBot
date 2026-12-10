@@ -277,6 +277,28 @@ pet twitches its ears and glances up when a desktop notification comes,
 without a word. "What was that?" reads the newest one; while you are busy
 they are held and come as one envelope later. See
 [Clipboard, screen and notifications](context.md#noticing-notifications).
+## Monitors and workspaces
+
+On Hyprland the pet can follow you between monitors and keep to one
+workspace. Set it under "Where it lives" on the settings window's Pet tab,
+or under `[pet]` in the configuration:
+
+| Setting | What it does |
+|---|---|
+| `monitor = "follow"` (the default) | It lives on the monitor you work on, the one with the focused window and the pointer. Work on another monitor for a few seconds and it vanishes in a puff of smoke there and appears on the new one; a glance at the other screen moves nothing. It does not move while you talk to it, carry it or it answers. |
+| `monitor = "primary"` | It stays on Hyprland's first monitor. |
+| `monitor = "DP-1"` | It stays on that monitor (`hyprctl monitors` lists the names). While that monitor is unplugged it stays where it is, and goes back when it is plugged in again. |
+| `workspace = "follow"` (the default) | It shows on whichever workspace you switch to, as before. |
+| `workspace = "stay"` | It lives on the workspace it started on and keeps out of sight while another workspace is shown on its monitor. Move that workspace to another monitor and the pet goes along. |
+
+When its monitor is unplugged, the pet goes at once to one that is there.
+With puffs of smoke off (or reduced motion on in your desktop) it moves
+without the puff. Turning pet mode off and on again starts it on the
+monitor and workspace you are on now.
+
+Elsewhere (Sway, KDE Plasma, X11) the pet stays on the monitor the desktop
+put it on when it started, and shows on every workspace there; these two
+settings change nothing.
 
 ## Setting it up on Ubuntu with Hyprland
 

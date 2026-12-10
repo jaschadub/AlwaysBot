@@ -49,6 +49,13 @@ pub struct Config {
     pub screenshot: crate::screenshot::ScreenshotConfig,
     /// Notification awareness (`notices.rs`).
     pub notifications: crate::notices::NotificationsConfig,
+    /// Looking for a newer release. Left out of the file while default.
+    #[serde(skip_serializing_if = "crate::update::UpdatesConfig::is_default")]
+    pub updates: crate::update::UpdatesConfig,
+    /// Which monitor and workspace the pet lives on. Left out of the file
+    /// while default.
+    #[serde(skip_serializing_if = "crate::placement::PetConfig::is_default")]
+    pub pet: crate::placement::PetConfig,
 }
 
 /// Who the bot is.
@@ -1287,6 +1294,7 @@ impl Config {
                 "brain.symbiont.ask_seconds must be between 10 and 600".to_string(),
             ));
         }
+        self.pet.validate().map_err(ConfigError::Invalid)?;
         for hours in &self.dnd.quiet_hours {
             hours.validate().map_err(ConfigError::Invalid)?;
         }

@@ -3,6 +3,7 @@
 mod character;
 mod chat;
 mod doctor;
+mod doctor_fix;
 mod echotest;
 mod face;
 mod hearbench;
@@ -12,6 +13,7 @@ mod scaffold;
 mod setup;
 mod tools;
 mod trust;
+mod update;
 mod voice;
 
 use std::io::{IsTerminal, Write};
@@ -257,7 +259,31 @@ enum Command {
         yes: bool,
     },
     /// Check that everything the bot needs is in place
-    Doctor,
+    Doctor {
+        /// Offer to repair what can be repaired safely, asking before each
+        #[arg(long)]
+        fix: bool,
+        /// With --fix: make every repair without asking
+        #[arg(long, requires = "fix")]
+        yes: bool,
+        /// With --fix: only list the repairs, change nothing
+        #[arg(long, requires = "fix", conflicts_with = "yes")]
+        dry_run: bool,
+    },
+    /// Look for a newer AlwaysBot, or download and check it (goes online)
+    Update {
+        #[command(subcommand)]
+        action: UpdateAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum UpdateAction {
+    /// Ask GitHub whether a newer release is out
+    Check,
+    /// Download the newest release into ~/Downloads and check its checksum
+    /// and signature; shows the command that installs it
+    Download,
 }
 
 #[derive(Subcommand)]
@@ -1235,7 +1261,7 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
 async fn run(cli: Cli) -> Result<ExitCode> {
     let paths = Paths::discover()?;
     let (config, unknown) = Config::load_reporting(&paths.config())?;
-    if !matches!(cli.command, Command::Doctor) {
+    if !matches!(cli.command, Command::Doctor { .. }) {
         for key in &unknown {
             eprintln!("warning: {}", doctor::unknown_setting(key));
         }
@@ -1387,13 +1413,22 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         },
-        Command::Doctor => {
+        Command::Doctor {
+            fix: true,
+            yes,
+            dry_run,
+        } => doctor_fix::run(&paths, &config, &unknown, doctor_fix::Mode { yes, dry_run }).await?,
+        Command::Doctor { .. } => {
             let report = doctor::run(&paths, &config, &unknown).await;
             println!("{}", report.summary());
             if report.problems > 0 {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Update { action } => match action {
+            UpdateAction::Check => update::check(&paths, &config).await?,
+            UpdateAction::Download => update::download(&paths, &config).await?,
+        },
     }
     Ok(ExitCode::SUCCESS)
 }

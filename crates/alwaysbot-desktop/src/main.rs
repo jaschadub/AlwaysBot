@@ -9,6 +9,7 @@ mod engine;
 mod icon;
 mod mictest;
 mod notices;
+mod outputs;
 mod peek;
 mod pet;
 mod screen;
@@ -18,6 +19,7 @@ mod sheet;
 mod store;
 mod theme;
 mod trust;
+mod updates;
 mod voicepreview;
 
 use alwaysbot_core::paths::Paths;
@@ -450,6 +452,8 @@ fn save_settings(
         .tell(Input::Extras(pet_extras(&config)));
     app.state::<PetLink>()
         .tell(Input::Magic(config.bot.pet_puff));
+    app.state::<PetLink>()
+        .tell(Input::Placement(config.pet.clone()));
     Ok(switched)
 }
 
@@ -896,6 +900,7 @@ fn main() {
 
             let (commands_in, commands) = unbounded_channel();
             app.manage(Link(commands_in));
+            updates::watch(app.handle().clone());
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
@@ -909,6 +914,8 @@ fn main() {
                 .tell(Input::Extras(pet_extras(&config)));
             app.state::<PetLink>()
                 .tell(Input::Magic(config.bot.pet_puff));
+            app.state::<PetLink>()
+                .tell(Input::Placement(config.pet.clone()));
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -1049,6 +1056,7 @@ fn main() {
             pet::pet_chat_height,
             pet::pet_chat_height_saved,
             pet::character,
+            pet::pet_outputs,
             store::store_list,
             store::store_picture,
             store::store_try,
@@ -1062,7 +1070,10 @@ fn main() {
             trust::known_list,
             trust::known_edit,
             trust::known_delete,
-            trust::backup_now
+            trust::backup_now,
+            updates::update_status,
+            updates::update_check_now,
+            updates::update_download
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

@@ -35,6 +35,13 @@ pub trait Desk: Send {
     fn pointer(&mut self) -> Option<(f64, f64)> {
         None
     }
+    /// The monitors, as of the last look, where the desktop says
+    /// (Hyprland). Empty elsewhere.
+    fn outputs(&self) -> Vec<crate::outputs::Output> {
+        Vec::new()
+    }
+    /// Look at this monitor from now on: the pet's window was moved there.
+    fn use_output(&mut self, _name: &str) {}
 }
 
 /// For desktops that tell nothing: the pet keeps to the screen's edges.
@@ -78,6 +85,8 @@ pub struct Hyprland {
     monitor: Option<String>,
     /// That monitor's top left corner, in the desktop's layout.
     origin: Option<(f64, f64)>,
+    /// Every monitor, as of the last look.
+    outputs: Vec<crate::outputs::Output>,
 }
 
 impl Hyprland {
@@ -97,6 +106,7 @@ impl Hyprland {
             own_pid: i64::from(std::process::id()),
             monitor: None,
             origin: None,
+            outputs: Vec::new(),
         })
     }
 
@@ -115,6 +125,7 @@ impl Desk for Hyprland {
     fn look(&mut self) -> Option<Sighting> {
         let monitors: Value = serde_json::from_str(&self.ask("j/monitors").ok()?).ok()?;
         let clients: Value = serde_json::from_str(&self.ask("j/clients").ok()?).ok()?;
+        self.outputs = crate::outputs::parse_monitors(&monitors);
         let monitor = pick_monitor(&monitors, self.monitor.as_deref())?;
         if self.monitor.is_none() {
             self.monitor = monitor["name"].as_str().map(str::to_string);
@@ -127,11 +138,28 @@ impl Desk for Hyprland {
         "Hyprland"
     }
 
+    fn outputs(&self) -> Vec<crate::outputs::Output> {
+        self.outputs.clone()
+    }
+
+    fn use_output(&mut self, name: &str) {
+        self.monitor = Some(name.to_string());
+    }
+
     fn pointer(&mut self) -> Option<(f64, f64)> {
         let origin = self.origin?;
         let at: Value = serde_json::from_str(&self.ask("j/cursorpos").ok()?).ok()?;
         Some((at["x"].as_f64()? - origin.0, at["y"].as_f64()? - origin.1))
     }
+}
+
+/// Hyprland's monitors now; empty on any other desktop.
+pub fn hyprland_outputs() -> Vec<crate::outputs::Output> {
+    Hyprland::find()
+        .and_then(|hyprland| hyprland.ask("j/monitors").ok())
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .map(|monitors| crate::outputs::parse_monitors(&monitors))
+        .unwrap_or_default()
 }
 
 /// The monitor with this name, or the focused one.
@@ -651,12 +679,17 @@ mod tests {
             own_pid: 4242,
             monitor: None,
             origin: None,
+            outputs: Vec::new(),
         };
         // Where the pointer is needs the monitor's corner from a look.
         assert_eq!(desk.pointer(), None);
         let sighting = desk.look().unwrap();
         assert_eq!(sighting.windows.len(), 3);
         assert_eq!(desk.monitor.as_deref(), Some("HDMI-A-1"));
+        assert!(desk
+            .outputs()
+            .iter()
+            .any(|o| o.name == "HDMI-A-1" && o.focused));
         let origin = desk.origin.unwrap();
         assert_eq!(desk.pointer(), Some((2500.0 - origin.0, 300.0 - origin.1)));
     }

@@ -123,6 +123,31 @@
           <p class="hint">After half a minute of a busy processor, nearly full memory or heavy swap use, it sweats, fans itself and walks slower; close to full, it sits down and pants, and it wipes its brow when the load is gone. Only the totals are read, on this computer, every few seconds. Nothing about your programs, and nothing is kept or sent anywhere.</p>
         </fieldset>
         <fieldset>
+          <legend>Where it lives</legend>
+          <label for="pet_monitor">Monitor</label>
+          <input id="pet_monitor" type="text" list="pet_monitors" maxlength="64" spellcheck="false" />
+          <datalist id="pet_monitors">
+            <option value="follow">The one you work on</option>
+            <option value="primary">The first monitor</option>
+          </datalist>
+          <p class="hint">
+            "follow" goes with you: when you work on another monitor for a few seconds, the pet
+            vanishes in a puff and appears there. "primary" keeps it on the first monitor, or type a
+            monitor's name, such as DP-1 (<code>hyprctl monitors</code> lists them). Unplug its
+            monitor and it moves to one that is there.
+          </p>
+          <label for="pet_workspace">Workspaces</label>
+          <select id="pet_workspace">
+            <option value="follow">Show on every workspace</option>
+            <option value="stay">Stay on one workspace</option>
+          </select>
+          <p class="hint">
+            Staying, it lives on the workspace it started on and keeps out of sight while you look
+            at another. Monitors and workspaces are followed on Hyprland; elsewhere the pet stays where
+            the desktop put it.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend>Music and video</legend>
           <label class="check"><input id="pet_music" type="checkbox" /> Dance now and then while music plays</label>
           <p class="hint">Mixed in with what it usually does, never all the time, and it stops when the music does.</p>
@@ -438,6 +463,28 @@
             It checks the file, shows what it replaces, asks first and saves what is there now.
           </p>
         </fieldset>
+        <fieldset id="updates_box">
+          <legend>Updates</legend>
+          <label class="check"><input id="updates_check" type="checkbox" /> Look for a newer version once a day</label>
+          <p class="hint">
+            Once a day AlwaysBot asks api.github.com for its list of releases: one plain request that
+            says "AlwaysBot" and its version, and nothing about you. When a new version is out, the bot
+            brings you an envelope. Nothing is downloaded or installed unless you ask.
+          </p>
+          <label for="updates_channel">Which versions</label>
+          <select id="updates_channel">
+            <option value="beta">Betas too</option>
+            <option value="stable">Stable releases only</option>
+          </select>
+          <p class="hint" id="update_status" role="status"></p>
+          <div class="update-actions">
+            <button id="update_look" type="button" class="secondary">Look now</button>
+            <button id="update_download" type="button" hidden>Download and verify</button>
+            <button id="update_notes" type="button" class="secondary" hidden>Release notes</button>
+          </div>
+          <p class="hint" id="update_result" role="status" hidden></p>
+          <pre id="update_command" class="command" hidden></pre>
+        </fieldset>
         <fieldset>
           <legend>Do not disturb</legend>
           <label for="quiet_hours">Quiet hours, every day</label>
@@ -452,5 +499,6 @@
     </form>
     <script src="theme.js"></script>
     <script src="settings.js"></script>
+    <script src="updates.js"></script>
   </body>
 </html>
