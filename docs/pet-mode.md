@@ -1,4 +1,4 @@
-# Pet mode (experimental)
+# Pet mode
 
 The face can also leave its window and roam the screen with a small body,
 like the desktop pets of old: it walks along the bottom of the screen and
@@ -228,10 +228,16 @@ with `pet_music = false` and `pet_video = false`. How music and video are
 told apart, and what is read to find out, is in
 [the voice page](voice.md#music-and-video).
 
-## Trying it on Ubuntu with Hyprland
+## Setting it up on Ubuntu with Hyprland
 
 ```sh
 sudo apt install libgtk-layer-shell0
+```
+
+Then start AlwaysBot and pick "Pet mode on/off" in the tray menu. Built from
+source, that is:
+
+```sh
 cargo run --release -p alwaysbot-desktop
 ./target/release/alwaysbot-desktop --toggle-pet    # from another terminal, or use the tray menu
 ```
@@ -260,8 +266,7 @@ you carry it, start the app with `ALWAYSBOT_PET_DEBUG=1`.
 
 Without a graphics card doing the drawing the roaming pet costs about a third
 of a CPU core, against about a fifth for the face in its window, so switch it
-back when you need the power. Pet mode is new: it has been tried on Sway and
-X11 but not yet on Hyprland itself, and some behavior may still change.
+back when you need the power.
 
 ## Characters
 
@@ -321,7 +326,10 @@ the parts and draws the bot's face onto the body, so every mood and trick
 works. Put it in the folder `alwaysbot character folder` prints;
 `alwaysbot character check <folder>` checks it and
 `alwaysbot character preview <folder>` writes a page that shows it moving.
-A pack can give its character its own moves and walking speed.
+Beside `character.toml`, a pack gives its character its own looks while
+the bot listens, speaks and works in `states.toml` (it can also let a
+character without legs hover), and its own moves and walking speed in
+`moves.toml`.
 [characters/SKILL.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) is the step-by-step guide (a
 coding agent can follow it to make a pack from a picture), and
 the [character store](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md) says how to share one. Packs
