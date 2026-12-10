@@ -4,11 +4,13 @@
 use std::future::Future;
 use std::io::IsTerminal;
 use std::pin::Pin;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
 use alwaysbot_brain::Brain;
+use alwaysbot_brain::Gatekeeper;
 use alwaysbot_brain::Origin;
+use alwaysbot_core::approval::{self, Held, Said};
 use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::dnd;
 use alwaysbot_core::face::{self, Pose};
@@ -29,6 +31,7 @@ use tokio::sync::mpsc::unbounded_channel;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use uuid::Uuid;
 
+use crate::ask::{self, Asker, Found, Settled};
 use crate::paths::Paths;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 
@@ -67,6 +70,8 @@ pub enum Action {
     Talk,
     ToggleMute,
     ToggleDnd,
+    /// An answer to the question about a tool call.
+    Answer(Said),
     Quit,
 }
 
@@ -85,6 +90,8 @@ pub struct App {
     presence: Presence,
     dnd: Option<String>,
     wake_phrase: String,
+    /// Whether a tool call waits for the user's answer.
+    asking: bool,
 }
 
 impl App {
@@ -99,6 +106,7 @@ impl App {
             presence: Presence::new(),
             dnd: None,
             wake_phrase: String::new(),
+            asking: false,
         }
     }
 
@@ -143,6 +151,21 @@ impl App {
         });
     }
 
+    /// Shows the question about a tool call; `y`, `a`, `n` and `N` answer
+    /// it while the input line is empty.
+    pub fn on_ask(&mut self, question: String) {
+        self.note(question);
+        self.asking = true;
+        self.expanded = true;
+        self.scroll_back = 0;
+        self.presence.touch();
+    }
+
+    /// The question was answered or is no longer needed.
+    pub fn on_asked(&mut self) {
+        self.asking = false;
+    }
+
     pub fn handle_key(&mut self, key: KeyEvent) -> Action {
         self.presence.touch();
         let action = self.key_action(key);
@@ -157,6 +180,13 @@ impl App {
             KeyCode::Char('d') if ctrl => return Action::ToggleDnd,
             KeyCode::Char('l') if ctrl => return Action::Talk,
             KeyCode::Char('o') if ctrl => return Action::ToggleMute,
+            KeyCode::Char(c @ ('y' | 'a' | 'n' | 'N'))
+                if self.asking && self.input.is_empty() && !ctrl =>
+            {
+                if let Some(said) = approval::typed_said(&c.to_string()) {
+                    return Action::Answer(said);
+                }
+            }
             KeyCode::Tab => {
                 if !self.complete_command() {
                     self.expanded = !self.expanded;
@@ -345,6 +375,9 @@ impl App {
 
     fn hint(&self) -> String {
         let mut parts = Vec::new();
+        if self.asking {
+            parts.push(format!("Allow it? {}", approval::KEYS_HINT));
+        }
         if self.activity() == Activity::Thinking {
             parts.push("Esc stop".to_string());
         } else if self.expanded && !commands::suggest(&self.input).is_empty() {
@@ -596,6 +629,48 @@ fn toggle_dnd(paths: &Paths) -> std::io::Result<()> {
 
 type Turn<'a> = Pin<Box<dyn Future<Output = Result<Option<Origin>, TurnError>> + 'a>>;
 type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
+type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + 'a>>;
+
+/// Waits for a pending request, or forever when there is none.
+async fn settled<T>(slot: &mut Option<Pending<'_, T>>) -> T {
+    match slot {
+        Some(future) => future.as_mut().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Shows what was decided about a tool call and passes it to the runtime.
+fn settle<'a>(
+    app: &mut App,
+    gate: Option<&'a dyn Gatekeeper>,
+    settled: Settled,
+) -> Option<Pending<'a, String>> {
+    for note in &settled.notes {
+        app.note(note.clone());
+    }
+    let gate = gate?;
+    Some(Box::pin(async move { ask::decide(gate, &settled).await }))
+}
+
+/// Lets an open question go when the reply it belongs to is stopped: the
+/// call is turned down.
+fn let_go<'a>(
+    app: &mut App,
+    asker: &mut Asker,
+    gate: Option<&'a dyn Gatekeeper>,
+) -> Option<Pending<'a, String>> {
+    let held: Held = asker.drop_question()?;
+    app.on_asked();
+    settle(
+        app,
+        gate,
+        Settled {
+            id: held.id,
+            allow: false,
+            notes: Vec::new(),
+        },
+    )
+}
 
 /// Waits for the running reply, or forever when there is none.
 async fn finished(turn: &mut Option<Turn<'_>>) -> Result<Option<Origin>, TurnError> {
@@ -651,6 +726,8 @@ async fn event_loop<B>(
     memory: &Memory,
     session: &str,
     mut voice: Option<VoiceLink>,
+    gate: Option<&dyn Gatekeeper>,
+    mut asker: Asker,
 ) -> Result<usize>
 where
     B: Backend,
@@ -671,6 +748,11 @@ where
     let mut hearing: Option<Hearing> = None;
     let mut ticker = tokio::time::interval(TICK);
     let mut exchanges = 0;
+    // Tool calls that ask first: looking for them, and passing an answer on.
+    let mut polling: Option<Pending<'_, Result<Vec<Held>, String>>> = None;
+    let mut deciding: Option<Pending<'_, String>> = None;
+    let mut next_poll = Instant::now();
+    let mut gate_trouble_shown = false;
 
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
@@ -708,6 +790,7 @@ where
             if turn.take().is_some() {
                 while events.try_recv().is_ok() {}
                 app.on_interrupted();
+                deciding = deciding.or(let_go(&mut app, &mut asker, gate));
             }
             spoken_turn = false;
             continue;
@@ -716,6 +799,18 @@ where
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
+                let now = Instant::now();
+                if let (Some(gate), true, None, None, false) =
+                    (gate, turn.is_some(), polling.as_ref(), deciding.as_ref(), asker.asking())
+                {
+                    if now >= next_poll {
+                        polling = Some(Box::pin(gate.held()));
+                    }
+                }
+                if let Some(answer) = asker.expired(now) {
+                    app.on_asked();
+                    deciding = settle(&mut app, gate, answer);
+                }
                 if app.presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     let dnd = dnd_reason(paths, config);
                     if let Some(link) = voice.as_mut() {
@@ -725,8 +820,38 @@ where
                 }
             }
             Some(event) = events.recv() => deliver(&mut app, &mut voice, &event),
+            found = settled(&mut polling) => {
+                polling = None;
+                let now = Instant::now();
+                next_poll = now + asker.poll();
+                match found {
+                    Ok(held) => match asker.found(held, now) {
+                        Some(Found::Ask(question)) => app.on_ask(question),
+                        Some(Found::Settle(answer)) => {
+                            deciding = settle(&mut app, gate, answer);
+                        }
+                        None => {}
+                    },
+                    Err(e) => {
+                        if !gate_trouble_shown {
+                            gate_trouble_shown = true;
+                            app.note(format!("tools that ask first will be turned down: {e}"));
+                        }
+                        next_poll = now + 5 * asker.poll();
+                    }
+                }
+            }
+            note = settled(&mut deciding) => {
+                deciding = None;
+                app.note(note);
+            }
             result = finished(&mut turn) => {
                 turn = None;
+                if asker.drop_question().is_some() {
+                    // The reply came without the call; the question is moot.
+                    app.on_asked();
+                    app.note("the question is no longer needed".to_string());
+                }
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
                     deliver(&mut app, &mut voice, &event);
@@ -785,8 +910,15 @@ where
                 match app.handle_key(key) {
                     Action::None => {}
                     Action::Quit => break,
+                    Action::Answer(said) => {
+                        if let Some(answer) = asker.answer(said) {
+                            app.on_asked();
+                            deciding = settle(&mut app, gate, answer);
+                        }
+                    }
                     Action::Cancel => {
                         turn = None;
+                        deciding = deciding.or(let_go(&mut app, &mut asker, gate));
                         while events.try_recv().is_ok() {}
                         if let Some(link) = voice.as_mut() {
                             link.reply_done(false, spoken_turn);
@@ -854,6 +986,10 @@ where
             }
         }
     }
+    if let (Some(held), Some(gate)) = (asker.drop_question(), gate) {
+        // Closing down is no answer, and no answer is no.
+        let _ = gate.decide(&held.id, false).await;
+    }
     Ok(exchanges)
 }
 
@@ -914,6 +1050,8 @@ pub async fn run(
     }
     let voice = open_voice(paths, config, voice)?;
     let session = Uuid::new_v4().to_string();
+    let gate = alwaysbot_brain::gatekeeper(&config.brain);
+    let asker = Asker::new(ask::Rules::new(paths, config));
     let mut terminal = ratatui::init();
     let keys = EventStream::new();
     let result = event_loop(
@@ -925,6 +1063,8 @@ pub async fn run(
         memory,
         &session,
         voice,
+        gate.as_deref(),
+        asker,
     )
     .await;
     ratatui::restore();
@@ -1028,6 +1168,8 @@ mod tests {
             &memory,
             "session",
             None,
+            None,
+            Asker::new(crate::ask::testing::rules(home.path(), true)),
         );
         let (exchanges, ()) = tokio::join!(run, typing);
         assert_eq!(exchanges.unwrap(), 2);
@@ -1049,6 +1191,111 @@ mod tests {
         assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
         assert_eq!(memory.facts(10).unwrap().len(), 1);
         assert!(dnd::DndSwitch::load(&paths.dnd()).on);
+    }
+
+    /// A brain whose reply waits until its tool call was answered.
+    struct Waiting(std::sync::Arc<crate::ask::testing::Queue>);
+
+    #[async_trait::async_trait]
+    impl Brain for Waiting {
+        fn name(&self) -> &str {
+            "waiting"
+        }
+
+        async fn reply(
+            &self,
+            _request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            while !self.0.waiting.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let _ = sink.send("The light is on.".to_string());
+            Ok("The light is on.".to_string())
+        }
+    }
+
+    /// A held tool call is asked about in the chat panel, `a` allows it and
+    /// keeps the answer, and the reply goes on.
+    #[tokio::test]
+    async fn a_tool_call_is_asked_about_and_always_is_kept() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        let memory = Memory::in_memory().unwrap();
+        let queue = std::sync::Arc::new(crate::ask::testing::Queue::holding("set_light"));
+        let brain = Waiting(std::sync::Arc::clone(&queue));
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        let rules = crate::ask::testing::rules(home.path(), true);
+        let standing = rules.standing.clone();
+
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let shown = std::sync::Mutex::new(String::new());
+        let typing = async {
+            let send = |code| press.send(Ok(Event::Key(key(code)))).unwrap();
+            for c in "light on".chars() {
+                send(KeyCode::Char(c));
+            }
+            send(KeyCode::Enter);
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            send(KeyCode::Char('a'));
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            press.send(Ok(Event::Key(ctrl('c')))).unwrap();
+        };
+        let run = async {
+            let result = event_loop(
+                &mut terminal,
+                keys,
+                &paths,
+                &config,
+                &brain,
+                &memory,
+                "session",
+                None,
+                Some(&*queue as &dyn Gatekeeper),
+                Asker::new(rules),
+            )
+            .await;
+            *shown.lock().unwrap() = buffer_text(&terminal);
+            result
+        };
+        let (exchanges, ()) = tokio::join!(run, typing);
+        assert_eq!(exchanges.unwrap(), 1);
+        let text = shown.into_inner().unwrap();
+        assert!(text.contains("Pixel wants to use set_light"), "{text}");
+        assert!(text.contains("(allowed)"), "{text}");
+        assert!(text.contains("Pixel: The light is on."), "{text}");
+        assert_eq!(
+            queue.decided.lock().unwrap().as_slice(),
+            [("call-1".to_string(), true)]
+        );
+        assert_eq!(
+            alwaysbot_core::approval::Standing::load(&standing).get("set_light"),
+            Some(true)
+        );
+    }
+
+    #[test]
+    fn answer_keys_work_only_while_asking() {
+        let mut app = App::new("Pixel");
+        assert_eq!(app.handle_key(key(KeyCode::Char('y'))), Action::None);
+        app.input.clear();
+        app.on_ask("Pixel wants to use set_light. Allow it?".to_string());
+        assert!(app.hint().contains("N never"));
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('N'))),
+            Action::Answer(Said::Never)
+        );
+        assert_eq!(
+            app.handle_key(key(KeyCode::Char('y'))),
+            Action::Answer(Said::Once)
+        );
+        app.on_asked();
+        assert_eq!(app.handle_key(key(KeyCode::Char('a'))), Action::None);
     }
 
     fn key(code: KeyCode) -> KeyEvent {
@@ -1185,6 +1432,8 @@ mod tests {
             &memory,
             "session",
             Some(link),
+            None,
+            Asker::new(crate::ask::testing::rules(home.path(), true)),
         );
         let (exchanges, ()) = tokio::join!(run, acting);
         assert_eq!(exchanges.unwrap(), 2);

@@ -1,5 +1,6 @@
 //! The `alwaysbot` command line.
 
+mod ask;
 mod character;
 mod chat;
 mod doctor;
@@ -1159,9 +1160,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
             if message.is_empty() {
-                chat::interactive(brain.as_ref(), &memory, &config, &paths.config()).await?;
+                chat::interactive(&paths, brain.as_ref(), &memory, &config, &paths.config())
+                    .await?;
             } else {
-                chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
+                chat::once(&paths, brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
         }
         Command::Face { voice, no_voice } => {

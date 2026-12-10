@@ -52,10 +52,24 @@ journals the answer; AlwaysBot only answers for you. Settings lists every
 kept answer under Tools with an **Ask again** button that drops it. Under
 `locked` nothing is allowed, whatever was said before.
 
-From a terminal, `alwaysbot approvals` lists what waits, and
-`alwaysbot approvals allow <id>` or `deny <id>` answers. The terminal face and
-`alwaysbot chat` do not ask yet; answer from a second terminal or use the
-desktop face.
+**In the terminal.** The terminal face (`alwaysbot face`) and
+`alwaysbot chat` ask too, with the same rules: kept answers are used without
+asking, `locked` turns calls down, and no answer within `ask_seconds` is no.
+The question shows in the chat with where the tool reaches and the keys that
+answer it:
+
+> Pixel wants to use set_light (room: kitchen). Allow it? It reaches this computer. [y yes · a always · n no · N never]
+
+Press `y` for yes this time, `a` for always, `n` for no and `N` (capital) for
+never. In the face the keys answer while the input line is empty; in
+`alwaysbot chat` type the letter and Enter (a typed "yes" or "never" works
+too). Closing the chat or stopping the reply (Esc in the face) turns the call
+down. The terminal asks in writing only, never out loud. `alwaysbot chat
+"message"` asks when its input is a terminal and otherwise turns held calls
+down, since nobody is there to answer.
+
+From another terminal, `alwaysbot approvals` lists what waits, and
+`alwaysbot approvals allow <id>` or `deny <id>` answers.
 
 AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
 port 8080), which needs the token `symbi up` was started with in
