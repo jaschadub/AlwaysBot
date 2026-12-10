@@ -14,19 +14,22 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Install](install.md) | Packages for Debian, Ubuntu, Fedora and any distribution, checking their signatures, building from source |
 | [Running fully local](local.md) | What runs where, and a setup where nothing leaves your machine |
 | [Voice](voice.md) | Wake word, speech recognition, Kokoro and Piper, talking over the bot, echo canceling, microphones |
-| [Brains and models](brains.md) | Local models with Ollama, cloud APIs, Symbiont, coding agents (Claude Code, Codex, Cursor) and their web search, fallback |
+| [Brains and models](brains.md) | Local models with Ollama, your own server, cloud APIs, personal agents (OpenClaw, Hermes Agent), Symbiont, coding agents (Claude Code, Codex, Cursor) and their web search, fallback |
 | [The face](desktop.md) | The desktop window, its chat and chat commands, settings, light and dark looks, the terminal face, keys |
 | [Pet mode](pet-mode.md) | The face roaming your screen, characters, making your own |
 | [Character store](https://characters.alwaysbot.org/) | More characters, made by other people, to browse and watch move |
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |
 | [Permissions](permissions.md) | The open, ask and locked presets, asking first, approvals |
 | [Clipboard, screen and notifications](context.md) | Help with what you copied, questions about your screen, noticing notifications |
-| [Time, weather and web APIs](tools.md) | The clock, the weather tool, adding your own API safely |
+| [Morning brief](brief.md) | One short spoken line about your day, with the details on a card |
+| [Time, weather and web APIs](tools.md) | The clock, the weather tool, web search and the page reader, MCP servers on this computer, adding your own API safely |
 | [Security](security.md) | What stays on your computer, how tools and packs are kept in check, reporting a vulnerability |
-| [Memory and notes](memory.md) | What the bot remembers, `/clear`, Obsidian and other notes folders |
+| [Memory and notes](memory.md) | What the bot remembers, "What I know about you", `/clear`, Obsidian and other notes folders |
+| [Backup and restore](backup.md) | Saving everything the bot keeps in one file, and bringing it back |
+| [Activity log](activity.md) | What the bot did, when, and what it reached |
 | [Personality and do-not-disturb](personality.md) | Personas, writing your own personality, moods, tricks, easter eggs, quiet hours |
 | [Configuration](configuration.md) | The configuration file |
 | [Troubleshooting](troubleshooting.md) | When it is silent, slow, deaf or stays in its window |
 | [Development](development.md) | Building, checking and the crates |
 | [Contributing](contributing.md) | Bug reports, pull requests, sending in a character |
-| [Roadmap](roadmap.md) | The goal for the next release and what is planned after it |
+| [Roadmap](roadmap.md) | What is new since the last release, and what is planned |
