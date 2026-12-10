@@ -10,7 +10,9 @@ use alwaysbot_core::config::{BrainKind, Config, DirectConfig};
 use alwaysbot_core::persona::Persona;
 use serde::{Deserialize, Serialize};
 
+use crate::services::{self, Notes, Service};
 use crate::settings::PersonaChoice;
+use alwaysbot_core::keys::CloudProvider;
 
 /// What the welcome window shows.
 #[derive(Debug, Clone, Serialize)]
@@ -25,6 +27,14 @@ pub struct SetupPage {
     pub ollama_install: &'static str,
     /// The command that starts an installed Ollama.
     pub ollama_start: &'static str,
+    /// Where Ollama is downloaded from.
+    pub ollama_download: &'static str,
+    /// Cloud services that answer with an API key.
+    pub services: Vec<Service>,
+    /// Privacy and cost notes for brains outside this computer.
+    pub notes: Notes,
+    /// The service the configuration already uses, if any.
+    pub current_service: Option<&'static str>,
     /// Coding agents whose program is installed, as (brain, label).
     pub agents: Vec<(String, String)>,
 }
@@ -37,6 +47,10 @@ pub struct SetupChoice {
     pub persona: String,
     /// `direct` or a coding agent's brain name.
     pub brain: String,
+    /// For `direct`: a cloud service's id, or empty for a model on this
+    /// computer.
+    #[serde(default)]
+    pub service: String,
     pub base_url: String,
     pub model: String,
 }
@@ -72,7 +86,7 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
     let step = discover::next_step(
         &servers,
         &config.brain.direct.model,
-        discover::on_path("ollama"),
+        discover::ollama_installed(),
         discover::total_memory(),
     );
     SetupPage {
@@ -91,6 +105,10 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
         downloads: DOWNLOADS.to_vec(),
         ollama_install: discover::OLLAMA_INSTALL,
         ollama_start: discover::OLLAMA_START_COMMAND,
+        ollama_download: discover::OLLAMA_DOWNLOAD_PAGE,
+        services: services::all(),
+        notes: services::notes(),
+        current_service: CloudProvider::by_url(&config.brain.direct.base_url).map(|p| p.id),
         agents: installed_agents(config, discover::on_path),
     }
 }
@@ -123,13 +141,33 @@ pub async fn download(
     discover::pull(base_url, model, report).await
 }
 
-/// Asks the chosen model for a first hello.
-pub async fn hello(name: &str, base_url: &str, model: &str) -> Result<String, String> {
-    let config = DirectConfig {
-        base_url: check_url(base_url)?.to_string(),
+/// The direct brain's settings for a model on this computer or, with a
+/// service's id, in the cloud.
+fn direct_config(service: &str, base_url: &str, model: &str) -> Result<DirectConfig, String> {
+    let mut config = DirectConfig {
         model: model.trim().to_string(),
         ..DirectConfig::default()
     };
+    if service.is_empty() {
+        config.base_url = check_url(base_url)?.to_string();
+    } else {
+        let provider = CloudProvider::by_id(service).ok_or("unknown service")?;
+        config.base_url = provider.base_url.to_string();
+        config.api_key_env = provider.key_var.to_string();
+        // Each service's own default; some newer models refuse any other.
+        config.temperature = 1.0;
+    }
+    Ok(config)
+}
+
+/// Asks the chosen model for a first hello.
+pub async fn hello(
+    name: &str,
+    service: &str,
+    base_url: &str,
+    model: &str,
+) -> Result<String, String> {
+    let config = direct_config(service, base_url, model)?;
     if config.model.is_empty() {
         return Err("pick a model first".to_string());
     }
@@ -162,12 +200,28 @@ pub fn apply(
         .map_err(|e: alwaysbot_core::config::ConfigError| e.to_string())?;
     match kind {
         BrainKind::Direct => {
-            next.brain.direct.base_url = check_url(&choice.base_url)?.to_string();
-            let model = choice.model.trim();
-            if model.is_empty() {
+            let picked = direct_config(&choice.service, &choice.base_url, &choice.model)?;
+            if picked.model.is_empty() {
                 return Err("pick a model first".to_string());
             }
-            next.brain.direct.model = model.to_string();
+            if !picked.api_key_env.is_empty()
+                && alwaysbot_core::keys::lookup(&picked.api_key_env).is_none()
+            {
+                return Err("check the key first".to_string());
+            }
+            let direct = &mut next.brain.direct;
+            let was_cloud = CloudProvider::by_url(&direct.base_url).is_some();
+            if picked.api_key_env.is_empty() && was_cloud {
+                // Back on this computer: no key, and the usual warmth.
+                direct.api_key_env.clear();
+                direct.temperature = DirectConfig::default().temperature;
+            } else if !picked.api_key_env.is_empty() {
+                direct.api_key_env = picked.api_key_env;
+                direct.temperature = picked.temperature;
+            }
+            direct.base_url = picked.base_url;
+            direct.model = picked.model;
+            direct.reach = None;
         }
         BrainKind::Symbiont => {
             return Err("Symbiont is set up from the settings, not here".to_string());
@@ -197,6 +251,7 @@ mod tests {
             name: "Pixel".to_string(),
             persona: "grumpy".to_string(),
             brain: "direct".to_string(),
+            service: String::new(),
             base_url: "http://127.0.0.1:11434/v1".to_string(),
             model: model.to_string(),
         }
@@ -270,6 +325,33 @@ mod tests {
             assert!(apply(&mut config, &bad, day()).is_err(), "{bad:?}");
             assert_eq!(config, before);
         }
+    }
+
+    #[test]
+    fn a_cloud_service_gets_its_address_key_name_and_own_default_warmth() {
+        let config = direct_config("anthropic", "ignored", " claude-opus-5-5 ").unwrap();
+        assert_eq!(config.base_url, "https://api.anthropic.com/v1");
+        assert_eq!(config.api_key_env, "ANTHROPIC_API_KEY");
+        assert_eq!(config.model, "claude-opus-5-5");
+        assert_eq!(config.temperature, 1.0);
+        assert!(direct_config("nobody", "", "m").is_err());
+        let local = direct_config("", "http://127.0.0.1:11434/v1", "m").unwrap();
+        assert!(local.api_key_env.is_empty());
+    }
+
+    #[test]
+    fn back_on_this_computer_the_key_name_is_dropped() {
+        let mut config = Config::default();
+        config.brain.direct.base_url = "https://openrouter.ai/api/v1".to_string();
+        config.brain.direct.api_key_env = "OPENROUTER_API_KEY".to_string();
+        config.brain.direct.temperature = 1.0;
+        apply(&mut config, &local("gemma4:e4b"), day()).unwrap();
+        assert!(config.brain.direct.api_key_env.is_empty());
+        assert_eq!(
+            config.brain.direct.temperature,
+            DirectConfig::default().temperature
+        );
+        assert_eq!(config.brain.direct.base_url, "http://127.0.0.1:11434/v1");
     }
 
     #[test]

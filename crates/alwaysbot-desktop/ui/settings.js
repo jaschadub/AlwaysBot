@@ -17,6 +17,7 @@
     "cloud_fallback",
     "direct_url",
     "direct_model",
+    "direct_key",
     "voice_engine",
     "voice_name",
     "piper_voice",
@@ -243,6 +244,58 @@
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
+    showService();
+  }
+
+  // Cloud services the direct brain can use, from the page.
+  let services = [];
+  const LOCAL_URL = "http://127.0.0.1:11434/v1";
+
+  function serviceOf(url) {
+    const bare = url.trim().replace(/\/+$/, "");
+    return services.find((s) => s.base_url === bare);
+  }
+
+  function fillServices(page) {
+    services = page.choices.services;
+    const picker = byId("direct_service");
+    for (const s of services) {
+      const element = document.createElement("option");
+      element.value = s.id;
+      element.textContent = `${s.name}, with an API key (cloud)`;
+      picker.append(element);
+    }
+    for (const note of document.querySelectorAll("[data-note]")) {
+      note.textContent = page.choices.notes[note.dataset.note];
+    }
+  }
+
+  // Shows the key box and the privacy and cost notes for a cloud service.
+  function showService() {
+    const s = serviceOf(byId("direct_url").value);
+    byId("direct_service").value = s ? s.id : "";
+    byId("direct_key_row").hidden = !s;
+    byId("direct_notes").hidden = !s;
+    if (!s) return;
+    const key = byId("direct_key");
+    key.placeholder = s.has_key ? "saved; paste a new key to replace it" : `your ${s.name} key`;
+    byId("direct_key_state").textContent = s.key_from_environment
+      ? `Using the key in ${s.key_var} from the environment.`
+      : "Kept in AlwaysBot's folder, readable only by you. It is checked when the bot answers.";
+  }
+
+  function pickService() {
+    const id = byId("direct_service").value;
+    const s = services.find((x) => x.id === id);
+    const before = serviceOf(byId("direct_url").value);
+    if (s) {
+      byId("direct_url").value = s.base_url;
+      if (before !== s) byId("direct_model").value = s.suggested[0] || "";
+    } else if (before) {
+      byId("direct_url").value = LOCAL_URL;
+      byId("direct_model").value = "";
+    }
+    showService();
   }
 
   function showCloudFallback() {
@@ -475,6 +528,7 @@
     personas = page.choices.personas;
     addChoices(byId("theme"), page.choices.themes);
     fillAccents(page.choices.accents);
+    fillServices(page);
     addOptions(byId("brain"), page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
@@ -820,6 +874,8 @@
   storeSort.addEventListener("change", storeStartOver);
   byId("store_open").addEventListener("click", openStore);
 
+  byId("direct_service").addEventListener("change", pickService);
+  byId("direct_url").addEventListener("input", showService);
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });

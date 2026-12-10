@@ -343,7 +343,13 @@ Check current model listings before changing the default; they move fast.
   127.0.0.1, on the known servers' ports, with no proxy; downloads go only
   through a loopback Ollama and only for the models in `DOWNLOADS`. A coding
   agent is offered when installed but never picked for the user, since it
-  is not local. `BrainConfig`'s default is `direct`; a file that names no
+  is not local. The window offers three kinds of brain side by side (this
+  computer, an API key, a coding agent) so it never dead-ends when Ollama
+  is missing; it looks again every few seconds while Ollama is missing or
+  stopped. Cloud services are `alwaysbot-core/src/keys.rs`
+  (`CLOUD_PROVIDERS`), keys live in `keys.env` (0600) and `keys::lookup`
+  reads the environment first. Every cloud choice, there and in the
+  settings, shows the privacy and cost notes from `keys.rs`. `BrainConfig`'s default is `direct`; a file that names no
   brain still means Symbiont (`names_brain`), so older files keep working.
 - Local and cloud boundary: `alwaysbot-core/src/reach.rs` sorts an address
   into this computer, my server or cloud without any lookup (unknown counts

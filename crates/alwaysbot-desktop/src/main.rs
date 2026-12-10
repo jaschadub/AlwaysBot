@@ -9,6 +9,7 @@ mod icon;
 mod mictest;
 mod native;
 mod pet;
+mod services;
 mod settings;
 mod setup;
 mod sheet;
@@ -401,6 +402,7 @@ fn save_settings(
     };
     let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
+    settings.save_direct_key()?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
     let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
@@ -475,8 +477,32 @@ async fn setup_download(app: AppHandle, base_url: String, model: String) -> Resu
 }
 
 #[tauri::command]
-async fn setup_hello(name: String, base_url: String, model: String) -> Result<String, String> {
-    setup::hello(&name, &base_url, &model).await
+async fn setup_hello(
+    name: String,
+    service: Option<String>,
+    base_url: String,
+    model: String,
+) -> Result<String, String> {
+    setup::hello(&name, service.as_deref().unwrap_or(""), &base_url, &model).await
+}
+
+/// Checks an API key for a cloud service, saves it when it works and lists
+/// the service's chat models. An empty key checks the saved one.
+#[tauri::command]
+async fn check_service_key(service: String, key: String) -> Result<Vec<String>, String> {
+    services::check_key(&service, &key).await
+}
+
+/// Opens a page the welcome window or the settings link to.
+#[tauri::command]
+fn open_known_page(url: String) -> Result<(), String> {
+    services::open_page(&url)
+}
+
+/// Starts an installed Ollama in the background.
+#[tauri::command]
+fn setup_start_ollama() -> Result<(), String> {
+    alwaysbot_brain::discover::start_ollama()
 }
 
 /// Saves the picks, restarts the engine with them and opens the chat.
@@ -648,7 +674,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "Pick who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
@@ -963,6 +989,9 @@ fn main() {
             setup_scan,
             setup_download,
             setup_hello,
+            check_service_key,
+            setup_start_ollama,
+            open_known_page,
             setup_finish,
             open_setup,
             set_pet,

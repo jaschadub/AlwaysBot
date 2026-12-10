@@ -157,11 +157,24 @@
             </p>
           </div>
           <div id="direct">
+            <label for="direct_service">Runs</label>
+            <select id="direct_service">
+              <option value="">On this computer or your own server</option>
+            </select>
+            <div id="direct_key_row" hidden>
+              <label for="direct_key">API key</label>
+              <input id="direct_key" type="password" spellcheck="false" autocomplete="off" />
+              <p id="direct_key_state" class="hint"></p>
+            </div>
+            <ul id="direct_notes" class="notes" hidden>
+              <li data-note="cloud_privacy"></li>
+              <li data-note="cloud_cost"></li>
+            </ul>
             <label for="direct_url">Model address</label>
             <input id="direct_url" type="url" />
             <label for="direct_model">Model</label>
             <input id="direct_model" type="text" />
-            <button id="find_models" type="button" class="secondary">Find models on this computer…</button>
+            <button id="find_models" type="button" class="secondary">Pick a model or service…</button>
           </div>
           <div id="claude_code_row" class="agent-model" hidden>
             <label for="claude_code_pick">Claude Code model</label>
@@ -176,6 +189,10 @@
               hidden
             />
             <p class="hint">Haiku answers fastest, which suits chatting and talking. Sonnet and Opus think harder and take longer.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
           </div>
           <div id="codex_row" class="agent-model" hidden>
             <label for="codex_pick">Codex model</label>
@@ -190,6 +207,10 @@
               hidden
             />
             <p class="hint">Codex has no short names for its models. Pick one here, or type any model Codex knows under “Another model”.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
           </div>
           <div id="cursor_row" class="agent-model" hidden>
             <label for="cursor_pick">Cursor model</label>
@@ -204,6 +225,10 @@
               hidden
             />
             <p class="hint">Which models Cursor offers depends on your plan; type one under “Another model”.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
           </div>
         </fieldset>
       </section>
