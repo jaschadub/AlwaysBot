@@ -852,6 +852,17 @@ pub struct VoiceConfig {
     pub stt_model: Option<PathBuf>,
     /// Language spoken to the bot, as a two-letter code.
     pub language: String,
+    /// A second language the user speaks, such as "de"; empty for none.
+    /// Speech recognition then tells the two apart, the brain is told which
+    /// one was spoken and the answer is said in `second_voice`. Needs a
+    /// Whisper model that is not English-only.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub second_language: String,
+    /// The Piper voice (`.onnx`) that speaks the second language: a path,
+    /// or a file name in the `models` folder. Unset, the usual voice says
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_voice: Option<PathBuf>,
     /// Names and words the bot should expect to hear, such as people,
     /// places or programs it often mishears. The bot's own name is always
     /// included.
@@ -884,7 +895,8 @@ pub struct VoiceConfig {
     /// How long the bot waits for the user to start after the wake word.
     #[serde(serialize_with = "tidy")]
     pub wait_seconds: f32,
-    /// How long the bot keeps listening after its own reply.
+    /// How long the bot keeps listening after a spoken reply, so the user
+    /// can answer back without the wake word; 0 turns it off.
     #[serde(serialize_with = "tidy")]
     pub follow_up_seconds: f32,
     /// Idle time after which the bot falls asleep; 0 means never.
@@ -954,6 +966,8 @@ impl Default for VoiceConfig {
             wake_threshold: 0.5,
             stt_model: None,
             language: "en".to_string(),
+            second_language: String::new(),
+            second_voice: None,
             words: Vec::new(),
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
@@ -965,7 +979,7 @@ impl Default for VoiceConfig {
             quick_finish: false,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
-            follow_up_seconds: 4.0,
+            follow_up_seconds: 8.0,
             sleep_after_minutes: 10.0,
             echo_cancel: true,
             talk_over: true,
@@ -1020,6 +1034,12 @@ impl VoiceConfig {
             return Err(ConfigError::Invalid(
                 "voice.server.url must start with http:// or https://".to_string(),
             ));
+        }
+        let second = self.second_language.trim();
+        if !second.is_empty() && !crate::languages::code_ok(second) {
+            return Err(ConfigError::Invalid(format!(
+                "voice.second_language '{second}' is not a language code such as de"
+            )));
         }
         let not_negative = [
             ("follow_up_seconds", self.follow_up_seconds),

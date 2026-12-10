@@ -47,6 +47,20 @@ cloud model:
 reach = "cloud"
 ```
 
+Voice settings live under `[voice]`; most of them are in the settings
+window and explained on the [voice](voice.md) page:
+
+```toml
+[voice]
+follow_up_seconds = 8   # listen after a spoken answer, no wake word needed; 0 turns it off
+second_language = "de"  # optional: a second language you speak; empty or left out for none
+second_voice = "de_DE-thorsten-medium.onnx"   # Piper voice for it, in models/ or a full path
+```
+
+See [Answering back without the wake word](voice.md#answering-back-without-the-wake-word)
+and [A second language](voice.md#a-second-language), which also says how to
+download a Piper voice for it.
+
 `alwaysbot init` or the desktop's [first start](install.md#first-start) writes this file, the desktop settings window edits the
 settings people change most, and `alwaysbot doctor` checks it. The pages on
 [voice](voice.md#tuning), [brains](brains.md), [tools](tools.md),

@@ -14,6 +14,7 @@ mod sheet;
 mod store;
 mod theme;
 mod trust;
+mod voicepreview;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -460,6 +461,31 @@ fn mic_test(link: State<'_, Link>) {
 #[tauri::command]
 fn mic_test_stop(link: State<'_, Link>) {
     link.tell(Command::MicTest(false));
+}
+
+/// Says a short line in the voice picked in the settings window, without
+/// saving anything; `second` tries the second language's voice. The
+/// engine answers with `voice-preview` once it played it or could not.
+#[tauri::command]
+async fn preview_voice(
+    link: State<'_, Link>,
+    settings: Settings,
+    second: bool,
+) -> Result<(), String> {
+    use voicepreview::Which;
+    let which = if second { Which::Second } else { Which::Usual };
+    let (paths, config) = load_config()?;
+    if let Some(why) = voicepreview::refusal(&paths, &settings, which) {
+        return Err(why);
+    }
+    let (config, line) = voicepreview::planned(&config, &settings, which)?;
+    let audio = tauri::async_runtime::spawn_blocking(move || {
+        voicepreview::make(&paths, &config, which, &line)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    link.tell(Command::PreviewVoice(audio));
+    Ok(())
 }
 
 #[tauri::command]
@@ -914,6 +940,9 @@ fn main() {
                             let _ = handle.emit_to("settings", "mic-heard", outcome);
                         }
                         Update::Show(view) => trust::open(&handle, view),
+                        Update::VoicePreview(refused) => {
+                            let _ = handle.emit_to("settings", "voice-preview", refused);
+                        }
                         Update::Stopped => {
                             let _ = std::fs::remove_file(&socket);
                             handle.state::<PetLink>().wait_until_gone();
@@ -987,6 +1016,7 @@ fn main() {
             save_settings,
             mic_test,
             mic_test_stop,
+            preview_voice,
             open_settings,
             setup_scan,
             setup_download,

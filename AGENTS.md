@@ -206,6 +206,19 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
   waits and time to text on recordings with known words; run it before and
   after any change to this path.
+- Listening without the wake word after the bot's voice stops is one slot
+  in `VoiceLink` (`listen_after`): the answer to a question it asked
+  (`ask`, with the chime) and the follow-up window after a spoken reply
+  (`voice.follow_up_seconds`, quiet, `VoiceCore::listen_window`, which
+  wants speech above the talk-over bar). No window after a typed or unspoken
+  answer, muted, on a call, in do-not-disturb or over a video.
+- A second language (`voice.second_language`, `alwaysbot-core/src/languages.rs`):
+  Whisper picks between the two (`lang_detect`, `Pair::pick`), the link keeps
+  `heard_language`, `say` switches the voice (`Synth::set_language`,
+  `bilingual.rs`) for answers to speech, and the desktop engine adds a line
+  for the brain (`languages::for_brain`) to the sent text only, never to
+  what is stored. The settings window's voice preview is `voicepreview.rs`
+  (`Command::PreviewVoice`, played through the link's own speakers).
 - Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC

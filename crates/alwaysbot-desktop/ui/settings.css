@@ -329,6 +329,10 @@ div[hidden] {
   color: var(--bad);
 }
 
+.preview-result.bad {
+  color: var(--bad);
+}
+
 /* The accent picker: a swatch for each color. */
 .label {
   margin-top: 6px;

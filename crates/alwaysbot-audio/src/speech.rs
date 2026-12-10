@@ -18,6 +18,11 @@ pub struct Pcm {
 /// Turns text into speech audio.
 pub trait Synth: Send {
     fn synthesise(&mut self, text: &str) -> Result<Pcm, AudioError>;
+
+    /// Speaks what follows in the voice for `language` (a code such as
+    /// "de"), or the usual voice for `None`. Engines with one voice ignore
+    /// it.
+    fn set_language(&mut self, _language: Option<&str>) {}
 }
 
 /// Plays audio and blocks until it finished or `stop` became true.
@@ -39,6 +44,8 @@ enum Command {
     Play(Pcm),
     /// Marks the end of a reply; answered with [`SpeechEvent::Idle`].
     Flush,
+    /// What follows is in this language (see [`Synth::set_language`]).
+    Language(Option<String>),
 }
 
 pub struct SpeechQueue {
@@ -85,6 +92,7 @@ impl SpeechQueue {
                         stop_flag.store(false, Ordering::SeqCst);
                         let _ = events.send(SpeechEvent::Idle);
                     }
+                    Command::Language(language) => synth.set_language(language.as_deref()),
                 }
             }
         });
@@ -109,6 +117,11 @@ impl SpeechQueue {
     /// before it has been spoken.
     pub fn finish_reply(&self) {
         let _ = self.commands.send(Command::Flush);
+    }
+
+    /// Says the sentences queued after this in the voice for `language`.
+    pub fn set_language(&self, language: Option<String>) {
+        let _ = self.commands.send(Command::Language(language));
     }
 
     /// Cuts off the current sentence and drops the rest of the reply.

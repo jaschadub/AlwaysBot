@@ -94,6 +94,9 @@ pub enum Command {
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
     MicTest(bool),
+    /// Play a voice sample from the settings window; answered with
+    /// [`Update::VoicePreview`].
+    PreviewVoice(alwaysbot_audio::Pcm),
     /// A call started (`Some`, naming who is on it) or ended (`None`).
     /// The engine's own call watcher reports through its own channel and
     /// is handled the same way; tests send this.
@@ -244,6 +247,8 @@ pub enum Update {
     /// Open the window with the activity log or what the bot knows about
     /// the user, as asked in the chat.
     Show(crate::trust::View),
+    /// A voice sample played (`None`), or why it could not.
+    VoicePreview(Option<String>),
     /// The engine has saved what it had to and is gone.
     Stopped,
 }
@@ -1691,6 +1696,8 @@ pub async fn run(
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         listened_on = 0;
                         let text = text.trim().to_string();
+                        // Said in the second language: the brain hears so.
+                        let heard_in = link.heard_language();
                         if holding.is_none()
                             && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
                         {
@@ -1725,6 +1732,11 @@ pub async fn run(
                             },
                             None => (text.clone(), text),
                         };
+                        let sent = alwaysbot_core::languages::for_brain(
+                            sent,
+                            heard_in.as_deref(),
+                            &config.voice,
+                        );
                         presence.asked();
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
@@ -1769,6 +1781,14 @@ pub async fn run(
                 }
                 match command {
                 None | Some(Command::Quit) => break,
+                Some(Command::PreviewVoice(audio)) => {
+                    let refused = match voice.as_mut() {
+                        _ if text_only => Some("Text-only chat is on, so nothing is said out loud."),
+                        None => Some("Voice is not running. Check the Voice tab for what is missing."),
+                        Some(link) => link.play_sample(audio).err(),
+                    };
+                    emit(Update::VoicePreview(refused.map(str::to_string)));
+                }
                 Some(Command::MicTest(true)) => {
                     // A test that still runs is replaced.
                     if let Some(stop) = mic_stop.take() {
@@ -3227,6 +3247,229 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// Sends what the microphone hears.
+    fn hear(microphone: &UnboundedSender<VoiceInput>, frames: Vec<Vec<f32>>) {
+        for frame in frames {
+            microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+        }
+    }
+
+    /// Speech without the wake word in front.
+    fn no_wake_word() -> Vec<Vec<f32>> {
+        spoken_request().into_iter().skip(1).collect()
+    }
+
+    fn quiet(seconds: f32) -> Vec<Vec<f32>> {
+        let frames = (seconds * 10.0).round() as usize;
+        vec![vec![0.0; FRAME]; frames]
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_a_spoken_answer_the_user_goes_on_without_the_wake_word() {
+        let mut bench = bench();
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone) = turn_link(
+            &bench,
+            &[
+                "What is the weather today?",
+                "And tomorrow?",
+                "Thanks, that is all.",
+            ],
+        );
+        let brain = Scripted(&["Sunny."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            hear(&microphone, spoken_request());
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            // The answer was said: no wake word needed to go on, twice.
+            hear(&microphone, no_wake_word());
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            hear(&microphone, no_wake_word());
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(
+            you_said(&updates),
+            [
+                "What is the weather today?",
+                "And tomorrow?",
+                "Thanks, that is all."
+            ]
+        );
+        // Between the answer and the next question the face listens.
+        let faces = faces(&updates);
+        let talking = faces.iter().position(|f| f.talking).unwrap();
+        assert!(faces[talking..]
+            .iter()
+            .any(|f| f.mood == "listening" && !f.talking));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn silence_in_the_follow_up_window_goes_back_to_the_wake_word() {
+        let mut bench = bench();
+        bench.config.voice.silence_seconds = 0.2;
+        bench.config.voice.follow_up_seconds = 1.0;
+        let (link, microphone) = turn_link(&bench, &["What is the weather today?", "Hello?"]);
+        let brain = Scripted(&["Sunny."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            hear(&microphone, spoken_request());
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            // Nobody says anything for the window and a bit.
+            hear(&microphone, quiet(1.6));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Talk on the radio, without the wake word: not for the bot.
+            hear(&microphone, no_wake_word());
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(you_said(&updates), ["What is the weather today?"]);
+        let faces = faces(&updates);
+        let listening = faces.iter().rposition(|f| f.mood == "listening").unwrap();
+        assert!(listening < faces.len() - 1, "it stopped listening");
+        assert!(faces.last().unwrap().mood != "listening");
+        assert!(!chat(&updates)
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Note { .. })));
+    }
+
+    /// Asks with `ask`, then says something without the wake word once the
+    /// reply is over: what the bot took in.
+    async fn said_after_the_reply<F>(configure: F, ask: Asking) -> Vec<String>
+    where
+        F: FnOnce(&mut Bench),
+    {
+        let mut bench = bench();
+        bench.config.voice.silence_seconds = 0.2;
+        configure(&mut bench);
+        let (link, microphone) =
+            turn_link(&bench, &["What is the weather today?", "And tomorrow?"]);
+        let brain = Scripted(&["Sunny."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            match ask {
+                Asking::Typed => send
+                    .send(Command::Send("What is the weather today?".to_string()))
+                    .unwrap(),
+                Asking::Aloud => hear(&microphone, spoken_request()),
+                Asking::InDnd => {
+                    send.send(Command::ToggleDnd).unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    send.send(Command::Talk).unwrap();
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    hear(&microphone, no_wake_word());
+                }
+                Asking::ThenMute => {
+                    hear(&microphone, spoken_request());
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    send.send(Command::ToggleMute).unwrap();
+                    tokio::time::sleep(Duration::from_millis(600)).await;
+                    send.send(Command::ToggleMute).unwrap();
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            hear(&microphone, no_wake_word());
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        you_said(&updates)
+    }
+
+    #[derive(Clone, Copy)]
+    enum Asking {
+        Typed,
+        Aloud,
+        InDnd,
+        ThenMute,
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_follow_up_window_after_typing_muting_dnd_or_when_off() {
+        let typed = said_after_the_reply(|_| {}, Asking::Typed).await;
+        assert_eq!(typed, ["What is the weather today?"]);
+        let dnd = said_after_the_reply(|_| {}, Asking::InDnd).await;
+        assert_eq!(dnd, ["What is the weather today?"]);
+        let muted = said_after_the_reply(|_| {}, Asking::ThenMute).await;
+        assert_eq!(muted, ["What is the weather today?"]);
+        let off =
+            said_after_the_reply(|b| b.config.voice.follow_up_seconds = 0.0, Asking::Aloud).await;
+        assert_eq!(off, ["What is the weather today?"]);
+        let off = said_after_the_reply(|b| b.config.bot.follow_up = false, Asking::Aloud).await;
+        assert_eq!(off, ["What is the weather today?"]);
+        // The same, with the window on: answered.
+        let on = said_after_the_reply(|_| {}, Asking::Aloud).await;
+        assert_eq!(on, ["What is the weather today?", "And tomorrow?"]);
+    }
+
+    /// Hears German and says so, as Whisper does with a second language.
+    struct HearsGerman;
+
+    impl alwaysbot_audio::Transcriber for HearsGerman {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, alwaysbot_audio::AudioError> {
+            Ok("Wie wird das Wetter morgen?".to_string())
+        }
+
+        fn heard_language(&self) -> Option<String> {
+            Some("de".to_string())
+        }
+    }
+
+    /// Answers "Sonnig." and keeps what it was asked.
+    struct Asked(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl Brain for Asked {
+        fn name(&self) -> &str {
+            "asked"
+        }
+
+        async fn reply(
+            &self,
+            request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            self.0.lock().unwrap().push(request.user.clone());
+            let _ = sink.send("Sonnig.".to_string());
+            Ok("Sonnig.".to_string())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_brain_hears_which_language_was_spoken() {
+        for second in ["de", ""] {
+            let mut bench = bench();
+            bench.config.voice.silence_seconds = 0.2;
+            bench.config.voice.second_language = second.to_string();
+            let (link, microphone) = VoiceLink::from_parts(
+                Box::new(MarkerWake),
+                Box::new(HearsGerman),
+                Box::new(RecordingSynth::default()),
+                Box::new(PausingPlayer(Duration::ZERO)),
+                &bench.config,
+            );
+            let brain = Asked(std::sync::Mutex::new(Vec::new()));
+            let updates = play_with(&bench, &brain, Some(link), |send| async move {
+                hear(&microphone, spoken_request());
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                send.send(Command::Quit).unwrap();
+            })
+            .await;
+            // The chat and memory keep only what was said.
+            assert_eq!(you_said(&updates), ["Wie wird das Wetter morgen?"]);
+            let asked = brain.0.lock().unwrap();
+            assert_eq!(asked.len(), 1);
+            assert!(asked[0].contains("Wie wird das Wetter morgen?"));
+            assert_eq!(
+                asked[0].contains("(I said this in German. Answer in German.)"),
+                second == "de",
+                "{}",
+                asked[0]
+            );
+            let stored = bench.memory.recent_turns(10).unwrap();
+            assert!(!stored[0].text.contains("German"), "{:?}", stored[0]);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -23,6 +23,8 @@
     "microphone",
     "speakers",
     "language",
+    "second_language",
+    "second_voice",
     "hotkey",
     "quiet_hours",
     "hearing_words",
@@ -76,6 +78,7 @@
   const personality = byId("personality");
   const threshold = byId("wake_threshold");
   const pause = byId("pause_seconds");
+  const followUp = byId("follow_up_seconds");
   const activity = byId("pet_activity");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
@@ -239,6 +242,41 @@
     else micResultText(`The test could not run: ${outcome.error}`, "bad");
   });
 
+  // ---- Voice previews: a short line in the voice picked here, without
+  // saving. Rust makes it and the bot says it; `voice-preview` says
+  // whether it could.
+  let previewing = null;
+
+  function previewText(id, text, bad = false) {
+    const line = byId(id);
+    line.textContent = text;
+    line.classList.toggle("bad", bad);
+  }
+
+  async function previewVoice(second) {
+    const id = second ? "preview_second_result" : "preview_result";
+    previewText(id, "Getting the voice ready…");
+    try {
+      await invoke("preview_voice", { settings: read(), second });
+      previewing = id;
+    } catch (error) {
+      previewText(id, String(error), true);
+    }
+  }
+
+  byId("preview_voice").addEventListener("click", () => previewVoice(false));
+  byId("preview_second").addEventListener("click", () => previewVoice(true));
+  listen("voice-preview", (event) => {
+    if (!previewing) return;
+    const refused = event.payload;
+    previewText(previewing, refused ?? "", Boolean(refused));
+    previewing = null;
+  });
+
+  function showSecondLanguage() {
+    byId("second_voice_row").hidden = byId("second_language").value === "";
+  }
+
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
@@ -284,6 +322,12 @@
 
   function showPause() {
     byId("pause_value").textContent = `${Number(pause.value).toFixed(1)} s`;
+  }
+
+  function showFollowUp() {
+    const seconds = Number(followUp.value);
+    byId("follow_up_value").textContent = seconds > 0 ? `${seconds} s` : "off";
+    byId("follow_up_row").hidden = !byId("follow_up").checked;
   }
 
   function showThreshold() {
@@ -482,6 +526,8 @@
     addChoices(byId("microphone"), page.choices.microphones);
     addChoices(byId("speakers"), page.choices.speakers);
     addChoices(byId("language"), page.choices.languages);
+    addChoices(byId("second_language"), page.choices.second_languages);
+    addChoices(byId("second_voice"), page.choices.second_voices);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
     byId("tools_box").hidden = page.choices.permissions.length === 0;
@@ -521,6 +567,7 @@
     for (const id of CHECKS) byId(id).checked = settings[id];
     threshold.value = settings.wake_threshold;
     pause.value = settings.pause_seconds;
+    followUp.value = settings.follow_up_seconds ?? 8;
     activity.value = settings.pet_activity;
     const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
@@ -529,8 +576,10 @@
     showAgentModels();
     showCloudFallback();
     showVoices();
+    showSecondLanguage();
     showThreshold();
     showPause();
+    showFollowUp();
     showActivity();
     showCharacter();
     showTextOnly();
@@ -548,6 +597,7 @@
     const settings = {
       wake_threshold: Number(threshold.value),
       pause_seconds: Number(pause.value),
+      follow_up_seconds: Number(followUp.value),
       pet_activity: Number(activity.value),
     };
     for (const id of TEXT) settings[id] = byId(id).value;
@@ -566,6 +616,7 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
+  byId("second_language").addEventListener("change", showSecondLanguage);
   byId("character").addEventListener("change", () => {
     showCharacter();
     previewLook();
@@ -582,6 +633,8 @@
   }
   threshold.addEventListener("input", showThreshold);
   pause.addEventListener("input", showPause);
+  followUp.addEventListener("input", showFollowUp);
+  byId("follow_up").addEventListener("change", showFollowUp);
   activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
 
