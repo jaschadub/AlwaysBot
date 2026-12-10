@@ -6,6 +6,7 @@ use std::path::Path;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn};
 use alwaysbot_brain::{Brain, Gatekeeper};
+use alwaysbot_core::mood::Mood;
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::{Config, Memory};
 use anyhow::Result;
@@ -39,6 +40,125 @@ fn stdin_lines() -> impl Stream<Item = String> + Unpin {
     ))
 }
 
+/// Prints a reply in the terminal as it streams in, and what came with it
+/// once it is done. Write errors are ignored: there is nowhere to report
+/// them.
+struct Printer<'a> {
+    name: &'a str,
+    /// The character's own moves; any other move is not claimed.
+    moves: &'a [String],
+    mood: Option<Mood>,
+    /// The bot's name has been printed for the words on this line.
+    started: bool,
+    /// The cursor is not at the start of a line.
+    mid_line: bool,
+}
+
+impl<'a> Printer<'a> {
+    fn new(name: &'a str, moves: &'a [String]) -> Self {
+        Self {
+            name,
+            moves,
+            mood: None,
+            started: false,
+            mid_line: false,
+        }
+    }
+
+    /// Prints a piece of the reply as it arrives.
+    fn stream(&mut self, out: &mut impl Write, event: &ReplyEvent) {
+        let name = self.name;
+        match event {
+            ReplyEvent::Mood(m) => self.mood = Some(*m),
+            ReplyEvent::Sentence(sentence) => {
+                if !self.started {
+                    let _ = match self.mood {
+                        Some(mood) => write!(out, "{name} ({mood}): "),
+                        None => write!(out, "{name}: "),
+                    };
+                    self.started = true;
+                }
+                let _ = write!(out, "{} ", clean(sentence));
+                self.mid_line = true;
+            }
+            // Sources and links: printed on lines of their own.
+            ReplyEvent::Shown(line) => {
+                let _ = write!(out, "\n  {}", clean(line));
+                self.started = true;
+                self.mid_line = true;
+            }
+            ReplyEvent::Remember(_)
+            | ReplyEvent::Forget(_)
+            | ReplyEvent::Trick(_)
+            | ReplyEvent::Card(_)
+            | ReplyEvent::Remind { .. }
+            | ReplyEvent::Move(_)
+            | ReplyEvent::Note(_) => {}
+            // The terminal has no sheet window: the sheet is printed as it is.
+            ReplyEvent::Sheet(title) => {
+                let _ = writeln!(out, "\n  [Info Sheet: {}]", clean(title));
+                self.started = false;
+                self.mid_line = false;
+            }
+            ReplyEvent::SheetText(text) => {
+                let text = clean(text);
+                if !text.is_empty() {
+                    let _ = write!(out, "{text}");
+                    self.mid_line = !text.ends_with('\n');
+                }
+            }
+        }
+        let _ = out.flush();
+    }
+
+    /// A question or note in the middle of a reply gets its own line, and
+    /// the reply starts afresh after it.
+    fn interrupt(&mut self, out: &mut impl Write, line: &str) {
+        if std::mem::take(&mut self.mid_line) {
+            let _ = writeln!(out);
+        }
+        self.started = false;
+        let _ = writeln!(out, "  ({line})");
+        let _ = out.flush();
+    }
+
+    /// Ends the reply's last line, then prints what came with the reply.
+    fn finish(&mut self, out: &mut impl Write, events: &[ReplyEvent]) {
+        let name = self.name;
+        if std::mem::take(&mut self.mid_line) {
+            let _ = writeln!(out);
+        }
+        for event in events {
+            let _ = match event {
+                ReplyEvent::Remember(fact) => writeln!(out, "  (remembered: {})", clean(fact)),
+                // What was really forgotten comes as a note once it is done.
+                ReplyEvent::Forget(_) => Ok(()),
+                ReplyEvent::Note(text) => writeln!(out, "  ({})", clean(text)),
+                ReplyEvent::Trick(trick) => writeln!(out, "  *{name} does a {trick}*"),
+                ReplyEvent::Card(card) => writeln!(out, "  [{}]", clean(&card.line())),
+                ReplyEvent::Remind { when, what } => writeln!(
+                    out,
+                    "  (reminders ring only in the desktop app; not set: {} {})",
+                    clean(when),
+                    clean(what)
+                ),
+                // Only a move the character has is claimed; the pet ignores
+                // any other.
+                ReplyEvent::Move(what) if self.moves.contains(what) => {
+                    writeln!(out, "  *{name} does a {} (in pet mode)*", clean(what))
+                }
+                ReplyEvent::Move(_)
+                | ReplyEvent::Mood(_)
+                | ReplyEvent::Sentence(_)
+                | ReplyEvent::Shown(_)
+                | ReplyEvent::Sheet(_)
+                | ReplyEvent::SheetText(_) => Ok(()),
+            };
+        }
+        let _ = out.flush();
+    }
+}
+
 /// Sends one message and prints the reply as it streams in.
 async fn say(
     brain: &dyn Brain,
@@ -53,44 +173,11 @@ async fn say(
         println!("{name}: {line}");
         return Ok(());
     }
-    let started = std::cell::Cell::new(false);
-    let mut mood = None;
-    let turn = take_turn(brain, memory, config, session, text, |event| match event {
-        ReplyEvent::Mood(m) => mood = Some(*m),
-        ReplyEvent::Sentence(sentence) => {
-            if !started.get() {
-                match mood {
-                    Some(mood) => print!("{name} ({mood}): "),
-                    None => print!("{name}: "),
-                }
-                started.set(true);
-            }
-            print!("{} ", clean(sentence));
-            let _ = std::io::stdout().flush();
-        }
-        // Sources and links: printed on lines of their own.
-        ReplyEvent::Shown(line) => {
-            println!();
-            print!("  {}", clean(line));
-            let _ = std::io::stdout().flush();
-            started.set(true);
-        }
-        ReplyEvent::Remember(_)
-        | ReplyEvent::Forget(_)
-        | ReplyEvent::Trick(_)
-        | ReplyEvent::Card(_)
-        | ReplyEvent::Remind { .. }
-        | ReplyEvent::Move(_)
-        | ReplyEvent::Note(_) => {}
-        // The terminal has no sheet window: the sheet is printed as it is.
-        ReplyEvent::Sheet(title) => {
-            println!("\n  [Info Sheet: {}]", clean(title));
-            started.set(false);
-        }
-        ReplyEvent::SheetText(text) => {
-            print!("{}", clean(text));
-            let _ = std::io::stdout().flush();
-        }
+    let printer = std::cell::RefCell::new(Printer::new(name, &config.bot.moves));
+    let turn = take_turn(brain, memory, config, session, text, |event| {
+        printer
+            .borrow_mut()
+            .stream(&mut std::io::stdout().lock(), event)
     });
     let outcome = ask::while_running(
         turn,
@@ -98,42 +185,15 @@ async fn say(
         &mut asking.asker,
         &mut asking.answers,
         |line| {
-            // A question or note in the middle of a reply gets its own line,
-            // and the reply starts afresh after it.
-            if started.replace(false) {
-                println!();
-            }
-            println!("  ({line})");
-            let _ = std::io::stdout().flush();
+            printer
+                .borrow_mut()
+                .interrupt(&mut std::io::stdout().lock(), line)
         },
     )
     .await?;
-    if started.get() {
-        println!();
-    }
-    for event in &outcome.events {
-        match event {
-            ReplyEvent::Remember(fact) => println!("  (remembered: {})", clean(fact)),
-            // What was really forgotten comes as a note once it is done.
-            ReplyEvent::Forget(_) => {}
-            ReplyEvent::Note(text) => println!("  ({})", clean(text)),
-            ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
-            ReplyEvent::Card(card) => println!("  [{}]", clean(&card.line())),
-            ReplyEvent::Remind { when, what } => {
-                println!(
-                    "  (reminders ring only in the desktop app; not set: {} {})",
-                    clean(when),
-                    clean(what)
-                )
-            }
-            ReplyEvent::Move(what) => println!("  *{name} does a {} (in pet mode)*", clean(what)),
-            ReplyEvent::Mood(_)
-            | ReplyEvent::Sentence(_)
-            | ReplyEvent::Shown(_)
-            | ReplyEvent::Sheet(_)
-            | ReplyEvent::SheetText(_) => {}
-        }
-    }
+    printer
+        .borrow_mut()
+        .finish(&mut std::io::stdout().lock(), &outcome.events);
     if let Some(origin) = outcome.origin.filter(|o| o.worth_saying()) {
         println!("  (answered by {})", origin.label());
     }
@@ -219,4 +279,65 @@ pub async fn interactive(
         eprintln!("The session summary could not be saved: {e}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alwaysbot_core::mood::Trick;
+    use alwaysbot_core::reply::ReplyParser;
+
+    /// What the terminal shows for a whole reply.
+    fn printed(reply: &str, moves: &[String]) -> String {
+        let mut parser = ReplyParser::with_sheet(true);
+        let mut events = parser.push(reply);
+        events.extend(parser.finish());
+        let mut out = Vec::new();
+        let mut printer = Printer::new("Buddy", moves);
+        for event in &events {
+            printer.stream(&mut out, event);
+        }
+        printer.finish(&mut out, &events);
+        String::from_utf8(out).unwrap()
+    }
+
+    #[test]
+    fn a_reply_ending_in_a_sheet_ends_its_line() {
+        let text = printed("[happy] Here. [sheet: Plan] # Plan\n- one\n- two", &[]);
+        assert!(text.ends_with("- two\n"), "{text:?}");
+        assert!(text.starts_with("Buddy (happy): Here. \n"), "{text:?}");
+        // A sheet that already ends its line gets no empty line after it.
+        let text = printed("[sheet: Plan] one\n", &[]);
+        assert!(
+            text.ends_with("one\n") && !text.ends_with("\n\n"),
+            "{text:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_tricks_and_moves_are_not_claimed() {
+        let text = printed(
+            "[happy] Hi! [trick: xyzzy] [trick: backflip] [trick: wink]",
+            &[],
+        );
+        assert_eq!(
+            text,
+            format!("Buddy (happy): Hi! \n  *Buddy does a {}*\n", Trick::Wink)
+        );
+        let kick = ["kick".to_string()];
+        let text = printed("Hi-yah! [trick: kick] [trick: xyzzy]", &kick);
+        assert!(
+            text.contains("*Buddy does a kick (in pet mode)*"),
+            "{text:?}"
+        );
+        assert!(!text.contains("xyzzy"), "{text:?}");
+    }
+
+    #[test]
+    fn a_repeated_fact_and_a_cut_off_tag_are_printed_as_they_should() {
+        let text = printed("[remember: a] [remember: a] [remember: a] Ok.", &[]);
+        assert_eq!(text.matches("(remembered: a)").count(), 1, "{text:?}");
+        let text = printed("[happy] unterminated [remember: the user likes tea", &[]);
+        assert_eq!(text, "Buddy (happy): unterminated \n");
+    }
 }

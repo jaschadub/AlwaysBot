@@ -86,6 +86,35 @@ pub struct ReplyParser {
     quiet: bool,
     /// Note excerpts the reply cited (`[cite: N1]`), in order.
     cited: Vec<String>,
+    /// Facts and things to forget already asked for in this reply, so a
+    /// tag the brain repeats is passed on once.
+    asked: Vec<(bool, String)>,
+}
+
+/// Tag names that take a value after a colon, such as `[remember: …]`.
+const VALUE_TAGS: [&str; 10] = [
+    "remember", "forget", "remind", "reminder", "card", "sheet", "trick", "cite", "sources",
+    "source",
+];
+/// Tags without a value besides the moods.
+const BARE_TAGS: [&str; 3] = ["sources", "source", "links"];
+
+/// Whether `text`, left at the end of a reply, is a tag the brain started
+/// and never closed, such as `[remember: likes tea` or `[happy`. Any other
+/// lone bracket, such as `[1` or `a [b`, is not.
+fn unclosed_tag(text: &str) -> bool {
+    let Some(body) = text.strip_prefix('[') else {
+        return false;
+    };
+    let body = body.trim();
+    if body.parse::<Mood>().is_ok() || BARE_TAGS.iter().any(|t| body.eq_ignore_ascii_case(t)) {
+        return true;
+    }
+    body.split_once(':').is_some_and(|(key, _)| {
+        VALUE_TAGS
+            .iter()
+            .any(|name| key.trim().eq_ignore_ascii_case(name))
+    })
 }
 
 impl ReplyParser {
@@ -214,7 +243,10 @@ impl ReplyParser {
             self.feed_sheet(&pending, &mut out);
             return out;
         }
-        self.feed_text(&pending, &mut out);
+        // A tag cut off by the end of the reply is neither shown nor said.
+        if !unclosed_tag(&pending) {
+            self.feed_text(&pending, &mut out);
+        }
         self.flush_sentence(&mut out);
         out
     }
@@ -234,6 +266,17 @@ impl ReplyParser {
                 self.cited.push(id);
             }
         }
+    }
+
+    /// Whether this reply has not yet asked to remember (or forget) `what`;
+    /// notes that it now has.
+    fn first_ask(&mut self, remember: bool, what: &str) -> bool {
+        let key = (remember, what.to_lowercase());
+        if self.asked.contains(&key) {
+            return false;
+        }
+        self.asked.push(key);
+        true
     }
 
     fn feed_tag(&mut self, body: &str, out: &mut Vec<ReplyEvent>) -> bool {
@@ -273,14 +316,14 @@ impl ReplyParser {
         }
         if key.eq_ignore_ascii_case("remember") {
             let fact = value.trim();
-            if !fact.is_empty() {
+            if !fact.is_empty() && self.first_ask(true, fact) {
                 out.push(ReplyEvent::Remember(fact.to_string()));
             }
             return true;
         }
         if key.eq_ignore_ascii_case("forget") {
             let what = value.trim();
-            if !what.is_empty() {
+            if !what.is_empty() && self.first_ask(false, what) {
                 out.push(ReplyEvent::Forget(what.to_string()));
             }
             return true;
@@ -676,6 +719,44 @@ mod tests {
         assert_eq!(parse_all("Look [here"), vec![s("Look [here")]);
         let long = format!("a [{}", "x".repeat(MAX_TAG_LEN + 10));
         assert_eq!(parse_all(&long), vec![s(&long)]);
+        // Footnotes, code and colons in plain text stay.
+        assert_eq!(parse_all("See [1"), vec![s("See [1")]);
+        assert_eq!(parse_all("a [b"), vec![s("a [b")]);
+        assert_eq!(
+            parse_all("Note [to self: tea"),
+            vec![s("Note [to self: tea")]
+        );
+    }
+
+    #[test]
+    fn a_tag_cut_off_at_the_end_is_dropped() {
+        assert_eq!(
+            parse_all("[happy] unterminated [remember: the user likes tea"),
+            vec![ReplyEvent::Mood(Mood::Happy), s("unterminated")]
+        );
+        assert_eq!(parse_all("Hi. [sad"), vec![s("Hi.")]);
+        assert_eq!(parse_all("Hi. [Trick : spin"), vec![s("Hi.")]);
+        assert_eq!(parse_all("Hi. [sources"), vec![s("Hi.")]);
+        // Split across chunks, the same.
+        let mut parser = ReplyParser::new();
+        let mut events = parser.push("Sure. [rem");
+        events.extend(parser.push("ember: tea"));
+        events.extend(parser.finish());
+        assert_eq!(events, vec![s("Sure.")]);
+    }
+
+    #[test]
+    fn a_repeated_fact_is_asked_for_once() {
+        assert_eq!(
+            parse_all(
+                "[remember: a] [remember: a] [remember: A] [forget: b] [forget: b] [remember: c]"
+            ),
+            vec![
+                ReplyEvent::Remember("a".into()),
+                ReplyEvent::Forget("b".into()),
+                ReplyEvent::Remember("c".into()),
+            ]
+        );
     }
 
     #[test]
