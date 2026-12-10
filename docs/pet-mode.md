@@ -181,8 +181,17 @@ happens while the pet is on the bottom of the screen; open the chat and the
 visitor heads off at once. Ask with "invite a friend". Switching desktops
 never plays any of this: a desktop switch is always instant.
 
-None of these start on their own while you talk with the pet, while a
-video plays, or while the computer works hard. Every prop (the cannon, the
+The rope swing, these four, the laps and a visit only start on their own
+when nobody is using the desktop: no key pressed and the mouse not moved
+for 30 seconds, and no music, video or other sound playing (even with the
+dance and watch settings off). Come back mid-stunt and the stunt under way
+finishes, one the pet was walking up to is dropped, and a visitor heads off.
+Asked for, any of them runs at once. The desktop says when you are away
+without AlwaysBot seeing a single key: on Wayland through the compositor's
+idle notices (`ext-idle-notify`, which Hyprland and Sway have), on X11
+through the screen saver extension. Where the desktop has neither, the pet
+goes by the music and video alone. None of them start on their own while
+you talk with the pet, either, or while the computer works hard. Every prop (the cannon, the
 line and its poles, the balloon, the flag) is
 drawn by AlwaysBot itself, so every character, from the store too, does
 them at any size. Asked for one where it does not fit (no steps, no lower window across), the pet bounces instead.

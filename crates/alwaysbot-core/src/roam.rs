@@ -758,6 +758,10 @@ pub struct Pet {
     music: bool,
     /// A video plays: it settles down to watch.
     video: bool,
+    /// Nobody uses the computer and nothing plays (see
+    /// [`Pet::set_desktop`]): the only time it starts big stunts, laps or
+    /// a visit by itself.
+    desk_free: bool,
     /// Steps until it may dance to the music again.
     groove_rest: u32,
     /// The trick under way is a dance to the music, which stops with it.
@@ -842,6 +846,7 @@ impl Pet {
             scale: 1.0,
             music: false,
             video: false,
+            desk_free: true,
             groove_rest: 0,
             grooving: false,
             dizzy: false,
@@ -1001,6 +1006,17 @@ impl Pet {
         }
         self.music = music;
         self.video = video;
+    }
+
+    /// Tells the pet whether the desktop is free for a show: the user has
+    /// not touched the keyboard or mouse for a while (`idle`, `None` when
+    /// the desktop does not say) and no music, video or other sound plays,
+    /// whatever the pet is set to do about them. Only then does it start a
+    /// big stunt, laps or a visit by itself; asked for, they run any time.
+    /// When the user comes back, a stunt under way finishes, one it was
+    /// walking up to is dropped and a visitor heads off.
+    pub fn set_desktop(&mut self, idle: Option<bool>, playing: bool) {
+        self.desk_free = idle.unwrap_or(true) && !playing;
     }
 
     /// Makes the pet calmer or livelier from its next choice on.
@@ -1960,10 +1976,12 @@ impl Pet {
         // Between bouts of sweating it carries on as usual, but leaves the
         // stunts, laps, knocks and visitors until the load is gone.
         let calm = strain == Strain::Calm && !self.under_load();
+        // Big stunts, visits and laps are kept for a desktop nobody uses.
+        let show = calm && self.desk_free;
         // Now and then, when nothing else is going on, a big stunt: the
         // rope swing or one of the others, whichever fits where it is.
         let stunt = lively.pick(big::STUNT_ODDS);
-        if calm
+        if show
             && self.extras.stunts
             && stunt > 0
             && self.chance(stunt)
@@ -1973,7 +1991,7 @@ impl Pet {
         }
         // Very rarely, a visitor.
         let visit = lively.pick(big::VISIT_ODDS);
-        let can_visit = calm && self.extras.visitors && !self.guests.is_empty();
+        let can_visit = show && self.extras.visitors && !self.guests.is_empty();
         if can_visit && self.between(0, 999) < visit && self.start_visit(scene, false) {
             return;
         }
@@ -1986,7 +2004,7 @@ impl Pet {
         // With every window out of the way, laps.
         let laps = lively.pick([10, 20, 30, 40, 50]);
         let empty = scene.sees_windows && scene.windows.is_empty();
-        if calm && self.extras.surprises && empty && self.chance(laps) {
+        if show && self.extras.surprises && empty && self.chance(laps) {
             if self.chance(50) {
                 self.facing = -self.facing;
             }

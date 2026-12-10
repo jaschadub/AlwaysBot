@@ -461,6 +461,13 @@ impl Pet {
             self.act = Act::Attend;
             return;
         }
+        if !self.desk_free && !self.asked {
+            // The user is back: this one can wait for another time.
+            self.approach = None;
+            self.stairs.clear();
+            self.stand();
+            return;
+        }
         // Eager: a brisk walk to where it starts.
         let speed = 1.5 * WALK_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
         let gap = to - self.x;
@@ -1174,7 +1181,7 @@ impl Pet {
         let Some(mut visit) = self.visit.take() else {
             return;
         };
-        let wanted = mind == Mind::Attending && !self.asked;
+        let wanted = (mind == Mind::Attending || !self.desk_free) && !self.asked;
         let busy = !matches!(self.act, Act::Greet | Act::Wave);
         if (wanted || busy) && visit.phase != Phase::Out {
             visit.phase = Phase::Out;
@@ -1782,6 +1789,67 @@ mod tests {
             by_itself(&scene, Extras::default(), Mind::Free, 1, 10),
             Vec::<&str>::new()
         );
+    }
+
+    #[test]
+    fn only_on_a_desktop_nobody_uses_does_it_start_big_stunts_by_itself() {
+        let scene = zip_scene();
+        // In use, or something playing: none, over the same time in which
+        // a lively pet otherwise does several.
+        for (idle, playing) in [(Some(false), false), (Some(true), true), (None, true)] {
+            for seed in 1..=4 {
+                let mut pet = landed(&scene, 400.0, seed, 1.0);
+                pet.set_liveliness(Liveliness::new(5));
+                pet.set_guests(vec![guest()]);
+                pet.set_desktop(idle, playing);
+                for _ in 0..10 * 60 * STEPS_PER_SECOND {
+                    let view = pet.step(&scene, Mind::Free);
+                    assert!(
+                        !matches!(
+                            view.act,
+                            "hop" | "roll" | "rig" | "inflate" | "shoot" | "wave" | "run"
+                        ),
+                        "{idle:?} {playing} {view:?}"
+                    );
+                }
+            }
+        }
+        // Asked for, it still does one.
+        let mut pet = landed(&scene, 400.0, 3, 1.0);
+        pet.set_desktop(Some(false), true);
+        pet.perform("cannon");
+        let acts: Vec<_> = (0..10 * STEPS_PER_SECOND)
+            .map(|_| pet.step(&scene, Mind::Free).act)
+            .collect();
+        assert!(acts.contains(&"fired"), "{acts:?}");
+    }
+
+    #[test]
+    fn when_the_user_comes_back_a_stunt_finishes_and_a_visitor_leaves() {
+        let scene = zip_scene();
+        let mut pet = landed(&scene, 1000.0, 3, 1.0);
+        pet.set_desktop(Some(true), false);
+        pet.perform("cannon");
+        pet.asked = false;
+        let mut acts = Vec::new();
+        for step in 0..12 * STEPS_PER_SECOND {
+            if step == 2 * STEPS_PER_SECOND {
+                pet.set_desktop(Some(false), false);
+            }
+            acts.push(pet.step(&scene, Mind::Free).act);
+        }
+        assert!(acts.contains(&"fired"), "{acts:?}");
+
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 900.0, 19, 1.0);
+        pet.set_guests(vec![guest()]);
+        assert!(pet.start_visit(&scene, false));
+        for _ in 0..STEPS_PER_SECOND {
+            pet.step(&scene, Mind::Free);
+        }
+        pet.set_desktop(Some(false), false);
+        pet.step(&scene, Mind::Free);
+        assert_eq!(pet.visit.as_ref().unwrap().phase, Phase::Out);
     }
 
     #[test]
