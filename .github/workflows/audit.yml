@@ -1,0 +1,31 @@
+name: Security audit
+
+# Checks Cargo.lock against the RustSec advisory database once a week, so a
+# new advisory on a dependency shows up even when nothing was pushed. Run it
+# by hand from the Actions tab with "Run workflow".
+on:
+  schedule:
+    # Mondays at 15:00 UTC (7 AM Pacific).
+    - cron: "0 15 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      # Fails on a vulnerability. "Unmaintained" and "yanked" notices are
+      # printed in the log but do not fail the run.
+      - name: Audit Cargo.lock
+        run: cargo audit

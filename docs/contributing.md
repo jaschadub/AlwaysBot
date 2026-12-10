@@ -42,6 +42,11 @@ CI runs the same three. Build with `--locked` so the versions in
 from `vendor/rustpotter` with a few changes listed in
 `vendor/rustpotter/ALWAYSBOT.md`.
 
+Once a week, and on demand from the Actions tab, a separate workflow runs
+`cargo audit` against `Cargo.lock`. Run it locally with
+`cargo install cargo-audit --locked && cargo audit` before changing
+dependencies.
+
 ## Pull requests
 
 1. Fork the repository and make a branch for your change.
