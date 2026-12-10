@@ -2,6 +2,7 @@
 
 mod ask;
 mod bridge;
+mod brief;
 mod character;
 mod chat;
 mod doctor;
@@ -289,6 +290,14 @@ enum Command {
         /// Also keep the Symbiont project's tokens and keys (.env)
         #[arg(long)]
         include_secrets: bool,
+    },
+    /// Put the morning brief together now and print it: calendar, weather,
+    /// reminders and unread mail, as `[brief]` turns them on. Nothing goes
+    /// to a brain
+    Brief {
+        /// Only say when the next brief comes by itself
+        #[arg(long)]
+        next: bool,
     },
     /// Put back what a backup holds, after checking it and saving what is
     /// here now
@@ -1699,6 +1708,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             include_secrets,
         } => trust::backup(&paths, file, activity, include_secrets)?,
         Command::Restore { file, yes } => trust::restore(&paths, &file, yes)?,
+        Command::Brief { next } => brief::run(&paths, &config, next).await?,
         Command::Search { action } => match action {
             SearchAction::Use {
                 provider,

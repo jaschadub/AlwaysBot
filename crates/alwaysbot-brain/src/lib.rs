@@ -11,6 +11,7 @@
 
 mod agent_stream;
 pub mod approvals;
+pub mod brief;
 mod cli_agent;
 pub mod converse;
 mod direct;

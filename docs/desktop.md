@@ -26,7 +26,8 @@ tricks, driven by the same behavior as the terminal face.
   finds a model on this computer (the [first start](install.md#first-start)
   window), asks about a part of your screen
   ([Clipboard, screen and notifications](context.md); also
-  `alwaysbot-desktop --ask-screen`) and quits.
+  `alwaysbot-desktop --ask-screen`), gives the [morning brief](brief.md)
+  and quits.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with

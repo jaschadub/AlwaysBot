@@ -23,6 +23,7 @@ open, so it is done with the app closed.
 | Settings, including which notes folders are connected (not the notes themselves) | `config.toml` |
 | Memory: facts, the journal, the conversation | `memory.db` |
 | Reminders waiting | `reminders.json` |
+| When the last morning brief came | `brief.json` |
 | Standing "always" and "never" answers for tools | `standing-answers.json` |
 | Your own characters and those added from the store | `characters/` |
 | The Symbiont project's agent, tools, policies and `symbiont.toml` | `symbiont/` |

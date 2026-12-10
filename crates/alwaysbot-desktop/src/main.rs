@@ -1,6 +1,7 @@
 //! AlwaysBot's face as a small window that floats on the desktop and opens
 //! into a chat.
 
+mod brief;
 mod clipboard;
 mod control;
 mod desk;
@@ -745,14 +746,15 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let brief = MenuItem::with_id(app, "brief", "Morning brief", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &screen, &dnd, &mute, &text_only, &private, &pet, &activity, &known,
-            &settings, &setup, &quit,
+            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &activity,
+            &known, &settings, &setup, &quit,
         ],
     )?;
 
@@ -773,6 +775,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "activity" => trust::open(app, trust::View::Activity),
             "known" => trust::open(app, trust::View::Known),
             "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
+            "brief" => app.state::<Link>().tell(Command::Brief { asked: true }),
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
@@ -967,6 +970,8 @@ fn main() {
             let (commands_in, commands) = unbounded_channel();
             app.manage(Link(commands_in));
             updates::watch(app.handle().clone());
+            let handle = app.handle().clone();
+            brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);

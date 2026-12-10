@@ -51,6 +51,39 @@
             <code>dex -a</code> or uwsm.
           </p>
         </fieldset>
+        <fieldset id="brief_box">
+          <legend>Morning brief</legend>
+          <label class="check"><input id="brief_enabled" type="checkbox" /> A short summary of the day, every morning</label>
+          <p class="hint">
+            One short spoken line, with the details on a card and the Info Sheet: today's meetings,
+            the weather, reminders due today and unread mail. It is put together on this computer
+            from templates; no model sees your calendar or mail. While you are away or busy it waits
+            in an envelope. Say "brief me" or "what's my day" to get it any time.
+          </p>
+          <label for="brief_time">At</label>
+          <input id="brief_time" type="time" />
+          <input id="brief_days" type="hidden" />
+          <div class="brief-days" role="group" aria-label="On these days">
+            <label class="check"><input type="checkbox" data-day="mon" /> Mon</label>
+            <label class="check"><input type="checkbox" data-day="tue" /> Tue</label>
+            <label class="check"><input type="checkbox" data-day="wed" /> Wed</label>
+            <label class="check"><input type="checkbox" data-day="thu" /> Thu</label>
+            <label class="check"><input type="checkbox" data-day="fri" /> Fri</label>
+            <label class="check"><input type="checkbox" data-day="sat" /> Sat</label>
+            <label class="check"><input type="checkbox" data-day="sun" /> Sun</label>
+          </div>
+          <p class="hint">What goes in:</p>
+          <label class="check"><input id="brief_calendar" type="checkbox" /> Calendar (Google, through gog)</label>
+          <label class="check"><input id="brief_weather" type="checkbox" /> Weather (the place goes to Open-Meteo)</label>
+          <label class="check"><input id="brief_reminders" type="checkbox" /> Reminders, alarms and timers</label>
+          <label class="check"><input id="brief_mail" type="checkbox" /> Unread mail (Gmail, through gog)</label>
+          <label for="brief_location">Place for the weather</label>
+          <input id="brief_location" type="text" maxlength="100" placeholder="Empty: where you are (Privacy tab)" />
+          <p class="hint">
+            Calendar and mail need gog installed and signed in read only; see "Calendar and mail" in
+            the documentation. A part that is not set up is left out and the brief says how once.
+          </p>
+        </fieldset>
       </section>
 
       <section class="tab-panel" id="tab_look" role="tabpanel" aria-labelledby="tab_button_look" tabindex="0" hidden>

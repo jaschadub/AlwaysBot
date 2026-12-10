@@ -179,6 +179,24 @@ pub struct Settings {
     /// `beta` or `stable`.
     #[serde(default = "usual_channel")]
     pub updates_channel: String,
+    /// The morning brief (`[brief]`): on, when, which days (comma
+    /// separated), what goes in, and the place for the weather.
+    #[serde(default)]
+    pub brief_enabled: bool,
+    #[serde(default = "brief_time")]
+    pub brief_time: String,
+    #[serde(default = "brief_days")]
+    pub brief_days: String,
+    #[serde(default = "on")]
+    pub brief_calendar: bool,
+    #[serde(default = "on")]
+    pub brief_weather: bool,
+    #[serde(default = "on")]
+    pub brief_reminders: bool,
+    #[serde(default = "on")]
+    pub brief_mail: bool,
+    #[serde(default)]
+    pub brief_location: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -188,6 +206,16 @@ pub struct Settings {
     /// configuration file.
     #[serde(default)]
     pub autostart: bool,
+}
+
+fn brief_time() -> String {
+    alwaysbot_core::brief::BriefConfig::default().time
+}
+
+fn brief_days() -> String {
+    alwaysbot_core::brief::BriefConfig::default()
+        .days
+        .join(", ")
 }
 
 fn system() -> String {
@@ -985,6 +1013,14 @@ impl Settings {
             pet_workspace: config.pet.workspace.as_str().to_string(),
             updates_check: config.updates.check,
             updates_channel: config.updates.channel.as_str().to_string(),
+            brief_enabled: config.brief.enabled,
+            brief_time: config.brief.time.clone(),
+            brief_days: config.brief.days.join(", "),
+            brief_calendar: config.brief.sources.calendar,
+            brief_weather: config.brief.sources.weather,
+            brief_reminders: config.brief.sources.reminders,
+            brief_mail: config.brief.sources.mail,
+            brief_location: config.brief.location.clone(),
             permissions: String::new(),
             autostart: false,
         }
@@ -1153,6 +1189,19 @@ impl Settings {
         next.updates.check = self.updates_check;
         next.updates.channel = alwaysbot_core::update::Channel::parse(&self.updates_channel)
             .ok_or_else(|| format!("'{}' is not beta or stable", self.updates_channel))?;
+        next.brief.enabled = self.brief_enabled;
+        next.brief.time = self.brief_time.trim().to_string();
+        next.brief.days = words_list(&self.brief_days)
+            .into_iter()
+            .map(|day| day.to_lowercase())
+            .collect();
+        next.brief.sources = alwaysbot_core::brief::BriefSources {
+            calendar: self.brief_calendar,
+            weather: self.brief_weather,
+            reminders: self.brief_reminders,
+            mail: self.brief_mail,
+        };
+        next.brief.location = self.brief_location.trim().to_string();
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -1401,6 +1450,27 @@ mod tests {
             "Ollama answers at http://gpu-box:11434/v1, 1 model. Answers will be labeled \"my server\"."
         );
         assert_eq!(found.models[0].label, "qwen3.8:27b (17.0 GB)");
+    }
+
+    #[test]
+    fn the_morning_brief_is_set_here() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(!settings.brief_enabled, "off unless turned on");
+        assert_eq!(settings.brief_days, "mon, tue, wed, thu, fri");
+        settings.brief_enabled = true;
+        settings.brief_time = " 07:15 ".to_string();
+        settings.brief_days = "Sat, sun".to_string();
+        settings.brief_mail = false;
+        settings.brief_location = "Porto".to_string();
+        settings.apply(&mut config).unwrap();
+        assert!(config.brief.enabled && !config.brief.sources.mail);
+        assert_eq!(config.brief.time, "07:15");
+        assert_eq!(config.brief.days, ["sat", "sun"]);
+        assert_eq!(config.brief.location, "Porto");
+        settings.brief_time = "7 am".to_string();
+        assert!(settings.apply(&mut config).is_err());
+        assert_eq!(config.brief.time, "07:15", "a bad value changes nothing");
     }
 
     #[test]

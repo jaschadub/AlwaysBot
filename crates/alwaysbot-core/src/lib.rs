@@ -9,6 +9,7 @@ pub mod agent_access;
 pub mod approval;
 pub mod autostart;
 pub mod backup;
+pub mod brief;
 pub mod card;
 pub mod character;
 pub mod chores;

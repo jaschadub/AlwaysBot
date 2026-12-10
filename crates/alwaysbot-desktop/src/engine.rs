@@ -130,6 +130,14 @@ pub enum Command {
         version: String,
         page: String,
     },
+    /// Put the morning brief together (`brief.rs`): `asked` by the user
+    /// (tray, words) and handed over at once, or due by the clock.
+    Brief {
+        asked: bool,
+    },
+    /// The user is at the computer (the pointer moved while a brief
+    /// waits); only counts as a touch.
+    Around,
     Quit,
 }
 
@@ -254,6 +262,10 @@ pub enum ChatEvent {
         label: String,
         small: String,
         quiet: bool,
+        /// Brought again to a user who is back: knock even though it is
+        /// already carried.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        bring: bool,
     },
     /// The envelope was opened, or is gone; for a reply the chat opens.
     Opened {
@@ -471,6 +483,8 @@ enum Carried {
         version: String,
         page: String,
     },
+    /// The morning brief, put together while the user was away or busy.
+    Brief(Box<crate::brief::Ready>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -486,6 +500,7 @@ impl Envelope {
             Carried::Reply => "reply",
             Carried::Notices(_) => "notifications",
             Carried::Update { .. } => "update",
+            Carried::Brief(_) => "brief",
         }
     }
 
@@ -513,6 +528,7 @@ impl Envelope {
                 format!("Version {version} is out"),
                 "the release notes are inside".to_string(),
             ),
+            Carried::Brief(ready) => ready.label(),
         };
         ChatEvent::Envelope {
             id: self.id.clone(),
@@ -520,6 +536,7 @@ impl Envelope {
             label,
             small,
             quiet,
+            bring: false,
         }
     }
 }
@@ -994,6 +1011,9 @@ fn open_envelope(
         local_reply(name, presence, voice, &events, emit);
     } else if let Carried::Notices(held) = &envelope.carried {
         local_reply(name, presence, voice, &peek::read_out(held), emit);
+    } else if let Carried::Brief(ready) = &envelope.carried {
+        crate::brief::WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
+        local_reply(name, presence, voice, &ready.events(), emit);
     }
     true
 }
@@ -1655,6 +1675,11 @@ pub async fn run(
     let mut store = Reminders::load(&paths.reminders());
     let mut carried: Vec<Envelope> = Vec::new();
     let mut shown_timers: Vec<Timer> = Vec::new();
+    // The morning brief being put together, whether the user asked for it
+    // meanwhile, and whether a carried one was brought to the user.
+    let mut briefing: Option<crate::brief::Briefing<'_>> = None;
+    let mut brief_asked = false;
+    let mut brief_brought = true;
     let mut next_reply_envelope = 0u64;
     // When the user last clicked, typed or talked.
     let mut last_touch = 0u64;
@@ -1845,6 +1870,23 @@ pub async fn run(
                         emit(Update::Chat(envelope.event(quiet)));
                         carried.push(envelope);
                     }
+                    // A brief carried while the user was away or busy is
+                    // brought once they are back and free.
+                    let away = presence.ticks().saturating_sub(last_touch) >= AWAY_TICKS;
+                    if !brief_brought && turn.is_none() && !away && !busy {
+                        if let Some(envelope) =
+                            carried.iter().find(|e| matches!(e.carried, Carried::Brief(_)))
+                        {
+                            let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                            let mut event = envelope.event(quiet);
+                            if let ChatEvent::Envelope { bring, .. } = &mut event {
+                                *bring = true;
+                            }
+                            emit(Update::Chat(event));
+                        }
+                        brief_brought = true;
+                        crate::brief::WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let clock = chrono::Local::now().timestamp();
                     let timers: Vec<Timer> = store
                         .timers(clock)
@@ -1893,6 +1935,41 @@ pub async fn run(
             Some(event) = events.recv() => {
                 for event in model_reminder(event, paths, &mut store) {
                     deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                }
+            }
+            ready = settled(&mut briefing) => {
+                briefing = None;
+                let mut ready = ready;
+                ready.asked |= std::mem::take(&mut brief_asked);
+                let away = presence.ticks().saturating_sub(last_touch) >= AWAY_TICKS;
+                let busy = peek::busy(
+                    dnd.is_some(),
+                    call.is_some(),
+                    voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                );
+                if turn.is_none() && (ready.asked || (!away && !busy)) {
+                    local_reply(&name, &mut presence, &mut voice, &ready.events(), &mut emit);
+                } else {
+                    // One brief at a time; the newest is carried.
+                    carried.retain(|e| {
+                        let keep = !matches!(e.carried, Carried::Brief(_));
+                        if !keep {
+                            emit(Update::Chat(ChatEvent::Opened {
+                                id: e.id.clone(),
+                                what: e.kind().to_string(),
+                            }));
+                        }
+                        keep
+                    });
+                    brief_brought = ready.asked;
+                    crate::brief::WAITING.store(!brief_brought, std::sync::atomic::Ordering::Relaxed);
+                    let envelope = Envelope {
+                        id: format!("brief-{}", chrono::Local::now().timestamp()),
+                        carried: Carried::Brief(Box::new(ready)),
+                    };
+                    let quiet = away || quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    emit(Update::Chat(envelope.event(quiet)));
+                    carried.push(envelope);
                 }
             }
             song = song_change(&mut song_watcher) => {
@@ -2185,6 +2262,15 @@ pub async fn run(
                         {
                             continue;
                         }
+                        if holding.is_none() && crate::brief::wanted(&text, &name) {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            if briefing.is_none() {
+                                briefing = Some(crate::brief::start(paths, config, true));
+                            } else {
+                                brief_asked = true;
+                            }
+                            continue;
+                        }
                         if holding.is_none()
                             && (about_reminders(
                                 &text,
@@ -2284,7 +2370,7 @@ pub async fn run(
             command = commands.recv() => {
                 if !matches!(
                     command,
-                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Quit)
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Quit)
                 ) {
                     last_touch = presence.ticks();
                 }
@@ -2355,6 +2441,14 @@ pub async fn run(
                     ended = Ended::Reload;
                     break;
                 }
+                Some(Command::Brief { asked }) => {
+                    if briefing.is_none() {
+                        briefing = Some(crate::brief::start(paths, config, asked));
+                    } else if asked {
+                        brief_asked = true;
+                    }
+                }
+                Some(Command::Around) => {}
                 Some(Command::UpdateOut { version, page }) => {
                     let id = format!("update-{version}");
                     if !carried.iter().any(|e| e.id == id) {
@@ -2680,6 +2774,15 @@ pub async fn run(
                     if holding.is_none()
                         && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
                     {
+                        continue;
+                    }
+                    if command.is_none() && holding.is_none() && crate::brief::wanted(&text, &name) {
+                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                        if briefing.is_none() {
+                            briefing = Some(crate::brief::start(paths, config, true));
+                        } else {
+                            brief_asked = true;
+                        }
                         continue;
                     }
                     if command.is_none()
@@ -3635,6 +3738,100 @@ mod tests {
         assert!(!chat
             .iter()
             .any(|e| matches!(e, ChatEvent::Bot { text } if text.contains("https://"))));
+    }
+
+    /// A bench whose brief reads only the reminders, so nothing runs gog
+    /// or goes online.
+    fn brief_bench() -> Bench {
+        let mut bench = bench();
+        bench.config.brief.sources = alwaysbot_core::brief::BriefSources {
+            calendar: false,
+            weather: false,
+            reminders: true,
+            mail: false,
+        };
+        bench
+    }
+
+    fn is_brief_line(event: &ChatEvent) -> bool {
+        matches!(event, ChatEvent::Bot { text }
+            if text.starts_with("Morning.") || text.starts_with("Here's your day."))
+    }
+
+    #[tokio::test]
+    async fn asking_for_the_brief_gives_it_without_a_brain() {
+        let bench = brief_bench();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what's my day?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.iter().any(is_brief_line), "{chat:?}");
+        assert!(chat.iter().any(|e| matches!(e, ChatEvent::Card(_))));
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Sheet { title } if title == "Your day")));
+        // Links stay on the sheet.
+        assert!(!chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Bot { text } if text.contains("http"))));
+        let log = activity::read_in(&bench.paths.home);
+        assert!(log
+            .iter()
+            .any(|r| r.entry.kind == activity::Kind::Brief
+                && r.entry.allowed_by == AllowedBy::YouAsked));
+    }
+
+    #[tokio::test]
+    async fn a_brief_due_while_busy_waits_in_an_envelope() {
+        let bench = brief_bench();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Dnd(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Brief { asked: false }).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let envelope = chat
+            .iter()
+            .position(
+                |e| matches!(e, ChatEvent::Envelope { what, quiet: true, .. } if what == "brief"),
+            )
+            .expect("carried quietly");
+        let said = chat
+            .iter()
+            .position(is_brief_line)
+            .expect("given once opened");
+        assert!(envelope < said, "{chat:?}");
+        let log = activity::read_in(&bench.paths.home);
+        assert!(log.iter().any(|r| r.entry.kind == activity::Kind::Brief
+            && r.entry.allowed_by == AllowedBy::Setting("brief".to_string())));
+    }
+
+    #[tokio::test]
+    async fn a_brief_due_while_the_user_is_around_is_given_at_once() {
+        let bench = brief_bench();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Brief { asked: false }).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.iter().any(is_brief_line), "{chat:?}");
+        assert!(!chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Envelope { what, .. } if what == "brief")));
     }
 
     #[tokio::test]

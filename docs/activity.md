@@ -42,9 +42,10 @@ computer in amber) and which permission allowed it:
 | Reminder | a reminder, alarm or timer was set, by you or because the brain asked for one |
 | Memory | something remembered about you was changed or deleted |
 | Backup | a backup was made or restored |
+| Brief | the [morning brief](brief.md) was put together: which parts were read (calendar, weather, reminders, mail), never what they said |
 
-Clipboard, screen, notifications and the morning brief have kinds of their
-own for when those features arrive.
+Clipboard, screen and notifications have kinds of their own; see
+[Clipboard, screen and notifications](context.md).
 
 The permissions read like this:
 

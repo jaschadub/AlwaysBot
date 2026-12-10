@@ -59,6 +59,9 @@ pub struct Config {
     pub pet: crate::placement::PetConfig,
     /// Looking things up on the web (`alwaysbot search`).
     pub search: crate::web::SearchConfig,
+    /// The morning brief (`brief.rs`). Left out of the file while default.
+    #[serde(skip_serializing_if = "crate::brief::BriefConfig::is_default")]
+    pub brief: crate::brief::BriefConfig,
 }
 
 /// Who the bot is.
@@ -1387,6 +1390,7 @@ impl Config {
             ));
         }
         self.pet.validate().map_err(ConfigError::Invalid)?;
+        self.brief.validate().map_err(ConfigError::Invalid)?;
         for hours in &self.dnd.quiet_hours {
             hours.validate().map_err(ConfigError::Invalid)?;
         }

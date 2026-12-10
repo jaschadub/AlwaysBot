@@ -158,6 +158,15 @@ impl Desk for Hyprland {
     }
 }
 
+/// Where the pointer is on Hyprland, in its own layout's pixels; `None`
+/// on any other desktop. The morning brief watches it to know the user is
+/// back at the computer.
+pub fn hyprland_pointer() -> Option<(f64, f64)> {
+    let text = Hyprland::find()?.ask("j/cursorpos").ok()?;
+    let at: Value = serde_json::from_str(&text).ok()?;
+    Some((at["x"].as_f64()?, at["y"].as_f64()?))
+}
+
 /// Hyprland's monitors now; empty on any other desktop.
 pub fn hyprland_outputs() -> Vec<crate::outputs::Output> {
     Hyprland::find()

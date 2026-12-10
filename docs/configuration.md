@@ -118,6 +118,26 @@ Privacy tab) and it never looks by itself; `alwaysbot update check` still
 looks when you ask. `channel` defaults to `beta` on a beta build and
 `stable` on a stable one. See [Updates](install.md#updates).
 
+## Morning brief
+
+```toml
+[brief]
+enabled = false         # give the brief by itself; off by default, it reads calendar and mail
+time = "08:00"          # this computer's clock, 24 hours
+days = ["mon", "tue", "wed", "thu", "fri"]   # mon to sun
+location = ""           # place for the weather; empty uses [bot] location
+
+[brief.sources]         # each part can be turned off
+calendar = true         # today's events, through gog
+weather = true          # Open-Meteo, for the place
+reminders = true        # reminders, alarms and timers due today
+mail = true             # unread count and the newest senders, through gog
+```
+
+The section is left out of the file while it has these defaults. The
+sources apply to "brief me" and `alwaysbot brief` too. See
+[Morning brief](brief.md).
+
 ## Where the pet lives
 
 ```toml

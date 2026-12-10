@@ -40,6 +40,9 @@
     "pet_monitor",
     "pet_workspace",
     "updates_channel",
+    "brief_time",
+    "brief_days",
+    "brief_location",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -75,6 +78,11 @@
     "notifications",
     "updates_check",
     "autostart",
+    "brief_enabled",
+    "brief_calendar",
+    "brief_weather",
+    "brief_reminders",
+    "brief_mail",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
@@ -675,7 +683,23 @@
     showTextOnly();
     showAccent(settings.accent);
     showSize(settings.pet_size);
+    showBriefDays();
     previewLook();
+  }
+
+  // The brief's days: the checkboxes stand for the hidden comma list.
+  const briefDays = () => [...document.querySelectorAll(".brief-days input[data-day]")];
+  function showBriefDays() {
+    const on = byId("brief_days").value.split(",").map((d) => d.trim().toLowerCase());
+    for (const box of briefDays()) box.checked = on.includes(box.dataset.day);
+  }
+  for (const box of briefDays()) {
+    box.addEventListener("change", () => {
+      byId("brief_days").value = briefDays()
+        .filter((b) => b.checked)
+        .map((b) => b.dataset.day)
+        .join(", ");
+    });
   }
 
   // With text only on, the voice's own options do not matter.
