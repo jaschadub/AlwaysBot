@@ -574,8 +574,10 @@
       const trick = view.trick ? ` trick-${view.trick}` : "";
       // Arms up while it holds a card over its head.
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
+      // Sweating, panting or wiping its brow while the computer works hard.
+      const strain = view.strain ? ` strain-${view.strain}` : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.

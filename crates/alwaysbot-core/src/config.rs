@@ -73,7 +73,8 @@ pub struct BotConfig {
     pub pet_activity: u8,
     /// Little surprises from the pet on its own: a ta-da after a big drop,
     /// delight at a fast ride on a window, laps on an empty desktop, a
-    /// trick now and then, a parachute when let go high up. Walking,
+    /// trick now and then, a parachute when let go high up, dizziness when
+    /// shaken, now and then a knock on the screen's glass. Walking,
     /// climbing and napping are always on.
     /// Left out of the file while on, so older builds can still read it.
     #[serde(skip_serializing_if = "is_on")]
@@ -83,6 +84,12 @@ pub struct BotConfig {
     /// on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// The pet sweats, fans itself and walks slower while the processor,
+    /// memory or swap stay busy, and sits down panting when they are close
+    /// to full. Only totals from /proc are read, on this computer, and
+    /// nothing is kept or sent. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_sweat: bool,
     /// While music plays, the pet dances now and then, mixed with what it
     /// usually does. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
@@ -159,6 +166,7 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            pet_sweat: true,
             pet_music: true,
             pet_video: true,
             info_sheet: true,

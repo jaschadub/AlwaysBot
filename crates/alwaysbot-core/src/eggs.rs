@@ -111,6 +111,21 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 "[excited] [trick: swing] Stand back. I've been practising this.",
             ])
             .to_string(),
+        "get dizzy" | "be dizzy" | "are you dizzy" | "dizzy" | "spin until you re dizzy" => ctx
+            .pick(&[
+                "[confused] [trick: dizzy] Whoa. Which one of you is the real you?",
+                "[confused] [trick: dizzy] The room is doing a little spin. Give me a second.",
+            ])
+            .to_string(),
+        "knock on the glass" | "knock on the screen" | "knock knock" | "knock" => ctx
+            .pick(&[
+                "[excited] [trick: knock] Hello? Can you hear me out there?",
+                "[excited] [trick: knock] Who's there? Oh. It's me. In here.",
+            ])
+            .to_string(),
+        "are you sweating" | "sweat" | "do you sweat" | "is it hot in here" | "it s hot in here" => {
+            "[happy] [trick: sweat] When the computer works hard, so do I.".to_string()
+        }
         "dance" | "do a dance" | "dance for me" | "do a little dance" => {
             "[happy] [trick: dance] I thought you'd never ask.".to_string()
         }
@@ -231,6 +246,21 @@ mod tests {
             let reply = local_reply(said, &ctx(0)).unwrap();
             assert!(reply.contains("[trick: spin]"), "{said}");
         }
+    }
+
+    #[test]
+    fn asking_for_the_pet_eggs_starts_them() {
+        for (said, trick) in [
+            ("get dizzy", "dizzy"),
+            ("Hey Pixel, knock on the glass", "knock"),
+            ("knock knock", "knock"),
+            ("are you sweating?", "sweat"),
+            ("Is it hot in here?", "sweat"),
+        ] {
+            let reply = local_reply(said, &ctx(0)).unwrap();
+            assert!(reply.contains(&format!("[trick: {trick}]")), "{said}");
+        }
+        assert_eq!(local_reply("knock it off", &ctx(0)), None);
     }
 
     #[test]

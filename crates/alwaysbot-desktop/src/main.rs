@@ -857,6 +857,7 @@ fn main() {
                         Update::Face(view) => {
                             handle.state::<PetLink>().tell(Input::Bot {
                                 asleep: view.mood == "asleep",
+                                quiet: view.dnd.is_some(),
                                 busy: view.busy || view.talking || view.stoppable,
                                 trick: view.trick,
                                 mood: view.mood,
@@ -1000,5 +1001,6 @@ fn pet_extras(config: &Config) -> Extras {
     Extras {
         surprises: config.bot.pet_surprises,
         stunts: config.bot.pet_stunts,
+        sweat: config.bot.pet_sweat,
     }
 }

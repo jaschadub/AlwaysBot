@@ -20,8 +20,9 @@ use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
+    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Shake, Size, STEPS_PER_SECOND,
 };
+use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
 use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
@@ -39,6 +40,8 @@ const STEP: Duration = Duration::from_millis(1000 / STEPS_PER_SECOND as u64);
 const CARRY_STEP: Duration = Duration::from_millis(8);
 /// How often to look where the windows are.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// How often it looks at how hard the computer works, while sweating is on.
+const LOAD_EVERY: Duration = Duration::from_secs(5);
 
 /// The pet's window: wide enough for the chat, tall enough for the pet and
 /// a speech bubble while it roams, and for the whole chat when open.
@@ -265,6 +268,8 @@ pub enum Input {
     /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
+        /// Do not disturb is on.
+        quiet: bool,
         busy: bool,
         trick: Option<&'static str>,
         /// The face's mood, such as "happy".
@@ -333,6 +338,16 @@ struct Roaming {
     /// Where the desktop's pointer was lately while the pet is carried,
     /// newest last, for how fast it is thrown.
     trail: std::collections::VecDeque<(Instant, f64, f64)>,
+    /// Whether the pet is being shaken while carried, and since when it
+    /// has been carried.
+    shake: Shake,
+    carried_since: Option<Instant>,
+    /// How hard the computer works, from looks at /proc, and the last
+    /// processor reading with its time.
+    load: LoadWatch,
+    cpu_before: Option<((u64, u64), Instant)>,
+    /// Do not disturb is on.
+    quiet: bool,
 }
 
 impl Roaming {
@@ -370,6 +385,8 @@ impl Roaming {
                 let pointer = self.desk.as_mut().and_then(|desk| desk.pointer());
                 self.follows_pointer = pointer.is_some();
                 self.trail.clear();
+                self.shake.reset();
+                self.carried_since = Some(Instant::now());
                 if let Some((x, y)) = pointer {
                     self.trail.push_back((Instant::now(), x, y));
                 }
@@ -395,6 +412,7 @@ impl Roaming {
                 if self.follows_pointer {
                     return;
                 }
+                self.note_shake(x, y);
                 if let Some(pet) = &mut self.pet {
                     pet.carry(x, y);
                 }
@@ -467,12 +485,18 @@ impl Roaming {
             }
             Input::Extras(extras) => {
                 self.extras = extras;
+                if !extras.sweat {
+                    self.load.reset();
+                    self.cpu_before = None;
+                }
                 if let Some(pet) = &mut self.pet {
                     pet.set_extras(extras);
+                    pet.set_strain(self.load.strain());
                 }
             }
             Input::Bot {
                 asleep,
+                quiet,
                 busy,
                 trick,
                 mood,
@@ -486,6 +510,12 @@ impl Roaming {
                     }
                 }
                 self.asleep = asleep;
+                if quiet != self.quiet {
+                    self.quiet = quiet;
+                    if let Some(pet) = &mut self.pet {
+                        pet.set_quiet(quiet);
+                    }
+                }
                 self.busy = busy;
                 // A move made for a mood plays when the mood starts.
                 if mood != self.mood {
@@ -519,8 +549,66 @@ impl Roaming {
         while self.trail.len() > THROW_SAMPLES {
             self.trail.pop_front();
         }
+        self.note_shake(x, y);
         if let Some(pet) = &mut self.pet {
             pet.carry(x, y);
+        }
+    }
+
+    /// The carried pet is at this point now: shaken about, it gets dizzy.
+    fn note_shake(&mut self, x: f64, y: f64) {
+        let since = *self.carried_since.get_or_insert_with(Instant::now);
+        let seconds = since.elapsed().as_secs_f64();
+        if self.shake.feed(seconds, x, y) {
+            if let Some(pet) = &mut self.pet {
+                if pet.shaken() && debugging() {
+                    eprintln!("Pet mode debug: shaken, dizzy once it is down");
+                }
+            }
+        }
+    }
+
+    /// Looks at how hard the computer works, while sweating is on: the
+    /// processor's busy share since the last look and how full memory and
+    /// swap are, as totals only (see `alwaysbot_core::strain`).
+    fn sense_load(&mut self) {
+        if !self.extras.sweat {
+            return;
+        }
+        let now = Instant::now();
+        let cpu = std::fs::read_to_string("/proc/stat")
+            .ok()
+            .and_then(|text| strain::parse_cpu(&text));
+        let memory = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| strain::parse_memory(&text));
+        let (Some(cpu), Some((memory, swap))) = (cpu, memory) else {
+            // Nothing to read here (not Linux): it never sweats.
+            return;
+        };
+        let before = self.cpu_before.replace((cpu, now));
+        let Some((cpu_then, then)) = before else {
+            return;
+        };
+        let sample = LoadSample {
+            cpu: strain::cpu_share(cpu_then, cpu),
+            memory,
+            swap,
+        };
+        let was = self.load.strain();
+        let felt = self
+            .load
+            .feed(sample, now.duration_since(then).as_secs_f64());
+        if debugging() && felt != was {
+            eprintln!(
+                "Pet mode debug: load {:.0}% processor, {:.0}% memory, {:.0}% swap: {felt:?}",
+                sample.cpu * 100.0,
+                sample.memory * 100.0,
+                sample.swap * 100.0
+            );
+        }
+        if let Some(pet) = &mut self.pet {
+            pet.set_strain(felt);
         }
     }
 
@@ -548,6 +636,7 @@ impl Roaming {
         let liveliness = self.liveliness;
         let extras = self.extras;
         let (music, video) = self.media;
+        let (quiet, strain) = (self.quiet, self.load.strain());
         let repertoire = &self.repertoire;
         let scale = self.scale.unwrap_or(1.0);
         let pet = self.pet.get_or_insert_with(|| {
@@ -557,6 +646,8 @@ impl Roaming {
             pet.set_extras(extras);
             pet.set_repertoire(repertoire.clone());
             pet.set_media(music, video);
+            pet.set_quiet(quiet);
+            pet.set_strain(strain);
             pet
         });
         let view = pet.step(scene, mind);
@@ -673,6 +764,7 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
     let mut roaming = Roaming::default();
     let mut next_step = Instant::now();
     let mut next_look = Instant::now();
+    let mut next_load = Instant::now();
     loop {
         // Asleep until the pet window opens; then a step every 50 ms. A step
         // is a little arithmetic; the window only hears of it when the pet
@@ -708,6 +800,10 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
             if now >= next_look {
                 roaming.look();
                 next_look = now + LOOK_EVERY;
+            }
+            if now >= next_load {
+                roaming.sense_load();
+                next_load = now + LOAD_EVERY;
             }
             roaming.follow_pointer();
             next_step = now
@@ -1289,6 +1385,7 @@ mod tests {
         pet.set_extras(Extras {
             surprises: false,
             stunts: true,
+            sweat: true,
         });
         pet.drop_down();
         let falling = pet.step(&scene, Mind::Free);

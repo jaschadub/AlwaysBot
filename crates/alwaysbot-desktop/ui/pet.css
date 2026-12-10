@@ -317,7 +317,7 @@ body.pet-page {
 
 /* Pupils: a dark middle with the eye's color as a ring round it and a
    paler rim, while the eyes are open. */
-#pet.pupils #face:not(.mood-happy, .mood-sleepy, .mood-asleep) .eye {
+#pet.pupils #face:not(.mood-happy, .mood-sleepy, .mood-asleep, .mood-dizzy) .eye {
   background: radial-gradient(
     circle closest-side,
     #0b0c10 0 50%,
@@ -1675,4 +1675,458 @@ body.pet-page {
    shadow on the ground below it. */
 #pet.floats .envelope {
   bottom: 20%;
+}
+
+/* ---- Dizzy, knocking on the glass, sweating under load. AlwaysBot draws
+   these the same for every pack (character.js placeEggs), outside the
+   pack's own drawing, so they read on a character with small hands or
+   none, at every pet size and in both looks. */
+
+/* Dizzy: shaken while carried, it wobbles about on its feet with spirals
+   for eyes and stars going round its head. */
+#pet.act-dizzy .rig {
+  transform-origin: 50% 100%;
+  animation: dizzy-wobble 0.8s ease-in-out infinite;
+}
+@keyframes dizzy-wobble {
+  0%,
+  100% {
+    transform: translateX(-2px) rotate(-7deg);
+  }
+  50% {
+    transform: translateX(2px) rotate(7deg);
+  }
+}
+#pet #face.mood-dizzy .eye {
+  width: 46px;
+  height: 46px;
+  border-radius: 0;
+  background: var(--eye);
+  box-shadow: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M21.5 20.0 L21.7 20.4 L21.9 20.9 L21.8 21.4 L21.7 22.0 L21.3 22.6 L20.8 23.1 L20.1 23.4 L19.3 23.6 L18.4 23.6 L17.5 23.4 L16.6 23.0 L15.8 22.3 L15.1 21.4 L14.7 20.3 L14.4 19.1 L14.5 17.8 L14.9 16.5 L15.6 15.3 L16.6 14.2 L17.8 13.3 L19.3 12.8 L20.9 12.5 L22.7 12.6 L24.3 13.2 L25.9 14.1 L27.3 15.4 L28.4 17.0 L29.1 18.8 L29.4 20.9 L29.3 23.0 L28.6 25.1 L27.5 27.1 L25.9 28.7 L24.0 30.1 L21.7 31.0 L19.3 31.4 L16.7 31.2 L14.2 30.5 L11.9 29.2 L9.9 27.3 L8.3 25.1 L7.2 22.4 L6.7 19.6 L6.8 16.6 L7.6 13.7 L9.1 11.0 L11.2 8.6 L13.7 6.7 L16.7 5.4 L20.0 4.7 L23.4 4.8 L26.7 5.7 L29.9 7.3 L32.6 9.6 L34.8 12.5 L36.4 15.8 L37.2 19.5 L37.1 23.3 L36.3 27.0 L34.6 30.6' fill='none' stroke='black' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Cpath d='M21.5 20.0 L21.7 20.4 L21.9 20.9 L21.8 21.4 L21.7 22.0 L21.3 22.6 L20.8 23.1 L20.1 23.4 L19.3 23.6 L18.4 23.6 L17.5 23.4 L16.6 23.0 L15.8 22.3 L15.1 21.4 L14.7 20.3 L14.4 19.1 L14.5 17.8 L14.9 16.5 L15.6 15.3 L16.6 14.2 L17.8 13.3 L19.3 12.8 L20.9 12.5 L22.7 12.6 L24.3 13.2 L25.9 14.1 L27.3 15.4 L28.4 17.0 L29.1 18.8 L29.4 20.9 L29.3 23.0 L28.6 25.1 L27.5 27.1 L25.9 28.7 L24.0 30.1 L21.7 31.0 L19.3 31.4 L16.7 31.2 L14.2 30.5 L11.9 29.2 L9.9 27.3 L8.3 25.1 L7.2 22.4 L6.7 19.6 L6.8 16.6 L7.6 13.7 L9.1 11.0 L11.2 8.6 L13.7 6.7 L16.7 5.4 L20.0 4.7 L23.4 4.8 L26.7 5.7 L29.9 7.3 L32.6 9.6 L34.8 12.5 L36.4 15.8 L37.2 19.5 L37.1 23.3 L36.3 27.0 L34.6 30.6' fill='none' stroke='black' stroke-width='3.4' stroke-linecap='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  animation: dizzy-eyes 0.9s linear infinite;
+}
+#pet #face.mood-dizzy .eye.right {
+  animation-direction: reverse;
+}
+#pet.glint #face.mood-dizzy .eye::after {
+  display: none;
+}
+#pet #face.mood-dizzy .mouth {
+  width: 24px;
+  height: 8px;
+  border-radius: 50%;
+  transform: rotate(-8deg);
+}
+@keyframes dizzy-eyes {
+  to {
+    transform: rotate(360deg);
+  }
+}
+#pet .cue.stars {
+  left: calc(var(--face-left, 0px) + var(--face-width, 76px) / 2 - 20px);
+  top: calc(var(--face-top, 0px) - 18px);
+  width: 40px;
+  height: 14px;
+}
+#pet.mood-dizzy .cue.stars {
+  display: block;
+}
+#pet .cue.stars span {
+  position: absolute;
+  left: 15px;
+  top: 2px;
+  width: 10px;
+  height: 10px;
+  background: #ffd166;
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  animation: dizzy-orbit 1.1s linear infinite;
+}
+#pet .cue.stars span:nth-child(2) {
+  animation-delay: -0.367s;
+}
+#pet .cue.stars span:nth-child(3) {
+  animation-delay: -0.733s;
+}
+@keyframes dizzy-orbit {
+  0% {
+    translate: 0 5px;
+    scale: 1.2;
+    opacity: 1;
+  }
+  25% {
+    translate: 17px 0;
+    scale: 0.9;
+  }
+  50% {
+    translate: 0 -4px;
+    scale: 0.6;
+    opacity: 0.6;
+  }
+  75% {
+    translate: -17px 0;
+    scale: 0.9;
+  }
+  100% {
+    translate: 0 5px;
+    scale: 1.2;
+    opacity: 1;
+  }
+}
+
+/* Knocking on the glass: it leans up to the screen from the inside (grows
+   about its feet), bonks the glass with its head three times, leans back
+   and rubs its head while the smudge it left fades. 4.5 s, as roam.rs
+   KNOCK_STEPS; the bonks are over at 2.5 s (KNOCK_BONKS_STEPS). It grows
+   about a point low on its body, so the head comes toward you rather than
+   up. */
+#pet.act-knock .rig {
+  transform-origin: 50% 85%;
+  animation: knock-lean 4.5s ease-in-out forwards;
+}
+@keyframes knock-lean {
+  0% {
+    transform: none;
+  }
+  8.9%,
+  15.6% {
+    transform: scale(1.14) translateY(-2px);
+  }
+  16.7% {
+    transform: scale(1.2, 1.17) translateY(-2px);
+  }
+  17.8%,
+  28.9% {
+    transform: scale(1.14) translateY(-2px);
+  }
+  30% {
+    transform: scale(1.2, 1.17) translateY(-2px);
+  }
+  31.1%,
+  42.2% {
+    transform: scale(1.14) translateY(-2px);
+  }
+  43.3% {
+    transform: scale(1.2, 1.17) translateY(-2px);
+  }
+  44.4%,
+  46.7% {
+    transform: scale(1.14) translateY(-2px);
+  }
+  55.6% {
+    transform: none;
+  }
+  64%,
+  80% {
+    transform: rotate(-3deg);
+  }
+  72% {
+    transform: rotate(3deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+/* The smudge on the glass, in front of the middle of its face where that
+   met the glass at the hardest bonk (grown 1.2 times about the same
+   point): on the pet's own box, as the pet stands still until it has
+   faded. */
+#pet .cue.smudge {
+  --smudge-height: calc(var(--face-height, 52px) * 0.4);
+  left: calc(var(--face-left, 0px) + var(--face-width, 76px) * 0.2);
+  top: calc(
+    85% + (var(--face-top, 0px) + var(--face-height, 52px) * 0.5 - 85%) * 1.2 - var(--smudge-height) / 2
+  );
+  width: calc(var(--face-width, 76px) * 0.6);
+  height: var(--smudge-height);
+  filter: none;
+}
+#pet.act-knock .cue.smudge {
+  display: block;
+}
+#pet .cue.smudge span:nth-child(1) {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(255 255 255 / 55%), rgb(255 255 255 / 25%) 60%, transparent);
+  opacity: 0;
+  animation: knock-smudge 4.5s linear forwards;
+}
+:root[data-theme="light"] #pet .cue.smudge span:nth-child(1) {
+  background: radial-gradient(closest-side, rgb(60 70 90 / 35%), rgb(60 70 90 / 15%) 60%, transparent);
+}
+@keyframes knock-smudge {
+  0%,
+  16% {
+    opacity: 0;
+  }
+  17% {
+    opacity: 0.5;
+  }
+  30% {
+    opacity: 0.75;
+  }
+  43.3%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+/* A little ring flashes out at each bonk. */
+#pet .cue.smudge span:nth-child(2) {
+  position: absolute;
+  left: 25%;
+  right: 25%;
+  top: -4px;
+  bottom: -4px;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  opacity: 0;
+  animation: knock-ring 4.5s linear forwards;
+}
+@keyframes knock-ring {
+  0%,
+  16.5%,
+  21%,
+  29.8%,
+  34%,
+  43.1%,
+  47%,
+  100% {
+    opacity: 0;
+    scale: 0.6;
+  }
+  16.7%,
+  30%,
+  43.3% {
+    opacity: 0.9;
+    scale: 0.8;
+  }
+  20%,
+  33%,
+  46% {
+    opacity: 0;
+    scale: 1.6;
+  }
+}
+
+/* Sweating while the computer works hard: drops run down by its face, its
+   cheeks flush, and it fans itself with a paper fan. Close to full it sits
+   panting instead, sweating more, and once the load is gone it wipes its
+   brow with a cloth. */
+#pet .cue.sweat {
+  top: calc(var(--face-top, 0px) + 2px);
+  width: 8px;
+  height: 26px;
+  filter: none;
+}
+#pet .cue.sweat.left {
+  left: calc(var(--face-left, 0px) - 6px);
+}
+#pet .cue.sweat.right {
+  left: calc(var(--face-left, 0px) + var(--face-width, 76px) - 2px);
+}
+#pet:is(.strain-hot, .strain-extreme, .strain-relief) .cue.sweat {
+  display: block;
+}
+#pet .cue.sweat span {
+  position: absolute;
+  left: 1px;
+  top: 0;
+  width: 6px;
+  height: 8px;
+  border-radius: 50% 50% 50% 50% / 65% 65% 35% 35%;
+  background: linear-gradient(160deg, #e8f8ff, #6fc8f5 60%, #3a9fd8);
+  box-shadow: 0 0 1px rgb(0 40 80 / 60%);
+  opacity: 0;
+  animation: sweat-drop 1.6s ease-in infinite;
+}
+#pet .cue.sweat span:nth-child(2) {
+  animation-delay: 0.8s;
+}
+#pet .cue.sweat.right span {
+  animation-delay: 0.45s;
+}
+#pet .cue.sweat.right span:nth-child(2) {
+  animation-delay: 1.25s;
+}
+#pet.strain-extreme .cue.sweat span {
+  animation-duration: 1s;
+}
+/* Wiping its brow: one last drop flicks away. */
+#pet.strain-relief .cue.sweat.left span,
+#pet.strain-relief .cue.sweat span:nth-child(2) {
+  display: none;
+}
+#pet.strain-relief .cue.sweat.right span:nth-child(1) {
+  animation: sweat-flick 0.9s ease-out 0.7s forwards;
+}
+@keyframes sweat-drop {
+  0% {
+    translate: 0 0;
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    translate: 0 18px;
+    opacity: 0;
+  }
+}
+@keyframes sweat-flick {
+  0% {
+    translate: 0 0;
+    opacity: 1;
+  }
+  100% {
+    translate: 16px -12px;
+    rotate: 70deg;
+    opacity: 0;
+  }
+}
+#pet .cue.blush {
+  left: var(--face-left, 0px);
+  top: calc(var(--face-top, 0px) + var(--face-height, 52px) * 0.6);
+  width: var(--face-width, 76px);
+  height: calc(var(--face-height, 52px) * 0.16);
+  filter: none;
+}
+#pet:is(.strain-hot, .strain-extreme) .cue.blush {
+  display: block;
+}
+#pet .cue.blush span {
+  position: absolute;
+  top: 0;
+  width: 18%;
+  height: 100%;
+  border-radius: 50%;
+  background: rgb(255 80 80 / 50%);
+}
+#pet .cue.blush span:nth-child(1) {
+  left: 8%;
+}
+#pet .cue.blush span:nth-child(2) {
+  right: 8%;
+}
+/* Held up beside its face: on a pack whose face sits inside a wider body
+   (the Orb in its ring) it is in front of the body, by the face. */
+#pet .cue.fan {
+  left: calc(var(--face-left, 0px) - 26px);
+  top: calc(var(--face-mid, 30px) - 10px);
+  width: 30px;
+  height: 30px;
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 60%));
+}
+#pet.strain-hot:not(.act-sleep) .cue.fan {
+  display: block;
+  animation: fan-wave 0.3s ease-in-out infinite alternate;
+}
+#pet .cue.fan .leaf {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 30px;
+  height: 17px;
+  border-radius: 30px 30px 2px 2px;
+  background: repeating-conic-gradient(from -90deg at 50% 100%, #ffd166 0 10deg, #f0a23a 10deg 20deg);
+}
+#pet .cue.fan .stick {
+  position: absolute;
+  left: 13.5px;
+  top: 15px;
+  width: 3px;
+  height: 15px;
+  border-radius: 2px;
+  background: #8a5a2b;
+}
+@keyframes fan-wave {
+  from {
+    rotate: -28deg;
+  }
+  to {
+    rotate: 18deg;
+  }
+}
+/* Too hot to move: sitting, it pants, its body heaving a little. */
+#pet.strain-extreme .rig {
+  transform-origin: 50% 100%;
+  animation: pant 0.5s ease-in-out infinite alternate;
+}
+@keyframes pant {
+  from {
+    transform: scale(1, 1);
+  }
+  to {
+    transform: scale(1.03, 0.97);
+  }
+}
+#pet.strain-extreme #face .mouth {
+  width: 18px;
+  height: 14px;
+  border-radius: 50%;
+  animation: pant-mouth 0.5s ease-in-out infinite alternate;
+}
+@keyframes pant-mouth {
+  to {
+    scale: 1 0.6;
+  }
+}
+#pet.strain-extreme #face:not(.mood-asleep) .eye {
+  height: 34px;
+}
+/* The cloth sweeps across its forehead twice. */
+#pet .cue.cloth {
+  left: var(--face-left, 0px);
+  top: calc(var(--face-top, 0px) + 2px);
+  width: var(--face-width, 76px);
+  height: 10px;
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 60%));
+}
+#pet.strain-relief .cue.cloth {
+  display: block;
+}
+#pet .cue.cloth span {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 18px;
+  height: 10px;
+  border-radius: 4px;
+  background: repeating-linear-gradient(90deg, #fafafa 0 4px, #dfe7f2 4px 6px);
+  animation: brow-wipe 0.9s ease-in-out 2 alternate;
+}
+@keyframes brow-wipe {
+  from {
+    translate: -8px 0;
+    rotate: -10deg;
+  }
+  to {
+    translate: calc(var(--face-width, 76px) - 10px) 0;
+    rotate: 10deg;
+  }
+}
+/* Character touches: the robot's antenna bulb glows hot, Ferris's shell
+   goes a deeper red. */
+#pet[data-character="robot"]:is(.strain-hot, .strain-extreme) .part.bulb {
+  background: #ff5a36;
+  box-shadow: 0 0 6px 2px rgb(255 90 54 / 75%);
+  animation: bulb-hot 1s ease-in-out infinite alternate;
+}
+@keyframes bulb-hot {
+  to {
+    box-shadow: 0 0 10px 4px rgb(255 90 54 / 90%);
+  }
+}
+#pet[data-character="ferris"]:is(.strain-hot, .strain-extreme) .rig {
+  filter: saturate(1.4) brightness(0.82);
 }

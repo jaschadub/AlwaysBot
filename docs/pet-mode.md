@@ -167,6 +167,19 @@ Two more are yours to set off, and they are separate from each other:
   into a side of the screen, it smacks into it flat, the way the rope swing
   ends, then slides down the side or peels off and drops, and looks dazed
   for a moment once it is down. A gentle throw just bounces off the side.
+- **Dizzy.** Shake the pet back and forth while you carry it and its eyes
+  turn to spirals; once it is down it wobbles about on its feet for a few
+  seconds with little stars going round its head.
+- **Knock on the glass.** Once in a long while (at the middle activity
+  setting, roughly once a quarter of an hour) it leans up to the
+  screen from the inside and bonks the glass with its head, three times.
+  A smudge shows where it hit and fades while it rubs its head. It knocks
+  with its head, not a hand, so it reads the same on characters with small
+  hands or none.
+
+Asking in the chat, or out loud, shows each one on demand (with "Easter eggs
+in the chat" on): "get dizzy", "knock on the glass" or "knock knock", and
+"are you sweating?" for the sweating below.
 
 During the swing, and on the way down under the parachute, the pet's window
 briefly covers the part of the screen the pet moves through and holds still
@@ -179,8 +192,9 @@ Pet tab, or under `[bot]` in the configuration:
 | Group | What it covers | Setting |
 |---|---|---|
 | Always on | Walking, climbing, falling, sitting, napping, being carried | none |
-| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute | `pet_surprises = false` |
+| Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute, getting dizzy, knocking on the glass | `pet_surprises = false` |
 | Big stunts | Swinging across the screen on a rope, throwing the pet into a side | `pet_stunts = false` |
+| Sweating | Sweating, fanning itself and panting while the computer works hard (below) | `pet_sweat = false` |
 
 How often the extras that are on happen is up to the activity slider. The
 "Easter eggs in the chat" switch (`easter_eggs`) is separate: it covers the
@@ -188,7 +202,31 @@ playful requests the bot answers itself, such as "flip a coin". Asking for a
 swing with stunts off gets a bounce instead. With stunts off, a pet you
 let go of drops straight down however fast the mouse moved. How often the
 parachute opens goes with the activity slider; the throw happens every time
-you throw.
+you throw. In do-not-disturb the pet never knocks on the glass and shows no
+sweating; over a full-screen window it keeps out of sight as always.
+
+## Sweating when the computer works hard
+
+When the processor stays busy (85% or more), memory is nearly full (90%)
+or swap is heavily used (half or more) for half a minute, sweat drops run
+down by the pet's face, its cheeks flush, it fans itself with a paper fan
+and walks slower. When it gets close to full (97% processor, 96% memory or
+80% swap) for half a minute, it sits down and pants. Once everything has
+been back under 70% processor, 85% memory and 40% swap for 15 seconds, it
+wipes its brow and carries on. The gap between the two marks keeps it from
+flickering on and off. Every character gets the same drops, fan and cloth,
+drawn by AlwaysBot; the robot's antenna bulb also glows hot and Ferris goes
+a deeper red. While it is hot it skips the rope swing, laps and knocking.
+
+What is read, and nothing more: every five seconds, while the pet is out
+and this is on, the desktop app reads two totals files on this computer,
+`/proc/stat` (how much of the processor time was busy) and `/proc/meminfo`
+(how much memory and swap is in use). No process names or anything else
+about your programs, nothing is written down, and nothing goes to the
+brain or anywhere else. Switch it off on the Pet tab ("Sweat when the
+computer works hard") or with `pet_sweat = false` under `[bot]`.
+`ALWAYSBOT_PET_DEBUG=1` prints the totals each time the pet's mood about
+them changes.
 
 ## Music and video
 
