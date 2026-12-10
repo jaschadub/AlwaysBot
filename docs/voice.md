@@ -258,7 +258,7 @@ The desktop app notices when music or a video plays, and acts on it:
 - The pet dances now and then to music and settles down during a video
   (see [pet mode](pet-mode.md#music-and-video)).
 
-**How it knows.** Every three seconds it asks the players on the session
+**How it knows.** Every two seconds it asks the players on the session
 bus (MPRIS, the same thing your desktop's media controls use) whether they
 are playing. Spotify, Rhythmbox, VLC, mpv (with its MPRIS plugin) and the
 browsers (Firefox, Chrome, Chromium, Brave and others) all answer. When no
@@ -279,7 +279,7 @@ player does not count.
    counts as video.
 4. Any other player counts as music.
 
-Music has to play for about three seconds before it counts, and the gap
+Music has to play for about two seconds before it counts, and the gap
 between two songs changes nothing; it stops counting about six seconds after
 the music stops. A video counts after two seconds and ends about eight
 seconds after it is paused.

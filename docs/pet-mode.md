@@ -197,11 +197,12 @@ app):
 
 - **Music:** now and then it dances along: mostly its dance, sometimes a
   bounce or a wiggle, or one of its character's own moves. It is mixed in
-  with what it usually does and never all the time. A dance comes soon
-  after the music starts, then it rests from dancing for half a minute to
-  a minute or so (a livelier pet rests less). At the middle activity
-  setting that comes to about one dance a minute and a little under a
-  fifth of its time. When the music stops, so does the dance.
+  with what it usually does and never all the time. Its first dance comes
+  a few seconds after the music starts, even if it was sitting or napping,
+  then it rests from dancing for 20 to 45 seconds (a livelier pet rests
+  less, a calmer one more) before the next. At the middle activity setting
+  that comes to about two dances a minute and under a fifth of its time.
+  When the music stops, so does the dance.
 - **Video:** it settles down to watch: mostly sitting, now and then
   standing or taking a few steps, with no stunts or tricks. Over a
   full-screen window, a film or a game, it keeps out of sight as always.

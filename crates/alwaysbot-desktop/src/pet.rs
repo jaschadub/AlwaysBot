@@ -339,7 +339,8 @@ impl Roaming {
     fn mind(&self) -> Mind {
         if self.chat || self.busy || self.catching {
             Mind::Attending
-        } else if self.asleep {
+        } else if self.asleep && !self.media.0 {
+            // Music wakes the pet up to dance, though the bot dozes on.
             Mind::Sleepy
         } else {
             Mind::Free

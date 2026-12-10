@@ -704,8 +704,8 @@ impl Pet {
     /// tricks, mostly sitting.
     pub fn set_media(&mut self, music: bool, video: bool) {
         if music && !self.music {
-            // Join in soon after the music starts, not at once.
-            self.groove_rest = self.between(2, 6) * STEPS_PER_SECOND;
+            // Join in a moment after the music starts, so it shows it heard.
+            self.groove_rest = self.between(1, 2) * STEPS_PER_SECOND;
         }
         if !music && self.grooving {
             self.grooving = false;
@@ -1352,6 +1352,20 @@ impl Pet {
             }
         }
 
+        // Time for another dance to the music: whatever calm thing it is
+        // doing stops for it, so the first dance comes right after the
+        // music starts and the rest come after a rest from dancing.
+        if self.music
+            && !self.video
+            && self.groove_rest == 0
+            && matches!(self.act, Act::Stand | Act::Sit | Act::Walk)
+        {
+            self.groove();
+            if self.act == Act::Perform {
+                return;
+            }
+        }
+
         if matches!(self.act, Act::Walk | Act::Run) {
             self.walk(ledge, ledges, scene);
             if !self.act.grounded() {
@@ -1559,10 +1573,6 @@ impl Pet {
         let lively = self.liveliness;
         if self.video {
             self.watch();
-            return;
-        }
-        if self.music && self.groove_rest == 0 && self.chance(lively.pick([30, 40, 50, 60, 70])) {
-            self.groove();
             return;
         }
         // Now and then, when nothing else is going on, the rope stunt.
@@ -2066,6 +2076,28 @@ mod tests {
             );
             // Roughly one dance every half minute to a minute and a half.
             assert!((12..=45).contains(&dances), "seed {seed}: {dances} dances");
+        }
+    }
+
+    #[test]
+    fn it_starts_dancing_right_after_the_music_starts_even_mid_nap() {
+        for level in 1..=5 {
+            let scene = screen(vec![]);
+            let mut pet = Pet::new(&scene, 21);
+            pet.set_liveliness(Liveliness::new(level));
+            run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+            // A long sit that would otherwise last half a minute.
+            pet.act = Act::Sit;
+            pet.left = 30 * STEPS_PER_SECOND;
+            pet.set_media(true, false);
+            let mut first = None;
+            for step in 0..3 * STEPS_PER_SECOND {
+                if pet.step(&scene, Mind::Free).trick.is_some() {
+                    first = Some(step);
+                    break;
+                }
+            }
+            assert!(first.is_some(), "level {level}: no dance within 3 s");
         }
     }
 
