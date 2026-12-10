@@ -6,7 +6,10 @@ the tops of windows, steps off their ends and falls, climbs the sides of the
 screen and of windows, rides along when you move the window it stands on,
 sits, naps when the bot nods off, and keeps out of sight while something is
 full screen. Click it to talk (it stops and turns to you, and its answers
-show in a bubble above it); drag it to carry it somewhere else. Voice works
+show in a bubble above it; while its chat is open, or while it listens or
+answers, it stays where it is, and one caught halfway up a window or the
+side of the screen holds on there until you are done); drag it to carry it
+somewhere else. Voice works
 as with the window.
 
 <p align="center">
