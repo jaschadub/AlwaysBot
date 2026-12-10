@@ -83,6 +83,11 @@ pub struct BotConfig {
     /// on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// The pet appears in a puff of smoke when it starts and vanishes in
+    /// one when the app quits, like a magician's act. Left out of the file
+    /// while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_puff: bool,
     /// While music plays, the pet dances now and then, mixed with what it
     /// usually does. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
@@ -159,6 +164,7 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            pet_puff: true,
             pet_music: true,
             pet_video: true,
             info_sheet: true,

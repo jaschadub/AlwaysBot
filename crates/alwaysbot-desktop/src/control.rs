@@ -29,10 +29,12 @@ pub enum Signal {
     /// Voice again after text-only chat.
     TextOnlyOff,
     ToggleTextOnly,
+    /// Quit, the pet vanishing in a puff of smoke first.
+    Quit,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 9] = [
+    pub const ALL: [Signal; 10] = [
         Signal::Talk,
         Signal::ToggleMute,
         Signal::ToggleDnd,
@@ -42,6 +44,7 @@ impl Signal {
         Signal::TextOnlyOn,
         Signal::TextOnlyOff,
         Signal::ToggleTextOnly,
+        Signal::Quit,
     ];
 
     /// The word on the wire, and the flag without its dashes.
@@ -56,6 +59,7 @@ impl Signal {
             Signal::TextOnlyOn => "text-only-on",
             Signal::TextOnlyOff => "text-only-off",
             Signal::ToggleTextOnly => "toggle-text-only",
+            Signal::Quit => "quit",
         }
     }
 
@@ -82,7 +86,7 @@ AlwaysBot's face as a small desktop window.
 Usage: alwaysbot-desktop [--no-voice]
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
                          | --toggle-pet | --toggle-text-only | --text-only-on
-                         | --text-only-off
+                         | --text-only-off | --quit
 
   --no-voice     start without the microphone and the voice, this time only
                  (text-only chat in the settings keeps them off for good)
@@ -95,6 +99,7 @@ Usage: alwaysbot-desktop [--no-voice]
   --toggle-text-only, --text-only-on, --text-only-off
                  typing only: close the microphone and stop speaking replies,
                  or bring voice back; kept for the next start
+  --quit         quit the running face, as Quit in its tray menu does
 
 The second form talks to a face that is already running. Bind a key to
 `alwaysbot-desktop --talk` in your desktop's shortcut settings to get a

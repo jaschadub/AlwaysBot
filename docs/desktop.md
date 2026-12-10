@@ -99,8 +99,8 @@ area around them lets clicks through to the window underneath.
 
 A face that is running can be reached from outside, for key binds and
 scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
-`--show`, `--chat`, `--toggle-pet` and `--toggle-text-only` (or
-`--text-only-on` and `--text-only-off`). Starting it a second time shows the one that runs.
+`--show`, `--chat`, `--toggle-pet`, `--toggle-text-only` (or
+`--text-only-on` and `--text-only-off`) and `--quit`. Starting it a second time shows the one that runs.
 
 On Wayland the desktop, not the app, decides whether the window stays on
 top and whether a global hotkey works; [Wayland](wayland.md) has the window
