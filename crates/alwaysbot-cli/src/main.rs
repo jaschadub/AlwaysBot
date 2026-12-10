@@ -13,6 +13,7 @@ mod hearbench;
 mod lookup;
 mod mcp;
 mod paths;
+mod pipe;
 mod remind;
 mod runtime;
 mod scaffold;
@@ -1875,8 +1876,10 @@ fn devices_report(config: &Config, all: bool) -> String {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    pipe::exit_quietly_on_broken_pipe();
     match run(Cli::parse()).await {
         Ok(code) => code,
+        Err(e) if pipe::is_broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e:#}");
             ExitCode::FAILURE
