@@ -29,12 +29,14 @@ pub enum Signal {
     /// Voice again after text-only chat.
     TextOnlyOff,
     ToggleTextOnly,
+    /// Ask about a part of the screen the user picks (it asks first).
+    AskScreen,
     /// Quit, the pet vanishing in a puff of smoke first.
     Quit,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 10] = [
+    pub const ALL: [Signal; 11] = [
         Signal::Talk,
         Signal::ToggleMute,
         Signal::ToggleDnd,
@@ -44,6 +46,7 @@ impl Signal {
         Signal::TextOnlyOn,
         Signal::TextOnlyOff,
         Signal::ToggleTextOnly,
+        Signal::AskScreen,
         Signal::Quit,
     ];
 
@@ -59,6 +62,7 @@ impl Signal {
             Signal::TextOnlyOn => "text-only-on",
             Signal::TextOnlyOff => "text-only-off",
             Signal::ToggleTextOnly => "toggle-text-only",
+            Signal::AskScreen => "ask-screen",
             Signal::Quit => "quit",
         }
     }
@@ -86,7 +90,7 @@ AlwaysBot's face as a small desktop window.
 Usage: alwaysbot-desktop [--no-voice]
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
                          | --toggle-pet | --toggle-text-only | --text-only-on
-                         | --text-only-off | --quit
+                         | --text-only-off | --ask-screen | --quit
 
   --no-voice     start without the microphone and the voice, this time only
                  (text-only chat in the settings keeps them off for good)
@@ -99,6 +103,7 @@ Usage: alwaysbot-desktop [--no-voice]
   --toggle-text-only, --text-only-on, --text-only-off
                  typing only: close the microphone and stop speaking replies,
                  or bring voice back; kept for the next start
+  --ask-screen   ask about a part of the screen you pick (asks first)
   --quit         quit the running face, as Quit in its tray menu does
 
 The second form talks to a face that is already running. Bind a key to

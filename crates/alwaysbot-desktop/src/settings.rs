@@ -114,6 +114,22 @@ pub struct Settings {
     /// The chat's accent: a preset's name or `character`.
     #[serde(default = "character_accent")]
     pub accent: String,
+    /// Clipboard help ("explain what I copied"); it asks before reading.
+    #[serde(default = "on")]
+    pub clipboard_help: bool,
+    /// Screenshot questions ("what is this error?"); each one asks first.
+    #[serde(default = "on")]
+    pub screen_questions: bool,
+    /// A model for pictures on the direct brain's server; empty for its
+    /// own.
+    #[serde(default)]
+    pub vision_model: String,
+    /// Notice desktop notifications.
+    #[serde(default)]
+    pub notifications: bool,
+    /// Programs whose notifications are never looked at, comma separated.
+    #[serde(default)]
+    pub notification_ignore: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -788,6 +804,11 @@ impl Settings {
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
+            clipboard_help: config.clipboard.enabled,
+            screen_questions: config.screenshot.enabled,
+            vision_model: config.screenshot.vision_model.clone(),
+            notifications: config.notifications.enabled,
+            notification_ignore: config.notifications.ignore.join(", "),
             permissions: String::new(),
         }
     }
@@ -913,6 +934,16 @@ impl Settings {
         }
         next.bot.accent = accent.to_string();
 
+        next.clipboard.enabled = self.clipboard_help;
+        next.screenshot.enabled = self.screen_questions;
+        let vision = self.vision_model.trim();
+        if vision.starts_with('-') || vision.chars().any(char::is_whitespace) {
+            return Err(format!("'{vision}' is not a model name"));
+        }
+        next.screenshot.vision_model = vision.to_string();
+        next.notifications.enabled = self.notifications;
+        next.notifications.ignore = words_list(&self.notification_ignore);
+
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
         Ok(())
@@ -954,6 +985,28 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn what_the_bot_may_look_at_is_switched_here() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.clipboard_help && settings.screen_questions);
+        assert!(
+            !settings.notifications,
+            "notifications are off unless turned on"
+        );
+        settings.notifications = true;
+        settings.notification_ignore = "Spotify, Steam ,".to_string();
+        settings.vision_model = " qwen2.5vl:7b ".to_string();
+        settings.clipboard_help = false;
+        settings.apply(&mut config).unwrap();
+        assert!(config.notifications.enabled);
+        assert_eq!(config.notifications.ignore, ["Spotify", "Steam"]);
+        assert_eq!(config.screenshot.vision_model, "qwen2.5vl:7b");
+        assert!(!config.clipboard.enabled);
+        settings.vision_model = "--help".to_string();
+        assert!(settings.apply(&mut config).is_err());
     }
 
     #[test]

@@ -48,7 +48,11 @@ Hyprland:
 
 ```ini
 bind = CTRL ALT, space, exec, alwaysbot-desktop --talk
+bind = CTRL ALT, S, exec, alwaysbot-desktop --ask-screen   # ask about a part of the screen
 ```
+
+The second one needs `sudo apt install grim slurp`; see
+[Clipboard, screen and notifications](context.md).
 
 **Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
 realized window` and `libayatana-appindicator is deprecated` come from the

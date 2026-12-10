@@ -99,6 +99,47 @@ pub async fn take_turn_with(
     user_text: &str,
     stored_as: &str,
     sheet: Option<&str>,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_full(
+        brain,
+        memory,
+        config,
+        session,
+        user_text,
+        stored_as,
+        sheet,
+        Extras::default(),
+        on_event,
+    )
+    .await
+}
+
+/// What a turn carries besides words.
+#[derive(Debug, Clone, Default)]
+pub struct Extras {
+    /// Pictures for the brain to look at (see [`BrainRequest::images`]).
+    pub images: Vec<crate::Image>,
+    /// The model for a request with pictures (`screenshot.vision_model`).
+    pub vision_model: Option<String>,
+    /// The message carries something the user agreed to show this brain
+    /// only, such as their clipboard or a screenshot: it has no
+    /// question-only version, so it never goes on to a fallback in the
+    /// cloud.
+    pub only_this_brain: bool,
+}
+
+/// [`take_turn_with`] with [`Extras`].
+#[allow(clippy::too_many_arguments)]
+pub async fn take_turn_full(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    sheet: Option<&str>,
+    extras: Extras,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
     alwaysbot_core::timing::begin_unless_running("message goes to the bot");
@@ -228,8 +269,11 @@ pub async fn take_turn_with(
             system: system_prompt(&config.bot, &facts, &recall, &[], None, &[]),
             history,
             user: sent,
-            question_only: Some(Box::new(question_only(config, &now, user))),
+            question_only: (!extras.only_this_brain)
+                .then(|| Box::new(question_only(config, &now, user))),
             self_report: true,
+            images: extras.images,
+            vision_model: extras.vision_model,
         };
         alwaysbot_core::timing::mark(&format!(
             "prompt ready ({} characters of instructions, {} earlier messages); asking the brain",
@@ -344,6 +388,7 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
         user,
         question_only: None,
         self_report: true,
+        ..Default::default()
     }
 }
 
@@ -395,6 +440,7 @@ pub async fn summarise_session(
         // sent to a fallback in the cloud.
         question_only: None,
         self_report: false,
+        ..Default::default()
     };
     let (sink, _chunks) = unbounded_channel();
     let reply = brain.reply(&request, &sink).await?;
@@ -1167,6 +1213,74 @@ mod tests {
         assert_eq!(sent.history.len(), 2);
         // The plain version rides along for a fallback, and holds nothing.
         assert_nothing_private(sent.question_only.as_deref().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn shown_material_never_goes_to_a_cloud_fallback() {
+        let (memory, config, dir) = private_setup("shown");
+        let cloud = std::sync::Arc::new(Scripted::new(&["[neutral] Hm."]));
+        let brain = crate::FallbackBrain::new(Box::new(Down), Box::new(Cloud(cloud.clone())))
+            .with_handoff(alwaysbot_core::config::CloudFallback::JustTheQuestion);
+        let extras = Extras {
+            images: vec![crate::Image {
+                mime: "image/png".to_string(),
+                base64: "AAAA".to_string(),
+            }],
+            only_this_brain: true,
+            ..Default::default()
+        };
+        let result = take_turn_full(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "my clipboard: the alarm code",
+            "Explain what I copied",
+            None,
+            extras,
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+        // Neither the words nor the picture reached the cloud.
+        assert!(cloud.seen.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn pictures_reach_the_main_brain() {
+        let (memory, config, dir) = private_setup("pictures");
+        let brain = Scripted::new(&["[neutral] A cat."]);
+        let extras = Extras {
+            images: vec![crate::Image {
+                mime: "image/png".to_string(),
+                base64: "AAAA".to_string(),
+            }],
+            vision_model: Some("llava".to_string()),
+            only_this_brain: true,
+        };
+        take_turn_full(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "what is this?",
+            "what is this?",
+            None,
+            extras,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let seen = brain.seen.lock().unwrap();
+        assert_eq!(seen[0].images.len(), 1);
+        assert_eq!(seen[0].vision_model.as_deref(), Some("llava"));
+        assert!(seen[0].question_only.is_none());
+        drop(seen);
+        // Only the words are kept.
+        let kept = memory.recent_turns(5).unwrap();
+        assert!(kept.iter().any(|turn| turn.text == "what is this?"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

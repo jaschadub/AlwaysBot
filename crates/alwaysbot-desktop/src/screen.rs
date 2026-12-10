@@ -1,0 +1,165 @@
+//! Takes a picture of a part of the screen the user picks, for screenshot
+//! questions (`alwaysbot_core::screenshot`), and reads the words in it when
+//! the brain cannot see pictures. Runs only after the user said yes on the
+//! ask-first card. The picture lives in a file of its own in a folder only
+//! the user can open, and the file is deleted as soon as the [`Shot`] is
+//! dropped: after the turn, or when it is cancelled.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use alwaysbot_core::screenshot::{self, Desktop, Geometry, Taker};
+
+use crate::clipboard::run;
+
+/// How long the user has to pick a part of the screen.
+const PICK: Duration = Duration::from_secs(120);
+/// How long taking the picture and reading its words may take.
+const TAKE: Duration = Duration::from_secs(20);
+const READ: Duration = Duration::from_secs(60);
+
+/// A picture of part of the screen, deleted when dropped.
+pub struct Shot {
+    path: PathBuf,
+    pub geometry: Option<Geometry>,
+}
+
+impl Drop for Shot {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// A folder for the picture that only this user can open: under
+/// `XDG_RUNTIME_DIR` (memory, gone at logout) when there is one.
+fn private_folder() -> Result<PathBuf, String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let base = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .unwrap_or_else(std::env::temp_dir);
+    let uid = std::fs::metadata("/proc/self")
+        .map(|m| std::os::unix::fs::MetadataExt::uid(&m))
+        .unwrap_or(0);
+    let folder = base.join(format!("alwaysbot-{uid}"));
+    let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
+    if let Err(e) = made {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("no place for the picture: {e}"));
+        }
+    }
+    let meta = std::fs::symlink_metadata(&folder).map_err(|e| e.to_string())?;
+    // Someone else's folder, or a link, is not used.
+    if !meta.is_dir() || std::os::unix::fs::MetadataExt::uid(&meta) != uid {
+        return Err("no safe place for the picture".to_string());
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(folder)
+}
+
+fn on_path(program: &str) -> bool {
+    alwaysbot_brain::discover::on_path(program)
+}
+
+/// Lets the user pick a part of the screen and takes a picture of it.
+/// Every screenshot passes here. `Err` says why there is none, ready to
+/// be said: cancelled, or what to install.
+pub async fn take() -> Result<Shot, String> {
+    let taker = screenshot::pick_taker(&Desktop::from_env(), on_path)?;
+    // activity: screenshot taken
+    let path = private_folder()?.join(format!("shot-{}.png", uuid::Uuid::new_v4()));
+    let file = path.to_string_lossy().into_owned();
+    let mut shot = Shot {
+        path,
+        geometry: None,
+    };
+    let cancelled = || "Okay, no screenshot.".to_string();
+    match taker {
+        Taker::GrimSlurp => {
+            let picked = run("slurp", &[], 256, PICK).await?;
+            if !picked.ok {
+                return Err(cancelled());
+            }
+            let geometry =
+                Geometry::parse(&String::from_utf8_lossy(&picked.out)).ok_or_else(cancelled)?;
+            let arg = geometry.arg();
+            let took = run("grim", &["-g", &arg, "-t", "png", &file], 256, TAKE).await?;
+            if !took.ok {
+                return Err("grim could not take the picture.".to_string());
+            }
+            shot.geometry = Some(geometry);
+        }
+        Taker::Gnome => {
+            run("gnome-screenshot", &["-a", "-f", &file], 256, PICK).await?;
+        }
+        Taker::Maim => {
+            run("maim", &["-s", "-f", "png", &file], 256, PICK).await?;
+        }
+    }
+    let size = std::fs::metadata(&shot.path).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        return Err(cancelled());
+    }
+    if size > screenshot::MAX_IMAGE_BYTES {
+        return Err("That part of the screen is too big to send; pick a smaller one.".to_string());
+    }
+    Ok(shot)
+}
+
+impl Shot {
+    /// The picture's bytes.
+    pub fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.path).map_err(|e| format!("could not read the picture: {e}"))
+    }
+
+    /// The words in the picture, read with `tesseract`.
+    pub async fn words(&self) -> Result<String, String> {
+        let file = self.path.to_string_lossy().into_owned();
+        let read = run("tesseract", &[&file, "stdout"], 256 * 1024, READ).await?;
+        let text = String::from_utf8_lossy(&read.out).trim().to_string();
+        if text.is_empty() {
+            return Err("I could not make out any words in that part of the screen.".to_string());
+        }
+        Ok(text)
+    }
+
+    /// A short line for the card the bot holds up.
+    pub fn label(&self) -> String {
+        match self.geometry {
+            Some(g) => format!("{} x {} pixels", g.width, g.height),
+            None => "a part of your screen".to_string(),
+        }
+    }
+}
+
+/// Whether `tesseract` is installed, for reading words from pictures.
+pub fn can_read_words() -> bool {
+    on_path("tesseract")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picture_is_gone_when_the_shot_is() {
+        let folder = private_folder().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(&folder).unwrap().permissions().mode() & 0o077,
+            0
+        );
+        let path = folder.join(format!("shot-test-{}.png", uuid::Uuid::new_v4()));
+        std::fs::write(&path, b"png").unwrap();
+        let shot = Shot {
+            path: path.clone(),
+            geometry: None,
+        };
+        assert_eq!(shot.bytes().unwrap(), b"png");
+        drop(shot);
+        assert!(!path.exists());
+    }
+}

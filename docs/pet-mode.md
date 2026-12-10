@@ -270,6 +270,14 @@ with `pet_music = false` and `pet_video = false`. How music and video are
 told apart, and what is read to find out, is in
 [the voice page](voice.md#music-and-video).
 
+## Notifications
+
+With **Notice desktop notifications** on (Privacy tab, off by default), the
+pet twitches its ears and glances up when a desktop notification comes,
+without a word. "What was that?" reads the newest one; while you are busy
+they are held and come as one envelope later. See
+[Clipboard, screen and notifications](context.md#noticing-notifications).
+
 ## Setting it up on Ubuntu with Hyprland
 
 ```sh
