@@ -449,6 +449,9 @@ enum Shape {
 struct Roaming {
     scene: Scene,
     pet: Option<Pet>,
+    /// A fixed seed for the pet's choices, so tests do not depend on the
+    /// clock; `None` seeds from the time.
+    seed: Option<u64>,
     size: Size,
     /// How many times its pack's own size the pet is drawn.
     scale: Option<f64>,
@@ -537,6 +540,19 @@ impl Roaming {
             Mind::Sleepy
         } else {
             Mind::Free
+        }
+    }
+
+    /// The pointer, with no button down, is at `x` over the pet at `now`.
+    /// Taking the time as an argument keeps stroke tests free of sleeps.
+    fn hover(&mut self, x: f64, now: Instant) {
+        let since = *self.hover_since.get_or_insert(now);
+        let seconds = now.saturating_duration_since(since).as_secs_f64();
+        let stroked = self.gestures
+            && self.stroke.feed(seconds, x)
+            && self.pet.as_mut().is_some_and(Pet::stroked);
+        if stroked && debugging() {
+            eprintln!("Pet mode debug: stroked");
         }
     }
 
@@ -719,15 +735,7 @@ impl Roaming {
                 self.gestures = on;
                 self.stroke.start_over();
             }
-            Input::Hover { x, .. } => {
-                let since = *self.hover_since.get_or_insert_with(Instant::now);
-                let stroked = self.gestures
-                    && self.stroke.feed(since.elapsed().as_secs_f64(), x)
-                    && self.pet.as_mut().is_some_and(Pet::stroked);
-                if stroked && debugging() {
-                    eprintln!("Pet mode debug: stroked");
-                }
-            }
+            Input::Hover { x, .. } => self.hover(x, Instant::now()),
             Input::Poke { held_ms } => {
                 // A click that opens the chat or closes it is not a poke
                 // while the chat is open.
@@ -977,8 +985,9 @@ impl Roaming {
         let repertoire = &self.repertoire;
         let guests = &self.guests;
         let scale = self.scale.unwrap_or(1.0);
+        let fixed = self.seed;
         let pet = self.pet.get_or_insert_with(|| {
-            let mut pet = Pet::sized(scene, seed(), size);
+            let mut pet = Pet::sized(scene, fixed.unwrap_or_else(seed), size);
             pet.set_scale(scale);
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
@@ -2087,10 +2096,15 @@ mod tests {
     }
 
     /// A pet standing on the screen, gestures on or off, the bot busy or not.
+    /// The pet's seed in touch tests: it stands on the ground after its
+    /// first three seconds, so it can be stroked.
+    const TOUCH_SEED: u64 = 1;
+
     fn touchable(gestures: bool, busy: bool) -> Roaming {
         let mut roaming = Roaming {
             desk: Some(Box::new(desk::Blind)),
             leaving: Some(Arc::new(Leaving::default())),
+            seed: Some(TOUCH_SEED),
             ..Roaming::default()
         };
         start(&mut roaming, false);
@@ -2223,13 +2237,12 @@ mod tests {
         roaming.hear(Input::Chat(false));
 
         let x = f64::from(roaming.step().unwrap().pet.x);
-        for i in 0..40 {
-            std::thread::sleep(Duration::from_millis(20));
+        // The pointer moves every 20 ms on a made-up clock, so a slow
+        // machine cannot stretch the stroke past its time limits.
+        let start = Instant::now();
+        for i in 0..40u32 {
             let dx = if (i / 4) % 2 == 0 { 8.0 } else { -8.0 } * f64::from(i % 4);
-            roaming.hear(Input::Hover {
-                x: x + dx,
-                y: 1000.0,
-            });
+            roaming.hover(x + dx, start + Duration::from_millis(20 * u64::from(i + 1)));
         }
         assert!(roaming.take_requests().is_empty(), "a stroke sends nothing");
         assert_eq!(roaming.step().unwrap().pet.touch, Some("purr"));
