@@ -75,6 +75,15 @@ pub struct Settings {
     /// A surer wake word while music or a video plays.
     #[serde(default = "on")]
     pub stricter_wake_during_media: bool,
+    /// Pause the music while it listens and answers.
+    #[serde(default = "on")]
+    pub pause_music_on_wake: bool,
+    /// The song and its buttons under the pet's chat.
+    #[serde(default = "on")]
+    pub now_playing: bool,
+    /// Tell the brain what plays.
+    #[serde(default)]
+    pub share_now_playing: bool,
     pub hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
@@ -773,6 +782,9 @@ impl Settings {
             mute_during_calls: config.voice.mute_during_calls,
             quiet_during_video: config.voice.quiet_during_video,
             stricter_wake_during_media: config.voice.stricter_wake_during_media,
+            pause_music_on_wake: config.voice.pause_music_on_wake,
+            now_playing: config.voice.now_playing,
+            share_now_playing: config.voice.share_now_playing,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
@@ -872,6 +884,9 @@ impl Settings {
         next.voice.mute_during_calls = self.mute_during_calls;
         next.voice.quiet_during_video = self.quiet_during_video;
         next.voice.stricter_wake_during_media = self.stricter_wake_during_media;
+        next.voice.pause_music_on_wake = self.pause_music_on_wake;
+        next.voice.now_playing = self.now_playing;
+        next.voice.share_now_playing = self.share_now_playing;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
 

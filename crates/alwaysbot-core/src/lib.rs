@@ -28,6 +28,7 @@ pub mod notes;
 pub mod paths;
 pub mod permissions;
 pub mod persona;
+pub mod playing;
 pub mod presence;
 pub mod prompt;
 pub mod reach;

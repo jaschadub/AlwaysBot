@@ -926,6 +926,20 @@ pub struct VoiceConfig {
     /// program's name, such as "firefox".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub media_ignore: Vec<String>,
+    /// Pause the music while the bot listens and answers, and play it again
+    /// after; players that do not speak MPRIS are turned down instead.
+    /// Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pause_music_on_wake: bool,
+    /// Show the song that plays, with previous, play/pause and next, under
+    /// the pet's chat. The title is shown only, never kept. Left out of the
+    /// file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub now_playing: bool,
+    /// Tell the brain the title and artist of the song that plays, so "what
+    /// song is this?" can be answered. Off unless turned on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub share_now_playing: bool,
 }
 
 /// How much surer the wake word must be while music or a video plays.
@@ -976,6 +990,9 @@ impl Default for VoiceConfig {
             quiet_during_video: true,
             stricter_wake_during_media: true,
             media_ignore: Vec::new(),
+            pause_music_on_wake: true,
+            now_playing: true,
+            share_now_playing: false,
         }
     }
 }
@@ -1512,6 +1529,9 @@ mod tests {
             "quiet_during_video",
             "stricter_wake_during_media",
             "media_ignore",
+            "pause_music_on_wake",
+            "now_playing",
+            "share_now_playing",
         ] {
             assert!(!text.contains(key), "{key}");
         }

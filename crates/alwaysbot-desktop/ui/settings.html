@@ -323,6 +323,27 @@
           <p class="hint">
             The wake word has to be a surer match then, so lyrics and dialogue do not wake it.
           </p>
+          <label class="check">
+            <input id="pause_music_on_wake" type="checkbox" /> Pause the music while I talk to it
+          </label>
+          <p class="hint">
+            Music pauses when it hears its name or the talk key and plays again after the answer.
+            Players that can't be paused are turned down instead.
+          </p>
+          <label class="check">
+            <input id="now_playing" type="checkbox" /> Show the song under the pet's chat
+          </label>
+          <p class="hint">
+            The song's title and artist, with previous, play/pause and next buttons. Shown only,
+            never kept.
+          </p>
+          <label class="check">
+            <input id="share_now_playing" type="checkbox" /> Tell the brain what's playing
+          </label>
+          <p class="hint">
+            So "what song is this?" gets an answer. The title and artist then go to the brain,
+            which may be a cloud service.
+          </p>
           <label for="hotkey">Hotkey to talk or interrupt</label>
           <input id="hotkey" type="text" placeholder="none" />
           <p class="hint">

@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::media::{self, Media, MediaWatch};
+use alwaysbot_audio::player;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
@@ -222,6 +223,13 @@ pub enum ChatEvent {
     Opened {
         id: String,
         what: String,
+    },
+    /// The song that plays, for the line under the pet's chat. `title`
+    /// is empty when no music plays; the line then goes away.
+    NowPlaying {
+        title: String,
+        artist: String,
+        playing: bool,
     },
     /// The timers running now, for a countdown; empty when none run.
     Timers {
@@ -1026,6 +1034,120 @@ impl Drop for MediaWatcher {
     }
 }
 
+/// Pauses the music when the user starts talking to the bot (wake word or
+/// talk key) and plays it again once the answer is done. Dropped with the
+/// engine, it plays the music again too.
+#[derive(Default)]
+struct MusicHush {
+    hushing: Option<tokio::task::JoinHandle<player::Hushed>>,
+}
+
+impl MusicHush {
+    fn follow(&mut self, listening: bool, engaged: bool, config: &Config) {
+        if self.hushing.is_none() && listening {
+            let ignore = media::Ignore::new(&config.voice.media_ignore);
+            self.hushing = Some(tokio::task::spawn_blocking(move || player::hush(&ignore)));
+        } else if self.hushing.is_some() && !engaged {
+            self.release();
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(hushing) = self.hushing.take() {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    if let Ok(hushed) = hushing.await {
+                        if !hushed.is_empty() {
+                            let _ = tokio::task::spawn_blocking(move || player::restore(hushed));
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+impl Drop for MusicHush {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// The player the "now playing" buttons go to.
+pub static PLAYER_BUS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Looks at the music player every two seconds and sends the song when it
+/// changes.
+struct SongWatcher {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    changes: UnboundedReceiver<Option<player::NowPlaying>>,
+}
+
+impl SongWatcher {
+    fn start(config: &Config) -> Self {
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (send, changes) = unbounded_channel();
+        let ignore = media::Ignore::new(&config.voice.media_ignore);
+        let stopped = std::sync::Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut last: Option<player::NowPlaying> = None;
+            while !stopped.load(Ordering::Relaxed) {
+                let now = player::now_playing(&ignore);
+                if now != last {
+                    if send.send(now.clone()).is_err() {
+                        return;
+                    }
+                    last = now;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        Self { stop, changes }
+    }
+}
+
+impl Drop for SongWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The next song change, or never without a watcher.
+async fn song_change(watcher: &mut Option<SongWatcher>) -> Option<player::NowPlaying> {
+    let Some(watcher) = watcher else {
+        return std::future::pending().await;
+    };
+    match watcher.changes.recv().await {
+        Some(song) => song,
+        None => std::future::pending().await,
+    }
+}
+
+/// Shows a new song (or none) and shares it with the brain when allowed.
+fn on_song(config: &Config, song: Option<player::NowPlaying>, emit: &mut impl FnMut(Update)) {
+    if let Ok(mut bus) = PLAYER_BUS.lock() {
+        *bus = song.as_ref().map(|s| s.bus.clone());
+    }
+    alwaysbot_core::playing::share(
+        song.as_ref()
+            .filter(|_| config.voice.share_now_playing)
+            .map(|s| {
+                if s.artist.is_empty() {
+                    s.title.clone()
+                } else {
+                    format!("{} by {}", s.title, s.artist)
+                }
+            }),
+    );
+    let shown = song.filter(|_| config.voice.now_playing);
+    emit(Update::Chat(ChatEvent::NowPlaying {
+        title: shown.as_ref().map(|s| s.title.clone()).unwrap_or_default(),
+        artist: shown.as_ref().map(|s| s.artist.clone()).unwrap_or_default(),
+        playing: shown.as_ref().is_some_and(|s| s.playing),
+    }));
+}
+
 /// The next change in what plays, or never without a watcher.
 async fn media_change(watcher: &mut Option<MediaWatcher>) -> Media {
     let Some(watcher) = watcher else {
@@ -1377,6 +1499,11 @@ pub async fn run(
     // reach this loop; only whether music or a video plays.
     let mut media = Media::default();
     let mut media_watcher = MediaWatcher::wanted(config, voice.is_some());
+    // The song under the pet's chat, and the brain's line about it.
+    let mut song_watcher = (config.voice.now_playing || config.voice.share_now_playing)
+        .then(|| SongWatcher::start(config));
+    // Music paused while the user talks to the bot.
+    let mut music_hush = MusicHush::default();
 
     loop {
         if voice_back && turn.is_none() && hearing.is_none() {
@@ -1428,6 +1555,15 @@ pub async fn run(
         presence.set_voice(voice_view);
         let voice_busy = voice_view
             .is_some_and(|v| v.speaking || matches!(v.state, State::Listening | State::Speaking));
+        if config.voice.pause_music_on_wake {
+            let listening = voice.as_ref().is_some_and(VoiceLink::listening);
+            let engaged = voice_busy
+                || turn.is_some()
+                || hearing.is_some()
+                || said_so_far.is_some()
+                || voice.as_ref().is_some_and(VoiceLink::thinking);
+            music_hush.follow(listening, engaged, config);
+        }
         let view = FaceView {
             name: name.clone(),
             mood: presence.mood().as_str(),
@@ -1546,6 +1682,9 @@ pub async fn run(
                 for event in model_reminder(event, paths, &mut store) {
                     deliver(&name, &mut presence, &mut voice, &event, &mut emit);
                 }
+            }
+            song = song_change(&mut song_watcher) => {
+                on_song(config, song, &mut emit);
             }
             playing = media_change(&mut media_watcher) => {
                 media = playing;

@@ -192,6 +192,7 @@ pub async fn take_turn_with(
             &reminders,
             now.with_timezone(&Local),
         ));
+        day.extend(alwaysbot_core::playing::note());
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {

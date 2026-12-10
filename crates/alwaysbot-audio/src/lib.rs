@@ -23,6 +23,7 @@ mod link;
 pub mod media;
 pub mod miccheck;
 pub mod piper;
+pub mod player;
 mod ready;
 mod resample;
 pub mod server;

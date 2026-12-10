@@ -94,6 +94,22 @@ fn forget_standing(tool: String) -> Result<(), String> {
     Ok(())
 }
 
+/// A button under the "now playing" line: previous, play/pause or next,
+/// sent to the player that shows there.
+#[tauri::command]
+async fn music_button(button: String) -> Result<(), String> {
+    let button =
+        alwaysbot_audio::player::Control::parse(&button).ok_or("there is no such button")?;
+    let bus = engine::PLAYER_BUS
+        .lock()
+        .ok()
+        .and_then(|bus| bus.clone())
+        .ok_or("no music player is showing")?;
+    tauri::async_runtime::spawn_blocking(move || alwaysbot_audio::player::control(&bus, button))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 fn cancel(link: State<'_, Link>) {
     link.tell(Command::Cancel);
@@ -965,6 +981,7 @@ fn main() {
             sheet::sheet_open_link,
             chat_commands,
             answer,
+            music_button,
             cancel,
             talk,
             toggle_mute,
