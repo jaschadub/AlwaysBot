@@ -218,6 +218,38 @@ unsigned local servers may be allowed, and how that choice is shown; and
 whether the server list lives in AlwaysBot's settings or Symbiont's
 `mcp-config.toml`.
 
+## Home Assistant and other local services
+
+Proposed, not built. "Turn off the office lights" or "is the garage door
+shut?" is exactly what an always-on buddy should handle, and
+[Home Assistant](https://www.home-assistant.io/) runs on your own network,
+open source, like AlwaysBot. The plan, in steps:
+
+1. **Through Home Assistant's own MCP server.** Home Assistant (since
+   2025.2) has a [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/)
+   integration. Its "Device control" tool set reaches only the entities
+   you already expose to voice assistants, at `/api/mcp/assist`, and it
+   has a read-only option. AlwaysBot's local MCP bridge (`alwaysbot mcp
+   add`) can talk to it once the bridge accepts servers on your home
+   network (today it takes this computer only) and sends Home Assistant's
+   sign-in (OAuth, or a long-lived access token). A setup page would ask
+   for the address, test it and list the tools to turn on.
+2. **A `home` tool on Home Assistant's local API**, with a long-lived
+   access token kept out of the model's reach. You pick the rooms and
+   devices the bot may see and touch; anything that unlocks or opens
+   (locks, garage doors, alarms) asks every time.
+3. **Simple commands without a model**, like reminders today: "lights
+   off", "set the heat to 68", answered at once, also when no model runs.
+4. **The pet reacts to the house**: it shivers when the room is cold,
+   perks up at the doorbell, and brings an envelope when the laundry is
+   done.
+
+The Symbiont sandbox reaches a device on your network only when allowed
+by its exact address (`private_origin = true` in an outbound
+capability, as `alwaysbot tools add-api --local` writes today), so each
+step stays tied to the one Home Assistant you name. The same shape could
+later cover other local services, such as Frigate cameras or Jellyfin.
+
 ## Bring your own agent
 
 **Built:** `alwaysbot brain set openclaw` and `alwaysbot brain set hermes`,
