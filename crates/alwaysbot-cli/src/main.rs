@@ -183,7 +183,14 @@ enum Command {
     },
     /// List the microphones and speakers the bot can use
     Devices {
-        /// Also list every name ALSA offers (hw:, plughw:, dmix: and so on)
+        #[cfg_attr(
+            target_os = "linux",
+            doc = "Also list every name ALSA offers (hw:, plughw:, dmix: and so on)"
+        )]
+        #[cfg_attr(
+            not(target_os = "linux"),
+            doc = "Also list every microphone and speaker name the system offers"
+        )]
         #[arg(long)]
         all: bool,
     },
@@ -1268,6 +1275,7 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
         BrainAction::CloudFallback { choice } => {
             config.brain.cloud_fallback = choice;
             config.save(&paths.config())?;
+            println!("Cloud fallback set to {}.", choice.as_str());
         }
         BrainAction::Model {
             name,
@@ -1326,12 +1334,7 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
         }
         _ => {}
     }
-    if brain.fallback_leaves_home() {
-        println!(
-            "When the main brain is down, {}.",
-            brain.cloud_fallback.describe()
-        );
-    }
+    println!("{}", cloud_fallback_line(brain));
     let mut shown = Vec::new();
     for kind in [
         Some(config.brain.kind),
@@ -1349,6 +1352,24 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
         println!("{} model: {}", kind.as_str(), model_label(&config, kind));
     }
     Ok(())
+}
+
+/// The cloud-fallback choice, and whether it applies to the brains chosen.
+fn cloud_fallback_line(brain: &alwaysbot_core::config::BrainConfig) -> String {
+    let choice = brain.cloud_fallback;
+    if brain.fallback_leaves_home() {
+        format!(
+            "Cloud fallback: {}. When the main brain is down, {}.",
+            choice.as_str(),
+            choice.describe()
+        )
+    } else {
+        format!(
+            "Cloud fallback: {} (used only when the main brain runs on this computer or \
+             your own server and the fallback brain is in the cloud)",
+            choice.as_str()
+        )
+    }
 }
 
 /// The model a coding agent brain uses, for people to read.
@@ -1553,7 +1574,7 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 "Permissions: your own policy (policies/alwaysbot.cedar was edited). \
                  Choose open, ask or locked to replace it."
             ),
-            None => println!("No Symbiont project yet; run `alwaysbot symbiont init` first."),
+            None => bail!("no Symbiont project yet; run `alwaysbot symbiont init` first"),
         },
         SymbiontAction::Permissions {
             preset: Some(preset),
@@ -1865,14 +1886,7 @@ fn devices_report(config: &Config, all: bool) -> String {
             );
         }
         if all {
-            let _ = writeln!(out, "\nEvery microphone name ALSA offers:");
-            for name in devices::input_names() {
-                let _ = writeln!(out, "  {name}");
-            }
-            let _ = writeln!(out, "Every speaker name ALSA offers:");
-            for name in devices::output_names() {
-                let _ = writeln!(out, "  {name}");
-            }
+            every_device_name(&mut out);
         }
         return out;
     }
@@ -1883,16 +1897,49 @@ fn devices_report(config: &Config, all: bool) -> String {
          [voice] in the configuration file, or choose it in the desktop face's settings."
     );
     if all {
-        let _ = writeln!(out, "\nEvery microphone name ALSA offers:");
-        for name in devices::input_names() {
-            let _ = writeln!(out, "  {name}");
+        every_device_name(&mut out);
+    }
+    out
+}
+
+/// What `devices --all` adds: on Linux every name ALSA offers, including
+/// the cards' own (hw:, plughw:, dmix:), which the lists above leave out.
+#[cfg(target_os = "linux")]
+fn every_device_name(out: &mut String) {
+    use std::fmt::Write as _;
+    let _ = writeln!(out, "\nEvery microphone name ALSA offers:");
+    for name in alwaysbot_audio::devices::input_names() {
+        let _ = writeln!(out, "  {name}");
+    }
+    let _ = writeln!(out, "Every speaker name ALSA offers:");
+    for name in alwaysbot_audio::devices::output_names() {
+        let _ = writeln!(out, "  {name}");
+    }
+}
+
+/// What `devices --all` adds elsewhere: every device name the system's
+/// sound layer offers.
+#[cfg(not(target_os = "linux"))]
+fn every_device_name(out: &mut String) {
+    use std::fmt::Write as _;
+    for (heading, names) in [
+        (
+            "Every microphone the system offers:",
+            alwaysbot_audio::devices::input_names(),
+        ),
+        (
+            "Every speaker the system offers:",
+            alwaysbot_audio::devices::output_names(),
+        ),
+    ] {
+        let _ = writeln!(out, "\n{heading}");
+        if names.is_empty() {
+            let _ = writeln!(out, "  (none found)");
         }
-        let _ = writeln!(out, "Every speaker name ALSA offers:");
-        for name in devices::output_names() {
+        for name in names {
             let _ = writeln!(out, "  {name}");
         }
     }
-    out
 }
 
 #[tokio::main]

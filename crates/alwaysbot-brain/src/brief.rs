@@ -415,7 +415,7 @@ mod tests {
         let gathered = gather(&config, &paths, now, &Fixed).await;
         // No calendar tool set: left out, with the way to set one up.
         assert_eq!(gathered.calendar, Got::Missing(no_tool_hint("calendar")));
-        assert!(no_tool_hint("calendar").contains("docs/tools.md"));
+        assert!(no_tool_hint("calendar").contains("docs.alwaysbot.org/tools/"));
         assert!(matches!(gathered.mail, Got::Failed(_)));
         assert_eq!(gathered.called.len(), 1);
         assert_eq!(gathered.called[0].tool, "mcp_mail_unread");

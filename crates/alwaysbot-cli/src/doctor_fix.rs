@@ -234,8 +234,8 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
         let stt = paths.stt_model(config);
         if !stt.exists() {
             plan.needs_you.push(format!(
-                "voice needs a Whisper model at {}; see docs/voice.md for which one and where \
-                 to get it",
+                "voice needs a Whisper model at {}; see https://docs.alwaysbot.org/voice/ for which \
+                 one and where to get it",
                 stt.display()
             ));
         } else if !paths.wake_model(config).exists() {
@@ -245,7 +245,7 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
         if !facts.piper_installed && !paths.voice_model(config).exists() {
             plan.needs_you.push(
                 "spoken replies need a voice: Piper and a voice, or Kokoro on a speech server \
-                 (see docs/voice.md)"
+                 (see https://docs.alwaysbot.org/voice/)"
                     .to_string(),
             );
         }

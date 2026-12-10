@@ -55,7 +55,7 @@ pub fn second_synth(paths: &Paths, config: &Config) -> Option<Result<Box<dyn Syn
             .map_err(|e| {
                 AudioError::Missing(format!(
                     "The voice for the second language is missing at {} ({e}). Download a \
-                     Piper voice for it (see docs/voice.md) or set voice.second_voice.",
+                     Piper voice for it (see https://docs.alwaysbot.org/voice/#a-second-language) or set voice.second_voice.",
                     voice.display()
                 ))
             }),

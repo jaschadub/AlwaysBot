@@ -24,7 +24,7 @@ pub struct SetupPage {
     pub servers: Vec<FoundServer>,
     pub step: NextStep,
     pub downloads: Vec<Download>,
-    pub ollama_install: &'static str,
+    pub ollama_install: Option<&'static str>,
     /// The command that starts an installed Ollama.
     pub ollama_start: &'static str,
     /// Where Ollama is downloaded from.
@@ -103,7 +103,7 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
         servers,
         step,
         downloads: DOWNLOADS.to_vec(),
-        ollama_install: discover::OLLAMA_INSTALL,
+        ollama_install: discover::ollama_install_command(),
         ollama_start: discover::OLLAMA_START_COMMAND,
         ollama_download: discover::OLLAMA_DOWNLOAD_PAGE,
         services: services::all(),
