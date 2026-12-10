@@ -10,6 +10,7 @@ mod icon;
 mod idle;
 mod mictest;
 mod pet;
+mod services;
 mod settings;
 mod setup;
 mod sheet;
@@ -524,7 +525,7 @@ const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of i
     hotkey is not active. Bind a key to `alwaysbot-desktop --talk` in your desktop's shortcut \
     settings instead; it does the same.";
 const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay on top, so \
-    the face cannot keep itself there. docs/wayland.md in the AlwaysBot repository lists \
+    the face cannot keep itself there. https://docs.alwaysbot.org/wayland/ lists \
     the window rules that do it.";
 
 /// What the chat should mention once, such as a hotkey that is not active.
@@ -597,6 +598,7 @@ fn save_settings(
     };
     let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
+    settings.save_direct_key()?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
     let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
@@ -671,8 +673,32 @@ async fn setup_download(app: AppHandle, base_url: String, model: String) -> Resu
 }
 
 #[tauri::command]
-async fn setup_hello(name: String, base_url: String, model: String) -> Result<String, String> {
-    setup::hello(&name, &base_url, &model).await
+async fn setup_hello(
+    name: String,
+    service: Option<String>,
+    base_url: String,
+    model: String,
+) -> Result<String, String> {
+    setup::hello(&name, service.as_deref().unwrap_or(""), &base_url, &model).await
+}
+
+/// Checks an API key for a cloud service, saves it when it works and lists
+/// the service's chat models. An empty key checks the saved one.
+#[tauri::command]
+async fn check_service_key(service: String, key: String) -> Result<Vec<String>, String> {
+    services::check_key(&service, &key).await
+}
+
+/// Opens a page the welcome window or the settings link to.
+#[tauri::command]
+fn open_known_page(url: String) -> Result<(), String> {
+    services::open_page(&url)
+}
+
+/// Starts an installed Ollama in the background.
+#[tauri::command]
+fn setup_start_ollama() -> Result<(), String> {
+    alwaysbot_brain::discover::start_ollama()
 }
 
 /// Saves the picks, restarts the engine with them and opens the chat.
@@ -752,6 +778,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
             let _ = window.show();
         }
         remember(false);
+        let _ = app.emit("pet-mode", false);
         return;
     }
     let title = load_config()
@@ -767,6 +794,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.show();
         }
+        let _ = handle.emit("pet-mode", false);
         let text = format!("pet mode is not available here: {reason}");
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
@@ -781,6 +809,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
                 let _ = window.hide();
             }
             remember(true);
+            let _ = app.emit("pet-mode", true);
         }
         Err(reason) => failed(reason),
     }
@@ -789,6 +818,12 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
 #[tauri::command]
 fn set_pet(app: AppHandle, on: bool) {
     set_pet_mode(&app, on);
+}
+
+/// Whether the bot is a pet right now, for the switch in the settings.
+#[tauri::command]
+fn pet_mode(app: AppHandle) -> bool {
+    in_pet_mode(&app)
 }
 
 fn show_or_hide(app: &AppHandle) {
@@ -844,7 +879,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "Pick who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
@@ -1166,9 +1201,13 @@ fn main() {
             setup_scan,
             setup_download,
             setup_hello,
+            check_service_key,
+            setup_start_ollama,
+            open_known_page,
             setup_finish,
             open_setup,
             set_pet,
+            pet_mode,
             pet::pet_grab,
             pet::pet_hold_small,
             pet::pet_log,

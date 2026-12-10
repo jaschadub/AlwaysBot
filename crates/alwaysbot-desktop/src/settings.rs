@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use alwaysbot_core::character;
-use alwaysbot_core::config::{BrainKind, CloudFallback, Config, VoiceEngine};
+use alwaysbot_core::config::{BrainKind, CloudFallback, Config, DirectConfig, VoiceEngine};
 use alwaysbot_core::dnd::QuietHours;
+use alwaysbot_core::keys::{self, CloudProvider};
 use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
@@ -34,6 +35,10 @@ pub struct Settings {
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
+    /// A new API key for the cloud service at `direct_url`; empty keeps the
+    /// saved one. Never read back from the configuration.
+    #[serde(default)]
+    pub direct_key: String,
     /// The model each coding agent brain asks for; empty for the agent's
     /// own default.
     #[serde(default)]
@@ -239,6 +244,10 @@ pub struct Choices {
     /// their checks, with why.
     pub characters_folder: String,
     pub broken_characters: Vec<Choice>,
+    /// Cloud services the direct brain can use with an API key.
+    pub services: Vec<crate::services::Service>,
+    /// Privacy and cost notes for brains outside this computer.
+    pub notes: crate::services::Notes,
 }
 
 /// The models offered for a coding agent.
@@ -698,6 +707,8 @@ impl Choices {
             character_details: characters.details,
             characters_folder: character::user_folder(paths).to_string_lossy().into_owned(),
             broken_characters: characters.broken,
+            services: crate::services::all(),
+            notes: crate::services::notes(),
         }
     }
 }
@@ -732,6 +743,18 @@ impl Settings {
         serde_json::from_value(serde_json::Value::Object(merged)).map_err(|e| e.to_string())
     }
 
+    /// Saves a newly typed API key for the cloud service at `direct_url`.
+    /// Call after [`Settings::apply`] accepted the settings.
+    pub fn save_direct_key(&self) -> Result<(), String> {
+        let key = self.direct_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
+        let provider = CloudProvider::by_url(&self.direct_url)
+            .ok_or("an API key is only kept for OpenAI, Anthropic and OpenRouter")?;
+        crate::services::save_key(provider, key)
+    }
+
     pub fn from_config(config: &Config) -> Self {
         let quiet_hours: Vec<String> = config
             .dnd
@@ -754,6 +777,7 @@ impl Settings {
             cloud_fallback: config.brain.cloud_fallback.as_str().to_string(),
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
+            direct_key: String::new(),
             claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
             codex_model: config.brain.model(BrainKind::Codex).to_string(),
             cursor_model: config.brain.model(BrainKind::Cursor).to_string(),
@@ -837,6 +861,30 @@ impl Settings {
             return Err("the model name is empty".to_string());
         }
         next.brain.direct.model = model.to_string();
+        let was = CloudProvider::by_url(&config.brain.direct.base_url);
+        match CloudProvider::by_url(url) {
+            Some(provider) => {
+                if was != Some(provider) {
+                    next.brain.direct.api_key_env = provider.key_var.to_string();
+                    // The service's own default; some newer models refuse
+                    // any other.
+                    next.brain.direct.temperature = 1.0;
+                }
+                let uses_direct =
+                    [Some(next.brain.kind), next.brain.fallback].contains(&Some(BrainKind::Direct));
+                if uses_direct
+                    && self.direct_key.trim().is_empty()
+                    && keys::lookup(&next.brain.direct.api_key_env).is_none()
+                {
+                    return Err(format!("paste your {} API key", provider.name));
+                }
+            }
+            None if was.is_some() => {
+                next.brain.direct.api_key_env.clear();
+                next.brain.direct.temperature = DirectConfig::default().temperature;
+            }
+            None => {}
+        }
         for (kind, model) in [
             (BrainKind::ClaudeCode, &self.claude_code_model),
             (BrainKind::Codex, &self.codex_model),

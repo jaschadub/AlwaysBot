@@ -65,6 +65,14 @@
 
       <section class="tab-panel" id="tab_pet" role="tabpanel" aria-labelledby="tab_button_pet" tabindex="0" hidden>
         <fieldset>
+          <legend>Pet mode</legend>
+          <label class="check"><input id="pet_mode" type="checkbox" /> Let the bot roam the desktop as a pet</label>
+          <p class="hint">
+            Switches right away, without Save. The tray menu has the same switch, and the pet's
+            window button brings the face back.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend>How it looks</legend>
           <label for="character">Character</label>
           <select id="character"></select>
@@ -157,11 +165,24 @@
             </p>
           </div>
           <div id="direct">
+            <label for="direct_service">Runs</label>
+            <select id="direct_service">
+              <option value="">On this computer or your own server</option>
+            </select>
+            <div id="direct_key_row" hidden>
+              <label for="direct_key">API key</label>
+              <input id="direct_key" type="password" spellcheck="false" autocomplete="off" />
+              <p id="direct_key_state" class="hint"></p>
+            </div>
+            <ul id="direct_notes" class="notes" hidden>
+              <li data-note="cloud_privacy"></li>
+              <li data-note="cloud_cost"></li>
+            </ul>
             <label for="direct_url">Model address</label>
             <input id="direct_url" type="url" />
             <label for="direct_model">Model</label>
             <input id="direct_model" type="text" />
-            <button id="find_models" type="button" class="secondary">Find models on this computer…</button>
+            <button id="find_models" type="button" class="secondary">Pick a model or service…</button>
           </div>
           <div id="claude_code_row" class="agent-model" hidden>
             <label for="claude_code_pick">Claude Code model</label>
@@ -176,6 +197,10 @@
               hidden
             />
             <p class="hint">Haiku answers fastest, which suits chatting and talking. Sonnet and Opus think harder and take longer.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
           </div>
           <div id="codex_row" class="agent-model" hidden>
             <label for="codex_pick">Codex model</label>
@@ -190,6 +215,10 @@
               hidden
             />
             <p class="hint">Codex has no short names for its models. Pick one here, or type any model Codex knows under “Another model”.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
           </div>
           <div id="cursor_row" class="agent-model" hidden>
             <label for="cursor_pick">Cursor model</label>
@@ -204,6 +233,10 @@
               hidden
             />
             <p class="hint">Which models Cursor offers depends on your plan; type one under “Another model”.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
           </div>
         </fieldset>
       </section>
@@ -219,7 +252,10 @@
             <code>/text</code> in the chat or the tray menu switches it too.
           </p>
           <div id="voice_options">
-          <p class="hint">Each part works as soon as it is set up, without the others.</p>
+          <p class="hint">
+            Each part works on its own. After you add a model, a voice or a wake word, press Save
+            (or restart AlwaysBot) so the bot picks it up.
+          </p>
           <ul id="voice_status" class="features"></ul>
           <label for="mic_test">Microphone test</label>
           <div class="mic-test">
@@ -347,7 +383,7 @@
               in the chat, and out loud when it has a voice, before every tool
               call; answer with the buttons, by typing or by saying yes or no.
               Tools that change something always ask. Restart Symbiont
-              (<code>symbi up</code>) after a change.
+              (<code>alwaysbot symbiont up</code>) after a change.
             </p>
             <div id="standing_row" hidden>
               <p class="hint">

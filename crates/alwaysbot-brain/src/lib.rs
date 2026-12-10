@@ -12,8 +12,9 @@
 mod agent_stream;
 pub mod approvals;
 mod cli_agent;
+pub mod cloud;
 pub mod converse;
-mod direct;
+pub(crate) mod direct;
 pub mod discover;
 mod fallback;
 pub mod store;

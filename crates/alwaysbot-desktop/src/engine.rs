@@ -12,7 +12,7 @@ use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::media::{self, Media, MediaWatch};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
-use alwaysbot_brain::{Brain, Gatekeeper, Origin};
+use alwaysbot_brain::{Brain, BrainError, Gatekeeper, Origin};
 use alwaysbot_core::approval::{self, Held, Said, Standing};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
@@ -373,7 +373,24 @@ fn chat_line(name: &str, event: &ReplyEvent) -> Option<ChatEvent> {
     }
 }
 
-const NO_VOICE: &str = "voice is not set up; `alwaysbot doctor` says what is missing";
+/// The chat line for a turn that failed. A brain that cannot be reached or
+/// refuses is usually a setup problem (no model server running, a model
+/// that was never downloaded), so the line says where to fix it instead of
+/// leaving a new user with an address and a status code.
+fn could_not_answer(name: &str, error: &TurnError) -> String {
+    let mut text = format!("{name} could not answer: {error}");
+    if let TurnError::Brain(BrainError::Unavailable { .. } | BrainError::Failed { .. }) = error {
+        let end = text.trim_end().trim_end_matches('.').len();
+        text.truncate(end);
+        text.push_str(SETUP_HINT);
+    }
+    text
+}
+
+const SETUP_HINT: &str = ". To pick who answers, open Settings (the gear button) and look \
+    under Brain, or choose Pick who answers in the tray menu.";
+
+const NO_VOICE: &str = "voice is not set up yet; Settings, under Voice, shows what is missing";
 const TEXT_ONLY: &str = "text-only chat is on; type /text to turn voice back on";
 
 /// Shows a piece of the reply and, with a voice, says it.
@@ -1503,7 +1520,7 @@ pub async fn run(
                         }
                     }
                     Err(e) => emit(Update::Chat(ChatEvent::Note {
-                        text: format!("{name} could not answer: {e}"),
+                        text: could_not_answer(&name, &e),
                     })),
                 }
                 emit(Update::Chat(ChatEvent::Done));
@@ -2180,9 +2197,27 @@ mod tests {
     use alwaysbot_audio::testing::{
         spoken_request, FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth, FRAME,
     };
-    use alwaysbot_brain::{BrainError, BrainRequest};
+    use alwaysbot_brain::BrainRequest;
     use alwaysbot_core::memory::Role;
     use tokio::sync::mpsc::UnboundedSender;
+
+    #[test]
+    fn a_brain_that_cannot_answer_points_to_the_settings() {
+        let error = TurnError::Brain(BrainError::Unavailable {
+            brain: "direct".to_string(),
+            reason: "nothing is listening at http://127.0.0.1:11434/v1/chat/completions"
+                .to_string(),
+        });
+        let text = could_not_answer("Buddy", &error);
+        assert!(text.starts_with("Buddy could not answer: direct is not reachable"));
+        assert!(text.contains("Settings"), "{text}");
+        assert!(text.contains("Pick who answers"), "{text}");
+        let slow = TurnError::Brain(BrainError::Timeout {
+            brain: "direct".to_string(),
+            seconds: 60,
+        });
+        assert!(!could_not_answer("Buddy", &slow).contains("Settings"));
+    }
 
     #[test]
     fn a_restart_repeats_only_changed_voice_notes() {

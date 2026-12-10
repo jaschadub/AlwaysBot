@@ -1,5 +1,10 @@
 // The welcome window: shows what Rust found on this computer and hands the
-// user's picks back. Finding, downloading and saving happen in Rust.
+// user's picks back. Finding, downloading, checking keys and saving happen
+// in Rust.
+//
+// Three kinds of brain can be picked at any time: a model on this computer
+// (the default), a cloud service with an API key, or a coding agent. None of
+// them depends on another, so the window never gets stuck on one.
 
 (() => {
   "use strict";
@@ -19,8 +24,23 @@
   const downloadGo = byId("download_go");
   const bar = byId("download_bar");
   const downloadStatus = byId("download_status");
+  const service = byId("service");
+  const key = byId("key");
+  const keyStatus = byId("key_status");
+  const cloudModel = byId("cloud_model");
+  const agent = byId("agent");
   let page = null;
   let downloading = false;
+  let checking = false;
+  let scanning = false;
+  let sourceChosen = false;
+  // Models each service listed for a key that worked.
+  const listed = {};
+
+  // While Ollama is missing or stopped, look again now and then, so that
+  // installing or starting it is noticed without a button press.
+  const RECHECK_MS = 4000;
+  let recheck = null;
 
   function say(text, bad = false) {
     status.textContent = text;
@@ -36,13 +56,37 @@
 
   const gb = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
 
-  // What the model picker holds: the brain, address and model as JSON.
+  function source() {
+    return document.querySelector('input[name="source"]:checked').value;
+  }
+
+  function setSource(value) {
+    document.querySelector(`input[name="source"][value="${value}"]`).checked = true;
+  }
+
+  function currentService() {
+    return page.services.find((s) => s.id === service.value);
+  }
+
+  // What would be saved: the brain, the service, the address and the model.
   function picked() {
-    if (!model.value) return null;
-    return JSON.parse(model.value);
+    if (!page) return null;
+    const kind = source();
+    if (kind === "local") {
+      if (!model.value) return null;
+      return { service: "", ...JSON.parse(model.value) };
+    }
+    if (kind === "cloud") {
+      const s = currentService();
+      if (!s || !cloudModel.value || !s.has_key) return null;
+      return { brain: "direct", service: s.id, base_url: s.base_url, model: cloudModel.value };
+    }
+    if (!agent.value) return null;
+    return { brain: agent.value, service: "", base_url: "", model: "" };
   }
 
   function fillModels() {
+    const before = model.value;
     model.replaceChildren();
     const step = page.step;
     for (const server of page.servers) {
@@ -56,24 +100,17 @@
         model.append(element);
       }
     }
-    // A coding agent sends what you say off this computer, so it is never
-    // picked for the user.
-    if (model.options.length === 0 && page.agents.length > 0) {
-      model.append(option("", "Download a model, or pick a coding agent"));
-    }
-    for (const [brain, label] of page.agents) {
-      model.append(option(JSON.stringify({ brain, base_url: "", model: "" }), label));
-    }
+    if (before && [...model.options].some((o) => o.value === before)) model.value = before;
   }
 
-  function show() {
+  function showLocal() {
     const step = page.step;
     const servers = page.servers.filter((s) => s.models.length > 0);
     fillModels();
-    const any = page.agents.length > 0 || servers.length > 0;
-    byId("pick_row").hidden = !any;
+    byId("pick_row").hidden = servers.length === 0;
     byId("download_row").hidden = step.step !== "download";
-    byId("install_row").hidden = !["start_ollama", "install_ollama"].includes(step.step);
+    const missing = ["start_ollama", "install_ollama"].includes(step.step);
+    byId("install_row").hidden = !missing;
 
     if (step.step === "use") {
       const names = servers.map((s) => s.name).join(" and ");
@@ -81,46 +118,142 @@
     } else if (step.step === "download") {
       found.textContent =
         "Ollama runs, but it has no model to chat with yet. Download one; it stays on this computer.";
-      download.replaceChildren();
-      for (const d of page.downloads) {
-        const element = option(d.model, `${d.model}: ${d.label}, ${d.about}`);
-        element.selected = d.model === step.download.model;
-        download.append(element);
+      if (!downloading) {
+        download.replaceChildren();
+        for (const d of page.downloads) {
+          const element = option(d.model, `${d.model}: ${d.label}, ${d.about}`);
+          element.selected = d.model === step.download.model;
+          download.append(element);
+        }
       }
     } else {
       const d = step.download;
-      found.textContent = any
-        ? "No local model found, but a coding agent is installed and can answer."
-        : "No model found on this computer yet.";
-      if (step.step === "start_ollama") {
-        byId("install_text").textContent = "Ollama is installed but not running. Start it:";
-        byId("install_command").textContent = "systemctl start ollama";
+      found.textContent =
+        "No model found on this computer yet. You can also pick an API key or a coding agent above.";
+      const startable = step.step === "start_ollama";
+      byId("start_ollama").hidden = !startable;
+      byId("ollama_page").hidden = startable;
+      if (startable) {
+        byId("install_text").textContent = "Ollama is installed but not running.";
+        byId("install_or").textContent = "Or start it in a terminal:";
+        byId("install_command").textContent = page.ollama_start;
       } else {
         byId("install_text").textContent =
-          "Ollama runs models on this computer. Install it in a terminal:";
+          "Ollama runs models on this computer. Install it from its download page.";
+        byId("install_or").textContent = "Or install it in a terminal:";
         byId("install_command").textContent = page.ollama_install;
       }
       byId("install_then").textContent =
-        `Then press Look again, and AlwaysBot offers ${d.model} (${d.label}, ${d.about}).`;
+        `AlwaysBot notices when it runs and then offers ${d.model} (${d.label}, ${d.about}).`;
     }
+    keepChecking(missing);
+  }
+
+  function keepChecking(on) {
+    if (on && !recheck) {
+      recheck = setInterval(() => {
+        if (!document.hidden && source() === "local") scan(true);
+      }, RECHECK_MS);
+    } else if (!on && recheck) {
+      clearInterval(recheck);
+      recheck = null;
+    }
+  }
+
+  function fillServices() {
+    if (service.options.length > 0) return;
+    for (const s of page.services) service.append(option(s.id, s.name));
+    if (page.current_service) service.value = page.current_service;
+    byId("cloud_privacy").textContent = page.notes.cloud_privacy;
+    byId("cloud_cost").textContent = page.notes.cloud_cost;
+    byId("agent_privacy").textContent = page.notes.agent_privacy;
+    byId("agent_cost").textContent = page.notes.agent_cost;
+  }
+
+  function showCloud() {
+    const s = currentService();
+    if (!s) return;
+    key.placeholder = s.has_key ? "saved; paste a new key to replace it" : `your ${s.name} key`;
+    if (!checking) {
+      if (s.key_from_environment) {
+        keyStatus.textContent = `Using the key in ${s.key_var} from the environment.`;
+      } else if (s.has_key && !listed[s.id]) {
+        keyStatus.textContent = "A key is saved. Check it to see the models.";
+      } else if (!s.has_key) {
+        keyStatus.textContent = "";
+      }
+    }
+    const models = listed[s.id] || s.suggested;
+    const before = cloudModel.value;
+    cloudModel.replaceChildren();
+    for (const m of models) cloudModel.append(option(m, m));
+    if (before && models.includes(before)) cloudModel.value = before;
+    cloudModel.disabled = !s.has_key;
+  }
+
+  function showAgents() {
+    const before = agent.value;
+    agent.replaceChildren();
+    for (const [brain, label] of page.agents) agent.append(option(brain, label));
+    if (before) agent.value = before;
+    byId("agent_row").hidden = page.agents.length === 0;
+    byId("agent_found").textContent =
+      page.agents.length === 0
+        ? "No coding agent found on this computer. Install Claude Code, Codex or Cursor's agent and sign in, then press Look again."
+        : "The agent answers with your own sign-in.";
+  }
+
+  function show() {
+    const kind = source();
+    byId("local_part").hidden = kind !== "local";
+    byId("cloud_part").hidden = kind !== "cloud";
+    byId("agent_part").hidden = kind !== "agent";
+    showLocal();
+    showCloud();
+    showAgents();
     update();
   }
 
   function update() {
     const choice = picked();
-    tryIt.disabled = !choice || choice.brain !== "direct" || downloading;
-    save.disabled = !choice || downloading;
+    tryIt.disabled = !choice || choice.brain !== "direct" || downloading || checking;
+    save.disabled = !choice || downloading || checking;
+    // A greyed-out button alone does not say what is missing.
+    if (!status.classList.contains("bad")) {
+      say(save.disabled && !downloading && !checking ? missingStep() : "");
+    }
   }
 
-  async function scan() {
-    found.textContent = "Looking for models on this computer…";
-    hello.hidden = true;
+  // What still stands between the user and Start chatting.
+  function missingStep() {
+    if (!page) return "";
+    const kind = source();
+    if (kind === "local") {
+      return "Pick a model first, or choose an API key or a coding agent above.";
+    }
+    if (kind === "cloud") {
+      const s = currentService();
+      if (s && !s.has_key) return "Paste your key and press Check key first.";
+      return "Pick a model first.";
+    }
+    return "Install a coding agent first, or choose another way above.";
+  }
+
+  async function scan(quiet = false) {
+    if (scanning) return;
+    scanning = true;
+    if (!quiet) {
+      found.textContent = "Looking for models on this computer…";
+      hello.hidden = true;
+    }
     try {
       page = await invoke("setup_scan");
     } catch (error) {
-      found.textContent = `Could not look for models: ${error}`;
+      if (!quiet) found.textContent = `Could not look for models: ${error}`;
+      scanning = false;
       return;
     }
+    scanning = false;
     if (!byId("name").value) byId("name").value = page.name;
     if (byId("persona").options.length === 0) {
       byId("persona").append(
@@ -131,7 +264,12 @@
       }
     }
     if (!page.first_run) {
-      byId("title").textContent = "Find a model";
+      byId("title").textContent = "Pick who answers";
+    }
+    fillServices();
+    // Open on what is already set up when nothing local is ready.
+    if (!sourceChosen && page.step.step !== "use") {
+      if (page.current_service) setSource("cloud");
     }
     show();
   }
@@ -142,10 +280,14 @@
     tryIt.disabled = true;
     hello.hidden = false;
     hello.classList.remove("bad");
-    hello.textContent = "Asking… the first answer can take a while while the model loads.";
+    hello.textContent =
+      choice.service === ""
+        ? "Asking… the first answer can take a while while the model loads."
+        : "Asking…";
     try {
       hello.textContent = await invoke("setup_hello", {
         name: byId("name").value,
+        service: choice.service,
         baseUrl: choice.base_url,
         model: choice.model,
       });
@@ -154,6 +296,30 @@
       hello.textContent = `No answer: ${error}`;
     }
     update();
+  }
+
+  async function checkKey() {
+    const s = currentService();
+    if (!s) return;
+    checking = true;
+    byId("check_key").disabled = true;
+    keyStatus.classList.remove("bad");
+    keyStatus.textContent = `Asking ${s.name}…`;
+    update();
+    try {
+      const models = await invoke("check_service_key", { service: s.id, key: key.value });
+      listed[s.id] = models;
+      key.value = "";
+      checking = false;
+      await scan(true);
+      keyStatus.textContent = `The key works. ${models.length} models to pick from.`;
+    } catch (error) {
+      keyStatus.classList.add("bad");
+      keyStatus.textContent = String(error);
+    }
+    checking = false;
+    byId("check_key").disabled = false;
+    show();
   }
 
   async function startDownload() {
@@ -178,6 +344,24 @@
     update();
   }
 
+  async function startOllama() {
+    const button = byId("start_ollama");
+    button.disabled = true;
+    byId("install_then").textContent = "Starting Ollama…";
+    try {
+      await invoke("setup_start_ollama");
+      // It takes a moment to listen; the regular checks pick it up.
+      setTimeout(() => scan(true), 1500);
+    } catch (error) {
+      byId("install_then").textContent = String(error);
+    }
+    setTimeout(() => (button.disabled = false), 5000);
+  }
+
+  function openPage(url) {
+    invoke("open_known_page", { url }).catch((error) => say(String(error), true));
+  }
+
   listen("setup-download", (event) => {
     const p = event.payload;
     if (p.total && p.completed != null) {
@@ -189,13 +373,43 @@
     }
   });
 
-  model.addEventListener("change", () => {
+  for (const radio of document.querySelectorAll('input[name="source"]')) {
+    radio.addEventListener("change", () => {
+      sourceChosen = true;
+      hello.hidden = true;
+      say("");
+      if (page) show();
+    });
+  }
+  for (const picker of [model, cloudModel, agent]) {
+    picker.addEventListener("change", () => {
+      hello.hidden = true;
+      update();
+    });
+  }
+  service.addEventListener("change", () => {
     hello.hidden = true;
-    update();
+    keyStatus.classList.remove("bad");
+    keyStatus.textContent = "";
+    key.value = "";
+    show();
   });
+  key.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      checkKey();
+    }
+  });
+  byId("check_key").addEventListener("click", checkKey);
+  byId("key_page").addEventListener("click", () => {
+    const s = currentService();
+    if (s) openPage(s.key_page);
+  });
+  byId("ollama_page").addEventListener("click", () => openPage(page.ollama_download));
+  byId("start_ollama").addEventListener("click", startOllama);
   tryIt.addEventListener("click", sayHello);
   downloadGo.addEventListener("click", startDownload);
-  byId("rescan").addEventListener("click", scan);
+  byId("rescan").addEventListener("click", () => scan());
   byId("later").addEventListener("click", () => {
     invoke("hide").catch((error) => say(String(error), true));
   });
@@ -211,6 +425,7 @@
           name: byId("name").value,
           persona: byId("persona").value,
           brain: choice.brain,
+          service: choice.service,
           base_url: choice.base_url,
           model: choice.model,
         },

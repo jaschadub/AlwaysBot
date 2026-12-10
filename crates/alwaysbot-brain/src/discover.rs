@@ -136,8 +136,19 @@ pub fn parse_meminfo(text: &str) -> Option<u64> {
 }
 
 /// This computer's memory in bytes, when it can be read.
+#[cfg(not(target_os = "macos"))]
 pub fn total_memory() -> Option<u64> {
     parse_meminfo(&std::fs::read_to_string("/proc/meminfo").ok()?)
+}
+
+/// This computer's memory in bytes, as `sysctl hw.memsize` tells it.
+#[cfg(target_os = "macos")]
+pub fn total_memory() -> Option<u64> {
+    let output = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
+    String::from_utf8(output.stdout).ok()?.trim().parse().ok()
 }
 
 /// Whether a program can be found on `PATH`.
@@ -263,7 +274,99 @@ pub fn next_step(
 }
 
 /// The command that installs Ollama, from its own site.
+#[cfg(not(target_os = "macos"))]
 pub const OLLAMA_INSTALL: &str = "curl -fsSL https://ollama.com/install.sh | sh";
+/// On a Mac Ollama comes from Homebrew, or as an app from ollama.com.
+#[cfg(target_os = "macos")]
+pub const OLLAMA_INSTALL: &str = "brew install ollama";
+
+/// How to start an Ollama that is installed but not running.
+#[cfg(not(target_os = "macos"))]
+pub const OLLAMA_START: &str = "`systemctl start ollama` (or `ollama serve`)";
+#[cfg(target_os = "macos")]
+pub const OLLAMA_START: &str = "open the Ollama app, or run `ollama serve`";
+/// The command alone, for the welcome window.
+#[cfg(not(target_os = "macos"))]
+pub const OLLAMA_START_COMMAND: &str = "systemctl start ollama";
+#[cfg(target_os = "macos")]
+pub const OLLAMA_START_COMMAND: &str = "ollama serve";
+
+/// Ollama's download page, where the Mac app and the Windows installer are.
+pub const OLLAMA_DOWNLOAD_PAGE: &str = "https://ollama.com/download";
+
+/// Places Ollama is put by its installer, its app or Homebrew, for when
+/// they are not on `PATH` (an app started from the Dock or the desktop
+/// gets a short `PATH`).
+fn ollama_programs() -> Vec<std::path::PathBuf> {
+    let mut places: Vec<std::path::PathBuf> = [
+        "/usr/local/bin/ollama",
+        "/usr/bin/ollama",
+        "/opt/homebrew/bin/ollama",
+        "/Applications/Ollama.app/Contents/Resources/ollama",
+    ]
+    .iter()
+    .map(std::path::PathBuf::from)
+    .collect();
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = std::path::PathBuf::from(home);
+        places.push(home.join(".local/bin/ollama"));
+        places.push(home.join("Applications/Ollama.app/Contents/Resources/ollama"));
+    }
+    places
+}
+
+/// The Ollama app on a Mac, when it is installed.
+fn ollama_app() -> Option<std::path::PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let mut apps = vec![std::path::PathBuf::from("/Applications/Ollama.app")];
+    if let Some(home) = std::env::var_os("HOME") {
+        apps.push(std::path::PathBuf::from(home).join("Applications/Ollama.app"));
+    }
+    apps.into_iter().find(|app| app.is_dir())
+}
+
+/// The `ollama` program, from `PATH` or the usual places.
+fn ollama_program() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("PATH") {
+        if let Some(found) = std::env::split_paths(&path)
+            .map(|dir| dir.join("ollama"))
+            .find(|p| p.is_file())
+        {
+            return Some(found);
+        }
+    }
+    ollama_programs().into_iter().find(|p| p.is_file())
+}
+
+/// Whether Ollama is installed, on `PATH` or not.
+pub fn ollama_installed() -> bool {
+    ollama_app().is_some() || ollama_program().is_some()
+}
+
+/// Starts an installed Ollama in the background: the app on a Mac, else
+/// `ollama serve`. It keeps running after AlwaysBot quits.
+pub fn start_ollama() -> Result<(), String> {
+    use std::process::{Command, Stdio};
+    let mut command = if let Some(app) = ollama_app() {
+        let mut open = Command::new("/usr/bin/open");
+        open.arg("-g").arg(app);
+        open
+    } else {
+        let program = ollama_program().ok_or("Ollama is not installed yet")?;
+        let mut serve = Command::new(program);
+        serve.arg("serve");
+        serve
+    };
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("could not start Ollama: {e}"))
+}
 
 fn client(timeout: Duration) -> reqwest::Client {
     // A proxy would send a question meant for this computer elsewhere.
