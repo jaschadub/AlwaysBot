@@ -573,7 +573,7 @@ impl Steady {
 /// How long music must play before the bot acts on it, so a short sound
 /// is not music, and how long it may stop before the bot stops, so the
 /// gap between two songs changes nothing.
-pub const MUSIC_START_AFTER: Duration = Duration::from_secs(3);
+pub const MUSIC_START_AFTER: Duration = Duration::from_secs(2);
 pub const MUSIC_END_AFTER: Duration = Duration::from_secs(6);
 /// The same for video. A video paused for a while lets the bot talk.
 pub const VIDEO_START_AFTER: Duration = Duration::from_secs(2);

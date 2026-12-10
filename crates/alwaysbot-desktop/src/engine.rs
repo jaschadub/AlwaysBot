@@ -50,7 +50,7 @@ const CALL_LOOK_EVERY: Duration = Duration::from_secs(3);
 const CALL_START_AFTER: Duration = Duration::from_secs(4);
 
 /// How often the media watcher looks for music and video playing.
-const MEDIA_LOOK_EVERY: Duration = Duration::from_secs(3);
+const MEDIA_LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// How long without a click or a key before a finished reply is carried
 /// as an envelope instead of only landing in the chat.
