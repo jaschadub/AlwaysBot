@@ -6,6 +6,7 @@ mod chat;
 mod doctor;
 mod echotest;
 mod face;
+mod gog;
 mod hearbench;
 mod mcp;
 mod paths;
@@ -212,12 +213,17 @@ enum Command {
         #[command(subcommand)]
         action: ToolsAction,
     },
+    /// Calendar and mail for a Google account, read through gog
+    Google {
+        #[command(subcommand)]
+        action: gog::GoogleAction,
+    },
     /// Programs on this computer that speak MCP: add them, turn tools on
     Mcp {
         #[command(subcommand)]
         action: mcp::McpAction,
     },
-    /// Run AlwaysBot's bridge for MCP tools (started by
+    /// Run AlwaysBot's bridge for calendar, mail and MCP tools (started by
     /// `alwaysbot symbiont up` when something is turned on)
     Bridge {
         /// Stop when this process ends
@@ -1263,6 +1269,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
         Command::Approvals { action } => approvals(&config, action).await?,
+        Command::Google { action } => {
+            let symbiont = &config.brain.symbiont;
+            let reserved: Vec<u16> = [&symbiont.url, &symbiont.api_url]
+                .into_iter()
+                .filter_map(|url| runtime::port_of(url))
+                .collect();
+            gog::command(&paths, &paths.symbiont(), &reserved, action)?
+        }
         Command::Mcp { action } => {
             let symbiont = &config.brain.symbiont;
             let reserved = [symbiont.url.clone(), symbiont.api_url.clone()];
