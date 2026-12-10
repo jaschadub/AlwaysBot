@@ -228,6 +228,11 @@ const PHEW_STEPS: u32 = STEPS_PER_SECOND * 2;
 /// the wipe.
 const DEMO_HOT_STEPS: u32 = STEPS_PER_SECOND * 6;
 const DEMO_STEPS: u32 = DEMO_HOT_STEPS + STEPS_PER_SECOND * 5;
+/// While the load stays up it sweats in bouts, this many seconds each,
+const SWEAT_BOUT_SECONDS: (u32, u32) = (15, 25);
+/// with a pause of this many seconds between, when it carries on as usual,
+/// by liveliness: a calm pet rests longer.
+const SWEAT_PAUSE_SECONDS: [(u32, u32); 5] = [(90, 150), (60, 120), (45, 90), (35, 70), (25, 50)];
 
 // The parachute: let go high up, the pet may open one and float down.
 /// The pet's head must be within this share of the screen from the top.
@@ -763,6 +768,10 @@ pub struct Pet {
     strain: Strain,
     /// Steps left of showing off its sweating when asked to.
     demo: u32,
+    /// Steps left of the bout of sweating under way, and of the pause
+    /// before the next one, while the load stays up.
+    sweat_bout: u32,
+    sweat_pause: u32,
     /// The strain it showed at the last step, to tell when it eases.
     shown_strain: Strain,
     /// Do not disturb: no knocking, no sweating.
@@ -838,6 +847,8 @@ impl Pet {
             dizzy: false,
             strain: Strain::Calm,
             demo: 0,
+            sweat_bout: 0,
+            sweat_pause: 0,
             shown_strain: Strain::Calm,
             quiet: false,
             wanted: None,
@@ -931,8 +942,41 @@ impl Pet {
             } else {
                 Strain::Extreme
             }
+        } else if self.sweat_bout == 0 {
+            // Between bouts it carries on as usual.
+            Strain::Calm
         } else {
             self.strain
+        }
+    }
+
+    /// The computer works hard and the pet is to show it, in a bout of
+    /// sweating or not.
+    fn under_load(&self) -> bool {
+        self.extras.sweat && !self.quiet && self.strain != Strain::Calm
+    }
+
+    /// While the load stays up, sweating comes and goes: a bout of it, then
+    /// a pause of carrying on as usual, then another bout. The first bout
+    /// starts as soon as the load is up; once it is down, the next time
+    /// starts with a bout again.
+    fn pace_sweating(&mut self) {
+        if self.strain == Strain::Calm {
+            self.sweat_bout = 0;
+            self.sweat_pause = 0;
+            return;
+        }
+        if self.sweat_bout > 0 {
+            self.sweat_bout -= 1;
+            if self.sweat_bout == 0 {
+                let (low, high) = self.liveliness.pick(SWEAT_PAUSE_SECONDS);
+                self.sweat_pause = self.between(low, high) * STEPS_PER_SECOND;
+            }
+        } else if self.sweat_pause > 0 {
+            self.sweat_pause -= 1;
+        } else {
+            let (low, high) = SWEAT_BOUT_SECONDS;
+            self.sweat_bout = self.between(low, high) * STEPS_PER_SECOND;
         }
     }
 
@@ -1329,6 +1373,7 @@ impl Pet {
             self.dazed = self.dazed.saturating_sub(1);
         }
         self.demo = self.demo.saturating_sub(1);
+        self.pace_sweating();
         self.follow_strain(mind);
         self.big_tick(scene, mind);
         let released = std::mem::take(&mut self.released);
@@ -1912,7 +1957,9 @@ impl Pet {
             self.left = self.between(4, 8) * STEPS_PER_SECOND;
             return;
         }
-        let calm = strain == Strain::Calm;
+        // Between bouts of sweating it carries on as usual, but leaves the
+        // stunts, laps, knocks and visitors until the load is gone.
+        let calm = strain == Strain::Calm && !self.under_load();
         // Now and then, when nothing else is going on, a big stunt: the
         // rope swing or one of the others, whichever fits where it is.
         let stunt = lively.pick(big::STUNT_ODDS);
@@ -2616,7 +2663,8 @@ mod tests {
         pet.set_strain(Strain::Extreme);
         let view = pet.step(&scene, Mind::Free);
         assert_eq!((view.act, view.strain), ("sit", Some("extreme")));
-        for _ in 0..(60 * STEPS_PER_SECOND) {
+        // For the rest of the bout (at least 15 s in all).
+        for _ in 0..(10 * STEPS_PER_SECOND) {
             let view = pet.step(&scene, Mind::Free);
             assert!(matches!(view.act, "sit"), "{}", view.act);
         }
@@ -2626,6 +2674,49 @@ mod tests {
         assert_eq!((view.act, view.strain), ("phew", Some("relief")));
         let view = run(&mut pet, &scene, Mind::Free, PHEW_STEPS + 1);
         assert_eq!(view.strain, None);
+    }
+
+    #[test]
+    fn under_a_lasting_load_it_sweats_in_bouts_with_pauses_between() {
+        let scene = screen(vec![]);
+        for level in 1..=5 {
+            let mut pet = standing(&scene, 400.0, 11);
+            pet.set_liveliness(Liveliness::new(level));
+            pet.set_strain(Strain::Hot);
+            // Ten minutes of load: lengths of the runs with and without sweat.
+            let mut runs: Vec<(bool, u32)> = Vec::new();
+            for _ in 0..(10 * 60 * STEPS_PER_SECOND) {
+                pet.step(&scene, Mind::Free);
+                // Shown whenever it is on its feet (not while it climbs).
+                let sweating = pet.felt_strain() == Strain::Hot;
+                match runs.last_mut() {
+                    Some((was, steps)) if *was == sweating => *steps += 1,
+                    _ => runs.push((sweating, 1)),
+                }
+            }
+            assert!(runs[0].0, "it starts sweating at once");
+            let seconds = |steps: u32| steps / STEPS_PER_SECOND;
+            let (bouts, pauses): (Vec<_>, Vec<_>) = runs[..runs.len() - 1]
+                .iter()
+                .partition(|(sweating, _)| *sweating);
+            assert!(bouts.len() >= 3, "level {level}: {runs:?}");
+            for (_, steps) in &bouts {
+                assert!((14..=25).contains(&seconds(*steps)), "{runs:?}");
+            }
+            let (low, high) = Liveliness::new(level).pick(SWEAT_PAUSE_SECONDS);
+            for (_, steps) in &pauses {
+                assert!((low..=high + 1).contains(&seconds(*steps)), "{runs:?}");
+            }
+        }
+        // Once the load is gone and back, the next time starts with a bout.
+        let mut pet = standing(&scene, 400.0, 11);
+        pet.set_strain(Strain::Hot);
+        run(&mut pet, &scene, Mind::Free, 40 * STEPS_PER_SECOND);
+        pet.set_strain(Strain::Calm);
+        run(&mut pet, &scene, Mind::Free, 5 * STEPS_PER_SECOND);
+        pet.set_strain(Strain::Hot);
+        let view = run(&mut pet, &scene, Mind::Free, 2);
+        assert_eq!(view.strain, Some("hot"));
     }
 
     #[test]
