@@ -1215,6 +1215,19 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
 /// Puts the pet's layer window on the GTK monitor that matches `output`,
 /// found by its place in the layout, else by its model; the desktop
 /// decides when none matches. The window is shown again there.
+#[cfg(not(target_os = "linux"))]
+fn move_to_output(_window: &WebviewWindow, output: &Output) {
+    // The Mac port moves the window to the display's frame here.
+    eprintln!(
+        "Pet mode: moving the pet to {} is not available on this system yet.",
+        output.name
+    );
+}
+
+/// Puts the pet's layer window on the GTK monitor that matches `output`,
+/// found by its place in the layout, else by its model; the desktop
+/// decides when none matches. The window is shown again there.
+#[cfg(target_os = "linux")]
 fn move_to_output(window: &WebviewWindow, output: &Output) {
     if !crate::control::on_wayland() {
         return;

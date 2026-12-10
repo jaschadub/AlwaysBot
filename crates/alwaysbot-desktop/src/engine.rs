@@ -835,7 +835,7 @@ fn open_envelope(
         ];
         local_reply(name, presence, voice, &events, emit);
     } else if let Carried::Notices(held) = &envelope.carried {
-        local_reply(name, presence, voice, &peek::read_out(held), emit);
+        local_reply(name, presence, voice, &peek::read_out(paths, held), emit);
     }
     true
 }
@@ -1335,7 +1335,7 @@ pub async fn run(
             let shown = job.shown.clone();
             let holding_up = sink.clone();
             let prepared = match job
-                .prepare(&live, move |event| {
+                .prepare(paths, &live, move |event| {
                     let _ = holding_up.send(event);
                 })
                 .await

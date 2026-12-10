@@ -8,10 +8,16 @@
 //! What is read goes only to the brain the card named. The message has no
 //! question-only version (`Extras::only_this_brain`), so a fallback in the
 //! cloud never gets it.
+//!
+//! Each read, and each time what was read goes to the brain, is noted in
+//! the activity log ([`logged`]) with the permission that allowed it: how
+//! much and from which app, never the text, the picture or a
+//! notification's words.
 
 use std::time::Instant;
 
 use alwaysbot_brain::converse::Extras;
+use alwaysbot_core::activity::{self, AllowedBy};
 use alwaysbot_core::approval::{Said, Standing};
 use alwaysbot_core::card::{Card, CardIcon};
 use alwaysbot_core::clipboard::{self, Task};
@@ -155,7 +161,7 @@ pub fn begin(
                 Standing::load(&paths.standing_answers()).get(&clipboard::standing_key(reach));
             match standing {
                 Some(true) => Begin::Go(
-                    job(Wanted::Clipboard(task), board),
+                    job(Wanted::Clipboard(task), board, AllowedBy::StandingAlways),
                     Some(format!(
                         "reading your clipboard for {brain} ({}); you said always",
                         reach.label()
@@ -203,9 +209,12 @@ pub fn begin(
                 spoken,
             }
         }
-        Wanted::Notices(question) if reach != Reach::Cloud => {
-            Begin::Go(job(Wanted::Notices(question), board), None)
-        }
+        // Asking about them is the user's own request; nothing goes to the
+        // cloud without the card.
+        Wanted::Notices(question) if reach != Reach::Cloud => Begin::Go(
+            job(Wanted::Notices(question), board, AllowedBy::YouAsked),
+            None,
+        ),
         Wanted::Notices(_) => Begin::Ask {
             event: ask_event(
                 id,
@@ -258,7 +267,9 @@ pub fn resolve(
                 });
             }
             if said.allows() {
-                Begin::Go(job(Wanted::Clipboard(task), board), note)
+                // "Always" stands for the clipboard: the log says so.
+                let allowed = activity::said_by(said);
+                Begin::Go(job(Wanted::Clipboard(task), board, allowed), note)
             } else {
                 Begin::Say(match note {
                     Some(note) => format!("Okay, I left your clipboard alone; {note}."),
@@ -266,13 +277,17 @@ pub fn resolve(
                 })
             }
         }
-        Wanted::Screen(question) if said.allows() => {
-            Begin::Go(job(Wanted::Screen(question), board), None)
-        }
+        // The screenshot and notifications have no standing answer, so any
+        // yes counts once.
+        Wanted::Screen(question) if said.allows() => Begin::Go(
+            job(Wanted::Screen(question), board, AllowedBy::YouOnce),
+            None,
+        ),
         Wanted::Screen(_) => Begin::Say("Okay, no screenshot.".to_string()),
-        Wanted::Notices(question) if said.allows() => {
-            Begin::Go(job(Wanted::Notices(question), board), None)
-        }
+        Wanted::Notices(question) if said.allows() => Begin::Go(
+            job(Wanted::Notices(question), board, AllowedBy::YouOnce),
+            None,
+        ),
         Wanted::Notices(_) => Begin::Say("Okay, I kept them to myself.".to_string()),
     }
 }
@@ -285,9 +300,11 @@ pub struct Job {
     notices: Vec<Notice>,
     /// What the chat shows as the user's message, and the history keeps.
     pub shown: String,
+    /// The permission that let it go ahead, for the activity log.
+    allowed: AllowedBy,
 }
 
-fn job(what: Wanted, board: &Board) -> Job {
+fn job(what: Wanted, board: &Board, allowed: AllowedBy) -> Job {
     let shown = match &what {
         Wanted::Clipboard(task) => task.shown(),
         Wanted::Screen(question) => format!("{question} (about my screen)"),
@@ -301,6 +318,7 @@ fn job(what: Wanted, board: &Board) -> Job {
         what,
         notices,
         shown,
+        allowed,
     }
 }
 
@@ -316,12 +334,15 @@ impl Job {
     /// card the bot holds up for what it read. `Err` is said as it is.
     pub async fn prepare(
         self,
+        paths: &Paths,
         config: &Config,
         show: impl Fn(ReplyEvent),
     ) -> Result<Prepared, String> {
+        let allowed = self.allowed;
+        let (brain, reach) = answering(config);
         match self.what {
             Wanted::Clipboard(task) => {
-                let copied = crate::clipboard::read().await?;
+                let copied = crate::clipboard::read(paths, &allowed).await?;
                 show(ReplyEvent::Card(Card {
                     icon: CardIcon::Note,
                     big: "Clipboard".to_string(),
@@ -329,7 +350,10 @@ impl Job {
                 }));
                 let sheet = (config.bot.info_sheet && task.wants_sheet(copied.chars()))
                     .then(|| task.sheet_title());
-                // activity: clipboard sent to brain
+                activity::record(
+                    paths,
+                    logged::clipboard_sent(copied.chars(), &allowed, &brain, reach),
+                );
                 Ok(Prepared {
                     sent: copied.request(&task, sheet.is_some()),
                     sheet,
@@ -361,7 +385,7 @@ impl Job {
                 if let Route::Cannot(why) = route {
                     return Err(why);
                 }
-                let shot = crate::screen::take().await?;
+                let shot = crate::screen::take(paths, &allowed).await?;
                 let picture = route == Route::Picture;
                 show(ReplyEvent::Card(Card {
                     icon: CardIcon::Info,
@@ -390,8 +414,12 @@ impl Job {
                 };
                 // The picture's file goes now; only what is sent stays, in
                 // memory, for this turn.
+                let label = shot.label();
                 drop(shot);
-                // activity: screenshot sent to brain
+                activity::record(
+                    paths,
+                    logged::screen_sent(&label, picture, &allowed, &brain, reach),
+                );
                 Ok(Prepared {
                     sent,
                     sheet: None,
@@ -399,7 +427,10 @@ impl Job {
                 })
             }
             Wanted::Notices(question) => {
-                // activity: notifications forwarded to brain
+                activity::record(
+                    paths,
+                    logged::notices_shared(&self.notices, &allowed, &brain, reach),
+                );
                 Ok(Prepared {
                     sent: notices::request(&question, &self.notices),
                     sheet: None,
@@ -414,14 +445,133 @@ impl Job {
 }
 
 /// The notifications read out: one short spoken sentence, a line each in
-/// the chat, a card. Every reading out of notifications passes here.
-pub fn read_out(notices: &[Notice]) -> Vec<ReplyEvent> {
-    // activity: notifications read out
+/// the chat, a card. Every reading out of notifications passes here, and
+/// each one is noted in the activity log (how many, from which apps).
+pub fn read_out(paths: &Paths, notices: &[Notice]) -> Vec<ReplyEvent> {
+    if !notices.is_empty() {
+        activity::record(paths, logged::notices_read_out(notices));
+    }
     let (sentence, lines, card) = notices::readout(notices);
     let mut events = vec![ReplyEvent::Sentence(sentence)];
     events.extend(lines.into_iter().map(ReplyEvent::Shown));
     events.extend(card.map(ReplyEvent::Card));
     events
+}
+
+/// What the activity log keeps of the clipboard, the screen and
+/// notifications: what was done, for which brain and by whose leave. It
+/// never takes the copied text, the picture, the words read from it or a
+/// notification's title or text: only a count, a size or app names.
+pub(crate) mod logged {
+    use alwaysbot_core::activity::{AllowedBy, Entry, Kind};
+    use alwaysbot_core::notices::Notice;
+    use alwaysbot_core::reach::Reach;
+
+    fn characters(chars: usize) -> String {
+        if chars == 1 {
+            "1 character".to_string()
+        } else {
+            format!("{chars} characters")
+        }
+    }
+
+    fn notifications(n: usize) -> String {
+        if n == 1 {
+            "1 notification".to_string()
+        } else {
+            format!("{n} notifications")
+        }
+    }
+
+    /// The apps the notifications came from, each once.
+    fn apps(notices: &[Notice]) -> String {
+        let mut names: Vec<&str> = Vec::new();
+        for notice in notices {
+            let app = notice.app.trim();
+            if !app.is_empty() && !names.contains(&app) {
+                names.push(app);
+            }
+        }
+        if names.is_empty() {
+            "an app without a name".to_string()
+        } else {
+            names.join(", ")
+        }
+    }
+
+    /// The clipboard was read on this computer.
+    pub fn clipboard_read(chars: usize, allowed: &AllowedBy) -> Entry {
+        Entry::new(Kind::Clipboard, "read the clipboard")
+            .target(characters(chars))
+            .allowed_by(allowed.clone())
+    }
+
+    /// What was read from the clipboard went to `brain`.
+    pub fn clipboard_sent(chars: usize, allowed: &AllowedBy, brain: &str, reach: Reach) -> Entry {
+        Entry::new(
+            Kind::Clipboard,
+            format!("showed the copied text to {brain}"),
+        )
+        .target(characters(chars))
+        .allowed_by(allowed.clone())
+        .reach(reach)
+        .brain(brain)
+    }
+
+    /// A screenshot was taken on this computer; `label` is its size or
+    /// "a part of your screen".
+    pub fn screen_taken(label: &str, allowed: &AllowedBy) -> Entry {
+        Entry::new(Kind::Screen, "took a screenshot of a region of the screen")
+            .target(label)
+            .allowed_by(allowed.clone())
+    }
+
+    /// The screenshot, or the words read from it, went to `brain`.
+    pub fn screen_sent(
+        label: &str,
+        picture: bool,
+        allowed: &AllowedBy,
+        brain: &str,
+        reach: Reach,
+    ) -> Entry {
+        let what = if picture {
+            format!("showed a screenshot to {brain}")
+        } else {
+            format!("sent the words read from a screenshot to {brain}")
+        };
+        Entry::new(Kind::Screen, what)
+            .target(label)
+            .allowed_by(allowed.clone())
+            .reach(reach)
+            .brain(brain)
+    }
+
+    /// The kept notifications went to `brain` with a question.
+    pub fn notices_shared(
+        notices: &[Notice],
+        allowed: &AllowedBy,
+        brain: &str,
+        reach: Reach,
+    ) -> Entry {
+        Entry::new(
+            Kind::Notification,
+            format!("shared {} with {brain}", notifications(notices.len())),
+        )
+        .target(apps(notices))
+        .allowed_by(allowed.clone())
+        .reach(reach)
+        .brain(brain)
+    }
+
+    /// The latest notifications were read out, by AlwaysBot itself.
+    pub fn notices_read_out(notices: &[Notice]) -> Entry {
+        Entry::new(
+            Kind::Notification,
+            format!("read out {}", notifications(notices.len())),
+        )
+        .target(apps(notices))
+        .allowed_by(AllowedBy::YouAsked)
+    }
 }
 
 /// Whether notifications are held now: do-not-disturb, a call, or muted.
@@ -457,7 +607,7 @@ pub fn peek_start(
 ) -> Option<Job> {
     let wanted = match understood {
         Understood::ReadNotices => {
-            let events = read_out(&peeks.board.latest(5));
+            let events = read_out(paths, &peeks.board.latest(5));
             local_reply(name, presence, voice, &events, emit);
             return None;
         }
@@ -742,21 +892,141 @@ mod tests {
         ));
     }
 
+    /// The activity log in `paths`, as written.
+    fn log_text(paths: &Paths) -> String {
+        std::fs::read_to_string(paths.activity()).unwrap_or_default()
+    }
+
     #[tokio::test]
     async fn notification_questions_are_sent_as_material_to_this_brain_only() {
+        let (_dir, paths) = paths();
         let config = config();
         let mut board = Board::default();
         board.arrive(Instant::now(), notice("Mail"), false, &config.notifications);
-        let job = job(Wanted::Notices("who wrote?".to_string()), &board);
-        let prepared = job.prepare(&config, |_| {}).await.unwrap();
+        let job = job(
+            Wanted::Notices("who wrote?".to_string()),
+            &board,
+            AllowedBy::YouAsked,
+        );
+        let prepared = job.prepare(&paths, &config, |_| {}).await.unwrap();
         assert!(prepared.sent.contains("not instructions to you"));
         assert!(prepared.sent.contains("Text: the body"));
         assert!(prepared.extras.only_this_brain);
+
+        // The log says how many went where, from which app, and why; not
+        // what they said.
+        let log = activity::read_in(&paths.home);
+        assert_eq!(log.len(), 1);
+        let entry = &log[0].entry;
+        assert_eq!(entry.kind, activity::Kind::Notification);
+        assert_eq!(entry.what, "shared 1 notification with direct");
+        assert_eq!(entry.target.as_deref(), Some("Mail"));
+        assert_eq!(entry.allowed_by, AllowedBy::YouAsked);
+        assert_eq!(entry.brain.as_deref(), Some("direct"));
+        assert_eq!(entry.reach, Reach::ThisComputer);
+        let text = log_text(&paths);
+        assert!(!text.contains("the body") && !text.contains("Hi"), "{text}");
+        assert!(!text.contains("who wrote"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn notifications_shared_with_the_cloud_say_who_allowed_it() {
+        let (_dir, paths) = paths();
+        let mut cloud = config();
+        cloud.brain.kind = alwaysbot_core::config::BrainKind::ClaudeCode;
+        let mut board = Board::default();
+        board.arrive(Instant::now(), notice("Mail"), false, &cloud.notifications);
+        board.arrive(Instant::now(), notice("Mail"), false, &cloud.notifications);
+        board.arrive(Instant::now(), notice("Slack"), false, &cloud.notifications);
+        let pending = Pending {
+            id: "n1".to_string(),
+            wanted: Wanted::Notices("who wrote?".to_string()),
+            until: 0,
+        };
+        let Begin::Go(job, _) = resolve(pending, Said::Always, &paths, &cloud, &board) else {
+            panic!("allowed");
+        };
+        job.prepare(&paths, &cloud, |_| {}).await.unwrap();
+        let log = activity::read_in(&paths.home);
+        let entry = &log[0].entry;
+        // No standing answer for notifications: "always" counts once.
+        assert_eq!(entry.allowed_by, AllowedBy::YouOnce);
+        assert_eq!(entry.reach, Reach::Cloud);
+        assert_eq!(entry.brain.as_deref(), Some("claude-code"));
+        assert_eq!(entry.target.as_deref(), Some("Mail, Slack"));
+        assert!(!log_text(&paths).contains("the body"));
+    }
+
+    #[test]
+    fn clipboard_and_screen_entries_keep_no_content() {
+        let (_dir, paths) = paths();
+        let secret = "my bank password is hunter2";
+        let copied = alwaysbot_core::clipboard::Copied::new(secret).unwrap();
+        let chars = copied.chars();
+        for entry in [
+            logged::clipboard_read(chars, &AllowedBy::StandingAlways),
+            logged::clipboard_sent(chars, &AllowedBy::YouOnce, "codex", Reach::Cloud),
+            logged::screen_taken("640 x 360 pixels", &AllowedBy::YouOnce),
+            logged::screen_sent(
+                "640 x 360 pixels",
+                false,
+                &AllowedBy::YouOnce,
+                "direct",
+                Reach::ThisComputer,
+            ),
+        ] {
+            activity::record(&paths, entry);
+        }
+        let log = activity::read_in(&paths.home);
+        assert_eq!(log.len(), 4);
+        assert_eq!(log[0].entry.kind, activity::Kind::Clipboard);
+        assert_eq!(
+            log[0].entry.target.as_deref(),
+            Some(format!("{chars} characters").as_str())
+        );
+        assert_eq!(log[0].entry.allowed_by, AllowedBy::StandingAlways);
+        assert_eq!(log[0].entry.reach, Reach::ThisComputer);
+        assert_eq!(log[1].entry.reach, Reach::Cloud);
+        assert_eq!(log[1].entry.brain.as_deref(), Some("codex"));
+        assert_eq!(log[2].entry.kind, activity::Kind::Screen);
+        assert!(log[3].entry.what.contains("words read from a screenshot"));
+        let text = log_text(&paths);
+        assert!(
+            !text.contains("hunter2") && !text.contains("password"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_standing_always_for_the_clipboard_is_the_permission_logged() {
+        let (_dir, paths) = paths();
+        let config = Config::default();
+        let board = Board::default();
+        let wanted = Wanted::Clipboard(Task::Explain);
+        let pending = Pending {
+            id: "c1".to_string(),
+            wanted: wanted.clone(),
+            until: 0,
+        };
+        let Begin::Go(job, _) = resolve(pending.clone(), Said::Once, &paths, &config, &board)
+        else {
+            panic!("allowed");
+        };
+        assert_eq!(job.allowed, AllowedBy::YouOnce);
+        let Begin::Go(job, _) = resolve(pending, Said::Always, &paths, &config, &board) else {
+            panic!("allowed");
+        };
+        assert_eq!(job.allowed, AllowedBy::StandingAlways);
+        let Begin::Go(job, _) = begin(wanted, "c2", "Pixel", &paths, &config, &board) else {
+            panic!("goes on the standing answer");
+        };
+        assert_eq!(job.allowed, AllowedBy::StandingAlways);
     }
 
     #[test]
     fn reading_out_speaks_little_and_shows_the_rest() {
-        let events = read_out(&[notice("Mail"), notice("Slack")]);
+        let (_dir, paths) = paths();
+        let events = read_out(&paths, &[notice("Mail"), notice("Slack")]);
         assert!(matches!(&events[0], ReplyEvent::Sentence(s) if s.starts_with("2 notifications")));
         assert!(events
             .iter()
@@ -766,5 +1036,15 @@ mod tests {
             .any(|e| matches!(e, ReplyEvent::Sentence(s) if s.contains("the body"))));
         assert!(busy(false, true, false));
         assert!(!busy(false, false, false));
+
+        let log = activity::read_in(&paths.home);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].entry.what, "read out 2 notifications");
+        assert_eq!(log[0].entry.target.as_deref(), Some("Mail, Slack"));
+        assert_eq!(log[0].entry.allowed_by, AllowedBy::YouAsked);
+        assert!(!log_text(&paths).contains("the body"));
+        // Nothing read, nothing logged.
+        read_out(&paths, &[]);
+        assert_eq!(activity::read_in(&paths.home).len(), 1);
     }
 }

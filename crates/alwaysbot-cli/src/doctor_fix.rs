@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use alwaysbot_brain::ModelStatus;
+use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::config::{validate_model, BrainKind, Config};
 use alwaysbot_core::symbiont_env;
 use anyhow::{Context, Result};
@@ -324,6 +325,17 @@ pub fn apply(fix: &Fix, paths: &Paths, config: &Config) -> Result<String> {
     }
 }
 
+/// The activity log's entry for a repair that was made: what changed, as
+/// [`apply`] says it, and whether the user said yes to it or to all of
+/// them at once (`--yes`).
+fn logged(changed: &str, all_at_once: bool) -> Entry {
+    Entry::new(Kind::Setup, format!("doctor --fix: {changed}")).allowed_by(if all_at_once {
+        AllowedBy::YouAsked
+    } else {
+        AllowedBy::YouOnce
+    })
+}
+
 /// `config.toml.bak-20261210-153000`, or with a number when that exists.
 fn backup_name(path: &Path) -> PathBuf {
     let stamp = Local::now().format("%Y%m%d-%H%M%S");
@@ -376,8 +388,7 @@ pub async fn gather(config: &Config) -> Facts {
         ollama_installed: doctor::installed("ollama"),
         missing_ollama_model,
         earlier_on_path: earlier_on_path(),
-        layer_shell_missing: std::env::var_os("WAYLAND_DISPLAY").is_some()
-            && !layer_shell_installed(),
+        layer_shell_missing: layer_shell_missing(),
         piper_installed: doctor::installed(&config.voice.piper),
     }
 }
@@ -419,6 +430,20 @@ fn is_executable(path: &Path) -> bool {
     path.is_file()
 }
 
+/// A Wayland session without the gtk-layer-shell library, which pet mode
+/// needs there. Only Linux has either; the Mac port checks its own needs
+/// (with Homebrew hints) beside this.
+#[cfg(target_os = "linux")]
+fn layer_shell_missing() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some() && !layer_shell_installed()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn layer_shell_missing() -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
 fn layer_shell_installed() -> bool {
     [
         "/usr/lib/x86_64-linux-gnu",
@@ -475,6 +500,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String], mode: Mode)
             match apply(fix, paths, config) {
                 Ok(line) => {
                     println!("  done: {line}");
+                    activity::record(paths, logged(&line, mode.yes));
                     changed.push(line);
                 }
                 Err(e) => println!("  could not fix it: {e:#}"),
@@ -662,6 +688,25 @@ mod tests {
             .needs_you
             .iter()
             .any(|l| l.contains("sudo apt install libgtk-layer-shell0")));
+    }
+
+    #[test]
+    fn a_repair_is_logged_with_what_changed_and_who_allowed_it() {
+        let (_dir, paths) = home();
+        let fix = Fix {
+            what: "make the folder".to_string(),
+            action: Action::CreateFolder(paths.home.clone()),
+            big: false,
+        };
+        let line = apply(&fix, &paths, &direct()).unwrap();
+        activity::record(&paths, logged(&line, false));
+        activity::record(&paths, logged(&line, true));
+        let log = activity::read_in(&paths.home);
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].entry.kind, Kind::Setup);
+        assert!(log[0].entry.what.starts_with("doctor --fix: created "));
+        assert_eq!(log[0].entry.allowed_by, AllowedBy::YouOnce);
+        assert_eq!(log[1].entry.allowed_by, AllowedBy::YouAsked);
     }
 
     #[cfg(unix)]

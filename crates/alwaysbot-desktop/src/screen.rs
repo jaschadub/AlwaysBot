@@ -4,21 +4,33 @@
 //! ask-first card. The picture lives in a file of its own in a folder only
 //! the user can open, and the file is deleted as soon as the [`Shot`] is
 //! dropped: after the turn, or when it is cancelled.
+//!
+//! Picking the region and taking the picture (`slurp` and `grim`,
+//! `gnome-screenshot` or `maim`) is Linux only, in [`take_region`]; other
+//! systems hear that it is not available yet until they have their own.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use alwaysbot_core::screenshot::{self, Desktop, Geometry, Taker};
+use alwaysbot_core::activity::{self, AllowedBy};
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::screenshot::Geometry;
+#[cfg(target_os = "linux")]
+use alwaysbot_core::screenshot::{self, Desktop, Taker};
 
 use crate::clipboard::run;
 
 /// How long the user has to pick a part of the screen.
+#[cfg(target_os = "linux")]
 const PICK: Duration = Duration::from_secs(120);
 /// How long taking the picture and reading its words may take.
+#[cfg(target_os = "linux")]
 const TAKE: Duration = Duration::from_secs(20);
 const READ: Duration = Duration::from_secs(60);
 
 /// A picture of part of the screen, deleted when dropped.
+// Only Linux makes one so far.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub struct Shot {
     path: PathBuf,
     pub geometry: Option<Geometry>,
@@ -32,6 +44,7 @@ impl Drop for Shot {
 
 /// A folder for the picture that only this user can open: under
 /// `XDG_RUNTIME_DIR` (memory, gone at logout) when there is one.
+#[cfg(target_os = "linux")]
 fn private_folder() -> Result<PathBuf, String> {
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     let base = std::env::var_os("XDG_RUNTIME_DIR")
@@ -65,11 +78,30 @@ fn on_path(program: &str) -> bool {
 }
 
 /// Lets the user pick a part of the screen and takes a picture of it.
-/// Every screenshot passes here. `Err` says why there is none, ready to
-/// be said: cancelled, or what to install.
-pub async fn take() -> Result<Shot, String> {
+/// Every screenshot passes here, and each one taken is noted in the
+/// activity log (its size, never what it shows), with the permission that
+/// allowed it. `Err` says why there is none, ready to be said: cancelled,
+/// or what to install.
+pub async fn take(paths: &Paths, allowed: &AllowedBy) -> Result<Shot, String> {
+    let shot = take_region().await?;
+    activity::record(
+        paths,
+        crate::peek::logged::screen_taken(&shot.label(), allowed),
+    );
+    Ok(shot)
+}
+
+/// Not on Linux: the Mac port lets the user pick a region here
+/// (`screencapture -i`).
+#[cfg(not(target_os = "linux"))]
+async fn take_region() -> Result<Shot, String> {
+    Err("Screenshots are not available on this system yet.".to_string())
+}
+
+/// Picks a region and takes its picture with the desktop's own programs.
+#[cfg(target_os = "linux")]
+async fn take_region() -> Result<Shot, String> {
     let taker = screenshot::pick_taker(&Desktop::from_env(), on_path)?;
-    // activity: screenshot taken
     let path = private_folder()?.join(format!("shot-{}.png", uuid::Uuid::new_v4()));
     let file = path.to_string_lossy().into_owned();
     let mut shot = Shot {
@@ -140,7 +172,7 @@ pub fn can_read_words() -> bool {
     on_path("tesseract")
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

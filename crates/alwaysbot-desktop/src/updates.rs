@@ -153,6 +153,14 @@ pub async fn update_download(app: AppHandle) -> Result<Downloaded, String> {
         let _ = app.emit_to("settings", "update-step", step.to_string());
     })
     .await?;
+    alwaysbot_core::activity::record(
+        &paths,
+        update::download_entry(
+            &release.version,
+            &done.file,
+            done.signature == Signature::Verified,
+        ),
+    );
     let message = match done.signature {
         Signature::Verified => format!(
             "Saved to {}. The checksum matches and the signature checks out: it was built by \

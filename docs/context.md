@@ -109,6 +109,17 @@ List programs to leave alone in **Never look at notifications from**
 (`notifications.ignore`); with `notifications.only` set, only those
 programs are looked at.
 
+## What the activity log keeps
+
+Every read of the clipboard, every screenshot and every time notifications
+are read out or shared with a brain gets a line in the
+[activity log](activity.md): which brain, where it runs and what allowed
+it (you once, a standing "always", or your own question). The line says how
+many characters, how big a region or which programs, never the copied text,
+the picture, the words in it or what a notification said. Notifications
+that only arrive are not logged. In a private conversation only the kind of
+thing is kept.
+
 ## Configuration
 
 ```toml

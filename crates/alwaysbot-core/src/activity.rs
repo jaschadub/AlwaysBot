@@ -99,13 +99,16 @@ pub enum Kind {
     Brief,
     /// A backup was made or restored.
     Backup,
+    /// AlwaysBot's own setup changed: an update was downloaded, or
+    /// `doctor --fix` made a repair.
+    Setup,
     /// A kind this version does not know (written by a newer one).
     #[serde(other)]
     Other,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 13] = [
+    pub const ALL: [Kind; 14] = [
         Kind::Search,
         Kind::Read,
         Kind::Sent,
@@ -119,6 +122,7 @@ impl Kind {
         Kind::Notification,
         Kind::Brief,
         Kind::Backup,
+        Kind::Setup,
     ];
 
     /// A word for the view, such as "Tool".
@@ -137,6 +141,7 @@ impl Kind {
             Kind::Notification => "Notifications",
             Kind::Brief => "Brief",
             Kind::Backup => "Backup",
+            Kind::Setup => "Setup",
             Kind::Other => "Other",
         }
     }

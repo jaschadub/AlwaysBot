@@ -467,6 +467,26 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
         .collect())
 }
 
+/// The activity log's entry for a release file the user asked to download,
+/// once it passed its checks: its name (never the folder), and whether
+/// cosign checked its signature too. The request went to GitHub.
+pub fn download_entry(version: &Version, file: &Path, signed: bool) -> crate::activity::Entry {
+    use crate::activity::{AllowedBy, Entry, Kind};
+    let name = file
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let what = if signed {
+        format!("downloaded version {version}; checksum and signature checked")
+    } else {
+        format!("downloaded version {version}; checksum checked")
+    };
+    Entry::new(Kind::Setup, what)
+        .target(name)
+        .allowed_by(AllowedBy::YouAsked)
+        .reach(crate::reach::Reach::Cloud)
+}
+
 /// Where downloads go: the user's Downloads folder.
 pub fn downloads_dir() -> Option<PathBuf> {
     directories::UserDirs::new().and_then(|dirs| {
@@ -727,6 +747,23 @@ mod tests {
         );
         assert_eq!(install_command(&Install::Other, file), None);
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn a_download_is_logged_by_its_file_name_only() {
+        let file = Path::new("/home/sam/Downloads/AlwaysBot_0.5.0_amd64.deb");
+        let entry = download_entry(&v("0.5.0"), file, true);
+        assert_eq!(entry.kind, crate::activity::Kind::Setup);
+        assert_eq!(entry.target.as_deref(), Some("AlwaysBot_0.5.0_amd64.deb"));
+        assert!(entry.what.contains("0.5.0") && entry.what.contains("signature"));
+        assert_eq!(entry.allowed_by, crate::activity::AllowedBy::YouAsked);
+        let dir = tempfile::tempdir().unwrap();
+        crate::activity::record_in(dir.path(), false, entry).unwrap();
+        let text = std::fs::read_to_string(dir.path().join(crate::activity::FILE)).unwrap();
+        assert!(!text.contains("/home/sam"), "{text}");
+        assert!(!download_entry(&v("0.5.0"), file, false)
+            .what
+            .contains("signature"));
     }
 
     #[test]

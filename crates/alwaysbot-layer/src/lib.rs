@@ -42,6 +42,7 @@ struct Calls {
     /// Added in gtk-layer-shell 0.6; older versions only have
     /// `set_keyboard_interactivity`, which takes the keyboard for good.
     set_keyboard_mode: Option<WithInt>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     set_monitor: Option<WithPointer>,
     // Keeps the functions above valid.
     _library: Library,
@@ -177,6 +178,7 @@ pub fn move_to(window: &gtk::Window, left: i32, top: i32) -> Result<(), String> 
 /// Puts a window made by [`make_layer`] on `monitor`; `None` leaves the
 /// choice to the desktop (the focused monitor, when it is shown). A window
 /// that shows is shown again there. Call it from the GTK thread.
+#[cfg(target_os = "linux")]
 pub fn set_monitor(
     window: &gtk::Window,
     monitor: Option<&gtk::gdk::Monitor>,
@@ -192,4 +194,14 @@ pub fn set_monitor(
     // "the desktop decides".
     unsafe { set_monitor(raw, monitor) };
     Ok(())
+}
+
+/// Not on Linux: there is no layer shell to put the window on a monitor
+/// with.
+#[cfg(not(target_os = "linux"))]
+pub fn set_monitor(
+    _window: &gtk::Window,
+    _monitor: Option<&gtk::gdk::Monitor>,
+) -> Result<(), String> {
+    Err("choosing the pet's monitor is not available on this system yet".to_string())
 }

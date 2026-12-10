@@ -105,9 +105,19 @@ pub async fn release_of(version: &Version) -> Result<Release, String> {
         .ok_or_else(|| format!("version {version} is not among the published releases"))
 }
 
+/// How the running program was installed. Packages are only told apart
+/// on Linux; elsewhere it is "something else", so the user is pointed to
+/// the release page and no install command is shown. The Mac port tells a
+/// copy from the .dmg apart here.
+#[cfg(not(target_os = "linux"))]
+pub fn detect_install() -> Install {
+    Install::Other
+}
+
 /// Works out how the running program was installed: started from an
 /// AppImage (`$APPIMAGE`), a file of the .deb package (`dpkg -S`), of the
 /// .rpm package (`rpm -qf`), or something else.
+#[cfg(target_os = "linux")]
 pub fn detect_install() -> Install {
     if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
         return Install::AppImage(PathBuf::from(appimage));
@@ -136,6 +146,7 @@ pub fn detect_install() -> Install {
     Install::Other
 }
 
+#[cfg(target_os = "linux")]
 fn owned_by_dpkg_usr(exe: &Path) -> bool {
     let Ok(rest) = exe.strip_prefix("/usr") else {
         return false;

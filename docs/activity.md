@@ -42,9 +42,12 @@ computer in amber) and which permission allowed it:
 | Reminder | a reminder, alarm or timer was set, by you or because the brain asked for one |
 | Memory | something remembered about you was changed or deleted |
 | Backup | a backup was made or restored |
+| Clipboard | the clipboard was read after you allowed it, and what was read went to a brain (how many characters; never the text) |
+| Screen | a screenshot of the region you picked was taken, and it, or the words read from it, went to a brain (its size; never the picture or the words) |
+| Notifications | notifications were read out, or shared with a brain to answer your question (how many, from which programs; never their titles or texts). A notification merely arriving is not recorded. |
+| Setup | an update you asked for was downloaded and checked (the file's name), or `alwaysbot doctor --fix` made a repair (what it changed) |
 
-Clipboard, screen, notifications and the morning brief have kinds of their
-own for when those features arrive.
+The morning brief has a kind of its own for when that feature arrives.
 
 The permissions read like this:
 
@@ -56,7 +59,7 @@ The permissions read like this:
 | no answer, which counts as no | nobody answered in time |
 | the coding agent's own permissions | Claude Code, Codex or Cursor acting under its own settings, which AlwaysBot does not set |
 | no permission needed (local) | nothing left this computer |
-| you asked for it | you dropped the file or asked for the reminder yourself |
+| you asked for it | you dropped the file, asked for the reminder, asked about your notifications or asked for the download yourself |
 | your setting: … | a choice in your settings, such as the brain or a connected notes folder |
 
 ## What is not recorded
