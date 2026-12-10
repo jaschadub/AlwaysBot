@@ -146,6 +146,17 @@ impl Session<'_> {
 
         let name = &self.config.bot.name;
         let may_speak = self.voiced && self.core.machine().may_speak();
+        // Reminders ring only in the desktop app: asking for one is
+        // answered here.
+        if let Some(line) = crate::remind::answer_here(&text) {
+            println!("{name}: {line}");
+            if may_speak {
+                if let Some(words) = alwaysbot_core::reply::speakable(&line) {
+                    self.speech.say(&words);
+                }
+            }
+            return self.reply_started(may_speak);
+        }
         let speech = &self.speech;
         // A vault connected or a model chosen while listening counts from
         // now on.
@@ -198,15 +209,7 @@ impl Session<'_> {
                 if let Some(origin) = outcome.origin.filter(|o| o.left_this_computer()) {
                     println!("  (answered by {})", origin.label());
                 }
-                let mut out = self.core.event(Event::ReplyStarted);
-                if may_speak {
-                    // `SpeechEvent::Idle` ends the reply once it was spoken.
-                    self.speech.finish_reply();
-                    self.core.set_playing(true);
-                } else {
-                    out.extend(self.core.event(Event::ReplyFinished));
-                }
-                out
+                self.reply_started(may_speak)
             }
             Err(e) => {
                 eprintln!("  {name} could not answer: {e}");
@@ -215,6 +218,19 @@ impl Session<'_> {
                 self.core.event(Event::ReplyFailed)
             }
         }
+    }
+
+    /// A reply was given: it ends once spoken, or right away when silent.
+    fn reply_started(&mut self, may_speak: bool) -> Vec<CoreOutput> {
+        let mut out = self.core.event(Event::ReplyStarted);
+        if may_speak {
+            // `SpeechEvent::Idle` ends the reply once it was spoken.
+            self.speech.finish_reply();
+            self.core.set_playing(true);
+        } else {
+            out.extend(self.core.event(Event::ReplyFinished));
+        }
+        out
     }
 
     fn step(&mut self, input: Input) -> Vec<CoreOutput> {

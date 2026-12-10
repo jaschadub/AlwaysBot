@@ -23,6 +23,10 @@ async fn say(
     text: &str,
 ) -> Result<()> {
     let name = &config.bot.name;
+    if let Some(line) = crate::remind::answer_here(text) {
+        println!("{name}: {line}");
+        return Ok(());
+    }
     let mut started = false;
     let mut mood = None;
     let outcome = take_turn(brain, memory, config, session, text, |event| match event {
