@@ -10,6 +10,7 @@ mod paths;
 mod runtime;
 mod scaffold;
 mod setup;
+mod term;
 mod tools;
 mod voice;
 
