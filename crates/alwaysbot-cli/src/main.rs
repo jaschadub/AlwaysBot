@@ -1,16 +1,28 @@
 //! The `alwaysbot` command line.
 
+mod ask;
+mod bridge;
+mod brief;
 mod character;
 mod chat;
 mod doctor;
+mod doctor_fix;
 mod echotest;
 mod face;
 mod hearbench;
+mod lookup;
+mod mcp;
 mod paths;
+mod remind;
 mod runtime;
 mod scaffold;
+mod search;
+mod server;
 mod setup;
+mod term;
 mod tools;
+mod trust;
+mod update;
 mod voice;
 
 use std::io::{IsTerminal, Write};
@@ -180,6 +192,12 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
     },
+    /// Start the desktop face at login (an XDG autostart entry). Without
+    /// on or off, says whether it does
+    Autostart {
+        #[arg(value_parser = ["on", "off", "status"])]
+        state: Option<String>,
+    },
     /// Do not disturb: no wake word, no talking
     Dnd {
         #[command(subcommand)]
@@ -200,6 +218,11 @@ enum Command {
         #[command(subcommand)]
         action: BrainAction,
     },
+    /// Answer with a model on your own server, such as a home GPU
+    Server {
+        #[command(subcommand)]
+        action: ServerAction,
+    },
     /// Set up the Symbiont project the bot runs in, and its permissions
     Symbiont {
         #[command(subcommand)]
@@ -209,6 +232,23 @@ enum Command {
     Tools {
         #[command(subcommand)]
         action: ToolsAction,
+    },
+    /// Look things up on the web: choose a search provider, turn the page reader on
+    Search {
+        #[command(subcommand)]
+        action: SearchAction,
+    },
+    /// Programs on this computer that speak MCP: add them, turn tools on
+    Mcp {
+        #[command(subcommand)]
+        action: mcp::McpAction,
+    },
+    /// Run AlwaysBot's bridge for MCP tools (started by
+    /// `alwaysbot symbiont up` when something is turned on)
+    Bridge {
+        /// Stop when this process ends
+        #[arg(long, hide = true)]
+        parent: Option<u32>,
     },
     /// Tool calls that wait for your yes or no: list, allow or deny them
     Approvals {
@@ -220,8 +260,75 @@ enum Command {
         #[command(subcommand)]
         action: CharacterAction,
     },
+    /// What the bot did on your behalf and which permission allowed it
+    Activity {
+        /// Only today's entries
+        #[arg(long)]
+        today: bool,
+        /// Every entry kept, not only the newest
+        #[arg(long, conflicts_with = "today")]
+        all: bool,
+        /// Delete the whole log
+        #[arg(long, conflicts_with_all = ["today", "all"])]
+        clear: bool,
+        /// With --clear, do not ask first
+        #[arg(long, requires = "clear")]
+        yes: bool,
+    },
+    /// Save memory, settings, reminders, standing answers and characters
+    /// in one file (secrets left out unless asked)
+    Backup {
+        /// Where to write it; ~/AlwaysBot-backup-<date>.zip by default
+        file: Option<PathBuf>,
+        /// Also keep the activity log
+        #[arg(long)]
+        activity: bool,
+        /// Also keep the Symbiont project's tokens and keys (.env)
+        #[arg(long)]
+        include_secrets: bool,
+    },
+    /// Put the morning brief together now and print it: calendar, weather,
+    /// reminders and unread mail, as `[brief]` turns them on. Nothing goes
+    /// to a brain
+    Brief {
+        /// Only say when the next brief comes by itself
+        #[arg(long)]
+        next: bool,
+    },
+    /// Put back what a backup holds, after checking it and saving what is
+    /// here now
+    Restore {
+        file: PathBuf,
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
     /// Check that everything the bot needs is in place
-    Doctor,
+    Doctor {
+        /// Offer to repair what can be repaired safely, asking before each
+        #[arg(long)]
+        fix: bool,
+        /// With --fix: make every repair without asking
+        #[arg(long, requires = "fix")]
+        yes: bool,
+        /// With --fix: only list the repairs, change nothing
+        #[arg(long, requires = "fix", conflicts_with = "yes")]
+        dry_run: bool,
+    },
+    /// Look for a newer AlwaysBot, or download and check it (goes online)
+    Update {
+        #[command(subcommand)]
+        action: UpdateAction,
+    },
+}
+
+#[derive(Subcommand)]
+enum UpdateAction {
+    /// Ask GitHub whether a newer release is out
+    Check,
+    /// Download the newest release into ~/Downloads and check its checksum
+    /// and signature; shows the command that installs it
+    Download,
 }
 
 #[derive(Subcommand)]
@@ -242,7 +349,12 @@ enum CharacterAction {
     /// Print the folder for your own character packs
     Folder,
     /// List the characters in the character store (goes online)
-    Browse,
+    Browse {
+        /// The order: newest, name or popular (featured first, then the
+        /// most votes on the store's GitHub page)
+        #[arg(long, default_value = "newest", value_parser = ["newest", "name", "popular"])]
+        sort: String,
+    },
     /// Add a character from the character store (goes online)
     Add {
         /// The pack's name, as `character browse` shows it
@@ -296,13 +408,22 @@ enum MemoryAction {
     /// List what is saved: facts with where they came from, the
     /// conversation, summaries and copies in your notes
     Show,
-    /// Forget one fact everywhere it is saved, by the number `memory show`
-    /// prints
+    /// Forget one item everywhere it is saved, by the number `memory show`
+    /// prints: a fact (12), a journal entry (j7), a standing answer
+    /// (a:weather) or `location`
     Forget {
-        id: i64,
+        id: String,
         /// Only say what would be removed
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Change the words of an item `memory show` lists (12, j7, location),
+    /// or a standing answer to always or never (a:weather never)
+    Edit {
+        id: String,
+        /// The new words
+        #[arg(required = true)]
+        text: Vec<String>,
     },
     /// Turn the private conversation on or off, or say whether it is on.
     /// While it is on nothing new is saved
@@ -334,15 +455,28 @@ enum NotesAction {
     List,
     /// Show which notes the bot would find for some words
     Search { query: Vec<String> },
+    /// Build the search index of the connected folders again from scratch
+    Reindex,
 }
 
 #[derive(Subcommand)]
 enum BrainAction {
     /// Show the main and fallback brain
     Show,
-    /// Choose the main brain
+    /// Choose the main brain: symbiont, direct, claude-code, codex, cursor,
+    /// or a personal agent: openclaw or hermes
     Set {
-        kind: BrainKind,
+        kind: BrainChoice,
+        /// For openclaw: the agent to ask, such as main (sent as openclaw/main)
+        #[arg(long)]
+        agent: Option<String>,
+        /// For openclaw or hermes: the agent's address, when not the usual one
+        #[arg(long)]
+        url: Option<String>,
+        /// For openclaw or hermes: the environment variable (or Symbiont .env
+        /// entry) holding the agent's key
+        #[arg(long)]
+        key_env: Option<String>,
         /// Brain to use when the main one cannot be reached
         #[arg(long, conflicts_with = "no_fallback")]
         fallback: Option<BrainKind>,
@@ -370,6 +504,58 @@ enum BrainAction {
         #[arg(long)]
         agent_default: bool,
     },
+}
+
+/// What `brain set` takes: a brain, or a personal agent the `direct`
+/// brain talks to.
+#[derive(Clone, Copy)]
+enum BrainChoice {
+    Kind(BrainKind),
+    Agent(alwaysbot_core::endpoints::AgentPreset),
+}
+
+impl std::str::FromStr for BrainChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Ok(kind) = s.parse::<BrainKind>() {
+            return Ok(BrainChoice::Kind(kind));
+        }
+        s.parse().map(BrainChoice::Agent).map_err(|_| {
+            format!(
+                "unknown brain '{s}', expected one of: symbiont, direct, claude-code, \
+                     codex, cursor, openclaw, hermes"
+            )
+        })
+    }
+}
+
+#[derive(Subcommand)]
+enum ServerAction {
+    /// Test a server, pick a model and answer with it from now on
+    Use {
+        /// Such as 192.168.1.20, gpu-box:11434 or http://gpu-box:8000/v1;
+        /// left out, the saved one
+        address: Option<String>,
+        /// The model to use; left out, the biggest one the server has
+        #[arg(long)]
+        model: Option<String>,
+        /// Environment variable (or Symbiont .env entry) holding the
+        /// server's key, for a server that wants one
+        #[arg(long)]
+        key_env: Option<String>,
+        /// Where the server runs, for an address that does not show it:
+        /// my-server or cloud
+        #[arg(long)]
+        reach: Option<alwaysbot_core::reach::Reach>,
+    },
+    /// Check that the server answers and list its models, changing nothing
+    Test {
+        /// Another address to try; left out, the saved one
+        address: Option<String>,
+    },
+    /// Answer with the model on this computer again; the server stays saved
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -449,6 +635,33 @@ enum ToolsAction {
     },
     /// Remove a tool and what it was allowed to reach
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum SearchAction {
+    /// Choose who answers the bot's web searches: searxng, brave, tavily,
+    /// ollama, agent (Claude Code with only its web tools) or off
+    Use {
+        provider: alwaysbot_core::web::Provider,
+        /// Where your SearXNG answers (default http://127.0.0.1:8888)
+        #[arg(long)]
+        url: Option<String>,
+        /// NAME of the environment variable with the provider's key
+        /// (default BRAVE_API_KEY, TAVILY_API_KEY or OLLAMA_API_KEY)
+        #[arg(long, value_name = "NAME")]
+        key_env: Option<String>,
+    },
+    /// Let the bot read web pages you send it or that a search found
+    Reader { state: OnOff },
+    /// Show how web lookups are set up and whether they work
+    Status,
+    /// Run the helper behind the page reader and the agent provider
+    /// (`alwaysbot symbiont up` starts it by itself)
+    Serve {
+        /// Stop when the program that started it ends
+        #[arg(long, hide = true)]
+        with_parent: bool,
+    },
 }
 
 fn ask(question: &str, default: &str) -> Result<String> {
@@ -552,6 +765,74 @@ fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, 
 /// Turns text-only chat on or off, or says whether it is on. A desktop face
 /// that is running is told, so it closes or opens its microphone at once;
 /// it saves the choice itself.
+/// The desktop program to start at login: the one next to this program,
+/// else the one on `PATH`.
+fn desktop_program() -> Result<PathBuf> {
+    use alwaysbot_core::autostart::{self, DESKTOP_PROGRAM};
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(DESKTOP_PROGRAM)))
+        .filter(|path| path.is_file());
+    match beside.or_else(|| autostart::on_path(DESKTOP_PROGRAM)) {
+        Some(found) => Ok(autostart::program_for(&found)),
+        None => bail!(
+            "could not find {DESKTOP_PROGRAM}; install the desktop package, or turn this on \
+             in the desktop face's settings (Start at login), which also works for the AppImage"
+        ),
+    }
+}
+
+fn autostart(state: Option<&str>) -> Result<()> {
+    use alwaysbot_core::autostart::{self, Status, HYPRLAND_LINE};
+    let folder = autostart::folder()
+        .context(alwaysbot_core::autostart::unsupported().unwrap_or(
+            "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
+        ))?;
+    let entry = folder.join(autostart::FILE_NAME);
+    match state {
+        Some("on") => {
+            let program = desktop_program()?;
+            autostart::enable(&folder, &program)?;
+            println!(
+                "AlwaysBot starts at login: {} runs {}.",
+                entry.display(),
+                program.display()
+            );
+        }
+        Some("off") => {
+            if autostart::disable(&folder)? {
+                println!(
+                    "AlwaysBot no longer starts at login (removed {}).",
+                    entry.display()
+                );
+            } else {
+                println!("AlwaysBot did not start at login; nothing to remove.");
+            }
+        }
+        _ => match autostart::status(&folder) {
+            Status::On { exec } => println!(
+                "AlwaysBot starts at login ({} runs {exec}). `alwaysbot autostart off` stops that.",
+                entry.display()
+            ),
+            Status::Off => println!(
+                "AlwaysBot does not start at login. `alwaysbot autostart on` turns that on."
+            ),
+            Status::Other => println!(
+                "{} exists but was not written by AlwaysBot, so it is left alone.",
+                entry.display()
+            ),
+        },
+    }
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if state != Some("off") && !autostart::desktop_reads_entries(&desktop) {
+        println!(
+            "{desktop} does not read autostart entries: add `{HYPRLAND_LINE}` to hyprland.conf \
+             (Sway: `exec alwaysbot-desktop`), or run them with `dex -a` or uwsm."
+        );
+    }
+    Ok(())
+}
+
 fn text_only(paths: &Paths, config: &Config, state: Option<&str>) -> Result<()> {
     let wanted = match state {
         Some("on") => Some(true),
@@ -663,15 +944,30 @@ fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
 fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
     let memory = Memory::open(&paths.memory())?;
     match action {
-        MemoryAction::Show => print!(
-            "{}",
-            saved::overview(
-                &memory,
-                &config.memory,
-                &paths.memory().display().to_string()
-            )?
-        ),
+        MemoryAction::Show => {
+            print!(
+                "{}",
+                saved::overview(
+                    &memory,
+                    &config.memory,
+                    &paths.memory().display().to_string()
+                )?
+            );
+            print!("{}", trust::the_rest(&memory, paths, config)?);
+        }
+        MemoryAction::Edit { id, text } => {
+            let said = alwaysbot_core::known::edit(&memory, paths, config, &id, &text.join(" "))?;
+            println!("Changed: {said}.");
+        }
+        MemoryAction::Forget { id, dry_run } if id.parse::<i64>().is_err() => {
+            if dry_run {
+                bail!("--dry-run works for facts only; `alwaysbot memory show` lists what {id} is");
+            }
+            let said = alwaysbot_core::known::delete(&memory, paths, config, &id)?;
+            println!("Removed: {said}.");
+        }
         MemoryAction::Forget { id, dry_run } => {
+            let id: i64 = id.parse()?;
             let vaults = &config.memory.vaults;
             let report =
                 forgetting::forget(&memory, vaults, forgetting::Target::Fact(id), !dry_run)?;
@@ -701,6 +997,23 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
             }
             for (file, lines) in &report.files {
                 println!("  {lines} line(s) in {}", file.display());
+            }
+            if report.activity > 0 {
+                println!(
+                    "  the words of {} activity log entry(ies) that mention it",
+                    report.activity
+                );
+            }
+            if !dry_run {
+                alwaysbot_core::activity::record(
+                    paths,
+                    alwaysbot_core::activity::Entry::new(
+                        alwaysbot_core::activity::Kind::Memory,
+                        "deleted a remembered fact",
+                    )
+                    .target(format!("fact {id}"))
+                    .allowed_by(alwaysbot_core::activity::AllowedBy::YouAsked),
+                );
             }
             if dry_run {
                 println!("Run it again without --dry-run to forget it.");
@@ -823,6 +1136,12 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                 };
                 println!("  {}  [{mode}]", vault.path.display());
                 print_access(vault);
+                if vault.path.is_dir() {
+                    let status =
+                        notes::index::status(&paths.notes_index(), std::slice::from_ref(vault));
+                    let status = status.as_ref().and_then(|all| all.first());
+                    println!("    {}", doctor::describe_index(status));
+                }
             }
         }
         NotesAction::Search { query } => {
@@ -836,12 +1155,43 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                 println!("No matching notes.");
             }
             for excerpt in found {
+                let title = match &excerpt.heading {
+                    Some(heading) => format!("{} › {heading}", excerpt.title),
+                    None => excerpt.title.clone(),
+                };
                 println!(
-                    "{}  ({})\n  {}\n",
-                    excerpt.title,
+                    "{title}  ({})\n  {}\n  {}\n",
                     excerpt.path.display(),
-                    excerpt.text
+                    excerpt.text,
+                    notes::sources::note_link(&excerpt)
                 );
+            }
+        }
+        NotesAction::Reindex => {
+            if config.memory.vaults.is_empty() {
+                println!("No note folders connected. Add one with `alwaysbot notes add <folder>`.");
+                return Ok(());
+            }
+            let done = notes::index::reindex(&paths.notes_index(), &config.memory.vaults)
+                .with_context(|| {
+                    format!(
+                        "could not rebuild the search index at {}; delete that file and try again",
+                        paths.notes_index().display()
+                    )
+                })?;
+            for vault in &config.memory.vaults {
+                match done.iter().find(|(path, _)| path == &vault.path) {
+                    Some((_, synced)) => println!(
+                        "  {}: {} indexed",
+                        vault.path.display(),
+                        if synced.notes == 1 {
+                            "1 note".to_string()
+                        } else {
+                            format!("{} notes", synced.notes)
+                        }
+                    ),
+                    None => println!("  {}: cannot be read, skipped", vault.path.display()),
+                }
             }
         }
     }
@@ -854,10 +1204,43 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
         BrainAction::Show => {}
         BrainAction::Set {
             kind,
+            agent,
+            url,
+            key_env,
             fallback,
             no_fallback,
         } => {
-            set_brain(&mut config, kind, fallback, no_fallback);
+            match kind {
+                BrainChoice::Kind(kind) => {
+                    if agent.is_some() || url.is_some() || key_env.is_some() {
+                        bail!("--agent, --url and --key-env are for openclaw and hermes");
+                    }
+                    if kind == BrainKind::Direct {
+                        if config.brain.server.on {
+                            println!(
+                                "Your server stays saved; `alwaysbot server use` turns it \
+                                 back on."
+                            );
+                        }
+                        config.brain.server.on = false;
+                        config.brain.agent.on = false;
+                    }
+                    set_brain(&mut config, kind, fallback, no_fallback);
+                }
+                BrainChoice::Agent(preset) => {
+                    server::set_agent(
+                        &mut config,
+                        server::SetAgent {
+                            preset,
+                            agent,
+                            url,
+                            key_env,
+                        },
+                    )?;
+                    set_brain(&mut config, BrainKind::Direct, fallback, no_fallback);
+                }
+            }
+            config.validate()?;
             config.save(&paths.config())?;
         }
         BrainAction::CloudFallback { choice } => {
@@ -894,16 +1277,32 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
     let brain = &config.brain;
     println!(
         "Main brain: {} (runs {})",
-        brain.kind.as_str(),
+        brain.display_name(brain.kind),
         brain.reach(brain.kind).place()
     );
     match brain.fallback {
         Some(fallback) => println!(
             "Fallback brain: {} (runs {})",
-            fallback.as_str(),
+            brain.display_name(fallback),
             brain.reach(fallback).place()
         ),
         None => println!("Fallback brain: none"),
+    }
+    let direct_in_use =
+        brain.kind == BrainKind::Direct || brain.fallback == Some(BrainKind::Direct);
+    match brain.direct_target() {
+        alwaysbot_core::endpoints::DirectTarget::Agent(preset) if direct_in_use => {
+            println!("{}", server::agent_warning(preset, brain.agent.send_memory));
+            if !server::agent_key_found(&config) {
+                println!(
+                    "No key in {} yet: {}, then set it in your environment or the Symbiont \
+                     project's .env.",
+                    brain.agent.api_key_env,
+                    preset.how_to_enable()
+                );
+            }
+        }
+        _ => {}
     }
     if brain.fallback_leaves_home() {
         println!(
@@ -1018,8 +1417,9 @@ fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<
     Ok(())
 }
 
-async fn approvals(config: &Config, action: Option<ApprovalsAction>) -> Result<()> {
+async fn approvals(paths: &Paths, config: &Config, action: Option<ApprovalsAction>) -> Result<()> {
     use alwaysbot_brain::Gatekeeper as _;
+    use alwaysbot_core::activity::{self, AllowedBy};
     let gate = alwaysbot_brain::SymbiontGate::new(&config.brain.symbiont);
     match action.unwrap_or(ApprovalsAction::List) {
         ApprovalsAction::List => {
@@ -1036,15 +1436,30 @@ async fn approvals(config: &Config, action: Option<ApprovalsAction>) -> Result<(
             }
         }
         ApprovalsAction::Allow { id } => {
+            let tool = held_tool(&gate, &id).await;
             gate.decide(&id, true).await.map_err(anyhow::Error::msg)?;
+            activity::permission(paths, &tool, true, AllowedBy::YouOnce);
             println!("Allowed.");
         }
         ApprovalsAction::Deny { id } => {
+            let tool = held_tool(&gate, &id).await;
             gate.decide(&id, false).await.map_err(anyhow::Error::msg)?;
+            activity::permission(paths, &tool, false, AllowedBy::YouSaidNo);
             println!("Turned down.");
         }
     }
     Ok(())
+}
+
+/// The tool a held call is for, for the activity log; "a tool" when it
+/// cannot be found.
+async fn held_tool(gate: &alwaysbot_brain::SymbiontGate, id: &str) -> String {
+    use alwaysbot_brain::Gatekeeper as _;
+    gate.held()
+        .await
+        .ok()
+        .and_then(|held| held.into_iter().find(|call| call.id == id))
+        .map_or_else(|| "a tool".to_string(), |call| call.tool)
 }
 
 async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()> {
@@ -1096,7 +1511,7 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 ),
                 None => println!(
                     "Symbiont has no model yet, so it cannot answer. Point it at one in {} \
-                     (see docs/brains.md, \"Symbiont\").",
+                     (see https://docs.alwaysbot.org/brains/#symbiont).",
                     alwaysbot_core::symbiont_env::env_file(&dir).display()
                 ),
             }
@@ -1106,7 +1521,10 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                  model are in the project's .env, which both programs read."
             );
         }
-        SymbiontAction::Up => runtime::up(&dir, config).await?,
+        SymbiontAction::Up => {
+            bridge::start_beside_runtime(paths)?;
+            runtime::up(&dir, config).await?
+        }
         SymbiontAction::Permissions { preset: None } => match scaffold::current_preset(&dir) {
             Some(preset) => println!("Permissions: {} ({}).", preset.name(), preset.describe()),
             None if dir.join("symbiont.toml").exists() => println!(
@@ -1140,9 +1558,11 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
 }
 
 async fn run(cli: Cli) -> Result<ExitCode> {
+    // Only the desktop app rings reminders: the brain must not say it set one.
+    alwaysbot_core::reminders::set_can_set(false);
     let paths = Paths::discover()?;
     let (config, unknown) = Config::load_reporting(&paths.config())?;
-    if !matches!(cli.command, Command::Doctor) {
+    if !matches!(cli.command, Command::Doctor { .. }) {
         for key in &unknown {
             eprintln!("warning: {}", doctor::unknown_setting(key));
         }
@@ -1157,11 +1577,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => init(&paths, config, name, persona, personality, brain).await?,
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
+            memory.set_learning(alwaysbot_core::memory::Learned::Typed);
             let brain = alwaysbot_brain::build(&config.brain);
             if message.is_empty() {
-                chat::interactive(brain.as_ref(), &memory, &config, &paths.config()).await?;
+                chat::interactive(&paths, brain.as_ref(), &memory, &config, &paths.config())
+                    .await?;
             } else {
-                chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
+                chat::once(&paths, brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
         }
         Command::Face { voice, no_voice } => {
@@ -1186,6 +1608,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 );
             }
             let memory = Memory::open(&paths.memory())?;
+            memory.set_learning(alwaysbot_core::memory::Learned::Spoken);
             let brain = alwaysbot_brain::build(&config.brain);
             voice::listen(&paths, &config, brain.as_ref(), &memory).await?;
         }
@@ -1239,13 +1662,73 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Media { watch } => media(&config, watch),
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
+        Command::Autostart { state } => autostart(state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
+        Command::Server { action } => match action {
+            ServerAction::Use {
+                address,
+                model,
+                key_env,
+                reach,
+            } => {
+                server::use_server(
+                    &paths,
+                    config,
+                    server::UseServer {
+                        address,
+                        model,
+                        key_env,
+                        reach,
+                    },
+                )
+                .await?
+            }
+            ServerAction::Test { address } => {
+                server::test_server(&config, address.as_deref()).await?
+            }
+            ServerAction::Off => server::server_off(&paths, config)?,
+        },
         Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
-        Command::Approvals { action } => approvals(&config, action).await?,
+        Command::Approvals { action } => approvals(&paths, &config, action).await?,
+        Command::Activity {
+            today,
+            all,
+            clear,
+            yes,
+        } => trust::activity(&paths, today, all, clear, yes)?,
+        Command::Backup {
+            file,
+            activity,
+            include_secrets,
+        } => trust::backup(&paths, file, activity, include_secrets)?,
+        Command::Restore { file, yes } => trust::restore(&paths, &file, yes)?,
+        Command::Brief { next } => brief::run(&paths, &config, next).await?,
+        Command::Search { action } => match action {
+            SearchAction::Use {
+                provider,
+                url,
+                key_env,
+            } => search::use_provider(&paths, config, provider, url, key_env)?,
+            SearchAction::Reader { state } => search::reader(&paths, config, state == OnOff::On)?,
+            SearchAction::Status => search::status(&paths, &config).await,
+            SearchAction::Serve { with_parent } => {
+                lookup::serve(&paths, &config, with_parent).await?
+            }
+        },
+        Command::Mcp { action } => {
+            let symbiont = &config.brain.symbiont;
+            let reserved = [
+                symbiont.url.clone(),
+                symbiont.api_url.clone(),
+                config.search.helper_origin(),
+            ];
+            mcp::command(&paths, &paths.symbiont(), &reserved, action)?
+        }
+        Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
             CharacterAction::Check { folder } => {
@@ -1263,7 +1746,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 character::choose(&paths, &mut config, &name)?;
             }
             CharacterAction::Folder => character::folder(&paths)?,
-            CharacterAction::Browse => character::browse(&paths).await?,
+            CharacterAction::Browse { sort } => character::browse(&paths, &sort).await?,
             CharacterAction::Add { id, yes, choose } => {
                 let mut config = config;
                 if !character::add(&paths, &mut config, &id, yes, choose).await? {
@@ -1280,13 +1763,22 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 }
             }
         },
-        Command::Doctor => {
+        Command::Doctor {
+            fix: true,
+            yes,
+            dry_run,
+        } => doctor_fix::run(&paths, &config, &unknown, doctor_fix::Mode { yes, dry_run }).await?,
+        Command::Doctor { .. } => {
             let report = doctor::run(&paths, &config, &unknown).await;
             println!("{}", report.summary());
             if report.problems > 0 {
                 return Ok(ExitCode::FAILURE);
             }
         }
+        Command::Update { action } => match action {
+            UpdateAction::Check => update::check(&paths, &config).await?,
+            UpdateAction::Download => update::download(&paths, &config).await?,
+        },
     }
     Ok(ExitCode::SUCCESS)
 }

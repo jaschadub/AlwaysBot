@@ -3,7 +3,10 @@
 //! only their titles would (screen recording), and those are not read.
 
 use objc2_core_foundation::{CFDictionary, CFNumber, CFRetained, CFString, CFType};
-use objc2_core_graphics::{CGEvent, CGWindowListCopyWindowInfo, CGWindowListOption};
+use objc2_core_graphics::{
+    CGEvent, CGEventSource, CGEventSourceStateID, CGEventType, CGWindowListCopyWindowInfo,
+    CGWindowListOption,
+};
 
 /// A window that shows on a screen, in points from the top left corner of
 /// the main screen.
@@ -427,4 +430,16 @@ pub fn float_above_dock(ns_window: *mut std::ffi::c_void) -> Result<(), String> 
         let _: () = objc2::msg_send![window, setLevel: ABOVE_DOCK];
     }
     Ok(())
+}
+
+/// Seconds since the last key press, click or pointer move anywhere in this
+/// login session. Only the time is told, never what was pressed, and no
+/// permission is needed.
+pub fn seconds_since_input() -> f64 {
+    // kCGAnyInputEventType: every kind of input.
+    const ANY_INPUT: CGEventType = CGEventType(u32::MAX);
+    CGEventSource::seconds_since_last_event_type(
+        CGEventSourceStateID::CombinedSessionState,
+        ANY_INPUT,
+    )
 }

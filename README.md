@@ -55,7 +55,7 @@ anywhere.
 </p>
 <p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
 
-> **Status: beta (0.4.0-beta.2), Linux only.** Text chat, the brains,
+> **Status: beta (0.4.0-beta.2), Linux, plus an experimental Mac test build.** Text chat, the brains,
 > memory, do-not-disturb, the desktop face and pet mode work today. Voice
 > and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
@@ -80,20 +80,22 @@ hello with the one you pick and opens the chat
 Then give it a voice, all of it local:
 
 ```sh
-# its voice: a Kokoro speech server on this computer only
+# its voice: a Kokoro speech server on this computer only (needs Docker;
+# the image is a few GB. Piper works without Docker, see docs/voice.md)
 docker run -d --restart unless-stopped --name kokoro \
   -p 127.0.0.1:8880:8880 ghcr.io/remsky/kokoro-fastapi-cpu:latest
 
-# its ears: a Whisper model for speech recognition
+# its ears: a Whisper model for speech recognition (about 150 MB)
+# on a Mac the folder is ~/Library/Application Support/alwaysbot/models
 mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
 curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
 
 alwaysbot mic-test      # see the mic level and what the bot heard
-alwaysbot wake train    # say "hey Pixel" a few times
+alwaysbot wake train    # say "hey" and your bot's name a few times
 alwaysbot doctor        # checks everything and says what is missing
 ```
 
-Restart AlwaysBot, say "hey Pixel", and talk. Cut in whenever you
+Restart AlwaysBot, say "hey" and its name, and talk. Cut in whenever you
 like. Each part works on its own: the Whisper model alone already gives you
 push-to-talk with written answers ([Voice](docs/voice.md#setting-up)).
 

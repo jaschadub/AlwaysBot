@@ -1,6 +1,7 @@
 //! One conversational turn, shared by every front end: build the request from
 //! memory, stream the brain's reply through the parser, and store the result.
 
+use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::clock;
 use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::config::Config;
@@ -30,7 +31,8 @@ pub struct TurnOutcome {
 }
 
 /// Told to a brain that gets only the question.
-const QUESTION_ONLY_NOTE: &str = "This message was sent to a service outside the user's own \
+pub(crate) const QUESTION_ONLY_NOTE: &str =
+    "This message was sent to a service outside the user's own \
      computers, so you were given only the question: not what you remember about the user, \
      their notes, where they are or your earlier conversation. If the question needs those, \
      say in one short sentence that you cannot see them right now.";
@@ -99,6 +101,47 @@ pub async fn take_turn_with(
     user_text: &str,
     stored_as: &str,
     sheet: Option<&str>,
+    on_event: impl FnMut(&ReplyEvent),
+) -> Result<TurnOutcome, TurnError> {
+    take_turn_full(
+        brain,
+        memory,
+        config,
+        session,
+        user_text,
+        stored_as,
+        sheet,
+        Extras::default(),
+        on_event,
+    )
+    .await
+}
+
+/// What a turn carries besides words.
+#[derive(Debug, Clone, Default)]
+pub struct Extras {
+    /// Pictures for the brain to look at (see [`BrainRequest::images`]).
+    pub images: Vec<crate::Image>,
+    /// The model for a request with pictures (`screenshot.vision_model`).
+    pub vision_model: Option<String>,
+    /// The message carries something the user agreed to show this brain
+    /// only, such as their clipboard or a screenshot: it has no
+    /// question-only version, so it never goes on to a fallback in the
+    /// cloud.
+    pub only_this_brain: bool,
+}
+
+/// [`take_turn_with`] with [`Extras`].
+#[allow(clippy::too_many_arguments)]
+pub async fn take_turn_full(
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    user_text: &str,
+    stored_as: &str,
+    sheet: Option<&str>,
+    extras: Extras,
     mut on_event: impl FnMut(&ReplyEvent),
 ) -> Result<TurnOutcome, TurnError> {
     alwaysbot_core::timing::begin_unless_running("message goes to the bot");
@@ -121,9 +164,25 @@ pub async fn take_turn_with(
         }
     };
 
-    if let Some(command) = commands::parse(user_text) {
+    let command =
+        commands::parse(user_text).or_else(|| commands::asked_for(user_text, &config.bot.name));
+    if let Some(command) = command {
         let cleared = match command {
-            Command::Clear => memory.clear_conversation()?,
+            Command::Activity => memory.folder().map_or(0, |folder| {
+                let today = activity::start_of_today();
+                activity::read_in(folder)
+                    .iter()
+                    .filter(|record| record.at >= today)
+                    .count()
+            }),
+            Command::Known => known_count(memory)?,
+            Command::Clear => {
+                // Links pasted before the clear may no longer be opened.
+                if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+                    alwaysbot_core::links::forget_user_links(&paths);
+                }
+                memory.clear_conversation()?
+            }
             Command::Private => {
                 let on = !memory.private()?;
                 memory.set_private(on)?;
@@ -156,6 +215,8 @@ pub async fn take_turn_with(
         }
     }
 
+    // The note excerpts the brain was given, for the source lines.
+    let mut given: Vec<notes::Excerpt> = Vec::new();
     let egg = config
         .bot
         .easter_eggs
@@ -185,6 +246,13 @@ pub async fn take_turn_with(
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
         }
+        // The page reader may open links the user sent; only the addresses
+        // are kept, for a few hours, and nothing in a private conversation.
+        if !private {
+            if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+                alwaysbot_core::links::note_user_links(&paths, user_text);
+            }
+        }
         let reminders = alwaysbot_core::paths::Paths::discover()
             .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
             .unwrap_or_default();
@@ -192,6 +260,7 @@ pub async fn take_turn_with(
             &reminders,
             now.with_timezone(&Local),
         ));
+        day.extend(alwaysbot_core::playing::note());
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {
@@ -206,13 +275,27 @@ pub async fn take_turn_with(
                 RECENT_NOTES_IN_PROMPT,
             )
         });
-        if found.is_some() {
+        if let Some(found) = &found {
             alwaysbot_core::timing::mark("notes searched");
+            if !found.excerpts.is_empty() {
+                let titles: Vec<&str> = found.excerpts.iter().map(|e| e.title.as_str()).collect();
+                activity::record_for(
+                    memory,
+                    Entry::new(
+                        activity::Kind::Read,
+                        format!("read {} matching note(s) for the brain", titles.len()),
+                    )
+                    .target(titles.join(", "))
+                    .allowed_by(AllowedBy::Setting("a connected notes folder".to_string()))
+                    .reach(brain.reach()),
+                );
+            }
         }
         let (shelf, excerpts) = match &found {
             Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
             None => (None, &[][..]),
         };
+        given = excerpts.to_vec();
         // The time of this message sits right next to it, so the brain
         // does not take the time from an earlier answer in the history.
         let user = format!("{} {user_text}", clock::sent_mark(&now, &now));
@@ -228,8 +311,11 @@ pub async fn take_turn_with(
             system: system_prompt(&config.bot, &facts, &recall, &[], None, &[]),
             history,
             user: sent,
-            question_only: Some(Box::new(question_only(config, &now, user))),
+            question_only: (!extras.only_this_brain)
+                .then(|| Box::new(question_only(config, &now, user))),
             self_report: true,
+            images: extras.images,
+            vision_model: extras.vision_model,
         };
         alwaysbot_core::timing::mark(&format!(
             "prompt ready ({} characters of instructions, {} earlier messages); asking the brain",
@@ -260,10 +346,28 @@ pub async fn take_turn_with(
         };
         let (result, ()) = tokio::join!(reply, consume);
         alwaysbot_core::timing::mark("the brain finished its reply");
-        origin = Some(result?.origin);
+        let answered = result?.origin;
+        if answered.left_this_computer() {
+            record_sent(memory, &answered);
+        }
+        origin = Some(answered);
     }
 
     for event in parser.finish() {
+        on_event(&event);
+        events.push(event);
+    }
+    // Links to the notes the answer came from: shown, never said.
+    let said: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            ReplyEvent::Sentence(text) | ReplyEvent::Shown(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let sources = notes::sources::source_lines(&given, parser.cited(), &said);
+    for line in sources {
+        let event = ReplyEvent::Shown(line);
         on_event(&event);
         events.push(event);
     }
@@ -299,6 +403,13 @@ pub async fn take_turn_with(
                     Target::Described(what),
                     true,
                 )?;
+                if !report.is_empty() {
+                    activity::record_for(
+                        memory,
+                        Entry::new(activity::Kind::Memory, "forgot something you asked me to")
+                            .allowed_by(AllowedBy::YouAsked),
+                    );
+                }
                 notes_after.push(report.describe());
             }
             ReplyEvent::Mood(_)
@@ -319,6 +430,36 @@ pub async fn take_turn_with(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// Notes in the activity log that a message went to a brain off this
+/// computer: which brain, where, and whether it got just the question. The
+/// message itself is never logged.
+fn record_sent(memory: &Memory, origin: &Origin) {
+    let (what, why) = if origin.question_only {
+        (
+            "sent just your question (no memory, notes or history)",
+            "the cloud fallback".to_string(),
+        )
+    } else {
+        (
+            "sent your message with its context",
+            format!("brain = {}", origin.brain),
+        )
+    };
+    activity::record_for(
+        memory,
+        Entry::new(activity::Kind::Sent, what)
+            .brain(origin.brain.clone())
+            .reach(origin.reach)
+            .allowed_by(AllowedBy::Setting(why)),
+    );
+}
+
+/// How many things are remembered about the user, for `/known` where no
+/// window can show them.
+fn known_count(memory: &Memory) -> Result<usize, MemoryError> {
+    Ok(memory.facts(usize::MAX)?.len() + memory.stored_summaries()?.len())
 }
 
 /// The request without anything private: who the bot is, the time and the
@@ -344,6 +485,7 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
         user,
         question_only: None,
         self_report: true,
+        ..Default::default()
     }
 }
 
@@ -395,6 +537,7 @@ pub async fn summarise_session(
         // sent to a fallback in the cloud.
         question_only: None,
         self_report: false,
+        ..Default::default()
     };
     let (sink, _chunks) = unbounded_channel();
     let reply = brain.reply(&request, &sink).await?;
@@ -409,7 +552,8 @@ pub async fn summarise_session(
         memory.add_summary(session, &line)?;
         // A fact the conversation missed with [remember] joins the facts,
         // which every request carries.
-        if item.kind == Kind::Learned && memory.remember(&item.text)? {
+        let journal = alwaysbot_core::memory::Learned::Journal;
+        if item.kind == Kind::Learned && memory.remember_as(&item.text, None, &journal)? {
             for vault in writable() {
                 let _ = notes::write_fact(vault, &item.text, today);
             }
@@ -466,6 +610,40 @@ mod tests {
             }
             Ok(self.chunks.concat())
         }
+    }
+
+    #[tokio::test]
+    async fn a_message_to_the_cloud_is_logged_without_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Memory::open(&dir.path().join("memory.db")).unwrap();
+        let config = Config::default();
+        // The stand-in brain counts as the cloud, like any brain that does
+        // not say where it runs.
+        let brain = Scripted::new(&["[happy] Sure."]);
+        take_turn(&brain, &memory, &config, "s1", "my secret plan", |_| {})
+            .await
+            .unwrap();
+        let log = activity::read_in(dir.path());
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].entry.kind, activity::Kind::Sent);
+        assert_eq!(log[0].entry.brain.as_deref(), Some("scripted"));
+        assert!(!log[0].line().contains("secret"));
+
+        // Asking what was done is answered here and counts it.
+        let brain = Scripted::new(&[]);
+        let events = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "What have you done today?",
+            |_| {},
+        )
+        .await
+        .unwrap()
+        .events;
+        assert!(stored_text(&events).contains("1 thing"), "{events:?}");
+        assert!(brain.seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
@@ -650,6 +828,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cited_notes_are_shown_as_links_and_never_said() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Sourdough.md"),
+            "# Bread\n\n## Feeding\n\nFeed the starter every 12 hours.",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.memory.vaults.push(notes::Vault {
+            path: dir.path().to_path_buf(),
+            write: false,
+        });
+        let memory = Memory::in_memory().unwrap();
+        let ask = "how do I feed my sourdough starter?";
+
+        let brain = Scripted::new(&["[happy] Every 12 hours. [cite: N1] [cite: N7]"]);
+        let outcome = take_turn(&brain, &memory, &config, "s1", ask, |_| {})
+            .await
+            .unwrap();
+        let shown: Vec<&String> = outcome
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                ReplyEvent::Shown(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].starts_with("Note: [Sourdough › Feeding](file:///"));
+        assert!(shown[0].ends_with("/Sourdough.md)"));
+        assert_eq!(spoken_text(&outcome.events), "Every 12 hours.");
+
+        // Nothing cited and no note named: no source line, no error.
+        let brain = Scripted::new(&["[happy] Every 12 hours."]);
+        let outcome = take_turn(&brain, &memory, &config, "s1", ask, |_| {})
+            .await
+            .unwrap();
+        assert!(!outcome
+            .events
+            .iter()
+            .any(|event| matches!(event, ReplyEvent::Shown(_))));
+    }
+
+    #[tokio::test]
     async fn vault_notes_reach_the_brain_and_facts_are_mirrored() {
         let dir = std::env::temp_dir().join(format!("alwaysbot-vault-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -673,7 +895,7 @@ mod tests {
         .await
         .unwrap();
         let system = brain.seen.lock().unwrap()[0].full();
-        assert!(system.contains("Note \"Sourdough\": Feed the starter every 12 hours."));
+        assert!(system.contains("[N1] Note \"Sourdough\": Feed the starter every 12 hours."));
         assert!(system.contains("you have read access to one folder of the user's notes"));
         let mirror = dir.join("AlwaysBot").join("Memory.md");
         assert!(std::fs::read_to_string(&mirror)
@@ -1167,6 +1389,74 @@ mod tests {
         assert_eq!(sent.history.len(), 2);
         // The plain version rides along for a fallback, and holds nothing.
         assert_nothing_private(sent.question_only.as_deref().unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn shown_material_never_goes_to_a_cloud_fallback() {
+        let (memory, config, dir) = private_setup("shown");
+        let cloud = std::sync::Arc::new(Scripted::new(&["[neutral] Hm."]));
+        let brain = crate::FallbackBrain::new(Box::new(Down), Box::new(Cloud(cloud.clone())))
+            .with_handoff(alwaysbot_core::config::CloudFallback::JustTheQuestion);
+        let extras = Extras {
+            images: vec![crate::Image {
+                mime: "image/png".to_string(),
+                base64: "AAAA".to_string(),
+            }],
+            only_this_brain: true,
+            ..Default::default()
+        };
+        let result = take_turn_full(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "my clipboard: the alarm code",
+            "Explain what I copied",
+            None,
+            extras,
+            |_| {},
+        )
+        .await;
+        assert!(result.is_err());
+        // Neither the words nor the picture reached the cloud.
+        assert!(cloud.seen.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn pictures_reach_the_main_brain() {
+        let (memory, config, dir) = private_setup("pictures");
+        let brain = Scripted::new(&["[neutral] A cat."]);
+        let extras = Extras {
+            images: vec![crate::Image {
+                mime: "image/png".to_string(),
+                base64: "AAAA".to_string(),
+            }],
+            vision_model: Some("llava".to_string()),
+            only_this_brain: true,
+        };
+        take_turn_full(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "what is this?",
+            "what is this?",
+            None,
+            extras,
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let seen = brain.seen.lock().unwrap();
+        assert_eq!(seen[0].images.len(), 1);
+        assert_eq!(seen[0].vision_model.as_deref(), Some("llava"));
+        assert!(seen[0].question_only.is_none());
+        drop(seen);
+        // Only the words are kept.
+        let kept = memory.recent_turns(5).unwrap();
+        assert!(kept.iter().any(|turn| turn.text == "what is this?"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

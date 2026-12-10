@@ -18,18 +18,34 @@
     "direct_url",
     "direct_model",
     "direct_key",
+    "server_url",
+    "server_model",
+    "agent_model",
     "voice_engine",
     "voice_name",
     "piper_voice",
     "microphone",
     "speakers",
     "language",
+    "second_language",
+    "second_voice",
     "hotkey",
+    "selection_hotkey",
     "quiet_hours",
     "hearing_words",
     "permissions",
     "character",
     "theme",
+    "vision_model",
+    "notification_ignore",
+    "pet_monitor",
+    "pet_workspace",
+    "updates_channel",
+    "brief_time",
+    "brief_days",
+    "brief_location",
+    "brief_calendar_tool",
+    "brief_mail_tool",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -48,6 +64,9 @@
     "mute_during_calls",
     "quiet_during_video",
     "stricter_wake_during_media",
+    "pause_music_on_wake",
+    "now_playing",
+    "share_now_playing",
     "quick_finish",
     "pet_surprises",
     "pet_stunts",
@@ -56,11 +75,25 @@
     "pet_sweat",
     "pet_music",
     "pet_video",
+    "pet_gestures",
     "info_sheet",
+    "clipboard_help",
+    "screen_questions",
+    "notifications",
+    "updates_check",
+    "autostart",
+    "brief_enabled",
+    "brief_calendar",
+    "brief_weather",
+    "brief_reminders",
+    "brief_mail",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
     direct: "A model directly (local or API)",
+    "my-server": "My server (a home GPU)",
+    openclaw: "OpenClaw (its own permissions; may use the cloud)",
+    hermes: "Hermes Agent (its own permissions; may use the cloud)",
     "claude-code": "Claude Code",
     codex: "Codex",
     cursor: "Cursor",
@@ -78,6 +111,7 @@
   const personality = byId("personality");
   const threshold = byId("wake_threshold");
   const pause = byId("pause_seconds");
+  const followUp = byId("follow_up_seconds");
   const activity = byId("pet_activity");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
@@ -241,9 +275,58 @@
     else micResultText(`The test could not run: ${outcome.error}`, "bad");
   });
 
+  // ---- Voice previews: a short line in the voice picked here, without
+  // saving. Rust makes it and the bot says it; `voice-preview` says
+  // whether it could.
+  let previewing = null;
+
+  function previewText(id, text, bad = false) {
+    const line = byId(id);
+    line.textContent = text;
+    line.classList.toggle("bad", bad);
+  }
+
+  async function previewVoice(second) {
+    const id = second ? "preview_second_result" : "preview_result";
+    previewText(id, "Getting the voice ready…");
+    try {
+      await invoke("preview_voice", { settings: read(), second });
+      previewing = id;
+    } catch (error) {
+      previewText(id, String(error), true);
+    }
+  }
+
+  byId("preview_voice").addEventListener("click", () => previewVoice(false));
+  byId("preview_second").addEventListener("click", () => previewVoice(true));
+  listen("voice-preview", (event) => {
+    if (!previewing) return;
+    const refused = event.payload;
+    previewText(previewing, refused ?? "", Boolean(refused));
+    previewing = null;
+  });
+
+  function showSecondLanguage() {
+    byId("second_voice_row").hidden = byId("second_language").value === "";
+  }
+  // How to turn on each personal agent's endpoint, and its model name.
+  const AGENT_HINTS = {
+    openclaw:
+      "Turn on gateway.http.endpoints.chatCompletions.enabled in OpenClaw's configuration " +
+      "and set OPENCLAW_GATEWAY_TOKEN for AlwaysBot too. Agent: openclaw/default, or the id of " +
+      "another agent such as main.",
+    hermes:
+      "Put API_SERVER_ENABLED=true and an API_SERVER_KEY in ~/.hermes/.env, run `hermes gateway`, " +
+      "and set API_SERVER_KEY for AlwaysBot too. Agent: hermes-agent.",
+  };
+
   function showDirect() {
-    const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
+    const brain = byId("brain").value;
+    const uses = ["direct", "my-server"].includes(brain) || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
+    byId("server_row").hidden = brain !== "my-server";
+    byId("agent_row").hidden = !(brain in AGENT_HINTS);
+    byId("agent_hint").textContent = AGENT_HINTS[brain] ?? "";
     showService();
   }
 
@@ -298,6 +381,37 @@
     showService();
   }
 
+  // The server's model picker: the models the Test button found, and the
+  // one in use even before a test.
+  function fillServerModels(models, current) {
+    const select = byId("server_model");
+    select.replaceChildren();
+    addChoices(select, models);
+    if (current && !models.some((model) => model.value === current)) {
+      addChoices(select, [{ value: current, label: current }]);
+    }
+    select.value = current || (models[0]?.value ?? "");
+  }
+
+  async function testServer() {
+    const found = byId("server_found");
+    const button = byId("server_test");
+    button.disabled = true;
+    found.textContent = "Asking your server…";
+    found.classList.remove("bad");
+    try {
+      const result = await invoke("server_test", { address: byId("server_url").value });
+      byId("server_url").value = result.base_url;
+      fillServerModels(result.models, byId("server_model").value);
+      found.textContent = result.summary;
+    } catch (error) {
+      found.textContent = String(error);
+      found.classList.add("bad");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function showCloudFallback() {
     byId("cloud_fallback_row").hidden = byId("fallback").value === "";
   }
@@ -338,6 +452,12 @@
 
   function showPause() {
     byId("pause_value").textContent = `${Number(pause.value).toFixed(1)} s`;
+  }
+
+  function showFollowUp() {
+    const seconds = Number(followUp.value);
+    byId("follow_up_value").textContent = seconds > 0 ? `${seconds} s` : "off";
+    byId("follow_up_row").hidden = !byId("follow_up").checked;
   }
 
   function showThreshold() {
@@ -408,9 +528,32 @@
   }
 
   // Tools answered "always" or "never", each with a way to ask again.
+  // Answers for reading the clipboard are kept with them, under a name no
+  // tool can have ("clipboard to cloud"), and listed with the clipboard.
+  const CLIPBOARD = "clipboard to ";
   function fillStanding() {
     invoke("standing_answers")
-      .then((answers) => {
+      .then((all) => {
+        const answers = all.filter(({ tool }) => !tool.startsWith(CLIPBOARD));
+        const clipboard = all.filter(({ tool }) => tool.startsWith(CLIPBOARD));
+        const clipboardList = byId("clipboard_standing");
+        clipboardList.replaceChildren();
+        for (const { tool, allow } of clipboard) {
+          const key = tool.slice(CLIPBOARD.length);
+          const place = { "this-computer": "this computer", "my-server": "your server", cloud: "the cloud" }[key] ?? key;
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          name.textContent = `Brain on ${place}: ${allow ? "reads without asking" : "never reads"}`;
+          const forget = document.createElement("button");
+          forget.type = "button";
+          forget.textContent = "Ask again";
+          forget.addEventListener("click", () =>
+            invoke("forget_standing", { tool }).then(fillStanding).catch((e) => say(String(e), true)),
+          );
+          item.append(name, forget);
+          clipboardList.append(item);
+        }
+        byId("clipboard_standing_row").hidden = clipboard.length === 0;
         const list = byId("standing");
         list.replaceChildren();
         for (const { tool, allow } of answers) {
@@ -529,7 +672,7 @@
     addChoices(byId("theme"), page.choices.themes);
     fillAccents(page.choices.accents);
     fillServices(page);
-    addOptions(byId("brain"), page.choices.brains, BRAINS);
+    addOptions(byId("brain"), page.choices.main_brains ?? page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
     addChoices(byId("voice_name"), page.choices.voices);
@@ -537,6 +680,8 @@
     addChoices(byId("microphone"), page.choices.microphones);
     addChoices(byId("speakers"), page.choices.speakers);
     addChoices(byId("language"), page.choices.languages);
+    addChoices(byId("second_language"), page.choices.second_languages);
+    addChoices(byId("second_voice"), page.choices.second_voices);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
     byId("tools_box").hidden = page.choices.permissions.length === 0;
@@ -572,10 +717,12 @@
   let choices = null;
 
   function showValues(settings) {
+    fillServerModels([], settings.server_model);
     for (const id of TEXT) byId(id).value = settings[id];
     for (const id of CHECKS) byId(id).checked = settings[id];
     threshold.value = settings.wake_threshold;
     pause.value = settings.pause_seconds;
+    followUp.value = settings.follow_up_seconds ?? 8;
     activity.value = settings.pet_activity;
     const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
@@ -584,14 +731,32 @@
     showAgentModels();
     showCloudFallback();
     showVoices();
+    showSecondLanguage();
     showThreshold();
     showPause();
+    showFollowUp();
     showActivity();
     showCharacter();
     showTextOnly();
     showAccent(settings.accent);
     showSize(settings.pet_size);
+    showBriefDays();
     previewLook();
+  }
+
+  // The brief's days: the checkboxes stand for the hidden comma list.
+  const briefDays = () => [...document.querySelectorAll(".brief-days input[data-day]")];
+  function showBriefDays() {
+    const on = byId("brief_days").value.split(",").map((d) => d.trim().toLowerCase());
+    for (const box of briefDays()) box.checked = on.includes(box.dataset.day);
+  }
+  for (const box of briefDays()) {
+    box.addEventListener("change", () => {
+      byId("brief_days").value = briefDays()
+        .filter((b) => b.checked)
+        .map((b) => b.dataset.day)
+        .join(", ");
+    });
   }
 
   // With text only on, the voice's own options do not matter.
@@ -603,6 +768,7 @@
     const settings = {
       wake_threshold: Number(threshold.value),
       pause_seconds: Number(pause.value),
+      follow_up_seconds: Number(followUp.value),
       pet_activity: Number(activity.value),
     };
     for (const id of TEXT) settings[id] = byId(id).value;
@@ -621,6 +787,7 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
+  byId("second_language").addEventListener("change", showSecondLanguage);
   byId("character").addEventListener("change", () => {
     showCharacter();
     previewLook();
@@ -637,6 +804,8 @@
   }
   threshold.addEventListener("input", showThreshold);
   pause.addEventListener("input", showPause);
+  followUp.addEventListener("input", showFollowUp);
+  byId("follow_up").addEventListener("change", showFollowUp);
   activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
 
@@ -647,7 +816,7 @@
       const switched = await invoke("save_settings", { settings: read(), loaded });
       window.alwaysbotPreviewing = false;
       await refresh();
-      say(switched ? "Saved. Restart Symbiont for the new permissions." : "Saved.");
+      say(switched ? "Saved. Restart Symbiont (alwaysbot symbiont up) for the new permissions." : "Saved.");
     } catch (error) {
       say(`Not saved: ${error}`, true);
     } finally {
@@ -672,6 +841,22 @@
 
   // The desktop turned light or dark: show the window's choice in the new
   // theme.
+  // Pet mode is not a saved setting but a switch, like the tray's: it
+  // changes the moment it is ticked. On a desktop without a tray this is
+  // the only way to it.
+  const petMode = byId("pet_mode");
+  invoke("pet_mode")
+    .then((on) => {
+      petMode.checked = on;
+    })
+    .catch(() => {});
+  petMode.addEventListener("change", () => {
+    invoke("set_pet", { on: petMode.checked }).catch((error) => say(String(error), true));
+  });
+  listen("pet-mode", (event) => {
+    petMode.checked = event.payload;
+  });
+
   listen("look", () => previewLook());
 
   listen("config-changed", () => {
@@ -739,6 +924,14 @@
     return `Added ${date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}.`;
   }
 
+  // The store's own numbers, from its list: votes people left on the
+  // store's GitHub page and the maintainers' picks. AlwaysBot only shows them.
+  function storeStanding(item) {
+    const votes = item.popularity === 1 ? "1 vote" : `${item.popularity} votes`;
+    if (item.featured != null) return item.popularity > 0 ? `Featured, ${votes}.` : "Featured.";
+    return item.popularity > 0 ? `${votes[0].toUpperCase()}${votes.slice(1)}.` : "";
+  }
+
   function storeItem(item) {
     const li = document.createElement("li");
     li.className = "store-item";
@@ -754,7 +947,9 @@
     about.textContent = item.description;
     const by = document.createElement("p");
     by.className = "hint";
-    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)}`.trim();
+    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)} ${storeStanding(item)}`
+      .replace(/\s+/g, " ")
+      .trim();
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(
@@ -824,6 +1019,9 @@
     });
     const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
     if (storeSort.value === "name") return found.sort(byName);
+    // Featured first, then the most votes; the order comes worked out
+    // with the list.
+    if (storeSort.value === "popular") return found.sort((a, b) => a.popular - b.popular);
     // Newest first; packs without a day go last, by name.
     return found.sort((a, b) => (b.added ?? "").localeCompare(a.added ?? "") || byName(a, b));
   }
@@ -873,9 +1071,23 @@
   });
   storeSort.addEventListener("change", storeStartOver);
   byId("store_open").addEventListener("click", openStore);
+  byId("backup_now").addEventListener("click", async () => {
+    const said = byId("backup_said");
+    try {
+      const made = await invoke("backup_now", { activityLog: byId("backup_activity").checked });
+      said.textContent = `Saved ${made.files} files to ${made.path}. Tokens and keys were left out.`;
+    } catch (error) {
+      said.textContent = String(error);
+    }
+    said.hidden = false;
+  });
+  byId("restore_how").addEventListener("click", () => {
+    byId("restore_said").hidden = false;
+  });
 
   byId("direct_service").addEventListener("change", pickService);
   byId("direct_url").addEventListener("input", showService);
+  byId("server_test").addEventListener("click", testServer);
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });

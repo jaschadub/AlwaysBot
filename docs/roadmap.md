@@ -25,24 +25,41 @@ Small, reliable things worth summoning the bot for every day, answered by
 AlwaysBot itself even when no model is running (as "flip a coin" already
 is):
 
-- Reminders ("remind me in 20 minutes to stretch", "remind me Friday at
-  4pm to send the report") are understood without a model, survive a
-  restart and arrive as envelopes the pet carries. Still to come: repeating
-  reminders, timers with a countdown, and holding the tap until a
-  full-screen window is gone.
-- "Save this as a note", into a connected notes folder.
-- "Mute until 3" and similar, by voice or text (today do-not-disturb for a
-  set time is `alwaysbot dnd on --minutes`).
+- **Built:** reminders ("remind me in 20 minutes to stretch", "remind me
+  Friday at 4pm to send the report") are understood without a model,
+  survive a restart and arrive as envelopes the pet carries. They can
+  repeat ("every weekday at 8"), timers show a countdown, and a reminder
+  waits while a full-screen window is up.
+- **Built:** "save this as a note" and "take a note: ...", into a
+  connected notes folder.
+- **Built:** "mute until 3" and similar, by voice or text in the desktop
+  app.
+- **Built:** a [morning brief](brief.md): once a morning (off until turned
+  on), one short spoken line about today's meetings, the weather,
+  reminders and unread mail, with the details on a card and the Info
+  Sheet; carried as an envelope while you are away or busy; "brief me" any
+  time. Put together from templates, so no model sees calendar or mail.
+  Calendar and mail come from tools of programs on this computer
+  (`calendar_tool`, `mail_tool`, through MCP), the weather from
+  Open-Meteo.
+- Still to come: the same jobs in `alwaysbot chat` and the terminal face.
 
 ## Your own server
 
-A "Use my server" setup for a home GPU, as easy as a cloud account: test the
+**Built:** `alwaysbot server use <address>` and the "My server" choice in
+the settings window; see [Your own server](brains.md#your-own-server).
+Still open: the first-start window does not offer it yet.
+
+The plan was: a "Use my server" setup for a home GPU, as easy as a cloud account: test the
 connection, list the models, remember the choice. The microphone, speech
 recognition, memory and notes index stay on the laptop; only the question
 and the note excerpts you allow go to the server. When the server is away,
 say so ("Home GPU unavailable") and offer a smaller installed model instead.
 
 ## Ask my notes
+
+**Built:** all three below; see [Memory](memory.md) and
+[Ask about selected text](desktop.md#ask-about-selected-text).
 
 - An incremental local search index (SQLite FTS5) instead of reading the
   folders on every request, so large vaults stay fast.
@@ -62,9 +79,12 @@ bot is told to search before answering anything that may have changed.
 `alwaysbot doctor` says whether web search is allowed and what to add if
 not. See [What a coding agent may do](brains.md#what-a-coding-agent-may-do).
 
-**Still proposed, for the other brains** (`direct` and `symbiont`): a small
-set of web tools that stay off until you set them up. Today a link you
-paste into those cannot be opened or summarized.
+**Built for the `symbiont` brain:** the `search` tool with the providers
+below (Claude Code is the only coding agent offered as a search helper,
+since Codex and Cursor cannot be kept to their web tools), and the page
+reader. See [Looking things up on the web](tools.md#looking-things-up-on-the-web).
+The `direct` brain stays without tools; switch to `symbiont`, which can
+use the same local model. What follows is the plan as it was written.
 
 **One `search` tool, with a choice of provider.** The bot calls it only when
 a question needs fresh facts, not on every message. Providers it could use:
@@ -124,7 +144,13 @@ provider you chose.
 
 ## Calendar and mail
 
-Proposed, not started. A later, opt-in ability to answer "what's on my
+**On hold.** Google's Workspace AI Tools Addendum requires, from
+February 1, 2027, that tools driven by an AI model reach Workspace data
+through Google's own MCP servers or its command line tool, and gog's
+maintainers say gog cannot be maintained under those rules. So gog is not
+used. A calendar or mail app on this computer that offers an MCP server
+can be used today through `alwaysbot mcp` (below). The plan as it was
+first written: A later, opt-in ability to answer "what's on my
 calendar tomorrow?" or "any mail from the landlord?" for a Google account,
 through [gog](https://github.com/openclaw/gogcli), an open source (MIT)
 command line tool for Gmail, Calendar, Drive and other Google services.
@@ -145,7 +171,9 @@ calendar alone, since mail is the riskier half.
 
 ## Programs on your computer, through MCP
 
-Proposed, not started. Many programs now offer an
+**Built, as a bridge on the AlwaysBot side:** `alwaysbot mcp add`, with
+each server and tool off until turned on; see the tools page. Symbiont
+itself is unchanged. The plan as it was written: Many programs now offer an
 [MCP](https://modelcontextprotocol.io/) server, for example a mail app that
 runs on your computer. AlwaysBot could use the ones you list, so "any mail
 from the landlord?" is answered by your own mail app instead of a cloud
@@ -198,9 +226,44 @@ unsigned local servers may be allowed, and how that choice is shown; and
 whether the server list lives in AlwaysBot's settings or Symbiont's
 `mcp-config.toml`.
 
+## Home Assistant and other local services
+
+Proposed, not built. "Turn off the office lights" or "is the garage door
+shut?" is exactly what an always-on buddy should handle, and
+[Home Assistant](https://www.home-assistant.io/) runs on your own network,
+open source, like AlwaysBot. The plan, in steps:
+
+1. **Through Home Assistant's own MCP server.** Home Assistant (since
+   2025.2) has a [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/)
+   integration. Its "Device control" tool set reaches only the entities
+   you already expose to voice assistants, at `/api/mcp/assist`, and it
+   has a read-only option. AlwaysBot's local MCP bridge (`alwaysbot mcp
+   add`) can talk to it once the bridge accepts servers on your home
+   network (today it takes this computer only) and sends Home Assistant's
+   sign-in (OAuth, or a long-lived access token). A setup page would ask
+   for the address, test it and list the tools to turn on.
+2. **A `home` tool on Home Assistant's local API**, with a long-lived
+   access token kept out of the model's reach. You pick the rooms and
+   devices the bot may see and touch; anything that unlocks or opens
+   (locks, garage doors, alarms) asks every time.
+3. **Simple commands without a model**, like reminders today: "lights
+   off", "set the heat to 68", answered at once, also when no model runs.
+4. **The pet reacts to the house**: it shivers when the room is cold,
+   perks up at the doorbell, and brings an envelope when the laundry is
+   done.
+
+The Symbiont sandbox reaches a device on your network only when allowed
+by its exact address (`private_origin = true` in an outbound
+capability, as `alwaysbot tools add-api --local` writes today), so each
+step stays tied to the one Home Assistant you name. The same shape could
+later cover other local services, such as Frigate cameras or Jellyfin.
+
 ## Bring your own agent
 
-Proposed, not started. Someone who already runs a personal agent such as
+**Built:** `alwaysbot brain set openclaw` and `alwaysbot brain set hermes`,
+sending the character and the conversation but not saved facts or notes
+(`send_memory` changes that); see [A personal agent](brains.md#a-personal-agent).
+The plan as it was written: Someone who already runs a personal agent such as
 [OpenClaw](https://docs.openclaw.ai/) or
 [Hermes Agent](https://hermesagent.com/) could pick it as AlwaysBot's
 brain. AlwaysBot becomes the face and voice; the agent answers, with its
@@ -265,24 +328,19 @@ sound is read. `alwaysbot media --watch` shows what it sees.
 - The face window joining in (today only the pet reacts).
 - A full-screen window plus sound as a sign of video, for players that say
   nothing.
-- Mentioning what is playing, as an opt-in that hands the title to the
-  brain.
 - macOS, where "now playing" is not open to apps, so it may only know that
   something plays.
-- Now playing in the pet's chat: while music plays, the chat popup shows
-  the song (title and artist, as the player announces them) with
-  previous, play/pause and next buttons under the chat, sent to the player
-  over MPRIS. Titles show on screen only; they still stay out of the
-  journal and memory and are not given to the brain.
-- Pause the music when the wake word is heard and resume it once the
-  answer is done, turning the volume down instead for players that do not
-  speak MPRIS, with a setting to turn it off.
+- **Built:** now playing in the pet's chat, with previous, play/pause and
+  next; pausing the music while you talk to the bot (players without MPRIS
+  are turned down); and "tell the brain what's playing" as an opt-in. See
+  [the voice page](voice.md#music-and-video).
 
 ## Always on, lightly
 
 Idle behavior treated as a release feature:
 
-- Start at login, as an opt-in.
+- **Built:** start at login, as an opt-in (`alwaysbot autostart on`, or the
+  settings window; Hyprland needs an `exec-once` line).
 - Tested across suspend and resume, and when a headset is plugged in or
   out.
 - Idle CPU measured and brought down for the pet, the face and a tray-only
@@ -297,16 +355,18 @@ Idle behavior treated as a release feature:
 - Voice polish: a download helper for models, in-process
   speech output.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
-- Asking first from the terminal face and `alwaysbot chat`, not only the
-  desktop face.
+- **Built:** asking first from the terminal face and `alwaysbot chat`, not
+  only the desktop face.
 - macOS and Windows, later.
-- Sorting the character store by popularity. The store's list can already
-  be sorted by newest or by name; popularity needs a source of numbers that
-  respects privacy, and AlwaysBot will not count or report what you add.
-  Open question: a hand-picked "featured" order, or signals GitHub already
-  has (stars or reactions on each character), or something else.
+- **Built:** sorting the character store by popularity, from thumbs-up
+  votes on one GitHub issue per character, counted by the store's own
+  workflow, plus a hand-picked "featured" order. AlwaysBot itself counts
+  and reports nothing.
 
 ## Touch commands
+
+**Built:** see [Touch commands](pet-mode.md#touch-commands); untested on
+Hyprland so far. The plan as it was written:
 
 Talking to the pet with your hands instead of words, using the mouse
 gestures it already feels:

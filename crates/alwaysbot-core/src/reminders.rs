@@ -5,6 +5,7 @@
 //! they outlast a restart, and handed over as envelopes when they are due.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,20 @@ pub const NO_TEXT: &str = "the reminder you asked for";
 /// How far ahead a reminder may be set.
 const MAX_AHEAD_DAYS: i64 = 7;
 
+/// Whether this process can set reminders. Only the desktop app rings
+/// them; the terminal program turns this off at startup.
+static CAN_SET: AtomicBool = AtomicBool::new(true);
+
+/// Says whether reminders can be set in this process.
+pub fn set_can_set(can: bool) {
+    CAN_SET.store(can, Ordering::Relaxed);
+}
+
+/// Whether reminders can be set in this process.
+pub fn can_set() -> bool {
+    CAN_SET.load(Ordering::Relaxed)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reminder {
     pub id: u64,
@@ -25,6 +40,12 @@ pub struct Reminder {
     pub due: i64,
     /// What to remind of, such as "call Sam".
     pub text: String,
+    /// Reminder, alarm or timer; a timer shows a countdown.
+    #[serde(default, skip_serializing_if = "Kind::is_reminder")]
+    pub kind: Kind,
+    /// When it comes back after it was read: "every day at 9".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<Repeat>,
 }
 
 impl Reminder {
@@ -34,6 +55,21 @@ impl Reminder {
             .timestamp_opt(self.due, 0)
             .single()
             .unwrap_or_else(Local::now)
+    }
+
+    /// When it goes off, as said: "at 3:00 PM", or "every day at 9:00 AM,
+    /// next tomorrow".
+    pub fn said(&self, now: DateTime<Local>) -> String {
+        let due = self.due_local();
+        match self.repeat {
+            None => when_said(due, now),
+            Some(Repeat::Minutes { .. }) => format!(
+                "{}, next {}",
+                self.repeat.map(|r| r.said(due)).unwrap_or_default(),
+                when_said(due, now)
+            ),
+            Some(repeat) => format!("{} at {}", repeat.said(due), due.format("%-I:%M %p")),
+        }
     }
 }
 
@@ -69,6 +105,17 @@ impl Reminders {
 
     /// Adds a reminder and returns it, or says why it was not added.
     pub fn add(&mut self, due: i64, text: &str) -> Result<Reminder, String> {
+        self.add_with(due, text, Kind::Reminder, None)
+    }
+
+    /// Adds a reminder, alarm or timer, perhaps one that repeats.
+    pub fn add_with(
+        &mut self,
+        due: i64,
+        text: &str,
+        kind: Kind,
+        repeat: Option<Repeat>,
+    ) -> Result<Reminder, String> {
         if self.waiting.len() >= MAX_WAITING {
             return Err(format!("I already hold {MAX_WAITING} reminders"));
         }
@@ -77,6 +124,8 @@ impl Reminders {
             id,
             due,
             text: text.to_string(),
+            kind,
+            repeat,
         };
         self.waiting.push(reminder.clone());
         self.waiting.sort_by_key(|r| r.due);
@@ -110,18 +159,231 @@ impl Reminders {
         let at = self.waiting.iter().position(|r| r.id == id)?;
         Some(self.waiting.remove(at))
     }
+
+    /// A reminder was read: one that repeats moves on to its next time
+    /// after `now`, any other leaves. Returns the next time, if any.
+    pub fn done(&mut self, id: u64, now: i64) -> Option<i64> {
+        let at = self.waiting.iter().position(|r| r.id == id)?;
+        let next = self.waiting[at]
+            .repeat
+            .map(|repeat| repeat.next(self.waiting[at].due, now));
+        match next {
+            Some(next) => {
+                self.waiting[at].due = next;
+                self.waiting.sort_by_key(|r| r.due);
+            }
+            None => {
+                self.waiting.remove(at);
+            }
+        }
+        next
+    }
+
+    /// The timers still running, soonest first, for a countdown.
+    pub fn timers(&self, now: i64) -> impl Iterator<Item = &Reminder> {
+        self.waiting
+            .iter()
+            .filter(move |r| r.kind == Kind::Timer && r.due > now)
+    }
+}
+
+/// How a reminder comes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "every", rename_all = "snake_case")]
+pub enum Repeat {
+    /// Every day at the same time.
+    Day,
+    /// Monday to Friday at the same time.
+    Weekday,
+    /// The same day and time each week.
+    Week,
+    /// Every so many minutes, such as every 30 minutes.
+    Minutes { minutes: u32 },
+}
+
+/// The shortest gap for "every N minutes".
+pub const MIN_REPEAT_MINUTES: u32 = 5;
+
+impl Repeat {
+    /// The first time after `now` that follows `due` in this pattern.
+    pub fn next(self, due: i64, now: i64) -> i64 {
+        let step = |at: DateTime<Local>| -> DateTime<Local> {
+            match self {
+                Repeat::Day | Repeat::Weekday => at + Duration::days(1),
+                Repeat::Week => at + Duration::days(7),
+                Repeat::Minutes { minutes } => at + Duration::minutes(i64::from(minutes.max(1))),
+            }
+        };
+        let mut at = Local
+            .timestamp_opt(due, 0)
+            .single()
+            .unwrap_or_else(Local::now);
+        // Bounded: a pattern is never more than a week apart, and a
+        // computer that slept a long time skips what it missed.
+        for _ in 0..100_000 {
+            at = step(at);
+            if at.timestamp() > now && self.allows(at) {
+                return at.timestamp();
+            }
+        }
+        now + 60
+    }
+
+    /// Whether a time fits the pattern (weekdays only for `Weekday`).
+    fn allows(self, at: DateTime<Local>) -> bool {
+        use chrono::Datelike;
+        match self {
+            Repeat::Weekday => at.weekday().num_days_from_monday() < 5,
+            _ => true,
+        }
+    }
+
+    /// "every day", "every weekday", "every Friday", "every 30 minutes".
+    pub fn said(self, due: DateTime<Local>) -> String {
+        match self {
+            Repeat::Day => "every day".to_string(),
+            Repeat::Weekday => "every weekday".to_string(),
+            Repeat::Week => format!("every {}", due.format("%A")),
+            Repeat::Minutes { minutes: 60 } => "every hour".to_string(),
+            Repeat::Minutes { minutes } if minutes % 60 == 0 => {
+                format!("every {} hours", minutes / 60)
+            }
+            Repeat::Minutes { minutes } => format!("every {minutes} minutes"),
+        }
+    }
+}
+
+/// Finds "every day", "daily", "every weekday", "every monday", "on
+/// mondays", "every 30 minutes", "every hour" in the words after the
+/// request. Returns the pattern and the words rewritten as a single time
+/// ("every monday at 9" -> "monday at 9", "every 30 minutes" -> "in 30
+/// minutes"), or why it cannot be used.
+fn take_repeat(rest: &str) -> Option<Result<(Repeat, String), String>> {
+    let padded = format!(" {rest} ");
+    let splice = |phrase: &str, with: &str| -> Option<String> {
+        let at = padded.find(&format!(" {phrase} "))?;
+        let out = format!(
+            "{} {with} {}",
+            &padded[..at],
+            &padded[at + phrase.len() + 2..]
+        );
+        Some(out.split_whitespace().collect::<Vec<_>>().join(" "))
+    };
+    for phrase in [
+        "every day",
+        "everyday",
+        "each day",
+        "daily",
+        "every single day",
+    ] {
+        if let Some(out) = splice(phrase, "") {
+            return Some(Ok((Repeat::Day, out)));
+        }
+    }
+    for phrase in ["every morning", "each morning"] {
+        if let Some(out) = splice(phrase, "") {
+            // "every morning" with no time is 9 in the morning.
+            let out = if out.contains(" at ") || out.starts_with("at ") {
+                out
+            } else {
+                format!("at 9am {out}")
+            };
+            return Some(Ok((Repeat::Day, out)));
+        }
+    }
+    for phrase in [
+        "every weekday",
+        "on weekdays",
+        "every work day",
+        "every workday",
+        "weekdays",
+    ] {
+        if let Some(out) = splice(phrase, "") {
+            return Some(Ok((Repeat::Weekday, out)));
+        }
+    }
+    for day in [
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ] {
+        for phrase in [
+            format!("every {day}"),
+            format!("each {day}"),
+            format!("on {day}s"),
+            format!("{day}s"),
+        ] {
+            if let Some(out) = splice(&phrase, &format!("on {day}")) {
+                return Some(Ok((Repeat::Week, out)));
+            }
+        }
+    }
+    for phrase in ["every week", "weekly"] {
+        if let Some(out) = splice(phrase, "") {
+            return Some(Ok((Repeat::Week, out)));
+        }
+    }
+    // "every 30 minutes", "every hour", "every two hours", "hourly"
+    if let Some(out) = splice("hourly", "in 1 hour") {
+        return Some(Ok((Repeat::Minutes { minutes: 60 }, out)));
+    }
+    let at = padded.find(" every ")?;
+    let after = &padded[at + " every ".len()..];
+    let words: Vec<&str> = after.split_whitespace().collect();
+    for take in (1..=4.min(words.len())).rev() {
+        let span_words = words[..take].join(" ");
+        let span = if matches!(span_words.as_str(), "hour" | "minute" | "half hour") {
+            format!("a {span_words}")
+        } else {
+            span_words.clone()
+        };
+        if let Some(span) = span_from(&span) {
+            let minutes = span.num_minutes();
+            if minutes < i64::from(MIN_REPEAT_MINUTES) {
+                return Some(Err(format!(
+                    "I can repeat a reminder every {MIN_REPEAT_MINUTES} minutes at most"
+                )));
+            }
+            if minutes > 7 * 24 * 60 {
+                return Some(Err(
+                    "I can repeat a reminder once a week at least".to_string()
+                ));
+            }
+            let out = splice(
+                &format!("every {span_words}"),
+                &format!("in {minutes} minutes"),
+            )?;
+            return Some(Ok((
+                Repeat::Minutes {
+                    minutes: minutes as u32,
+                },
+                out,
+            )));
+        }
+    }
+    None
 }
 
 /// What kind of thing was asked for. They are all kept and handed over the
 /// same way; only the words around them differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
+    #[default]
     Reminder,
     Alarm,
     Timer,
 }
 
 impl Kind {
+    fn is_reminder(&self) -> bool {
+        *self == Kind::Reminder
+    }
+
     /// "reminder", "alarm", "timer".
     pub fn word(self) -> &'static str {
         match self {
@@ -149,6 +411,8 @@ pub enum Asked {
         due: DateTime<Local>,
         text: String,
         kind: Kind,
+        /// How it comes back, if it repeats.
+        repeat: Option<Repeat>,
     },
     /// A reminder, alarm or timer was asked for, but the time is missing or
     /// cannot be used (`why` says so). Ask for the time only; `text` is
@@ -182,6 +446,7 @@ pub enum Answer {
         due: DateTime<Local>,
         text: String,
         kind: Kind,
+        repeat: Option<Repeat>,
     },
     /// The time came but cannot be used; ask again.
     Again { why: String },
@@ -237,6 +502,39 @@ pub fn understand(text: &str, now: DateTime<Local>) -> Option<Asked> {
         return Some(Asked::CancelAll);
     }
     let (kind, strong, rest) = asked_for(words)?;
+    let (repeat, rest) = match take_repeat(&rest) {
+        Some(Ok((repeat, rest))) => (Some(repeat), rest),
+        Some(Err(why)) => {
+            return Some(Asked::NeedWhen {
+                text: String::new(),
+                kind,
+                why: Some(why),
+            })
+        }
+        None => (None, rest),
+    };
+    if let Some(repeat) = repeat {
+        let mut asked = match when_and_what(&rest, now) {
+            Some((due, what)) => checked(due, text, &what, kind, now),
+            None => Asked::NeedWhen {
+                text: what_only(text, &rest),
+                kind,
+                why: Some(format!(
+                    "say when it should go off, such as \"{} at 9am\"",
+                    repeat.said(now)
+                )),
+            },
+        };
+        if let Asked::Set { due, repeat: r, .. } = &mut asked {
+            // "every weekday at 8" said on a Saturday starts Monday.
+            if !repeat.allows(*due) {
+                let next = repeat.next(due.timestamp(), due.timestamp());
+                *due = Local.timestamp_opt(next, 0).single().unwrap_or(*due);
+            }
+            *r = Some(repeat);
+        }
+        return Some(asked);
+    }
     match when_and_what(&rest, now) {
         Some((due, what)) => Some(checked(due, text, &what, kind, now)),
         // "remind me to stretch", "set an alarm": only the time is missing.
@@ -295,7 +593,17 @@ pub fn answer(missing: &Missing, text: &str, now: DateTime<Local>) -> Option<Ans
             };
             Some(
                 match checked(due, &what, &what.to_lowercase(), *kind, now) {
-                    Asked::Set { due, text, kind } => Answer::Set { due, text, kind },
+                    Asked::Set {
+                        due,
+                        text,
+                        kind,
+                        repeat,
+                    } => Answer::Set {
+                        due,
+                        text,
+                        kind,
+                        repeat,
+                    },
                     Asked::NeedWhen { why, .. } => Answer::Again {
                         why: why.unwrap_or_default(),
                     },
@@ -429,6 +737,7 @@ fn checked(
                 text
             },
             kind,
+            repeat: None,
         },
     }
 }
@@ -996,6 +1305,27 @@ fn clock_time(time: &str) -> Option<(NaiveTime, bool, bool)> {
 /// What the model is told about reminders with every message, so that it
 /// never claims to have set one and can say what is set.
 pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
+    note_for(reminders, now, can_set())
+}
+
+/// What the model is told when reminders cannot be set where it runs.
+const CANNOT_SET_RULE: &str = "Reminders, alarms and timers work only in the AlwaysBot \
+                desktop app (the face or the pet), not in this terminal. If asked for \
+                one, say so in one short line. Never use a reminder tag and never say \
+                one is set.";
+
+fn note_for(reminders: &Reminders, now: DateTime<Local>, can_set: bool) -> String {
+    if !can_set {
+        let set = set_now(reminders, now);
+        return if set.is_empty() {
+            format!("{CANNOT_SET_RULE} No reminders are set right now.")
+        } else {
+            format!(
+                "{CANNOT_SET_RULE} Reminders set in the desktop app right now: {}.",
+                set.join("; ")
+            )
+        };
+    }
     let rule = "Reminders, alarms and timers: AlwaysBot understands most requests for \
                 them itself, before they reach you. If one still reaches you, set it \
                 with a tag like [remind: 14:00 | take a walk]: first the time, as \
@@ -1005,17 +1335,29 @@ pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
                 say one short line such as \"I'll remind you at 2 PM.\" If the time is \
                 missing, ask only for the time. Never tell anyone to word a reminder \
                 differently, and never say one is set without the tag.";
-    let set: Vec<String> = reminders
-        .waiting
-        .iter()
-        .take(10)
-        .map(|r| format!("{} ({})", r.text, when_said(r.due_local(), now)))
-        .collect();
+    let set = set_now(reminders, now);
     if set.is_empty() {
         format!("{rule} No reminders are set right now.")
     } else {
         format!("{rule} Reminders set right now: {}.", set.join("; "))
     }
+}
+
+/// A time said on its own ("3", "3pm", "in an hour", "tomorrow at 9"),
+/// for other jobs that need one, such as "mute until 3".
+pub fn time_from(words: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    let words = tidy(words);
+    when_from(&words, now, true)
+}
+
+/// The reminders waiting, each as "what (when)", the first ten.
+pub fn set_now(reminders: &Reminders, now: DateTime<Local>) -> Vec<String> {
+    reminders
+        .waiting
+        .iter()
+        .take(10)
+        .map(|r| format!("{} ({})", r.text, r.said(now)))
+        .collect()
 }
 
 /// How a due time reads: "at 3:00 PM", or "tomorrow at 9:00 AM".
@@ -1331,7 +1673,8 @@ mod tests {
                 Some(Answer::Set {
                     due,
                     text: "take a walk".into(),
-                    kind: Kind::Reminder
+                    kind: Kind::Reminder,
+                    repeat: None
                 }),
                 "{said}"
             );
@@ -1345,7 +1688,8 @@ mod tests {
             Some(Answer::Set {
                 due: at(14, 0),
                 text: "take a walk".into(),
-                kind: Kind::Alarm
+                kind: Kind::Alarm,
+                repeat: None
             })
         );
         assert_eq!(answer(&walk, "never mind", now), Some(Answer::Dropped));
@@ -1419,5 +1763,160 @@ mod tests {
         assert_eq!(text.chars().count(), MAX_TEXT);
         let (_, text) = set("remind me in 2 minutes to a\u{7}b", at(10, 0));
         assert_eq!(text, "a b");
+    }
+
+    #[test]
+    fn the_prompt_says_where_reminders_cannot_be_set() {
+        let now = at(10, 0);
+        let mut reminders = Reminders::default();
+        let note = note_for(&reminders, now, false);
+        assert!(note.contains("only in the AlwaysBot desktop app"), "{note}");
+        assert!(!note.contains("[remind:"), "{note}");
+        assert!(note.ends_with("No reminders are set right now."), "{note}");
+        reminders.add(at(14, 0).timestamp(), "take a walk").unwrap();
+        let note = note_for(&reminders, now, false);
+        assert!(note.contains("take a walk (at 2:00 PM)"), "{note}");
+        let note = note_for(&reminders, now, true);
+        assert!(note.contains("[remind:"), "{note}");
+    }
+}
+
+#[cfg(test)]
+mod repeat_tests {
+    use super::*;
+    use chrono::Datelike;
+
+    fn at(day: u32, h: u32, m: u32) -> DateTime<Local> {
+        // 2026-03-10 is a Tuesday.
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 3, day).unwrap();
+        Local
+            .from_local_datetime(&day.and_hms_opt(h, m, 0).unwrap())
+            .earliest()
+            .unwrap()
+    }
+
+    fn set(text: &str, now: DateTime<Local>) -> (DateTime<Local>, String, Option<Repeat>) {
+        match understand(text, now) {
+            Some(Asked::Set {
+                due, text, repeat, ..
+            }) => (due, text, repeat),
+            other => panic!("{text:?} gave {other:?}"),
+        }
+    }
+
+    #[test]
+    fn every_day_at_a_time() {
+        let (due, text, repeat) = set("remind me every day at 9am to take my pills", at(10, 8, 0));
+        assert_eq!(due, at(10, 9, 0));
+        assert_eq!(text, "take my pills");
+        assert_eq!(repeat, Some(Repeat::Day));
+        let (due, _, repeat) = set("remind me to stretch daily at 3pm", at(10, 16, 0));
+        assert_eq!(due, at(11, 15, 0));
+        assert_eq!(repeat, Some(Repeat::Day));
+    }
+
+    #[test]
+    fn every_weekday_skips_the_weekend() {
+        // Saturday the 14th, 10 am: "every weekday at 8" starts Monday.
+        let (due, _, repeat) = set("remind me every weekday at 8am to stand up", at(14, 10, 0));
+        assert_eq!(repeat, Some(Repeat::Weekday));
+        assert_eq!(due.weekday(), chrono::Weekday::Mon);
+        assert_eq!(due, at(16, 8, 0));
+    }
+
+    #[test]
+    fn every_monday() {
+        let (due, text, repeat) = set(
+            "remind me every monday at 10am to send the report",
+            at(10, 9, 0),
+        );
+        assert_eq!(repeat, Some(Repeat::Week));
+        assert_eq!(due, at(16, 10, 0));
+        assert_eq!(text, "send the report");
+        let (_, _, repeat) = set(
+            "remind me on fridays at 4pm to water the plants",
+            at(10, 9, 0),
+        );
+        assert_eq!(repeat, Some(Repeat::Week));
+    }
+
+    #[test]
+    fn every_so_many_minutes() {
+        let (due, text, repeat) = set("remind me every 30 minutes to drink water", at(10, 9, 0));
+        assert_eq!(repeat, Some(Repeat::Minutes { minutes: 30 }));
+        assert_eq!(due, at(10, 9, 30));
+        assert_eq!(text, "drink water");
+        let (_, _, repeat) = set("remind me every hour to stretch", at(10, 9, 0));
+        assert_eq!(repeat, Some(Repeat::Minutes { minutes: 60 }));
+        assert!(matches!(
+            understand("remind me every 2 minutes to blink", at(10, 9, 0)),
+            Some(Asked::NeedWhen { why: Some(_), .. })
+        ));
+    }
+
+    #[test]
+    fn every_day_without_a_time_asks() {
+        assert!(matches!(
+            understand("remind me every day to water the plants", at(10, 9, 0)),
+            Some(Asked::NeedWhen { why: Some(_), .. })
+        ));
+    }
+
+    #[test]
+    fn a_repeating_reminder_moves_on_when_read() {
+        let mut store = Reminders::default();
+        let due = at(10, 9, 0).timestamp();
+        let r = store
+            .add_with(due, "pills", Kind::Reminder, Some(Repeat::Day))
+            .unwrap();
+        // Read at 9:05: next is tomorrow at 9.
+        let next = store.done(r.id, at(10, 9, 5).timestamp());
+        assert_eq!(next, Some(at(11, 9, 0).timestamp()));
+        assert_eq!(store.waiting.len(), 1);
+        // A one-off leaves.
+        let once = store.add(due, "once").unwrap();
+        assert_eq!(store.done(once.id, at(10, 9, 5).timestamp()), None);
+        assert_eq!(store.waiting.len(), 1);
+    }
+
+    #[test]
+    fn a_weekday_reminder_read_on_friday_comes_back_monday() {
+        let friday = at(13, 8, 0);
+        let next = Repeat::Weekday.next(friday.timestamp(), at(13, 8, 1).timestamp());
+        assert_eq!(next, at(16, 8, 0).timestamp());
+    }
+
+    #[test]
+    fn said_out_loud() {
+        let mut store = Reminders::default();
+        let r = store
+            .add_with(
+                at(16, 10, 0).timestamp(),
+                "x",
+                Kind::Reminder,
+                Some(Repeat::Week),
+            )
+            .unwrap();
+        assert_eq!(r.said(at(10, 9, 0)), "every Monday at 10:00 AM");
+    }
+
+    #[test]
+    fn timers_are_listed_for_the_countdown() {
+        let mut store = Reminders::default();
+        store.add(at(10, 9, 30).timestamp(), "a").unwrap();
+        store
+            .add_with(at(10, 9, 10).timestamp(), "tea", Kind::Timer, None)
+            .unwrap();
+        let now = at(10, 9, 0).timestamp();
+        let timers: Vec<_> = store.timers(now).map(|r| r.text.as_str()).collect();
+        assert_eq!(timers, ["tea"]);
+    }
+
+    #[test]
+    fn old_files_still_load() {
+        let old = r#"{"waiting":[{"id":1,"due":5,"text":"x"}]}"#;
+        let store: Reminders = serde_json::from_str(old).unwrap();
+        assert_eq!(store.waiting[0].kind, Kind::Reminder);
+        assert_eq!(store.waiting[0].repeat, None);
     }
 }

@@ -19,6 +19,7 @@
   const head = document.getElementById("head");
   // Envelopes it carries: reminders and replies that came while away.
   const envelopes = window.AlwaysBotEnvelope.attach(head, (id) => call("open_envelope", { id }));
+  const timers = window.AlwaysBotTimer.attach(head);
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -45,6 +46,8 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
+  // Source lines link to the user's notes; only those links open here.
+  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
@@ -101,9 +104,9 @@
 
   // A question with Allow and Deny buttons. The text is set as text, never
   // as markup: it holds what the model asked for.
-  function askLine(id, text) {
+  function askLine(id, text, offer) {
     const item = addLine("ask", text);
-    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always }), offer));
     questions.set(id, item);
     logView.update();
   }
@@ -200,8 +203,13 @@
         if (!streaming) streaming = addLine("bot", "");
         // Markdown in the reply is shown formatted, built from DOM nodes.
         // A shown line (a source, a link) goes on a line of its own.
-        const text = window.AlwaysBotMarkdown.add(streaming, event.text, event.kind === "shown");
-        window.AlwaysBotMarkdown.render(bubble, text, null);
+        const text = window.AlwaysBotMarkdown.add(
+          streaming,
+          event.text,
+          event.kind === "shown",
+          openNote,
+        );
+        window.AlwaysBotMarkdown.render(bubble, text, openNote);
         logView.update();
         bubbleView.update();
         markBubble();
@@ -215,7 +223,7 @@
         // The face holds up the question: what it wants to use and where
         // that reaches. The chat has the same question in full.
         streaming = null;
-        askLine(event.id, event.text);
+        askLine(event.id, event.text, event.offer);
         window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
           call("answer", { id: event.id, allow, always }),
         );
@@ -243,6 +251,9 @@
         break;
       case "done":
         streaming = null;
+        break;
+      case "timers":
+        timers.set(event.timers);
         break;
       case "envelope":
         envelopes.add(event);
@@ -327,6 +338,7 @@
   });
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  document.getElementById("trust").addEventListener("click", () => call("open_trust", { view: "activity" }));
   stopButton.addEventListener("click", () => call("cancel"));
   talkButton.addEventListener("click", () => call("talk"));
   muteButton.addEventListener("click", () => call("toggle_mute"));
@@ -385,6 +397,16 @@
       markBubble();
       updateClickAreas();
     },
+  });
+
+  // The window's size: a corner to drag, Ctrl and the wheel over the face.
+  window.AlwaysBotResize.attach({
+    app,
+    head,
+    grips: document.querySelectorAll(".resize"),
+    call,
+    invoke,
+    expanded: () => expanded,
   });
 
   listen("face", (event) => showFace(event.payload));

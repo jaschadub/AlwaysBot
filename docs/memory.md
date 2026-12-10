@@ -6,6 +6,7 @@ brain you chose sends to its model.
 
 ```sh
 alwaysbot memory show                  # what is saved, where it came from, where copies are
+alwaysbot memory edit 3 takes coffee with oat milk
 alwaysbot memory forget 3 --dry-run    # every copy forgetting fact 3 would remove
 alwaysbot memory forget 3
 alwaysbot memory private on            # same as /private in a chat
@@ -26,6 +27,49 @@ and the journal of earlier sessions stays. Afterwards it knows that it was
 cleared, so "was it cleared?" gets a true answer. `/help` lists the commands, and typing `/` shows them
 ([Chat commands](desktop.md#chat-commands)).
 These are handled by AlwaysBot itself and never sent to the brain.
+
+## What I know about you
+
+Ask "what do you know about me?" (typed or said), type `/known`, use
+**What I know about you…** in the tray, or the 🛡 button in the chat, and a
+window lists everything AlwaysBot keeps about you, with where each item came
+from. AlwaysBot answers that question itself; no brain is asked.
+
+| Kept | Where it came from |
+|---|---|
+| Remembered facts | something you typed, something you said out loud, a conversation (from `alwaysbot face`, which mixes both), the journal, or a file you handed over (by its name); with the words you said when that message is still saved, and when it was saved |
+| Journal entries | lessons, open items, topics and what was learned, each with the day of the conversation it was written after |
+| Standing answers | the "always" or "never" you gave a tool on the ask-first card, and when |
+| Where you are | the location set in the settings, which goes with every message |
+
+Things saved by versions that did not keep sources yet say "before sources
+were kept".
+
+Each item has **Change** and **Delete**. Changing a fact also changes its
+line in your notes' `AlwaysBot/Memory.md`; changing a journal entry keeps its
+label (a lesson stays a lesson) and changes its line in
+`AlwaysBot/Journal/`. A standing answer switches between always and never.
+**Delete** removes every copy: for a fact that is everything listed under
+[What forgetting removes](#what-forgetting-removes); for a journal entry the
+entry and its line in your notes; for a standing answer the answer, so the
+tool asks again. Changes and deletions are noted in the
+[activity log](activity.md) by number only, never with their words.
+
+From a terminal, `alwaysbot memory show` lists the same with numbers:
+`12` for a fact, `j7` for a journal entry, `a:weather` for a standing
+answer, `location`. Then:
+
+```sh
+alwaysbot memory edit 12 has two dogs
+alwaysbot memory edit j7 Say when unsure instead of guessing.
+alwaysbot memory edit a:weather never
+alwaysbot memory forget j7
+alwaysbot memory forget a:weather       # asked again next time
+alwaysbot memory forget location
+```
+
+To keep all of it in one file, or move it to another computer, see
+[Backup and restore](backup.md).
 
 ## The journal
 
@@ -69,7 +113,9 @@ the list of facts:
 - the sentences of journal entries that mention it (an entry with
   nothing left is deleted);
 - with a writable notes folder, its line in `AlwaysBot/Memory.md` and the
-  journal sentences in `AlwaysBot/Journal/` that mention it.
+  journal sentences in `AlwaysBot/Journal/` that mention it;
+- the words of [activity log](activity.md) entries that mention it (the
+  entry stays, as "something you asked me to forget").
 
 "Mentions" is decided by the fact's own words (minus filler such as "user" or
 "likes"), so it may take out a little more than the fact, never on purpose
@@ -111,6 +157,7 @@ alwaysbot notes add ~/Notes            # the bot may look things up there
 alwaysbot notes add ~/Notes --write    # ...and keep its own memory there too
 alwaysbot notes search sourdough starter
 alwaysbot notes list
+alwaysbot notes reindex                # build the search index again from scratch
 ```
 
 Before each reply the bot searches the connected folders for notes that match
@@ -122,7 +169,42 @@ gets a truthful answer even when no note matches. It reads `.md`,
 
 A face, pet or chat that is already running picks up a newly connected folder
 with your next message. `alwaysbot notes list` and `alwaysbot doctor` say
-whether each folder can be read and how many notes it holds.
+whether each folder can be read, how many notes it holds and how many of
+them are in the search index.
+
+### The search index
+
+The notes are searched through an index (SQLite full-text search) in
+AlwaysBot's own folder (`notes-index.db` next to `memory.db`), never inside
+a vault. Before each reply the folders are still walked, but only notes whose
+time of change or size differ from last time are read again; new notes are
+added and deleted ones dropped. The first question after connecting a big
+vault takes as long as reading it once; later ones read only what changed.
+The index follows the same rules as before: hidden folders, the `AlwaysBot`
+folder, symlinks and files over 1 MB are left out, at most 5,000 notes per
+folder.
+
+The index holds a copy of your notes' text. Delete the file whenever you
+like; it is built again on the next question. `alwaysbot notes reindex`
+reads every note again and drops folders that are no longer connected. If
+the index cannot be opened, the bot reads the folders directly, as it did
+before there was one. A word matches the start of longer words (`starter`
+finds `starters`), but not the middle of one.
+
+### Which note an answer came from
+
+Each excerpt handed to the brain carries the nearest heading above the
+matching text and a short id (`N1`, `N2`, …), and the brain is asked to cite
+the ones it used with a tag like `[cite: N1]`. AlwaysBot, not the model,
+turns the cited excerpts into source lines under the answer, such as
+"Note: Sourdough › Feeding", which are shown in the chat and never spoken.
+Each one is a link that opens the note: in Obsidian (`obsidian://open`) when
+the folder is an Obsidian vault (it has an `.obsidian` folder), otherwise the
+file itself with your usual program. In the desktop chat only links to notes
+inside your connected folders open; anything else stays plain text. When the
+model cites nothing, a note whose title the answer names is listed instead;
+when it names none either, no source line is shown. Small local models often
+forget to cite.
 
 With the Symbiont brain, `notes add` (and `symbiont init`) also lets
 Symbiont's read-only file tools (`list_files`, `grep_files`, `read_file`)

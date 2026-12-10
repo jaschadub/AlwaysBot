@@ -191,7 +191,7 @@ pub fn is_open_to_others(_path: &Path) -> bool {
 }
 
 /// 24 random bytes as hex, like `openssl rand -hex 24`.
-fn secret() -> Result<String> {
+pub(crate) fn secret() -> Result<String> {
     let mut bytes = [0u8; 24];
     fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut bytes))
@@ -302,11 +302,14 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
         ),
         None => println!(
             "Note: Symbiont has no model yet, so it cannot answer. Add one to {} \
-             (see docs/brains.md, \"Symbiont\").",
+             (see https://docs.alwaysbot.org/brains/#symbiont).",
             symbiont_env::env_file(dir).display()
         ),
     }
 
+    if config.search.needs_helper() {
+        start_lookup_helper(config.search.helper_port);
+    }
     let args = up_args(symbiont);
     println!("Starting `symbi {}` in {}", args.join(" "), dir.display());
     let mut command = std::process::Command::new("symbi");
@@ -321,6 +324,23 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
         }
     }
     run_in_place(command)
+}
+
+/// Starts `alwaysbot search serve` beside `symbi up`, for the page reader
+/// and the agent search provider. It stops when `symbi up` does: Ctrl+C
+/// reaches both, and the helper also watches for its parent to end.
+fn start_lookup_helper(port: u16) {
+    let program = std::env::current_exe().unwrap_or_else(|_| "alwaysbot".into());
+    let started = std::process::Command::new(program)
+        .args(["search", "serve", "--with-parent"])
+        .stdin(std::process::Stdio::null())
+        .spawn();
+    match started {
+        Ok(_) => println!("Starting the lookup helper on 127.0.0.1:{port}."),
+        Err(e) => println!(
+            "Note: the lookup helper did not start ({e}); run `alwaysbot search serve` yourself."
+        ),
+    }
 }
 
 #[cfg(unix)]

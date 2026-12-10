@@ -7,6 +7,7 @@ use std::time::Duration;
 use alwaysbot_brain::ModelStatus;
 use alwaysbot_core::agent_access::{self, web_access, WebAccess};
 use alwaysbot_core::config::{BrainKind, CliAgentConfig, Config, DirectConfig, VoiceEngine};
+use alwaysbot_core::endpoints::{self, AgentPreset, DirectTarget, SERVER_AWAY};
 use alwaysbot_core::notes::{self, Access};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
@@ -76,6 +77,31 @@ impl Report {
     }
 }
 
+/// One line on what the search index holds for a vault.
+pub fn describe_index(status: Option<&notes::index::VaultStatus>) -> String {
+    match status {
+        Some(status) if status.synced.is_some() => {
+            let when = status
+                .synced
+                .map(|at| {
+                    chrono::DateTime::<chrono::Local>::from(at)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let count = if status.notes == 1 {
+                "1 note".to_string()
+            } else {
+                format!("{} notes", status.notes)
+            };
+            format!("search index: {count}, brought up to date {when}")
+        }
+        _ => "search index: not built yet; it is built on the next question, or run \
+              `alwaysbot notes reindex`"
+            .to_string(),
+    }
+}
+
 /// One line on whether the bot can read a vault.
 pub fn describe_access(access: &Access) -> String {
     match access {
@@ -101,7 +127,7 @@ pub fn describe_access(access: &Access) -> String {
 }
 
 /// Whether the vaults can be read and where they are used.
-fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path) {
+fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path, index: &Path) {
     let vaults = &config.memory.vaults;
     if vaults.is_empty() {
         report.note("no note folders connected; add one with `alwaysbot notes add <folder>`");
@@ -123,6 +149,14 @@ fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path) {
         }
         if !vault.path.is_dir() {
             continue;
+        }
+        let status = notes::index::status(index, std::slice::from_ref(vault));
+        let status = status.as_ref().and_then(|all| all.first());
+        let line = format!("{place}: {}", describe_index(status));
+        if status.is_some_and(|status| status.synced.is_some()) {
+            report.ok(&line);
+        } else {
+            report.note(&line);
         }
         if vault.write {
             report.ok(&format!(
@@ -153,7 +187,7 @@ fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path) {
     }
 }
 
-fn installed(program: &str) -> bool {
+pub(crate) fn installed(program: &str) -> bool {
     Command::new(program)
         .arg("--version")
         .stdin(Stdio::null())
@@ -164,7 +198,7 @@ fn installed(program: &str) -> bool {
 }
 
 /// Whether something accepts connections at the host and port of `url`.
-fn listening(url: &str) -> bool {
+pub(crate) fn listening(url: &str) -> bool {
     let Some(rest) = url.split("://").nth(1) else {
         return false;
     };
@@ -251,23 +285,11 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
                 ));
             }
         }
-        BrainKind::Direct => {
-            let direct = &config.brain.direct;
-            if listening(&direct.base_url) {
-                report.ok(&format!(
-                    "model endpoint is listening at {}",
-                    direct.base_url
-                ));
-                check_model(report, alwaysbot_brain::model_status(direct).await, direct);
-            } else {
-                report.problem(&format!("nothing is listening at {}", direct.base_url));
-            }
-            if !direct.api_key_env.is_empty()
-                && std::env::var(&direct.api_key_env).map_or(true, |k| k.is_empty())
-            {
-                report.problem(&format!("{} is not set", direct.api_key_env));
-            }
-        }
+        BrainKind::Direct => match config.brain.direct_target() {
+            DirectTarget::Model => check_direct(report, &config.brain.direct).await,
+            DirectTarget::MyServer => check_my_server(report, config).await,
+            DirectTarget::Agent(preset) => check_own_agent(report, config, preset).await,
+        },
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.brain.cli_agent(kind).expect("cli brain kind");
             let program = agent
@@ -429,6 +451,153 @@ async fn check_runtime_model(report: &mut Report, symbiont_dir: &Path) {
     }
 }
 
+/// A model at an OpenAI-compatible address.
+async fn check_direct(report: &mut Report, direct: &DirectConfig) {
+    if listening(&direct.base_url) {
+        report.ok(&format!(
+            "model endpoint is listening at {}",
+            direct.base_url
+        ));
+        check_model(report, alwaysbot_brain::model_status(direct).await, direct);
+    } else {
+        report.problem(&format!("nothing is listening at {}", direct.base_url));
+    }
+    if !direct.api_key_env.is_empty() && !key_found(&direct.api_key_env) {
+        report.problem(&format!(
+            "{} is not set (in the environment or the Symbiont project's .env)",
+            direct.api_key_env
+        ));
+    }
+}
+
+fn key_found(name: &str) -> bool {
+    symbiont_env::lookup(name, name).is_some()
+        || std::env::var(name).is_ok_and(|key| !key.is_empty())
+}
+
+/// The user's own server, and the model on this computer that stands in.
+async fn check_my_server(report: &mut Report, config: &Config) {
+    let brain = &config.brain;
+    let server = &brain.server;
+    match alwaysbot_brain::myserver::check(&server.base_url, &server.api_key_env).await {
+        Ok(found) => {
+            report.ok(&format!(
+                "your server answers at {} ({}, labeled \"{}\")",
+                server.base_url,
+                found.api.label(),
+                server.reach().label()
+            ));
+            if found
+                .models
+                .iter()
+                .any(|m| endpoints::same_model(&m.name, &server.model))
+            {
+                report.ok(&format!("model {} is on your server", server.model));
+            } else {
+                let names: Vec<&str> = found
+                    .models
+                    .iter()
+                    .take(6)
+                    .map(|m| m.name.as_str())
+                    .collect();
+                report.problem(&format!(
+                    "model {} is not on your server; pick one with `alwaysbot server use \
+                     --model <name>`{}",
+                    server.model,
+                    if names.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", names.join(", "))
+                    }
+                ));
+            }
+        }
+        Err(error) => report.warn(&format!("{SERVER_AWAY}: {error}")),
+    }
+    report.note(crate::server::WHAT_GOES);
+    let local = &brain.direct;
+    if brain.local_reach() != Reach::ThisComputer {
+        report.warn(
+            "the model in [brain.direct] is not on this computer, so nothing stands in while \
+             your server is away",
+        );
+    } else if listening(&local.base_url) {
+        match alwaysbot_brain::model_status(local).await {
+            ModelStatus::Missing { .. } => report.warn(&format!(
+                "{} is not on this computer, so nothing stands in while your server is \
+                 away; `alwaysbot server use` picks one that is",
+                local.model
+            )),
+            _ => report.ok(&format!(
+                "{} on this computer stands in while your server is away",
+                local.model
+            )),
+        }
+    } else {
+        report.warn(&format!(
+            "nothing is listening at {}, so no model on this computer stands in while your \
+             server is away",
+            local.base_url
+        ));
+    }
+}
+
+/// A personal agent: its endpoint, its key and what it may do.
+async fn check_own_agent(report: &mut Report, config: &Config, preset: AgentPreset) {
+    let agent = &config.brain.agent;
+    report.note(&crate::server::agent_warning(preset, agent.send_memory));
+    if !listening(&agent.base_url) {
+        report.problem(&format!(
+            "nothing is listening at {}; {}",
+            agent.base_url,
+            preset.how_to_enable()
+        ));
+    } else {
+        report.ok(&format!(
+            "{} is listening at {}",
+            preset.title(),
+            agent.base_url
+        ));
+    }
+    if agent.api_key_env.trim().is_empty() {
+        report.warn(&format!(
+            "no key variable set; {} wants one (brain.agent.api_key_env)",
+            preset.title()
+        ));
+    } else if key_found(&agent.api_key_env) {
+        report.ok(&format!("the key is set in {}", agent.api_key_env));
+    } else {
+        report.problem(&format!(
+            "no key in {} (the environment or the Symbiont project's .env); use the same \
+             key {} was given",
+            agent.api_key_env,
+            preset.title()
+        ));
+    }
+    if listening(&agent.base_url) {
+        let direct = agent.as_direct(&config.brain.direct);
+        match (preset, alwaysbot_brain::model_status(&direct).await) {
+            (_, ModelStatus::Available) => {
+                report.ok(&format!("{} answers as {}", preset.title(), agent.model))
+            }
+            (AgentPreset::Openclaw, ModelStatus::Missing { available }) => {
+                report.problem(&format!(
+                    "OpenClaw has no agent {}; it lists: {} (choose one with `alwaysbot brain \
+                     set openclaw --agent <id>`)",
+                    agent.model,
+                    available.join(", ")
+                ))
+            }
+            // Hermes Agent answers whatever the model field says.
+            (AgentPreset::Hermes, ModelStatus::Missing { .. }) => {}
+            (_, ModelStatus::Unknown(why)) => report.note(&format!(
+                "could not ask {} for its agents ({why})",
+                preset.title()
+            )),
+        }
+    }
+}
+
 /// Which model a coding agent brain is asked for.
 fn agent_model_line(config: &Config, kind: BrainKind) -> String {
     match config.brain.model(kind) {
@@ -467,7 +636,7 @@ fn check_model(report: &mut Report, status: ModelStatus, direct: &DirectConfig) 
 }
 
 /// Ollama's usual port; only used to word the advice.
-fn is_ollama(base_url: &str) -> bool {
+pub(crate) fn is_ollama(base_url: &str) -> bool {
     base_url.contains(":11434")
 }
 
@@ -494,7 +663,7 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
     if voice.engine == VoiceEngine::Server {
         report.gap(&format!(
             "spoken replies: no speech server answers at {}; start it \
-             (see docs/voice.md) or set voice.engine to auto or piper",
+             (see https://docs.alwaysbot.org/voice/) or set voice.engine to auto or piper",
             server.url
         ));
         return false;
@@ -520,7 +689,7 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
         lacking.push(format!("there is no Piper voice at {}", model.display()));
     }
     report.gap(&format!(
-        "spoken replies: {} (see docs/voice.md); replies are shown as text",
+        "spoken replies: {} (see https://docs.alwaysbot.org/voice/); replies are shown as text",
         lacking.join(" and ")
     ));
     false
@@ -623,7 +792,8 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     if paths.config().exists() {
         report.ok(&format!("configuration for \"{}\"", config.bot.name));
     } else {
-        report.note("no configuration yet; run `alwaysbot init` (defaults are in use)");
+        report.note("no configuration yet (defaults are in use); start AlwaysBot to get the welcome window, \
+             or run `alwaysbot init`");
     }
     for key in unknown {
         report.warn(&unknown_setting(key));
@@ -632,14 +802,14 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     let brain = &config.brain;
     println!(
         "Main brain: {} (runs {})",
-        brain.kind.as_str(),
+        brain.display_name(brain.kind),
         brain.reach(brain.kind).place()
     );
     check_brain(&mut report, config, brain.kind, &paths.symbiont()).await;
     if let Some(fallback) = brain.fallback {
         println!(
             "Fallback brain: {} (runs {})",
-            fallback.as_str(),
+            brain.display_name(fallback),
             brain.reach(fallback).place()
         );
         check_brain(&mut report, config, fallback, &paths.symbiont()).await;
@@ -654,7 +824,16 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     }
 
     println!("Notes");
-    check_notes(&mut report, config, &paths.symbiont());
+    check_notes(&mut report, config, &paths.symbiont(), &paths.notes_index());
+
+    println!("Web lookups");
+    for (level, line) in crate::search::findings(paths, config).await {
+        match level {
+            crate::search::Level::Ok => report.ok(&line),
+            crate::search::Level::Note => report.note(&line),
+            crate::search::Level::Warn => report.warn(&line),
+        }
+    }
 
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either. Each
@@ -673,7 +852,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
         report.ok("push-to-talk: speech recognition model (talk key, button, Enter)");
     } else {
         report.gap(&format!(
-            "push-to-talk: no speech recognition model at {} (see docs/voice.md); \
+            "push-to-talk: no speech recognition model at {} (see https://docs.alwaysbot.org/voice/); \
              this comes first, the rest builds on it",
             stt.display()
         ));

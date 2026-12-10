@@ -206,6 +206,19 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
   waits and time to text on recordings with known words; run it before and
   after any change to this path.
+- Listening without the wake word after the bot's voice stops is one slot
+  in `VoiceLink` (`listen_after`): the answer to a question it asked
+  (`ask`, with the chime) and the follow-up window after a spoken reply
+  (`voice.follow_up_seconds`, quiet, `VoiceCore::listen_window`, which
+  wants speech above the talk-over bar). No window after a typed or unspoken
+  answer, muted, on a call, in do-not-disturb or over a video.
+- A second language (`voice.second_language`, `alwaysbot-core/src/languages.rs`):
+  Whisper picks between the two (`lang_detect`, `Pair::pick`), the link keeps
+  `heard_language`, `say` switches the voice (`Synth::set_language`,
+  `bilingual.rs`) for answers to speech, and the desktop engine adds a line
+  for the brain (`languages::for_brain`) to the sent text only, never to
+  what is stored. The settings window's voice preview is `voicepreview.rs`
+  (`Command::PreviewVoice`, played through the link's own speakers).
 - Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC
@@ -245,6 +258,38 @@ Check current model listings before changing the default; they move fast.
   lines that only say nothing was learned, rest on what the user asked or
   guess (`ABSENCE`, `NOT_LEARNED`). Rows without a label are
   summaries from older versions and count as recent conversations.
+- The activity log (`alwaysbot-core/src/activity.rs`, `activity.jsonl`):
+  anything that acts for the user (a tool, an answer to ask-first, a file
+  handed over, a reminder, a message sent off this computer, a change to
+  memory) adds one short entry with `activity::record(&paths, Entry::new(kind,
+  what).target(..).allowed_by(..).reach(..))`, or `record_for(&memory, ..)`.
+  Never put prompts, replies, tool arguments or file contents in it; in a
+  private conversation only the kind is kept, and forgetting takes words
+  out of it. Brains built by `alwaysbot_brain::build` record their tool use;
+  ones built in tests record nothing. The desktop shows it in the `trust`
+  window (`alwaysbot-desktop/src/trust.rs`, `ui/trust.*`), opened by
+  `/activity` or "what have you done today?" (`commands::asked_for`).
+- The morning brief: `alwaysbot-core/src/brief.rs` holds `[brief]`, when
+  it is due (wall-clock times, so daylight saving changes neither skip nor
+  repeat it), reading the calendar and mail tools' MCP answers (JSON it
+  recognizes, else plain text for the sheet) and Open-Meteo's, and the
+  templated words; `alwaysbot-brain/src/brief.rs` reads the sources
+  (`Sources`: the MCP tools named in `[brief]`, called directly through
+  `alwaysbot-brain/src/mcp.rs`, read only and with a time limit;
+  Open-Meteo); the desktop's `brief.rs` runs the clock and the
+  engine hands it over or carries it as an envelope (`Carried::Brief`).
+  Calendar and mail must never reach a brain.
+- "What I know about you" is `alwaysbot-core/src/known.rs`: facts (with
+  `facts.origin`, how each was learned: typed, spoken, journal, a handed
+  file; `Memory::set_learning` before a turn), journal entries, standing
+  answers (`Standing::since`) and the location, each with its source, to
+  change or delete; deleting a fact goes through `forgetting`. It is the
+  second tab of the `trust` window and `memory show`/`edit`/`forget`.
+- Backup and restore (`alwaysbot-core/src/backup.rs`, a zip with
+  `manifest.json`): secrets (`symbiont/.env`) only on request; restore
+  checks every name, link, size and checksum before writing, saves a
+  safety backup first, and writes beside each file then renames. A new
+  file AlwaysBot keeps about the user belongs in its `FILES` or `FOLDERS`.
 - `/private` sets a `meta` flag: messages then go to a TEMP table that
   lives only as long as the connection, and facts and summaries are not
   saved. Ending it drops those messages.
@@ -326,7 +371,14 @@ Check current model listings before changing the default; they move fast.
   narrow as the tool needs: one origin, one method, one path prefix, listed
   query keys, small limits. Never add a tool that takes a URL or host as an
   argument, never put a key in a manifest, and keep private addresses behind
-  the explicit `--local`. Check manifests with `symbi tools validate` (as a
+  the explicit `--local`. The one exception is `read_page`
+  (`alwaysbot search reader on`): it reaches only the loopback lookup helper
+  (`alwaysbot-cli/src/lookup.rs`), which opens only links from the user's
+  messages or search results (`alwaysbot-core/src/links.rs`), public
+  addresses only, checked again after every redirect. Search providers
+  (`alwaysbot-core/src/web.rs`) are ordinary one-origin manifests; Symbiont
+  3.0 gives command tools no network under `[outbound]`, which is why the
+  reader and the `agent` provider go through the helper. Check manifests with `symbi tools validate` (as a
   non-root user; root fails Symbiont's Landlock check).
 - Asking first: Symbiont holds a tool call whose manifest has
   `human_approval = true` and serves the waiting calls at
@@ -335,7 +387,9 @@ Check current model listings before changing the default; they move fast.
   manifest (always on for tools that change something, on for all under
   `ask`). `approval.rs` words the question and reads the answer;
   `alwaysbot-brain/src/approvals.rs` talks to the runtime API; the desktop
-  engine polls it while a reply is on its way. Never speak model-chosen text
+  engine polls it while a reply is on its way, and so do the terminal face
+  and `alwaysbot chat` (`alwaysbot-cli/src/ask.rs`, `Asker`; the rules
+  themselves are `approval::first_step` and `approval::keep`). Never speak model-chosen text
   in the question, and never let a tool reach the runtime's own ports.
 - First start (`alwaysbot-brain/src/discover.rs`, desktop `setup.rs` and
   `ui/setup.*`, CLI `setup.rs`): with no configuration file the desktop
@@ -363,6 +417,18 @@ Check current model listings before changing the default; they move fast.
   `Brain::answer`; front ends show `Origin::label`. Anything new that sends
   user context somewhere must go through the same check, and its tests must
   say what is and is not sent.
+- The user's own server and personal agents (`alwaysbot-core/src/endpoints.rs`)
+  are the `direct` brain answering elsewhere (`BrainConfig::direct_target`:
+  `[brain.agent]`, then `[brain.server]`, then `[brain.direct]`), not brain
+  kinds. A server (`alwaysbot server use`, `alwaysbot-brain/src/myserver.rs`)
+  gets the full request; when it cannot be reached the `[brain.direct]`
+  model on this computer stands in through `FallbackBrain::with_aside`
+  ("Home GPU unavailable"). An agent (OpenClaw, Hermes Agent;
+  `own_agent.rs`) counts as the cloud on any address and gets the
+  question-only prompt plus the conversation, never facts, journal or notes
+  unless `send_memory`; its answers carry "its own permissions" in
+  `Origin::asides`. Keys are only ever named (`api_key_env`), read from the
+  environment or the Symbiont project's `.env`.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -379,12 +445,21 @@ Check current model listings before changing the default; they move fast.
 
 ## Desktop window notes
 
-- The face window is resizable in name only: its smallest and largest size
+- The face window's size is always pinned: its smallest and largest size
   are both set to the size wanted (`fix_size` in the desktop crate). A GTK
   window marked not resizable ignores later size changes and takes its
   content's natural size, which made the window far too large on Wayland.
+  The user resizes it from the page (`ui/resize.js`, a corner handle and
+  Ctrl+wheel), never through the desktop's own resizing: with the chat
+  closed the face scales by zooming the page (`set_zoom`, so it is drawn
+  afresh and stays sharp; the layout stays 240 by 250 page units), with the
+  chat open the window takes any size. `face_size.rs` holds the sizes,
+  bounds and the `face-size` file; `FaceWindow` in main.rs applies them.
 - `set_click_areas` sets the GTK input shape from the page's visible parts,
-  so the see-through area lets clicks through.
+  so the see-through area lets clicks through. The page measures in its
+  own units; Rust multiplies by the zoom and sets the shape again whenever
+  the zoom changes, and while the size is dragged the whole window takes
+  the pointer.
 - `theme.rs` reads light or dark from `org.gnome.desktop.interface` through
   GIO, follows changes, and the pages get it through `ui/theme.js`
   (`data-theme` on the root; light styles at the end of each style sheet).
@@ -399,6 +474,12 @@ Check current model listings before changing the default; they move fast.
   --talk` and friends reach the running face, and a second start shows the
   first. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
+- Start at login (`alwaysbot-core/src/autostart.rs`): an opt-in XDG
+  autostart entry written and removed by the settings switch and
+  `alwaysbot autostart on|off|status`. It starts `$APPIMAGE` when set, the
+  bare program name when that is what `PATH` finds, else the full path; a
+  mark line keeps hand-made entries from being replaced or removed.
+  Hyprland and Sway ignore these entries (`exec-once`, documented).
 - Audio device probing runs with the process's error output switched off
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from
@@ -455,12 +536,28 @@ Check current model listings before changing the default; they move fast.
   over it. The visitor is built by `character.js` like the pet; `pet.css`
   styles both through `:is(#pet, #visitor)`. Nothing here may be tied to
   switching desktops: a desktop switch is always instant.
+  Started by the pet itself, these, the rope swing, laps and visits wait
+  for a free desktop (`Pet::set_desktop`): `alwaysbot-desktop/src/idle.rs`
+  says whether the user has been away from keyboard and mouse for
+  `IDLE_AFTER` (Wayland ext-idle-notify, X11 screen saver extension; never
+  keys or pointer positions), and `FaceView.media_playing` says whether
+  anything plays regardless of the pet's music and video settings.
 - Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
   `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
   band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s
   while `bot.pet_sweat` is on and calls `Pet::set_strain`. Only totals,
   never process names; nothing is stored or sent. Shaking while carried is
   `roam::Shake`, fed the carried pointer's places in `pet.rs`.
+- Touch commands (`alwaysbot-core/src/touch.rs`, `bot.pet_gestures`): the
+  page only reports hover places (`pet_hover`) and click lengths
+  (`pet_poke`); `pet.rs` (`Roaming`) recognizes strokes, pokes, flicks
+  (`touch::flick`, far faster than an ordinary throw, which keeps its
+  splat) and corner tucks (`touch::tuck`), and turns a shake into
+  `Command::Cancel` while the bot is busy (dizzy otherwise). Putting the pet
+  away (`roam::Parked`, `Pet::flick`/`tuck`) sends `Command::Dnd(true)`,
+  and pulling it out `Dnd(false)` unless do-not-disturb was already on; a
+  poke is `Command::Poke` (newest envelope, else `touch::poke_note`).
+  Pointer input is untested on Wayland.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and
@@ -496,6 +593,29 @@ Check current model listings before changing the default; they move fast.
   `index.json` entries. A pack this AlwaysBot cannot read is left out of
   the list (`Index::skipped`), never the whole store.
 
+## Per-OS parts
+
+Linux is the only supported system, but a Mac port is under way on its own
+branch. Code that only works on Linux sits behind a small function compiled
+with `#[cfg(target_os = "linux")]`, next to a `#[cfg(not(target_os =
+"linux"))]` twin that answers "not available on this system yet" (or
+`None`, or nothing to do). The logic around them (intent matching,
+parsing, prompts, version comparison, the activity log) stays
+platform-neutral and tested on every system. File modes (0600, 0700) use
+`#[cfg(unix)]`, which covers a Mac too. Keep new features to this shape:
+the system-specific part as small as it can be, in one place.
+
+| Feature | Linux part | What a Mac counterpart needs |
+|---|---|---|
+| Clipboard help | `read_text` in `alwaysbot-desktop/src/clipboard.rs`: `wl-paste`, else `xclip` | The general pasteboard's text (NSPasteboard, through `pbpaste` with fixed arguments or the `arboard` crate). `alwaysbot_core::clipboard::holds` reads type names; map `public.utf8-plain-text` and `public.png` to it. |
+| Screenshot questions | `take_region` and `private_folder` in `alwaysbot-desktop/src/screen.rs`: `slurp` + `grim`, `gnome-screenshot -a`, `maim -s`, a 0700 folder under `XDG_RUNTIME_DIR` owned by the uid of `/proc/self` | `screencapture -i -x -t png <file>` (Esc leaves no file, which already reads as cancelled), the Screen Recording permission (asked by the system on first use), a 0700 folder under the per-user `$TMPDIR`. Tesseract from Homebrew. The install hints in `alwaysbot_core::screenshot` (`pick_taker`, `route`) name apt and need brew wording there. |
+| Notification awareness | `watch` in `alwaysbot-desktop/src/notices.rs`: `dbus-monitor` on the session bus | No public API lets an app observe other apps' notifications (UNUserNotificationCenter covers only its own; the Notification Center database is private and needs Full Disk Access). Expect this to stay unavailable on a Mac: hide or explain the switch. Reading out and questions are shared code and would work with any source. |
+| Pet monitor and workspace | `event_socket` and `listen` in `alwaysbot-desktop/src/outputs.rs`, `hyprland_outputs` in `desk.rs`, `move_to_output` in `pet.rs`, `set_monitor` in `alwaysbot-layer` (Hyprland IPC, gtk-layer-shell) | Displays from Core Graphics or NSScreen (`CGGetActiveDisplayList`, `CGDisplayBounds`, `NSScreen.localizedName`) turned into `outputs::Output`, and moving the window by setting its frame on that screen. Spaces have no public API, so there is no "which workspace is shown": `follow` maps to `NSWindowCollectionBehaviorCanJoinAllSpaces`, `stay` to leaving it off (the window keeps to the Space it opened on). |
+| Update notices | `detect_install` in `alwaysbot-brain/src/update.rs` (`$APPIMAGE`, `dpkg -S`, `rpm -qf`); `choose_asset` and `install_command` in `alwaysbot-core/src/update.rs` know .deb, .rpm and AppImage | Elsewhere `detect_install` says `Install::Other`, so only the release page is shown and no command. A Mac needs a `.dmg` asset per architecture from the release workflow, signed with cosign and listed in `SHA256SUMS`, an `Install` variant for an app bundle, and its command text (open the image, drag the app to Applications). `fetch::COSIGN_HINT` names apt; `brew install cosign` there. |
+| `doctor --fix` | `layer_shell_missing` in `alwaysbot-cli/src/doctor_fix.rs` (libgtk-layer-shell, apt hint) | Homebrew hints (`brew install ollama`, `cosign`, `tesseract`). Microphone, Screen Recording and Accessibility permissions are granted in System Settings and belong under "Still up to you", never fixed by the program. |
+| Follow-up listening, voice preview, second language | none: they go through the audio engine and the settings window | Nothing beyond the audio engine itself. |
+| Activity log, backup, "what I know" | none | Nothing; the log file is 0600 through `cfg(unix)`. |
+
 ## Packaging and releases
 
 - `.github/workflows/release.yml` builds the Linux packages on a `v*` tag
@@ -525,9 +645,8 @@ a local speech server next to Piper, interrupting by wake word, button,
 hotkey and by talking over the bot with echo canceling, signed Linux
 packages, the clock in every prompt, weather and user-added web APIs as
 narrowly scoped Symbiont tools, permissions presets with "ask first"
-approval (desktop face and `alwaysbot approvals`), tools that change things
+approval (desktop face, terminal face, `alwaysbot chat` and `alwaysbot approvals`), tools that change things
 behind that approval, and the voice loop itself (all voice is little tested
 on real hardware).
 
-Next: coding agents as Symbiont managed agents, asking first in the terminal
-face, more tools for local services.
+Next: coding agents as Symbiont managed agents, more tools for local services.

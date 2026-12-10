@@ -45,6 +45,9 @@ pub struct VoiceCore {
     quick_pause: Option<f32>,
     /// The speech count of the recording that ended last.
     last_mark: Option<u64>,
+    /// The loudness speech has to reach to start the next recording, once,
+    /// when that is above the usual `speech_level`.
+    next_level: Option<f32>,
 }
 
 /// The short pause after which a clearly whole request is recognized
@@ -74,6 +77,7 @@ impl VoiceCore {
             voice_detector: false,
             quick_pause: None,
             last_mark: None,
+            next_level: None,
         }
     }
 
@@ -266,6 +270,25 @@ impl VoiceCore {
         out
     }
 
+    /// Opens a listening window right after the bot's voice stopped, so
+    /// the user can go on without the wake word: quietly (no chime), waiting
+    /// `wait_seconds` for speech before going back to the wake word. Only
+    /// from idle, and never under do-not-disturb or with the microphone
+    /// off. Speech has to be as loud as talking over the bot would need
+    /// (the talk-over detector's bar, which follows the echo left over), so
+    /// the tail of the bot's own voice does not start a recording.
+    pub fn listen_window(&mut self, wait_seconds: f32) -> Vec<CoreOutput> {
+        if self.machine.state() != State::Idle {
+            return Vec::new();
+        }
+        self.next_wait = Some(wait_seconds);
+        self.next_level = Some(self.detector.threshold());
+        let out = self.event(Event::TalkOver);
+        self.next_wait = None;
+        self.next_level = None;
+        out
+    }
+
     pub fn set_dnd(&mut self, on: bool) -> Vec<CoreOutput> {
         if self.machine.dnd() == on {
             return Vec::new();
@@ -293,8 +316,14 @@ impl VoiceCore {
                     } else {
                         self.settings.wait_seconds
                     };
+                    let speech_level = self
+                        .next_level
+                        .take()
+                        .map_or(self.settings.speech_level, |level| {
+                            level.max(self.settings.speech_level)
+                        });
                     let settings = RecorderSettings {
-                        speech_level: self.settings.speech_level,
+                        speech_level,
                         silence_seconds: self.settings.silence_seconds,
                         max_seconds: self.settings.max_listen_seconds,
                         wait_seconds,
@@ -433,6 +462,83 @@ mod tests {
             [CoreOutput::Effect(Effect::StopCapture)]
         );
         assert_eq!(core.machine().state(), State::Idle);
+    }
+
+    #[test]
+    fn a_listening_window_waits_quietly_and_gives_up() {
+        let mut core = core(false);
+        core.feed(&wake_word());
+        speak(&mut core);
+        core.event(Event::ReplyStarted);
+        assert!(core.event(Event::ReplyFinished).is_empty());
+        assert_eq!(core.machine().state(), State::Idle);
+        // No chime: it would land in the recording.
+        assert_eq!(
+            core.listen_window(0.5),
+            [
+                CoreOutput::Effect(Effect::StopSpeaking),
+                CoreOutput::Effect(Effect::StartCapture)
+            ]
+        );
+        assert_eq!(core.machine().state(), State::Listening);
+        for _ in 0..4 {
+            assert!(core.feed(&quiet()).is_empty());
+        }
+        assert_eq!(
+            core.feed(&quiet()),
+            [CoreOutput::Effect(Effect::StopCapture)]
+        );
+        assert_eq!(core.machine().state(), State::Idle);
+
+        // Speech in the window is an utterance like any other.
+        core.listen_window(0.5);
+        assert!(!speak(&mut core).is_empty());
+        assert_eq!(core.machine().state(), State::Thinking);
+    }
+
+    #[test]
+    fn no_listening_window_under_do_not_disturb_muted_or_busy() {
+        let mut core = core(false);
+        core.set_dnd(true);
+        assert!(core.listen_window(0.5).is_empty());
+        core.set_dnd(false);
+        core.set_mic_off(true);
+        assert!(core.listen_window(0.5).is_empty());
+        core.set_mic_off(false);
+        core.event(Event::PushToTalk);
+        assert!(core.listen_window(0.5).is_empty());
+        assert_eq!(core.machine().state(), State::Listening);
+    }
+
+    #[test]
+    fn the_window_needs_speech_as_loud_as_talking_over() {
+        // A room where talking over the bot needs 0.2 (`echo-test`).
+        let settings = VoiceConfig {
+            silence_seconds: 0.3,
+            wait_seconds: 1.0,
+            talk_over_level: 0.2,
+            ..VoiceConfig::default()
+        };
+        let mut core = VoiceCore::new(Box::new(MarkerWake), settings, false);
+        core.listen_window(0.5);
+        // Echo of the bot's voice at 0.1 does not start a recording.
+        for _ in 0..4 {
+            assert!(core.feed(&vec![0.1; FRAME]).is_empty());
+        }
+        assert_eq!(
+            core.feed(&vec![0.1; FRAME]),
+            [CoreOutput::Effect(Effect::StopCapture)]
+        );
+        // After the talk key the usual bar holds: 0.1 is speech.
+        core.event(Event::PushToTalk);
+        for _ in 0..5 {
+            assert!(core.feed(&vec![0.1; FRAME]).is_empty());
+        }
+        let out = (0..3).flat_map(|_| core.feed(&quiet())).collect::<Vec<_>>();
+        assert!(
+            matches!(out.last(), Some(CoreOutput::Utterance(_))),
+            "{out:?}"
+        );
     }
 
     #[test]

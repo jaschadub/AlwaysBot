@@ -21,16 +21,20 @@ use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Guest, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Shake, Size,
+    Extras, Guest, Liveliness, Mind, Parked, Pet, PetSize, PetView, Rect, Scene, Shake, Size,
     STEPS_PER_SECOND,
 };
 use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
+use alwaysbot_core::touch::{self, Stroke};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
 };
 
 use crate::desk::{self, Desk, X11Screen};
+use crate::engine::Command;
+use crate::idle;
+use crate::outputs::{self, Output, Placement};
 use crate::Area;
 
 pub const LABEL: &str = "pet";
@@ -271,6 +275,13 @@ pub enum Input {
     Vanish,
     /// The pet window is gone; stop.
     Stop,
+    /// Which monitor and workspace the pet lives on (`[pet]`).
+    Placement(alwaysbot_core::placement::PetConfig),
+    /// Hyprland said something changed: look again now.
+    Desktop(outputs::Event),
+    /// The desktop closed the pet's window, as Hyprland does when its
+    /// monitor is unplugged: put it on a monitor that is there.
+    Lost,
     /// The user picked the pet up, carries it, let it go: screen points.
     /// `grip` is where they took hold, from the middle of the pet's feet.
     Grab {
@@ -315,6 +326,19 @@ pub enum Input {
     Liveliness(Liveliness),
     /// Which of the pet's surprises and stunts are on.
     Extras(Extras),
+    /// Whether touch commands are on (`bot.pet_gestures`).
+    Gestures(bool),
+    /// The pointer is over the pet with no button down, at this screen
+    /// point: stroking it, perhaps.
+    Hover {
+        x: f64,
+        y: f64,
+    },
+    /// A click on the pet's body that did not move it, the button down for
+    /// this long: a poke, if quick.
+    Poke {
+        held_ms: f64,
+    },
     /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
@@ -328,6 +352,9 @@ pub enum Input {
         music: bool,
         /// A video plays: settle down to watch.
         video: bool,
+        /// Anything plays at all, whatever the pet is set to do about it:
+        /// no big stunts then.
+        playing: bool,
     },
 }
 
@@ -403,7 +430,8 @@ pub fn spawn(app: AppHandle) -> PetLink {
     let (sender, receiver) = channel();
     let leaving = Arc::new(Leaving::default());
     let told = Arc::clone(&leaving);
-    std::thread::spawn(move || run(app, receiver, told));
+    let events = sender.clone();
+    std::thread::spawn(move || run(app, receiver, told, events));
     PetLink { sender, leaving }
 }
 
@@ -439,6 +467,11 @@ struct Roaming {
     trick: Option<&'static str>,
     /// Music and a video playing, as the pet should act on them.
     media: (bool, bool),
+    /// Anything playing at all.
+    playing: bool,
+    /// Whether the user is away from the keyboard and mouse, as far as the
+    /// desktop says; started with the first look at the desktop.
+    idle: Option<idle::Watch>,
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
@@ -468,6 +501,30 @@ struct Roaming {
     cpu_before: Option<((u64, u64), Instant)>,
     /// Do not disturb is on.
     quiet: bool,
+    /// Which monitor and workspace the pet lives on.
+    placement: Placement,
+    /// The pet goes to this monitor at this time.
+    moving: Option<(Output, Instant)>,
+    /// Keeps out of sight: another workspace than its own is shown.
+    away: bool,
+    /// For Hyprland's events, which are listened to once the pet starts.
+    events: Option<Sender<Input>>,
+    /// The desktop closed the window: it must be shown again even on the
+    /// monitor it was on.
+    remap: bool,
+    /// Touch commands are on.
+    gestures: bool,
+    /// Whether the pointer going over the pet makes a stroke.
+    stroke: Stroke,
+    /// The clock the stroke is measured by.
+    hover_since: Option<Instant>,
+    /// Where a touch command put the pet away, as of the last look.
+    parked: Option<Parked>,
+    /// Do-not-disturb was turned on by putting the pet away, so pulling it
+    /// out turns it off again.
+    dnd_by_touch: bool,
+    /// What the rest of the app should do, for the pet's thread to pass on.
+    requests: Vec<Command>,
 }
 
 impl Roaming {
@@ -497,6 +554,18 @@ impl Roaming {
                     let found = desk::find(crate::control::on_wayland(), x11);
                     eprintln!("Pet mode: finding windows through {}.", found.name());
                     self.desk = Some(found);
+                    if let (Some(sender), Some(socket)) =
+                        (self.events.take(), outputs::event_socket())
+                    {
+                        outputs::listen(socket, sender, Input::Desktop);
+                    }
+                }
+                if !self.active {
+                    self.placement.restart();
+                    self.moving = None;
+                }
+                if self.idle.is_none() {
+                    self.idle = Some(idle::Watch::start(crate::control::on_wayland()));
                 }
                 if self.scene.width <= 0.0 {
                     (self.scene.width, self.scene.height) = screen;
@@ -529,6 +598,16 @@ impl Roaming {
                     self.vanished();
                 }
             }
+            Input::Placement(pet) => {
+                self.placement.set(pet.monitor_choice(), pet.workspace);
+            }
+            Input::Desktop(_) => {}
+            Input::Lost => {
+                // Placed again from scratch, at once and without a puff.
+                self.placement.restart();
+                self.moving = None;
+                self.remap = true;
+            }
             Input::Stop => {
                 if self.magic == Some(Magic::Vanish) {
                     self.vanished();
@@ -552,6 +631,7 @@ impl Roaming {
                 self.follows_pointer = pointer.is_some();
                 self.trail.clear();
                 self.shake.reset();
+                self.stroke.start_over();
                 self.carried_since = Some(Instant::now());
                 if let Some((x, y)) = pointer {
                     self.trail.push_back((Instant::now(), x, y));
@@ -609,8 +689,52 @@ impl Roaming {
                 }
                 self.follows_pointer = false;
                 self.trail.clear();
+                let (gestures, scene) = (self.gestures, &self.scene);
                 if let Some(pet) = &mut self.pet {
-                    pet.let_go(speed.0, speed.1);
+                    let view = pet.view();
+                    let size = pet.size();
+                    let flick = touch::flick(speed.0, speed.1).filter(|_| gestures);
+                    let tuck = touch::tuck(
+                        (f64::from(view.x), f64::from(view.y)),
+                        speed,
+                        scene.width,
+                        scene.floor(size),
+                        (size.width, size.height),
+                    )
+                    .filter(|_| gestures);
+                    let touched = match (flick, tuck) {
+                        (Some(side), _) => pet.flick(side),
+                        (None, Some(side)) => pet.tuck(side),
+                        (None, None) => false,
+                    };
+                    if !touched {
+                        pet.let_go(speed.0, speed.1);
+                    } else if debugging() {
+                        eprintln!("Pet mode debug: put away ({:?})", pet.parked());
+                    }
+                }
+            }
+            Input::Gestures(on) => {
+                self.gestures = on;
+                self.stroke.start_over();
+            }
+            Input::Hover { x, .. } => {
+                let since = *self.hover_since.get_or_insert_with(Instant::now);
+                let stroked = self.gestures
+                    && self.stroke.feed(since.elapsed().as_secs_f64(), x)
+                    && self.pet.as_mut().is_some_and(Pet::stroked);
+                if stroked && debugging() {
+                    eprintln!("Pet mode debug: stroked");
+                }
+            }
+            Input::Poke { held_ms } => {
+                // A click that opens the chat or closes it is not a poke
+                // while the chat is open.
+                if self.gestures && touch::is_poke(held_ms) && !self.chat {
+                    if let Some(pet) = &mut self.pet {
+                        pet.poked();
+                    }
+                    self.requests.push(Command::Poke);
                 }
             }
             Input::HoldSmall => self.hold_small = true,
@@ -674,7 +798,9 @@ impl Roaming {
                 mood,
                 music,
                 video,
+                playing,
             } => {
+                self.playing = playing;
                 if (music, video) != self.media {
                     self.media = (music, video);
                     if let Some(pet) = &mut self.pet {
@@ -732,12 +858,45 @@ impl Roaming {
         let since = *self.carried_since.get_or_insert_with(Instant::now);
         let seconds = since.elapsed().as_secs_f64();
         if self.shake.feed(seconds, x, y) {
+            let stop = self.gestures && self.busy;
             if let Some(pet) = &mut self.pet {
-                if pet.shaken() && debugging() {
+                if stop {
+                    // Shaken while it answers, talks or listens: stop, like
+                    // the stop button. With nothing to stop it gets dizzy.
+                    pet.hushed();
+                    self.requests.push(Command::Cancel);
+                    if debugging() {
+                        eprintln!("Pet mode debug: shaken, stop");
+                    }
+                } else if pet.shaken() && debugging() {
                     eprintln!("Pet mode debug: shaken, dizzy once it is down");
                 }
             }
         }
+    }
+
+    /// Turns do-not-disturb on when a touch command put the pet away, and
+    /// off again when it comes out, if it was the one that turned it on.
+    fn follow_parking(&mut self) {
+        let now = self.pet.as_ref().and_then(Pet::parked);
+        match (self.parked, now) {
+            (None, Some(_)) if !self.quiet => {
+                self.dnd_by_touch = true;
+                self.requests.push(Command::Dnd(true));
+            }
+            (Some(_), None) if self.dnd_by_touch => {
+                self.dnd_by_touch = false;
+                self.requests.push(Command::Dnd(false));
+            }
+            _ => {}
+        }
+        self.parked = now;
+    }
+
+    /// What the rest of the app should do, oldest first.
+    fn take_requests(&mut self) -> Vec<Command> {
+        self.follow_parking();
+        std::mem::take(&mut self.requests)
     }
 
     /// Looks at how hard the computer works, while sweating is on: the
@@ -785,6 +944,9 @@ impl Roaming {
         self.scene.windows = sighting.windows;
         self.scene.sees_windows = true;
         self.scene.fullscreen = sighting.fullscreen;
+        self.place_on_outputs();
+        self.scene.fullscreen |= self.away;
+        desk::FULL_SCREEN.store(sighting.fullscreen, std::sync::atomic::Ordering::Relaxed);
         self.scene.floor_margin = sighting.floor_margin;
         if let Some((width, height)) = sighting.screen {
             self.scene.width = width;
@@ -802,6 +964,8 @@ impl Roaming {
         let liveliness = self.liveliness;
         let extras = self.extras;
         let (music, video) = self.media;
+        let idle = self.idle.as_ref().and_then(idle::Watch::idle);
+        let playing = self.playing;
         let (quiet, strain) = (self.quiet, self.load.strain());
         let repertoire = &self.repertoire;
         let guests = &self.guests;
@@ -818,6 +982,7 @@ impl Roaming {
             pet.set_strain(strain);
             pet
         });
+        pet.set_desktop(idle, playing);
         let view = pet.step(scene, mind);
         let screen = (scene.width, scene.height);
         // While the user drags the chat's edge the window is as tall as the
@@ -857,6 +1022,75 @@ impl Roaming {
             frame,
             magic: self.magic_view(),
         })
+    }
+
+    /// Follows `[pet] monitor` and `workspace` where the desktop says
+    /// where its monitors are (Hyprland): moves it to another monitor at
+    /// once and with no animation, and hides the pet while another
+    /// workspace than its own is shown.
+    fn place_on_outputs(&mut self) {
+        let Some(found) = self.desk.as_ref().map(|desk| desk.outputs()) else {
+            return;
+        };
+        if found.is_empty() || self.moving.is_some() {
+            return;
+        }
+        let held = self
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.pet.act == "held");
+        let free = self.mind() == Mind::Free && !held && self.magic.is_none();
+        let first = self.placement.current.is_none();
+        let now = Instant::now();
+        let decision = self.placement.decide(&found, free);
+        self.away = decision.away;
+        let Some(target) = decision.move_to else {
+            return;
+        };
+        if first && target.focused && !std::mem::take(&mut self.remap) {
+            // A new layer window opens on the focused monitor already.
+            self.placement.moved(&target.name, target.workspace);
+            if let Some(desk) = self.desk.as_mut() {
+                desk.use_output(&target.name);
+            }
+            return;
+        }
+        // Desktop switches are always seamless: no puff, no wait.
+        self.moving = Some((target, now));
+    }
+
+    /// The monitor the pet should go to now.
+    fn due_move(&self, now: Instant) -> Option<Output> {
+        self.moving
+            .as_ref()
+            .filter(|(_, at)| now >= *at)
+            .map(|(output, _)| output.clone())
+    }
+
+    /// The pet's window is on `output` now: the pet stands on its floor at
+    /// once, as far along as it was, with no drop and no puff, so a desktop
+    /// switch is seamless.
+    fn arrived(&mut self, output: &Output) {
+        let share = self.pet.as_ref().map(|pet| pet.share_of(&self.scene));
+        self.moving = None;
+        self.placement.moved(&output.name, output.workspace);
+        if let Some(desk) = self.desk.as_mut() {
+            desk.use_output(&output.name);
+        }
+        self.scene.width = output.width;
+        self.scene.height = output.height;
+        self.scene.windows.clear();
+        if let (Some(pet), Some(share)) = (self.pet.as_mut(), share) {
+            pet.settle_on(&self.scene, share);
+        }
+        self.shown = None;
+        self.shape = None;
+        if debugging() {
+            eprintln!(
+                "Pet mode debug: now on monitor {} ({}x{})",
+                output.name, output.width, output.height
+            );
+        }
     }
 
     /// Whether the pet comes and goes in puffs of smoke.
@@ -995,9 +1229,10 @@ fn seed() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
-fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
+fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: Sender<Input>) {
     let mut roaming = Roaming {
         leaving: Some(leaving),
+        events: Some(events),
         ..Roaming::default()
     };
     let mut next_step = Instant::now();
@@ -1020,6 +1255,9 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
             }
         };
         if let Some(input) = input {
+            if matches!(input, Input::Desktop(_) | Input::Lost) {
+                next_look = Instant::now();
+            }
             // Follow the mouse at once rather than at the next step.
             let carried = matches!(
                 input,
@@ -1030,6 +1268,7 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
                     | Input::ChatHeight { .. }
             );
             roaming.hear(input);
+            tell_app(&app, roaming.take_requests());
             if !carried {
                 continue;
             }
@@ -1044,6 +1283,12 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
                 next_load = now + LOAD_EVERY;
             }
             roaming.follow_pointer();
+            if let Some(output) = roaming.due_move(now) {
+                if let Some(window) = app.get_webview_window(LABEL) {
+                    move_to_output(&window, &output);
+                }
+                roaming.arrived(&output);
+            }
             next_step = now
                 + if roaming.follows_pointer {
                     CARRY_STEP
@@ -1054,7 +1299,9 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
         if !roaming.active || roaming.held_by_magic(Instant::now()) {
             continue;
         }
-        let Some(shown) = roaming.step() else {
+        let shown = roaming.step();
+        tell_app(&app, roaming.take_requests());
+        let Some(shown) = shown else {
             continue;
         };
         let Some(window) = app.get_webview_window(LABEL) else {
@@ -1110,6 +1357,68 @@ fn memory_use() -> Option<(f64, f64)> {
         .ok()
         .and_then(|text| strain::parse_memory(&text));
     used
+}
+
+/// Puts the pet's layer window on the GTK monitor that matches `output`,
+/// found by its place in the layout, else by its model; the desktop
+/// decides when none matches. The window is shown again there.
+#[cfg(not(target_os = "linux"))]
+fn move_to_output(_window: &WebviewWindow, output: &Output) {
+    // The Mac port moves the window to the display's frame here.
+    eprintln!(
+        "Pet mode: moving the pet to {} is not available on this system yet.",
+        output.name
+    );
+}
+
+/// Puts the pet's layer window on the GTK monitor that matches `output`,
+/// found by its place in the layout, else by its model; the desktop
+/// decides when none matches. The window is shown again there.
+#[cfg(target_os = "linux")]
+fn move_to_output(window: &WebviewWindow, output: &Output) {
+    if !crate::control::on_wayland() {
+        return;
+    }
+    let target = window.clone();
+    let output = output.clone();
+    let _ = window.run_on_main_thread(move || {
+        use gtk::prelude::{Cast, MonitorExt, WidgetExt};
+        let Ok(gtk_window) = target.gtk_window() else {
+            return;
+        };
+        let monitors: Vec<gtk::gdk::Monitor> = gtk::gdk::Display::default()
+            .map(|display| {
+                (0..display.n_monitors())
+                    .filter_map(|at| display.monitor(at))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (x, y) = (output.x.round() as i32, output.y.round() as i32);
+        let monitor = monitors
+            .iter()
+            .find(|m| {
+                let area = m.geometry();
+                (area.x() - x).abs() <= 1 && (area.y() - y).abs() <= 1
+            })
+            .or_else(|| {
+                monitors.iter().find(|m| {
+                    !output.model.is_empty() && m.model().as_deref() == Some(output.model.as_str())
+                })
+            });
+        let window: &gtk::Window = gtk_window.upcast_ref();
+        window.hide();
+        if let Err(e) = alwaysbot_layer::set_monitor(window, monitor) {
+            eprintln!("Pet mode: could not move the pet to {}: {e}", output.name);
+        }
+        window.show();
+    });
+}
+
+/// Passes what the pet's touch commands ask for to the engine.
+fn tell_app(app: &AppHandle, requests: Vec<Command>) {
+    for command in requests {
+        app.state::<crate::Link>().tell(command);
+    }
 }
 
 /// Moves and sizes the pet's window.
@@ -1217,6 +1526,17 @@ pub fn open(
         .inner_size(size.width, size.height)
         .build()
         .map_err(|e| e.to_string())?;
+    // Hyprland closes a layer window whose monitor is unplugged. The pet
+    // keeps its window and goes to a monitor that is there.
+    if wayland {
+        let lost = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                lost.state::<PetLink>().tell(Input::Lost);
+            }
+        });
+    }
     let app = app.clone();
     let target = window.clone();
     window
@@ -1245,6 +1565,20 @@ pub fn close(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
+}
+
+/// The monitors the pet can be put on, by name, for the settings window.
+/// Empty where the desktop does not say (anything but Hyprland).
+#[tauri::command]
+pub async fn pet_outputs() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        desk::hyprland_outputs()
+            .into_iter()
+            .map(|output| output.name)
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// The chosen character, or `id` for a preview, as the page draws it. The
@@ -1310,6 +1644,20 @@ pub fn pet_grab(
 ) {
     let grip = grip_x.zip(grip_y);
     link.tell(Input::Grab { x, y, grip });
+}
+
+/// The pointer moved over the pet with no button down.
+#[tauri::command]
+pub fn pet_hover(link: State<'_, PetLink>, x: f64, y: f64) {
+    if x.is_finite() && y.is_finite() {
+        link.tell(Input::Hover { x, y });
+    }
+}
+
+/// A click on the pet's body that did not carry it.
+#[tauri::command]
+pub fn pet_poke(link: State<'_, PetLink>, ms: f64) {
+    link.tell(Input::Poke { held_ms: ms });
 }
 
 #[tauri::command]
@@ -1467,6 +1815,96 @@ mod tests {
             x11: None,
             fresh,
         });
+    }
+
+    /// A desktop with two monitors whose state the test changes.
+    struct TwoMonitors(Arc<Mutex<Vec<Output>>>);
+
+    impl Desk for TwoMonitors {
+        fn look(&mut self) -> Option<desk::Sighting> {
+            Some(desk::Sighting::default())
+        }
+        fn name(&self) -> &'static str {
+            "two monitors"
+        }
+        fn outputs(&self) -> Vec<Output> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    fn monitor(name: &str, x: f64, focused: bool, workspace: i64) -> Output {
+        Output {
+            id: x as i64,
+            name: name.to_string(),
+            x,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+            focused,
+            workspace: Some(workspace),
+            model: String::new(),
+        }
+    }
+
+    fn on_two_monitors() -> (Roaming, Arc<Mutex<Vec<Output>>>) {
+        let shared = Arc::new(Mutex::new(vec![
+            monitor("eDP-1", 0.0, true, 1),
+            monitor("DP-1", 1280.0, false, 2),
+        ]));
+        let mut roaming = Roaming {
+            desk: Some(Box::new(TwoMonitors(Arc::clone(&shared)))),
+            ..roaming_with_puffs()
+        };
+        roaming.hear(Input::PageReady { still: false });
+        start(&mut roaming, false);
+        roaming.magic = None;
+        roaming.look();
+        show(&mut roaming);
+        (roaming, shared)
+    }
+
+    #[test]
+    fn the_pet_is_simply_there_on_the_focused_monitor_with_no_puff_or_wait() {
+        let (mut roaming, shared) = on_two_monitors();
+        assert_eq!(roaming.placement.current.as_deref(), Some("eDP-1"));
+        assert!(
+            roaming.moving.is_none(),
+            "it starts where the window opened"
+        );
+        {
+            let mut monitors = shared.lock().unwrap();
+            monitors[0].focused = false;
+            monitors[1].focused = true;
+        }
+        roaming.look();
+        let shown = show(&mut roaming);
+        assert_eq!(shown.magic, None, "no puff for a desktop switch");
+        let output = roaming
+            .due_move(Instant::now())
+            .expect("it goes at once, with no wait");
+        roaming.arrived(&output);
+        assert_eq!(roaming.placement.current.as_deref(), Some("DP-1"));
+        assert_eq!((roaming.scene.width, roaming.scene.height), (1280.0, 720.0));
+        let shown = show(&mut roaming);
+        assert_eq!(shown.magic, None, "and none when it is there");
+        assert_ne!(shown.pet.act, "fall", "it stands, it does not drop in");
+    }
+
+    #[test]
+    fn a_pet_that_stays_hides_on_other_workspaces() {
+        let (mut roaming, shared) = on_two_monitors();
+        roaming.hear(Input::Placement(alwaysbot_core::placement::PetConfig {
+            workspace: alwaysbot_core::placement::WorkspaceChoice::Stay,
+            ..Default::default()
+        }));
+        roaming.look();
+        assert!(!show(&mut roaming).pet.hidden);
+        shared.lock().unwrap()[0].workspace = Some(7);
+        roaming.look();
+        assert!(show(&mut roaming).pet.hidden);
+        shared.lock().unwrap()[0].workspace = Some(1);
+        roaming.look();
+        assert!(!show(&mut roaming).pet.hidden);
     }
 
     #[test]
@@ -1643,6 +2081,155 @@ mod tests {
         let chatting = Frame::around(1000, 1080, large.height, SCREEN, Some(0));
         let usual_chat = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
         assert_eq!(chatting.height, usual_chat.height + more);
+    }
+
+    /// A pet standing on the screen, gestures on or off, the bot busy or not.
+    fn touchable(gestures: bool, busy: bool) -> Roaming {
+        let mut roaming = Roaming {
+            desk: Some(Box::new(desk::Blind)),
+            leaving: Some(Arc::new(Leaving::default())),
+            ..Roaming::default()
+        };
+        start(&mut roaming, false);
+        roaming.hear(Input::Gestures(gestures));
+        roaming.hear(bot(busy, false));
+        for _ in 0..3 * STEPS_PER_SECOND {
+            roaming.step();
+        }
+        roaming.take_requests();
+        roaming
+    }
+
+    fn bot(busy: bool, quiet: bool) -> Input {
+        Input::Bot {
+            asleep: false,
+            quiet,
+            busy,
+            trick: None,
+            mood: "neutral",
+            music: false,
+            video: false,
+            playing: false,
+        }
+    }
+
+    fn grab(roaming: &mut Roaming, x: f64, y: f64) {
+        roaming.hear(Input::Grab { x, y, grip: None });
+    }
+
+    fn shake(roaming: &mut Roaming) {
+        for i in 0..12 {
+            std::thread::sleep(Duration::from_millis(15));
+            let x = if i % 2 == 0 { 560.0 } else { 440.0 };
+            roaming.hear(Input::Carry { x, y: 600.0 });
+        }
+    }
+
+    #[test]
+    fn shaken_while_busy_it_stops_the_bot_and_otherwise_gets_dizzy() {
+        let mut roaming = touchable(true, true);
+        grab(&mut roaming, 500.0, 600.0);
+        shake(&mut roaming);
+        let asked = roaming.take_requests();
+        assert!(matches!(asked.as_slice(), [Command::Cancel]), "{asked:?}");
+        assert_eq!(roaming.step().unwrap().pet.touch, Some("hush"));
+
+        // Nothing to stop: the old surprise, and nothing asked of the app.
+        let mut roaming = touchable(true, false);
+        grab(&mut roaming, 500.0, 600.0);
+        shake(&mut roaming);
+        assert!(roaming.take_requests().is_empty());
+        assert_eq!(roaming.step().unwrap().pet.mood, Some("dizzy"));
+
+        // Gestures off: dizzy even while busy.
+        let mut roaming = touchable(false, true);
+        grab(&mut roaming, 500.0, 600.0);
+        shake(&mut roaming);
+        assert!(roaming.take_requests().is_empty());
+    }
+
+    #[test]
+    fn a_flick_hides_it_with_do_not_disturb_until_it_is_picked_up() {
+        let mut roaming = touchable(true, false);
+        grab(&mut roaming, 960.0, 500.0);
+        roaming.hear(Input::Drop {
+            speed: (2600.0, -100.0),
+        });
+        let asked = roaming.take_requests();
+        assert!(
+            matches!(asked.as_slice(), [Command::Dnd(true)]),
+            "{asked:?}"
+        );
+        roaming.hear(bot(false, true));
+        let mut last = None;
+        for _ in 0..10 * STEPS_PER_SECOND {
+            last = roaming.step();
+        }
+        assert_eq!(last.unwrap().pet.act, "hide");
+        // Picked up again: do-not-disturb goes off with it.
+        grab(&mut roaming, 1900.0, 1000.0);
+        let asked = roaming.take_requests();
+        assert!(
+            matches!(asked.as_slice(), [Command::Dnd(false)]),
+            "{asked:?}"
+        );
+
+        // An ordinary throw is still a throw, and with gestures off a flick
+        // is one too.
+        for (gestures, speed) in [(true, (900.0, -100.0)), (false, (2600.0, -100.0))] {
+            let mut roaming = touchable(gestures, false);
+            grab(&mut roaming, 960.0, 500.0);
+            roaming.hear(Input::Drop { speed });
+            assert!(roaming.take_requests().is_empty());
+            assert_eq!(roaming.step().unwrap().pet.act, "thrown");
+        }
+    }
+
+    #[test]
+    fn put_away_under_do_not_disturb_it_leaves_it_on() {
+        let mut roaming = touchable(true, false);
+        roaming.hear(bot(false, true));
+        // Held by the feet and set down in the bottom left corner.
+        roaming.hear(Input::Grab {
+            x: 30.0,
+            y: 1070.0,
+            grip: Some((0.0, 0.0)),
+        });
+        roaming.hear(Input::Drop { speed: (0.0, 0.0) });
+        assert_eq!(
+            roaming.pet.as_ref().and_then(Pet::parked),
+            Some(Parked::Corner(touch::Side::Left))
+        );
+        assert!(roaming.take_requests().is_empty());
+        grab(&mut roaming, 30.0, 900.0);
+        assert!(roaming.take_requests().is_empty());
+    }
+
+    #[test]
+    fn a_quick_click_pokes_and_a_stroke_purrs() {
+        let mut roaming = touchable(true, false);
+        roaming.hear(Input::Poke { held_ms: 1200.0 });
+        assert!(roaming.take_requests().is_empty());
+        roaming.hear(Input::Poke { held_ms: 120.0 });
+        let asked = roaming.take_requests();
+        assert!(matches!(asked.as_slice(), [Command::Poke]), "{asked:?}");
+        // Not while the chat is open: that click closes it.
+        roaming.hear(Input::Chat(true));
+        roaming.hear(Input::Poke { held_ms: 120.0 });
+        assert!(roaming.take_requests().is_empty());
+        roaming.hear(Input::Chat(false));
+
+        let x = f64::from(roaming.step().unwrap().pet.x);
+        for i in 0..40 {
+            std::thread::sleep(Duration::from_millis(20));
+            let dx = if (i / 4) % 2 == 0 { 8.0 } else { -8.0 } * f64::from(i % 4);
+            roaming.hear(Input::Hover {
+                x: x + dx,
+                y: 1000.0,
+            });
+        }
+        assert!(roaming.take_requests().is_empty(), "a stroke sends nothing");
+        assert_eq!(roaming.step().unwrap().pet.touch, Some("purr"));
     }
 
     #[test]

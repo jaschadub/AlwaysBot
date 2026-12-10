@@ -169,7 +169,7 @@ pub fn is_chat_model(name: &str) -> bool {
 }
 
 /// The models of an Ollama `/api/tags` answer.
-fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
+pub(crate) fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
     let models = listing["models"].as_array()?;
     Some(
         models
@@ -186,7 +186,7 @@ fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
 }
 
 /// The models of an OpenAI-style `/v1/models` answer.
-fn openai_models(listing: &Value) -> Option<Vec<LocalModel>> {
+pub(crate) fn openai_models(listing: &Value) -> Option<Vec<LocalModel>> {
     let models = listing["data"].as_array()?;
     Some(
         models
@@ -512,6 +512,7 @@ pub async fn say_hello(config: &DirectConfig, name: &str) -> Result<String, Stri
         user: "Say hello and tell me your name.".to_string(),
         question_only: None,
         self_report: false,
+        ..Default::default()
     };
     let (sink, _drain) = unbounded_channel();
     let text = brain

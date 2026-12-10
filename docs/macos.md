@@ -23,6 +23,14 @@
 | Settings tabs, chat colors, light/dark choice | Same as on Linux |
 | Sound devices | Every input and output Core Audio sees can be picked in Settings |
 | Pet mode | Roams the screen and stands on other windows, which macOS lists without asking for any permission. Its floor is above the Dock, and it is drawn above the Dock, so with an auto-hiding Dock it stays in sight on the screen's bottom edge when the Dock slides up. With the Dock on the left or right it can walk over the Dock's edge; the Dock stays clickable everywhere except right under the pet |
+| Resizing the face window | Same as on Linux; clicks outside the face still go to the window underneath |
+| Big stunts only on an idle desktop | Same as on Linux: the window server tells how long since the last key press or pointer move, without any permission and without saying which key |
+| Clipboard help | Reads the clipboard's text with macOS's own `pbpaste` |
+| Screenshot questions | You drag over a part of the screen with macOS's own screenshot tool. The first time, macOS asks to allow AlwaysBot under Privacy & Security > Screen Recording. Reading words in the picture needs `brew install tesseract` |
+| Start at login (`alwaysbot autostart on`) | A LaunchAgent in `~/Library/LaunchAgents` |
+| Morning brief | Same as on Linux |
+| Activity log, memory view, backup and restore, voice preview, update notice, `doctor --fix` | Same as on Linux |
+| Not on a Mac yet | Now-playing controls under the chat, noticing other apps' notifications, reading selected text, and moving the pet to another display; each says so when asked |
 | Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings does not offer the Symbiont brain on a Mac. Use a local model (Ollama), an API key or a coding agent |
 | Microphone access | If the mic test hears only silence, allow AlwaysBot in System Settings > Privacy & Security > Microphone, then quit and restart it |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |

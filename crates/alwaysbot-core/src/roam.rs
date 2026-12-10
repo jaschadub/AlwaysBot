@@ -11,6 +11,7 @@
 use crate::mood::Mood;
 use crate::moves::Repertoire;
 use crate::strain::Strain;
+use crate::touch::Side;
 
 mod big;
 
@@ -468,6 +469,9 @@ enum Act {
     Greet,
     /// and they wave to each other.
     Wave,
+    /// Flicked away: hiding at the side of the screen, peeking out, until
+    /// called (see [`Parked`]).
+    Hide,
 }
 
 impl Act {
@@ -508,6 +512,7 @@ impl Act {
             Act::Pop => "pop",
             Act::Greet => "stand",
             Act::Wave => "wave",
+            Act::Hide => "hide",
         }
     }
 
@@ -646,6 +651,32 @@ impl ChuteView {
     }
 }
 
+/// Where a touch command put the pet away, with do-not-disturb on, until
+/// it is called or pulled out (see [`crate::touch`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Parked {
+    /// Flicked away: it hides at this side of the screen.
+    Edge(Side),
+    /// Tucked into this bottom corner: it curls up and sleeps.
+    Corner(Side),
+}
+
+impl Parked {
+    /// For the page: "left" or "right" for a side, "corner" for a corner.
+    fn name(self) -> &'static str {
+        match self {
+            Parked::Edge(side) => side.as_str(),
+            Parked::Corner(_) => "corner",
+        }
+    }
+}
+
+/// How long the pet shows that it felt a touch command, in steps: a purr
+/// when stroked, a boop when poked, a flinch when shaken to stop.
+const PURR_STEPS: u32 = STEPS_PER_SECOND * 2;
+const BOOP_STEPS: u32 = STEPS_PER_SECOND * 3 / 5;
+const HUSH_STEPS: u32 = STEPS_PER_SECOND;
+
 /// Where to draw the pet and what it is doing.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PetView {
@@ -684,6 +715,12 @@ pub struct PetView {
     pub props: Vec<PropView>,
     /// Another character visiting, if one is.
     pub visitor: Option<VisitorView>,
+    /// A touch command it just felt: "purr" (stroked), "boop" (poked) or
+    /// "hush" (shaken to stop).
+    pub touch: Option<&'static str>,
+    /// Put away by a touch command: "left" or "right" when hiding at that
+    /// side, "corner" when curled up in a corner.
+    pub parked: Option<&'static str>,
     /// The pet's size, from its character pack.
     #[serde(skip)]
     pub size: Size,
@@ -758,6 +795,10 @@ pub struct Pet {
     music: bool,
     /// A video plays: it settles down to watch.
     video: bool,
+    /// Nobody uses the computer and nothing plays (see
+    /// [`Pet::set_desktop`]): the only time it starts big stunts, laps or
+    /// a visit by itself.
+    desk_free: bool,
     /// Steps until it may dance to the music again.
     groove_rest: u32,
     /// The trick under way is a dance to the music, which stops with it.
@@ -796,6 +837,10 @@ pub struct Pet {
     visit: Option<Visit>,
     /// A prop fading away after its stunt, with the room it takes.
     leftover: Option<Leftover>,
+    /// Put away by a touch command, until called or pulled out.
+    parked: Option<Parked>,
+    /// The touch command it shows it felt, and for how many more steps.
+    touch: Option<(&'static str, u32)>,
 }
 
 /// A mood starts a move at most this often.
@@ -842,6 +887,7 @@ impl Pet {
             scale: 1.0,
             music: false,
             video: false,
+            desk_free: true,
             groove_rest: 0,
             grooving: false,
             dizzy: false,
@@ -864,6 +910,8 @@ impl Pet {
             guests: Vec::new(),
             visit: None,
             leftover: None,
+            parked: None,
+            touch: None,
         }
     }
 
@@ -907,6 +955,10 @@ impl Pet {
     /// Do not disturb is on or off: while on, it does not knock on the
     /// glass or show the computer's load.
     pub fn set_quiet(&mut self, quiet: bool) {
+        // Do not disturb turned off elsewhere calls a pet that was put away.
+        if self.quiet && !quiet {
+            self.parked = None;
+        }
         self.quiet = quiet;
         if quiet && self.act == Act::Knock {
             self.stand();
@@ -921,6 +973,62 @@ impl Pet {
         }
         self.dizzy = true;
         true
+    }
+
+    /// Flicked away toward `side`: it flies there, faster than any throw,
+    /// and hides at that side until called. Only while carried; returns
+    /// whether it did.
+    pub fn flick(&mut self, side: Side) -> bool {
+        if self.act != Act::Held {
+            return false;
+        }
+        self.let_go(0.0, 0.0);
+        self.released = false;
+        self.act = Act::Thrown;
+        self.drift = side.sign() * MAX_THROW;
+        self.fall_speed = -GRAVITY * STEP * 4.0;
+        self.facing = side.sign();
+        self.parked = Some(Parked::Edge(side));
+        true
+    }
+
+    /// Tucked into a bottom corner: it drops down there, curls up and
+    /// sleeps until pulled out. Only while carried; returns whether it did.
+    pub fn tuck(&mut self, side: Side) -> bool {
+        if self.act != Act::Held {
+            return false;
+        }
+        self.let_go(0.0, 0.0);
+        // No parachute on the way down into its corner.
+        self.released = false;
+        self.parked = Some(Parked::Corner(side));
+        true
+    }
+
+    /// Where a touch command put the pet away, if it did.
+    pub fn parked(&self) -> Option<Parked> {
+        self.parked
+    }
+
+    /// Stroked: it purrs and glows for a moment. Not while it is carried,
+    /// in the air or put away.
+    pub fn stroked(&mut self) -> bool {
+        if !self.act.grounded() || self.parked.is_some() {
+            return false;
+        }
+        self.touch = Some(("purr", PURR_STEPS));
+        true
+    }
+
+    /// Poked: a little boop.
+    pub fn poked(&mut self) {
+        self.touch = Some(("boop", BOOP_STEPS));
+    }
+
+    /// Shaken to stop what the bot was doing: a flinch, and no dizziness.
+    pub fn hushed(&mut self) {
+        self.dizzy = false;
+        self.touch = Some(("hush", HUSH_STEPS));
     }
 
     /// Back to standing about, the act under way over.
@@ -1003,6 +1111,17 @@ impl Pet {
         self.video = video;
     }
 
+    /// Tells the pet whether the desktop is free for a show: the user has
+    /// not touched the keyboard or mouse for a while (`idle`, `None` when
+    /// the desktop does not say) and no music, video or other sound plays,
+    /// whatever the pet is set to do about them. Only then does it start a
+    /// big stunt, laps or a visit by itself; asked for, they run any time.
+    /// When the user comes back, a stunt under way finishes, one it was
+    /// walking up to is dropped and a visitor heads off.
+    pub fn set_desktop(&mut self, idle: Option<bool>, playing: bool) {
+        self.desk_free = idle.unwrap_or(true) && !playing;
+    }
+
     /// Makes the pet calmer or livelier from its next choice on.
     pub fn set_liveliness(&mut self, liveliness: Liveliness) {
         self.liveliness = liveliness;
@@ -1018,6 +1137,35 @@ impl Pet {
         self.size = size;
         if self.act != Act::Held {
             self.start_falling();
+        }
+    }
+
+    /// Puts the pet straight onto the floor of `scene`, standing, as far
+    /// along it as `share` of its width. For a move to another monitor,
+    /// which must be seamless: no drop, no landing, no puff.
+    pub fn settle_on(&mut self, scene: &Scene, share: f64) {
+        self.start_falling();
+        self.trick = None;
+        let share = if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            0.3
+        };
+        let low = self.size.width.min(scene.width / 2.0);
+        let high = (scene.width - self.size.width).max(low);
+        self.x = (scene.width * share).clamp(low, high);
+        let floor = scene.ledges(self.size)[0];
+        self.stand_on(floor, scene);
+        self.act = Act::Stand;
+        self.left = 0;
+    }
+
+    /// How far along the screen the pet is, from 0 at the left to 1.
+    pub fn share_of(&self, scene: &Scene) -> f64 {
+        if scene.width > 0.0 {
+            (self.x / scene.width).clamp(0.0, 1.0)
+        } else {
+            0.3
         }
     }
 
@@ -1055,7 +1203,7 @@ impl Pet {
     /// Starts the character's own move called `name`, when it has one and
     /// its feet are on something. Returns whether it started.
     pub fn perform_move(&mut self, name: &str) -> bool {
-        if !self.act.grounded() {
+        if !self.act.grounded() || self.parked.is_some() {
             return false;
         }
         let Some(signature) = self.repertoire.get(name) else {
@@ -1123,6 +1271,9 @@ impl Pet {
             facing: if self.facing < 0.0 { "left" } else { "right" },
             hidden: self.hidden,
             mood: match self.act {
+                _ if self.touch.is_some_and(|(name, _)| name == "purr") => Some("happy"),
+                _ if self.touch.is_some_and(|(name, _)| name == "boop") => Some("surprised"),
+                Act::Thrown | Act::Fall | Act::Run if self.parked.is_some() => Some("happy"),
                 Act::Held | Act::Fall | Act::Thrown if self.dizzy => Some("dizzy"),
                 Act::Dizzy => Some("dizzy"),
                 Act::Knock if self.left > KNOCK_STEPS - KNOCK_BONKS_STEPS => Some("excited"),
@@ -1173,6 +1324,8 @@ impl Pet {
             },
             props: self.props(),
             visitor: self.visitor_view(),
+            touch: self.touch.map(|(name, _)| name),
+            parked: self.parked.map(Parked::name),
             size: self.size,
             stage: rope
                 .map(|rope| rope.stage)
@@ -1254,7 +1407,7 @@ impl Pet {
     /// something; in the air it has other worries. A dance lasts a while,
     /// other tricks a moment.
     pub fn perform(&mut self, trick: &'static str) {
-        if !self.act.grounded() {
+        if !self.act.grounded() || self.parked.is_some() {
             return;
         }
         if trick == "swing" {
@@ -1304,6 +1457,8 @@ impl Pet {
         self.act = Act::Held;
         self.dizzy = false;
         self.drop_big_stunts();
+        // Pulled out of where it was put away.
+        self.parked = None;
         self.rope = None;
         self.chute = None;
         self.stage = None;
@@ -1357,6 +1512,12 @@ impl Pet {
 
     /// Moves the pet on by one step.
     pub fn step(&mut self, scene: &Scene, mind: Mind) -> PetView {
+        if let Some((_, left)) = &mut self.touch {
+            *left = left.saturating_sub(1);
+            if *left == 0 {
+                self.touch = None;
+            }
+        }
         self.hidden = scene.fullscreen;
         if self.hidden || self.act == Act::Held || scene.width <= 0.0 {
             return self.view();
@@ -1545,6 +1706,13 @@ impl Pet {
         self.x += self.drift * STEP;
         if self.x <= low || self.x >= high {
             self.x = self.x.clamp(low, high);
+            if let Some(Parked::Edge(side)) = self.parked {
+                // Flicked away: no splat; it drops down along the side to
+                // hide there.
+                self.facing = side.sign();
+                self.start_falling();
+                return;
+            }
             if self.drift.abs() >= SMACK_SPEED {
                 self.facing = self.drift.signum();
                 self.drift = 0.0;
@@ -1669,6 +1837,39 @@ impl Pet {
             return;
         };
         self.stand_on(ledge, scene);
+
+        if let Some(parked) = self.parked {
+            if mind == Mind::Attending {
+                // Called: it comes out.
+                self.parked = None;
+                self.stand();
+            } else {
+                self.trick = None;
+                self.signature = None;
+                self.grooving = false;
+                match parked {
+                    Parked::Corner(_) => self.act = Act::Sleep,
+                    Parked::Edge(side) => {
+                        let half = self.size.width / 2.0;
+                        let wall = match side {
+                            Side::Left => half,
+                            Side::Right => (scene.width - half).max(half),
+                        };
+                        if (self.x - wall).abs() < 1.0 {
+                            // Peeking back out from the side.
+                            self.facing = -side.sign();
+                            self.act = Act::Hide;
+                        } else {
+                            self.facing = side.sign();
+                            // Landed short of the side: it scurries there.
+                            self.act = Act::Run;
+                            self.walk(ledge, ledges, scene);
+                        }
+                    }
+                }
+                return;
+            }
+        }
 
         if std::mem::take(&mut self.wants_rope) && self.act.grounded() {
             if !(self.extras.stunts && self.start_rope(scene)) {
@@ -1875,7 +2076,8 @@ impl Pet {
             HOT_PACE
         };
         self.x += self.facing * speed * STEP;
-        if let Some(side) = self.window_side(before, ledges, scene) {
+        let parking = self.parked.is_some();
+        if let Some(side) = self.window_side(before, ledges, scene).filter(|_| !parking) {
             if self.chance(self.liveliness.pick([10, 25, 50, 65, 80])) {
                 self.x = side.0;
                 self.goal = Some(side.1);
@@ -1888,6 +2090,9 @@ impl Pet {
         let at_wall = self.x <= half || self.x >= scene.width - half;
         if at_wall {
             self.x = self.x.clamp(half, scene.width - half);
+            if parking {
+                return;
+            }
             let climb = self.liveliness.pick([5, 20, 40, 55, 70]);
             let hop = self.liveliness.pick([20, 35, 50, 60, 70]);
             if ledge.window.is_none() && self.chance(climb) {
@@ -1960,10 +2165,12 @@ impl Pet {
         // Between bouts of sweating it carries on as usual, but leaves the
         // stunts, laps, knocks and visitors until the load is gone.
         let calm = strain == Strain::Calm && !self.under_load();
+        // Big stunts, visits and laps are kept for a desktop nobody uses.
+        let show = calm && self.desk_free;
         // Now and then, when nothing else is going on, a big stunt: the
         // rope swing or one of the others, whichever fits where it is.
         let stunt = lively.pick(big::STUNT_ODDS);
-        if calm
+        if show
             && self.extras.stunts
             && stunt > 0
             && self.chance(stunt)
@@ -1973,7 +2180,7 @@ impl Pet {
         }
         // Very rarely, a visitor.
         let visit = lively.pick(big::VISIT_ODDS);
-        let can_visit = calm && self.extras.visitors && !self.guests.is_empty();
+        let can_visit = show && self.extras.visitors && !self.guests.is_empty();
         if can_visit && self.between(0, 999) < visit && self.start_visit(scene, false) {
             return;
         }
@@ -1986,7 +2193,7 @@ impl Pet {
         // With every window out of the way, laps.
         let laps = lively.pick([10, 20, 30, 40, 50]);
         let empty = scene.sees_windows && scene.windows.is_empty();
-        if calm && self.extras.surprises && empty && self.chance(laps) {
+        if show && self.extras.surprises && empty && self.chance(laps) {
             if self.chance(50) {
                 self.facing = -self.facing;
             }
@@ -3312,6 +3519,77 @@ mod tests {
             }
         }
         views
+    }
+
+    #[test]
+    fn flicked_away_it_hides_at_that_side_until_called() {
+        let scene = screen(vec![window(1, 300.0, 700.0, 400.0, 300.0)]);
+        let half = (Size::ROBOT.width / 2.0).round() as i32;
+        for (seed, side, wall) in [(1, Side::Right, 1920 - half), (2, Side::Left, half)] {
+            let mut pet = carried_to(&scene, seed, 960.0, 500.0);
+            assert!(pet.flick(side));
+            assert_eq!(pet.parked(), Some(Parked::Edge(side)));
+            let views: Vec<PetView> = (0..10 * STEPS_PER_SECOND)
+                .map(|_| pet.step(&scene, Mind::Free))
+                .collect();
+            // No splat against the side: it is a flick, not a throw.
+            assert!(views.iter().all(|v| v.act != "splat" && v.act != "climb"));
+            let hidden = views.last().unwrap();
+            assert_eq!((hidden.act, hidden.x, hidden.y), ("hide", wall, 1080));
+            assert_eq!(hidden.parked, Some(side.as_str()));
+            // Nothing it usually does gets it out: not sleepiness, not tricks.
+            pet.perform("dance");
+            assert_eq!(run(&mut pet, &scene, Mind::Sleepy, 60).act, "hide");
+            // Called (the chat opens, or the bot listens): it comes out.
+            let out = run(&mut pet, &scene, Mind::Attending, 2);
+            assert_eq!((out.act, out.parked), ("attend", None));
+        }
+    }
+
+    #[test]
+    fn tucked_into_a_corner_it_sleeps_there_until_pulled_out() {
+        let scene = screen(vec![]);
+        let mut pet = carried_to(&scene, 4, 1880.0, 1070.0);
+        assert!(pet.tuck(Side::Right));
+        let curled = run(&mut pet, &scene, Mind::Free, 20 * STEPS_PER_SECOND);
+        assert_eq!((curled.act, curled.parked), ("sleep", Some("corner")));
+        assert!(curled.x > 1800);
+        pet.grab(1880.0, 1000.0);
+        assert_eq!(pet.parked(), None);
+        // Turning do-not-disturb off elsewhere brings it out too.
+        let mut pet = carried_to(&scene, 4, 40.0, 1070.0);
+        pet.set_quiet(true);
+        pet.tuck(Side::Left);
+        run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+        pet.set_quiet(false);
+        assert_eq!(pet.parked(), None);
+        // Only a carried pet can be flicked or tucked.
+        assert!(!pet.tuck(Side::Left) && !pet.flick(Side::Left));
+    }
+
+    #[test]
+    fn touch_reactions_show_for_a_moment() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 5);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert!(pet.stroked());
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!((view.touch, view.mood), (Some("purr"), Some("happy")));
+        let later = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert_eq!(later.touch, None);
+        // Shaken to stop: a flinch, and it does not land dizzy.
+        pet.grab(500.0, 600.0);
+        pet.shaken();
+        pet.hushed();
+        assert_eq!(pet.step(&scene, Mind::Free).touch, Some("hush"));
+        pet.drop_down();
+        let down = until_down(&mut pet, &scene);
+        assert!(down
+            .iter()
+            .all(|v| v.act != "dizzy" && v.mood != Some("dizzy")));
+        // In the air it has other worries than being stroked.
+        pet.grab(500.0, 600.0);
+        assert!(!pet.stroked());
     }
 
     #[test]

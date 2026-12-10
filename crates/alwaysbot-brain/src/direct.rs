@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use alwaysbot_core::config::DirectConfig;
 use alwaysbot_core::memory::Role;
+use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -26,7 +27,13 @@ pub fn authorize(http: reqwest::RequestBuilder, url: &str, key: &str) -> reqwest
     }
 }
 
+/// How long to wait for a server to take the connection. A computer at home
+/// that is switched off never refuses, so without this a turn would wait for
+/// the whole reply timeout before the model on this computer stands in.
+const CONNECT_SECONDS: u64 = 4;
+
 pub struct DirectBrain {
+    name: String,
     client: reqwest::Client,
     url: String,
     model: String,
@@ -37,15 +44,22 @@ pub struct DirectBrain {
 
 impl DirectBrain {
     pub fn new(config: &DirectConfig, timeout: Duration) -> Self {
-        let api_key = alwaysbot_core::keys::lookup(&config.api_key_env);
         Self {
-            client: reqwest::Client::new(),
+            name: NAME.to_string(),
+            client: client_for(&config.base_url),
             url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
             model: config.model.clone(),
-            api_key,
+            api_key: api_key(&config.api_key_env),
             temperature: config.temperature,
             timeout,
         }
+    }
+
+    /// The same brain under another name, for errors and answer labels,
+    /// such as a personal agent's.
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
     }
 
     fn body(&self, request: &BrainRequest) -> Value {
@@ -57,9 +71,24 @@ impl DirectBrain {
             };
             messages.push(json!({"role": role, "content": turn.text}));
         }
-        messages.push(json!({"role": "user", "content": request.user}));
+        if request.images.is_empty() {
+            messages.push(json!({"role": "user", "content": request.user}));
+        } else {
+            // OpenAI-style content parts; Ollama's compatible endpoint
+            // takes the same.
+            let mut parts = vec![json!({"type": "text", "text": request.user})];
+            for image in &request.images {
+                parts.push(json!({"type": "image_url", "image_url": {"url": image.data_url()}}));
+            }
+            messages.push(json!({"role": "user", "content": parts}));
+        }
+        let model = request
+            .vision_model
+            .as_deref()
+            .filter(|model| !request.images.is_empty() && !model.trim().is_empty())
+            .unwrap_or(&self.model);
         let mut body = json!({
-            "model": self.model,
+            "model": model,
             "messages": messages,
             "stream": true,
         });
@@ -82,9 +111,9 @@ impl DirectBrain {
         }
         let response = http.send().await.map_err(|e| {
             if e.is_connect() {
-                BrainError::unavailable(NAME, format!("nothing is listening at {}", self.url))
+                BrainError::unavailable(&self.name, format!("nothing is listening at {}", self.url))
             } else {
-                BrainError::failed(NAME, e)
+                BrainError::failed(&self.name, e)
             }
         })?;
 
@@ -93,7 +122,7 @@ impl DirectBrain {
             let detail = response.text().await.unwrap_or_default();
             let detail: String = detail.chars().take(300).collect();
             return Err(BrainError::failed(
-                NAME,
+                &self.name,
                 format!("{} answered {status}: {detail}", self.url),
             ));
         }
@@ -102,7 +131,7 @@ impl DirectBrain {
         let mut buffer: Vec<u8> = Vec::new();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|e| BrainError::failed(NAME, e))?;
+            let chunk = chunk.map_err(|e| BrainError::failed(&self.name, e))?;
             buffer.extend_from_slice(&chunk);
             while let Some(newline) = buffer.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buffer.drain(..=newline).collect();
@@ -118,7 +147,7 @@ impl DirectBrain {
         }
 
         if full.trim().is_empty() {
-            return Err(BrainError::failed(NAME, "the model returned no text"));
+            return Err(BrainError::failed(&self.name, "the model returned no text"));
         }
         Ok(full)
     }
@@ -141,10 +170,10 @@ pub enum ModelStatus {
 /// chat request fails. This check finds that before the first chat does.
 pub async fn model_status(config: &DirectConfig) -> ModelStatus {
     let url = format!("{}/models", config.base_url.trim_end_matches('/'));
-    let mut http = reqwest::Client::new()
+    let mut http = client_for(&config.base_url)
         .get(&url)
         .timeout(Duration::from_secs(5));
-    if let Some(key) = alwaysbot_core::keys::lookup(&config.api_key_env) {
+    if let Some(key) = api_key(&config.api_key_env) {
         http = authorize(http, &url, &key);
     }
     let response = match http.send().await {
@@ -172,16 +201,56 @@ pub async fn model_status(config: &DirectConfig) -> ModelStatus {
     }
 }
 
-/// Ollama treats a name without a tag as `name:latest`.
-pub(crate) fn same_model(listed: &str, wanted: &str) -> bool {
-    let full = |name: &str| {
-        if name.rsplit('/').next().unwrap_or(name).contains(':') {
-            name.to_string()
-        } else {
-            format!("{name}:latest")
+/// Whether `model` on the `direct` brain's server takes pictures. Ollama
+/// says so itself (`/api/show`, "vision" among its capabilities); for other
+/// servers, or when Ollama does not answer, the model's name decides
+/// (`alwaysbot_core::screenshot::likely_vision`).
+pub async fn sees_images(config: &DirectConfig, model: &str) -> bool {
+    let base = config.base_url.trim_end_matches('/');
+    let root = base.strip_suffix("/v1").unwrap_or(base);
+    let asked = reqwest::Client::new()
+        .post(format!("{root}/api/show"))
+        .timeout(Duration::from_secs(5))
+        .json(&json!({"model": model}))
+        .send()
+        .await;
+    if let Ok(response) = asked {
+        if response.status().is_success() {
+            if let Ok(shown) = response.json::<Value>().await {
+                if let Some(capabilities) = shown["capabilities"].as_array() {
+                    return capabilities.iter().any(|c| c.as_str() == Some("vision"));
+                }
+            }
         }
+    }
+    alwaysbot_core::screenshot::likely_vision(model)
+}
+
+pub(crate) use alwaysbot_core::endpoints::same_model;
+
+/// The key in the variable `name`: from this process's environment, else
+/// from AlwaysBot's `keys.env` (keys saved in the settings window), else
+/// from the Symbiont project's `.env`, so a key is set once and never
+/// written to the configuration. `None` for no variable or an empty one.
+pub(crate) fn api_key(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    alwaysbot_core::keys::lookup(name).or_else(|| alwaysbot_core::symbiont_env::lookup(name, name))
+}
+
+/// An HTTP client for `base_url`. A proxy would carry a request meant for
+/// this computer or the user's own network somewhere else, so only the
+/// cloud goes through one.
+pub(crate) fn client_for(base_url: &str) -> reqwest::Client {
+    let builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(CONNECT_SECONDS));
+    let builder = if Reach::of_url(base_url) == Reach::Cloud {
+        builder
+    } else {
+        builder.no_proxy()
     };
-    listed == wanted || full(listed) == full(wanted)
+    builder.build().unwrap_or_default()
 }
 
 /// Extracts the text of one server-sent event line, if it carries any.
@@ -198,7 +267,7 @@ fn delta_text(line: &str) -> Option<String> {
 #[async_trait]
 impl Brain for DirectBrain {
     fn name(&self) -> &str {
-        NAME
+        &self.name
     }
 
     async fn reply(
@@ -209,7 +278,7 @@ impl Brain for DirectBrain {
         tokio::time::timeout(self.timeout, self.stream(request, sink))
             .await
             .map_err(|_| BrainError::Timeout {
-                brain: NAME.to_string(),
+                brain: self.name.clone(),
                 seconds: self.timeout.as_secs(),
             })?
     }
@@ -302,6 +371,75 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, BrainError::Failed { .. }));
         assert!(error.to_string().contains("model not found"));
+    }
+
+    #[test]
+    fn pictures_go_as_content_parts_to_the_vision_model() {
+        let brain = brain("http://127.0.0.1:1/v1".to_string());
+        let plain = brain.body(&request());
+        assert_eq!(plain["model"], "test-model");
+        assert_eq!(plain["messages"][2]["content"], "hi");
+        let seeing = BrainRequest {
+            images: vec![crate::Image {
+                mime: "image/png".to_string(),
+                base64: "iVBORw==".to_string(),
+            }],
+            vision_model: Some("llava:13b".to_string()),
+            ..request()
+        };
+        let body = brain.body(&seeing);
+        assert_eq!(body["model"], "llava:13b");
+        assert_eq!(
+            body["messages"][2]["content"],
+            json!([
+                {"type": "text", "text": "hi"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}},
+            ])
+        );
+        // The earlier messages stay text.
+        assert_eq!(body["messages"][1]["content"], "earlier");
+        // A vision model is only for requests with pictures.
+        let no_pictures = BrainRequest {
+            vision_model: Some("llava:13b".to_string()),
+            ..request()
+        };
+        assert_eq!(brain.body(&no_pictures)["model"], "test-model");
+    }
+
+    #[tokio::test]
+    async fn ollama_says_whether_a_model_sees() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .and(body_partial_json(json!({"model": "seeing"})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"capabilities": ["completion", "vision"]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .and(body_partial_json(json!({"model": "gemma4:12b"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"capabilities": ["completion"]})),
+            )
+            .mount(&server)
+            .await;
+        let config = DirectConfig {
+            base_url: format!("{}/v1", server.uri()),
+            ..DirectConfig::default()
+        };
+        assert!(sees_images(&config, "seeing").await);
+        // Ollama's word beats the name.
+        assert!(!sees_images(&config, "gemma4:12b").await);
+        // No answer: the name decides.
+        let gone = DirectConfig {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            ..DirectConfig::default()
+        };
+        assert!(sees_images(&gone, "llava:7b").await);
+        assert!(!sees_images(&gone, "qwen3:8b").await);
     }
 
     #[test]

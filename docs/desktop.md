@@ -21,10 +21,20 @@ tricks, driven by the same behavior as the terminal face.
 - Short answers come on a card the face holds up; long ones, such as a
   summary, open on the [Info Sheet](pet-mode.md) next to it.
 - The moon button turns do-not-disturb on and off; the dash hides the window.
+- To make the face larger or smaller, drag the small corner at the bottom
+  right of the head (it shows with the buttons), or hold Ctrl and turn the
+  mouse wheel over the face. The whole face scales, from three quarters of
+  its usual size to two and a half times, and is drawn sharp at every size.
+  With the chat open, the corner at the bottom right of the chat sets its
+  width and height. Double-click either corner for the usual size. Both
+  sizes are remembered (in `face-size` in AlwaysBot's folder).
 - The tray icon brings it back, opens the chat, switches do-not-disturb, the
   microphone and a [private conversation](memory.md#private-conversation),
   finds a model on this computer (the [first start](install.md#first-start)
-  window) and quits.
+  window), asks about a part of your screen
+  ([Clipboard, screen and notifications](context.md); also
+  `alwaysbot-desktop --ask-screen`), gives the [morning brief](brief.md)
+  and quits.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with
@@ -100,7 +110,65 @@ area around them lets clicks through to the window underneath.
 A face that is running can be reached from outside, for key binds and
 scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
 `--show`, `--chat`, `--toggle-pet`, `--toggle-text-only` (or
-`--text-only-on` and `--text-only-off`) and `--quit`. Starting it a second time shows the one that runs.
+`--text-only-on` and `--text-only-off`), `--ask-selection` and `--quit`. Starting it a second time shows the one that runs.
+
+### Ask about selected text
+
+Select some text in any window and press Ctrl+Alt+A
+(`voice.selection_hotkey`, also in the settings under Voice; empty turns it
+off). The bot catches the selected text as if you had dropped it on it and
+offers its choices: summarize it, save it to your notes (with a writable
+notes folder), remember it (when it is short), or type a question about it. Only the selection is read (the "primary selection", what you last
+highlighted), never the clipboard, and nothing goes to a brain until you
+pick what to do. At most 256 KB is read, of which the bot keeps about the
+first 24,000 characters, and a clipboard program that does not answer within
+two seconds is stopped.
+
+It needs a small program to read the selection:
+
+```sh
+sudo apt install wl-clipboard    # Wayland: wl-paste
+sudo apt install xclip           # X11: xclip (xsel works too)
+```
+
+On Wayland the app cannot register the key itself, so bind one in your
+desktop to `alwaysbot-desktop --ask-selection`; on Hyprland:
+
+```ini
+bind = CTRL ALT, A, exec, alwaysbot-desktop --ask-selection
+```
+
+This is untested on Hyprland and other Wayland desktops so far, and
+`wl-paste` reads the selection only on desktops that let it (GNOME may not).
+
+### Start at login
+
+Starting at login is off until you turn it on: **Start at login** in
+Settings (the Bot tab), or from a terminal:
+
+```sh
+alwaysbot autostart on       # or off, or status
+```
+
+Either writes an XDG autostart entry, `~/.config/autostart/alwaysbot.desktop`
+(under `$XDG_CONFIG_HOME` when that is set), which GNOME, KDE Plasma, Xfce,
+Cinnamon, MATE, LXQt and most other desktops start when you log in. It starts
+`alwaysbot-desktop` when that is the installed program, the AppImage file
+itself when you run the AppImage (from Settings, since the AppImage has no
+`alwaysbot` command), and otherwise the program by its full path. Off removes
+the entry. A file of that name you wrote yourself is never replaced or
+removed.
+
+Hyprland and Sway do not read autostart entries. Add a line to your
+configuration instead:
+
+```ini
+# hyprland.conf
+exec-once = alwaysbot-desktop
+```
+
+On Sway, `exec alwaysbot-desktop` in its configuration. Under uwsm, or with
+`dex -a` run from `exec-once`, the autostart entry works too.
 
 On Wayland the desktop, not the app, decides whether the window stays on
 top and whether a global hotkey works; [Wayland](wayland.md) has the window
@@ -120,6 +188,8 @@ work in every chat: the desktop face, the pet, `alwaysbot face` and
 | `/private` | `/incognito` | turns a private conversation on or off; nothing is saved while it is on ([Memory](memory.md#private-conversation)) |
 | `/text` | `/textonly`, `/text-only`, `/typing` | switches to [text-only chat](voice.md#text-only-chat) and back |
 | `/move` | `/trick` | shows off a move: `/move dance`, a character's own such as `/move kick`, or any with no name ([Pet mode](pet-mode.md)) |
+| `/activity` | `/log`, `/done` | opens the [activity log](activity.md): what the bot did for you and which permission allowed it |
+| `/known` | `/aboutme`, `/remembered` | opens what the bot [knows about you](memory.md#what-i-know-about-you), to change or delete |
 | `/help` | `/commands` | lists the commands |
 
 Type `/` in the chat of the desktop face or the pet and a list of the
@@ -159,6 +229,7 @@ face when the chat is closed.
 | Esc | stops a reply that is taking too long, or closes the chat |
 | PgUp / PgDn | scrolls the chat |
 | Ctrl+D | turns do-not-disturb on or off |
+| y, a, n, N | answer a tool that [asks first](permissions.md): yes, always, no, never |
 | Ctrl+C | quits |
 
 Once [voice](voice.md) is set up, the face hears and speaks too: say the wake

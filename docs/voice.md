@@ -35,7 +35,8 @@ Spoken answers are kept as short as the question allows, usually one
 sentence. Sources, links and web addresses are never read out: they stay
 in the chat under the answer, and long answers go on the Info Sheet.
 
-1. **Ears.** Get a Whisper model for speech recognition:
+1. **Ears.** Get a Whisper model for speech recognition (about 150 MB; on a
+   Mac the folder is `~/Library/Application Support/alwaysbot/models`):
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
    curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
@@ -51,7 +52,8 @@ in the chat under the answer, and long answers go on the Info Sheet.
    the face, Ctrl+L in the terminal face, Enter in `alwaysbot listen`, or a
    key bound to `alwaysbot-desktop --talk` (the way to go on
    [Wayland](wayland.md)). Replies appear as text.
-2. **A voice.** Start a Kokoro speech server (see
+2. **A voice.** Start a Kokoro speech server, which runs in Docker and
+   downloads a few GB (see
    [Which voice](#which-voice)), use Piper, or both. For Piper install the
    `piper` program and get a voice (skip both when you only use Kokoro, but
    then the bot is silent whenever the speech server is not running):
@@ -74,6 +76,34 @@ next time they start (or when the settings are saved). To talk without a
 face, run `alwaysbot listen`: say the wake phrase (or press Enter), wait for
 the chime and speak. After each reply the bot keeps listening for a few
 seconds so you can go on without the wake phrase.
+
+## Answering back without the wake word
+
+After the bot has said its answer out loud, it keeps listening for a little
+while (8 seconds by default): the face and the pet show their listening look
+and you just answer back, no "hey Pixel" needed. What you say then is
+handled exactly like a request after the wake word, and that answer opens
+the next window, so a back-and-forth flows by itself. When you stay quiet
+the window closes without a sound and the bot waits for its wake word again.
+
+There is no window
+
+- when the answer was not said out loud: you typed the question, there is
+  no voice, or the bot is muted, on a call, in do-not-disturb or in
+  [text-only chat](#text-only-chat),
+- while a video plays (see [Music and video](#music-and-video)),
+- when you stopped the bot (Esc, the stop button) or talked over it, which
+  starts listening right away anyway.
+
+The microphone opens only once the bot's voice has stopped, and the first
+moment after that is not listened to, so the end of its own voice in the
+room does not count as you. Speech in the window also has to be as loud as
+talking over the bot needs (`talk_over_level`, raised by itself with the
+echo that is left over). The window's length is `follow_up_seconds` under
+`[voice]`, "Listen for an answer" in the settings window (0 turns it off);
+"Keep listening after a reply" (`follow_up` under `[bot]`) turns it off
+too. The same listening without the wake word is used when the bot asks you
+something, such as "Shall I summarize it?" about a file you dropped on it.
 
 ## Talking over the bot
 
@@ -162,6 +192,62 @@ point `url`, `model` and `sample_rate` elsewhere to use any other server that
 speaks the same protocol. If replies come out slowly on your machine, switch
 to Piper.
 
+### Hearing a voice before you pick it
+
+In the settings window, "Preview this voice" under the voice choice says a
+short line ("Hi, I'm Pixel. This is how I sound.") in the voice picked
+there, before you save anything. It plays through the bot's own speakers,
+so it stays quiet, and says why, while the bot is muted, on a call, in
+do-not-disturb or in text-only chat, or while it is busy talking or
+listening. When the voice is missing it says what to install.
+
+## A second language
+
+If you speak two languages, the bot can follow you in both: ask in English
+and it answers in English, ask in German and it answers in German, in a
+German voice. Speech recognition tells the two apart each time you speak
+(only those two are considered), the brain is told which one you used, and
+the answer is said in the voice for that language. Typed messages and the
+wake word stay as they are.
+
+1. Use a Whisper model that knows more than English (no `.en` in its
+   name), for example:
+   ```sh
+   cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+   ```
+   and point `stt_model` at it. With an English-only model the second
+   language is ignored.
+2. Get a Piper voice for the second language from
+   [the Piper voices](https://huggingface.co/rhasspy/piper-voices/tree/main)
+   (each language has a folder; take both the `.onnx` and the `.onnx.json`
+   file). For German:
+   ```sh
+   sudo apt install curl          # if it is missing
+   cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx
+   curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx.json
+   ```
+   It needs the `piper` program from step 2 of [Setting up](#setting-up),
+   also when the bot's usual voice is Kokoro.
+3. Pick "Second language" and "Voice for the second language" in the Voice
+   tab of the settings window (with "Preview this voice" to hear it), or
+   write it in the configuration:
+   ```toml
+   [voice]
+   language = "en"
+   second_language = "de"
+   second_voice = "de_DE-thorsten-medium.onnx"   # a file in models/, or a full path
+   stt_model = "/home/you/.config/alwaysbot/models/ggml-small-q5_1.bin"
+   ```
+
+Without `second_voice` the usual voice says both languages, usually with an
+accent. Telling the languages apart costs a little time for each request,
+one extra pass of the speech model over what you said.
+For now it works in the desktop app; `alwaysbot face` and `alwaysbot listen`
+recognize both languages but do not tell the brain which one you used.
+
+## Text-only chat
 ## Text-only chat
 
 Sometimes you just want to type. Text-only chat turns the audio off both
@@ -257,6 +343,13 @@ The desktop app notices when music or a video plays, and acts on it:
   dialogue do not wake it. Push-to-talk and the button work as always.
 - The pet dances now and then to music and settles down during a video
   (see [pet mode](pet-mode.md#music-and-video)).
+- **Now playing.** While music plays, or a player holds a song paused, the
+  pet's chat shows the song's title and artist with previous, play/pause
+  and next buttons, sent to that player over MPRIS.
+- **Pause the music while you talk.** When it hears its name or the talk
+  key, the music pauses and plays again once the answer is done. A player
+  that does not speak MPRIS is turned down (`wpctl set-volume`) instead and
+  turned back up after. Typed questions leave the music alone.
 
 **How it knows.** Every two seconds it asks the players on the session
 bus (MPRIS, the same thing your desktop's media controls use) whether they
@@ -287,8 +380,9 @@ seconds after it is paused.
 **Privacy.** Only what players already tell every program on your desktop
 is read: that they play, and what they play as far as telling music from
 video goes (the address or file, and whether there is an album). Titles and
-artists are not kept, shown, put in the journal or memory, or given to the
-brain. No sound is recorded or analyzed, and nothing of this leaves your
+artists are not kept, put in the journal or memory, or given to the
+brain; they are shown only in the "now playing" line, and reach the brain
+only if you turn on `share_now_playing` ("what song is this?"). No sound is recorded or analyzed, and nothing of this leaves your
 computer. Your phone's music, shown through KDE Connect, is not counted.
 
 Check what it sees with `alwaysbot media` (once) or `alwaysbot media
@@ -299,6 +393,9 @@ under `[voice]` (the Voice tab) and `[bot]` (the Pet tab):
 |---|---|---|
 | `quiet_during_video` | `true` | "Don't talk over a video" |
 | `stricter_wake_during_media` | `true` | "Harder to wake while music or a video plays" |
+| `pause_music_on_wake` | `true` | "Pause the music while I talk to it" |
+| `now_playing` | `true` | "Show the song under the pet's chat" |
+| `share_now_playing` | `false` | "Tell the brain what's playing": the title and artist go with each question, which may go to a cloud brain |
 | `media_ignore` | `[]` | players never counted, such as `["firefox"]`, matched against the program's name |
 | `pet_music` (`[bot]`) | `true` | the pet dances now and then to music |
 | `pet_video` (`[bot]`) | `true` | the pet settles down to watch a video |

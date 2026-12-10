@@ -37,13 +37,19 @@ tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
 tokio.workspace = true
 uuid.workspace = true
-x11rb = "0.13"
-
+# Where other windows are on X11, and how long since the last mouse or key
+# press there (screen saver extension; no keys are read).
+x11rb = { version = "0.13", features = ["screensaver"] }
+# Native calls: the Wayland layer on Linux, window lists and more on a Mac.
 alwaysbot-layer = { path = "../alwaysbot-layer" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The same GTK the window toolkit uses, for the click-through area.
 gtk = "0.19"
+# Whether the user is idle on Wayland (the compositor's idle notices; no
+# keys are read).
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 
 [dev-dependencies]
 async-trait.workspace = true

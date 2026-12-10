@@ -219,19 +219,36 @@ pub fn sheet_open_link(url: String) -> Result<(), String> {
     if !openable(&url) {
         return Err("Only web addresses open from the sheet.".to_string());
     }
+    hand_to_opener(&url).map_err(|e| format!("Could not open the browser: {e}"))
+}
+
+/// Hands a checked address or path to the desktop's opener, as one
+/// argument, never through a shell.
+fn hand_to_opener(target: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
     std::process::Command::new(opener)
-        .arg(&url)
+        .arg(target)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("Could not open the browser: {e}"))
+}
+
+/// Opens a source line's link to one of the user's notes, from the chat:
+/// in Obsidian for an `obsidian://open` link, otherwise the note itself
+/// with its usual program. Only links that lead to a note file inside a
+/// connected folder open (`notes::sources::open_target`).
+#[tauri::command]
+pub fn open_note_link(url: String) -> Result<(), String> {
+    let paths = alwaysbot_core::paths::Paths::discover().map_err(|e| e.to_string())?;
+    let config = alwaysbot_core::Config::load(&paths.config()).map_err(|e| e.to_string())?;
+    let target = alwaysbot_core::notes::sources::open_target(&url, &config.memory.vaults)?;
+    hand_to_opener(&target).map_err(|e| format!("Could not open the note: {e}"))
 }
 
 #[cfg(test)]

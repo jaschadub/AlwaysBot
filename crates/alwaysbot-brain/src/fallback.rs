@@ -12,6 +12,9 @@ pub struct FallbackBrain {
     /// What the secondary may be sent. Anything but `Everything` is for a
     /// secondary in the cloud behind a primary that is not.
     handoff: CloudFallback,
+    /// Added to the label of an answer the secondary gave, such as
+    /// "Home GPU unavailable".
+    aside: Option<String>,
 }
 
 impl FallbackBrain {
@@ -21,7 +24,14 @@ impl FallbackBrain {
             primary,
             secondary,
             handoff: CloudFallback::Everything,
+            aside: None,
         }
+    }
+
+    /// Says why the secondary answered, on the label of its answers.
+    pub fn with_aside(mut self, aside: impl Into<String>) -> Self {
+        self.aside = Some(aside.into());
+        self
     }
 
     /// Limits what the secondary is sent; see [`CloudFallback`].
@@ -94,7 +104,9 @@ impl Brain for FallbackBrain {
     ) -> Result<Answer, BrainError> {
         match self.primary.answer(request, sink).await {
             Err(unreachable @ BrainError::Unavailable { .. }) => {
-                self.hand_on(request, sink, unreachable).await
+                let mut answer = self.hand_on(request, sink, unreachable).await?;
+                answer.origin.asides.extend(self.aside.clone());
+                Ok(answer)
             }
             other => other,
         }
@@ -189,6 +201,7 @@ mod tests {
                 ..Default::default()
             })),
             self_report: false,
+            ..Default::default()
         }
     }
 

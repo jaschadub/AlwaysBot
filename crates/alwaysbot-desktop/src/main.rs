@@ -1,20 +1,32 @@
 //! AlwaysBot's face as a small window that floats on the desktop and opens
 //! into a chat.
 
+mod brief;
+mod clipboard;
 mod control;
 mod desk;
 mod dropped;
 mod engine;
+mod face_size;
 mod icon;
+mod idle;
 mod mictest;
 mod native;
+mod notices;
+mod outputs;
+mod peek;
 mod pet;
+mod screen;
+mod selection;
 mod services;
 mod settings;
 mod setup;
 mod sheet;
 mod store;
 mod theme;
+mod trust;
+mod updates;
+mod voicepreview;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -32,9 +44,7 @@ use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
 use alwaysbot_core::roam::{Extras, Liveliness};
 
-/// The window with only the face, and with the chat open.
-const FACE_SIZE: (f64, f64) = (240.0, 250.0);
-const CHAT_SIZE: (f64, f64) = (360.0, 600.0);
+use crate::face_size::FaceSize;
 
 /// The way to the engine.
 struct Link(UnboundedSender<Command>);
@@ -94,6 +104,22 @@ fn forget_standing(tool: String) -> Result<(), String> {
         standing.save(&path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+/// A button under the "now playing" line: previous, play/pause or next,
+/// sent to the player that shows there.
+#[tauri::command]
+async fn music_button(button: String) -> Result<(), String> {
+    let button =
+        alwaysbot_audio::player::Control::parse(&button).ok_or("there is no such button")?;
+    let bus = engine::PLAYER_BUS
+        .lock()
+        .ok()
+        .and_then(|bus| bus.clone())
+        .ok_or("no music player is showing")?;
+    tauri::async_runtime::spawn_blocking(move || alwaysbot_audio::player::control(&bus, button))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -229,11 +255,166 @@ fn fix_size(window: &WebviewWindow, (width, height): (f64, f64)) -> tauri::Resul
     window.set_size(LogicalSize::new(width, height))
 }
 
+/// The face window as it is now: the sizes the user chose, whether the chat
+/// is open, the parts of the page that take clicks, and whether its size is
+/// being dragged.
+#[derive(Default)]
+struct FaceWindowState {
+    size: FaceSize,
+    expanded: bool,
+    areas: Vec<Area>,
+    dragging: bool,
+}
+
+struct FaceWindow(std::sync::Mutex<FaceWindowState>);
+
+impl FaceWindow {
+    fn with<T>(&self, change: impl FnOnce(&mut FaceWindowState) -> T) -> T {
+        change(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// The screen the window is on, in logical pixels, when the desktop says.
+fn screen_of(window: &WebviewWindow) -> Option<face_size::Size> {
+    let monitor = window.current_monitor().ok().flatten()?;
+    let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+    Some(face_size::Size::new(size.width, size.height))
+}
+
+/// Gives the window the zoom, size and click areas the state asks for.
+fn apply_face_window(window: &WebviewWindow, state: &FaceWindow) -> Result<(), String> {
+    let (zoom, size, areas) = state.with(|now| {
+        let zoom = now.size.zoom(now.expanded);
+        (zoom, now.size.window(now.expanded), click_region(now, zoom))
+    });
+    window.set_zoom(zoom).map_err(|e| e.to_string())?;
+    fix_size(window, (size.width, size.height)).map_err(|e| e.to_string())?;
+    shape_input(window, areas)
+}
+
+/// The click areas in window pixels. While the size is dragged the whole
+/// window takes the pointer, wherever it goes.
+fn click_region(state: &FaceWindowState, zoom: f64) -> Vec<[f64; 4]> {
+    if state.dragging {
+        return Vec::new();
+    }
+    face_size::zoomed(&state.areas, zoom, |area| {
+        [area.x, area.y, area.width, area.height]
+    })
+}
+
+/// Saves the sizes the user chose; a failure only costs remembering them.
+fn remember_face_size(size: &FaceSize) {
+    if let Ok(paths) = Paths::discover() {
+        if let Err(e) = size.save(&paths.home) {
+            eprintln!("could not remember the window's size: {e}");
+        }
+    }
+}
+
 /// Grows the window for the chat or shrinks it back to the face.
 #[tauri::command]
-fn set_expanded(window: WebviewWindow, expanded: bool) -> Result<(), String> {
-    let size = if expanded { CHAT_SIZE } else { FACE_SIZE };
-    fix_size(&window, size).map_err(|e| e.to_string())
+fn set_expanded(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    expanded: bool,
+) -> Result<(), String> {
+    state.with(|now| {
+        now.expanded = expanded;
+        now.dragging = false;
+    });
+    apply_face_window(&window, &state)
+}
+
+/// What the page needs to know to resize the window.
+#[derive(serde::Serialize)]
+struct FaceSizeView {
+    /// The face's scale, which is also the page's zoom while the chat is
+    /// closed.
+    scale: f64,
+    /// The window's size now, in logical pixels.
+    window: face_size::Size,
+}
+
+#[tauri::command]
+fn face_size(state: State<'_, FaceWindow>) -> FaceSizeView {
+    state.with(|now| FaceSizeView {
+        scale: now.size.scale,
+        window: now.size.window(now.expanded),
+    })
+}
+
+/// The user drags the window's corner: `width` and `height` are where the
+/// corner is, in logical pixels from the window's top left, and none means
+/// the usual size (a double-click). While the chat is closed the face keeps
+/// its shape and only scales; the page is zoomed once they let go, and
+/// until then the window only grows so the page can show the new size.
+/// With the chat open the window takes the size as it is dragged. Returns
+/// the size the face or chat takes, for the page to show.
+#[tauri::command]
+fn resize_face(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    width: Option<f64>,
+    height: Option<f64>,
+    dragging: bool,
+) -> Result<face_size::Size, String> {
+    let screen = screen_of(&window);
+    let wanted = width.zip(height).map(|(w, h)| face_size::Size::new(w, h));
+    let (shown, during) = state.with(|now| {
+        now.dragging = dragging;
+        if now.expanded {
+            let chat = wanted
+                .map(|wanted| face_size::clamp_chat(wanted, screen))
+                .unwrap_or(face_size::CHAT);
+            now.size.chat = chat;
+            return (chat, dragging.then_some(chat));
+        }
+        let scale = wanted
+            .map(|wanted| face_size::scale_for(wanted, screen))
+            .unwrap_or(1.0);
+        let face = FaceSize { scale, ..now.size };
+        let during = dragging.then(|| now.size.face_window().union(face.face_window()));
+        if !dragging {
+            now.size.scale = scale;
+        }
+        (face.face_window(), during)
+    });
+    match during {
+        Some(size) => {
+            fix_size(&window, (size.width, size.height)).map_err(|e| e.to_string())?;
+            shape_input(&window, Vec::new())?;
+        }
+        None => {
+            remember_face_size(&state.with(|now| now.size));
+            apply_face_window(&window, &state)?;
+        }
+    }
+    Ok(shown)
+}
+
+/// Ctrl and the mouse wheel over the face: a tenth larger or smaller per
+/// step.
+#[tauri::command]
+fn zoom_face(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    steps: f64,
+) -> Result<f64, String> {
+    let screen = screen_of(&window);
+    let scale = state.with(|now| {
+        if now.expanded || now.dragging {
+            return None;
+        }
+        now.size.scale = face_size::clamp_scale(now.size.scale + steps * 0.1, screen);
+        Some(now.size.scale)
+    });
+    let Some(scale) = scale else {
+        return Ok(state.with(|now| now.size.scale));
+    };
+    remember_face_size(&state.with(|now| now.size));
+    apply_face_window(&window, &state)?;
+    Ok(scale)
 }
 
 /// A part of the window, in the page's own units.
@@ -247,11 +428,36 @@ struct Area {
 
 /// Says which parts of the window take clicks. Everything else, the
 /// see-through area around the head, lets them through to whatever is
-/// underneath. An empty list means the whole window takes clicks.
+/// underneath. An empty list means the whole window takes clicks. The page
+/// measures in its own units; with the face zoomed they are scaled here, and
+/// again whenever the zoom changes.
 #[tauri::command]
-fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String> {
+fn set_click_areas(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    areas: Vec<Area>,
+) -> Result<(), String> {
+    let region = state.with(|now| {
+        now.areas = areas;
+        click_region(now, now.size.zoom(now.expanded))
+    });
+    shape_input(&window, region)
+}
+
+/// Lets clicks reach the window only in these rectangles (x, y, width,
+/// height in window pixels); none means everywhere.
+fn shape_input(window: &WebviewWindow, areas: Vec<[f64; 4]>) -> Result<(), String> {
+    let areas: Vec<Area> = areas
+        .into_iter()
+        .map(|[x, y, width, height]| Area {
+            x,
+            y,
+            width,
+            height,
+        })
+        .collect();
     let areas = (!areas.is_empty()).then_some(areas);
-    native::set_click_areas(&window, areas).map_err(|e| e.to_string())
+    native::set_click_areas(window, areas).map_err(|e| e.to_string())
 }
 
 /// Light or dark and the accent's tints, as the desktop and the user's
@@ -326,10 +532,11 @@ impl Notices {
 }
 
 const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of its own, so the \
-    hotkey is not active. Bind a key to `alwaysbot-desktop --talk` in your desktop's shortcut \
-    settings instead; it does the same.";
+    hotkeys are not active. Bind keys to `alwaysbot-desktop --talk` and \
+    `alwaysbot-desktop --ask-selection` in your desktop's shortcut settings instead; they do \
+    the same.";
 const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay on top, so \
-    the face cannot keep itself there. docs/wayland.md in the AlwaysBot repository lists \
+    the face cannot keep itself there. https://docs.alwaysbot.org/wayland/ lists \
     the window rules that do it.";
 
 /// What the chat should mention once, such as a hotkey that is not active.
@@ -404,6 +611,7 @@ fn save_settings(
     settings.apply(&mut config)?;
     settings.save_direct_key()?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
+    settings::apply_autostart(settings.autostart)?;
     let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);
@@ -421,6 +629,10 @@ fn save_settings(
         .tell(Input::Extras(pet_extras(&config)));
     app.state::<PetLink>()
         .tell(Input::Magic(config.bot.pet_puff));
+    app.state::<PetLink>()
+        .tell(Input::Placement(config.pet.clone()));
+    app.state::<PetLink>()
+        .tell(Input::Gestures(config.bot.pet_gestures));
     Ok(switched)
 }
 
@@ -432,10 +644,43 @@ fn mic_test(link: State<'_, Link>) {
     link.tell(Command::MicTest(true));
 }
 
+/// Asks the server typed in the settings window for its models, with the
+/// key variable already saved for the server, if any.
+#[tauri::command]
+async fn server_test(address: String) -> Result<settings::ServerFound, String> {
+    let (_, config) = load_config()?;
+    settings::test_server(&address, &config.brain.server.api_key_env).await
+}
+
 /// Ends the microphone test at once.
 #[tauri::command]
 fn mic_test_stop(link: State<'_, Link>) {
     link.tell(Command::MicTest(false));
+}
+
+/// Says a short line in the voice picked in the settings window, without
+/// saving anything; `second` tries the second language's voice. The
+/// engine answers with `voice-preview` once it played it or could not.
+#[tauri::command]
+async fn preview_voice(
+    link: State<'_, Link>,
+    settings: Settings,
+    second: bool,
+) -> Result<(), String> {
+    use voicepreview::Which;
+    let which = if second { Which::Second } else { Which::Usual };
+    let (paths, config) = load_config()?;
+    if let Some(why) = voicepreview::refusal(&paths, &settings, which) {
+        return Err(why);
+    }
+    let (config, line) = voicepreview::planned(&config, &settings, which)?;
+    let audio = tauri::async_runtime::spawn_blocking(move || {
+        voicepreview::make(&paths, &config, which, &line)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    link.tell(Command::PreviewVoice(audio));
+    Ok(())
 }
 
 #[tauri::command]
@@ -582,6 +827,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
             let _ = window.show();
         }
         remember(false);
+        let _ = app.emit("pet-mode", false);
         return;
     }
     let title = load_config()
@@ -597,6 +843,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.show();
         }
+        let _ = handle.emit("pet-mode", false);
         let text = format!("pet mode is not available here: {reason}");
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
@@ -611,6 +858,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
                 let _ = window.hide();
             }
             remember(true);
+            let _ = app.emit("pet-mode", true);
         }
         Err(reason) => failed(reason),
     }
@@ -619,6 +867,12 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
 #[tauri::command]
 fn set_pet(app: AppHandle, on: bool) {
     set_pet_mode(&app, on);
+}
+
+/// Whether the bot is a pet right now, for the switch in the settings.
+#[tauri::command]
+fn pet_mode(app: AppHandle) -> bool {
+    in_pet_mode(&app)
 }
 
 fn show_or_hide(app: &AppHandle) {
@@ -673,13 +927,24 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
+    let activity = MenuItem::with_id(app, "activity", "What I did…", true, None::<&str>)?;
+    let known = MenuItem::with_id(app, "known", "What I know about you…", true, None::<&str>)?;
+    let screen = MenuItem::with_id(
+        app,
+        "ask_screen",
+        "Ask about a screen region…",
+        true,
+        None::<&str>,
+    )?;
+    let brief = MenuItem::with_id(app, "brief", "Morning brief", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Pick who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &dnd, &mute, &text_only, &private, &pet, &settings, &setup, &quit,
+            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &activity,
+            &known, &settings, &setup, &quit,
         ],
     )?;
 
@@ -697,6 +962,10 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
                 .state::<Link>()
                 .tell(Command::Send("/private".to_string())),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
+            "activity" => trust::open(app, trust::View::Activity),
+            "known" => trust::open(app, trust::View::Known),
+            "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
+            "brief" => app.state::<Link>().tell(Command::Brief { asked: true }),
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
@@ -717,42 +986,77 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Makes the bot listen when the hotkey is pressed in any window. Returns
-/// why the hotkey is not active when it could not be had; that is no reason
-/// not to start, but the user is told.
-fn hotkey(app: &tauri::App, keys: &str, wayland: bool) -> Option<String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+/// Registers the global hotkeys: `talk` makes the bot listen, `ask` hands
+/// it the selected text. Returns why a hotkey is not active when it could
+/// not be had; that is no reason not to start, but the user is told.
+fn hotkeys(app: &tauri::App, talk: &str, ask: &str, wayland: bool) -> Option<String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-    let keys = keys.trim();
-    if keys.is_empty() {
+    let talk = talk.trim();
+    let ask = ask.trim();
+    if talk.is_empty() && ask.is_empty() {
         return None;
     }
     if wayland {
         // Registering would report success and then never fire.
         return Some(WAYLAND_HOTKEY.to_string());
     }
+    let ask_keys: Option<Shortcut> = ask.parse().ok();
     let plugin = tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
+        .with_handler(move |app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            if ask_keys.as_ref() == Some(shortcut) {
+                ask_about_selection(app);
+            } else {
                 app.state::<Link>().tell(Command::Talk);
             }
         })
         .build();
-    app.handle()
-        .plugin(plugin)
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
-            app.global_shortcut()
-                .register(keys)
-                .map_err(|e| e.to_string())
-        })
-        .err()
-        .map(|e| {
-            format!(
+    if let Err(e) = app.handle().plugin(plugin) {
+        return Some(format!("The hotkeys are not active: {e}."));
+    }
+    let mut problems = Vec::new();
+    for (keys, flag) in [(talk, "--talk"), (ask, "--ask-selection")] {
+        if keys.is_empty() {
+            continue;
+        }
+        if let Err(e) = app.global_shortcut().register(keys) {
+            problems.push(format!(
                 "The hotkey {keys} is not active: {e}. Choose another one, or bind a key to \
-                 `alwaysbot-desktop --talk` in your desktop's shortcut settings."
-            )
-        })
+                 `alwaysbot-desktop {flag}` in your desktop's shortcut settings."
+            ));
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join(" "))
+}
+
+/// Hands the text selected in any window to the bot, which catches it as
+/// if it were dropped on it and offers what it can do with it. Reading
+/// runs on its own thread: the clipboard program may take a moment.
+fn ask_about_selection(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        use alwaysbot_core::handed::{Handed, Kind};
+        let wayland = control::on_wayland();
+        let caught = selection::read(wayland)
+            .map_err(|failed| failed.explain(wayland))
+            .and_then(|text| Handed::new(Kind::Text, &text).map_err(|e| e.to_string()));
+        match caught {
+            Ok(item) => {
+                if !in_pet_mode(&app) {
+                    if let Some(window) = bot_window(&app) {
+                        let _ = window.show();
+                    }
+                }
+                app.state::<Link>().tell(Command::Catch(item));
+            }
+            Err(text) => {
+                let _ = app.emit("chat", engine::ChatEvent::Note { text });
+            }
+        }
+    });
 }
 
 /// Quits: the pet vanishes in a puff of smoke while the engine saves the
@@ -786,7 +1090,9 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::TextOnlyOn => app.state::<Link>().tell(Command::TextOnly(Some(true))),
         Signal::TextOnlyOff => app.state::<Link>().tell(Command::TextOnly(Some(false))),
         Signal::ToggleTextOnly => app.state::<Link>().tell(Command::TextOnly(None)),
+        Signal::AskScreen => app.state::<Link>().tell(Command::AskScreen),
         Signal::Quit => quit_app(app),
+        Signal::AskSelection => ask_about_selection(app),
     }
 }
 
@@ -823,6 +1129,7 @@ fn main() {
         .setup(move |app| {
             native::prepare_app(app);
             let paths = Paths::discover()?;
+            let face_home = paths.home.clone();
             let first_run = Config::is_first_run(&paths.config());
             let (config, unknown) = Config::load_reporting(&paths.config())?;
             for key in unknown {
@@ -835,6 +1142,7 @@ fn main() {
             app.manage(sheet::Sheet::default());
             let name = config.bot.name.clone();
             let keys = config.voice.hotkey.clone();
+            let ask_keys = config.voice.selection_hotkey.clone();
 
             // Requests from `alwaysbot-desktop --talk` and the like. A
             // face that already runs is shown instead of starting twice.
@@ -854,6 +1162,9 @@ fn main() {
 
             let (commands_in, commands) = unbounded_channel();
             app.manage(Link(commands_in));
+            updates::watch(app.handle().clone());
+            let handle = app.handle().clone();
+            brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
@@ -869,6 +1180,10 @@ fn main() {
                 .tell(Input::Extras(pet_extras(&config)));
             app.state::<PetLink>()
                 .tell(Input::Magic(config.bot.pet_puff));
+            app.state::<PetLink>()
+                .tell(Input::Placement(config.pet.clone()));
+            app.state::<PetLink>()
+                .tell(Input::Gestures(config.bot.pet_gestures));
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -883,6 +1198,7 @@ fn main() {
                                 mood: view.mood,
                                 music: view.dance_to_music,
                                 video: view.watching_video,
+                                playing: view.media_playing,
                             });
                             let _ = handle.emit("face", view);
                         }
@@ -912,6 +1228,10 @@ fn main() {
                         Update::MicHeard(outcome) => {
                             let _ = handle.emit_to("settings", "mic-heard", outcome);
                         }
+                        Update::Show(view) => trust::open(&handle, view),
+                        Update::VoicePreview(refused) => {
+                            let _ = handle.emit_to("settings", "voice-preview", refused);
+                        }
                         Update::Stopped => {
                             let _ = std::fs::remove_file(&socket);
                             handle.state::<PetLink>().wait_until_gone();
@@ -921,14 +1241,18 @@ fn main() {
                 });
             });
 
+            app.manage(FaceWindow(std::sync::Mutex::new(FaceWindowState {
+                size: FaceSize::load(&face_home),
+                ..FaceWindowState::default()
+            })));
             if let Some(window) = main_window(app.handle()) {
                 let _ = window.set_title(&name);
-                let _ = fix_size(&window, FACE_SIZE);
+                let _ = apply_face_window(&window, &app.state::<FaceWindow>());
             }
             tray(app, &name)?;
             let wayland = control::on_wayland();
             let notices = Notices {
-                hotkey: hotkey(app, &keys, wayland),
+                hotkey: hotkeys(app, &keys, &ask_keys, wayland),
                 window: wayland.then(|| WAYLAND_WINDOW.to_string()),
             };
             for line in notices.lines() {
@@ -968,8 +1292,10 @@ fn main() {
             sheet::sheet_pin,
             sheet::sheet_save,
             sheet::sheet_open_link,
+            sheet::open_note_link,
             chat_commands,
             answer,
+            music_button,
             cancel,
             talk,
             toggle_mute,
@@ -978,6 +1304,9 @@ fn main() {
             composing,
             refresh,
             set_expanded,
+            face_size,
+            resize_face,
+            zoom_face,
             set_click_areas,
             startup_notes,
             hide,
@@ -985,6 +1314,8 @@ fn main() {
             save_settings,
             mic_test,
             mic_test_stop,
+            preview_voice,
+            server_test,
             open_settings,
             setup_scan,
             setup_download,
@@ -995,10 +1326,13 @@ fn main() {
             setup_finish,
             open_setup,
             set_pet,
+            pet_mode,
             pet::pet_grab,
             pet::pet_hold_small,
             pet::pet_log,
             pet::pet_carry,
+            pet::pet_hover,
+            pet::pet_poke,
             pet::pet_drop,
             pet::pet_panel,
             pet::pet_ready,
@@ -1007,13 +1341,24 @@ fn main() {
             pet::pet_chat_height,
             pet::pet_chat_height_saved,
             pet::character,
+            pet::pet_outputs,
             store::store_list,
             store::store_picture,
             store::store_try,
             store::store_add,
             store::store_remove,
             current_look,
-            preview_look
+            preview_look,
+            trust::open_trust,
+            trust::activity_list,
+            trust::activity_clear,
+            trust::known_list,
+            trust::known_edit,
+            trust::known_delete,
+            trust::backup_now,
+            updates::update_status,
+            updates::update_check_now,
+            updates::update_download
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

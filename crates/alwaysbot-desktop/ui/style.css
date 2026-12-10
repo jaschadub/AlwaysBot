@@ -513,6 +513,60 @@ input:focus-visible {
   color: var(--text);
 }
 
+/* The corner that resizes the window (resize.js): on the face it scales the
+   whole face and shows with the buttons; on the open chat it sets the
+   chat's width and height. Three short diagonal lines, as on a window. */
+.resize {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.55;
+  background: linear-gradient(
+    135deg,
+    transparent 0 46%,
+    var(--dim) 46% 54%,
+    transparent 54% 64%,
+    var(--dim) 64% 72%,
+    transparent 72% 82%,
+    var(--dim) 82% 90%,
+    transparent 90%
+  );
+  transition: opacity 0.15s;
+}
+.resize:hover,
+#app.resizing .resize {
+  opacity: 1;
+}
+#face-grip {
+  display: none;
+}
+#app.collapsed.controls #face-grip,
+#app.collapsed.resizing #face-grip {
+  display: block;
+}
+#chat-grip {
+  right: 2px;
+  bottom: 2px;
+  width: 11px;
+  height: 11px;
+}
+/* While the face is dragged it is shown scaled from the window's corner;
+   the page is zoomed for real once the pointer is let go. */
+#app.resizing {
+  transform-origin: 0 0;
+}
+#app.resizing,
+#app.resizing * {
+  cursor: nwse-resize !important;
+  user-select: none;
+}
+
 /* The last answer, shown while the chat is closed. A long answer does not
    fit in three lines: the bubble scrolls (it follows the newest words, and
    the wheel goes back to the start), a fade at the top says there is more,
@@ -563,6 +617,7 @@ input:focus-visible {
 }
 
 #chat {
+  position: relative;
   display: none;
   flex: 1;
   min-height: 0;
@@ -677,7 +732,8 @@ input:focus-visible {
   color: var(--text);
   font: inherit;
 }
-#settings {
+#settings,
+#trust {
   flex: none;
   width: 36px;
   padding: 0;
@@ -688,7 +744,8 @@ input:focus-visible {
   font-size: 16px;
   cursor: pointer;
 }
-#settings:hover {
+#settings:hover,
+#trust:hover {
   color: var(--text);
 }
 #send {
@@ -745,7 +802,8 @@ input:focus-visible {
   background: #e7e9ef;
 }
 :root[data-theme="light"] #input,
-:root[data-theme="light"] #settings {
+:root[data-theme="light"] #settings,
+:root[data-theme="light"] #trust {
   border-color: #cfd3dc;
 }
 :root[data-theme="light"] #input {
@@ -1217,4 +1275,27 @@ input:focus-visible {
 #bubble pre {
   overflow-x: auto;
   white-space: pre;
+}
+
+/* The countdown of a running timer, beside the head. */
+.timer-chip {
+  position: absolute;
+  z-index: 5;
+  top: 4px;
+  right: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  font: 600 12px/1.6 ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+.timer-chip[hidden] {
+  display: none;
+}
+.timer-chip .more {
+  opacity: 0.7;
 }

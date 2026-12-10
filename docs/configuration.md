@@ -17,6 +17,20 @@ base_url = "http://127.0.0.1:11434/v1"
 model = "gemma4:12b"
 api_key_env = ""        # name of the environment variable holding an API key
 
+[brain.server]          # your own server; `alwaysbot server use <address>` writes it
+on = true               # off: the model in [brain.direct] answers, and the address stays
+base_url = "http://192.168.1.20:11434/v1"
+model = "qwen3.8:27b"
+api_key_env = ""
+
+[brain.agent]           # a personal agent; `alwaysbot brain set openclaw|hermes` writes it
+on = false
+preset = "openclaw"     # or "hermes"
+base_url = "http://127.0.0.1:18789/v1"
+model = "openclaw/default"
+api_key_env = "OPENCLAW_GATEWAY_TOKEN"
+send_memory = false     # true also sends what the bot remembers and matching notes
+
 [brain.claude_code]
 model = "haiku"         # "" leaves it to the agent; a command may place it with {model}
 folder = "~"            # where the agent starts; it uses your own permissions for that folder
@@ -25,6 +39,12 @@ folder = "~"            # where the agent starts; it uses your own permissions f
 A coding agent acts with the permissions you gave it yourself, read from
 its settings for `folder` (your home folder when left out); see
 [What a coding agent may do](brains.md#what-a-coding-agent-may-do).
+
+While `[brain.agent]` is on, the `direct` brain answers with the agent;
+otherwise, while `[brain.server]` is on, with your server, and the model in
+`[brain.direct]` stands in when the server cannot be reached. See
+[Your own server](brains.md#your-own-server) and
+[A personal agent](brains.md#a-personal-agent).
 
 A fallback is only used when the main brain cannot be reached at all. A request
 that Symbiont refused is never retried on another brain.
@@ -46,6 +66,97 @@ cloud model:
 [brain.symbiont]
 reach = "cloud"
 ```
+
+Voice settings live under `[voice]`; most of them are in the settings
+window and explained on the [voice](voice.md) page:
+
+```toml
+[voice]
+follow_up_seconds = 8   # listen after a spoken answer, no wake word needed; 0 turns it off
+second_language = "de"  # optional: a second language you speak; empty or left out for none
+second_voice = "de_DE-thorsten-medium.onnx"   # Piper voice for it, in models/ or a full path
+```
+
+See [Answering back without the wake word](voice.md#answering-back-without-the-wake-word)
+and [A second language](voice.md#a-second-language), which also says how to
+download a Piper voice for it.
+
+Help with what you copied, questions about your screen and noticing
+notifications each have a section; see
+[Clipboard, screen and notifications](context.md#configuration):
+
+```toml
+[clipboard]
+enabled = true          # asks before every read unless you said always
+
+[screenshot]
+enabled = true          # asks every time
+vision_model = ""       # a model for pictures on the direct brain's server
+ocr = true              # tesseract for brains that cannot see pictures
+
+[notifications]
+enabled = false
+ignore = ["Spotify"]    # programs never looked at
+only = []               # when set, only these programs
+keep_minutes = 30       # kept in memory only, this long
+```
+
+## Updates
+
+```toml
+[updates]
+check = true            # look for a newer release once a day
+channel = "beta"        # "beta" includes pre-releases; "stable" only stable releases
+```
+
+With `check` on, AlwaysBot contacts **api.github.com** at most once a day:
+one plain request for the list of releases, carrying nothing but the header
+`User-Agent: AlwaysBot/<version>`. It keeps only when it last looked and the
+newest version it saw, in `update.json` in its folder. Set `check = false`
+(or untick "Look for a newer version once a day" on the settings window's
+Privacy tab) and it never looks by itself; `alwaysbot update check` still
+looks when you ask. `channel` defaults to `beta` on a beta build and
+`stable` on a stable one. See [Updates](install.md#updates).
+
+## Morning brief
+
+```toml
+[brief]
+enabled = false         # give the brief by itself; off by default, it reads calendar and mail
+time = "08:00"          # this computer's clock, 24 hours
+days = ["mon", "tue", "wed", "thu", "fri"]   # mon to sun
+location = ""           # place for the weather; empty uses [bot] location
+calendar_tool = ""      # a turned-on MCP tool listing today's events, such as "mcp_calendar_today"
+calendar_arguments = "" # fixed arguments for it: one JSON object, or empty
+mail_tool = ""          # a turned-on MCP tool listing unread mail, such as "mcp_mailspring_list_unread"
+mail_arguments = ""     # fixed arguments for it: one JSON object, or empty
+
+[brief.sources]         # each part can be turned off
+calendar = true         # today's events, from calendar_tool
+weather = true          # contacts api.open-meteo.com with the place
+reminders = true        # reminders, alarms and timers due today
+mail = true             # unread count and the newest senders, from mail_tool
+```
+
+The tools are ones turned on with `alwaysbot mcp enable` (see [Programs on
+your computer, through MCP](tools.md#programs-on-your-computer-through-mcp));
+the brief calls them itself, on this computer, read only and with a time
+limit. An empty tool leaves that part out.
+
+The section is left out of the file while it has these defaults. The
+sources apply to "brief me" and `alwaysbot brief` too. See
+[Morning brief](brief.md).
+
+## Where the pet lives
+
+```toml
+[pet]
+monitor = "follow"      # "follow", "primary", or a monitor's name such as "DP-1"
+workspace = "follow"    # "follow" (every workspace) or "stay" (one workspace)
+```
+
+Both work on Hyprland; on other desktops the pet stays where the desktop put
+it. See [Pet mode](pet-mode.md#monitors-and-workspaces).
 
 `alwaysbot init` or the desktop's [first start](install.md#first-start) writes this file, the desktop settings window edits the
 settings people change most, and `alwaysbot doctor` checks it. The pages on

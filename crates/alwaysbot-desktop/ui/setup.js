@@ -218,6 +218,25 @@
     const choice = picked();
     tryIt.disabled = !choice || choice.brain !== "direct" || downloading || checking;
     save.disabled = !choice || downloading || checking;
+    // A greyed-out button alone does not say what is missing.
+    if (!status.classList.contains("bad")) {
+      say(save.disabled && !downloading && !checking ? missingStep() : "");
+    }
+  }
+
+  // What still stands between the user and Start chatting.
+  function missingStep() {
+    if (!page) return "";
+    const kind = source();
+    if (kind === "local") {
+      return "Pick a model first, or choose an API key or a coding agent above.";
+    }
+    if (kind === "cloud") {
+      const s = currentService();
+      if (s && !s.has_key) return "Paste your key and press Check key first.";
+      return "Pick a model first.";
+    }
+    return "Install a coding agent first, or choose another way above.";
   }
 
   async function scan(quiet = false) {

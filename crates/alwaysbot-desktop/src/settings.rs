@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use alwaysbot_core::character;
-use alwaysbot_core::config::{BrainKind, CloudFallback, Config, DirectConfig, VoiceEngine};
+use alwaysbot_core::config::{
+    validate_model, BrainConfig, BrainKind, CloudFallback, Config, DirectConfig, VoiceEngine,
+};
 use alwaysbot_core::dnd::QuietHours;
+use alwaysbot_core::endpoints::{self, AgentPreset, DirectTarget};
 use alwaysbot_core::keys::{self, CloudProvider};
 use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
@@ -25,6 +28,10 @@ pub struct Settings {
     pub location: String,
     /// Keep listening after a reply.
     pub follow_up: bool,
+    /// How long it listens after a spoken reply, in seconds; 0 for not at
+    /// all.
+    #[serde(default = "usual_follow_up")]
+    pub follow_up_seconds: f32,
     pub brain: String,
     /// The brain to try when the main one is not running; empty for none.
     pub fallback: String,
@@ -39,6 +46,15 @@ pub struct Settings {
     /// saved one. Never read back from the configuration.
     #[serde(default)]
     pub direct_key: String,
+    /// The user's own server, used while `brain` is `my-server`.
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub server_model: String,
+    /// The personal agent's model name (OpenClaw's agent), used while
+    /// `brain` is `openclaw` or `hermes`.
+    #[serde(default)]
+    pub agent_model: String,
     /// The model each coding agent brain asks for; empty for the agent's
     /// own default.
     #[serde(default)]
@@ -59,6 +75,12 @@ pub struct Settings {
     pub microphone: String,
     pub speakers: String,
     pub language: String,
+    /// A second language the user speaks; empty for none.
+    #[serde(default)]
+    pub second_language: String,
+    /// The Piper voice for the second language; empty for the usual voice.
+    #[serde(default)]
+    pub second_voice: String,
     pub wake_threshold: f32,
     /// How long a pause ends what the user says, in seconds.
     pub pause_seconds: f32,
@@ -80,7 +102,19 @@ pub struct Settings {
     /// A surer wake word while music or a video plays.
     #[serde(default = "on")]
     pub stricter_wake_during_media: bool,
+    /// Pause the music while it listens and answers.
+    #[serde(default = "on")]
+    pub pause_music_on_wake: bool,
+    /// The song and its buttons under the pet's chat.
+    #[serde(default = "on")]
+    pub now_playing: bool,
+    /// Tell the brain what plays.
+    #[serde(default)]
+    pub share_now_playing: bool,
     pub hotkey: String,
+    /// The key that hands the selected text to the bot.
+    #[serde(default)]
+    pub selection_hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
     /// The pet's character pack.
@@ -111,6 +145,9 @@ pub struct Settings {
     /// The pet settles down to watch while a video plays.
     #[serde(default = "on")]
     pub pet_video: bool,
+    /// Touch commands: stroke, poke, shake to stop, flick away, tuck in.
+    #[serde(default = "on")]
+    pub pet_gestures: bool,
     /// Long answers open on the Info Sheet.
     #[serde(default = "on")]
     pub info_sheet: bool,
@@ -123,11 +160,77 @@ pub struct Settings {
     /// The chat's accent: a preset's name or `character`.
     #[serde(default = "character_accent")]
     pub accent: String,
+    /// Clipboard help ("explain what I copied"); it asks before reading.
+    #[serde(default = "on")]
+    pub clipboard_help: bool,
+    /// Screenshot questions ("what is this error?"); each one asks first.
+    #[serde(default = "on")]
+    pub screen_questions: bool,
+    /// A model for pictures on the direct brain's server; empty for its
+    /// own.
+    #[serde(default)]
+    pub vision_model: String,
+    /// Notice desktop notifications.
+    #[serde(default)]
+    pub notifications: bool,
+    /// Programs whose notifications are never looked at, comma separated.
+    #[serde(default)]
+    pub notification_ignore: String,
+    /// Which monitor the pet lives on: `follow`, `primary` or a name.
+    #[serde(default = "follow")]
+    pub pet_monitor: String,
+    /// `follow` (every workspace) or `stay` (one workspace).
+    #[serde(default = "follow")]
+    pub pet_workspace: String,
+    /// Look for a newer release once a day.
+    #[serde(default = "on")]
+    pub updates_check: bool,
+    /// `beta` or `stable`.
+    #[serde(default = "usual_channel")]
+    pub updates_channel: String,
+    /// The morning brief (`[brief]`): on, when, which days (comma
+    /// separated), what goes in, and the place for the weather.
+    #[serde(default)]
+    pub brief_enabled: bool,
+    #[serde(default = "brief_time")]
+    pub brief_time: String,
+    #[serde(default = "brief_days")]
+    pub brief_days: String,
+    #[serde(default = "on")]
+    pub brief_calendar: bool,
+    #[serde(default = "on")]
+    pub brief_weather: bool,
+    #[serde(default = "on")]
+    pub brief_reminders: bool,
+    #[serde(default = "on")]
+    pub brief_mail: bool,
+    #[serde(default)]
+    pub brief_location: String,
+    /// The tools of programs on this computer (MCP) that list today's
+    /// events and unread mail, by name; empty for none.
+    #[serde(default)]
+    pub brief_calendar_tool: String,
+    #[serde(default)]
+    pub brief_mail_tool: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+    /// Start at login: AlwaysBot's XDG autostart entry. Not part of the
+    /// configuration file.
+    #[serde(default)]
+    pub autostart: bool,
+}
+
+fn brief_time() -> String {
+    alwaysbot_core::brief::BriefConfig::default().time
+}
+
+fn brief_days() -> String {
+    alwaysbot_core::brief::BriefConfig::default()
+        .days
+        .join(", ")
 }
 
 fn system() -> String {
@@ -144,6 +247,22 @@ fn character_accent() -> String {
 
 fn on() -> bool {
     true
+}
+
+fn usual_follow_up() -> f32 {
+    alwaysbot_core::config::VoiceConfig::default().follow_up_seconds
+}
+
+/// The longest follow-up window the settings window offers.
+const MAX_FOLLOW_UP_SECONDS: f32 = 30.0;
+fn follow() -> String {
+    "follow".to_string()
+}
+
+fn usual_channel() -> String {
+    alwaysbot_core::update::Channel::default()
+        .as_str()
+        .to_string()
 }
 
 fn usual_liveliness() -> u8 {
@@ -214,6 +333,10 @@ pub struct Choices {
     pub themes: Vec<Choice>,
     pub pet_sizes: Vec<Choice>,
     pub accents: Vec<AccentChoice>,
+    /// What can answer: the brains, then the user's own server and the
+    /// personal agents, which the `direct` brain talks to.
+    pub main_brains: Vec<&'static str>,
+    /// What can stand in when the main brain is not running.
     pub brains: Vec<&'static str>,
     /// Models offered for each coding agent brain. Others can be typed in.
     pub claude_code_models: Vec<Choice>,
@@ -234,6 +357,11 @@ pub struct Choices {
     /// by the system default on saving, and why.
     pub device_notice: Option<String>,
     pub languages: Vec<Choice>,
+    /// The second language: none, or one of the languages.
+    pub second_languages: Vec<Choice>,
+    /// Piper voices for the second language; the first entry is the usual
+    /// voice.
+    pub second_voices: Vec<Choice>,
     /// The permissions presets; empty when there is no Symbiont project.
     pub permissions: Vec<Choice>,
     /// The character packs: built-in ones, then the user's.
@@ -261,6 +389,17 @@ fn offered_brains(config: &Config) -> Vec<&'static str> {
         .filter(|kind| **kind != BrainKind::Symbiont || cfg!(target_os = "linux") || in_use)
         .map(|kind| kind.as_str())
         .collect()
+}
+
+/// The brain picker's value for the user's own server.
+pub const MY_SERVER: &str = "my-server";
+
+/// What the brain picker offers.
+fn main_brains(config: &Config) -> Vec<&'static str> {
+    let mut brains = offered_brains(config);
+    brains.push(MY_SERVER);
+    brains.extend(AgentPreset::ALL.iter().map(|preset| preset.as_str()));
+    brains
 }
 
 /// The models offered for a coding agent.
@@ -501,6 +640,28 @@ fn language_choices(current: &str) -> Vec<Choice> {
     with_current(choices, current, || current.to_string())
 }
 
+fn second_language_choices(current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", "None")];
+    choices.extend(
+        language_choices(current)
+            .into_iter()
+            .filter(|c| !c.value.is_empty()),
+    );
+    choices
+}
+
+/// Voices for the second language: the usual one, then each Piper voice
+/// found, by its file name so the configuration stays short.
+fn second_voice_choices(found: Vec<PathBuf>, current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", "The usual voice")];
+    for file in found {
+        if let Some(name) = file.file_name() {
+            choices.push(Choice::new(name.to_string_lossy(), piper_label(&file)));
+        }
+    }
+    with_current(choices, current, || piper_label(Path::new(current)))
+}
+
 fn permission_choices(project: &Path) -> Vec<Choice> {
     if !project.join("symbiont.toml").exists() {
         return Vec::new();
@@ -521,6 +682,37 @@ fn permission_choices(project: &Path) -> Vec<Choice> {
     with_current(choices, current, || {
         "Your own policy (policies/alwaysbot.cedar was edited)".to_string()
     })
+}
+
+/// Writes or removes the autostart entry in `folder` so that it matches
+/// `wanted`; `program` is what the entry starts. Says whether it changed
+/// anything. An entry AlwaysBot did not write is left alone.
+pub fn apply_autostart_in(folder: &Path, wanted: bool, program: &Path) -> Result<bool, String> {
+    use alwaysbot_core::autostart::{self, Status};
+    match (wanted, autostart::status(folder)) {
+        (true, Status::On { .. }) | (false, Status::Off | Status::Other) => Ok(false),
+        (true, _) => autostart::enable(folder, program)
+            .map(|()| true)
+            .map_err(|e| format!("could not set up starting at login: {e}")),
+        (false, Status::On { .. }) => {
+            autostart::disable(folder).map_err(|e| format!("could not stop starting at login: {e}"))
+        }
+    }
+}
+
+/// [`apply_autostart_in`] for this user, starting this program (or the
+/// AppImage it runs from).
+pub fn apply_autostart(wanted: bool) -> Result<bool, String> {
+    let folder = alwaysbot_core::autostart::folder()
+        .ok_or(alwaysbot_core::autostart::unsupported().unwrap_or(
+            "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
+        ))?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    apply_autostart_in(
+        &folder,
+        wanted,
+        &alwaysbot_core::autostart::program_for(&exe),
+    )
 }
 
 /// The permissions in the Symbiont project, as the picker names them.
@@ -680,6 +872,7 @@ impl Choices {
                 Choice::new("dark", "Dark"),
             ],
             accents: accent_choices(),
+            main_brains: main_brains(config),
             brains: offered_brains(config),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
@@ -715,6 +908,15 @@ impl Choices {
                 .and_then(|server| card_notice(server, voice)),
             sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
+            second_languages: second_language_choices(&voice.second_language),
+            second_voices: second_voice_choices(
+                onnx_files(&paths.home.join("models")),
+                &voice
+                    .second_voice
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
             permissions: permission_choices(&paths.symbiont()),
             characters: characters.choices,
             character_details: characters.details,
@@ -781,7 +983,12 @@ impl Settings {
             easter_eggs: config.bot.easter_eggs,
             location: config.bot.location.clone(),
             follow_up: config.bot.follow_up,
-            brain: config.brain.kind.as_str().to_string(),
+            follow_up_seconds: config.voice.follow_up_seconds,
+            brain: match (config.brain.kind, config.brain.direct_target()) {
+                (BrainKind::Direct, DirectTarget::MyServer) => MY_SERVER.to_string(),
+                (BrainKind::Direct, DirectTarget::Agent(preset)) => preset.as_str().to_string(),
+                (kind, _) => kind.as_str().to_string(),
+            },
             fallback: config
                 .brain
                 .fallback
@@ -791,6 +998,9 @@ impl Settings {
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
             direct_key: String::new(),
+            server_url: config.brain.server.base_url.clone(),
+            server_model: config.brain.server.model.clone(),
+            agent_model: config.brain.agent.model.clone(),
             claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
             codex_model: config.brain.model(BrainKind::Codex).to_string(),
             cursor_model: config.brain.model(BrainKind::Cursor).to_string(),
@@ -805,6 +1015,13 @@ impl Settings {
             microphone: config.voice.input_device.clone().unwrap_or_default(),
             speakers: config.voice.output_device.clone().unwrap_or_default(),
             language: config.voice.language.clone(),
+            second_language: config.voice.second_language.clone(),
+            second_voice: config
+                .voice
+                .second_voice
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             wake_threshold: config.voice.wake_threshold,
             pause_seconds: config.voice.silence_seconds,
             quick_finish: config.voice.quick_finish,
@@ -814,8 +1031,12 @@ impl Settings {
             mute_during_calls: config.voice.mute_during_calls,
             quiet_during_video: config.voice.quiet_during_video,
             stricter_wake_during_media: config.voice.stricter_wake_during_media,
+            pause_music_on_wake: config.voice.pause_music_on_wake,
+            now_playing: config.voice.now_playing,
+            share_now_playing: config.voice.share_now_playing,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
+            selection_hotkey: config.voice.selection_hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
             pet_activity: config.bot.pet_activity,
@@ -826,17 +1047,40 @@ impl Settings {
             pet_sweat: config.bot.pet_sweat,
             pet_music: config.bot.pet_music,
             pet_video: config.bot.pet_video,
+            pet_gestures: config.bot.pet_gestures,
             info_sheet: config.bot.info_sheet,
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
+            clipboard_help: config.clipboard.enabled,
+            screen_questions: config.screenshot.enabled,
+            vision_model: config.screenshot.vision_model.clone(),
+            notifications: config.notifications.enabled,
+            notification_ignore: config.notifications.ignore.join(", "),
+            pet_monitor: config.pet.monitor.clone(),
+            pet_workspace: config.pet.workspace.as_str().to_string(),
+            updates_check: config.updates.check,
+            updates_channel: config.updates.channel.as_str().to_string(),
+            brief_enabled: config.brief.enabled,
+            brief_time: config.brief.time.clone(),
+            brief_days: config.brief.days.join(", "),
+            brief_calendar: config.brief.sources.calendar,
+            brief_weather: config.brief.sources.weather,
+            brief_reminders: config.brief.sources.reminders,
+            brief_mail: config.brief.sources.mail,
+            brief_location: config.brief.location.clone(),
+            brief_calendar_tool: config.brief.calendar_tool.clone(),
+            brief_mail_tool: config.brief.mail_tool.clone(),
             permissions: String::new(),
+            autostart: false,
         }
     }
 
     /// Adds what lives outside the configuration file.
     pub fn with_permissions(mut self, paths: &Paths) -> Self {
         self.permissions = current_permissions(paths);
+        self.autostart = alwaysbot_core::autostart::folder()
+            .is_some_and(|folder| alwaysbot_core::autostart::status(&folder).is_on());
         self
     }
 
@@ -855,7 +1099,7 @@ impl Settings {
         next.bot.location = self.location.trim().to_string();
         next.bot.follow_up = self.follow_up;
 
-        next.brain.kind = BrainKind::from_str(&self.brain).map_err(|e| e.to_string())?;
+        self.apply_brain(&mut next.brain)?;
         next.brain.fallback = match self.fallback.trim() {
             "" => None,
             kind => Some(BrainKind::from_str(kind).map_err(|e| e.to_string())?),
@@ -926,11 +1170,28 @@ impl Settings {
             return Err("the language is empty; use a code such as en".to_string());
         }
         next.voice.language = language.to_string();
+        let second = self.second_language.trim();
+        if !second.is_empty() && !alwaysbot_core::languages::code_ok(second) {
+            return Err(format!("'{second}' is not a language code such as de"));
+        }
+        // The same language twice is no second language.
+        next.voice.second_language = if second == language {
+            String::new()
+        } else {
+            second.to_string()
+        };
+        next.voice.second_voice = chosen(&self.second_voice).map(PathBuf::from);
         next.voice.wake_threshold = self.wake_threshold;
         if !(0.3..=3.0).contains(&self.pause_seconds) {
             return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
         }
         next.voice.silence_seconds = self.pause_seconds;
+        if !(0.0..=MAX_FOLLOW_UP_SECONDS).contains(&self.follow_up_seconds) {
+            return Err(format!(
+                "listening after a reply must be between 0 and {MAX_FOLLOW_UP_SECONDS} seconds"
+            ));
+        }
+        next.voice.follow_up_seconds = self.follow_up_seconds;
         next.voice.quick_finish = self.quick_finish;
         next.voice.words = words_list(&self.hearing_words);
         next.voice.echo_cancel = self.echo_cancel;
@@ -938,8 +1199,12 @@ impl Settings {
         next.voice.mute_during_calls = self.mute_during_calls;
         next.voice.quiet_during_video = self.quiet_during_video;
         next.voice.stricter_wake_during_media = self.stricter_wake_during_media;
+        next.voice.pause_music_on_wake = self.pause_music_on_wake;
+        next.voice.now_playing = self.now_playing;
+        next.voice.share_now_playing = self.share_now_playing;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
+        next.voice.selection_hotkey = self.selection_hotkey.trim().to_string();
 
         next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
 
@@ -966,6 +1231,7 @@ impl Settings {
         next.bot.pet_sweat = self.pet_sweat;
         next.bot.pet_music = self.pet_music;
         next.bot.pet_video = self.pet_video;
+        next.bot.pet_gestures = self.pet_gestures;
         next.bot.info_sheet = self.info_sheet;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
@@ -980,9 +1246,134 @@ impl Settings {
         }
         next.bot.accent = accent.to_string();
 
+        next.clipboard.enabled = self.clipboard_help;
+        next.screenshot.enabled = self.screen_questions;
+        let vision = self.vision_model.trim();
+        if vision.starts_with('-') || vision.chars().any(char::is_whitespace) {
+            return Err(format!("'{vision}' is not a model name"));
+        }
+        next.screenshot.vision_model = vision.to_string();
+        next.notifications.enabled = self.notifications;
+        next.notifications.ignore = words_list(&self.notification_ignore);
+        next.pet.monitor = match self.pet_monitor.trim() {
+            "" => "follow".to_string(),
+            monitor => monitor.to_string(),
+        };
+        next.pet.workspace = alwaysbot_core::placement::WorkspaceChoice::parse(&self.pet_workspace)
+            .ok_or_else(|| format!("'{}' is not follow or stay", self.pet_workspace))?;
+        next.updates.check = self.updates_check;
+        next.updates.channel = alwaysbot_core::update::Channel::parse(&self.updates_channel)
+            .ok_or_else(|| format!("'{}' is not beta or stable", self.updates_channel))?;
+        next.brief.enabled = self.brief_enabled;
+        next.brief.time = self.brief_time.trim().to_string();
+        next.brief.days = words_list(&self.brief_days)
+            .into_iter()
+            .map(|day| day.to_lowercase())
+            .collect();
+        next.brief.sources = alwaysbot_core::brief::BriefSources {
+            calendar: self.brief_calendar,
+            weather: self.brief_weather,
+            reminders: self.brief_reminders,
+            mail: self.brief_mail,
+        };
+        next.brief.location = self.brief_location.trim().to_string();
+        next.brief.calendar_tool = self.brief_calendar_tool.trim().to_string();
+        next.brief.mail_tool = self.brief_mail_tool.trim().to_string();
+
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
         Ok(())
+    }
+}
+
+impl Settings {
+    /// The brain picker: a brain, the user's own server or a personal
+    /// agent. The last two are the `direct` brain answering elsewhere.
+    fn apply_brain(&self, brain: &mut BrainConfig) -> Result<(), String> {
+        let chosen = self.brain.trim();
+        if chosen == MY_SERVER {
+            let base_url =
+                endpoints::server_base_url(&self.server_url).map_err(|e| e.to_string())?;
+            let model = self.server_model.trim();
+            if model.is_empty() {
+                return Err("pick your server's model; Test lists them".to_string());
+            }
+            validate_model(model).map_err(|e| e.to_string())?;
+            if base_url != brain.server.base_url {
+                brain.server.reach = None;
+            }
+            brain.kind = BrainKind::Direct;
+            brain.agent.on = false;
+            brain.server.on = true;
+            brain.server.base_url = base_url;
+            brain.server.model = model.to_string();
+            return Ok(());
+        }
+        if let Ok(preset) = AgentPreset::from_str(chosen) {
+            let same = brain.agent.preset == preset;
+            brain.kind = BrainKind::Direct;
+            brain.agent.choose(preset);
+            let model = self.agent_model.trim();
+            if same && !model.is_empty() {
+                let model = preset.model_for(model);
+                validate_model(&model).map_err(|e| e.to_string())?;
+                brain.agent.model = model;
+            }
+            return Ok(());
+        }
+        brain.kind = BrainKind::from_str(chosen).map_err(|e| e.to_string())?;
+        if brain.kind == BrainKind::Direct {
+            brain.server.on = false;
+            brain.agent.on = false;
+        }
+        Ok(())
+    }
+}
+
+/// What the Test button found at the user's server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerFound {
+    /// The address that will be saved, ending in `/v1`.
+    pub base_url: String,
+    /// One line for the window, such as "Ollama answers at ... (my server)".
+    pub summary: String,
+    pub models: Vec<Choice>,
+}
+
+/// Asks the server the user typed for its models.
+pub async fn test_server(address: &str, key_env: &str) -> Result<ServerFound, String> {
+    let base_url = endpoints::server_base_url(address).map_err(|e| e.to_string())?;
+    let found = alwaysbot_brain::myserver::check(&base_url, key_env)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(server_found(found))
+}
+
+fn server_found(found: alwaysbot_brain::myserver::ServerCheck) -> ServerFound {
+    let count = match found.models.len() {
+        0 => "no chat models yet".to_string(),
+        1 => "1 model".to_string(),
+        n => format!("{n} models"),
+    };
+    ServerFound {
+        summary: format!(
+            "{} answers at {}, {count}. Answers will be labeled \"{}\".",
+            found.api.label(),
+            found.base_url,
+            found.reach.label()
+        ),
+        base_url: found.base_url,
+        models: found
+            .models
+            .iter()
+            .map(|model| {
+                let label = match model.size {
+                    Some(bytes) => format!("{} ({:.1} GB)", model.name, bytes as f64 / 1e9),
+                    None => model.name.clone(),
+                };
+                Choice::new(&model.name, label)
+            })
+            .collect(),
     }
 }
 
@@ -1021,6 +1412,145 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn what_the_bot_may_look_at_is_switched_here() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.clipboard_help && settings.screen_questions);
+        assert!(
+            !settings.notifications,
+            "notifications are off unless turned on"
+        );
+        settings.notifications = true;
+        settings.notification_ignore = "Spotify, Steam ,".to_string();
+        settings.vision_model = " qwen2.5vl:7b ".to_string();
+        settings.clipboard_help = false;
+        settings.apply(&mut config).unwrap();
+        assert!(config.notifications.enabled);
+        assert_eq!(config.notifications.ignore, ["Spotify", "Steam"]);
+        assert_eq!(config.screenshot.vision_model, "qwen2.5vl:7b");
+        assert!(!config.clipboard.enabled);
+        settings.vision_model = "--help".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn the_pet_placement_and_updates_are_set() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(
+            (
+                settings.pet_monitor.as_str(),
+                settings.pet_workspace.as_str()
+            ),
+            ("follow", "follow")
+        );
+        settings.pet_monitor = "DP-2".to_string();
+        settings.pet_workspace = "stay".to_string();
+        settings.updates_check = false;
+        settings.updates_channel = "stable".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.pet.monitor, "DP-2");
+        assert_eq!(
+            config.pet.workspace,
+            alwaysbot_core::placement::WorkspaceChoice::Stay
+        );
+        assert!(!config.updates.check);
+        settings.pet_workspace = "sometimes".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn the_brain_picker_offers_my_server_and_the_agents() {
+        let brains = main_brains(&Config::default());
+        assert!(brains.contains(&"direct"));
+        for extra in ["my-server", "openclaw", "hermes"] {
+            assert!(brains.contains(&extra), "{extra}");
+        }
+
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        settings.brain = MY_SERVER.to_string();
+        assert!(settings.apply(&mut config).is_err(), "no address yet");
+        settings.server_url = "192.168.1.20".to_string();
+        assert!(settings.apply(&mut config).is_err(), "no model yet");
+        settings.server_model = "qwen3.8:27b".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct_target(), DirectTarget::MyServer);
+        assert_eq!(config.brain.server.base_url, "http://192.168.1.20:11434/v1");
+        let shown = Settings::from_config(&config);
+        assert_eq!(shown.brain, "my-server");
+        assert_eq!(shown.server_url, "http://192.168.1.20:11434/v1");
+
+        let mut settings = shown;
+        settings.brain = "openclaw".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(
+            config.brain.direct_target(),
+            DirectTarget::Agent(AgentPreset::Openclaw)
+        );
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.brain, "openclaw");
+        settings.agent_model = "main".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.agent.model, "openclaw/main");
+
+        // The plain model on this computer turns both off and keeps them.
+        let mut settings = Settings::from_config(&config);
+        settings.brain = "direct".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct_target(), DirectTarget::Model);
+        assert_eq!(config.brain.server.model, "qwen3.8:27b");
+        // Neither can stand in as the fallback.
+        let mut settings = Settings::from_config(&config);
+        settings.fallback = "my-server".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn the_test_button_shows_models_with_sizes() {
+        use alwaysbot_core::endpoints::ListedModel;
+        use alwaysbot_core::reach::Reach;
+        let found = server_found(alwaysbot_brain::myserver::ServerCheck {
+            base_url: "http://gpu-box:11434/v1".to_string(),
+            api: alwaysbot_brain::myserver::ServerApi::Ollama,
+            models: vec![ListedModel {
+                name: "qwen3.8:27b".to_string(),
+                size: Some(17_000_000_000),
+            }],
+            reach: Reach::MyServer,
+        });
+        assert_eq!(
+            found.summary,
+            "Ollama answers at http://gpu-box:11434/v1, 1 model. Answers will be labeled \"my server\"."
+        );
+        assert_eq!(found.models[0].label, "qwen3.8:27b (17.0 GB)");
+    }
+
+    #[test]
+    fn the_morning_brief_is_set_here() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(!settings.brief_enabled, "off unless turned on");
+        assert_eq!(settings.brief_days, "mon, tue, wed, thu, fri");
+        settings.brief_enabled = true;
+        settings.brief_time = " 07:15 ".to_string();
+        settings.brief_days = "Sat, sun".to_string();
+        settings.brief_mail = false;
+        settings.brief_location = "Porto".to_string();
+        settings.brief_mail_tool = " mcp_mail_list_unread ".to_string();
+        settings.apply(&mut config).unwrap();
+        assert!(config.brief.enabled && !config.brief.sources.mail);
+        assert_eq!(config.brief.time, "07:15");
+        assert_eq!(config.brief.days, ["sat", "sun"]);
+        assert_eq!(config.brief.location, "Porto");
+        assert_eq!(config.brief.mail_tool, "mcp_mail_list_unread");
+        assert_eq!(config.brief.calendar_tool, "");
+        settings.brief_time = "7 am".to_string();
+        assert!(settings.apply(&mut config).is_err());
+        assert_eq!(config.brief.time, "07:15", "a bad value changes nothing");
     }
 
     #[test]
@@ -1104,6 +1634,7 @@ mod tests {
         settings.microphone = "plughw:CARD=Webcam,DEV=0".to_string();
         settings.piper_voice = "/voices/en_GB-alba-medium.onnx".to_string();
         settings.hotkey = String::new();
+        settings.selection_hotkey = " ctrl+alt+q ".to_string();
         settings.echo_cancel = false;
         settings.text_only = true;
         settings.talk_over = false;
@@ -1135,6 +1666,7 @@ mod tests {
             Some(PathBuf::from("/voices/en_GB-alba-medium.onnx"))
         );
         assert_eq!(config.voice.hotkey, "");
+        assert_eq!(config.voice.selection_hotkey, "ctrl+alt+q");
         assert!(!config.voice.echo_cancel);
         assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);
@@ -1144,6 +1676,63 @@ mod tests {
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);
+    }
+
+    #[test]
+    fn the_follow_up_window_has_a_length_and_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.follow_up_seconds, 8.0);
+        settings.follow_up_seconds = 12.0;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.follow_up_seconds, 12.0);
+        settings.follow_up_seconds = 0.0;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.follow_up_seconds, 0.0);
+        for bad in [-1.0, 45.0, f32::NAN] {
+            settings.follow_up_seconds = bad;
+            let error = settings.apply(&mut config).unwrap_err();
+            assert!(error.contains("listening after a reply"), "{error}");
+        }
+        // A window from an older version, without the field, gets the usual.
+        let mut old = serde_json::to_value(Settings::from_config(&Config::default())).unwrap();
+        old.as_object_mut().unwrap().remove("follow_up_seconds");
+        let old: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(old.follow_up_seconds, 8.0);
+    }
+
+    #[test]
+    fn a_second_language_and_its_voice_are_saved() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.second_language, "");
+        settings.second_language = "de".to_string();
+        settings.second_voice = "de_DE-thorsten-medium.onnx".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.second_language, "de");
+        assert_eq!(
+            config.voice.second_voice,
+            Some(PathBuf::from("de_DE-thorsten-medium.onnx"))
+        );
+        assert_eq!(
+            Settings::from_config(&config).second_voice,
+            "de_DE-thorsten-medium.onnx"
+        );
+        // Back to one language.
+        settings.second_language = "en".to_string();
+        settings.second_voice = String::new();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.second_language, "");
+        assert_eq!(config.voice.second_voice, None);
+        settings.second_language = "Deutsch".to_string();
+        assert!(settings.apply(&mut config).unwrap_err().contains("Deutsch"));
+
+        let voices = second_voice_choices(vec![PathBuf::from("/m/de_DE-thorsten-medium.onnx")], "");
+        assert_eq!(voices[0].value, "");
+        assert_eq!(voices[1].value, "de_DE-thorsten-medium.onnx");
+        let languages = second_language_choices("");
+        assert_eq!(languages[0].label, "None");
+        assert!(languages.iter().any(|c| c.value == "de"));
     }
 
     #[test]
@@ -1316,6 +1905,24 @@ mod tests {
         assert_eq!(choices.voices.len(), USUAL_VOICES.len());
         assert_eq!(choices.piper_voices.len(), 1);
         assert_eq!(choices.microphones[0].label, "System default");
+    }
+
+    #[test]
+    fn the_autostart_switch_writes_and_removes_the_entry() {
+        use alwaysbot_core::autostart::{status, Status, FILE_NAME};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("autostart");
+        let program = Path::new("alwaysbot-desktop");
+        assert!(!apply_autostart_in(&folder, false, program).unwrap());
+        assert!(apply_autostart_in(&folder, true, program).unwrap());
+        assert!(status(&folder).is_on());
+        assert!(!apply_autostart_in(&folder, true, program).unwrap());
+        assert!(apply_autostart_in(&folder, false, program).unwrap());
+        assert_eq!(status(&folder), Status::Off);
+        // A hand-made entry: off leaves it, on says why it cannot.
+        std::fs::write(folder.join(FILE_NAME), "[Desktop Entry]\nExec=x\n").unwrap();
+        assert!(!apply_autostart_in(&folder, false, program).unwrap());
+        assert!(apply_autostart_in(&folder, true, program).is_err());
     }
 
     #[test]

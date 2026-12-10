@@ -183,6 +183,77 @@ pub fn answer_said(text: &str) -> Option<Said> {
     }
 }
 
+/// The keys that answer a question in the terminal, as shown next to it.
+pub const KEYS_HINT: &str = "y yes · a always · n no · N never";
+
+/// Reads one typed key or a typed line in the terminal: `y` yes this time,
+/// `a` always, `n` no, `N` never (the capital matters), or any answer
+/// [`answer_said`] understands. `None` is not an answer.
+pub fn typed_said(text: &str) -> Option<Said> {
+    match text.trim() {
+        "y" | "Y" => Some(Said::Once),
+        "a" | "A" => Some(Said::Always),
+        "n" => Some(Said::No),
+        "N" => Some(Said::Never),
+        other => answer_said(other),
+    }
+}
+
+/// What to do with a held call before anyone is asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FirstStep {
+    /// Put the question to the user.
+    Ask,
+    /// Answer it now without asking, and show `note`.
+    Settle { allow: bool, note: String },
+}
+
+/// The same rules in every front end: a standing "always" or "never" is
+/// used without asking, a preset that asks puts the question, and locked
+/// permissions turn the call down. `standing` is the user's standing answer
+/// for the tool, if any.
+pub fn first_step(bot: &str, held: &Held, asks: bool, standing: Option<bool>) -> FirstStep {
+    let tool = plain(&held.tool, 60);
+    match (asks, standing) {
+        (true, Some(true)) => FirstStep::Settle {
+            allow: true,
+            note: format!("{bot} used {tool} (you said always)"),
+        },
+        (true, Some(false)) => FirstStep::Settle {
+            allow: false,
+            note: format!("{bot} wanted to use {tool}; turned down (you said never)"),
+        },
+        (true, None) => FirstStep::Ask,
+        (false, _) => FirstStep::Settle {
+            allow: false,
+            note: format!("{bot} wanted to use {tool}; turned down because permissions are locked"),
+        },
+    }
+}
+
+/// Keeps an "always" or "never" in the standing answers at `path`, so the
+/// tool is not asked about again. Returns the note to show, or `None` for an
+/// answer that does not stand.
+pub fn keep(path: &Path, held: &Held, said: Said) -> Option<String> {
+    if !said.stands() {
+        return None;
+    }
+    let tool = plain(&held.tool, 60);
+    let mut standing = Standing::load(path);
+    standing.set(&held.tool, said.allows());
+    Some(match standing.save(path) {
+        Ok(()) if said.allows() => format!(
+            "{tool} will run without asking from now on; the settings window (Tools) can \
+             change that"
+        ),
+        Ok(()) => format!(
+            "{tool} will be turned down without asking from now on; the settings window \
+             (Tools) can change that"
+        ),
+        Err(e) => format!("could not keep that answer for next time: {e}"),
+    })
+}
+
 /// Tools the user answered "always" or "never" for, by name, kept in
 /// AlwaysBot's folder. A tool listed here is not asked about again; the
 /// settings window lists them and can forget each one.
@@ -191,6 +262,10 @@ pub struct Standing {
     /// Tool name to whether it may run.
     #[serde(default)]
     pub tools: BTreeMap<String, bool>,
+    /// When each answer was given (RFC 3339), for "what I know about
+    /// you". Answers kept before this was recorded have none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub since: BTreeMap<String, String>,
 }
 
 impl Standing {
@@ -218,10 +293,13 @@ impl Standing {
 
     pub fn set(&mut self, tool: &str, allow: bool) {
         self.tools.insert(tool.to_string(), allow);
+        self.since
+            .insert(tool.to_string(), chrono::Utc::now().to_rfc3339());
     }
 
     /// Asks about `tool` again. Returns whether there was an answer to drop.
     pub fn forget(&mut self, tool: &str) -> bool {
+        self.since.remove(tool);
         self.tools.remove(tool).is_some()
     }
 }
@@ -401,5 +479,56 @@ mod tests {
         for neither in ["", "what?", "turn on the light", "yesterday", "nobody"] {
             assert_eq!(answer(neither), None, "{neither}");
         }
+    }
+
+    #[test]
+    fn typed_keys_answer_and_the_capital_n_means_never() {
+        assert_eq!(typed_said("y"), Some(Said::Once));
+        assert_eq!(typed_said("a"), Some(Said::Always));
+        assert_eq!(typed_said(" n\n"), Some(Said::No));
+        assert_eq!(typed_said("N"), Some(Said::Never));
+        assert_eq!(typed_said("yes, always"), Some(Said::Always));
+        assert_eq!(typed_said("x"), None);
+    }
+
+    #[test]
+    fn standing_answers_and_locked_permissions_settle_without_asking() {
+        let call = held(&[]);
+        assert_eq!(first_step("Pixel", &call, true, None), FirstStep::Ask);
+        assert!(matches!(
+            first_step("Pixel", &call, true, Some(true)),
+            FirstStep::Settle { allow: true, .. }
+        ));
+        assert!(matches!(
+            first_step("Pixel", &call, true, Some(false)),
+            FirstStep::Settle { allow: false, .. }
+        ));
+        // Locked turns it down even with an "always" on file.
+        let FirstStep::Settle { allow, note } = first_step("Pixel", &call, false, Some(true))
+        else {
+            panic!("locked never asks");
+        };
+        assert!(!allow && note.contains("locked"), "{note}");
+        let sneaky = Held {
+            tool: "x\u{1b}[2Jy".to_string(),
+            ..held(&[])
+        };
+        let FirstStep::Settle { note, .. } = first_step("Pixel", &sneaky, false, None) else {
+            panic!();
+        };
+        assert!(!note.contains('\u{1b}'));
+    }
+
+    #[test]
+    fn only_always_and_never_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standing-answers.json");
+        let call = held(&[]);
+        assert_eq!(keep(&path, &call, Said::Once), None);
+        assert_eq!(Standing::load(&path).get("set_light"), None);
+        assert!(keep(&path, &call, Said::Never)
+            .unwrap()
+            .contains("turned down"));
+        assert_eq!(Standing::load(&path).get("set_light"), Some(false));
     }
 }

@@ -94,7 +94,7 @@ impl VoiceReadiness {
         } else {
             Err(format!(
                 "Needs a Whisper speech recognition model at {}. Download one \
-                 (see docs/voice.md) or set voice.stt_model.",
+                 (see https://docs.alwaysbot.org/voice/) or set voice.stt_model.",
                 stt.display()
             ))
         };
@@ -202,6 +202,12 @@ mod tests {
         let mut config = Config::default();
         // Nothing answers here, so only Piper can speak.
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        // A stand-in for the Piper program, there whenever its voice is.
+        let program = dir.path().join("piper");
+        if files.contains(&PIPER) {
+            std::fs::write(&program, b"").unwrap();
+        }
+        config.voice.piper = program.display().to_string();
         (dir, paths, config)
     }
 
@@ -259,6 +265,16 @@ mod tests {
             .feature(VoiceFeature::SpokenReplies)
             .detail
             .contains("Piper"));
+    }
+
+    #[test]
+    fn a_piper_voice_without_the_program_does_not_speak() {
+        let (dir, paths, config) = setup(&[WHISPER, PIPER]);
+        std::fs::remove_file(dir.path().join("piper")).unwrap();
+        let readiness = VoiceReadiness::check(&paths, &config);
+        assert_eq!(ready(&readiness), vec![VoiceFeature::PushToTalk]);
+        let spoken = readiness.feature(VoiceFeature::SpokenReplies);
+        assert!(spoken.detail.contains("not installed"), "{}", spoken.detail);
     }
 
     #[test]

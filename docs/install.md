@@ -12,7 +12,7 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 |---|---|
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
-| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only. |
+| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
 | `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). |
 
 On Ubuntu:
@@ -22,6 +22,10 @@ sudo apt install ./AlwaysBot_0.4.0-beta.2_amd64.deb
 ```
 
 Then open AlwaysBot from your app launcher; see [First start](#first-start).
+Without a launcher (a bare Hyprland or Sway setup), run `alwaysbot-desktop`,
+or start it with your session (`exec-once = alwaysbot-desktop` in
+Hyprland). [Wayland](wayland.md) has the window rules that keep the face on
+top, and `alwaysbot-desktop --quit` closes it when there is no tray.
 
 The package is called `always-bot` (`sudo apt remove always-bot` takes it
 away again). It pulls in what the window and sound need, and recommends
@@ -33,7 +37,8 @@ The speech recognition built into the packages needs a processor with AVX2
 (Intel since 2013, AMD since 2015). On an older one, build from source.
 
 The packages are built by the release workflow in this repository and are
-not on a package server yet, so updates come from the releases page.
+not on a package server yet, so updates come from the releases page (see
+[Updates](#updates)).
 
 ### Experimental Mac test build
 
@@ -49,13 +54,28 @@ macOS refuses to open it at first:
 
 1. Open the `.dmg` and drag AlwaysBot to Applications.
 2. Right-click (Control-click) AlwaysBot in Applications, choose **Open**,
-   then **Open** again. Or, in a terminal:
+   then **Open** again. On macOS 15 (Sequoia) and newer that menu no longer
+   lets it through: open it once, then go to System Settings > Privacy &
+   Security and press **Open Anyway** next to AlwaysBot. If macOS says the
+   app "is damaged and can't be opened", that is the same refusal; the
+   terminal command below clears it. Or, in a terminal:
    ```sh
    xattr -dr com.apple.quarantine /Applications/AlwaysBot.app
    ```
 
-The command line program is inside the app, at
-`/Applications/AlwaysBot.app/Contents/MacOS/alwaysbot`.
+3. The first time the bot listens, macOS asks whether AlwaysBot may use
+   the microphone. If you said no, allow it later in System Settings >
+   Privacy & Security > Microphone.
+
+The command line program is inside the app. To run it as `alwaysbot`:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/AlwaysBot.app/Contents/MacOS/alwaysbot /usr/local/bin/alwaysbot
+```
+
+On a Mac, AlwaysBot's folder is `~/Library/Application Support/alwaysbot`;
+use it wherever these pages say `~/.config/alwaysbot`.
 
 ## First start
 
@@ -119,7 +139,63 @@ cosign verify-blob AlwaysBot_0.4.0-beta.2_amd64.deb \
 
 `Verified OK` means the file was built by that workflow from that tag and
 has not changed since. `SHA256SUMS` is signed the same way; once it is
-checked, `sha256sum -c --ignore-missing SHA256SUMS` checks the rest.
+checked, `sha256sum -c --ignore-missing SHA256SUMS` checks the rest (on a
+Mac: `shasum -a 256 -c --ignore-missing SHA256SUMS`). On a Mac, install
+cosign with `brew install cosign`.
+
+## Updates
+
+AlwaysBot looks for a newer release once a day. **This contacts
+api.github.com**: one plain request for the list of releases, with
+`AlwaysBot/<version>` as its only identifying header; no account, token or
+anything about you. It keeps only the time of the last look and the newest
+version it saw, in `update.json` in its folder. To turn it off, untick "Look
+for a newer version once a day" on the settings window's Privacy tab, or
+put this in `config.toml`:
+
+```toml
+[updates]
+check = false
+```
+
+`channel = "stable"` under `[updates]` skips betas; on a beta build the
+default, `beta`, includes them (betas count as betas from their version,
+even when the release is not marked as a pre-release).
+
+When a new version is out, the bot brings you an envelope, quietly: no sound
+and no window. Open it for the version and a link to its release notes
+(shown, never read aloud). The settings window's Privacy tab says the same,
+with **Look now** and **Download and verify**:
+
+1. It works out how AlwaysBot was installed: from an AppImage, the .deb
+   package (`dpkg -S`) or the .rpm package (`rpm -qf`). Built from source or
+   from the tarball, it only shows the release page.
+2. It downloads the matching file into `~/Downloads`, with its
+   `.sigstore.json` signature.
+3. It checks the file's SHA-256 against the release's `SHA256SUMS`, then
+   its signature with
+   `cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v<version> --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>`
+   when [cosign](https://docs.sigstore.dev/cosign/system_config/installation/)
+   is installed. Without cosign it says that the checksum matched but the
+   signature could not be checked. On Ubuntu, cosign's own `.deb` from
+   [its releases](https://github.com/sigstore/cosign/releases) installs with
+   `sudo apt install ./cosign_<version>_amd64.deb`.
+4. A file that fails either check is deleted, and nothing is kept.
+5. It never installs anything. It shows the command, for example:
+
+   ```sh
+   sudo apt install /home/you/Downloads/AlwaysBot_0.4.1_amd64.deb
+   ```
+
+   (`sudo dnf install …` for the .rpm; for an AppImage, `chmod +x` and a
+   move over the old file.)
+
+From a terminal:
+
+```sh
+alwaysbot update check       # look now, whatever the daily setting
+alwaysbot update download    # download, check and show the install command
+```
 
 ## From source
 

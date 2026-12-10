@@ -138,3 +138,8 @@ button.link {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* Clearly off until a pick is made; the line beside it says what is missing. */
+#save:disabled {
+  opacity: 0.4;
+}

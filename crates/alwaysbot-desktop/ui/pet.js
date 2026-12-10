@@ -39,6 +39,7 @@
   const choicesView = document.getElementById("choices");
   // Envelopes it carries: reminders and replies that came while away.
   const envelopes = window.AlwaysBotEnvelope.attach(pet, (id) => call("open_envelope", { id }));
+  const timers = window.AlwaysBotTimer.attach(pet);
   const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
@@ -76,6 +77,9 @@
   let streaming = null;
   // The reply holds up an answer card.
   let carded = false;
+  // Until when the pet looks up at a notification (a timestamp).
+  let noticedUntil = 0;
+  let noticedTimer = null;
   // Something dropped on the pet that it holds, waiting to hear what to do.
   let holdingItem = null;
   // Something is being dragged over the pet.
@@ -103,6 +107,23 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
+
+  // The song that plays, with the player's buttons, under the chat. The
+  // title is shown only; the engine keeps none of it.
+  const song = document.getElementById("song");
+  function showSong(event) {
+    song.hidden = !event.title;
+    document.getElementById("song-title").textContent = event.title;
+    document.getElementById("song-artist").textContent = event.artist ? `· ${event.artist}` : "";
+    document.getElementById("song-play").textContent = event.playing ? "⏸" : "▶";
+  }
+  for (const button of song.querySelectorAll("button[data-button]")) {
+    button.addEventListener("click", () => {
+      call("music_button", { button: button.dataset.button }).catch(() => {});
+    });
+  }
+  // Source lines link to the user's notes; only those links open here.
+  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
@@ -203,6 +224,8 @@
   // size. Rust holds the pet still while the smoke clears; each puff comes
   // with a take, so one that is told again is not played twice. A new kind
   // needs a class here and its keyframes in pet.css.
+  // Moving to another monitor or workspace has no puff: desktop switches
+  // are always seamless.
   const MAGIC_MS = { appear: 800, vanish: 900 };
   const stillMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let magicTake = 0;
@@ -216,6 +239,7 @@
     if (magic.take === magicTake) return;
     magicTake = magic.take;
     const vanish = magic.kind === "vanish";
+    const look = magic.kind;
     if (vanish) {
       vanished = true;
       panel.hidden = true;
@@ -235,25 +259,25 @@
     puff.style.setProperty("--puff", `${size}px`);
     puff.style.left = `${at.x}px`;
     puff.style.top = `${at.y - petHeight / 2}px`;
-    for (const kind of Object.keys(MAGIC_MS)) {
+    for (const kind of ["appear", "vanish"]) {
       puff.classList.remove(kind);
       pet.classList.remove(`magic-${kind}`);
     }
     // Restart the animations even when the same kind played last.
     void puff.offsetWidth;
     puff.hidden = false;
-    puff.classList.add(magic.kind);
-    pet.classList.add(`magic-${magic.kind}`);
+    puff.classList.add(look);
+    pet.classList.add(`magic-${look}`);
     clearTimeout(magicTimer);
     magicTimer = setTimeout(() => {
       puff.hidden = true;
-      puff.classList.remove(magic.kind);
+      puff.classList.remove(look);
       if (vanish) {
         gone = true;
         pet.hidden = true;
         call("pet_vanished");
       } else {
-        pet.classList.remove(`magic-${magic.kind}`);
+        pet.classList.remove(`magic-${look}`);
       }
     }, MAGIC_MS[magic.kind]);
   }
@@ -664,9 +688,9 @@
 
   // A question with Allow and Deny buttons. The text is set as text, never
   // as markup: it holds what the model asked for.
-  function askLine(id, text) {
+  function askLine(id, text, offer) {
     const item = addLine("ask", text);
-    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always }), offer));
     questions.set(id, item);
     logView.update();
   }
@@ -759,8 +783,13 @@
         if (!streaming) streaming = addLine("bot", "");
         // Markdown in the reply is shown formatted, built from DOM nodes.
         // A shown line (a source, a link) goes on a line of its own.
-        const text = window.AlwaysBotMarkdown.add(streaming, event.text, event.kind === "shown");
-        window.AlwaysBotMarkdown.render(say, text, null);
+        const text = window.AlwaysBotMarkdown.add(
+          streaming,
+          event.text,
+          event.kind === "shown",
+          openNote,
+        );
+        window.AlwaysBotMarkdown.render(say, text, openNote);
         logView.update();
         showBubble();
         sayView.update();
@@ -827,7 +856,7 @@
         // The pet stops and holds up the question: what it wants to use
         // and where that reaches. The chat has the same question in full.
         streaming = null;
-        askLine(event.id, event.text);
+        askLine(event.id, event.text, event.offer);
         window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
           call("answer", { id: event.id, allow, always }),
         );
@@ -855,10 +884,24 @@
         streaming = null;
         addLine(event.away ? "origin away" : "origin", event.by);
         break;
+      case "noticed":
+        // A desktop notification came: a twitch of the ears and a glance,
+        // nothing more. What it said is not on the page.
+        noticedUntil = Date.now() + 1200;
+        clearTimeout(noticedTimer);
+        noticedTimer = setTimeout(drawFace, 1250);
+        drawFace();
+        break;
       case "done":
         streaming = null;
         replyDone = true;
         fadeBubble();
+        break;
+      case "timers":
+        timers.set(event.timers);
+        break;
+      case "now_playing":
+        showSong(event);
         break;
       case "envelope":
         envelopes.add(event);
@@ -889,8 +932,12 @@
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
       // Sweating, panting or wiping its brow while the computer works hard.
       const strain = view.strain ? ` strain-${view.strain}` : "";
+      const noticed = Date.now() < noticedUntil ? " noticed" : "";
+      // A touch command it just felt, and where one put it away.
+      const touched = view.touch ? ` touch-${view.touch}` : "";
+      const parked = view.parked ? ` parked-${view.parked}` : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
@@ -1005,6 +1052,8 @@
   }
 
   let press = null;
+  let hoverFrame = 0;
+  let hoverTo = null;
   let carryFrame = 0;
   let carryTo = null;
   // ALWAYSBOT_PET_DEBUG=1 has the page say what it sees, on the terminal.
@@ -1056,6 +1105,8 @@
     press = {
       at,
       last: at,
+      // When the button went down, for how long a click was.
+      t: event.timeStamp,
       // Where on the pet it was taken hold of, from the middle of its feet,
       // as the page draws it: the pet stays under the pointer by this much.
       grip: { x: event.clientX - view.x, y: event.clientY - view.y },
@@ -1072,7 +1123,21 @@
       else resizeTo(event, true);
       return;
     }
-    if (!press) return;
+    if (!press) {
+      // Over the pet with no button down: Rust tells a stroke from a
+      // pointer passing by.
+      if (pet.contains(event.target)) {
+        hoverTo = onScreen(event.clientX, event.clientY, null);
+        if (!hoverFrame) {
+          hoverFrame = requestAnimationFrame(() => {
+            hoverFrame = 0;
+            if (hoverTo) call("pet_hover", hoverTo);
+            hoverTo = null;
+          });
+        }
+      }
+      return;
+    }
     // The button came up where the page did not hear it.
     if (press.moved && (event.buttons & 1) === 0) {
       letGo(event);
@@ -1148,7 +1213,10 @@
       return;
     }
     if (!press) return;
+    const held = event.timeStamp - press.t;
     if (letGo(event)) return;
+    // Rust decides whether the click was a poke; the chat opens either way.
+    if (!stoppable) call("pet_poke", { ms: held });
     if (stoppable && !chatOpen) {
       // A click while it talks stops it; the next click opens the chat.
       call("cancel");
@@ -1250,6 +1318,7 @@
   muteButton.addEventListener("click", () => call("toggle_mute"));
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  document.getElementById("trust").addEventListener("click", () => call("open_trust", { view: "activity" }));
   document.getElementById("window").addEventListener("click", () => call("set_pet", { on: false }));
   document.getElementById("close").addEventListener("click", closeChat);
 

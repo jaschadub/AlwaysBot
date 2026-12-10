@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>What AlwaysBot did and knows</title>
+    <link rel="stylesheet" href="trust.css" />
+  </head>
+  <body>
+    <main>
+      <nav class="tabs" role="tablist" aria-label="Views">
+        <button id="tab-activity" role="tab" type="button" aria-selected="true" aria-controls="activity">
+          What I did
+        </button>
+        <button id="tab-known" role="tab" type="button" aria-selected="false" aria-controls="known">
+          What I know about you
+        </button>
+      </nav>
+
+      <section id="activity" role="tabpanel" aria-labelledby="tab-activity">
+        <p class="intro">
+          What AlwaysBot did on your behalf, and which permission allowed it. Only short labels are kept,
+          never what was said or a file's contents. It stays on this computer.
+        </p>
+        <div class="bar">
+          <div class="switch" role="group" aria-label="Which entries">
+            <button id="show-today" type="button" aria-pressed="true">Today</button>
+            <button id="show-all" type="button" aria-pressed="false">Everything kept</button>
+          </div>
+          <button id="clear" type="button" class="quiet">Clear the log…</button>
+        </div>
+        <div id="confirm-clear" class="confirm" hidden>
+          <p>Delete every entry in the activity log? This cannot be undone.</p>
+          <button id="clear-yes" type="button" class="danger">Delete all</button>
+          <button id="clear-no" type="button">Keep</button>
+        </div>
+        <div id="activity-list" aria-live="polite"></div>
+      </section>
+
+      <section id="known" role="tabpanel" aria-labelledby="tab-known" hidden>
+        <p class="intro">Everything AlwaysBot remembers about you, and where each item came from.</p>
+        <div id="known-list" aria-live="polite"></div>
+      </section>
+
+      <p id="status" role="status" hidden></p>
+    </main>
+    <script src="theme.js"></script>
+    <script src="trust.js"></script>
+  </body>
+</html>

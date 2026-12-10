@@ -89,8 +89,12 @@
 
     return {
       add(event) {
-        if (held.some((e) => e.id === event.id)) return;
-        held.push(event);
+        const known = held.findIndex((e) => e.id === event.id);
+        // Carried already: only knocks again when brought to a user who
+        // is back (the morning brief).
+        if (known >= 0 && !event.bring) return;
+        if (known >= 0) held[known] = event;
+        else held.push(event);
         draw();
         // The knock: the envelope wiggles, and taps once unless quiet.
         button.classList.remove("knock");

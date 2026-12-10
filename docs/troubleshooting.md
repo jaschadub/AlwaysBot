@@ -7,6 +7,36 @@ or not yet set up (the lines marked `missing` say what each voice feature
 still needs; push-to-talk needs only the Whisper model), or there are
 problems that stop the bot from answering at all.
 
+## Let doctor fix what it can
+
+```sh
+alwaysbot doctor --fix            # shows each repair and asks yes or no
+alwaysbot doctor --fix --dry-run  # only lists them
+alwaysbot doctor --fix --yes      # makes them all without asking
+```
+
+What it can repair by itself:
+
+- Create AlwaysBot's folder and its `models` folder when they are missing.
+- Write `config.toml` again when it holds settings this version does not
+  know (or an old Claude Code command). The old file is kept beside it first,
+  as `config.toml.bak-<date>-<time>`.
+- Make private files yours only: `memory.db` and the Symbiont project's
+  `.env` to mode 600, its `.symbiont/` folder to 700. Modes are only ever
+  narrowed.
+- Set up the Symbiont project (`alwaysbot symbiont init`) when the Symbiont
+  brain is chosen and `symbi` is installed, or add the missing tokens to the
+  project's `.env`.
+- Download the configured model with `ollama pull <model>` when Ollama does
+  not have it. That is several gigabytes, so it asks about it plainly.
+
+It never deletes anything of yours. At the end it prints what it changed and
+what is still up to you, with the command: another, older `alwaysbot` that
+comes first on your `PATH` (it does not touch it), `sudo apt install
+libgtk-layer-shell0` for pet mode on Wayland, installing Symbiont, a Whisper
+model or a voice (see [Voice](voice.md)), and `alwaysbot wake train`. Run
+`alwaysbot doctor` afterwards to see how everything stands.
+
 ## The bot does not answer, or the first answer is slow
 
 - With Ollama, `doctor` says when the configured model has not been pulled
