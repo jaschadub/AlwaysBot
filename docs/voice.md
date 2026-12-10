@@ -31,6 +31,10 @@ the ones after it:
 `alwaysbot doctor` and the Voice part of the desktop face's settings show
 which of these work and what each missing one needs.
 
+Spoken answers are kept as short as the question allows, usually one
+sentence. Sources, links and web addresses are never read out: they stay
+in the chat under the answer, and long answers go on the Info Sheet.
+
 1. **Ears.** Get a Whisper model for speech recognition:
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
@@ -241,6 +245,66 @@ microphone open all the time, such as a dictation tool, keeps the bot muted:
 add it to `call_ignore`. A call on another device, such as your phone, is
 not noticed; use the microphone switch or do-not-disturb for that.
 
+## Music and video
+
+The desktop app notices when music or a video plays, and acts on it:
+
+- **Don't talk over a video.** While a video plays, answers to typed
+  questions only show in the chat, and reminders arrive quietly. Ask out
+  loud and it still answers out loud, since you asked.
+- **Harder to wake.** While music or a video plays, the wake word has to be
+  a surer match (`wake_threshold` plus 0.15, at most 0.95), so lyrics and
+  dialogue do not wake it. Push-to-talk and the button work as always.
+- The pet dances now and then to music and settles down during a video
+  (see [pet mode](pet-mode.md#music-and-video)).
+
+**How it knows.** Every two seconds it asks the players on the session
+bus (MPRIS, the same thing your desktop's media controls use) whether they
+are playing. Spotify, Rhythmbox, VLC, mpv (with its MPRIS plugin) and the
+browsers (Firefox, Chrome, Chromium, Brave and others) all answer. When no
+player answers, it looks at PipeWire's playback streams (`pw-dump`) for
+known players and streams that say they carry music or a film. A paused
+player does not count.
+
+**Music or video** is a guess, made like this:
+
+1. A file whose name ends in an audio extension (`.mp3`, `.flac`, ...) is
+   music; in a player, a video extension (`.mkv`, `.mp4`, ...) is video.
+2. A known music player (Spotify, Rhythmbox, Lollypop, Strawberry, ...)
+   plays music; a known video player (VLC, mpv, Totem, Celluloid, ...)
+   plays video.
+3. In a browser, a music site (YouTube Music, Spotify, SoundCloud,
+   Bandcamp, Deezer, Tidal, ...) or a page that names an album is music.
+   Anything else in a browser counts as video, so a song on plain YouTube
+   counts as video.
+4. Any other player counts as music.
+
+Music has to play for about two seconds before it counts, and the gap
+between two songs changes nothing; it stops counting about six seconds after
+the music stops. A video counts after two seconds and ends about eight
+seconds after it is paused.
+
+**Privacy.** Only what players already tell every program on your desktop
+is read: that they play, and what they play as far as telling music from
+video goes (the address or file, and whether there is an album). Titles and
+artists are not kept, shown, put in the journal or memory, or given to the
+brain. No sound is recorded or analyzed, and nothing of this leaves your
+computer. Your phone's music, shown through KDE Connect, is not counted.
+
+Check what it sees with `alwaysbot media` (once) or `alwaysbot media
+--watch`; `alwaysbot doctor` says whether it can tell at all. Settings,
+under `[voice]` (the Voice tab) and `[bot]` (the Pet tab):
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `quiet_during_video` | `true` | "Don't talk over a video" |
+| `stricter_wake_during_media` | `true` | "Harder to wake while music or a video plays" |
+| `media_ignore` | `[]` | players never counted, such as `["firefox"]`, matched against the program's name |
+| `pet_music` (`[bot]`) | `true` | the pet dances now and then to music |
+| `pet_video` (`[bot]`) | `true` | the pet settles down to watch a video |
+
+Only on Linux for now, and only in the desktop app.
+
 ## Microphone and speakers
 
 The bot uses the system's default microphone and speakers. With PipeWire or
@@ -278,3 +342,93 @@ set `language` plus a multilingual Whisper model for other languages.
 
 Talking over the bot is new and has so far been checked mostly on recorded
 and simulated sound; reports from real rooms and microphones are welcome.
+
+## Speed and accuracy
+
+How the bot hears you, from your last word to the text it acts on:
+
+- **End of speech.** A small voice detector (earshot, built in) tells your
+  voice from fans, hum and keyboards, so noise neither starts a recording
+  nor keeps one going, and a voice much quieter than yours (a television,
+  someone in the next room) does not hold it open either. The pause that
+  ends what you say is still `silence_seconds`.
+- **Recognizing during the pause.** After 0.3 s of quiet the bot already
+  recognizes what you said, so when the full pause ends the text is ready
+  and the answer starts at once. If you go on talking, it recognizes again.
+- **Quick answers** (`quick_finish`, off by default; "Answer quickly when a
+  request is clearly done" in the settings): when the text recognized
+  during that short pause is a whole question or request, the bot answers
+  right then instead of waiting the full pause. About a quarter second
+  faster, but a pause between two sentences ("Turn on do not disturb. …
+  And play some music.") can end your request after the first.
+- **Words to expect.** The bot's name and `words` under `[voice]` (in the
+  settings: "Names and words it should know") are handed to Whisper, which
+  then spells them the way you wrote them instead of mishearing them:
+  ```toml
+  [voice]
+  words = ["Hyprland", "Ollama", "Priya"]
+  ```
+- **Whisper settings.** Whisper normally reads 30 seconds of audio for every
+  request; the bot lets it read only what was recorded, which is several
+  times faster for short requests at the same accuracy.
+
+### Which model
+
+The model file decides most of the accuracy. Measured with
+`alwaysbot hearing-bench` on 98 synthetic test recordings (six accents and
+speeds; clean, a quiet microphone, a fan and a television), on a 4-core cloud
+machine without a GPU, with the bot's settings above. Synthetic voices are
+harder than real ones, so the error rates are higher than you should see;
+compare the models, not the numbers:
+
+| Model file | Size | Words wrong | Recognition (median) |
+|---|---|---|---|
+| `ggml-tiny.en.bin` | 75 MB | 56% | 0.15 s |
+| `ggml-base.en.bin` (default) | 142 MB | 39% (36% with words to expect) | 0.25 s |
+| `ggml-small.en-q5_1.bin` | 181 MB | 28% (24% with words to expect) | 0.7 s |
+| `ggml-small.en.bin` | 466 MB | 26% | 0.8 s |
+| `ggml-large-v3-turbo-q5_0.bin` | 547 MB | 36% | 3.8 s |
+
+`ggml-small.en-q5_1.bin` is the best trade on a desktop processor: about a
+third fewer misheard words than the default for half a second more, most of
+which the recognizing during the pause hides. Get it next to the default
+model and point `stt_model` at it:
+
+```sh
+cd ~/.config/alwaysbot/models
+curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small.en-q5_1.bin
+```
+```toml
+[voice]
+stt_model = "/home/you/.config/alwaysbot/models/ggml-small.en-q5_1.bin"
+```
+
+The large model needs a graphics card to be quick, which these builds do not
+use yet.
+
+### Measuring it with your own voice
+
+The numbers that count are the ones from your microphone, your room and
+your voice. Quit the desktop face (it holds the microphone), then:
+
+```sh
+alwaysbot hearing-bench record            # read 20 sentences aloud, one at a time
+alwaysbot hearing-bench run               # words wrong, pauses, time to text
+alwaysbot hearing-bench run \
+  --model ~/.config/alwaysbot/models/ggml-base.en.bin \
+  --model ~/.config/alwaysbot/models/ggml-small.en-q5_1.bin   # compare models
+```
+
+Recordings go to `hearing-bench` in AlwaysBot's folder, and `record` adds
+to them each time. `run` replays them through the same end-of-speech
+detection and recognition the bot uses and reports, per model, the share of
+words misheard, how often it cut you off, how long after your last word it
+noticed you stopped, how long recognition took and how long until the text
+was ready. Useful switches: `--quick on|off` (quick answers), `--silence 0.6`
+(another pause), `--untuned` (Whisper's own settings, for comparison),
+`--loudness-only` (end of speech the old way), `--prompt ""` (no words to
+expect) and `-v` (every recording, not only the misheard ones). Any folder
+of 16-bit WAV files with a `.txt` of what was said beside each works too.
+
+`ALWAYSBOT_TIMING=1` prints, while you use the bot, which model it loaded and
+when the text was ready in each turn.

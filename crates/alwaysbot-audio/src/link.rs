@@ -145,6 +145,9 @@ pub struct VoiceLink {
     /// Muted because the user is on a call. Kept apart from `muted`, so the
     /// user's own choice is neither saved over nor lost when the call ends.
     call_muted: bool,
+    /// A video plays: replies the user did not ask for out loud are only
+    /// shown (see [`VoiceLink::set_hushed`]).
+    hushed: bool,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -171,6 +174,28 @@ pub struct VoiceLink {
     mic_trouble: Option<String>,
     /// A clone of the sender the microphone's frames go to.
     inputs_tx: UnboundedSender<VoiceInput>,
+    /// What was said up to a short pause, being recognized ahead.
+    ahead: Option<Ahead>,
+    /// Answer on a whole request after the short pause.
+    quick_finish: bool,
+    /// Recognition ahead that covers the utterance just handed out, and
+    /// that utterance's length: [`VoiceLink::transcribe`] answers with it.
+    recognized: Arc<Mutex<Option<(usize, AheadResult)>>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+type AheadResult = Arc<Mutex<Option<Result<String, AudioError>>>>;
+
+/// Recognition running while the user pauses.
+struct Ahead {
+    /// The recorder's speech count when the pause began.
+    mark: u64,
+    result: AheadResult,
+    /// Its text was looked at and did not read as whole.
+    checked: bool,
 }
 
 impl VoiceLink {
@@ -237,8 +262,7 @@ impl VoiceLink {
             Err(_) => Box::new(NoWake),
         };
         let hands_free = readiness.wake.is_ok();
-        let transcriber =
-            crate::whisper::WhisperTranscriber::load(&paths.stt_model(config), &voice.language)?;
+        let transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
         let mut notes = Vec::new();
         // A voice that fails to start leaves the bot hearing, not deaf.
         let synth: Option<Box<dyn Synth>> = match &readiness.speaking {
@@ -278,6 +302,8 @@ impl VoiceLink {
             config,
         );
         link.set_abilities(hands_free, voiced);
+        link.core.set_voice_detector(true);
+        link.set_recognize_ahead(true, voice.quick_finish);
 
         drop(inputs);
         link.core.set_talk_over(talk_over && voiced);
@@ -344,6 +370,7 @@ impl VoiceLink {
             listen_after: false,
             muted: false,
             call_muted: false,
+            hushed: false,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -353,6 +380,9 @@ impl VoiceLink {
             microphone: None,
             mute_file: None,
             mic_trouble: None,
+            ahead: None,
+            quick_finish: false,
+            recognized: Arc::new(Mutex::new(None)),
         };
         (link, inputs_tx)
     }
@@ -471,6 +501,24 @@ impl VoiceLink {
         self.muted || self.call_muted
     }
 
+    /// Keeps the bot from talking over a video: while on, typed questions
+    /// get their answer in the chat only, and nothing is said unasked.
+    /// Questions asked out loud are still answered out loud.
+    pub fn set_hushed(&mut self, on: bool) {
+        self.hushed = on;
+    }
+
+    pub fn hushed(&self) -> bool {
+        self.hushed
+    }
+
+    /// Asks the wake word for a surer match while music or a video plays,
+    /// so lyrics and dialogue do not wake the bot; `None` goes back to the
+    /// configured threshold.
+    pub fn set_wake_bar(&mut self, bar: Option<f32>) {
+        self.core.set_wake_bar(bar);
+    }
+
     /// Whether the user's own mute is on, leaving a call aside.
     pub fn muted_by_user(&self) -> bool {
         self.muted
@@ -525,7 +573,17 @@ impl VoiceLink {
                 }
                 CoreOutput::Effect(Effect::StopSpeaking) => self.cut_off(),
                 CoreOutput::Effect(Effect::StartCapture | Effect::StopCapture) => {}
-                CoreOutput::Utterance(samples) => utterance = Some(samples),
+                CoreOutput::Paused(samples, mark) => self.recognize_ahead(samples, mark),
+                CoreOutput::Utterance(samples) => {
+                    // Recognized ahead with nothing said since: that text
+                    // is this utterance's, ready or nearly.
+                    if let Some(ahead) = self.ahead.take() {
+                        if self.core.last_mark() == Some(ahead.mark) {
+                            *lock(&self.recognized) = Some((samples.len(), ahead.result));
+                        }
+                    }
+                    utterance = Some(samples);
+                }
             }
         }
         self.sync_microphone();
@@ -545,7 +603,11 @@ impl VoiceLink {
                     self.guard_samples = self.guard_samples.saturating_sub(frame.len());
                     return None;
                 }
-                self.core.feed(&frame)
+                let mut outputs = self.core.feed(&frame);
+                if outputs.is_empty() {
+                    outputs = self.finish_if_complete();
+                }
+                outputs
             }
             VoiceInput::Speech(SpeechEvent::Idle) => {
                 self.speaking = false;
@@ -618,18 +680,102 @@ impl VoiceLink {
         self.sync_microphone();
     }
 
+    /// Recognizes what was said during a short pause, so the text is
+    /// ready when the full pause ends it. With `quick_finish` it also
+    /// answers right then when what was said is clearly a whole request.
+    pub fn set_recognize_ahead(&mut self, on: bool, quick_finish: bool) {
+        self.core
+            .set_quick_pause(on.then_some(crate::core::QUICK_PAUSE_SECONDS));
+        self.quick_finish = on && quick_finish;
+    }
+
+    /// Recognizes what was said up to a short pause, on its own thread, so
+    /// the text is ready if the pause turns out to be the end.
+    fn recognize_ahead(&mut self, samples: Vec<f32>, mark: u64) {
+        if self
+            .ahead
+            .as_ref()
+            .is_some_and(|ahead| lock(&ahead.result).is_none())
+        {
+            // The last one is still running; the full pause will do.
+            return;
+        }
+        let result = Arc::new(Mutex::new(None));
+        let done = Arc::clone(&result);
+        let transcriber = Arc::clone(&self.transcriber);
+        std::thread::spawn(move || {
+            let text = lock(&transcriber).transcribe(&samples);
+            *lock(&done) = Some(text);
+        });
+        self.ahead = Some(Ahead {
+            mark,
+            result,
+            checked: false,
+        });
+    }
+
+    /// Ends the recording when the text recognized ahead reads as a whole
+    /// request and the user has not gone on talking.
+    fn finish_if_complete(&mut self) -> Vec<CoreOutput> {
+        if !self.quick_finish {
+            return Vec::new();
+        }
+        let Some(ahead) = self.ahead.as_mut().filter(|ahead| !ahead.checked) else {
+            return Vec::new();
+        };
+        let complete = match lock(&ahead.result).as_ref() {
+            None => return Vec::new(),
+            Some(Ok(text)) => alwaysbot_core::unfinished::sounds_complete(text),
+            Some(Err(_)) => false,
+        };
+        ahead.checked = true;
+        if !complete {
+            return Vec::new();
+        }
+        let mark = ahead.mark;
+        let outputs = self.core.finish_early(mark);
+        if !outputs.is_empty() {
+            alwaysbot_core::timing::mark("whole request recognized during a short pause");
+        }
+        outputs
+    }
+
     /// Turns an utterance into text, off the event loop.
     pub fn transcribe(&self, samples: Vec<f32>) -> JoinHandle<Result<String, AudioError>> {
+        let ahead = lock(&self.recognized)
+            .take()
+            .filter(|(len, _)| *len == samples.len())
+            .map(|(_, result)| result);
         let transcriber = Arc::clone(&self.transcriber);
         tokio::task::spawn_blocking(move || {
+            if let Some(result) = ahead {
+                // Waits for the recognition that is running anyway rather
+                // than starting another behind it.
+                loop {
+                    if let Some(done) = lock(&result).take() {
+                        if done.is_ok() {
+                            alwaysbot_core::timing::mark("speech recognized during the pause");
+                            return done;
+                        }
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
             let mut transcriber = transcriber.lock().unwrap_or_else(|e| e.into_inner());
             transcriber.transcribe(&samples)
         })
     }
 
     /// Speaks one sentence of a reply, unless the bot has to stay quiet.
+    /// While hushed for a video, only a reply to something the user said
+    /// out loud is spoken.
     pub fn say(&mut self, sentence: &str) {
-        if self.speaks() {
+        let asked_aloud = matches!(
+            self.core.machine().state(),
+            State::Thinking | State::Speaking | State::Listening
+        );
+        if self.speaks() && (!self.hushed || asked_aloud) {
             self.speaking = true;
             self.core.set_playing(true);
             self.speech.say(sentence);
@@ -796,6 +942,101 @@ mod tests {
             &Config::default(),
         );
         link.with_microphone(device.opener(), mute_file)
+    }
+
+    /// Hears the same words every time and counts how often it was asked.
+    struct CountingTranscriber(&'static str, Arc<AtomicUsize>);
+
+    impl Transcriber for CountingTranscriber {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, AudioError> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Ok(self.0.to_string())
+        }
+    }
+
+    /// A link that hears `words`, recognizing ahead during short pauses,
+    /// listening after push-to-talk, past the chime's guard.
+    fn ahead_link(words: &'static str, quick: bool) -> (VoiceLink, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (mut link, _inputs) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(CountingTranscriber(words, Arc::clone(&calls))),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(std::time::Duration::ZERO)),
+            &Config::default(),
+        );
+        link.set_recognize_ahead(true, quick);
+        link.push_to_talk();
+        for _ in 0..4 {
+            assert!(link.feed(VoiceInput::Frame(vec![0.0; 1600])).is_none());
+        }
+        (link, calls)
+    }
+
+    /// Feeds 0.1 s frames of `level` and lets recognition on other threads
+    /// run; returns the utterance once there is one, with the frames fed.
+    fn feed_frames(link: &mut VoiceLink, level: f32, frames: usize) -> Option<(Vec<f32>, usize)> {
+        for i in 1..=frames {
+            let frame: Vec<f32> = (0..1600)
+                .map(|n| if n % 2 == 0 { level } else { -level })
+                .collect();
+            if let Some(utterance) = link.feed(VoiceInput::Frame(frame)) {
+                return Some((utterance, i));
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        None
+    }
+
+    #[tokio::test]
+    async fn text_recognized_during_the_pause_is_used_without_recognizing_again() {
+        let (mut link, calls) = ahead_link("What's the weather?", false);
+        assert!(feed_frames(&mut link, 0.3, 6).is_none());
+        // The full 0.8 s pause ends it: no quick finish.
+        let (utterance, frames) = feed_frames(&mut link, 0.0, 20).expect("an utterance");
+        assert_eq!(frames, 8);
+        let text = link.transcribe(utterance).await.unwrap().unwrap();
+        assert_eq!(text, "What's the weather?");
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "recognized once, ahead");
+    }
+
+    #[tokio::test]
+    async fn a_whole_request_is_answered_after_the_short_pause() {
+        let (mut link, calls) = ahead_link("What's the weather?", true);
+        assert!(feed_frames(&mut link, 0.3, 6).is_none());
+        let (utterance, frames) = feed_frames(&mut link, 0.0, 20).expect("an utterance");
+        assert!(frames < 8, "ended after {frames} quiet frames");
+        assert!(link.thinking());
+        let text = link.transcribe(utterance).await.unwrap().unwrap();
+        assert_eq!(text, "What's the weather?");
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unfinished_request_waits_for_the_full_pause() {
+        let (mut link, calls) = ahead_link("What is the", true);
+        assert!(feed_frames(&mut link, 0.3, 6).is_none());
+        let (_, frames) = feed_frames(&mut link, 0.0, 20).expect("an utterance");
+        assert_eq!(frames, 8);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn talking_on_after_the_short_pause_recognizes_everything_again() {
+        let (mut link, calls) = ahead_link("What's the weather?", true);
+        assert!(feed_frames(&mut link, 0.3, 6).is_none());
+        // A breath, shorter than recognition needs to end it early here:
+        // the sleep in `feed_frames` gives the ahead thread time, but
+        // speech comes back on the very next frame.
+        assert!(link.feed(VoiceInput::Frame(vec![0.0; 1600])).is_none());
+        assert!(link.feed(VoiceInput::Frame(vec![0.0; 1600])).is_none());
+        assert!(feed_frames(&mut link, 0.3, 4).is_none());
+        let (utterance, _) = feed_frames(&mut link, 0.0, 20).expect("an utterance");
+        link.transcribe(utterance).await.unwrap().unwrap();
+        // Once ahead for the first part (maybe), once ahead for the whole,
+        // and nothing after the end.
+        let asked = calls.load(Ordering::SeqCst);
+        assert!((1..=2).contains(&asked), "{asked}");
     }
 
     #[tokio::test]
@@ -1058,6 +1299,23 @@ mod tests {
         link.say("Hi there.");
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert_eq!(synth.said(), vec!["Hi there.".to_string()]);
+    }
+
+    #[test]
+    fn hushed_for_a_video_it_only_answers_out_loud_what_was_asked_out_loud() {
+        let (mut link, synth) = link(false, true);
+        link.set_hushed(true);
+        // A typed question, or something unasked: shown only.
+        link.say("Typed answer.");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(synth.said().is_empty());
+        // Asked out loud: the answer is spoken.
+        link.push_to_talk();
+        link.say("Spoken answer.");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!(synth.said(), vec!["Spoken answer.".to_string()]);
+        link.set_hushed(false);
+        assert!(!link.hushed());
     }
 
     #[test]

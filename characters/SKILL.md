@@ -11,7 +11,8 @@ bot's own face (eyes and mouth, with every mood) onto the part you choose.
 You never write animation code, CSS or scripts: a pack is a manifest and
 pictures, nothing else. A character can also have signature moves of its
 own, such as a kick (step 6), written as plain numbers in `moves.toml`,
-and a look of its own while the bot listens, speaks or works (step 7).
+and it must have a look of its own while the bot listens, speaks and works
+(step 7).
 
 Work through the steps in order. Check and look at the result after every
 change; a pack that passes its checks can still look wrong.
@@ -246,15 +247,41 @@ neutral, happy, excited, sad, angry, surprised, confused and sleepy. Keep
 moves short and friendly: a karate kick into the air is fine, anything
 aimed at someone is not.
 
-## 7. Show what the bot is doing (optional)
+## 7. Show what the bot is doing (required)
 
-Every character shows on its face when the bot listens, talks or works on
-an answer. Someone glancing at the pet should know which of the three it
-is in without reading anything, so a character can also give each of them
-a look of the whole body, and a character without legs can hover. That
-goes in a third file beside the manifest, `states.toml`, which versions of
-AlwaysBot from before state looks ignore (the character then stands and
-shows the states on its face only).
+Someone glancing at the pet must know, without reading anything, whether
+the bot is **listening**, **speaking** or **working** on an answer. Every
+character needs a clear look for all three. AlwaysBot helps: it draws its
+own signs beside every character (sound arcs at both sides of the face
+while it listens, three bouncing dots by its head while it works, the
+speech bubble and moving mouth while it speaks), and the face changes too.
+That is the floor, not the look: the character's body has to show it as
+well. The character store refuses a pack without all three, and
+`alwaysbot character check` says which are missing. (A pack someone keeps
+for themselves still loads without them, with AlwaysBot's signs only.)
+
+What counts as clear, at the small pet size and in both looks:
+
+- **The three differ in at least two ways at once**: motion plus shape, or
+  motion plus color. A slight head tilt on its own is not enough.
+- **Listening** leans in and holds still: the head tilts toward you, ears or
+  antenna perk up, a hand goes up to the side of the head as if cupping an
+  ear. Slow, calm loop (about 1.5 to 2 seconds).
+- **Speaking** has a beat: the head bobs and a hand or claw gestures in a
+  quick loop (about half a second), like someone talking with their hands.
+- **Working** fidgets: the head tilts the other way, a hand taps the chin, a
+  foot taps or the body rocks. Busy, but not frantic (about 1 second).
+- Eye colors help where the eyes are colored already (a screen face, cat
+  eyes): mint `#3ee6a8` for listening and amber `#ffb547` for working are
+  what the built-in characters use, so the language stays the same across
+  characters. Leave dark, drawn-on eyes alone.
+- Big heads hide raised arms: raise them to the side, and check.
+- Look at all three in the preview page before you call it done, at
+  `?mood=listening`, with "talking" ticked, and at `?mood=thinking`.
+
+The looks go in a third file beside the manifest, `states.toml`, which
+versions of AlwaysBot from before state looks ignore. The same file can
+also let a character without legs hover.
 
 ```toml
 # states.toml

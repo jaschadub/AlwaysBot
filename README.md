@@ -31,7 +31,9 @@ anywhere.
   screen as a desktop pet: the robot, Ferris the crab, a black kitten, or a
   [character you make](characters/SKILL.md).
 - **Your choice of brain:** a local model, any OpenAI-compatible API, or a
-  coding agent you already use (Claude Code, Codex, Cursor).
+  coding agent you already use (Claude Code, Codex, Cursor), which looks
+  things up on the web with the permissions you already gave it
+  ([how](docs/brains.md#what-a-coding-agent-may-do)).
 - **You decide what it may touch.** It runs inside
   [Symbiont](https://symbiont.dev): tools follow your Cedar policy, anything
   that changes something asks you first (by button or out loud), and every
@@ -54,8 +56,8 @@ anywhere.
 <p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
 
 > **Status: beta (0.4.0-beta.2), Linux only.** Text chat, the brains,
-> memory, do-not-disturb and the desktop face work today. Voice, talking over
-> the bot and pet mode are new and still being tried on real hardware,
+> memory, do-not-disturb, the desktop face and pet mode work today. Voice
+> and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
 
 ## Quick start
@@ -105,7 +107,7 @@ with search. The same pages are in [docs/](docs/README.md):
 | [Install](docs/install.md) | Packages, signature checks, building from source |
 | [Running fully local](docs/local.md) | What runs where; a setup where nothing leaves your machine |
 | [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
-| [Brains and models](docs/brains.md) | Ollama, cloud APIs, Symbiont, Claude Code, Codex and Cursor |
+| [Brains and models](docs/brains.md) | Ollama, cloud APIs, Symbiont, Claude Code, Codex and Cursor, and what a coding agent may do |
 | [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
 | [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |

@@ -47,9 +47,11 @@ const MAX_FILES: usize = 64;
 /// `characters/` folder. A file, so it is never taken for a pack.
 const RECORD: &str = ".store.json";
 
-/// The store's list of packs.
+/// The store's list of packs. Fields this AlwaysBot does not know are
+/// skipped rather than refused, so the store can add one (as it added
+/// `added`) without breaking older copies; a change older copies must not
+/// misread raises `format` instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Index {
     pub format: u32,
     pub packs: Vec<Entry>,
@@ -57,7 +59,6 @@ pub struct Index {
 
 /// One pack in the store.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Entry {
     pub id: String,
     pub name: String,
@@ -74,6 +75,20 @@ pub struct Entry {
     /// A picture of the pack for the store's list; never installed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<FileRef>,
+    /// The day the pack joined the store (YYYY-MM-DD), from the store
+    /// repository's history; the store's list sorts "newest" by it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<String>,
+}
+
+/// Whether `text` is a plain YYYY-MM-DD day.
+pub fn day_ok(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() == 10
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            4 | 7 => *b == b'-',
+            _ => b.is_ascii_digit(),
+        })
 }
 
 /// A file in a pack, with its size and SHA-256 (lowercase hex).
@@ -201,6 +216,9 @@ impl Entry {
             || !short(&self.revision, 64)
         {
             problems.push(format!("{id}: a text field is too long or empty"));
+        }
+        if self.added.as_deref().is_some_and(|day| !day_ok(day)) {
+            problems.push(format!("{id}: the day it was added is not YYYY-MM-DD"));
         }
         if self.files.is_empty() || self.files.len() > MAX_FILES {
             problems.push(format!("{id}: lists {} files", self.files.len()));
@@ -401,6 +419,16 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
             LICENSES.join(", ")
         ));
     }
+    // Every character in the store must show at a glance whether the bot
+    // is listening, speaking or working.
+    let missing = pack.states.missing();
+    if !missing.is_empty() {
+        problems.push(format!(
+            "give it a look of its own while {} in {} (see \"Show what the bot is doing\" in SKILL.md)",
+            missing.join(", "),
+            crate::states::STATES
+        ));
+    }
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
@@ -457,6 +485,7 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
         revision: revision(&files),
         files,
         preview,
+        added: None,
     })
 }
 
@@ -662,6 +691,20 @@ mod tests {
     }
 
     #[test]
+    fn fields_from_a_newer_store_are_skipped() {
+        let text = r#"{"format": 1, "packs": [], "featured": ["x"]}"#;
+        assert!(Index::parse(text.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn the_added_day_must_be_a_plain_date() {
+        assert!(day_ok("2026-12-09"));
+        for bad in ["2026-12-9", "2026/12/09", "20261209xx", "", "<b>-12-09"] {
+            assert!(!day_ok(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn built_in_names_odd_licenses_and_stray_files_are_refused() {
         let store = tempfile::tempdir().expect("temp");
         let cat = store.path().join("cat");
@@ -682,9 +725,14 @@ mod tests {
         )
         .expect("write");
         fs::write(kitten.join("notes.txt"), "hello").expect("stray");
+        fs::remove_file(kitten.join(crate::states::STATES)).expect("no looks");
         let problems = build_index(store.path()).expect_err("refused").join("\n");
         assert!(problems.contains("not one the store takes"), "{problems}");
         assert!(problems.contains("notes.txt"), "{problems}");
+        assert!(
+            problems.contains("while listening, speaking, working in states.toml"),
+            "{problems}"
+        );
     }
 
     #[test]
@@ -719,7 +767,7 @@ mod tests {
             ("\"kitten\"", "\"../kitten\""),
             ("\"torso.svg\"", "\"../../.bashrc\""),
             ("\"format\": 1", "\"format\": 9"),
-            ("\"revision\"", "\"surprise\": 1, \"revision\""),
+            ("\"revision\"", "\"added\": \"next week\", \"revision\""),
         ] {
             let bad = good.replacen(from, to, 1);
             assert_ne!(bad, good, "{from}");

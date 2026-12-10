@@ -52,19 +52,30 @@ say so ("Home GPU unavailable") and offer a smaller installed model instead.
 
 ## Look things up on the web
 
-Proposed, not started. A model only knows what it was trained on, so
-questions about recent events, versions or prices get stale answers, and
-today a link you paste cannot be opened or summarized. The plan is a small
-set of web tools that stay off until you set them up.
+A model only knows what it was trained on, so questions about recent
+events, versions or prices get stale answers.
+
+**Built: a coding agent as the brain looks things up itself.** When Claude
+Code, Codex or Cursor is the main brain, it acts with the permissions you
+gave it, so it searches the web whenever its own settings allow, and the
+bot is told to search before answering anything that may have changed.
+`alwaysbot doctor` says whether web search is allowed and what to add if
+not. See [What a coding agent may do](brains.md#what-a-coding-agent-may-do).
+
+**Still proposed, for the other brains** (`direct` and `symbiont`): a small
+set of web tools that stay off until you set them up. Today a link you
+paste into those cannot be opened or summarized.
 
 **One `search` tool, with a choice of provider.** The bot calls it only when
 a question needs fresh facts, not on every message. Providers it could use:
 
-- **A coding agent you already have** (Claude Code, Codex or Cursor), using
-  its own web search. No extra setup if one is installed, but it is slower,
-  uses your subscription, and the question goes to that agent's cloud.
-  It is started with only its web tools allowed, so it cannot run commands
-  or edit files, and only the question is sent, never your memory or notes.
+- **A coding agent you already have** (Claude Code, Codex or Cursor), used
+  as a search helper behind a local brain. No extra setup if one is
+  installed, but it is slower, uses your subscription, and the question
+  goes to that agent's cloud. Unlike a coding agent as the main brain, it
+  would be started with only its web tools allowed, so it cannot run
+  commands or edit files, and only the question is sent, never your memory
+  or notes.
 - **SearXNG**, a search engine you host yourself. No key and no account;
   it needs one container running, which `alwaysbot symbiont up` could
   start.
@@ -228,51 +239,44 @@ should also cover other agents with the same kind of endpoint.
 
 ## Notice video and music
 
-Proposed, not started. AlwaysBot could notice when you are watching a
-video or listening to music and behave to match, with options you set and
-moves each character can have.
+**Built (Linux, desktop app).** AlwaysBot notices music and video playing
+through MPRIS on the session bus, with PipeWire's playback streams as a
+fallback, and tells them apart by player, site, file and album (see
+[the voice page](voice.md#music-and-video)). What it does, each with its
+own switch, all on by default:
 
-**How it would know.** On Linux, players announce what they are doing
-over MPRIS on the session bus: playing or paused, and the title and
-artist. Sound streams that are playing show up in PipeWire, the same way
-the call auto-mute already sees programs using the microphone. Telling
-video from music is less certain: a player that names its content helps,
-and so does a full-screen window while sound plays, but a browser tab can
-be either. On macOS, "now playing" is not open to apps, so it may only
-know that something is playing.
+- The pet dances now and then while music plays, mixed in with what it
+  usually does, and stops when the music does.
+- The pet settles down to watch a video; over a full-screen window it
+  keeps out of sight, as before.
+- Over a video, answers to typed questions are only shown; questions asked
+  out loud are still answered out loud.
+- The wake word needs a surer match while music or a video plays.
 
-**What you could set**, separately for video and for music:
+Titles and artists are never kept, shown or given to the brain, and no
+sound is read. `alwaysbot media --watch` shows what it sees.
 
-- Stay quiet: no spoken replies, chimes or idle tricks while a video
-  plays, so it does not talk over a film.
-- Listen harder for the wake word while music plays, so lyrics do not
-  wake it.
-- Keep the pet off a full-screen video (it walks to the edge or sits
-  in a corner).
-- Let the pet join in: nod or dance along to music, sit and watch a video.
-- Mention what is playing, or never mention it.
+**Still to come:**
 
-**What a character could bring.** Packs stay data only, so a character
-would add, for example:
-
-- its own pose for "watching" and "listening", such as headphones or a
-  bowl of popcorn as extra parts that show only then;
-- how it moves to music (nodding, swaying, tapping a foot), picked from the
-  moves AlwaysBot draws for every character;
-- whether it is the type to watch along or to wander off.
-
-A character that defines nothing gets plain defaults from its body's parts,
-as moods do today.
-
-**Privacy.** Only what the system already shows every program is read:
-that something plays, which program, and the title the player announces.
-No audio is recorded or analyzed. Titles stay on this computer and reach
-the brain only if you turn "mention what is playing" on.
-
-Open questions: whether video and music should be one switch or two at
-first; whether titles are read at all or only "something is playing";
-which player and browser cases count as video; and whether stay quiet
-during video should be on by default.
+- What a character brings: its own "watching" and "listening" looks, such
+  as headphones or a bowl of popcorn as extra parts that show only then,
+  and its own way of moving to music (nodding, swaying, tapping a foot),
+  or being the type to wander off during a film.
+- The face window joining in (today only the pet reacts).
+- A full-screen window plus sound as a sign of video, for players that say
+  nothing.
+- Mentioning what is playing, as an opt-in that hands the title to the
+  brain.
+- macOS, where "now playing" is not open to apps, so it may only know that
+  something plays.
+- Now playing in the pet's chat: while music plays, the chat popup shows
+  the song (title and artist, as the player announces them) with
+  previous, play/pause and next buttons under the chat, sent to the player
+  over MPRIS. Titles show on screen only; they still stay out of the
+  journal and memory and are not given to the brain.
+- Pause the music when the wake word is heard and resume it once the
+  answer is done, turning the volume down instead for players that do not
+  speak MPRIS, with a setting to turn it off.
 
 ## Always on, lightly
 
@@ -284,8 +288,6 @@ Idle behavior treated as a release feature:
 - Idle CPU measured and brought down for the pet, the face and a tray-only
   mode. Today, drawn without a graphics card, the face takes about a fifth
   of a CPU core and the pet about a third.
-- Pet mode checked on Hyprland itself (so far it has been tried on Sway and
-  X11).
 
 ## Also planned
 
@@ -298,6 +300,11 @@ Idle behavior treated as a release feature:
 - Asking first from the terminal face and `alwaysbot chat`, not only the
   desktop face.
 - macOS and Windows, later.
+- Sorting the character store by popularity. The store's list can already
+  be sorted by newest or by name; popularity needs a source of numbers that
+  respects privacy, and AlwaysBot will not count or report what you add.
+  Open question: a hand-picked "featured" order, or signals GitHub already
+  has (stars or reactions on each character), or something else.
 
 ## Touch commands
 

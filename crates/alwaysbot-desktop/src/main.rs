@@ -417,6 +417,8 @@ fn save_settings(
         .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
     app.state::<PetLink>()
         .tell(Input::Extras(pet_extras(&config)));
+    app.state::<PetLink>()
+        .tell(Input::Magic(config.bot.pet_puff));
     Ok(switched)
 }
 
@@ -679,8 +681,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
                     eprintln!("The setup window could not be opened: {e}");
                 }
             }
-            // The engine saves the chat's summary, then the app exits.
-            "quit" => app.state::<Link>().tell(Command::Quit),
+            "quit" => quit_app(app),
             _ => {}
         });
     if let Some(icon) = app.default_window_icon() {
@@ -728,6 +729,17 @@ fn hotkey(app: &tauri::App, keys: &str, wayland: bool) -> Option<String> {
         })
 }
 
+/// Quits: the pet vanishes in a puff of smoke while the engine saves the
+/// chat's summary, and the app exits once both are done (see
+/// `Update::Stopped`). Only a quit asked for waits for the puff; a kill or
+/// a logout ends the app at once, as ever.
+fn quit_app(app: &AppHandle) {
+    if in_pet_mode(app) {
+        app.state::<PetLink>().vanish();
+    }
+    app.state::<Link>().tell(Command::Quit);
+}
+
 /// Does what another `alwaysbot-desktop --talk` (or the like) asked for.
 fn obey(app: &AppHandle, signal: Signal) {
     match signal {
@@ -748,6 +760,7 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::TextOnlyOn => app.state::<Link>().tell(Command::TextOnly(Some(true))),
         Signal::TextOnlyOff => app.state::<Link>().tell(Command::TextOnly(Some(false))),
         Signal::ToggleTextOnly => app.state::<Link>().tell(Command::TextOnly(None)),
+        Signal::Quit => quit_app(app),
     }
 }
 
@@ -826,6 +839,8 @@ fn main() {
                 .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
             app.state::<PetLink>()
                 .tell(Input::Extras(pet_extras(&config)));
+            app.state::<PetLink>()
+                .tell(Input::Magic(config.bot.pet_puff));
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -834,9 +849,12 @@ fn main() {
                         Update::Face(view) => {
                             handle.state::<PetLink>().tell(Input::Bot {
                                 asleep: view.mood == "asleep",
+                                quiet: view.dnd.is_some(),
                                 busy: view.busy || view.talking || view.stoppable,
                                 trick: view.trick,
                                 mood: view.mood,
+                                music: view.dance_to_music,
+                                video: view.watching_video,
                             });
                             let _ = handle.emit("face", view);
                         }
@@ -868,6 +886,7 @@ fn main() {
                         }
                         Update::Stopped => {
                             let _ = std::fs::remove_file(&socket);
+                            handle.state::<PetLink>().wait_until_gone();
                             handle.exit(0);
                         }
                     }
@@ -951,11 +970,14 @@ fn main() {
             pet::pet_carry,
             pet::pet_drop,
             pet::pet_panel,
+            pet::pet_ready,
+            pet::pet_vanished,
             pet::pet_chat,
             pet::pet_chat_height,
             pet::pet_chat_height_saved,
             pet::character,
             store::store_list,
+            store::store_picture,
             store::store_try,
             store::store_add,
             store::store_remove,
@@ -974,5 +996,6 @@ fn pet_extras(config: &Config) -> Extras {
     Extras {
         surprises: config.bot.pet_surprises,
         stunts: config.bot.pet_stunts,
+        sweat: config.bot.pet_sweat,
     }
 }

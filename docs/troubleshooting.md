@@ -20,6 +20,43 @@ problems that stop the bot from answering at all.
   see the next section.
 - Esc stops a reply that is taking too long.
 
+## Every answer takes too long
+
+Start the app from a terminal with timings on to see where the time goes:
+
+```sh
+ALWAYSBOT_TIMING=1 alwaysbot-desktop     # or: ALWAYSBOT_TIMING=1 alwaysbot chat "hello"
+```
+
+Each step of a turn prints one line with the time since you stopped
+talking (or sent a typed message):
+
+```text
+[timing]      0 ms  you stopped talking (2.1 s of speech, then 0.8 s of silence waited for)
+[timing]    640 ms  speech recognized (38 characters)
+[timing]    642 ms  message goes to the bot
+[timing]    650 ms  prompt ready (3535 characters of instructions, 8 earlier messages); asking the brain
+[timing]   1250 ms  claude has started up
+[timing]   1900 ms  first words from the brain
+[timing]   1950 ms  first sentence of the reply ready
+[timing]   2300 ms  voice starts playing (speech took 350 ms to make)
+```
+
+What the lines usually point to:
+
+- **A long gap before "speech recognized"**: speech recognition; see
+  [Voice](voice.md).
+- **"has started up" late** (coding agents): the agent loads its own
+  setup on every message, including MCP servers and plugins you added to
+  it. Fewer of those start faster.
+- **"uses WebSearch" or "web_search"**: a search costs several seconds.
+  The bot is told to search only for things that change.
+- **A long gap before "first words"** with a local model: the model is
+  loading or too large for your machine (see above).
+- **"speech took" over a second**: the voice is slow to make. Kokoro on
+  a speech server is usually quicker than Piper, which starts once per
+  sentence.
+
 ## Symbiont does not start or does not answer
 
 - **"Failed to bind to 127.0.0.1:8080: Address already in use"**: another
@@ -101,6 +138,31 @@ them the face stays in its window and says why. See [Pet mode](pet-mode.md).
 `Gtk-WARNING: gtk_window_set_titlebar() called on a realized window` and
 `libayatana-appindicator is deprecated` come from the window and tray
 libraries on every start and mean nothing is wrong.
+
+## "I can't check current news from here"
+
+With Claude Code, Codex or Cursor as the brain, the bot searches the web
+only when the agent's own settings allow it. Run `alwaysbot doctor`: under
+the brain it says which folder the agent starts in and whether web search
+is allowed.
+
+- **Claude Code:** a "Yes, and don't ask again" you gave inside a project
+  only counts in that project. Allow search everywhere in
+  `~/.claude/settings.json`:
+
+  ```json
+  { "permissions": { "allow": ["WebSearch", "WebFetch"] } }
+  ```
+
+  Or point the agent at the project whose permissions you want with
+  `folder` under `[brain.claude_code]`.
+- **Codex** searches by default; check that `~/.codex/config.toml` does
+  not set `web_search = "disabled"`.
+- **Cursor:** allow web search in its own settings.
+
+Anything else you allowed the agent, such as commands or file edits, the
+bot can do as well. See
+[What a coding agent may do](brains.md#what-a-coding-agent-may-do).
 
 ## "I have no access to your notes"
 

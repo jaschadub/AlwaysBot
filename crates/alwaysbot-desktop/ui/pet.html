@@ -24,7 +24,27 @@
         <path class="rim" />
       </g>
     </svg>
-    <div id="pet" class="act-fall right mood-neutral" title="Click to talk, drag to carry">
+    <!-- The puff of smoke the pet appears and vanishes in, drawn for every
+         character alike (pet.js playMagic, pet.css "magic"). Each cloud
+         and sparkle has its own direction, size and start. -->
+    <div id="puff" hidden aria-hidden="true">
+      <span class="cloud" style="--dx: 0.0; --dy: 0.0; --s: 0.62; --d: 0ms"></span>
+      <span class="cloud" style="--dx: -0.3; --dy: 0.1; --s: 0.46; --d: 20ms"></span>
+      <span class="cloud" style="--dx: 0.3; --dy: 0.08; --s: 0.48; --d: 10ms"></span>
+      <span class="cloud" style="--dx: -0.18; --dy: -0.24; --s: 0.44; --d: 40ms"></span>
+      <span class="cloud" style="--dx: 0.2; --dy: -0.26; --s: 0.42; --d: 30ms"></span>
+      <span class="cloud" style="--dx: -0.38; --dy: -0.08; --s: 0.34; --d: 60ms"></span>
+      <span class="cloud" style="--dx: 0.4; --dy: -0.1; --s: 0.36; --d: 50ms"></span>
+      <span class="cloud" style="--dx: 0.02; --dy: 0.3; --s: 0.4; --d: 20ms"></span>
+      <span class="cloud" style="--dx: -0.08; --dy: -0.4; --s: 0.3; --d: 80ms"></span>
+      <span class="cloud" style="--dx: 0.12; --dy: 0.2; --s: 0.3; --d: 70ms"></span>
+      <span class="spark k0" style="--dx: -0.46; --dy: -0.42; --d: 0ms"></span>
+      <span class="spark k1" style="--dx: 0.5; --dy: -0.3; --d: 45ms"></span>
+      <span class="spark k2" style="--dx: -0.4; --dy: 0.3; --d: 90ms"></span>
+      <span class="spark k0" style="--dx: 0.44; --dy: 0.36; --d: 135ms"></span>
+      <span class="spark k1" style="--dx: 0.06; --dy: -0.56; --d: 180ms"></span>
+    </div>
+    <div id="pet" hidden class="act-fall right mood-neutral" title="Click to talk, drag to carry">
       <!-- character.js builds the body from the chosen character pack and
            moves the face into its head. -->
       <div id="face" class="mood-neutral">

@@ -5,8 +5,10 @@
 
 use alwaysbot_brain::store::StoreClient;
 use alwaysbot_core::character::{self, Spec};
-use alwaysbot_core::store::{self, Entry};
+use alwaysbot_core::store::{self, Entry, Index};
 use serde::Serialize;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use crate::settings::CharacterList;
 
@@ -19,8 +21,11 @@ pub struct StoreItem {
     pub author: String,
     pub license: String,
     pub size: String,
-    /// The preview picture as a data: address, when the pack has one.
-    pub picture: Option<String>,
+    /// The day it joined the store (YYYY-MM-DD), when the store says.
+    pub added: Option<String>,
+    /// Whether the store has a preview picture for it; the page asks for
+    /// each one with `store_picture` as it comes into view.
+    pub has_picture: bool,
     /// "new", "added" or "update".
     pub state: &'static str,
 }
@@ -34,6 +39,33 @@ pub struct StorePage {
 
 fn client() -> Result<StoreClient, String> {
     StoreClient::new()
+}
+
+/// The index from the last listing, so pictures asked for while the list
+/// is open don't fetch it again each time.
+static LAST_INDEX: Mutex<Option<(Instant, Index)>> = Mutex::new(None);
+const INDEX_KEPT: Duration = Duration::from_secs(10 * 60);
+
+fn remember(index: &Index) {
+    if let Ok(mut last) = LAST_INDEX.lock() {
+        *last = Some((Instant::now(), index.clone()));
+    }
+}
+
+async fn recent_index(client: &StoreClient) -> Result<Index, String> {
+    let kept = LAST_INDEX.lock().ok().and_then(|last| {
+        last.as_ref()
+            .filter(|(at, _)| at.elapsed() < INDEX_KEPT)
+            .map(|(_, index)| index.clone())
+    });
+    match kept {
+        Some(index) => Ok(index),
+        None => {
+            let index = client.index().await?;
+            remember(&index);
+            Ok(index)
+        }
+    }
 }
 
 async fn entry(client: &StoreClient, id: &str) -> Result<Entry, String> {
@@ -53,7 +85,7 @@ fn picture(bytes: &[u8]) -> Option<String> {
         .then(|| format!("data:image/png;base64,{}", character::base64(bytes)))
 }
 
-/// Lists the store's packs, with their pictures.
+/// Lists the store's packs, without their pictures (see `store_picture`).
 #[tauri::command]
 pub async fn store_list() -> Result<StorePage, String> {
     let (paths, _) = crate::load_config()?;
@@ -61,13 +93,8 @@ pub async fn store_list() -> Result<StorePage, String> {
     let index = client.index().await?;
     let added = store::installed(&paths);
     let mut items = Vec::new();
+    remember(&index);
     for entry in &index.packs {
-        let picture = client
-            .preview(entry)
-            .await
-            .ok()
-            .flatten()
-            .and_then(|bytes| picture(&bytes));
         let state = match added.get(&entry.id) {
             Some(revision) if *revision == entry.revision => "added",
             Some(_) => "update",
@@ -80,7 +107,8 @@ pub async fn store_list() -> Result<StorePage, String> {
             author: entry.author.clone(),
             license: entry.license.clone(),
             size: format!("{} KB", entry.bytes().div_ceil(1024).max(1)),
-            picture,
+            added: entry.added.clone(),
+            has_picture: entry.preview.is_some(),
             state,
         });
     }
@@ -88,6 +116,21 @@ pub async fn store_list() -> Result<StorePage, String> {
         items,
         page: store::STORE_PAGE,
     })
+}
+
+/// One pack's preview picture as a data: address, or nothing when it has
+/// none or it does not pass the picture check.
+#[tauri::command]
+pub async fn store_picture(id: String) -> Result<Option<String>, String> {
+    let client = client()?;
+    let index = recent_index(&client).await?;
+    let Some(entry) = index.find(&id) else {
+        return Ok(None);
+    };
+    Ok(client
+        .preview(entry)
+        .await?
+        .and_then(|bytes| picture(&bytes)))
 }
 
 /// Downloads and checks a pack without adding it, to show it moving in the

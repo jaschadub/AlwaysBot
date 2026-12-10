@@ -181,9 +181,11 @@
   // and draws it again; links show their address and open nothing.
   const BLOCK = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|-{3,}$|\*{3,}$)/;
   const replies = new WeakMap();
-  function add(node, sentence) {
+  // `ownLine` puts the sentence on a line of its own, as for sources.
+  function add(node, sentence, ownLine = false) {
     const before = replies.get(node);
-    const text = before === undefined ? sentence : `${before}${BLOCK.test(sentence) ? "\n" : " "}${sentence}`;
+    const gap = ownLine ? "\n\n" : BLOCK.test(sentence) ? "\n" : " ";
+    const text = before === undefined ? sentence : `${before}${gap}${sentence}`;
     replies.set(node, text);
     render(node, text, null);
     return text;

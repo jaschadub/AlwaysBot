@@ -14,14 +14,16 @@
 //! its own here, and the page only draws it.
 
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Size, STEPS_PER_SECOND,
+    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Shake, Size, STEPS_PER_SECOND,
 };
+use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -38,6 +40,8 @@ const STEP: Duration = Duration::from_millis(1000 / STEPS_PER_SECOND as u64);
 const CARRY_STEP: Duration = Duration::from_millis(8);
 /// How often to look where the windows are.
 const LOOK_EVERY: Duration = Duration::from_millis(250);
+/// How often it looks at how hard the computer works, while sweating is on.
+const LOAD_EVERY: Duration = Duration::from_secs(5);
 
 /// The pet's window: wide enough for the chat, tall enough for the pet and
 /// a speech bubble while it roams, and for the whole chat when open.
@@ -59,6 +63,16 @@ const CARRY_MARGIN: i32 = 150;
 /// Taller than any screen: a chat this tall makes the window reach the
 /// screen's edge.
 const TALLEST_CHAT: i32 = 100_000;
+/// How long the pet stands still in its puff of smoke when it appears, as
+/// long as the smoke takes to clear (`magic-appear` in pet.css).
+const APPEAR: Duration = Duration::from_millis(800);
+/// How long a new pet window may take to load its page before the pet
+/// appears without waiting for it.
+const PAGE_LOAD: Duration = Duration::from_secs(1);
+/// The longest the app waits for the pet to vanish before it quits,
+/// whether or not the page said it was done: a little more than the puff
+/// takes (`magic-vanish` in pet.css).
+pub const VANISH_LONGEST: Duration = Duration::from_millis(1300);
 
 /// Where the pet's window is on the screen and how big, in whole logical
 /// pixels.
@@ -134,17 +148,6 @@ impl Frame {
         if view.act == "held" {
             return Self::spanning(Rect::new(0.0, 0.0, screen.0, screen.1), screen);
         }
-        if let Some(chute) = view.chute {
-            // Room for the open canopy above and beside the pet, the same
-            // all the way down, so the window only moves.
-            let (x, y) = (f64::from(view.x), f64::from(view.y));
-            let aside = f64::from(chute.aside).max(BOX_WIDTH / 2.0);
-            let above = f64::from(chute.above).max(pet_height + f64::from(HEADROOM));
-            let left = (x - aside).clamp(0.0, (screen.0 - 2.0 * aside).max(0.0));
-            let height = above + 4.0;
-            let top = (y - above).clamp(0.0, (screen.1 - height).max(0.0));
-            return Self::spanning(Rect::new(left, top, 2.0 * aside, height), screen);
-        }
         match view.stage {
             Some(stage) => Self::spanning(stage, screen),
             None => Self::around(view.x, view.y, pet_height, screen, chat),
@@ -218,6 +221,31 @@ pub struct Shown {
     #[serde(flatten)]
     pub pet: PetView,
     pub frame: Frame,
+    /// A puff of smoke to play over the pet, if one plays now.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub magic: Option<MagicView>,
+}
+
+/// A puff of smoke the page plays over any character: `kind` is "appear"
+/// or "vanish", and `take` tells one puff from the next, so the page plays
+/// each once however often it is told. Another kind (a sparkle when the
+/// character changes, say) needs only a name here and its look in pet.css.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct MagicView {
+    pub kind: &'static str,
+    pub take: u32,
+}
+
+/// Where the pet is with its puffs of smoke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Magic {
+    /// A new window loads its page; the pet appears once it has, or at
+    /// this time.
+    Waiting(Instant),
+    /// The pet appears in a puff and stands still until this time.
+    Appear(Instant),
+    /// The app is quitting: the pet vanishes in a puff and moves no more.
+    Vanish,
 }
 
 /// What the pet's thread hears about.
@@ -228,7 +256,18 @@ pub enum Input {
     Start {
         screen: (f64, f64),
         x11: Option<X11Screen>,
+        /// The window is new: its page still loads.
+        fresh: bool,
     },
+    /// The pet's page has loaded and listens; `still` when the desktop
+    /// asks for reduced motion, which leaves out the puffs of smoke.
+    PageReady {
+        still: bool,
+    },
+    /// Whether the pet comes and goes in a puff of smoke.
+    Magic(bool),
+    /// The app is quitting: vanish, then say so through [`Leaving`].
+    Vanish,
     /// The pet window is gone; stop.
     Stop,
     /// The user picked the pet up, carries it, let it go: screen points.
@@ -275,27 +314,93 @@ pub enum Input {
     /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
+        /// Do not disturb is on.
+        quiet: bool,
         busy: bool,
         trick: Option<&'static str>,
         /// The face's mood, such as "happy".
         mood: &'static str,
+        /// Music plays: dance now and then.
+        music: bool,
+        /// A video plays: settle down to watch.
+        video: bool,
     },
 }
 
 /// The way to the pet's thread.
-pub struct PetLink(Sender<Input>);
+pub struct PetLink {
+    sender: Sender<Input>,
+    leaving: Arc<Leaving>,
+}
 
 impl PetLink {
     pub fn tell(&self, input: Input) {
         // A closed channel means the app is shutting down.
-        let _ = self.0.send(input);
+        let _ = self.sender.send(input);
+    }
+
+    /// Has the pet vanish in a puff of smoke, if it shows and puffs are on.
+    /// [`PetLink::wait_until_gone`] then waits for it.
+    pub fn vanish(&self) {
+        self.leaving.begin();
+        if self.sender.send(Input::Vanish).is_err() {
+            self.leaving.done();
+        }
+    }
+
+    /// Waits until the pet has vanished, never longer than
+    /// [`VANISH_LONGEST`] after it began; at once when it never began.
+    pub fn wait_until_gone(&self) {
+        self.leaving.wait(VANISH_LONGEST);
+    }
+}
+
+/// Whether the pet is vanishing before the app quits, and since when.
+#[derive(Default)]
+pub struct Leaving {
+    /// When it began, and whether it is done.
+    state: Mutex<Option<(Instant, bool)>>,
+    changed: Condvar,
+}
+
+impl Leaving {
+    fn begin(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if state.is_none() {
+            *state = Some((Instant::now(), false));
+        }
+    }
+
+    fn done(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, done)) = state.as_mut() {
+            *done = true;
+            self.changed.notify_all();
+        }
+    }
+
+    fn wait(&self, longest: Duration) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some((began, false)) = *state {
+            let left = (began + longest).saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            state = self
+                .changed
+                .wait_timeout(state, left)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
     }
 }
 
 pub fn spawn(app: AppHandle) -> PetLink {
     let (sender, receiver) = channel();
-    std::thread::spawn(move || run(app, receiver));
-    PetLink(sender)
+    let leaving = Arc::new(Leaving::default());
+    let told = Arc::clone(&leaving);
+    std::thread::spawn(move || run(app, receiver, told));
+    PetLink { sender, leaving }
 }
 
 /// Which parts of the pet window take clicks.
@@ -327,6 +432,8 @@ struct Roaming {
     asleep: bool,
     busy: bool,
     trick: Option<&'static str>,
+    /// Music and a video playing, as the pet should act on them.
+    media: (bool, bool),
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
@@ -337,13 +444,33 @@ struct Roaming {
     /// Where the desktop's pointer was lately while the pet is carried,
     /// newest last, for how fast it is thrown.
     trail: std::collections::VecDeque<(Instant, f64, f64)>,
+    /// Puffs of smoke are on.
+    magic_on: bool,
+    /// The desktop asks for reduced motion.
+    still: bool,
+    magic: Option<Magic>,
+    /// How many puffs have played, to tell one from the next.
+    magic_take: u32,
+    /// Told when the pet has vanished and the app may quit.
+    leaving: Option<Arc<Leaving>>,
+    /// Whether the pet is being shaken while carried, and since when it
+    /// has been carried.
+    shake: Shake,
+    carried_since: Option<Instant>,
+    /// How hard the computer works, from looks at /proc, and the last
+    /// processor reading with its time.
+    load: LoadWatch,
+    cpu_before: Option<((u64, u64), Instant)>,
+    /// Do not disturb is on.
+    quiet: bool,
 }
 
 impl Roaming {
     fn mind(&self) -> Mind {
         if self.chat || self.busy || self.catching {
             Mind::Attending
-        } else if self.asleep {
+        } else if self.asleep && !self.media.0 {
+            // Music wakes the pet up to dance, though the bot dozes on.
             Mind::Sleepy
         } else {
             Mind::Free
@@ -352,7 +479,15 @@ impl Roaming {
 
     fn hear(&mut self, input: Input) {
         match input {
-            Input::Start { screen, x11 } => {
+            Input::Start { screen, x11, fresh } => {
+                if !self.active && self.puffs() && self.magic != Some(Magic::Vanish) {
+                    let now = Instant::now();
+                    self.magic = Some(if fresh {
+                        Magic::Waiting(now + PAGE_LOAD)
+                    } else {
+                        self.start_appearing(now)
+                    });
+                }
                 if self.desk.is_none() {
                     let found = desk::find(crate::control::on_wayland(), x11);
                     eprintln!("Pet mode: finding windows through {}.", found.name());
@@ -363,17 +498,56 @@ impl Roaming {
                 }
                 self.active = true;
             }
+            Input::PageReady { still } => {
+                self.still = still;
+                if matches!(self.magic, Some(Magic::Waiting(_))) {
+                    self.magic = if still {
+                        None
+                    } else {
+                        Some(self.start_appearing(Instant::now()))
+                    };
+                }
+            }
+            Input::Magic(on) => {
+                self.magic_on = on;
+                if !on && self.magic != Some(Magic::Vanish) {
+                    self.magic = None;
+                }
+            }
+            Input::Vanish => {
+                let showing =
+                    self.active && self.shown.as_ref().is_some_and(|shown| !shown.pet.hidden);
+                if self.puffs() && showing {
+                    self.magic_take += 1;
+                    self.magic = Some(Magic::Vanish);
+                } else {
+                    self.vanished();
+                }
+            }
             Input::Stop => {
+                if self.magic == Some(Magic::Vanish) {
+                    self.vanished();
+                }
+                self.magic = None;
                 self.active = false;
                 self.shown = None;
                 self.shape = None;
             }
             Input::Grab { x, y, grip } => {
+                if self.magic == Some(Magic::Vanish) {
+                    return;
+                }
+                // Picked up as it appears: no need to stand still any more.
+                if matches!(self.magic, Some(Magic::Appear(_) | Magic::Waiting(_))) {
+                    self.magic = None;
+                }
                 // The desktop knows where the pointer is for certain; the
                 // page only guesses where its window is.
                 let pointer = self.desk.as_mut().and_then(|desk| desk.pointer());
                 self.follows_pointer = pointer.is_some();
                 self.trail.clear();
+                self.shake.reset();
+                self.carried_since = Some(Instant::now());
                 if let Some((x, y)) = pointer {
                     self.trail.push_back((Instant::now(), x, y));
                 }
@@ -399,6 +573,7 @@ impl Roaming {
                 if self.follows_pointer {
                     return;
                 }
+                self.note_shake(x, y);
                 if let Some(pet) = &mut self.pet {
                     pet.carry(x, y);
                 }
@@ -471,17 +646,37 @@ impl Roaming {
             }
             Input::Extras(extras) => {
                 self.extras = extras;
+                if !extras.sweat {
+                    self.load.reset();
+                    self.cpu_before = None;
+                }
                 if let Some(pet) = &mut self.pet {
                     pet.set_extras(extras);
+                    pet.set_strain(self.load.strain());
                 }
             }
             Input::Bot {
                 asleep,
+                quiet,
                 busy,
                 trick,
                 mood,
+                music,
+                video,
             } => {
+                if (music, video) != self.media {
+                    self.media = (music, video);
+                    if let Some(pet) = &mut self.pet {
+                        pet.set_media(music, video);
+                    }
+                }
                 self.asleep = asleep;
+                if quiet != self.quiet {
+                    self.quiet = quiet;
+                    if let Some(pet) = &mut self.pet {
+                        pet.set_quiet(quiet);
+                    }
+                }
                 self.busy = busy;
                 // A move made for a mood plays when the mood starts.
                 if mood != self.mood {
@@ -515,8 +710,66 @@ impl Roaming {
         while self.trail.len() > THROW_SAMPLES {
             self.trail.pop_front();
         }
+        self.note_shake(x, y);
         if let Some(pet) = &mut self.pet {
             pet.carry(x, y);
+        }
+    }
+
+    /// The carried pet is at this point now: shaken about, it gets dizzy.
+    fn note_shake(&mut self, x: f64, y: f64) {
+        let since = *self.carried_since.get_or_insert_with(Instant::now);
+        let seconds = since.elapsed().as_secs_f64();
+        if self.shake.feed(seconds, x, y) {
+            if let Some(pet) = &mut self.pet {
+                if pet.shaken() && debugging() {
+                    eprintln!("Pet mode debug: shaken, dizzy once it is down");
+                }
+            }
+        }
+    }
+
+    /// Looks at how hard the computer works, while sweating is on: the
+    /// processor's busy share since the last look and how full memory and
+    /// swap are, as totals only (see `alwaysbot_core::strain`).
+    fn sense_load(&mut self) {
+        if !self.extras.sweat {
+            return;
+        }
+        let now = Instant::now();
+        let cpu = std::fs::read_to_string("/proc/stat")
+            .ok()
+            .and_then(|text| strain::parse_cpu(&text));
+        let memory = std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .and_then(|text| strain::parse_memory(&text));
+        let (Some(cpu), Some((memory, swap))) = (cpu, memory) else {
+            // Nothing to read here (not Linux): it never sweats.
+            return;
+        };
+        let before = self.cpu_before.replace((cpu, now));
+        let Some((cpu_then, then)) = before else {
+            return;
+        };
+        let sample = LoadSample {
+            cpu: strain::cpu_share(cpu_then, cpu),
+            memory,
+            swap,
+        };
+        let was = self.load.strain();
+        let felt = self
+            .load
+            .feed(sample, now.duration_since(then).as_secs_f64());
+        if debugging() && felt != was {
+            eprintln!(
+                "Pet mode debug: load {:.0}% processor, {:.0}% memory, {:.0}% swap: {felt:?}",
+                sample.cpu * 100.0,
+                sample.memory * 100.0,
+                sample.swap * 100.0
+            );
+        }
+        if let Some(pet) = &mut self.pet {
+            pet.set_strain(felt);
         }
     }
 
@@ -543,6 +796,8 @@ impl Roaming {
         let size = self.size;
         let liveliness = self.liveliness;
         let extras = self.extras;
+        let (music, video) = self.media;
+        let (quiet, strain) = (self.quiet, self.load.strain());
         let repertoire = &self.repertoire;
         let scale = self.scale.unwrap_or(1.0);
         let pet = self.pet.get_or_insert_with(|| {
@@ -551,6 +806,9 @@ impl Roaming {
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
             pet.set_repertoire(repertoire.clone());
+            pet.set_media(music, video);
+            pet.set_quiet(quiet);
+            pet.set_strain(strain);
             pet
         });
         let view = pet.step(scene, mind);
@@ -582,12 +840,71 @@ impl Roaming {
                 ..view
             },
             frame,
+            magic: self.magic_view(),
         })
+    }
+
+    /// Whether the pet comes and goes in puffs of smoke.
+    fn puffs(&self) -> bool {
+        self.magic_on && !self.still
+    }
+
+    fn start_appearing(&mut self, now: Instant) -> Magic {
+        self.magic_take += 1;
+        Magic::Appear(now + APPEAR)
+    }
+
+    fn magic_view(&self) -> Option<MagicView> {
+        let kind = match self.magic? {
+            Magic::Waiting(_) => return None,
+            Magic::Appear(_) => "appear",
+            Magic::Vanish => "vanish",
+        };
+        Some(MagicView {
+            kind,
+            take: self.magic_take,
+        })
+    }
+
+    /// Whether the pet stands still for its puff of smoke now, rather than
+    /// take a step: once the page has been told of the puff, until it
+    /// clears; and for good once it has vanished.
+    fn held_by_magic(&mut self, now: Instant) -> bool {
+        let told = self.magic_view().is_some()
+            && self.shown.as_ref().and_then(|shown| shown.magic) == self.magic_view();
+        match self.magic {
+            None => false,
+            Some(Magic::Waiting(deadline)) => {
+                if now < deadline {
+                    return true;
+                }
+                self.magic = Some(self.start_appearing(now));
+                false
+            }
+            Some(Magic::Appear(until)) => {
+                if now >= until {
+                    self.magic = None;
+                    return false;
+                }
+                told
+            }
+            Some(Magic::Vanish) => told,
+        }
+    }
+
+    /// The pet has gone, or had nothing to vanish from: the app may quit.
+    fn vanished(&self) {
+        if let Some(leaving) = &self.leaving {
+            leaving.done();
+        }
     }
 
     fn wanted_shape(&self, shown: &Shown) -> Shape {
         // While carried or while the chat's edge is dragged the pointer may
         // leave the pet and the chat; the window keeps it all the same.
+        if shown.magic.is_some_and(|magic| magic.kind == "vanish") {
+            return Shape::Only(Vec::new());
+        }
         if shown.pet.act == "held" || self.resizing {
             return Shape::Everything;
         }
@@ -663,10 +980,14 @@ fn seed() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
-fn run(app: AppHandle, inputs: Receiver<Input>) {
-    let mut roaming = Roaming::default();
+fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
+    let mut roaming = Roaming {
+        leaving: Some(leaving),
+        ..Roaming::default()
+    };
     let mut next_step = Instant::now();
     let mut next_look = Instant::now();
+    let mut next_load = Instant::now();
     loop {
         // Asleep until the pet window opens; then a step every 50 ms. A step
         // is a little arithmetic; the window only hears of it when the pet
@@ -703,6 +1024,10 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
                 roaming.look();
                 next_look = now + LOOK_EVERY;
             }
+            if now >= next_load {
+                roaming.sense_load();
+                next_load = now + LOAD_EVERY;
+            }
             roaming.follow_pointer();
             next_step = now
                 + if roaming.follows_pointer {
@@ -711,7 +1036,7 @@ fn run(app: AppHandle, inputs: Receiver<Input>) {
                     STEP
                 };
         }
-        if !roaming.active {
+        if !roaming.active || roaming.held_by_magic(Instant::now()) {
             continue;
         }
         let Some(shown) = roaming.step() else {
@@ -822,7 +1147,11 @@ pub fn open(
     let link = app.state::<PetLink>();
     if let Some(window) = app.get_webview_window(LABEL) {
         window.show().map_err(|e| e.to_string())?;
-        link.tell(Input::Start { screen, x11 });
+        link.tell(Input::Start {
+            screen,
+            x11,
+            fresh: false,
+        });
         return Ok(());
     }
     let size = LogicalSize::new(BOX_WIDTH, ROAMING_HEIGHT);
@@ -851,7 +1180,11 @@ pub fn open(
                 target.show().map_err(|e| e.to_string())
             })();
             match shown {
-                Ok(()) => app.state::<PetLink>().tell(Input::Start { screen, x11 }),
+                Ok(()) => app.state::<PetLink>().tell(Input::Start {
+                    screen,
+                    x11,
+                    fresh: true,
+                }),
                 Err(reason) => {
                     let _ = target.destroy();
                     failed(reason);
@@ -956,6 +1289,20 @@ fn debugging() -> bool {
     *ON.get_or_init(|| std::env::var_os("ALWAYSBOT_PET_DEBUG").is_some_and(|v| v != "0"))
 }
 
+/// The pet's page has loaded: a pet that waits for it may appear.
+#[tauri::command]
+pub fn pet_ready(link: State<'_, PetLink>, still: Option<bool>) {
+    link.tell(Input::PageReady {
+        still: still.unwrap_or(false),
+    });
+}
+
+/// The pet's page has played its puff and the pet is gone.
+#[tauri::command]
+pub fn pet_vanished(link: State<'_, PetLink>) {
+    link.leaving.done();
+}
+
 #[tauri::command]
 pub fn pet_panel(link: State<'_, PetLink>, area: Option<Area>) {
     link.tell(Input::Panel(area));
@@ -1033,6 +1380,153 @@ mod tests {
     use super::*;
 
     const SCREEN: (f64, f64) = (1920.0, 1080.0);
+
+    /// A pet on a screen, with puffs on, and no desktop to ask.
+    fn roaming_with_puffs() -> Roaming {
+        Roaming {
+            desk: Some(Box::new(desk::Blind)),
+            magic_on: true,
+            leaving: Some(Arc::new(Leaving::default())),
+            ..Roaming::default()
+        }
+    }
+
+    /// Takes a step as the pet's thread does, and keeps what was shown.
+    fn show(roaming: &mut Roaming) -> Shown {
+        let shown = roaming.step().expect("a pet on a screen is shown");
+        roaming.shown = Some(shown.clone());
+        shown
+    }
+
+    fn start(roaming: &mut Roaming, fresh: bool) {
+        roaming.hear(Input::Start {
+            screen: SCREEN,
+            x11: None,
+            fresh,
+        });
+    }
+
+    #[test]
+    fn a_new_pet_appears_in_a_puff_once_its_page_listens() {
+        let mut roaming = roaming_with_puffs();
+        start(&mut roaming, true);
+        // The page still loads: nothing is shown it could miss.
+        assert!(roaming.held_by_magic(Instant::now()));
+        roaming.hear(Input::PageReady { still: false });
+        assert!(!roaming.held_by_magic(Instant::now()));
+        let shown = show(&mut roaming);
+        let magic = shown.magic.expect("the puff is shown with the pet");
+        assert_eq!(magic.kind, "appear");
+        // It stands still in the smoke, then goes about its business.
+        assert!(roaming.held_by_magic(Instant::now()));
+        assert!(!roaming.held_by_magic(Instant::now() + APPEAR));
+        assert_eq!(show(&mut roaming).magic, None);
+    }
+
+    #[test]
+    fn a_page_that_never_says_it_listens_does_not_keep_the_pet_away() {
+        let mut roaming = roaming_with_puffs();
+        start(&mut roaming, true);
+        assert!(!roaming.held_by_magic(Instant::now() + PAGE_LOAD));
+        assert_eq!(
+            show(&mut roaming).magic.map(|magic| magic.kind),
+            Some("appear")
+        );
+    }
+
+    #[test]
+    fn a_pet_shown_again_appears_at_once_and_each_puff_is_new() {
+        let mut roaming = roaming_with_puffs();
+        start(&mut roaming, true);
+        roaming.hear(Input::PageReady { still: false });
+        let first = show(&mut roaming).magic.unwrap();
+        roaming.hear(Input::Stop);
+        start(&mut roaming, false);
+        assert!(!roaming.held_by_magic(Instant::now()));
+        let again = show(&mut roaming).magic.unwrap();
+        assert_eq!(again.kind, "appear");
+        assert_ne!(again.take, first.take);
+    }
+
+    #[test]
+    fn without_puffs_or_with_reduced_motion_the_pet_just_shows() {
+        let mut off = Roaming {
+            magic_on: false,
+            ..roaming_with_puffs()
+        };
+        start(&mut off, true);
+        assert!(!off.held_by_magic(Instant::now()));
+        assert_eq!(show(&mut off).magic, None);
+
+        let mut still = roaming_with_puffs();
+        start(&mut still, true);
+        still.hear(Input::PageReady { still: true });
+        assert!(!still.held_by_magic(Instant::now()));
+        assert_eq!(show(&mut still).magic, None);
+    }
+
+    #[test]
+    fn on_quit_the_pet_vanishes_and_moves_no_more() {
+        let mut roaming = roaming_with_puffs();
+        start(&mut roaming, true);
+        roaming.hear(Input::PageReady { still: false });
+        show(&mut roaming);
+        roaming.hear(Input::Vanish);
+        // The page hears of the puff once; then the pet holds still, and
+        // clicks go through it.
+        assert!(!roaming.held_by_magic(Instant::now()));
+        let shown = show(&mut roaming);
+        assert_eq!(shown.magic.map(|magic| magic.kind), Some("vanish"));
+        assert_eq!(roaming.wanted_shape(&shown), Shape::Only(Vec::new()));
+        assert!(roaming.held_by_magic(Instant::now() + Duration::from_secs(60)));
+        // Picking it up as it goes does nothing.
+        roaming.hear(Input::Grab {
+            x: 10.0,
+            y: 10.0,
+            grip: None,
+        });
+        assert_ne!(roaming.pet.as_ref().map(|pet| pet.view().act), Some("held"));
+    }
+
+    #[test]
+    fn a_pet_that_is_not_showing_lets_the_app_quit_at_once() {
+        let mut roaming = roaming_with_puffs();
+        let leaving = Arc::clone(roaming.leaving.as_ref().unwrap());
+        leaving.begin();
+        roaming.hear(Input::Vanish);
+        let began = Instant::now();
+        leaving.wait(Duration::from_secs(5));
+        assert!(began.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn quitting_waits_for_the_puff_but_never_long() {
+        // Never begun: no wait at all.
+        let leaving = Arc::new(Leaving::default());
+        let began = Instant::now();
+        leaving.wait(Duration::from_secs(5));
+        assert!(began.elapsed() < Duration::from_millis(100));
+
+        // Done from the page's side: the wait ends then.
+        leaving.begin();
+        let page = Arc::clone(&leaving);
+        let done = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            page.done();
+        });
+        let began = Instant::now();
+        leaving.wait(Duration::from_secs(5));
+        assert!(began.elapsed() < Duration::from_secs(2));
+        done.join().unwrap();
+
+        // Never done: it gives up in time.
+        let stuck = Leaving::default();
+        stuck.begin();
+        let began = Instant::now();
+        stuck.wait(Duration::from_millis(80));
+        let waited = began.elapsed();
+        assert!(waited >= Duration::from_millis(70) && waited < Duration::from_secs(2));
+    }
 
     #[test]
     fn the_gap_between_pet_and_chat_takes_clicks_too() {
@@ -1252,6 +1746,12 @@ mod tests {
         assert!(far.left + CARRY_MARGIN <= 1500 && 1500 + CARRY_MARGIN <= far.left + far.width);
         let corner = Frame::carrying(5, 1080, Size::ROBOT.height, SCREEN, Some(far));
         assert_eq!((corner.left, corner.top + corner.height), (0, 1080));
+        // Without the parachute, which has a window of its own.
+        pet.set_extras(Extras {
+            surprises: false,
+            stunts: true,
+            sweat: true,
+        });
         pet.drop_down();
         let falling = pet.step(&scene, Mind::Free);
         let after = Frame::for_view(&falling, Size::ROBOT.height, SCREEN, None);

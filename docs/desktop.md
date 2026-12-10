@@ -53,6 +53,9 @@ models), **Voice** and **Privacy** (what tools may do, your location, quiet
 hours). Save works from every tab, and the window opens on the tab you used
 last.
 
+Tips for writing the bot's personality are in
+[Personality](personality.md#writing-a-good-personality).
+
 Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
 [Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
 face: three more buttons appear for talking right now, switching the
@@ -96,8 +99,8 @@ area around them lets clicks through to the window underneath.
 
 A face that is running can be reached from outside, for key binds and
 scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
-`--show`, `--chat`, `--toggle-pet` and `--toggle-text-only` (or
-`--text-only-on` and `--text-only-off`). Starting it a second time shows the one that runs.
+`--show`, `--chat`, `--toggle-pet`, `--toggle-text-only` (or
+`--text-only-on` and `--text-only-off`) and `--quit`. Starting it a second time shows the one that runs.
 
 On Wayland the desktop, not the app, decides whether the window stays on
 top and whether a global hotkey works; [Wayland](wayland.md) has the window
@@ -186,3 +189,5 @@ holds the microphone while it runs, so stop it to let go.
 
 The desktop face and the pet also mute themselves while you are on a call
 and come back after it; see [On a call](voice.md#on-a-call).
+While a video plays they keep from talking over it, and the pet dances now
+and then to music; see [Music and video](voice.md#music-and-video).

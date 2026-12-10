@@ -10,6 +10,7 @@
 
 use crate::mood::Mood;
 use crate::moves::Repertoire;
+use crate::strain::Strain;
 
 /// The space the pet takes up, in the screen's logical pixels. Each
 /// character pack has its own; the robot's is the default.
@@ -108,11 +109,15 @@ impl Liveliness {
 pub struct Extras {
     /// Little surprises: a ta-da after a big drop, delight at a fast ride
     /// on a window, laps on an empty desktop, tricks of its own, now and
-    /// then a parachute when let go high up.
+    /// then a parachute when let go high up, getting dizzy when shaken,
+    /// and, rarely, knocking its head on the glass of the screen.
     pub surprises: bool,
     /// Stunts that take the pet across the screen: the rope swing, and
     /// being thrown into the side of the screen.
     pub stunts: bool,
+    /// Sweating, fanning itself and panting while the computer works hard
+    /// (see [`crate::strain`]).
+    pub sweat: bool,
 }
 
 impl Default for Extras {
@@ -120,6 +125,7 @@ impl Default for Extras {
         Self {
             surprises: true,
             stunts: true,
+            sweat: true,
         }
     }
 }
@@ -188,6 +194,31 @@ const SLIDE_SPEED: f64 = 70.0;
 /// How long the pet looks dazed once it is down again.
 const DAZED_STEPS: u32 = STEPS_PER_SECOND * 3 / 2;
 
+/// Shaken while carried: how long it wobbles about with swirly eyes once
+/// it is down.
+const DIZZY_STEPS: u32 = STEPS_PER_SECOND * 3;
+
+// Knocking on the glass: the pet leans up to the screen from the inside and
+// bonks it with its head, three times; a smudge fades where it hit. The
+// page's animation (pet.css, act-knock) has the same timings.
+/// The whole knock, the smudge fading at the end included.
+const KNOCK_STEPS: u32 = STEPS_PER_SECOND * 9 / 2;
+/// Leaning in and the three bonks; then it rubs its head.
+const KNOCK_BONKS_STEPS: u32 = STEPS_PER_SECOND * 5 / 2;
+/// How often it knocks on its own, out of a thousand of its choices, by
+/// liveliness: rarely.
+const KNOCK_ODDS: [u32; 5] = [0, 4, 6, 10, 15];
+
+// Sweating under load (see `crate::strain`).
+/// How much slower it walks while hot.
+const HOT_PACE: f64 = 0.55;
+/// Wiping its brow once the load has gone.
+const PHEW_STEPS: u32 = STEPS_PER_SECOND * 2;
+/// The sweating shown when asked for: hot for a while, then panting, then
+/// the wipe.
+const DEMO_HOT_STEPS: u32 = STEPS_PER_SECOND * 6;
+const DEMO_STEPS: u32 = DEMO_HOT_STEPS + STEPS_PER_SECOND * 5;
+
 // The parachute: let go high up, the pet may open one and float down.
 /// The pet's head must be within this share of the screen from the top.
 const CHUTE_HIGH: f64 = 0.3;
@@ -203,6 +234,9 @@ const CHUTE_LINE: f64 = 1.6;
 const CHUTE_SWAY: f64 = 0.2;
 /// One sway there and back, in steps.
 const CHUTE_SWAY_STEPS: f64 = 2.6 * STEPS_PER_SECOND as f64;
+/// How far the breeze may carry the canopy from where the pet was let go,
+/// in pet widths.
+const CHUTE_DRIFT: f64 = 1.5;
 /// The open canopy's width, in pet widths, and its height, in its widths.
 const CANOPY_WIDTH: f64 = 1.6;
 const CANOPY_HEIGHT: f64 = 0.45;
@@ -387,6 +421,12 @@ enum Act {
     Slide,
     /// Floating down under a parachute.
     Parachute,
+    /// Shaken about while carried: wobbling with swirly eyes.
+    Dizzy,
+    /// Knocking on the glass of the screen with its head.
+    Knock,
+    /// Wiping its brow, the computer's hard work over.
+    Phew,
 }
 
 impl Act {
@@ -411,6 +451,9 @@ impl Act {
             Act::Thrown => "thrown",
             Act::Slide => "slide",
             Act::Parachute => "parachute",
+            Act::Dizzy => "dizzy",
+            Act::Knock => "knock",
+            Act::Phew => "phew",
         }
     }
 
@@ -427,6 +470,16 @@ impl Act {
 
     fn on_the_rope(self) -> bool {
         matches!(self, Act::Shoot | Act::Reel | Act::Swing | Act::Splat)
+    }
+
+    /// Something it does to the end, whatever else goes on.
+    fn runs_to_its_end(self) -> bool {
+        matches!(self, Act::Perform | Act::Dizzy | Act::Knock | Act::Phew)
+    }
+
+    /// Up and about on its feet, where sweat and a fan show.
+    fn shows_strain(self) -> bool {
+        self.grounded() && self != Act::Sleep
     }
 }
 
@@ -482,6 +535,9 @@ struct Chute {
     phase: f64,
     /// A little breeze, in pixels a second.
     wind: f64,
+    /// How far the breeze may carry the canopy, either way.
+    from: f64,
+    to: f64,
 }
 
 /// The parachute, for drawing.
@@ -547,6 +603,9 @@ pub struct PetView {
     /// How far the pet leans, in degrees clockwise about its feet, while it
     /// hangs from its line or parachute, or flies through the air.
     pub tilt: f32,
+    /// How the computer's load shows on it: "hot" (sweat drops, a fan),
+    /// "extreme" (sitting, panting) or "relief" (wiping its brow).
+    pub strain: Option<&'static str>,
     /// The pet's size, from its character pack.
     #[serde(skip)]
     pub size: Size,
@@ -611,9 +670,30 @@ pub struct Pet {
     chute: Option<Chute>,
     /// Steps left of looking dazed after hitting the side of the screen.
     dazed: u32,
+    /// All the room the parachute, or the slide down the side after the
+    /// rope swing, takes, so the window can stay still over it.
+    stage: Option<Rect>,
     /// How much bigger than its pack's own size the pet is drawn (see
     /// [`Pet::set_scale`]). Its own speeds grow with it.
     scale: f64,
+    /// Music plays: it dances now and then (see [`Pet::set_media`]).
+    music: bool,
+    /// A video plays: it settles down to watch.
+    video: bool,
+    /// Steps until it may dance to the music again.
+    groove_rest: u32,
+    /// The trick under way is a dance to the music, which stops with it.
+    grooving: bool,
+    /// Shaken while carried: dizzy once it is down.
+    dizzy: bool,
+    /// How hard the computer works, as the desktop says.
+    strain: Strain,
+    /// Steps left of showing off its sweating when asked to.
+    demo: u32,
+    /// The strain it showed at the last step, to tell when it eases.
+    shown_strain: Strain,
+    /// Do not disturb: no knocking, no sweating.
+    quiet: bool,
 }
 
 /// A mood starts a move at most this often.
@@ -656,7 +736,17 @@ impl Pet {
             released: false,
             chute: None,
             dazed: 0,
+            stage: None,
             scale: 1.0,
+            music: false,
+            video: false,
+            groove_rest: 0,
+            grooving: false,
+            dizzy: false,
+            strain: Strain::Calm,
+            demo: 0,
+            shown_strain: Strain::Calm,
+            quiet: false,
         }
     }
 
@@ -673,6 +763,88 @@ impl Pet {
         if !extras.surprises && self.act == Act::Parachute {
             self.start_falling();
         }
+        if !extras.surprises {
+            self.dizzy = false;
+            if matches!(self.act, Act::Dizzy | Act::Knock) {
+                self.stand();
+            }
+        }
+        if !extras.sweat {
+            self.demo = 0;
+        }
+    }
+
+    /// Tells the pet how hard the computer works (see [`crate::strain`]).
+    /// It shows only while sweating is on and nobody asked not to be
+    /// disturbed.
+    pub fn set_strain(&mut self, strain: Strain) {
+        self.strain = strain;
+    }
+
+    /// Do not disturb is on or off: while on, it does not knock on the
+    /// glass or show the computer's load.
+    pub fn set_quiet(&mut self, quiet: bool) {
+        self.quiet = quiet;
+        if quiet && self.act == Act::Knock {
+            self.stand();
+        }
+    }
+
+    /// The user shook the pet about while carrying it: it gets dizzy, with
+    /// little surprises on. Returns whether it did.
+    pub fn shaken(&mut self) -> bool {
+        if self.act != Act::Held || !self.extras.surprises {
+            return false;
+        }
+        self.dizzy = true;
+        true
+    }
+
+    /// Back to standing about, the act under way over.
+    fn stand(&mut self) {
+        self.trick = None;
+        self.signature = None;
+        self.act = Act::Stand;
+        self.left = STEPS_PER_SECOND;
+    }
+
+    /// The load as the pet shows it now: none while sweating is off or in
+    /// do not disturb, and the made-up one while it shows off sweating.
+    fn felt_strain(&self) -> Strain {
+        if self.quiet || !self.extras.sweat {
+            Strain::Calm
+        } else if self.demo > 0 {
+            if self.demo > DEMO_STEPS - DEMO_HOT_STEPS {
+                Strain::Hot
+            } else {
+                Strain::Extreme
+            }
+        } else {
+            self.strain
+        }
+    }
+
+    /// Tells the pet whether music or a video plays, as far as the user
+    /// wants it to notice. With music it dances now and then, mixed with
+    /// what it usually does, and never for long; the dance stops when the
+    /// music does. With a video it settles down to watch: no stunts or
+    /// tricks, mostly sitting.
+    pub fn set_media(&mut self, music: bool, video: bool) {
+        if music && !self.music {
+            // Join in a moment after the music starts, so it shows it heard.
+            self.groove_rest = self.between(1, 2) * STEPS_PER_SECOND;
+        }
+        if !music && self.grooving {
+            self.grooving = false;
+            if self.act == Act::Perform {
+                self.trick = None;
+                self.signature = None;
+                self.act = Act::Stand;
+                self.left = STEPS_PER_SECOND;
+            }
+        }
+        self.music = music;
+        self.video = video;
     }
 
     /// Makes the pet calmer or livelier from its next choice on.
@@ -795,6 +967,11 @@ impl Pet {
             facing: if self.facing < 0.0 { "left" } else { "right" },
             hidden: self.hidden,
             mood: match self.act {
+                Act::Held | Act::Fall | Act::Thrown if self.dizzy => Some("dizzy"),
+                Act::Dizzy => Some("dizzy"),
+                Act::Knock if self.left > KNOCK_STEPS - KNOCK_BONKS_STEPS => Some("excited"),
+                Act::Knock => Some("confused"),
+                Act::Phew => Some("happy"),
                 Act::Fall if self.dazed > 0 => Some("confused"),
                 Act::Fall => Some("surprised"),
                 Act::Held | Act::Reel | Act::Swing | Act::Thrown => Some("excited"),
@@ -823,8 +1000,21 @@ impl Pet {
                 .filter(|_| self.act == Act::Parachute)
                 .map(|chute| self.chute_view(chute)),
             tilt,
+            strain: if self.act == Act::Phew {
+                Some("relief")
+            } else if self.act.shows_strain() {
+                match self.felt_strain() {
+                    Strain::Calm => None,
+                    Strain::Hot => Some("hot"),
+                    Strain::Extreme => Some("extreme"),
+                }
+            } else {
+                None
+            },
             size: self.size,
-            stage: rope.map(|rope| rope.stage),
+            stage: rope.map(|rope| rope.stage).or(self
+                .stage
+                .filter(|_| matches!(self.act, Act::Parachute | Act::Slide))),
         }
     }
 
@@ -907,6 +1097,24 @@ impl Pet {
             self.wants_rope = true;
             return;
         }
+        match trick {
+            "dizzy" => {
+                self.act = Act::Dizzy;
+                self.left = DIZZY_STEPS;
+                return;
+            }
+            "knock" => {
+                self.act = Act::Knock;
+                self.left = KNOCK_STEPS;
+                return;
+            }
+            "sweat" => {
+                // Shown even with sweating off: the user asked to see it.
+                self.demo = DEMO_STEPS;
+                return;
+            }
+            _ => {}
+        }
         let seconds = if trick == "dance" { 8 } else { 3 };
         self.act = Act::Perform;
         self.trick = Some(trick);
@@ -925,8 +1133,10 @@ impl Pet {
     /// it; it goes back under the pointer.
     pub fn grab_by(&mut self, x: f64, y: f64, grip: (f64, f64)) {
         self.act = Act::Held;
+        self.dizzy = false;
         self.rope = None;
         self.chute = None;
+        self.stage = None;
         self.drift = 0.0;
         self.dazed = 0;
         self.released = false;
@@ -986,24 +1196,43 @@ impl Pet {
         let ledges = scene.ledges(self.size);
         self.riding = self.riding.saturating_sub(1);
         self.mood_rest = self.mood_rest.saturating_sub(1);
+        self.groove_rest = self.groove_rest.saturating_sub(1);
         // Dazed from the time it hits the side until a moment after it is
         // down again.
         if self.act.grounded() {
             self.dazed = self.dazed.saturating_sub(1);
         }
+        self.demo = self.demo.saturating_sub(1);
+        self.follow_strain(mind);
         let released = std::mem::take(&mut self.released);
         if released && self.act == Act::Fall && self.wants_parachute(scene, mind) {
-            self.chute = Some(Chute {
+            let half = self.size.width / 2.0;
+            let room = CHUTE_DRIFT * self.size.width;
+            let chute = Chute {
                 x: self.x,
                 steps: 0,
                 phase: 0.0,
                 wind: f64::from(self.between(0, 30)) - 15.0,
+                from: (self.x - room).max(half),
+                to: (self.x + room).min((scene.width - half).max(half)),
+            };
+            // One still window over all the way down: a window moved every
+            // step lags behind the page, and the pet stutters as it sinks.
+            let view = self.chute_view(Chute {
+                steps: CHUTE_FREE_STEPS + CHUTE_OPEN_STEPS,
+                ..chute
             });
+            let aside = f64::from(view.aside);
+            let left = (chute.from - aside).max(0.0);
+            let right = (chute.to + aside).min(scene.width);
+            let top = (self.y - f64::from(view.above)).max(0.0);
+            self.stage = Some(Rect::new(left, top, right - left, scene.height - top));
+            self.chute = Some(chute);
             self.act = Act::Parachute;
         }
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
-            Act::Climb => self.climb(&ledges, scene),
+            Act::Climb => self.climb(&ledges, scene, mind),
             Act::Thrown => self.fly(&ledges, scene),
             Act::Smack | Act::Slide => self.against_the_side(&ledges, scene),
             Act::Parachute => self.float(&ledges, scene),
@@ -1017,6 +1246,7 @@ impl Pet {
         self.goal = None;
         self.rope = None;
         self.chute = None;
+        self.stage = None;
         self.drift = 0.0;
         self.drop_from = self.y;
         self.act = Act::Fall;
@@ -1058,9 +1288,15 @@ impl Pet {
         self.fall_speed = 0.0;
         self.drift = 0.0;
         self.chute = None;
+        self.stage = None;
         let proud = self.liveliness.pick([15, 25, 35, 45, 55]);
         let big = self.y - self.drop_from >= BIG_DROP;
-        if self.dazed > 0 {
+        if std::mem::take(&mut self.dizzy) {
+            // The world still turns.
+            self.act = Act::Dizzy;
+            self.dazed = 0;
+            self.left = DIZZY_STEPS;
+        } else if self.dazed > 0 {
             // Getting over the bump.
             self.act = Act::Land;
             self.dazed = DAZED_STEPS;
@@ -1080,7 +1316,12 @@ impl Pet {
         let high = self.y - self.size.height <= CHUTE_HIGH * scene.height;
         let far = scene.floor(self.size) - self.y >= BIG_DROP;
         let odds = self.liveliness.pick([20, 30, 40, 50, 60]);
-        self.extras.surprises && mind != Mind::Attending && high && far && self.chance(odds)
+        self.extras.surprises
+            && mind != Mind::Attending
+            && !self.dizzy
+            && high
+            && far
+            && self.chance(odds)
     }
 
     /// Floating down under the parachute, swaying a little.
@@ -1101,7 +1342,7 @@ impl Pet {
         let open = Self::chute_open(chute);
         chute.phase += std::f64::consts::TAU / CHUTE_SWAY_STEPS * open;
         let half = self.size.width / 2.0;
-        chute.x = (chute.x + chute.wind * open * STEP).clamp(half, (scene.width - half).max(half));
+        chute.x = (chute.x + chute.wind * open * STEP).clamp(chute.from, chute.to.max(chute.from));
         let line = self.chute_line(open);
         self.x = (chute.x + line * self.chute_angle(chute).sin())
             .clamp(half, (scene.width - half).max(half));
@@ -1181,8 +1422,14 @@ impl Pet {
         self.dazed = DAZED_STEPS;
     }
 
-    fn climb(&mut self, ledges: &[Ledge], scene: &Scene) {
-        self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
+    /// Climbing up the side of a window or of the screen. While the user
+    /// talks with it (its chat is open, or it is listening or answering)
+    /// it holds on where it is and goes on once they are done.
+    fn climb(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
+        let holding_on = mind == Mind::Attending;
+        if !holding_on {
+            self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
+        }
         if let Some(goal) = self.goal {
             // Up the side of a window, as long as it is still there.
             let Some(top) = ledges
@@ -1201,6 +1448,9 @@ impl Pet {
                 self.act = Act::Land;
                 self.left = STEPS_PER_SECOND / 2;
             }
+            return;
+        }
+        if holding_on {
             return;
         }
         self.left = self.left.saturating_sub(1);
@@ -1256,11 +1506,12 @@ impl Pet {
         }
 
         // A trick runs to its end, whatever else is going on.
-        if self.act == Act::Perform {
+        if self.act.runs_to_its_end() {
             self.left = self.left.saturating_sub(1);
             if self.left == 0 {
                 self.trick = None;
                 self.signature = None;
+                self.grooving = false;
                 self.act = Act::Stand;
                 self.left = STEPS_PER_SECOND;
             }
@@ -1281,6 +1532,21 @@ impl Pet {
                     self.act = Act::Stand;
                     self.left = STEPS_PER_SECOND;
                 }
+            }
+        }
+
+        // Time for another dance to the music: whatever calm thing it is
+        // doing stops for it, so the first dance comes right after the
+        // music starts and the rest come after a rest from dancing.
+        if self.music
+            && !self.video
+            && self.groove_rest == 0
+            && matches!(self.act, Act::Stand | Act::Sit | Act::Walk)
+            && self.felt_strain() != Strain::Extreme
+        {
+            self.groove();
+            if self.act == Act::Perform {
+                return;
             }
         }
 
@@ -1330,7 +1596,8 @@ impl Pet {
         let margin = self.size.height;
         let left = (low - margin).max(0.0);
         let right = (high + margin).min(scene.width);
-        let bottom = (self.y.max(anchor.1 + length) + 4.0).min(scene.height);
+        // Down to the bottom, for the slide down the far side at the end.
+        let bottom = scene.height;
         self.rope = Some(Rope {
             anchor,
             length,
@@ -1395,7 +1662,10 @@ impl Pet {
             _ => {
                 self.left = self.left.saturating_sub(1);
                 if self.left == 0 {
-                    // Slide down the side, as after a hard throw.
+                    // Slide down the side, as after a hard throw, with the
+                    // window as it was until the pet is down: a window that
+                    // changed size at the side lagged behind the page.
+                    self.stage = Some(rope.stage);
                     self.rope = None;
                     self.act = Act::Slide;
                     self.dazed = DAZED_STEPS;
@@ -1412,6 +1682,10 @@ impl Pet {
             RUN_SPEED * self.scale
         } else {
             WALK_SPEED * self.repertoire.traits.walk_speed * self.scale
+        } * if self.felt_strain() == Strain::Calm {
+            1.0
+        } else {
+            HOT_PACE
         };
         self.x += self.facing * speed * STEP;
         if let Some(side) = self.window_side(before, ledges, scene) {
@@ -1485,15 +1759,33 @@ impl Pet {
 
     fn decide(&mut self, scene: &Scene) {
         let lively = self.liveliness;
+        if self.video {
+            self.watch();
+            return;
+        }
+        let strain = self.felt_strain();
+        if strain == Strain::Extreme {
+            // Too hot to do anything but sit and pant.
+            self.act = Act::Sit;
+            self.left = self.between(4, 8) * STEPS_PER_SECOND;
+            return;
+        }
+        let calm = strain == Strain::Calm;
         // Now and then, when nothing else is going on, the rope stunt.
         let stunt = lively.pick([0, 1, 2, 3, 5]);
-        if self.extras.stunts && stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
+        if calm && self.extras.stunts && stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
+            return;
+        }
+        // Rarely, it knocks on the glass of the screen from the inside.
+        let knock = lively.pick(KNOCK_ODDS);
+        if calm && self.extras.surprises && !self.quiet && self.between(0, 999) < knock {
+            self.perform("knock");
             return;
         }
         // With every window out of the way, laps.
         let laps = lively.pick([10, 20, 30, 40, 50]);
         let empty = scene.sees_windows && scene.windows.is_empty();
-        if self.extras.surprises && empty && self.chance(laps) {
+        if calm && self.extras.surprises && empty && self.chance(laps) {
             if self.chance(50) {
                 self.facing = -self.facing;
             }
@@ -1549,6 +1841,75 @@ impl Pet {
         self.left = seconds * STEPS_PER_SECOND;
     }
 
+    /// Shows the computer's load as it changes: it sits down to pant as
+    /// soon as the load gets close to full, and wipes its brow once it is
+    /// over, if it is free to.
+    fn follow_strain(&mut self, mind: Mind) {
+        let now = self.felt_strain();
+        let before = std::mem::replace(&mut self.shown_strain, now);
+        if now == before || mind != Mind::Free || !self.act.grounded() {
+            return;
+        }
+        let free = matches!(
+            self.act,
+            Act::Stand | Act::Walk | Act::Sit | Act::Land | Act::Run
+        );
+        if now == Strain::Extreme && free {
+            self.act = Act::Sit;
+            self.left = self.between(4, 8) * STEPS_PER_SECOND;
+        } else if now == Strain::Calm && free && !self.quiet {
+            self.act = Act::Phew;
+            self.left = PHEW_STEPS;
+        }
+    }
+
+    /// Dances along to the music for a while: mostly the dance, now and
+    /// then a bounce or a wiggle, or one of the character's own moves. Then
+    /// it rests from dancing for a good while, so it never dances all the
+    /// time.
+    fn groove(&mut self) {
+        let own: Vec<String> = self
+            .repertoire
+            .moves
+            .iter()
+            .filter(|m| m.idle)
+            .map(|m| m.name.clone())
+            .collect();
+        let roll = self.between(0, 99);
+        if !own.is_empty() && roll < 25 {
+            let pick = self.between(0, own.len() as u32 - 1) as usize;
+            self.perform_move(&own[pick]);
+        } else if roll < 45 {
+            let nod = if self.chance(50) { "bounce" } else { "wiggle" };
+            self.perform(nod);
+        } else {
+            self.perform("dance");
+        }
+        self.grooving = self.act == Act::Perform;
+        let (low, high) = self
+            .liveliness
+            .pick([(40, 70), (30, 55), (20, 45), (15, 35), (12, 25)]);
+        self.groove_rest = self.between(low, high) * STEPS_PER_SECOND;
+    }
+
+    /// Settles down while a video plays: mostly sits, now and then stands
+    /// or takes a few steps; no stunts, laps or tricks.
+    fn watch(&mut self) {
+        let roll = self.between(0, 99);
+        let (act, seconds) = if roll < 65 {
+            (Act::Sit, self.between(10, 30))
+        } else if roll < 85 {
+            (Act::Stand, self.between(2, 5))
+        } else {
+            if self.chance(50) {
+                self.facing = -self.facing;
+            }
+            (Act::Walk, self.between(1, 3))
+        };
+        self.act = act;
+        self.left = seconds * STEPS_PER_SECOND;
+    }
+
     fn next_random(&mut self) -> u64 {
         // xorshift64: plenty for a pet's whims.
         let mut x = self.random;
@@ -1567,6 +1928,61 @@ impl Pet {
 
     fn chance(&mut self, percent: u32) -> bool {
         self.between(0, 99) < percent
+    }
+}
+
+/// Tells a shake from a carry: the pointer going back and forth, a good
+/// way each time, several times within a moment. Fed the pointer's places
+/// while the pet is carried.
+#[derive(Debug, Clone, Default)]
+pub struct Shake {
+    /// Per axis: which way it goes (-1, 0 or 1) and the farthest point
+    /// reached that way.
+    axes: [(f64, f64); 2],
+    /// Where it started, before it went either way.
+    start: Option<(f64, f64)>,
+    /// When it turned back, in seconds.
+    turns: Vec<f64>,
+}
+
+/// A turn counts once the pointer has come back this far, in pixels,
+const SHAKE_SWING: f64 = 35.0;
+/// and this many turns within
+const SHAKE_TURNS: usize = 5;
+/// this many seconds make a shake.
+const SHAKE_SECONDS: f64 = 1.2;
+
+impl Shake {
+    /// Starts over, for a new carry.
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// The pointer is at `x`, `y` at `seconds` (any clock that goes on).
+    /// Returns true once, when this makes a shake.
+    pub fn feed(&mut self, seconds: f64, x: f64, y: f64) -> bool {
+        let start = *self.start.get_or_insert((x, y));
+        for (axis, (at, from)) in [(x, start.0), (y, start.1)].into_iter().enumerate() {
+            let (way, far) = &mut self.axes[axis];
+            if *way == 0.0 {
+                if (at - from).abs() >= SHAKE_SWING {
+                    *way = (at - from).signum();
+                    *far = at;
+                }
+            } else if (at - *far) * *way > 0.0 {
+                *far = at;
+            } else if (*far - at) * *way >= SHAKE_SWING {
+                *way = -*way;
+                *far = at;
+                self.turns.push(seconds);
+            }
+        }
+        self.turns.retain(|turn| seconds - turn <= SHAKE_SECONDS);
+        if self.turns.len() >= SHAKE_TURNS {
+            self.reset();
+            return true;
+        }
+        false
     }
 }
 
@@ -1836,6 +2252,38 @@ mod tests {
     }
 
     #[test]
+    fn it_holds_on_while_its_chat_is_open_and_climbs_on_after() {
+        let scene = screen(vec![window(1, 600.0, 400.0, 600.0, 680.0)]);
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        let top = scene
+            .ledges(Size::ROBOT)
+            .into_iter()
+            .find(|l| l.window == Some(1))
+            .unwrap();
+        pet.act = Act::Climb;
+        pet.x = 600.0;
+        pet.y = 900.0;
+        pet.goal = Some(top);
+        pet.footing = None;
+        let held = run(&mut pet, &scene, Mind::Attending, 20 * STEPS_PER_SECOND);
+        assert_eq!((held.act, held.x, held.y), ("climb", 600, 900));
+        let on = run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        assert!(on.y < 900);
+
+        // Up the side of the screen too: it does not let go while held up.
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        pet.act = Act::Climb;
+        pet.x = Size::ROBOT.width / 2.0;
+        pet.y = 800.0;
+        pet.footing = None;
+        pet.left = STEPS_PER_SECOND;
+        let held = run(&mut pet, &scene, Mind::Attending, 10 * STEPS_PER_SECOND);
+        assert_eq!((held.act, held.y), ("climb", 800));
+    }
+
+    #[test]
     fn it_climbs_the_side_and_lets_go() {
         let scene = screen(vec![]);
         let mut pet = Pet::new(&scene, 3);
@@ -1879,12 +2327,178 @@ mod tests {
             );
         }
         pet.drop_down();
-        let landed = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        let landed = (0..3 * STEPS_PER_SECOND)
+            .map(|_| pet.step(&scene, Mind::Free))
+            .find(|view| view.act != "fall")
+            .unwrap();
         assert!(
             landed.x < 100,
             "it lands where it was dropped: {}",
             landed.x
         );
+    }
+
+    #[test]
+    fn shaken_while_carried_it_lands_dizzy_and_wobbles_a_while() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.grab(500.0, 900.0);
+        let mut shake = Shake::default();
+        let mut dizzy = false;
+        // Back and forth, 80 px each way, ten times a second.
+        for i in 0..12 {
+            let x = if i % 2 == 0 { 540.0 } else { 460.0 };
+            pet.carry(x, 700.0);
+            if shake.feed(f64::from(i) * 0.1, x, 700.0) {
+                dizzy = pet.shaken();
+            }
+        }
+        assert!(dizzy);
+        assert_eq!(pet.step(&scene, Mind::Free).mood, Some("dizzy"));
+        pet.drop_down();
+        let down = (0..3 * STEPS_PER_SECOND)
+            .map(|_| pet.step(&scene, Mind::Free))
+            .find(|view| view.act != "fall")
+            .unwrap();
+        assert_eq!((down.act, down.mood), ("dizzy", Some("dizzy")));
+        // It wobbles a while even while spoken to, then it is itself again.
+        let still = run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        assert_eq!(still.act, "dizzy");
+        let after = run(&mut pet, &scene, Mind::Attending, 2 * STEPS_PER_SECOND);
+        assert_eq!((after.act, after.mood), ("attend", None));
+    }
+
+    #[test]
+    fn carrying_it_about_is_no_shake() {
+        let mut shake = Shake::default();
+        // A long carry across the screen, with a wobble of the hand.
+        for i in 0..100 {
+            let t = f64::from(i) * 0.02;
+            let wobble = if i % 2 == 0 { 6.0 } else { -6.0 };
+            assert!(!shake.feed(t, 100.0 + f64::from(i) * 12.0, 500.0 + wobble));
+        }
+        // Back and forth, but slowly: a turn every second.
+        let mut shake = Shake::default();
+        for i in 0..10 {
+            let x = if i % 2 == 0 { 600.0 } else { 400.0 };
+            assert!(!shake.feed(f64::from(i), x, 500.0));
+        }
+        // Shaking with surprises off does nothing.
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        pet.set_extras(Extras {
+            surprises: false,
+            ..Extras::default()
+        });
+        pet.grab(500.0, 500.0);
+        assert!(!pet.shaken());
+    }
+
+    #[test]
+    fn it_knocks_on_the_glass_now_and_then_but_not_when_it_should_not() {
+        let scene = screen(vec![window(1, 900.0, 300.0, 600.0, 500.0)]);
+        let count = |setup: &dyn Fn(&mut Pet), mind: Mind| {
+            let mut knocks = 0;
+            for seed in 1..=40 {
+                let mut pet = Pet::new(&scene, seed);
+                pet.set_liveliness(Liveliness::new(5));
+                setup(&mut pet);
+                let mut was = "";
+                for _ in 0..(10 * 60 * STEPS_PER_SECOND) {
+                    let view = pet.step(&scene, mind);
+                    if view.act == "knock" && was != "knock" {
+                        knocks += 1;
+                    }
+                    was = view.act;
+                }
+            }
+            knocks
+        };
+        let usual = count(&|_| {}, Mind::Free);
+        // Rare: a few in ten minutes of a lively pet, not dozens.
+        assert!((10..=200).contains(&usual), "{usual} knocks");
+        assert_eq!(count(&|pet| pet.set_quiet(true), Mind::Free), 0);
+        assert_eq!(count(&|_| {}, Mind::Sleepy), 0);
+        let off = |pet: &mut Pet| {
+            pet.set_extras(Extras {
+                surprises: false,
+                ..Extras::default()
+            })
+        };
+        assert_eq!(count(&off, Mind::Free), 0);
+    }
+
+    #[test]
+    fn asked_to_knock_it_bonks_then_rubs_its_head_standing_still() {
+        let scene = screen(vec![]);
+        let mut pet = standing(&scene, 400.0, 5);
+        pet.perform("knock");
+        let views: Vec<PetView> = (0..KNOCK_STEPS - 1)
+            .map(|_| pet.step(&scene, Mind::Free))
+            .collect();
+        assert!(views.iter().all(|v| v.act == "knock" && v.x == 400));
+        assert_eq!(views[5].mood, Some("excited"));
+        assert_eq!(views.last().unwrap().mood, Some("confused"));
+        assert_ne!(pet.step(&scene, Mind::Free).act, "knock");
+    }
+
+    #[test]
+    fn under_load_it_sweats_slows_down_pants_and_wipes_its_brow() {
+        let scene = screen(vec![]);
+        let mut pet = standing(&scene, 400.0, 5);
+        pet.set_strain(Strain::Hot);
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.strain, Some("hot"));
+        // Slower on its feet.
+        pet.act = Act::Walk;
+        pet.facing = 1.0;
+        pet.left = 10 * STEPS_PER_SECOND;
+        let from = pet.x;
+        run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+        let hot_pace = pet.x - from;
+        assert!((hot_pace - WALK_SPEED * HOT_PACE).abs() < 1.0, "{hot_pace}");
+        // Close to full: it sits down at once and pants.
+        pet.set_strain(Strain::Extreme);
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!((view.act, view.strain), ("sit", Some("extreme")));
+        for _ in 0..(60 * STEPS_PER_SECOND) {
+            let view = pet.step(&scene, Mind::Free);
+            assert!(matches!(view.act, "sit"), "{}", view.act);
+        }
+        // The load goes: a wipe of the brow, then nothing shows.
+        pet.set_strain(Strain::Calm);
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!((view.act, view.strain), ("phew", Some("relief")));
+        let view = run(&mut pet, &scene, Mind::Free, PHEW_STEPS + 1);
+        assert_eq!(view.strain, None);
+    }
+
+    #[test]
+    fn the_load_shows_only_with_sweating_on_and_never_in_do_not_disturb() {
+        let scene = screen(vec![]);
+        let mut pet = standing(&scene, 400.0, 5);
+        pet.set_strain(Strain::Hot);
+        pet.set_quiet(true);
+        assert_eq!(pet.step(&scene, Mind::Free).strain, None);
+        pet.set_quiet(false);
+        pet.set_extras(Extras {
+            sweat: false,
+            ..Extras::default()
+        });
+        assert_eq!(pet.step(&scene, Mind::Free).strain, None);
+        // Asked to show it, it does, hot and then panting, and wipes its
+        // brow at the end.
+        let mut pet = standing(&scene, 400.0, 5);
+        pet.perform("sweat");
+        let views: Vec<PetView> = (0..DEMO_STEPS + 2)
+            .map(|_| pet.step(&scene, Mind::Free))
+            .collect();
+        assert_eq!(views[2].strain, Some("hot"));
+        assert!(views
+            .iter()
+            .any(|v| v.strain == Some("extreme") && v.act == "sit"));
+        assert_eq!(views.last().unwrap().act, "phew");
     }
 
     #[test]
@@ -1906,6 +2520,102 @@ mod tests {
         assert_eq!((falling.act, falling.mood), ("fall", Some("surprised")));
         let landed = run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
         assert_eq!(landed.mood, None);
+    }
+
+    /// The share of `minutes` the pet spends doing tricks, and how many it
+    /// started, with the given music and video.
+    fn tricks_over(seed: u64, music: bool, video: bool, minutes: u32) -> (f64, u32) {
+        let scene = screen(vec![window(1, 300.0, 600.0, 800.0, 400.0)]);
+        let mut pet = Pet::new(&scene, seed);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.set_media(music, video);
+        let steps = minutes * 60 * STEPS_PER_SECOND;
+        let (mut busy, mut started, mut was) = (0u32, 0u32, false);
+        for _ in 0..steps {
+            let view = pet.step(&scene, Mind::Free);
+            let now = view.trick.is_some();
+            busy += u32::from(now);
+            started += u32::from(now && !was);
+            was = now;
+        }
+        (f64::from(busy) / f64::from(steps), started)
+    }
+
+    #[test]
+    fn it_dances_now_and_then_to_music_but_not_all_the_time() {
+        for seed in [3, 11, 42, 97] {
+            let (quiet, _) = tricks_over(seed, false, false, 20);
+            let (music, dances) = tricks_over(seed, true, false, 20);
+            assert!(quiet < 0.02, "seed {seed}: {quiet} without music");
+            assert!(
+                (0.08..0.4).contains(&music),
+                "seed {seed}: dancing {music} of the time"
+            );
+            // Roughly one dance every half minute to a minute and a half.
+            assert!((12..=45).contains(&dances), "seed {seed}: {dances} dances");
+        }
+    }
+
+    #[test]
+    fn it_starts_dancing_right_after_the_music_starts_even_mid_nap() {
+        for level in 1..=5 {
+            let scene = screen(vec![]);
+            let mut pet = Pet::new(&scene, 21);
+            pet.set_liveliness(Liveliness::new(level));
+            run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+            // A long sit that would otherwise last half a minute.
+            pet.act = Act::Sit;
+            pet.left = 30 * STEPS_PER_SECOND;
+            pet.set_media(true, false);
+            let mut first = None;
+            for step in 0..3 * STEPS_PER_SECOND {
+                if pet.step(&scene, Mind::Free).trick.is_some() {
+                    first = Some(step);
+                    break;
+                }
+            }
+            assert!(first.is_some(), "level {level}: no dance within 3 s");
+        }
+    }
+
+    #[test]
+    fn the_dance_stops_with_the_music_and_a_video_calms_it() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 5);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.set_media(true, false);
+        pet.groove_rest = 0;
+        pet.left = 1;
+        let mut danced = false;
+        for _ in 0..60 * STEPS_PER_SECOND {
+            if pet.step(&scene, Mind::Free).trick.is_some() {
+                danced = true;
+                break;
+            }
+        }
+        assert!(danced && pet.grooving);
+        pet.set_media(false, false);
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!((view.trick, view.act), (None, "stand"));
+        assert!(!pet.grooving);
+
+        // A trick asked for by the bot is not cut short by music stopping.
+        pet.set_media(true, false);
+        pet.perform("spin");
+        pet.set_media(false, false);
+        assert_eq!(pet.step(&scene, Mind::Free).trick, Some("spin"));
+
+        // Watching a video: no tricks, mostly sitting.
+        let (watching, _) = tricks_over(8, true, true, 10);
+        assert_eq!(watching, 0.0);
+        let mut pet = Pet::new(&scene, 8);
+        pet.set_liveliness(Liveliness::new(5));
+        pet.set_media(false, true);
+        let (mut sat, steps) = (0, 10 * 60 * STEPS_PER_SECOND);
+        for _ in 0..steps {
+            sat += u32::from(pet.step(&scene, Mind::Free).act == "sit");
+        }
+        assert!(sat * 2 > steps, "sat {sat} of {steps} steps");
     }
 
     #[test]
@@ -2017,7 +2727,8 @@ mod tests {
                 assert!(view.rope.is_none());
             }
             if view.act == "slide" {
-                assert!(view.stage.is_none(), "back to its small window");
+                // The window stays as it was for the swing until it is down.
+                assert_eq!(view.stage, stage, "the stage stays put");
             }
             if acts.len() > 5 && view.act != "slide" {
                 break;
@@ -2263,6 +2974,7 @@ mod tests {
         quiet.set_extras(Extras {
             surprises: false,
             stunts: true,
+            sweat: true,
         });
         run(&mut quiet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
         quiet.mood_changed(Mood::Happy);
@@ -2404,6 +3116,7 @@ mod tests {
             plain.set_extras(Extras {
                 surprises: false,
                 stunts: true,
+                sweat: true,
             });
             plain.drop_down();
             assert!(until_down(&mut plain, &scene)
@@ -2510,6 +3223,7 @@ mod tests {
         pet.set_extras(Extras {
             surprises: true,
             stunts: false,
+            sweat: true,
         });
         pet.let_go(1800.0, 0.0);
         let views = until_down(&mut pet, &scene);

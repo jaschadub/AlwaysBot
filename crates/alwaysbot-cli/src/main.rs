@@ -5,6 +5,7 @@ mod chat;
 mod doctor;
 mod echotest;
 mod face;
+mod hearbench;
 mod paths;
 mod runtime;
 mod scaffold;
@@ -38,6 +39,68 @@ use crate::scaffold::Preset;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+enum OnOff {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+enum HearingBenchAction {
+    /// Read sentences aloud to make a test set with your voice and microphone
+    Record {
+        /// Folder for the recordings; `hearing-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// How many sentences to read
+        #[arg(long, default_value_t = 20)]
+        count: usize,
+    },
+    /// Measure end-of-speech detection and speech recognition on a test set
+    Run {
+        /// Folder of recordings; `hearing-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// Whisper model files to compare; the configured one by default
+        #[arg(long = "model")]
+        models: Vec<PathBuf>,
+        /// Use Whisper's own settings instead of the tuned ones, to compare
+        #[arg(long)]
+        untuned: bool,
+        /// Processor threads for speech recognition
+        #[arg(long)]
+        threads: Option<i32>,
+        /// Words to expect instead of the bot's name and voice.words ("" for none)
+        #[arg(long)]
+        prompt: Option<String>,
+        /// Pause in seconds that ends speech, instead of voice.silence_seconds
+        #[arg(long)]
+        silence: Option<f32>,
+        /// Recognize each recording whole, skipping end-of-speech detection
+        #[arg(long)]
+        whole: bool,
+        /// Show every recording, not only the misheard ones
+        #[arg(long, short)]
+        verbose: bool,
+        /// Change one Whisper setting, as name=on or name=off (fit_audio,
+        /// fast_decode, fallback, gpu); may be given more than once
+        #[arg(long)]
+        set: Vec<String>,
+        /// End speech by loudness alone, as before the voice detector
+        #[arg(long)]
+        loudness_only: bool,
+        /// Finish early on whole requests (on) or always wait the full pause
+        /// (off), instead of voice.quick_finish
+        #[arg(long)]
+        quick: Option<OnOff>,
+        /// Do not recognize during short pauses: every recording is
+        /// recognized after the full pause, as before
+        #[arg(long)]
+        no_ahead: bool,
+        /// The short pause in seconds after which a whole request is recognized ahead
+        #[arg(long)]
+        quick_pause: Option<f32>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -86,10 +149,22 @@ enum Command {
         #[arg(long, default_value_t = 8.0)]
         wait: f32,
     },
+    /// Measure how fast and how well the bot understands speech
+    HearingBench {
+        #[command(subcommand)]
+        action: HearingBenchAction,
+    },
     /// Show whether the bot thinks you are on a call, and who is using the
     /// microphone or camera (what auto-mute in the desktop app looks at)
     Calls {
         /// Keep looking and say when a call starts and ends
+        #[arg(long)]
+        watch: bool,
+    },
+    /// Show whether music or a video is playing, as the desktop app sees it
+    /// (players and browsers; never titles, never the sound itself)
+    Media {
+        /// Keep looking and say when music or a video starts and stops
         #[arg(long)]
         watch: bool,
     },
@@ -1119,7 +1194,49 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => voice::train_wake_word(&paths, &config, recordings)?,
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
+        Command::HearingBench { action } => match action {
+            HearingBenchAction::Record { dir, count } => hearbench::record(
+                &paths,
+                &config,
+                &dir.unwrap_or_else(|| paths.home.join("hearing-bench")),
+                count,
+            )?,
+            HearingBenchAction::Run {
+                dir,
+                models,
+                untuned,
+                threads,
+                prompt,
+                silence,
+                whole,
+                verbose,
+                set,
+                loudness_only,
+                quick,
+                no_ahead,
+                quick_pause,
+            } => hearbench::run(
+                &paths,
+                &config,
+                hearbench::RunOptions {
+                    dir: dir.unwrap_or_else(|| paths.home.join("hearing-bench")),
+                    models,
+                    untuned,
+                    threads,
+                    prompt,
+                    silence_seconds: silence,
+                    whole,
+                    verbose,
+                    set,
+                    loudness_only,
+                    quick: quick.map(|q| q == OnOff::On),
+                    no_ahead,
+                    quick_pause,
+                },
+            )?,
+        },
         Command::Calls { watch } => calls(&config, watch),
+        Command::Media { watch } => media(&config, watch),
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
@@ -1325,6 +1442,59 @@ fn calls(config: &Config, watch: bool) {
             Some(CallChange::Started(who)) => println!("on a call ({who}): the bot would mute now"),
             Some(CallChange::Ended) => println!("call over: the bot would listen again"),
             None => {}
+        }
+    }
+}
+
+/// Says what plays now, as music or video, or keeps watching.
+fn media(config: &Config, watch: bool) {
+    use alwaysbot_audio::media::{self, Ignore, Media, MediaWatch, Probe};
+    use std::time::{Duration, Instant};
+
+    let ignore = Ignore::new(&config.voice.media_ignore);
+    let show = |probe: &Probe| match probe {
+        Probe::Unavailable(why) => format!("cannot tell: {why}"),
+        Probe::Seen(found) if found.is_empty() => "nothing is playing".to_string(),
+        Probe::Seen(found) => format!("playing: {}", media::describe(found)),
+    };
+    let act = |now: Media| {
+        let mut parts = Vec::new();
+        if now.music {
+            parts.push("music: the pet dances now and then");
+        }
+        if now.video {
+            parts.push("video: the bot keeps quiet, the pet settles down to watch");
+        }
+        if now.any() {
+            parts.push("the wake word needs a surer match");
+        }
+        if parts.is_empty() {
+            "nothing playing: back to usual".to_string()
+        } else {
+            parts.join("; ")
+        }
+    };
+    let probe = media::probe(&ignore);
+    println!("{}", show(&probe));
+    if !watch {
+        return;
+    }
+    let mut tracker = MediaWatch::new();
+    let mut last = show(&probe);
+    if let Some(now) = tracker.observe(Instant::now(), &probe) {
+        println!("{}", act(now));
+    }
+    println!("Watching; Ctrl+C to stop. (Which behaviors are on is in the settings.)");
+    loop {
+        std::thread::sleep(Duration::from_secs(3));
+        let probe = media::probe(&ignore);
+        let now = show(&probe);
+        if now != last {
+            println!("{now}");
+            last = now;
+        }
+        if let Some(now) = tracker.observe(Instant::now(), &probe) {
+            println!("{}", act(now));
         }
     }
 }

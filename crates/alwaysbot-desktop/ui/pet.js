@@ -23,6 +23,7 @@
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
   const chute = document.getElementById("chute");
+  const puff = document.getElementById("puff");
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
   const panel = document.getElementById("panel");
@@ -123,7 +124,15 @@
       return;
     }
     frames.push(frame);
-    if (frames.length > 4) frames.shift();
+    // Drop the oldest place first, but keep the newest of each size: a
+    // window that is slow to change size (a stunt ending while the pet
+    // goes on moving) is still found by its size, however many places
+    // came since.
+    while (frames.length > 4) {
+      const sameSize = (a, b) => a.width === b.width && a.height === b.height;
+      const old = frames.findIndex((f, i) => frames.slice(i + 1).some((g) => sameSize(f, g)));
+      frames.splice(old >= 0 && frames.length <= 6 ? old : 0, 1);
+    }
   }
 
   // How far a frame's size is from the window's: a desktop with a
@@ -168,14 +177,75 @@
       },
     };
     view = next;
-    pet.hidden = next.hidden;
+    pet.hidden = next.hidden || gone;
     drawFace();
     drawAt(next.x, next.y);
     if (next.act === "held") drawHeld();
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
     drawChute(next.hidden ? null : next.chute, next.tilt ?? 0);
+    if (next.magic) playMagic(next.magic, next);
     placePanel();
+  }
+
+  // ---- Puffs of smoke. The pet appears in one when it starts and
+  // vanishes in one when the app quits, the same for every character and
+  // size. Rust holds the pet still while the smoke clears; each puff comes
+  // with a take, so one that is told again is not played twice. A new kind
+  // needs a class here and its keyframes in pet.css.
+  const MAGIC_MS = { appear: 800, vanish: 900 };
+  const stillMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let magicTake = 0;
+  let magicTimer = null;
+  // The pet is vanishing, and once the puff is over, it is gone: nothing
+  // brings it back but a new start.
+  let vanished = false;
+  let gone = false;
+
+  function playMagic(magic, at) {
+    if (magic.take === magicTake) return;
+    magicTake = magic.take;
+    const vanish = magic.kind === "vanish";
+    if (vanish) {
+      vanished = true;
+      panel.hidden = true;
+      clearTimeout(bubbleTimer);
+    }
+    if (stillMotion() || at.hidden || !MAGIC_MS[magic.kind]) {
+      if (vanish) {
+        gone = true;
+        pet.hidden = true;
+        call("pet_vanished");
+      }
+      return;
+    }
+    // The puff is centered on the pet's middle and a good deal bigger
+    // than the pet, whatever its shape and size.
+    const size = Math.max(petWidth, petHeight) * 1.5;
+    puff.style.setProperty("--puff", `${size}px`);
+    puff.style.left = `${at.x}px`;
+    puff.style.top = `${at.y - petHeight / 2}px`;
+    for (const kind of Object.keys(MAGIC_MS)) {
+      puff.classList.remove(kind);
+      pet.classList.remove(`magic-${kind}`);
+    }
+    // Restart the animations even when the same kind played last.
+    void puff.offsetWidth;
+    puff.hidden = false;
+    puff.classList.add(magic.kind);
+    pet.classList.add(`magic-${magic.kind}`);
+    clearTimeout(magicTimer);
+    magicTimer = setTimeout(() => {
+      puff.hidden = true;
+      puff.classList.remove(magic.kind);
+      if (vanish) {
+        gone = true;
+        pet.hidden = true;
+        call("pet_vanished");
+      } else {
+        pet.classList.remove(`magic-${magic.kind}`);
+      }
+    }, MAGIC_MS[magic.kind]);
   }
 
   // The parachute: a striped dome on lines down to the pet's shoulders. It
@@ -286,7 +356,7 @@
 
   function showPanel() {
     panel.classList.toggle("bubble-only", !chatOpen);
-    panel.hidden = !(chatOpen || speaking);
+    panel.hidden = vanished || !(chatOpen || speaking);
     // A card said out loud needs no words under it: they are in the chat.
     panel.classList.toggle("card-voiced", carded && willSpeak(bot));
     drawFace();
@@ -433,10 +503,12 @@
         addLine("you", event.text);
         logView.jump();
         break;
-      case "bot": {
+      case "bot":
+      case "shown": {
         if (!streaming) streaming = addLine("bot", "");
         // Markdown in the reply is shown formatted, built from DOM nodes.
-        const text = window.AlwaysBotMarkdown.add(streaming, event.text);
+        // A shown line (a source, a link) goes on a line of its own.
+        const text = window.AlwaysBotMarkdown.add(streaming, event.text, event.kind === "shown");
         window.AlwaysBotMarkdown.render(say, text, null);
         logView.update();
         showBubble();
@@ -564,8 +636,10 @@
       const trick = view.trick ? ` trick-${view.trick}` : "";
       // Arms up while it holds a card over its head.
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
+      // Sweating, panting or wiping its brow while the computer works hard.
+      const strain = view.strain ? ` strain-${view.strain}` : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
@@ -595,6 +669,14 @@
     petScale = spec.scale > 0 ? spec.scale : 1;
     petWidth = spec.width * petScale;
     petHeight = spec.height * petScale;
+    // The pet size is laid out, not stretched: the pet's box takes the
+    // size as drawn, and what is inside it is zoomed (pet.css), so the
+    // browser draws every picture and edge afresh at that size. A scale()
+    // transform instead blew up a picture drawn at the pack's own size,
+    // which looked pixelated and smeared on a large pet.
+    pet.style.width = `${petWidth}px`;
+    pet.style.height = `${petHeight}px`;
+    pet.style.setProperty("--pet-zoom", String(petScale));
     // A slow walker swings its legs slower to match.
     const pace = spec.traits?.walk_speed ?? 1;
     pet.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
@@ -693,12 +775,9 @@
     drawAt(x, y);
   }
 
-  // Draws the pet with its feet at x, y in the window. The pack is built in
-  // its own units and scaled as a whole, so every part, pose and trick
-  // grows with it.
+  // Draws the pet with its feet at x, y in the window.
   function drawAt(x, y) {
-    const scale = petScale === 1 ? "" : ` scale(${petScale})`;
-    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)${scale}`;
+    pet.style.transform = `translate(${x - petWidth / 2}px, ${y - petHeight}px)`;
   }
 
   // Once the pet is picked up its window should grow to the screen. Where
@@ -983,5 +1062,9 @@
   invoke("character")
     .then(useCharacter)
     .catch((error) => console.error("character", error))
-    .finally(() => call("refresh"));
+    .finally(() => {
+      call("refresh");
+      // The pet may appear now, its look known.
+      call("pet_ready", { still: stillMotion() });
+    });
 })();

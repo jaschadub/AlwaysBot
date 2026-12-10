@@ -8,12 +8,15 @@ members = [
     "crates/alwaysbot-desktop",
     "crates/alwaysbot-layer",
 ]
+# Kept as it came from crates.io, apart from the changes listed in
+# vendor/rustpotter/ALWAYSBOT.md; not linted as our own code.
+exclude = ["vendor/rustpotter"]
 
 [workspace.package]
 version = "0.4.0-beta.2"
 authors = ["Jascha Wanger"]
 edition = "2021"
-rust-version = "1.91"
+rust-version = "1.95"
 license = "Apache-2.0"
 repository = "https://github.com/jaschadub/AlwaysBot"
 
@@ -60,3 +63,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sonora-simd]
 opt-level = 3
+
+# rustpotter 3.0.2 with its neural network models behind a feature that is
+# off, so candle 0.2 (and the old zip and memmap2 it brings) is not built.
+# See vendor/rustpotter/ALWAYSBOT.md.
+[patch.crates-io]
+rustpotter = { path = "vendor/rustpotter" }

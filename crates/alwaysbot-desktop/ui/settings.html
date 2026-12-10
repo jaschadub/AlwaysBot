@@ -88,8 +88,18 @@
               the same checks as your own packs before it is added, and nothing changes on its own.
               <span id="store_where"></span>
             </p>
+            <div class="store-tools" id="store_tools" hidden>
+              <label for="store_find">Find</label>
+              <input id="store_find" type="search" maxlength="40" placeholder="Name or description" />
+              <label for="store_sort">Order</label>
+              <select id="store_sort">
+                <option value="newest">Newest first</option>
+                <option value="name">A to Z</option>
+              </select>
+            </div>
             <p class="hint" id="store_status" role="status"></p>
             <ul id="store_items" class="store-items"></ul>
+            <button id="store_more" type="button" class="secondary" hidden></button>
           </div>
           <span class="label" id="pet_size_label">Size</span>
           <div id="pet_sizes" class="sizes" role="radiogroup" aria-labelledby="pet_size_label"></div>
@@ -104,9 +114,21 @@
           <p class="hint">From calm, which mostly sits and naps, to lively, which roams, climbs and shows off tricks on its own. A calmer pet also uses less of the computer.</p>
           <p class="hint">Walking, climbing, falling and napping are always on. These come on top, as often as the activity above allows:</p>
           <label class="check"><input id="pet_surprises" type="checkbox" /> Little surprises</label>
-          <p class="hint">A ta-da after a big drop, delight at a fast ride on a window, laps on an empty desktop, a trick now and then, a parachute now and then when you let it go up high.</p>
+          <p class="hint">A ta-da after a big drop, delight at a fast ride on a window, laps on an empty desktop, a trick now and then, a parachute now and then when you let it go up high, swirly eyes when you shake it while carrying it, and once in a long while a knock on the glass of your screen.</p>
           <label class="check"><input id="pet_stunts" type="checkbox" /> Big stunts across the screen</label>
           <p class="hint">Swinging across the screen on a rope, and being thrown into the side of the screen when you let go of it mid-fling. While a stunt lasts, the pet takes a few seconds of extra drawing.</p>
+          <label class="check"><input id="pet_puff" type="checkbox" /> A puff of smoke when it comes and goes</label>
+          <p class="hint">Like a magician's act: it appears in a puff when it starts and vanishes in one when you quit. Off, or with reduced motion on in your desktop's settings, it simply shows and goes.</p>
+          <label class="check"><input id="pet_sweat" type="checkbox" /> Sweat when the computer works hard</label>
+          <p class="hint">After half a minute of a busy processor, nearly full memory or heavy swap use, it sweats, fans itself and walks slower; close to full, it sits down and pants, and it wipes its brow when the load is gone. Only the totals are read, on this computer, every few seconds. Nothing about your programs, and nothing is kept or sent anywhere.</p>
+        </fieldset>
+        <fieldset>
+          <legend>Music and video</legend>
+          <label class="check"><input id="pet_music" type="checkbox" /> Dance now and then while music plays</label>
+          <p class="hint">Mixed in with what it usually does, never all the time, and it stops when the music does.</p>
+          <label class="check"><input id="pet_video" type="checkbox" /> Settle down to watch while a video plays</label>
+          <p class="hint">No stunts or tricks, mostly sitting. Over a full-screen video it always keeps out of sight.</p>
+          <p class="hint">AlwaysBot only reads whether a player or browser says it is playing, never the sound itself. Titles are not kept, shown or sent anywhere.</p>
         </fieldset>
       </section>
 
@@ -248,6 +270,21 @@
             Longer if it answers while you are still thinking. A sentence that trails off ("what
             is…") makes it wait for the rest anyway.
           </p>
+          <label class="check">
+            <input id="quick_finish" type="checkbox" /> Answer quickly when a request is clearly
+            done
+          </label>
+          <p class="hint">
+            Answers after a short pause when what you said is a whole question or request, instead
+            of waiting the full pause. Faster, but a pause between two sentences can end your
+            request early.
+          </p>
+          <label for="hearing_words">Names and words it should know</label>
+          <input id="hearing_words" type="text" placeholder="Hyprland, Priya, Ollama" />
+          <p class="hint">
+            Comma separated. Speech recognition spells these the way you write them here, so it
+            stops mishearing them. Its own name is always included.
+          </p>
           <label for="wake_threshold">
             Wake word strictness <output id="wake_value" for="wake_threshold"></output>
           </label>
@@ -272,6 +309,19 @@
           <p class="hint">
             A call is another program using the microphone or the camera, such as Zoom, Meet or
             Discord. It listens again a little after the call ends.
+          </p>
+          <label class="check">
+            <input id="quiet_during_video" type="checkbox" /> Don't talk over a video
+          </label>
+          <p class="hint">
+            While a video plays, answers to typed questions only show in the chat. Ask out loud
+            and it still answers out loud.
+          </p>
+          <label class="check">
+            <input id="stricter_wake_during_media" type="checkbox" /> Harder to wake while music or a video plays
+          </label>
+          <p class="hint">
+            The wake word has to be a surer match then, so lyrics and dialogue do not wake it.
           </p>
           <label for="hotkey">Hotkey to talk or interrupt</label>
           <input id="hotkey" type="text" placeholder="none" />

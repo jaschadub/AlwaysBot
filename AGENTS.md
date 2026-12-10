@@ -37,10 +37,13 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 ```
 
-Run all three before every commit; CI runs the same commands. Always build
-with `--locked`: `Cargo.lock` pins `half` to 2.4.x because rustpotter 3 does
-not compile with newer versions. After a `cargo update`, restore the pin with
-`cargo update -p half --precise 2.4.1`.
+Run all three before every commit; CI runs the same commands. Build with
+`--locked` so the versions in `Cargo.lock` are the ones tested.
+
+rustpotter (the wake word engine) is built from `vendor/rustpotter`, not
+crates.io: its neural network models, which pull in candle 0.2 and with it
+old, vulnerable `zip` and `memmap2` releases, are behind a feature that is
+off. See `vendor/rustpotter/ALWAYSBOT.md` before changing it.
 
 ## Testing by hand
 
@@ -117,7 +120,11 @@ Check current model listings before changing the default; they move fast.
 - A request that Symbiont refused must never be retried on another brain.
 - User-facing text is plain and short. Error messages say what to do next.
 - Replies from brains use tags: `[mood]`, `[remember: fact]`, `[forget: words]`,
-  `[trick: name]`.
+  `[trick: name]`, `[sources]`. What follows `[sources]` (or a "Sources:"
+  line, or any listed line with a web address) is `ReplyEvent::Shown`:
+  in the chat on its own line, kept in history, never spoken; `speakable`
+  also drops web addresses from spoken sentences. Spoken answers are kept
+  to one short sentence by the prompt.
   New tags go through `alwaysbot-core/src/reply.rs` and the system prompt in
   `prompt.rs`.
 - Memory has two layers: the SQLite store (`memory.rs`) is the source of
@@ -182,6 +189,23 @@ Check current model listings before changing the default; they move fast.
   sounds unfinished (`alwaysbot-core/src/unfinished.rs`) makes the desktop
   engine listen on without a chime (`VoiceLink::listen_on`) and join the
   parts; after two tries or silence it answers what it has.
+  Front ends that hear through a microphone use `Recorder::listening`,
+  which also asks a small neural voice detector (earshot): noise neither
+  starts nor prolongs a recording, and a voice far under the user's own
+  level (a television) counts as a pause; tests that feed made-up sound
+  use `Recorder::new` (loudness only, `VoiceCore::set_voice_detector`).
+- Recognizing during the pause: after `QUICK_PAUSE_SECONDS` of quiet the
+  core hands out what was said (`CoreOutput::Paused`) and `VoiceLink`
+  recognizes it on its own thread; when the full pause ends with nothing
+  said since, `transcribe` answers with that text instead of recognizing
+  again. With `voice.quick_finish` the link also ends the recording right
+  then if the text `sounds_complete` (`unfinished.rs`). Whisper reads only
+  the recorded audio (`audio_ctx`, `whisper.rs`) and gets the bot's name and
+  `voice.words` as its prompt (`alwaysbot-core/src/hearing.rs`).
+  `alwaysbot hearing-bench` (`alwaysbot-audio/src/bench.rs`,
+  `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
+  waits and time to text on recordings with known words; run it before and
+  after any change to this path.
 - Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
   frame as it records it, so both stay in step, and the canceller (WebRTC
@@ -217,7 +241,9 @@ Check current model listings before changing the default; they move fast.
   lines are dropped and "Nothing" keeps nothing. One row per line.
   `journal::recall` picks what every prompt gets: the newest lessons, open
   items not yet closed by a `Done:` and under two weeks old, and the last
-  few topics. Learned lines also become facts. Rows without a label are
+  few topics. Learned lines also become facts, so `parse` drops Learned
+  lines that only say nothing was learned, rest on what the user asked or
+  guess (`ABSENCE`, `NOT_LEARNED`). Rows without a label are
   summaries from older versions and count as recent conversations.
 - `/private` sets a `meta` flag: messages then go to a TEMP table that
   lives only as long as the connection, and facts and summaries are not
@@ -236,6 +262,18 @@ Check current model listings before changing the default; they move fast.
   calls `VoiceLink::set_call_muted`, which is separate from the user's
   saved mute. Other systems get their probe behind `calls::platform`.
   `alwaysbot calls --watch` shows what it sees.
+- Music and video (`alwaysbot-audio/src/media.rs`): MPRIS players that
+  say "Playing" (`busctl --user`), else PipeWire playback streams from
+  known players or with a music/film `media.role`. `kind_of` guesses music
+  or video (file extension, known player, music site or album in a
+  browser, else music); titles and artists are dropped where the metadata
+  is read and must never reach the engine, journal, memory or brain.
+  `MediaWatch` debounces it; the desktop engine's `MediaWatcher` drives
+  `VoiceLink::set_hushed` (typed answers only shown over a video) and
+  `set_wake_bar` (`VoiceConfig::media_wake_bar`, read from rustpotter's
+  score), and `FaceView.dance_to_music`/`watching_video` reach the pet as
+  `Pet::set_media` (`roam.rs`: `groove` with a long rest between dances,
+  `watch`). `alwaysbot media --watch` shows what it sees.
 - Text-only chat is `voice.text_only` in the configuration
   (`Config::save_text_only`). Front ends never open a `VoiceLink` while it
   is on. `/text` is parsed in `commands.rs` but answered by the front ends
@@ -251,6 +289,20 @@ Check current model listings before changing the default; they move fast.
   `BrainKind::suggested_models`; prefer an agent's own aliases over dated
   model names, and keep "Another model…" for the rest. Names are checked
   (`validate_model`) so one can never pass as an option.
+- Timings: `alwaysbot-core/src/timing.rs` prints one line per stage of a
+  turn to the error output when `ALWAYSBOT_TIMING=1`. Front ends call
+  `timing::begin` when the user stops talking; `take_turn` continues it
+  (`begin_unless_running`, which begins one for typed messages); any
+  stage anywhere adds `timing::mark`. Keep new slow steps marked.
+- The prompt is split so model servers can reuse their work between turns:
+  `prompt::system_prompt` (instructions, facts, journal) stays the same
+  from message to message, and `prompt::turn_context` (the clock, today's
+  notes, note matches) is sent at the top of the newest user message.
+  Nothing that changes every message goes in the system prompt.
+- Claude Code streams `--output-format stream-json` with partial
+  messages; `alwaysbot-brain/src/agent_stream.rs` reads it (text deltas
+  of the main conversation only, a line break where a tool starts or a new
+  message begins, the result's error and refused tools).
 - Speech engines implement `Synth`. The speech server client must not use a
   proxy for a server on this machine.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
@@ -258,7 +310,16 @@ Check current model listings before changing the default; they move fast.
   those in the history, starts with when it was sent (`sent_mark`), so the
   model does not copy a time from an earlier answer; memory stores the plain
   words.
-- Tools exist only inside Symbiont. A web tool is a manifest in
+- Coding-agent brains are the one exception to "tools only inside
+  Symbiont": they get no permission flags from AlwaysBot and act with the
+  user's own settings for that agent, starting in `[brain.<agent>] folder`
+  (home by default, `CliAgentConfig::working_folder`). Nobody answers
+  their prompts, so anything that would ask is refused.
+  `alwaysbot_brain::abilities` tells them to search before answering
+  anything that may have changed and to act only on the user's clear
+  request; `alwaysbot-core/src/agent_access.rs` reads (never writes) their
+  settings so `doctor` can say whether web search is allowed.
+- Tools for every other brain exist only inside Symbiont. A web tool is a manifest in
   `symbiont/tools/` plus a capability under `[outbound]` in the project's
   `symbiont.toml` (`symbiont/outbound.toml` holds the built-in ones;
   `alwaysbot-cli/src/tools.rs` adds the user's). Keep each capability as
@@ -336,7 +397,7 @@ Check current model listings before changing the default; they move fast.
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from
   user reports.
-- Pet mode (experimental): how the pet moves is `alwaysbot-core/src/roam.rs`
+- Pet mode: how the pet moves is `alwaysbot-core/src/roam.rs`
   (pure, tested); `pet.rs` steps it 20 times a second on its own thread and
   moves a small window with it (a window the size of the screen cost several
   times the CPU when drawn without a GPU). On Wayland that window is a
@@ -369,7 +430,22 @@ Check current model listings before changing the default; they move fast.
   hover in a `.float` wrapper with `ground` parts left outside it.
   `ui/character.js` (`stateFor`, `showState`) plays them on the same
   translate/rotate/scale properties as moves; the state comes from the
-  face's mood (listening, thinking) and `talking`.
+  face's mood (listening, thinking) and `talking`. Every built-in and
+  store character must have all three looks (`StatesFile::missing`; the
+  built-in test and the store's index refuse packs without them); a user's
+  own pack still loads without. Besides, `placeCues` in `ui/character.js`
+  draws AlwaysBot's own signs for every pack (sound arcs while listening,
+  dots while working; `pet.css` shows them by mood). `placeEggs` adds the
+  props for the pet's surprises the same way (dizzy stars, the smudge of
+  a knock on the glass, sweat drops, flushed cheeks, a fan and a cloth),
+  shown by `act-*` and `strain-*` classes, so no pack needs anything for
+  them.
+- Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
+  `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
+  band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s
+  while `bot.pet_sweat` is on and calls `Pet::set_strain`. Only totals,
+  never process names; nothing is stored or sent. Shaking while carried is
+  `roam::Shake`, fed the carried pointer's places in `pet.rs`.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and

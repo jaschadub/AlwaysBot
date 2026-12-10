@@ -38,7 +38,7 @@ label:
 | `Lesson:` | something that went wrong and what to do next time, such as a guess given as fact or a reminder that never came | the five newest go with every message, so the bot acts on them |
 | `Open:` | something not finished: a reminder asked for, a promise, an unanswered question | goes with every message for two weeks, or until a later conversation marks it `Done:` |
 | `Done:` | an open item that was finished or dropped | closes it |
-| `Learned:` | a lasting fact about you or a preference | also saved as a remembered fact |
+| `Learned:` | a lasting fact you told it about yourself, or a preference; never a guess from what you asked about | also saved as a remembered fact |
 | `Topic:` | a subject you work on or want to come back to | the three newest go with every message |
 
 Greetings, small talk and quick questions such as the time are left out, so a

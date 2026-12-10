@@ -184,6 +184,7 @@ fill = "#336699"
                     sha256: store::sha256(manifest),
                 }],
                 preview: None,
+                added: None,
             }],
         }
     }

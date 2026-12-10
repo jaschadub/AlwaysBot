@@ -73,7 +73,8 @@ pub struct BotConfig {
     pub pet_activity: u8,
     /// Little surprises from the pet on its own: a ta-da after a big drop,
     /// delight at a fast ride on a window, laps on an empty desktop, a
-    /// trick now and then, a parachute when let go high up. Walking,
+    /// trick now and then, a parachute when let go high up, dizziness when
+    /// shaken, now and then a knock on the screen's glass. Walking,
     /// climbing and napping are always on.
     /// Left out of the file while on, so older builds can still read it.
     #[serde(skip_serializing_if = "is_on")]
@@ -83,6 +84,26 @@ pub struct BotConfig {
     /// on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// The pet appears in a puff of smoke when it starts and vanishes in
+    /// one when the app quits, like a magician's act. Left out of the file
+    /// while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_puff: bool,
+    /// The pet sweats, fans itself and walks slower while the processor,
+    /// memory or swap stay busy, and sits down panting when they are close
+    /// to full. Only totals from /proc are read, on this computer, and
+    /// nothing is kept or sent. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_sweat: bool,
+    /// While music plays, the pet dances now and then, mixed with what it
+    /// usually does. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_music: bool,
+    /// While a video plays, the pet settles down to watch: no stunts or
+    /// tricks, more sitting. Over a full-screen window it keeps out of
+    /// sight either way. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_video: bool,
     /// Long answers, such as a summary, open on the Info Sheet: a window of
     /// formatted text next to the bot, while the bot says one line. Off,
     /// they are said in full and kept in the chat. Left out of the file
@@ -150,6 +171,10 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            pet_puff: true,
+            pet_sweat: true,
+            pet_music: true,
+            pet_video: true,
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
@@ -332,7 +357,10 @@ impl BrainConfig {
     /// up to date.
     fn fill_commands(&mut self) {
         let usual = BrainConfig::default();
-        if self.claude_code.command == OLD_CLAUDE_CODE_COMMAND {
+        if OLD_CLAUDE_CODE_COMMANDS
+            .iter()
+            .any(|old| self.claude_code.command == *old)
+        {
             self.claude_code.command = usual.claude_code.command.clone();
         }
         for kind in BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent()) {
@@ -569,6 +597,30 @@ pub struct CliAgentConfig {
     /// this says otherwise, for one pointed at a model of your own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reach: Option<Reach>,
+    /// The folder the agent starts in. The agent reads its own settings
+    /// for that folder (for Claude Code, `.claude/settings.json` and
+    /// `.claude/settings.local.json` there) on top of the user's own, so it
+    /// acts with the permissions the user already gave it when they run it
+    /// there themselves. Left out, the home folder. A leading `~/` means
+    /// the home folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
+}
+
+impl CliAgentConfig {
+    /// The folder the agent starts in: [`CliAgentConfig::folder`] with `~`
+    /// expanded, or the home folder. `None` only when there is no home
+    /// folder to fall back on.
+    pub fn working_folder(&self) -> Option<PathBuf> {
+        let home = crate::agent_access::home_folder();
+        match &self.folder {
+            None => home,
+            Some(folder) => match folder.strip_prefix("~") {
+                Ok(rest) => home.map(|home| home.join(rest)),
+                Err(_) => Some(folder.clone()),
+            },
+        }
+    }
 }
 
 /// A model a coding agent offers, for pickers: the name passed to the agent
@@ -603,16 +655,28 @@ const CODEX_MODELS: [AgentModel; 3] = [
 /// Cursor's models depend on the plan, so only its own choice is offered.
 const CURSOR_MODELS: [AgentModel; 1] = [model("", "Cursor's own default")];
 
-/// Claude Code's default command before it replaced Claude Code's own
-/// instructions. Files that still hold it get the current one.
-const OLD_CLAUDE_CODE_COMMAND: [&str; 7] = [
-    "claude",
-    "-p",
-    "{prompt}",
-    "--append-system-prompt",
-    "{system}",
-    "--output-format",
-    "text",
+/// Claude Code's earlier default commands: before it replaced Claude
+/// Code's own instructions, and before it streamed. Files that still hold
+/// one get the current one.
+const OLD_CLAUDE_CODE_COMMANDS: [&[&str]; 2] = [
+    &[
+        "claude",
+        "-p",
+        "{prompt}",
+        "--append-system-prompt",
+        "{system}",
+        "--output-format",
+        "text",
+    ],
+    &[
+        "claude",
+        "-p",
+        "{prompt}",
+        "--system-prompt",
+        "{system}",
+        "--output-format",
+        "text",
+    ],
 ];
 
 impl CliAgentConfig {
@@ -621,6 +685,7 @@ impl CliAgentConfig {
             command: args.iter().map(|a| (*a).to_string()).collect(),
             model: Some(model.to_string()),
             reach: None,
+            folder: None,
         }
     }
 
@@ -634,8 +699,16 @@ impl CliAgentConfig {
                 // not answer as a coding assistant.
                 "--system-prompt",
                 "{system}",
+                // Streams the reply as it is written, so the voice starts
+                // with the first sentence instead of after the last.
                 "--output-format",
-                "text",
+                "stream-json",
+                "--verbose",
+                "--include-partial-messages",
+                // Every message is a fresh run; keeping each one as a
+                // resumable session only costs time and fills the
+                // agent's session list.
+                "--no-session-persistence",
             ],
             BrainKind::ClaudeCode.default_model(),
         )
@@ -779,6 +852,10 @@ pub struct VoiceConfig {
     pub stt_model: Option<PathBuf>,
     /// Language spoken to the bot, as a two-letter code.
     pub language: String,
+    /// Names and words the bot should expect to hear, such as people,
+    /// places or programs it often mishears. The bot's own name is always
+    /// included.
+    pub words: Vec<String>,
     /// What speaks the replies.
     pub engine: VoiceEngine,
     /// The speech server, for the `server` and `auto` engines.
@@ -797,6 +874,10 @@ pub struct VoiceConfig {
     /// Pause that ends what the user is saying.
     #[serde(serialize_with = "tidy")]
     pub silence_seconds: f32,
+    /// Answer after a short pause when what was said is clearly a whole
+    /// request, instead of waiting the full `silence_seconds`. Faster, but
+    /// a pause between two sentences can end the request early.
+    pub quick_finish: bool,
     /// Longest single request.
     #[serde(serialize_with = "tidy")]
     pub max_listen_seconds: f32,
@@ -831,6 +912,36 @@ pub struct VoiceConfig {
     /// Programs that use the microphone or camera without being on a call,
     /// such as a recorder; matched against the program's name.
     pub call_ignore: Vec<String>,
+    /// While a video plays, answers to typed questions are only shown and
+    /// nothing is said unasked; questions asked out loud are still answered
+    /// out loud. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub quiet_during_video: bool,
+    /// While music or a video plays, the wake word has to be a surer match
+    /// (`wake_threshold` plus 0.15), so lyrics and dialogue do not wake the
+    /// bot. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub stricter_wake_during_media: bool,
+    /// Players never counted as music or video, matched against the
+    /// program's name, such as "firefox".
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub media_ignore: Vec<String>,
+}
+
+/// How much surer the wake word must be while music or a video plays.
+pub const MEDIA_WAKE_RAISE: f32 = 0.15;
+
+impl VoiceConfig {
+    /// The wake word's bar while music or a video plays, when it is to be
+    /// raised then: the threshold plus [`MEDIA_WAKE_RAISE`], at most 0.95,
+    /// and never below the threshold itself.
+    pub fn media_wake_bar(&self) -> Option<f32> {
+        self.stricter_wake_during_media.then(|| {
+            (self.wake_threshold + MEDIA_WAKE_RAISE)
+                .min(0.95)
+                .max(self.wake_threshold)
+        })
+    }
 }
 
 impl Default for VoiceConfig {
@@ -843,6 +954,7 @@ impl Default for VoiceConfig {
             wake_threshold: 0.5,
             stt_model: None,
             language: "en".to_string(),
+            words: Vec::new(),
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
             hotkey: "ctrl+alt+space".to_string(),
@@ -850,6 +962,7 @@ impl Default for VoiceConfig {
             voice_model: None,
             speech_level: 0.02,
             silence_seconds: 0.8,
+            quick_finish: false,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
             follow_up_seconds: 4.0,
@@ -860,6 +973,9 @@ impl Default for VoiceConfig {
             mute_during_calls: true,
             call_end_seconds: 15.0,
             call_ignore: Vec::new(),
+            quiet_during_video: true,
+            stricter_wake_during_media: true,
+            media_ignore: Vec::new(),
         }
     }
 }
@@ -1270,6 +1386,19 @@ mod tests {
             .command
             .contains(&"--system-prompt".to_string()));
 
+        // The text-output default from before streaming is updated too.
+        let text = r#"
+            [brain.claude_code]
+            command = ["claude", "-p", "{prompt}", "--system-prompt", "{system}", "--output-format", "text"]
+        "#;
+        std::fs::write(&path, text).unwrap();
+        let config = Config::load(&path).unwrap();
+        assert!(config
+            .brain
+            .claude_code
+            .command
+            .contains(&"stream-json".to_string()));
+
         // A command the user changed is theirs.
         let own = "[brain.claude_code]\ncommand = [\"claude\", \"-p\", \"{prompt}\"]\n";
         std::fs::write(&path, own).unwrap();
@@ -1369,6 +1498,41 @@ mod tests {
         assert!(text.contains("pet_stunts = false") && !text.contains("pet_surprises"));
         let back: Config = toml::from_str(&text).unwrap();
         assert!(!back.bot.pet_stunts && back.bot.pet_surprises);
+    }
+
+    #[test]
+    fn media_settings_are_on_and_left_out_of_the_file_unless_turned_off() {
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert!(config.bot.pet_music && config.bot.pet_video);
+        assert!(config.voice.quiet_during_video && config.voice.stricter_wake_during_media);
+        let text = toml::to_string_pretty(&config).unwrap();
+        for key in [
+            "pet_music",
+            "pet_video",
+            "quiet_during_video",
+            "stricter_wake_during_media",
+            "media_ignore",
+        ] {
+            assert!(!text.contains(key), "{key}");
+        }
+        assert_eq!(config.voice.media_wake_bar(), Some(0.65));
+
+        let mut config = config;
+        config.bot.pet_music = false;
+        config.voice.stricter_wake_during_media = false;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("pet_music = false"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert!(!back.bot.pet_music && back.bot.pet_video);
+        assert_eq!(back.voice.media_wake_bar(), None);
+
+        let mut picky = VoiceConfig {
+            wake_threshold: 0.9,
+            ..VoiceConfig::default()
+        };
+        assert_eq!(picky.media_wake_bar(), Some(0.95));
+        picky.wake_threshold = 0.98;
+        assert_eq!(picky.media_wake_bar(), Some(0.98));
     }
 
     #[test]

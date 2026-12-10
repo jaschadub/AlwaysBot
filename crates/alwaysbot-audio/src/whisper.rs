@@ -2,20 +2,121 @@
 
 use std::path::Path;
 
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
+use whisper_rs::{
+    FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState,
+};
 
-use crate::{AudioError, Transcriber};
+use crate::{AudioError, Transcriber, SAMPLE_RATE};
+
+/// How Whisper decodes. The defaults are the fast settings measured with
+/// `alwaysbot hearing-bench`; each switch exists so the bench can show what
+/// it costs or gains.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WhisperOptions {
+    /// Processor threads; `None` picks from the processor count.
+    pub threads: Option<i32>,
+    /// Look only at as much audio as was recorded, instead of the 30
+    /// seconds Whisper always reads. Much faster for short requests.
+    pub fit_audio: bool,
+    /// Words to expect, such as the bot's name: Whisper spells them the
+    /// way they are written here.
+    pub prompt: String,
+    /// Skip timestamps and keep one segment. Measured: barely faster and
+    /// clearly less accurate, so off.
+    pub fast_decode: bool,
+    /// Decode again at higher temperatures when the first try looks
+    /// unsure or repeats itself. A little slower, a little more accurate.
+    pub fallback: bool,
+    /// Run on the graphics card when the build has a GPU backend.
+    pub gpu: bool,
+}
+
+impl Default for WhisperOptions {
+    fn default() -> Self {
+        Self {
+            threads: None,
+            fit_audio: true,
+            prompt: String::new(),
+            fast_decode: false,
+            fallback: true,
+            gpu: true,
+        }
+    }
+}
+
+impl WhisperOptions {
+    /// Changes one setting by name, for trying settings out:
+    /// `fit_audio`, `fast_decode`, `fallback` or `gpu` with `on` or `off`.
+    pub fn set(&mut self, name: &str, value: &str) -> Result<(), String> {
+        let on = match value {
+            "on" | "true" | "yes" | "1" => true,
+            "off" | "false" | "no" | "0" => false,
+            _ => return Err(format!("{value} is not on or off")),
+        };
+        match name {
+            "fit_audio" => self.fit_audio = on,
+            "fast_decode" => self.fast_decode = on,
+            "fallback" => self.fallback = on,
+            "gpu" => self.gpu = on,
+            _ => return Err(format!("there is no Whisper setting called {name}")),
+        }
+        Ok(())
+    }
+
+    /// The settings before they were tuned: Whisper's defaults.
+    pub fn untuned() -> Self {
+        Self {
+            fit_audio: false,
+            ..Self::default()
+        }
+    }
+}
 
 pub struct WhisperTranscriber {
     context: WhisperContext,
+    /// Reused between requests: making one allocates the model's buffers.
+    state: Option<WhisperState>,
     language: String,
     threads: i32,
+    options: WhisperOptions,
+}
+
+/// Default thread count: every processor, at most eight; more rarely helps.
+fn default_threads() -> i32 {
+    std::thread::available_parallelism()
+        .map_or(4, |n| n.get().min(8))
+        .try_into()
+        .unwrap_or(4)
+}
+
+/// Encoder frames per second of audio (1500 for Whisper's 30 seconds).
+const ENCODER_FRAMES_PER_SECOND: f32 = 50.0;
+
+/// The encoder window for `samples`: their length plus a margin, rounded
+/// up to whole seconds, and never under 3 seconds, which short words
+/// need to be recognized reliably. 0 means the full 30 seconds.
+pub fn audio_context(samples: usize) -> i32 {
+    let seconds = samples as f32 / SAMPLE_RATE as f32;
+    let fitted = ((seconds + 1.0).ceil().max(3.0) * ENCODER_FRAMES_PER_SECOND) as i32;
+    if fitted >= 1500 {
+        0
+    } else {
+        fitted
+    }
 }
 
 impl WhisperTranscriber {
     /// Loads a ggml Whisper model. `language` is a two-letter code such as
     /// "en".
     pub fn load(model: &Path, language: &str) -> Result<Self, AudioError> {
+        Self::load_with(model, language, WhisperOptions::default())
+    }
+
+    pub fn load_with(
+        model: &Path,
+        language: &str,
+        options: WhisperOptions,
+    ) -> Result<Self, AudioError> {
         if !model.exists() {
             return Err(AudioError::Transcribe(format!(
                 "the speech model {} does not exist",
@@ -27,26 +128,65 @@ impl WhisperTranscriber {
         let path = model.to_str().ok_or_else(|| {
             AudioError::Transcribe(format!("{} is not a usable path", model.display()))
         })?;
-        let context = WhisperContext::new_with_params(path, WhisperContextParameters::default())
-            .map_err(|e| {
-                AudioError::Transcribe(format!("could not load {}: {e}", model.display()))
-            })?;
-        let threads = std::thread::available_parallelism()
-            .map_or(4, |n| n.get().min(8))
-            .try_into()
-            .unwrap_or(4);
-        Ok(Self {
+        let mut params = WhisperContextParameters::default();
+        params.use_gpu(options.gpu);
+        let context = WhisperContext::new_with_params(path, params).map_err(|e| {
+            AudioError::Transcribe(format!("could not load {}: {e}", model.display()))
+        })?;
+        let threads = options.threads.unwrap_or_else(default_threads);
+        let started = std::time::Instant::now();
+        let mut transcriber = Self {
             context,
+            state: None,
             language: language.to_string(),
             threads,
-        })
+            options,
+        };
+        // The first run is slow while memory is set up and paged in; do it
+        // now, not while the user waits for an answer.
+        let _ = transcriber.transcribe(&vec![0.0; SAMPLE_RATE as usize]);
+        if alwaysbot_core::timing::enabled() {
+            eprintln!(
+                "[timing] speech recognition: {} with {threads} threads, ready in {} ms",
+                model.file_name().unwrap_or_default().to_string_lossy(),
+                started.elapsed().as_millis()
+            );
+        }
+        Ok(transcriber)
+    }
+
+    /// The configured model with the tuned settings and the words to
+    /// expect from the configuration (the bot's name and `voice.words`).
+    pub fn for_config(
+        paths: &alwaysbot_core::paths::Paths,
+        config: &alwaysbot_core::Config,
+    ) -> Result<Self, AudioError> {
+        let options = WhisperOptions {
+            prompt: alwaysbot_core::hearing::prompt(config),
+            ..WhisperOptions::default()
+        };
+        Self::load_with(&paths.stt_model(config), &config.voice.language, options)
+    }
+
+    /// Changes the words to expect, for example after the bot was renamed.
+    pub fn set_prompt(&mut self, prompt: &str) {
+        self.options.prompt = prompt.to_string();
+    }
+
+    pub fn options(&self) -> &WhisperOptions {
+        &self.options
     }
 }
 
 impl Transcriber for WhisperTranscriber {
     fn transcribe(&mut self, samples: &[f32]) -> Result<String, AudioError> {
         let failed = |e: whisper_rs::WhisperError| AudioError::Transcribe(e.to_string());
-        let mut state = self.context.create_state().map_err(failed)?;
+        if self.state.is_none() {
+            self.state = Some(self.context.create_state().map_err(failed)?);
+        }
+        let Some(state) = self.state.as_mut() else {
+            unreachable!("made above")
+        };
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
         params.set_language(Some(&self.language));
@@ -57,9 +197,27 @@ impl Transcriber for WhisperTranscriber {
         params.set_print_realtime(false);
         params.set_print_timestamps(false);
         params.set_suppress_blank(true);
+        if !self.options.prompt.trim().is_empty() {
+            params.set_initial_prompt(self.options.prompt.trim());
+        }
+        if self.options.fast_decode {
+            params.set_no_timestamps(true);
+            params.set_single_segment(true);
+        }
+        if !self.options.fallback {
+            params.set_temperature_inc(0.0);
+        }
 
         // A quiet microphone's speech is often taken for silence.
-        let samples = crate::vad::normalised(samples);
+        let mut samples = crate::vad::normalised(samples);
+        if self.options.fit_audio {
+            // whisper.cpp wants at least a second.
+            let at_least = SAMPLE_RATE as usize + SAMPLE_RATE as usize / 10;
+            if samples.len() < at_least {
+                samples.resize(at_least, 0.0);
+            }
+            params.set_audio_ctx(audio_context(samples.len()));
+        }
         state.full(params, &samples).map_err(failed)?;
         let segments = state.full_n_segments().map_err(failed)?;
         let mut text = String::new();
@@ -103,5 +261,17 @@ mod tests {
     #[test]
     fn a_missing_model_is_an_error() {
         assert!(WhisperTranscriber::load(Path::new("/no/such/model.bin"), "en").is_err());
+    }
+
+    #[test]
+    fn the_encoder_window_fits_the_recording() {
+        let second = SAMPLE_RATE as usize;
+        // Short requests get three seconds.
+        assert_eq!(audio_context(second / 2), 150);
+        assert_eq!(audio_context(2 * second), 150);
+        // Longer ones their length plus a second, in whole seconds.
+        assert_eq!(audio_context(4 * second + 100), 300);
+        // Near 30 seconds, the full window.
+        assert_eq!(audio_context(29 * second), 0);
     }
 }

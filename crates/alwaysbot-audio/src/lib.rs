@@ -12,12 +12,15 @@
 //! All audio inside the crate is mono, 16 kHz, `f32` in the range -1 to 1,
 //! except synthesised speech, which keeps the voice's own sample rate.
 
+#[cfg(feature = "stt-whisper")]
+pub mod bench;
 pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
 pub mod devices;
 pub mod echo;
 mod link;
+pub mod media;
 pub mod miccheck;
 pub mod piper;
 mod ready;
@@ -34,7 +37,7 @@ pub mod wav;
 #[cfg(feature = "stt-whisper")]
 pub mod whisper;
 
-pub use crate::core::{CoreOutput, VoiceCore};
+pub use crate::core::{CoreOutput, VoiceCore, QUICK_PAUSE_SECONDS};
 pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
     open_synth, speech_engine, talk_over_allowed, NoVoice, NoWake, SpeechEngine, VoiceInput,
@@ -69,6 +72,11 @@ pub enum AudioError {
 pub trait WakeDetector: Send {
     /// Feeds the next samples; returns `true` when the wake word was heard.
     fn process(&mut self, samples: &[f32]) -> bool;
+
+    /// Asks for a surer match than the configured threshold, such as while
+    /// music plays, so sung or spoken words do not wake the bot; `None`
+    /// goes back to the threshold. Detectors that cannot do this ignore it.
+    fn set_bar(&mut self, _bar: Option<f32>) {}
 }
 
 /// Turns a recorded utterance into text.

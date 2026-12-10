@@ -40,6 +40,15 @@ pub fn sounds_unfinished(text: &str) -> bool {
     OPEN_ENDINGS.contains(&last.as_str())
 }
 
+/// Whether `text` reads as a whole request, safe to answer after only a
+/// short pause: it ends a sentence (".", "?" or "!") and does not sound
+/// unfinished. Anything less waits for the user's full pause.
+pub fn sounds_complete(text: &str) -> bool {
+    let text = text.trim();
+    let ends = text.ends_with(['.', '?', '!']) && !text.ends_with("...");
+    ends && text.chars().any(char::is_alphanumeric) && !sounds_unfinished(text)
+}
+
 /// Puts what was said before a pause and what came after together.
 pub fn joined(before: &str, after: &str) -> String {
     let before = before.trim().trim_end_matches(['.', '…']).trim_end();
@@ -56,6 +65,20 @@ pub fn joined(before: &str, after: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn complete_requests_end_a_sentence_and_do_not_trail_off() {
+        assert!(sounds_complete("What's the weather tomorrow?"));
+        assert!(sounds_complete("Yes."));
+        assert!(sounds_complete(" Turn on do not disturb for two hours. "));
+        assert!(!sounds_complete("What is the"));
+        assert!(!sounds_complete("Remind me to call my mother and."));
+        assert!(!sounds_complete("So..."));
+        assert!(!sounds_complete("I was thinking,"));
+        assert!(!sounds_complete("Set a timer for five minutes"));
+        assert!(!sounds_complete("."));
+        assert!(!sounds_complete(""));
+    }
 
     #[test]
     fn fragments_sound_unfinished() {

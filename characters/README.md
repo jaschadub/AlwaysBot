@@ -19,8 +19,9 @@ A folder, named in lowercase letters, digits and dashes, holding:
   where the face goes, and a list of parts;
 - optionally `moves.toml`, the character's own signature moves and traits
   (walking speed, how often it shows off);
-- optionally `states.toml`, how it looks while the bot listens, speaks
-  and works, and whether it floats instead of standing;
+- `states.toml`, how it looks while the bot listens, speaks and works
+  (required for the character store and for built-in characters), and
+  whether it floats instead of standing;
 - the pictures the parts use: `.svg`, `.png` or `.webp`;
 - optionally `README.md`, `LICENSE` and `preview.png`, which stay in the
   repository and are not built into the program.

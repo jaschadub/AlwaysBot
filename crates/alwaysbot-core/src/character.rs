@@ -1251,6 +1251,12 @@ radius = "50%"
             let pack =
                 built_in_pack(id, files).unwrap_or_else(|problems| panic!("{id}:\n{problems}"));
             assert!(pack.built_in);
+            // Every character shows listening, speaking and working.
+            assert!(
+                pack.states.missing().is_empty(),
+                "{id}: {:?}",
+                pack.states.missing()
+            );
         }
         let ids: Vec<_> = built_in().into_iter().map(|pack| pack.id).collect();
         assert!(ids.contains(&DEFAULT.to_string()), "{ids:?}");
