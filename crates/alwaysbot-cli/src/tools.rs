@@ -579,6 +579,65 @@ pub fn add_api(project: &Path, api: &NewApi) -> Result<Plan> {
     Ok(plan)
 }
 
+/// A tool served by AlwaysBot's own bridge on this computer (calendar,
+/// mail, local MCP servers), with a manifest written by its module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalTool {
+    pub name: String,
+    pub manifest: String,
+    /// `http://127.0.0.1:PORT`.
+    pub origin: String,
+    pub path_prefix: String,
+    pub query_keys: Vec<String>,
+    /// The variable the bridge's token is read from.
+    pub key_env: String,
+}
+
+/// Writes (or replaces) a bridge tool's manifest and its capability: GET to
+/// one loopback origin and path, the listed query keys, the bridge's token
+/// in the authorization header.
+pub fn install_local(project: &Path, tool: &LocalTool) -> Result<()> {
+    if !is_identifier(&tool.name, 40) {
+        bail!("`{}` is not a usable tool name", tool.name);
+    }
+    ensure_outbound(project)?;
+    let mut document = read_project(project)?;
+    let outbound = document["outbound"]
+        .as_table_mut()
+        .context("[outbound] in symbiont.toml is not a section")?;
+    let mut credential = Table::new();
+    credential["source"] = value("environment");
+    credential["variable"] = value(&tool.key_env);
+    credential["version"] = value("v1");
+    child(outbound, "credentials").insert(&tool.name, Item::Table(credential));
+    let mut capability = Table::new();
+    capability["tool"] = value(&tool.name);
+    capability["origin"] = value(&tool.origin);
+    capability["method"] = value("GET");
+    capability["path_prefix"] = value(&tool.path_prefix);
+    capability["private_origin"] = value(true);
+    capability["credential"] = value(&tool.name);
+    capability["header"] = value("authorization");
+    capability["prefix"] = value("Bearer ");
+    capability["allowed_query_keys"] = value(Array::from_iter(tool.query_keys.iter()));
+    capability["max_requests"] = value(16);
+    capability["max_request_bytes"] = value(8192);
+    capability["max_response_bytes"] = value(65536);
+    capability["timeout_seconds"] = value(60);
+    child(outbound, "capabilities").insert(&tool.name, Item::Table(capability));
+
+    let manifest = manifest_path(project, &tool.name);
+    if let Some(folder) = manifest.parent() {
+        fs::create_dir_all(folder)
+            .with_context(|| format!("could not create {}", folder.display()))?;
+    }
+    fs::write(&manifest, &tool.manifest)
+        .with_context(|| format!("could not write {}", manifest.display()))?;
+    write_project(project, &document)?;
+    permissions::sync_manifests(project, permissions::current(project) == Some(Preset::Ask))?;
+    Ok(())
+}
+
 /// Removes a tool: its manifest, its capability and its key reference.
 /// Returns whether there was anything to remove.
 pub fn remove(project: &Path, name: &str) -> Result<bool> {
@@ -674,7 +733,10 @@ pub fn list(project: &Path) -> Result<Vec<Listed>> {
                         .and_then(|credential| credentials?.get(credential)?.get("variable"))
                         .and_then(Item::as_str);
                     if let Some(variable) = variable {
-                        let set = std::env::var(variable).is_ok_and(|key| !key.is_empty());
+                        // `symbi up` also reads the project's `.env`.
+                        let set =
+                            alwaysbot_core::symbiont_env::lookup_in(project, variable, variable)
+                                .is_some();
                         let state = if set { "set" } else { "NOT set here" };
                         let _ = write!(reach, ", key from ${variable} ({state})");
                     }

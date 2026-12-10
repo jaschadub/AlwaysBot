@@ -1,11 +1,13 @@
 //! The `alwaysbot` command line.
 
+mod bridge;
 mod character;
 mod chat;
 mod doctor;
 mod echotest;
 mod face;
 mod hearbench;
+mod mcp;
 mod paths;
 mod runtime;
 mod scaffold;
@@ -209,6 +211,18 @@ enum Command {
     Tools {
         #[command(subcommand)]
         action: ToolsAction,
+    },
+    /// Programs on this computer that speak MCP: add them, turn tools on
+    Mcp {
+        #[command(subcommand)]
+        action: mcp::McpAction,
+    },
+    /// Run AlwaysBot's bridge for MCP tools (started by
+    /// `alwaysbot symbiont up` when something is turned on)
+    Bridge {
+        /// Stop when this process ends
+        #[arg(long, hide = true)]
+        parent: Option<u32>,
     },
     /// Tool calls that wait for your yes or no: list, allow or deny them
     Approvals {
@@ -1106,7 +1120,10 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                  model are in the project's .env, which both programs read."
             );
         }
-        SymbiontAction::Up => runtime::up(&dir, config).await?,
+        SymbiontAction::Up => {
+            bridge::start_beside_runtime(paths)?;
+            runtime::up(&dir, config).await?
+        }
         SymbiontAction::Permissions { preset: None } => match scaffold::current_preset(&dir) {
             Some(preset) => println!("Permissions: {} ({}).", preset.name(), preset.describe()),
             None if dir.join("symbiont.toml").exists() => println!(
@@ -1246,6 +1263,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
         Command::Approvals { action } => approvals(&config, action).await?,
+        Command::Mcp { action } => {
+            let symbiont = &config.brain.symbiont;
+            let reserved = [symbiont.url.clone(), symbiont.api_url.clone()];
+            mcp::command(&paths, &paths.symbiont(), &reserved, action)?
+        }
+        Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
             CharacterAction::Check { folder } => {

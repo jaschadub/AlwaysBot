@@ -138,14 +138,22 @@ pub fn apply(project: &Path, preset: Preset) -> Result<Vec<String>, PermissionsE
     sync_manifests(project, preset == Preset::Ask)
 }
 
-/// Whether a manifest describes a tool that changes something: a web call
-/// with any method but GET or HEAD.
+/// Whether a manifest describes a tool that always asks first: a web call
+/// with any method but GET or HEAD, or a tool marked `risk_tier = "high"`
+/// or `"critical"` (such as a local program's tool that may send or
+/// delete), which Symbiont itself also holds for approval.
 pub fn changes_things(manifest: &DocumentMut) -> bool {
-    manifest
+    let writes = manifest
         .get("http")
         .and_then(|http| http.get("method"))
         .and_then(Item::as_str)
-        .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"))
+        .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"));
+    let risky = manifest
+        .get("tool")
+        .and_then(|tool| tool.get("risk_tier"))
+        .and_then(Item::as_str)
+        .is_some_and(|tier| matches!(tier, "high" | "critical"));
+    writes || risky
 }
 
 /// Sets `human_approval` in one manifest's text: on when `ask_all` is set or
@@ -265,6 +273,18 @@ mod tests {
             "the manifest is back to what it was, comments and all"
         );
         assert!(apply(dir.path(), Preset::Open).unwrap().is_empty());
+    }
+
+    #[test]
+    fn high_risk_tools_ask_in_every_preset() {
+        let high = READ
+            .replace("name = \"weather\"", "name = \"send_mail\"")
+            .replace("risk_tier = \"low\"", "risk_tier = \"high\"");
+        for ask_all in [false, true] {
+            let updated = flag_manifest(&high, ask_all).unwrap().unwrap();
+            assert!(updated.contains("human_approval = true"));
+        }
+        assert_eq!(flag_manifest(READ, false).unwrap(), None);
     }
 
     #[test]

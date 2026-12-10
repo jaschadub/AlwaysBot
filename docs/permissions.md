@@ -17,7 +17,9 @@ in folders you share through `[sandbox.roots]` in `symbiont.toml`. Every tool
 call lands in Symbiont's audit journal.
 
 **Asking first.** A tool that changes something (any web call but `GET`)
-always asks, whatever the preset. Under `ask` every tool does. Symbiont
+always asks, whatever the preset, and so does a tool marked
+`risk_tier = "high"` (such as a program's MCP tool that may send or
+delete; see [tools](tools.md)). Under `ask` every tool does. Symbiont
 itself holds such a call until you answer, so the bot cannot skip the
 question: the tool's manifest carries `human_approval = true`, and the `ask`
 policy refuses any tool call that arrives without an approval, even one
