@@ -916,6 +916,9 @@ pub struct VoiceConfig {
     /// A key combination that makes the bot listen at once, from any
     /// window, and interrupts it if it is talking. Empty for none.
     pub hotkey: String,
+    /// A key combination that hands the text selected in any window to
+    /// the bot, which catches it as if it were dropped. Empty for none.
+    pub selection_hotkey: String,
     /// The Piper program used for speech output.
     pub piper: String,
     /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
@@ -1025,6 +1028,7 @@ impl Default for VoiceConfig {
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
             hotkey: "ctrl+alt+space".to_string(),
+            selection_hotkey: "ctrl+alt+a".to_string(),
             piper: "piper".to_string(),
             voice_model: None,
             speech_level: 0.02,

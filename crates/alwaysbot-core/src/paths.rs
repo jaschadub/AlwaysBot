@@ -84,6 +84,12 @@ impl Paths {
         self.home.join("reminders.json")
     }
 
+    /// The search index of the connected note vaults. It holds copies of
+    /// the notes' text and is rebuilt from them whenever it is missing.
+    pub fn notes_index(&self) -> PathBuf {
+        self.home.join("notes-index.db")
+    }
+
     /// The Symbiont project that holds the bot's agent, tools and policies.
     pub fn symbiont(&self) -> PathBuf {
         self.home.join("symbiont")

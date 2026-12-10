@@ -8,6 +8,7 @@ mod engine;
 mod icon;
 mod mictest;
 mod pet;
+mod selection;
 mod settings;
 mod setup;
 mod sheet;
@@ -366,8 +367,9 @@ impl Notices {
 }
 
 const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of its own, so the \
-    hotkey is not active. Bind a key to `alwaysbot-desktop --talk` in your desktop's shortcut \
-    settings instead; it does the same.";
+    hotkeys are not active. Bind keys to `alwaysbot-desktop --talk` and \
+    `alwaysbot-desktop --ask-selection` in your desktop's shortcut settings instead; they do \
+    the same.";
 const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay on top, so \
     the face cannot keep itself there. docs/wayland.md in the AlwaysBot repository lists \
     the window rules that do it.";
@@ -743,42 +745,77 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Makes the bot listen when the hotkey is pressed in any window. Returns
-/// why the hotkey is not active when it could not be had; that is no reason
-/// not to start, but the user is told.
-fn hotkey(app: &tauri::App, keys: &str, wayland: bool) -> Option<String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+/// Registers the global hotkeys: `talk` makes the bot listen, `ask` hands
+/// it the selected text. Returns why a hotkey is not active when it could
+/// not be had; that is no reason not to start, but the user is told.
+fn hotkeys(app: &tauri::App, talk: &str, ask: &str, wayland: bool) -> Option<String> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
-    let keys = keys.trim();
-    if keys.is_empty() {
+    let talk = talk.trim();
+    let ask = ask.trim();
+    if talk.is_empty() && ask.is_empty() {
         return None;
     }
     if wayland {
         // Registering would report success and then never fire.
         return Some(WAYLAND_HOTKEY.to_string());
     }
+    let ask_keys: Option<Shortcut> = ask.parse().ok();
     let plugin = tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
+        .with_handler(move |app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            if ask_keys.as_ref() == Some(shortcut) {
+                ask_about_selection(app);
+            } else {
                 app.state::<Link>().tell(Command::Talk);
             }
         })
         .build();
-    app.handle()
-        .plugin(plugin)
-        .map_err(|e| e.to_string())
-        .and_then(|()| {
-            app.global_shortcut()
-                .register(keys)
-                .map_err(|e| e.to_string())
-        })
-        .err()
-        .map(|e| {
-            format!(
+    if let Err(e) = app.handle().plugin(plugin) {
+        return Some(format!("The hotkeys are not active: {e}."));
+    }
+    let mut problems = Vec::new();
+    for (keys, flag) in [(talk, "--talk"), (ask, "--ask-selection")] {
+        if keys.is_empty() {
+            continue;
+        }
+        if let Err(e) = app.global_shortcut().register(keys) {
+            problems.push(format!(
                 "The hotkey {keys} is not active: {e}. Choose another one, or bind a key to \
-                 `alwaysbot-desktop --talk` in your desktop's shortcut settings."
-            )
-        })
+                 `alwaysbot-desktop {flag}` in your desktop's shortcut settings."
+            ));
+        }
+    }
+    (!problems.is_empty()).then(|| problems.join(" "))
+}
+
+/// Hands the text selected in any window to the bot, which catches it as
+/// if it were dropped on it and offers what it can do with it. Reading
+/// runs on its own thread: the clipboard program may take a moment.
+fn ask_about_selection(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        use alwaysbot_core::handed::{Handed, Kind};
+        let wayland = control::on_wayland();
+        let caught = selection::read(wayland)
+            .map_err(|failed| failed.explain(wayland))
+            .and_then(|text| Handed::new(Kind::Text, &text).map_err(|e| e.to_string()));
+        match caught {
+            Ok(item) => {
+                if !in_pet_mode(&app) {
+                    if let Some(window) = bot_window(&app) {
+                        let _ = window.show();
+                    }
+                }
+                app.state::<Link>().tell(Command::Catch(item));
+            }
+            Err(text) => {
+                let _ = app.emit("chat", engine::ChatEvent::Note { text });
+            }
+        }
+    });
 }
 
 /// Quits: the pet vanishes in a puff of smoke while the engine saves the
@@ -813,6 +850,7 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::TextOnlyOff => app.state::<Link>().tell(Command::TextOnly(Some(false))),
         Signal::ToggleTextOnly => app.state::<Link>().tell(Command::TextOnly(None)),
         Signal::Quit => quit_app(app),
+        Signal::AskSelection => ask_about_selection(app),
     }
 }
 
@@ -859,6 +897,7 @@ fn main() {
             app.manage(sheet::Sheet::default());
             let name = config.bot.name.clone();
             let keys = config.voice.hotkey.clone();
+            let ask_keys = config.voice.selection_hotkey.clone();
 
             // Requests from `alwaysbot-desktop --talk` and the like. A
             // face that already runs is shown instead of starting twice.
@@ -952,7 +991,7 @@ fn main() {
             tray(app, &name)?;
             let wayland = control::on_wayland();
             let notices = Notices {
-                hotkey: hotkey(app, &keys, wayland),
+                hotkey: hotkeys(app, &keys, &ask_keys, wayland),
                 window: wayland.then(|| WAYLAND_WINDOW.to_string()),
             };
             for line in notices.lines() {
@@ -992,6 +1031,7 @@ fn main() {
             sheet::sheet_pin,
             sheet::sheet_save,
             sheet::sheet_open_link,
+            sheet::open_note_link,
             chat_commands,
             answer,
             music_button,

@@ -77,6 +77,31 @@ impl Report {
     }
 }
 
+/// One line on what the search index holds for a vault.
+pub fn describe_index(status: Option<&notes::index::VaultStatus>) -> String {
+    match status {
+        Some(status) if status.synced.is_some() => {
+            let when = status
+                .synced
+                .map(|at| {
+                    chrono::DateTime::<chrono::Local>::from(at)
+                        .format("%Y-%m-%d %H:%M")
+                        .to_string()
+                })
+                .unwrap_or_default();
+            let count = if status.notes == 1 {
+                "1 note".to_string()
+            } else {
+                format!("{} notes", status.notes)
+            };
+            format!("search index: {count}, brought up to date {when}")
+        }
+        _ => "search index: not built yet; it is built on the next question, or run \
+              `alwaysbot notes reindex`"
+            .to_string(),
+    }
+}
+
 /// One line on whether the bot can read a vault.
 pub fn describe_access(access: &Access) -> String {
     match access {
@@ -102,7 +127,7 @@ pub fn describe_access(access: &Access) -> String {
 }
 
 /// Whether the vaults can be read and where they are used.
-fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path) {
+fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path, index: &Path) {
     let vaults = &config.memory.vaults;
     if vaults.is_empty() {
         report.note("no note folders connected; add one with `alwaysbot notes add <folder>`");
@@ -124,6 +149,14 @@ fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path) {
         }
         if !vault.path.is_dir() {
             continue;
+        }
+        let status = notes::index::status(index, std::slice::from_ref(vault));
+        let status = status.as_ref().and_then(|all| all.first());
+        let line = format!("{place}: {}", describe_index(status));
+        if status.is_some_and(|status| status.synced.is_some()) {
+            report.ok(&line);
+        } else {
+            report.note(&line);
         }
         if vault.write {
             report.ok(&format!(
@@ -790,7 +823,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     }
 
     println!("Notes");
-    check_notes(&mut report, config, &paths.symbiont());
+    check_notes(&mut report, config, &paths.symbiont(), &paths.notes_index());
 
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either. Each

@@ -111,6 +111,7 @@ alwaysbot notes add ~/Notes            # the bot may look things up there
 alwaysbot notes add ~/Notes --write    # ...and keep its own memory there too
 alwaysbot notes search sourdough starter
 alwaysbot notes list
+alwaysbot notes reindex                # build the search index again from scratch
 ```
 
 Before each reply the bot searches the connected folders for notes that match
@@ -122,7 +123,42 @@ gets a truthful answer even when no note matches. It reads `.md`,
 
 A face, pet or chat that is already running picks up a newly connected folder
 with your next message. `alwaysbot notes list` and `alwaysbot doctor` say
-whether each folder can be read and how many notes it holds.
+whether each folder can be read, how many notes it holds and how many of
+them are in the search index.
+
+### The search index
+
+The notes are searched through an index (SQLite full-text search) in
+AlwaysBot's own folder (`notes-index.db` next to `memory.db`), never inside
+a vault. Before each reply the folders are still walked, but only notes whose
+time of change or size differ from last time are read again; new notes are
+added and deleted ones dropped. The first question after connecting a big
+vault takes as long as reading it once; later ones read only what changed.
+The index follows the same rules as before: hidden folders, the `AlwaysBot`
+folder, symlinks and files over 1 MB are left out, at most 5,000 notes per
+folder.
+
+The index holds a copy of your notes' text. Delete the file whenever you
+like; it is built again on the next question. `alwaysbot notes reindex`
+reads every note again and drops folders that are no longer connected. If
+the index cannot be opened, the bot reads the folders directly, as it did
+before there was one. A word matches the start of longer words (`starter`
+finds `starters`), but not the middle of one.
+
+### Which note an answer came from
+
+Each excerpt handed to the brain carries the nearest heading above the
+matching text and a short id (`N1`, `N2`, …), and the brain is asked to cite
+the ones it used with a tag like `[cite: N1]`. AlwaysBot, not the model,
+turns the cited excerpts into source lines under the answer, such as
+"Note: Sourdough › Feeding", which are shown in the chat and never spoken.
+Each one is a link that opens the note: in Obsidian (`obsidian://open`) when
+the folder is an Obsidian vault (it has an `.obsidian` folder), otherwise the
+file itself with your usual program. In the desktop chat only links to notes
+inside your connected folders open; anything else stays plain text. When the
+model cites nothing, a note whose title the answer names is listed instead;
+when it names none either, no source line is shown. Small local models often
+forget to cite.
 
 With the Symbiont brain, `notes add` (and `symbiont init`) also lets
 Symbiont's read-only file tools (`list_files`, `grep_files`, `read_file`)

@@ -101,6 +101,8 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
+  // Source lines link to the user's notes; only those links open here.
+  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
@@ -509,8 +511,13 @@
         if (!streaming) streaming = addLine("bot", "");
         // Markdown in the reply is shown formatted, built from DOM nodes.
         // A shown line (a source, a link) goes on a line of its own.
-        const text = window.AlwaysBotMarkdown.add(streaming, event.text, event.kind === "shown");
-        window.AlwaysBotMarkdown.render(say, text, null);
+        const text = window.AlwaysBotMarkdown.add(
+          streaming,
+          event.text,
+          event.kind === "shown",
+          openNote,
+        );
+        window.AlwaysBotMarkdown.render(say, text, openNote);
         logView.update();
         showBubble();
         sayView.update();

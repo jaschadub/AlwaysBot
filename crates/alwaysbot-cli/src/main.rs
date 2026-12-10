@@ -352,6 +352,8 @@ enum NotesAction {
     List,
     /// Show which notes the bot would find for some words
     Search { query: Vec<String> },
+    /// Build the search index of the connected folders again from scratch
+    Reindex,
 }
 
 #[derive(Subcommand)]
@@ -970,6 +972,12 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                 };
                 println!("  {}  [{mode}]", vault.path.display());
                 print_access(vault);
+                if vault.path.is_dir() {
+                    let status =
+                        notes::index::status(&paths.notes_index(), std::slice::from_ref(vault));
+                    let status = status.as_ref().and_then(|all| all.first());
+                    println!("    {}", doctor::describe_index(status));
+                }
             }
         }
         NotesAction::Search { query } => {
@@ -983,12 +991,43 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                 println!("No matching notes.");
             }
             for excerpt in found {
+                let title = match &excerpt.heading {
+                    Some(heading) => format!("{} › {heading}", excerpt.title),
+                    None => excerpt.title.clone(),
+                };
                 println!(
-                    "{}  ({})\n  {}\n",
-                    excerpt.title,
+                    "{title}  ({})\n  {}\n  {}\n",
                     excerpt.path.display(),
-                    excerpt.text
+                    excerpt.text,
+                    notes::sources::note_link(&excerpt)
                 );
+            }
+        }
+        NotesAction::Reindex => {
+            if config.memory.vaults.is_empty() {
+                println!("No note folders connected. Add one with `alwaysbot notes add <folder>`.");
+                return Ok(());
+            }
+            let done = notes::index::reindex(&paths.notes_index(), &config.memory.vaults)
+                .with_context(|| {
+                    format!(
+                        "could not rebuild the search index at {}; delete that file and try again",
+                        paths.notes_index().display()
+                    )
+                })?;
+            for vault in &config.memory.vaults {
+                match done.iter().find(|(path, _)| path == &vault.path) {
+                    Some((_, synced)) => println!(
+                        "  {}: {} indexed",
+                        vault.path.display(),
+                        if synced.notes == 1 {
+                            "1 note".to_string()
+                        } else {
+                            format!("{} notes", synced.notes)
+                        }
+                    ),
+                    None => println!("  {}: cannot be read, skipped", vault.path.display()),
+                }
             }
         }
     }

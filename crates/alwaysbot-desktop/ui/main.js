@@ -46,6 +46,8 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
+  // Source lines link to the user's notes; only those links open here.
+  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
@@ -201,8 +203,13 @@
         if (!streaming) streaming = addLine("bot", "");
         // Markdown in the reply is shown formatted, built from DOM nodes.
         // A shown line (a source, a link) goes on a line of its own.
-        const text = window.AlwaysBotMarkdown.add(streaming, event.text, event.kind === "shown");
-        window.AlwaysBotMarkdown.render(bubble, text, null);
+        const text = window.AlwaysBotMarkdown.add(
+          streaming,
+          event.text,
+          event.kind === "shown",
+          openNote,
+        );
+        window.AlwaysBotMarkdown.render(bubble, text, openNote);
         logView.update();
         bubbleView.update();
         markBubble();
