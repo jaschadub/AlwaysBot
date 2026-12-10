@@ -16,7 +16,7 @@ pub async fn choose_local_model(config: &mut Config, interactive: bool) -> Resul
     let step = discover::next_step(
         &found,
         &config.brain.direct.model,
-        discover::on_path("ollama"),
+        discover::ollama_installed(),
         discover::total_memory(),
     );
     config.brain.kind = BrainKind::Direct;

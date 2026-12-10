@@ -65,10 +65,24 @@ With the systemd service: `sudo systemctl edit ollama`, add
 
 ## A cloud API
 
-The `direct` brain speaks to any OpenAI-compatible endpoint. Point
+The welcome window (tray menu, "Pick who answers…") and Settings, under Brain,
+set up OpenAI, Anthropic or OpenRouter with an API key: paste the key, press
+Check key, and pick one of the models the service lists for it. A key that
+works is kept in `keys.env` in AlwaysBot's folder, readable only by you,
+never in `config.toml`; a variable of the same name in the environment
+(`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`) wins over it.
+
+Before you pick one, know two things:
+
+- **Privacy:** what you say, and the recent chat and notes sent with it,
+  leave this computer and go to that service.
+- **Cost:** the service bills your own key for every answer. AlwaysBot does
+  not charge for it or cap it.
+
+The `direct` brain speaks to any OpenAI-compatible endpoint. By hand, point
 `base_url` under `[brain.direct]` at it, set `model`, and name the
-environment variable that holds your key in `api_key_env` (the key itself
-never goes in the configuration file).
+environment variable that holds your key in `api_key_env`. AlwaysBot looks
+for that variable in the environment and then in `keys.env`.
 
 ## Symbiont
 
@@ -158,7 +172,10 @@ it as the token itself. With an older one, pass the value from `.env`.
 ## A coding agent
 
 Claude Code, Codex and Cursor answer through their own command lines
-(`claude`, `codex`, `cursor-agent`), signed in as you. Each request starts the
+(`claude`, `codex`, `cursor-agent`), signed in as you. What you say, and the
+context sent with it, goes to the service the agent uses, and answers count
+against your own plan or key with that service; AlwaysBot does not charge
+for them or cap them. Each request starts the
 agent once, so a quick model matters more than a clever one:
 
 ```sh

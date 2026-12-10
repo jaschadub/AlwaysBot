@@ -12,7 +12,8 @@
       <header>
         <h1 id="title">Hi! Let's get your buddy talking.</h1>
         <p class="hint">
-          Everything here stays on this computer unless you pick a coding agent.
+          A model on this computer keeps everything here. A cloud service or a coding agent
+          sends what you say to that service.
         </p>
       </header>
 
@@ -27,31 +28,92 @@
 
       <fieldset>
         <legend>Who answers</legend>
-        <p id="found" class="hint" role="status" aria-live="polite">
-          Looking for models on this computer…
-        </p>
-
-        <div id="pick_row" hidden>
-          <label for="model">Model</label>
-          <select id="model"></select>
+        <div class="sources" role="radiogroup" aria-label="Who answers">
+          <label class="source">
+            <input type="radio" name="source" value="local" checked />
+            <span><strong>A model on this computer</strong><br />
+              <span class="hint">Free and private, through Ollama.</span></span>
+          </label>
+          <label class="source">
+            <input type="radio" name="source" value="cloud" />
+            <span><strong>An API key</strong> <span class="tag">cloud</span><br />
+              <span class="hint">OpenAI, Anthropic or OpenRouter.</span></span>
+          </label>
+          <label class="source">
+            <input type="radio" name="source" value="agent" />
+            <span><strong>A coding agent</strong> <span class="tag">cloud</span><br />
+              <span class="hint">Claude Code, Codex or Cursor, with your own sign-in.</span></span>
+          </label>
         </div>
 
-        <div id="download_row" hidden>
-          <label for="download">Download a model</label>
-          <select id="download"></select>
-          <button id="download_go" type="button" class="secondary">Download</button>
-          <progress id="download_bar" max="1" value="0" hidden></progress>
-          <p id="download_status" class="hint" role="status" aria-live="polite"></p>
+        <div id="local_part" class="part">
+          <p id="found" class="hint" role="status" aria-live="polite">
+            Looking for models on this computer…
+          </p>
+
+          <div id="pick_row" hidden>
+            <label for="model">Model</label>
+            <select id="model"></select>
+          </div>
+
+          <div id="download_row" hidden>
+            <label for="download">Download a model</label>
+            <select id="download"></select>
+            <button id="download_go" type="button" class="secondary">Download</button>
+            <progress id="download_bar" max="1" value="0" hidden></progress>
+            <p id="download_status" class="hint" role="status" aria-live="polite"></p>
+          </div>
+
+          <div id="install_row" hidden>
+            <p id="install_text" class="hint"></p>
+            <div class="buttons">
+              <button id="start_ollama" type="button" class="secondary" hidden>Start Ollama</button>
+              <button id="ollama_page" type="button" class="secondary" hidden>Open the Ollama download page</button>
+            </div>
+            <p id="install_or" class="hint"></p>
+            <pre><code id="install_command"></code></pre>
+            <p id="install_then" class="hint"></p>
+          </div>
+
+          <div class="buttons">
+            <button id="rescan" type="button" class="secondary">Look again</button>
+          </div>
         </div>
 
-        <div id="install_row" hidden>
-          <p id="install_text" class="hint"></p>
-          <pre><code id="install_command"></code></pre>
-          <p id="install_then" class="hint"></p>
+        <div id="cloud_part" class="part" hidden>
+          <label for="service">Service</label>
+          <select id="service"></select>
+          <label for="key">API key</label>
+          <div class="key-row">
+            <input id="key" type="password" spellcheck="false" autocomplete="off" />
+            <button id="check_key" type="button" class="secondary">Check key</button>
+          </div>
+          <p id="key_status" class="hint" role="status" aria-live="polite"></p>
+          <p class="hint">
+            <button id="key_page" type="button" class="link">Where do I get a key?</button>
+            The key is kept in AlwaysBot's folder, readable only by you.
+          </p>
+          <label for="cloud_model">Model</label>
+          <select id="cloud_model" disabled></select>
+          <ul class="notes">
+            <li id="cloud_privacy"></li>
+            <li id="cloud_cost"></li>
+          </ul>
+        </div>
+
+        <div id="agent_part" class="part" hidden>
+          <p id="agent_found" class="hint"></p>
+          <div id="agent_row">
+            <label for="agent">Agent</label>
+            <select id="agent"></select>
+          </div>
+          <ul class="notes">
+            <li id="agent_privacy"></li>
+            <li id="agent_cost"></li>
+          </ul>
         </div>
 
         <div class="buttons">
-          <button id="rescan" type="button" class="secondary">Look again</button>
           <button id="try" type="button" class="secondary" disabled>Say hello</button>
         </div>
         <p id="hello" class="reply" hidden></p>

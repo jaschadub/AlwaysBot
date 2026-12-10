@@ -456,7 +456,8 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
     let path = paths.wake_model(config);
     wake::train(&phrase, &taken, &path)?;
     println!(
-        "Wake word saved to {}. Try it with `alwaysbot listen`.",
+        "Wake word saved to {}. Restart AlwaysBot, or press Save in its settings, to \
+         use it; `alwaysbot listen` tries it here.",
         path.display()
     );
     Ok(())

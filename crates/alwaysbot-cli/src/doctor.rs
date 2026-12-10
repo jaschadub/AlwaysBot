@@ -494,7 +494,7 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
     if voice.engine == VoiceEngine::Server {
         report.gap(&format!(
             "spoken replies: no speech server answers at {}; start it \
-             (see docs/voice.md) or set voice.engine to auto or piper",
+             (see https://docs.alwaysbot.org/voice/) or set voice.engine to auto or piper",
             server.url
         ));
         return false;
@@ -520,7 +520,7 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
         lacking.push(format!("there is no Piper voice at {}", model.display()));
     }
     report.gap(&format!(
-        "spoken replies: {} (see docs/voice.md); replies are shown as text",
+        "spoken replies: {} (see https://docs.alwaysbot.org/voice/); replies are shown as text",
         lacking.join(" and ")
     ));
     false
@@ -623,7 +623,8 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     if paths.config().exists() {
         report.ok(&format!("configuration for \"{}\"", config.bot.name));
     } else {
-        report.note("no configuration yet; run `alwaysbot init` (defaults are in use)");
+        report.note("no configuration yet (defaults are in use); start AlwaysBot to get the welcome window, \
+             or run `alwaysbot init`");
     }
     for key in unknown {
         report.warn(&unknown_setting(key));
@@ -673,7 +674,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
         report.ok("push-to-talk: speech recognition model (talk key, button, Enter)");
     } else {
         report.gap(&format!(
-            "push-to-talk: no speech recognition model at {} (see docs/voice.md); \
+            "push-to-talk: no speech recognition model at {} (see https://docs.alwaysbot.org/voice/); \
              this comes first, the rest builds on it",
             stt.display()
         ));
