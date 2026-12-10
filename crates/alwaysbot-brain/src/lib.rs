@@ -17,6 +17,7 @@ pub mod converse;
 mod direct;
 pub mod discover;
 mod fallback;
+pub mod mcp;
 pub mod myserver;
 pub mod own_agent;
 pub mod store;

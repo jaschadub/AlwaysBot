@@ -271,9 +271,12 @@ Check current model listings before changing the default; they move fast.
   `/activity` or "what have you done today?" (`commands::asked_for`).
 - The morning brief: `alwaysbot-core/src/brief.rs` holds `[brief]`, when
   it is due (wall-clock times, so daylight saving changes neither skip nor
-  repeat it), reading gog's and Open-Meteo's answers and the templated
-  words; `alwaysbot-brain/src/brief.rs` reads the sources (`Sources`, gog
-  read only, Open-Meteo); the desktop's `brief.rs` runs the clock and the
+  repeat it), reading the calendar and mail tools' MCP answers (JSON it
+  recognizes, else plain text for the sheet) and Open-Meteo's, and the
+  templated words; `alwaysbot-brain/src/brief.rs` reads the sources
+  (`Sources`: the MCP tools named in `[brief]`, called directly through
+  `alwaysbot-brain/src/mcp.rs`, read only and with a time limit;
+  Open-Meteo); the desktop's `brief.rs` runs the clock and the
   engine hands it over or carries it as an envelope (`Carried::Brief`).
   Calendar and mail must never reach a brain.
 - "What I know about you" is `alwaysbot-core/src/known.rs`: facts (with

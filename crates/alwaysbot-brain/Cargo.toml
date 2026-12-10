@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 alwaysbot-core = { path = "../alwaysbot-core" }
+anyhow.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
 futures-util.workspace = true

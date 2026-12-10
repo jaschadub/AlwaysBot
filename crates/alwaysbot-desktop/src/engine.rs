@@ -3740,8 +3740,8 @@ mod tests {
             .any(|e| matches!(e, ChatEvent::Bot { text } if text.contains("https://"))));
     }
 
-    /// A bench whose brief reads only the reminders, so nothing runs gog
-    /// or goes online.
+    /// A bench whose brief reads only the reminders, so no tool is called
+    /// and nothing goes online.
     fn brief_bench() -> Bench {
         let mut bench = bench();
         bench.config.brief.sources = alwaysbot_core::brief::BriefSources {

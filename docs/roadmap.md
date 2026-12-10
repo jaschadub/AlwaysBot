@@ -39,6 +39,9 @@ is):
   reminders and unread mail, with the details on a card and the Info
   Sheet; carried as an envelope while you are away or busy; "brief me" any
   time. Put together from templates, so no model sees calendar or mail.
+  Calendar and mail come from tools of programs on this computer
+  (`calendar_tool`, `mail_tool`, through MCP), the weather from
+  Open-Meteo.
 - Still to come: the same jobs in `alwaysbot chat` and the terminal face.
 
 ## Your own server

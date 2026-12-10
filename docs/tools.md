@@ -298,6 +298,12 @@ this computer), add it with `alwaysbot mcp add`, then look at
 `alwaysbot mcp tools` and turn on only what you want, such as searching
 and reading. Tools that reply or send ask every time.
 
+**For the morning brief.** A tool turned on here can also feed the
+[morning brief](brief.md#calendar-and-mail)'s calendar or mail part: name
+it in `calendar_tool` or `mail_tool` under `[brief]`. The brief calls it
+itself, on this computer, without Symbiont or a brain, and only if it is
+not marked high risk.
+
 **Not tested yet.** There was no Mailspring here: the bridge, both
 transports and the manifests were tried with small stand-in servers (stdio
 and HTTP with an event stream), not with real mail apps or a running

@@ -46,7 +46,7 @@ computer in amber) and which permission allowed it:
 | Screen | a screenshot of the region you picked was taken, and it, or the words read from it, went to a brain (its size; never the picture or the words) |
 | Notifications | notifications were read out, or shared with a brain to answer your question (how many, from which programs; never their titles or texts). A notification merely arriving is not recorded. |
 | Setup | an update you asked for was downloaded and checked (the file's name), or `alwaysbot doctor --fix` made a repair (what it changed) |
-| Brief | the [morning brief](brief.md) was put together: which parts were read (calendar, weather, reminders, mail), never what they said |
+| Brief | the [morning brief](brief.md) was put together: which parts were read (calendar, weather, reminders, mail), never what they said; each calendar or mail tool it called on this computer (its name); and the place sent to Open-Meteo for the weather (labeled cloud) |
 
 The permissions read like this:
 

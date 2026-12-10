@@ -14,10 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use alwaysbot_brain::brief::{gather, Live};
-use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
+use alwaysbot_core::activity;
 use alwaysbot_core::brief::{self as core_brief, Brief, BriefState, Gathered};
 use alwaysbot_core::paths::Paths;
-use alwaysbot_core::reach::Reach;
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::Config;
 use chrono::Local;
@@ -90,43 +89,19 @@ pub fn finish(
     let brief = core_brief::compose(gathered, now);
     let mut state = BriefState::load(&paths.home);
     let mut hints = Vec::new();
-    for (source, hint) in gathered.hints() {
-        if state.hinted.insert(source.to_string()) {
-            hints.push(hint.to_string());
+    for (key, hint) in gathered.hints() {
+        if state.hinted.insert(key) {
+            hints.push(hint);
         }
     }
     if !hints.is_empty() {
         let _ = state.save(&paths.home);
     }
-    let read = gathered.read_sources();
-    // The weather is the one part that sends something: the place, to
-    // Open-Meteo.
-    let reach = if gathered.weather.read().is_some() {
-        Reach::Cloud
-    } else {
-        Reach::ThisComputer
-    };
-    let what = if asked {
-        "put together the brief you asked for"
-    } else {
-        "put together the morning brief"
-    };
-    let target = if read.is_empty() {
-        "nothing read".to_string()
-    } else {
-        read.join(", ")
-    };
-    activity::record(
-        paths,
-        Entry::new(Kind::Brief, what)
-            .target(target)
-            .allowed_by(if asked {
-                AllowedBy::YouAsked
-            } else {
-                AllowedBy::Setting("brief".to_string())
-            })
-            .reach(reach),
-    );
+    // Which parts were read, each tool called on this computer, and the
+    // place sent to Open-Meteo for the weather.
+    for entry in core_brief::activity_entries(gathered, asked) {
+        activity::record(paths, entry);
+    }
     Ready {
         brief,
         hints,
@@ -197,7 +172,9 @@ fn pointer_now() -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alwaysbot_core::activity::{AllowedBy, Kind};
     use alwaysbot_core::brief::Got;
+    use alwaysbot_core::reach::Reach;
 
     #[test]
     fn hints_are_shown_once_and_the_brief_is_recorded() {
@@ -206,19 +183,19 @@ mod tests {
             home: dir.path().to_path_buf(),
         };
         let mut gathered = Gathered::nothing();
-        gathered.calendar = Got::Missing("install gog".into());
+        gathered.calendar = Got::Missing("set a calendar tool".into());
         gathered.reminders = Got::Read(Vec::new());
         let now =
             chrono::NaiveDateTime::parse_from_str("2026-12-10 08:00", "%Y-%m-%d %H:%M").unwrap();
         let ready = finish(&paths, &gathered, now, false);
-        assert_eq!(ready.hints, ["install gog"]);
+        assert_eq!(ready.hints, ["set a calendar tool"]);
         let events = ready.events();
         assert!(matches!(&events[0], ReplyEvent::Sentence(s) if s.starts_with("Morning.")));
         assert!(matches!(&events[1], ReplyEvent::Card(_)));
         assert!(matches!(&events[2], ReplyEvent::Sheet(t) if t == "Your day"));
         assert!(events
             .iter()
-            .any(|e| matches!(e, ReplyEvent::Note(n) if n.contains("install gog"))));
+            .any(|e| matches!(e, ReplyEvent::Note(n) if n.contains("set a calendar tool"))));
         assert_eq!(
             ready.label(),
             ("Your morning brief".to_string(), "for Thursday".to_string())

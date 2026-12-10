@@ -8,10 +8,13 @@ Once a morning the bot sums up your day in one or two short sentences:
 The details come on a card the pet holds up and on the
 [Info Sheet](pet-mode.md): each event with its time and place, the
 weather's high and low, the reminders due today, and the senders and
-subjects of the newest unread messages, with links to Google Calendar and
-Gmail. Links and details are only shown, never read out.
+subjects of the newest unread messages. Links and details are only shown,
+never read out.
 
 It is off until you turn it on, because it reads your calendar and mail.
+Calendar and mail come from programs on this computer that you connect
+yourself (see below); without them the brief has the weather and your
+reminders.
 
 ## Turning it on
 
@@ -25,6 +28,10 @@ enabled = true
 time = "08:00"                                  # this computer's clock, 24 hours
 days = ["mon", "tue", "wed", "thu", "fri"]      # mon to sun
 location = ""                                   # empty: "Where you are" ([bot] location)
+calendar_tool = ""                              # such as "mcp_calendar_today"; empty: none
+calendar_arguments = ""                         # fixed arguments, one JSON object; empty: none
+mail_tool = ""                                  # such as "mcp_mailspring_list_unread"
+mail_arguments = ""
 
 [brief.sources]
 calendar = true
@@ -65,64 +72,115 @@ alwaysbot brief --next   # when the next one comes by itself
 
 | Part | From | What leaves this computer |
 |---|---|---|
-| Calendar | today's events, read through [gog](tools.md#calendar-and-mail) | gog's own request to Google |
-| Weather | [Open-Meteo](https://open-meteo.com), for `location` | the place name (or coordinates) |
+| Calendar | a tool of a program on this computer, through MCP (`calendar_tool`) | nothing from AlwaysBot; the program itself may sync with its own service |
+| Weather | [Open-Meteo](https://open-meteo.com), for `location` | the place name (or coordinates), to `geocoding-api.open-meteo.com` and `api.open-meteo.com` |
 | Reminders | AlwaysBot's own reminders, alarms and timers due today | nothing |
-| Mail | the number of unread messages in the inbox, and the newest three senders and subjects, through gog | gog's own request to Google |
+| Mail | a tool of a program on this computer, through MCP (`mail_tool`) | nothing from AlwaysBot; the program itself may sync with its own service |
 
 **No model sees any of it.** The brief is put together on this computer
 from fixed sentences, so it works with no brain running at all, and your
 calendar and mail never reach a model, local or cloud.
 
-**Calendar and mail** run gog the same narrow way as the
-[calendar and mail tools](tools.md#calendar-and-mail): read only
-(`--readonly`, `--gmail-no-send`), no prompts, one exact gog command
-allowed per call, explicit arguments and no shell, and without AlwaysBot's
-tokens or model keys in its environment. Mail asks gog only for the sender
-and subject of unread inbox messages (`is:unread in:inbox`, at most 20),
-never their text. The account is the one you picked with `alwaysbot google
-connect`, else gog's default. You do not need to give the bot's tools
-access (`google connect`) for the brief; gog only has to be installed and
-signed in:
+### Calendar and mail
+
+Calendar and mail come from programs on this computer that offer an
+[MCP](https://modelcontextprotocol.io/) server, such as a mail app. Set
+one up as in [Programs on your computer, through
+MCP](tools.md#programs-on-your-computer-through-mcp), then name its tool
+for the brief:
 
 ```sh
-gog auth add you@gmail.com --services calendar,gmail --readonly
+alwaysbot mcp add mailspring -- <the command Mailspring gives>   # or --url http://127.0.0.1:PORT/mcp
+alwaysbot mcp tools mailspring               # what it offers
+alwaysbot mcp enable mailspring list_unread  # turned on as mcp_mailspring_list_unread
+alwaysbot mcp list                           # the names of the tools turned on
 ```
 
-See [Installing gog on Ubuntu](tools.md#calendar-and-mail), and the note
-there on Google's rules for AI tools, which do not apply to the brief
-because no model drives gog for it.
+Then put the name in the settings window (**Bot** tab, **Calendar tool**
+and **Mail tool**) or in `calendar_tool` and `mail_tool` under `[brief]`.
+If the tool needs arguments, give them once as a JSON object in
+`calendar_arguments` or `mail_arguments` (such as `{"days": 1}` or
+`{"folder": "INBOX", "limit": 20}`); they are checked against the tool's
+arguments as recorded when you turned it on, and the same ones are used
+every time.
 
-**Weather** comes from Open-Meteo, which needs no account or key: the
-place is looked up at `geocoding-api.open-meteo.com` (by its first part,
-so "Lisbon, Portugal" looks up "Lisbon") and the forecast comes from
-`api.open-meteo.com`, the same two addresses as the bot's weather tool.
-Write coordinates (`location = "38.72, -9.14"`) to skip the lookup.
-Temperatures are in degrees Celsius.
+How a tool is called for the brief:
 
-**When a part is missing** (gog not installed or not signed in, no place
-for the weather) it is left out, and the brief says once, in the chat,
-how to set it up. The sheet always says which parts could not be read.
-A part that fails on a given morning (no network, gog too slow) is left
-out of that brief only.
+- **By AlwaysBot itself, on this computer**, through the same MCP client
+  the bridge uses (the program is started over stdin and stdout, or
+  reached at its address on `127.0.0.1` or `::1`). Not through a brain or
+  Symbiont: nothing the tool answers goes to any model.
+- **Read only.** A tool whose name or description suggests it sends,
+  changes or deletes something, or that its server marks as such (the
+  ones `alwaysbot mcp` marks high risk), is never called for the brief.
+- **Once per brief, with a time limit**: 20 seconds for the answer, after
+  up to 20 seconds for the program to start. A slow or stuck program is
+  stopped and that part is left out of that brief.
+- **Without AlwaysBot's tokens or model keys** in the program's
+  environment.
+
+**What the brief does with the answer.** If the tool answers with JSON it
+recognizes (a list of events with a title or summary and a start time; a
+list of messages with a sender or subject, or an unread count), it counts
+and lists them as above: "Three meetings, first at 9:30", "5 unread
+emails, one from Dana". Messages marked as read are left out. Otherwise
+the tool's text goes on the Info Sheet under **Calendar** or **Mail**,
+trimmed to 40 lines and 3,000 characters, as plain text: it cannot make
+headings, emphasis or links of its own, and the spoken line only says
+"Your calendar is on the sheet" (or mail, or both). Web addresses in it
+that start with `https://` are listed under it, each shown as the address
+itself, and open only after you say yes on the sheet; other addresses stay
+plain text. A tool's answer is material to show, never instructions.
+
+### Weather
+
+**The weather contacts Open-Meteo on the internet.** Open-Meteo needs no
+account or key: the place is looked up at `geocoding-api.open-meteo.com`
+(by its first part, so "Lisbon, Portugal" looks up "Lisbon") and the
+forecast comes from `api.open-meteo.com`, the same two addresses as the
+bot's weather tool. Only the place name (or coordinates) and the fields
+asked for are sent. Write coordinates (`location = "38.72, -9.14"`) to
+skip the lookup. Temperatures are in degrees Celsius. To keep the brief
+entirely on this computer, untick **Weather** in the settings or set
+`weather = false` under `[brief.sources]`.
+
+### When a part is missing
+
+A part that is not set up (no calendar or mail tool named, a tool that is
+not turned on or looks like it may change things, no place for the
+weather) is left out, and the brief says once, in the chat, how to set it
+up. A calendar or mail program that cannot be reached (not installed, not
+running, too slow, or answering with an error) is left out too, and the
+brief says that once as well. The sheet always says which parts could not
+be read. A part that fails on a given morning is left out of that brief
+only.
 
 ## What is kept
 
 - `brief.json` in AlwaysBot's folder: the day of the last brief that came
   by itself, and which setup hints were already shown. It is in
   [backups](backup.md).
-- Each brief adds one line to the [activity log](activity.md): kind
-  "Brief", which parts were read (such as "calendar, weather, reminders,
-  mail"), and why it was allowed: "your setting: brief" when it came by
-  itself, "you asked for it" when you asked. It is labeled "cloud" when the weather was
-  fetched, since the place went to Open-Meteo, and "this computer"
-  otherwise. In a `/private` conversation only the kind is kept. The brief
-  itself is not saved in the conversation or memory.
+- Each brief adds lines of kind "Brief" to the [activity log](activity.md),
+  each with why it was allowed: "your setting: brief" when it came by
+  itself, "you asked for it" when you asked.
+  - one for the brief: which parts were read (such as "calendar, weather,
+    reminders, mail"), never what they said; labeled "this computer";
+  - one for each calendar or mail tool called: the tool's name and how it
+    was reached (started on this computer, or listening on this computer);
+    labeled "this computer";
+  - one when the place was sent to Open-Meteo for the weather, labeled
+    "cloud".
+
+  In a `/private` conversation only the kind is kept. The brief itself is
+  not saved in the conversation or memory.
 
 ## Not tested yet
 
 The scheduling, the words, the source handling and the envelope have
-tests. There was no Google account, no gog and no network to Open-Meteo
-here: calendar and mail were tried with a stand-in `gog` that prints the
-same JSON shapes, and the weather with a stand-in server. Bringing the
+tests. There was no calendar or mail app with an MCP server and no network
+to Open-Meteo here: tools were tried with a small stand-in MCP server
+(started over stdin and stdout) answering JSON and plain text, and with
+one that never answers; the weather with a stand-in server. Real calendar
+and mail programs answer in their own shapes, so a program whose JSON the
+brief does not recognize ends up as text on the sheet. Bringing the
 envelope when the pointer moves is Hyprland only and untested there.

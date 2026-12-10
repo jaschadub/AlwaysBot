@@ -73,15 +73,23 @@
             <label class="check"><input type="checkbox" data-day="sun" /> Sun</label>
           </div>
           <p class="hint">What goes in:</p>
-          <label class="check"><input id="brief_calendar" type="checkbox" /> Calendar (Google, through gog)</label>
-          <label class="check"><input id="brief_weather" type="checkbox" /> Weather (the place goes to Open-Meteo)</label>
+          <label class="check"><input id="brief_calendar" type="checkbox" /> Calendar (a tool of a program on this computer)</label>
+          <label class="check"><input id="brief_weather" type="checkbox" /> Weather (the place goes to Open-Meteo, api.open-meteo.com)</label>
           <label class="check"><input id="brief_reminders" type="checkbox" /> Reminders, alarms and timers</label>
-          <label class="check"><input id="brief_mail" type="checkbox" /> Unread mail (Gmail, through gog)</label>
+          <label class="check"><input id="brief_mail" type="checkbox" /> Unread mail (a tool of a program on this computer)</label>
           <label for="brief_location">Place for the weather</label>
           <input id="brief_location" type="text" maxlength="100" placeholder="Empty: where you are (Privacy tab)" />
+          <label for="brief_calendar_tool">Calendar tool</label>
+          <input id="brief_calendar_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_calendar_today (empty: none)" />
+          <label for="brief_mail_tool">Mail tool</label>
+          <input id="brief_mail_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_mailspring_list_unread (empty: none)" />
           <p class="hint">
-            Calendar and mail need gog installed and signed in read only; see "Calendar and mail" in
-            the documentation. A part that is not set up is left out and the brief says how once.
+            Calendar and mail come from programs on this computer that speak MCP: add one with
+            <code>alwaysbot mcp add</code>, turn on a tool that only reads with
+            <code>alwaysbot mcp enable</code>, and put its name here (<code>alwaysbot mcp list</code>
+            shows the names). The brief calls it itself, on this computer; nothing goes to a brain.
+            See "Programs on your computer, through MCP" in the tools guide. A part that is not set
+            up is left out and the brief says how once.
           </p>
         </fieldset>
       </section>

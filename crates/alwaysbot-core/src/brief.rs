@@ -2,9 +2,12 @@
 //! and the details on a card and the Info Sheet.
 //!
 //! This module holds what needs no I/O beyond files: the `[brief]`
-//! settings, when a brief is due, reading gog's and Open-Meteo's answers,
-//! and the words. The text is put together here from templates, so it
-//! works with no brain at all and calendar and mail never reach a model.
+//! settings, when a brief is due, reading the answers of the calendar and
+//! mail tools (programs on this computer, reached through MCP) and of
+//! Open-Meteo, and the words. The text is put together here from
+//! templates, so it works with no brain at all and calendar and mail never
+//! reach a model. What a tool answered is material to show, never
+//! instructions.
 //! Fetching lives in `alwaysbot_brain::brief`; the desktop app decides
 //! when and how to hand it over.
 
@@ -17,7 +20,9 @@ use chrono::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::activity::{AllowedBy, Entry, Kind};
 use crate::card::{self, Card, CardIcon};
+use crate::reach::Reach;
 use crate::reminders;
 
 /// The brief is not given later than this many hours after its time: a
@@ -31,6 +36,16 @@ const MAX_LISTED: usize = 10;
 const TOP_MAIL: usize = 3;
 /// The Info Sheet's title.
 pub const SHEET_TITLE: &str = "Your day";
+/// Most of a tool's free text shown on the sheet, in characters and lines.
+const MAX_TEXT: usize = 3000;
+const MAX_TEXT_LINES: usize = 40;
+/// Most web addresses listed under a tool's free text.
+const MAX_LINKS: usize = 5;
+/// Longest fixed arguments for a tool, in bytes.
+const MAX_ARGUMENTS: usize = 4096;
+/// Where setting up a tool is explained.
+pub const TOOLS_GUIDE: &str = "see \"Programs on your computer, through MCP\" in the tools \
+     guide (docs/tools.md) and the morning brief guide (docs/brief.md)";
 
 const DAY_NAMES: [(&str, Weekday); 7] = [
     ("mon", Weekday::Mon),
@@ -57,19 +72,29 @@ pub struct BriefConfig {
     pub sources: BriefSources,
     /// The place for the weather. Empty: `bot.location`.
     pub location: String,
+    /// The tool that lists today's events: a tool of a program on this
+    /// computer, turned on with `alwaysbot mcp enable`, by its name there
+    /// (`mcp_<server>_<tool>`). Empty: no calendar.
+    pub calendar_tool: String,
+    /// Fixed arguments for `calendar_tool`: one JSON object, or empty.
+    pub calendar_arguments: String,
+    /// The tool that lists unread mail, the same way.
+    pub mail_tool: String,
+    /// Fixed arguments for `mail_tool`: one JSON object, or empty.
+    pub mail_arguments: String,
 }
 
 /// `[brief.sources]`: each part can be turned off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BriefSources {
-    /// Today's events, read through gog.
+    /// Today's events, from `calendar_tool`.
     pub calendar: bool,
-    /// From Open-Meteo, for `location`.
+    /// From Open-Meteo (api.open-meteo.com), for `location`.
     pub weather: bool,
     /// Reminders, alarms and timers due today.
     pub reminders: bool,
-    /// How many unread messages, and from whom, read through gog.
+    /// How many unread messages, and from whom, from `mail_tool`.
     pub mail: bool,
 }
 
@@ -94,6 +119,10 @@ impl Default for BriefConfig {
                 .to_vec(),
             sources: BriefSources::default(),
             location: String::new(),
+            calendar_tool: String::new(),
+            calendar_arguments: String::new(),
+            mail_tool: String::new(),
+            mail_arguments: String::new(),
         }
     }
 }
@@ -133,6 +162,24 @@ impl BriefConfig {
         if self.location.chars().count() > 100 || self.location.chars().any(char::is_control) {
             return Err("brief.location must be one line of at most 100 characters".to_string());
         }
+        for (key, tool) in [
+            ("calendar_tool", &self.calendar_tool),
+            ("mail_tool", &self.mail_tool),
+        ] {
+            if !tool_name_ok(tool) {
+                return Err(format!(
+                    "brief.{key} must be the name of a turned-on tool, such as \
+                     mcp_mail_list_unread, not '{}'",
+                    card::plain(tool, 60)
+                ));
+            }
+        }
+        for (key, arguments) in [
+            ("calendar_arguments", &self.calendar_arguments),
+            ("mail_arguments", &self.mail_arguments),
+        ] {
+            fixed_arguments(arguments).map_err(|e| format!("brief.{key}: {e}"))?;
+        }
         Ok(())
     }
 
@@ -144,6 +191,31 @@ impl BriefConfig {
         } else {
             own
         }
+    }
+}
+
+/// A tool's name as `alwaysbot mcp enable` makes them, or nothing.
+fn tool_name_ok(name: &str) -> bool {
+    name.is_empty()
+        || (name.len() <= 64
+            && name.starts_with(|c: char| c.is_ascii_lowercase())
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_'))
+}
+
+/// The fixed arguments for a tool: one JSON object, or none when empty.
+pub fn fixed_arguments(text: &str) -> Result<serde_json::Map<String, Value>, String> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(serde_json::Map::new());
+    }
+    if text.len() > MAX_ARGUMENTS {
+        return Err(format!("at most {MAX_ARGUMENTS} characters"));
+    }
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Object(object)) => Ok(object),
+        _ => Err("must be one JSON object, such as {\"days\": 1}".to_string()),
     }
 }
 
@@ -397,13 +469,37 @@ pub struct Due {
     pub kind: reminders::Kind,
 }
 
+/// What a calendar or mail tool answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Found<T> {
+    /// Fields the brief knows, so it can count and list.
+    Known(T),
+    /// Anything else: the tool's text, trimmed and capped, shown on the
+    /// sheet as it came.
+    Text(String),
+}
+
+/// A tool on this computer the brief called, for the activity log and the
+/// sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Called {
+    /// "calendar" or "mail".
+    pub part: &'static str,
+    /// Its name, as in `[brief]`.
+    pub tool: String,
+    /// How it was reached, such as "started on this computer".
+    pub how: String,
+}
+
 /// Everything read for one brief.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Gathered {
-    pub calendar: Got<Vec<Event>>,
+    pub calendar: Got<Found<Vec<Event>>>,
     pub weather: Got<Weather>,
     pub reminders: Got<Vec<Due>>,
-    pub mail: Got<Mail>,
+    pub mail: Got<Found<Mail>>,
+    /// The tools called on this computer.
+    pub called: Vec<Called>,
 }
 
 impl Gathered {
@@ -414,6 +510,7 @@ impl Gathered {
             weather: Got::Off,
             reminders: Got::Off,
             mail: Got::Off,
+            called: Vec::new(),
         }
     }
 
@@ -435,20 +532,100 @@ impl Gathered {
         read
     }
 
-    /// Setup hints, by source, for the sources that are not set up.
-    pub fn hints(&self) -> Vec<(&'static str, &str)> {
+    /// Setup hints, each with the key it is shown once under: for the
+    /// sources that are not set up, and for a calendar or mail tool that
+    /// could not be reached.
+    pub fn hints(&self) -> Vec<(String, String)> {
         let all = [
             ("calendar", missing(&self.calendar)),
             ("weather", missing(&self.weather)),
             ("reminders", missing(&self.reminders)),
             ("mail", missing(&self.mail)),
         ];
-        let hints: Vec<(&'static str, &str)> = all
+        let mut hints: Vec<(String, String)> = all
             .into_iter()
-            .filter_map(|(name, hint)| hint.map(|hint| (name, hint.as_str())))
+            .filter_map(|(name, hint)| hint.map(|hint| (name.to_string(), hint.clone())))
             .collect();
+        for (name, got) in [
+            ("calendar", failed(&self.calendar)),
+            ("mail", failed(&self.mail)),
+        ] {
+            if let Some(why) = got {
+                hints.push((
+                    format!("{name} unreachable"),
+                    format!(
+                        "the {name} tool could not be read ({why}). Check that its program is \
+                         installed and runs, and that the tool is still turned on \
+                         (`alwaysbot mcp list`); {TOOLS_GUIDE}."
+                    ),
+                ));
+            }
+        }
         hints
     }
+
+    /// The tool called for `part`, if one was.
+    fn tool_for(&self, part: &str) -> Option<&Called> {
+        self.called.iter().find(|c| c.part == part)
+    }
+}
+
+fn failed<T>(got: &Got<T>) -> Option<&String> {
+    match got {
+        Got::Failed(why) => Some(why),
+        _ => None,
+    }
+}
+
+/// The activity log's entries for a brief: one for the brief (which parts
+/// were read, never what they said), one for each tool on this computer it
+/// called, and one for asking Open-Meteo.
+pub fn activity_entries(gathered: &Gathered, asked: bool) -> Vec<Entry> {
+    let allowed = || {
+        if asked {
+            AllowedBy::YouAsked
+        } else {
+            AllowedBy::Setting("brief".to_string())
+        }
+    };
+    let read = gathered.read_sources();
+    let what = if asked {
+        "put together the brief you asked for"
+    } else {
+        "put together the morning brief"
+    };
+    let mut entries = vec![Entry::new(Kind::Brief, what)
+        .target(if read.is_empty() {
+            "nothing read".to_string()
+        } else {
+            read.join(", ")
+        })
+        .allowed_by(allowed())
+        .reach(Reach::ThisComputer)];
+    for called in &gathered.called {
+        entries.push(
+            Entry::new(
+                Kind::Brief,
+                format!(
+                    "read your {} through a program on this computer ({})",
+                    called.part, called.how
+                ),
+            )
+            .target(called.tool.clone())
+            .allowed_by(allowed())
+            .reach(Reach::ThisComputer),
+        );
+    }
+    if gathered.weather.tried() && !matches!(gathered.weather, Got::Missing(_)) {
+        // The place went to Open-Meteo, whether or not it answered.
+        entries.push(
+            Entry::new(Kind::Brief, "asked Open-Meteo for the weather")
+                .target("open-meteo.com")
+                .allowed_by(allowed())
+                .reach(Reach::Cloud),
+        );
+    }
+    entries
 }
 
 fn missing<T>(got: &Got<T>) -> Option<&String> {
@@ -605,8 +782,15 @@ pub fn compose(gathered: &Gathered, now: NaiveDateTime) -> Brief {
     let mut small: Vec<String> = Vec::new();
     let mut big = String::new();
     let mut icon_now = CardIcon::Calendar;
+    let mut on_sheet: Vec<&str> = Vec::new();
+    if let Some(Found::Text(_)) = gathered.calendar.read() {
+        on_sheet.push("calendar");
+    }
+    if let Some(Found::Text(_)) = gathered.mail.read() {
+        on_sheet.push("mail");
+    }
 
-    if let Some(events) = gathered.calendar.read() {
+    if let Some(Found::Known(events)) = gathered.calendar.read() {
         let timed: Vec<&Event> = events.iter().filter(|e| e.start.is_some()).collect();
         let next = timed
             .iter()
@@ -662,7 +846,7 @@ pub fn compose(gathered: &Gathered, now: NaiveDateTime) -> Brief {
             });
         }
     }
-    if let Some(mail) = gathered.mail.read() {
+    if let Some(Found::Known(mail)) = gathered.mail.read() {
         let first = mail.top.first().map(|(from, _)| sender_name(from));
         let count = if mail.more {
             format!("{} or more unread emails", mail.unread)
@@ -692,6 +876,11 @@ pub fn compose(gathered: &Gathered, now: NaiveDateTime) -> Brief {
         [first, rest @ ..] => {
             said.push(format!("{}, and {}.", capitalized(first), rest.join(", ")))
         }
+    }
+    match on_sheet.as_slice() {
+        [] => {}
+        [one] => said.push(format!("Your {one} is on the sheet.")),
+        _ => said.push("Your calendar and mail are on the sheet.".to_string()),
     }
     if said.len() == 1 {
         said.push("Nothing on my list for today.".to_string());
@@ -735,11 +924,73 @@ fn safe(text: &str, max: usize) -> String {
         .to_string()
 }
 
+/// Which tool a part was read through, under its heading.
+fn read_through(gathered: &Gathered, part: &str) -> String {
+    match gathered.tool_for(part) {
+        Some(called) => {
+            let tool: String = called
+                .tool
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+                .take(64)
+                .collect();
+            format!("\nRead through the tool `{tool}`, {}.\n", called.how)
+        }
+        None => String::new(),
+    }
+}
+
+/// A tool's free text on the sheet: as plain text, never as Markdown, so
+/// it cannot make links, headings or emphasis of its own. Web addresses in
+/// it that start with https:// are listed below it, each shown as the
+/// address itself (and opened only after a yes on the sheet).
+fn plain_block(text: &str) -> String {
+    if text.trim().is_empty() {
+        return "The tool's answer was empty.\n".to_string();
+    }
+    // A backquote could end the block early.
+    let mut out = format!("```\n{}\n```\n", text.replace('`', "'"));
+    let links = https_links(text);
+    if !links.is_empty() {
+        out.push_str("\nWeb addresses in it:\n\n");
+        for link in links {
+            out.push_str(&format!("- [{link}]({link})\n"));
+        }
+    }
+    out
+}
+
+/// The https:// addresses in `text`, at most [`MAX_LINKS`], each without
+/// anything that could change how the sheet draws it.
+fn https_links(text: &str) -> Vec<String> {
+    let mut links: Vec<String> = Vec::new();
+    for word in text.split(|c: char| c.is_whitespace() || "<>\"'()[]{}`*|".contains(c)) {
+        let Some(start) = word.find("https://") else {
+            continue;
+        };
+        let link = word[start..].trim_end_matches(|c: char| ".,;:!?".contains(c));
+        let fine = link.len() > "https://".len()
+            && link.len() <= 200
+            && link.chars().all(|c| c.is_ascii_graphic())
+            && url::Url::parse(link).is_ok_and(|u| u.host_str().is_some());
+        if fine && !links.iter().any(|l| l == link) {
+            links.push(link.to_string());
+        }
+        if links.len() == MAX_LINKS {
+            break;
+        }
+    }
+    links
+}
+
 fn sheet(gathered: &Gathered, now: NaiveDateTime) -> String {
     let mut out = format!("## {}\n", now.format("%A, %B %-d"));
     if gathered.calendar.tried() {
         out.push_str("\n### Calendar\n\n");
-        if let Some(events) = gathered.calendar.read() {
+        if let Some(Found::Text(text)) = gathered.calendar.read() {
+            out.push_str(&plain_block(text));
+        }
+        if let Some(Found::Known(events)) = gathered.calendar.read() {
             if events.is_empty() {
                 out.push_str("Nothing in the calendar today.\n");
             }
@@ -760,8 +1011,8 @@ fn sheet(gathered: &Gathered, now: NaiveDateTime) -> String {
             if events.len() > MAX_LISTED {
                 out.push_str(&format!("- and {} more\n", events.len() - MAX_LISTED));
             }
-            out.push_str("\n[Open Google Calendar](https://calendar.google.com/calendar/r/day)\n");
         }
+        out.push_str(&read_through(gathered, "calendar"));
         if let Some(line) = trouble(&gathered.calendar) {
             out.push_str(&format!("{line}\n"));
         }
@@ -824,7 +1075,10 @@ fn sheet(gathered: &Gathered, now: NaiveDateTime) -> String {
     }
     if gathered.mail.tried() {
         out.push_str("\n### Mail\n\n");
-        if let Some(mail) = gathered.mail.read() {
+        if let Some(Found::Text(text)) = gathered.mail.read() {
+            out.push_str(&plain_block(text));
+        }
+        if let Some(Found::Known(mail)) = gathered.mail.read() {
             match (mail.unread, mail.more) {
                 (0, _) => out.push_str("No unread mail in the inbox.\n"),
                 (n, true) => out.push_str(&format!("{n} or more unread in the inbox.\n")),
@@ -846,8 +1100,8 @@ fn sheet(gathered: &Gathered, now: NaiveDateTime) -> String {
                     safe(&sender_name(from), 40)
                 ));
             }
-            out.push_str("\n[Open Gmail](https://mail.google.com/mail/u/0/#inbox)\n");
         }
+        out.push_str(&read_through(gathered, "mail"));
         if let Some(line) = trouble(&gathered.mail) {
             out.push_str(&format!("{line}\n"));
         }
@@ -860,17 +1114,6 @@ fn sheet(gathered: &Gathered, now: NaiveDateTime) -> String {
 
 // ---- Reading the answers -------------------------------------------------
 
-fn items<'a>(answer: &'a Value, key: &str) -> Vec<&'a Value> {
-    match answer {
-        Value::Array(items) => items.iter().collect(),
-        other => other
-            .get(key)
-            .and_then(Value::as_array)
-            .map(|items| items.iter().collect())
-            .unwrap_or_default(),
-    }
-}
-
 fn text_of(value: Option<&Value>) -> Option<String> {
     value
         .and_then(Value::as_str)
@@ -878,71 +1121,305 @@ fn text_of(value: Option<&Value>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-/// Today's events from `gog calendar events --json`, with times on the
-/// clock of `zone` (the computer's own in use; tests pass a fixed one).
-pub fn parse_calendar<Tz: TimeZone>(
-    output: &[u8],
-    day: NaiveDate,
-    zone: &Tz,
-) -> Result<Vec<Event>, String> {
-    let answer: Value =
-        serde_json::from_slice(output).map_err(|_| "gog's answer could not be read".to_string())?;
-    let at = |event: &Value, key: &str| -> (Option<NaiveTime>, bool) {
-        let point = event.get(key);
-        if let Some(stamp) = point
-            .and_then(|p| p.get("dateTime"))
-            .and_then(Value::as_str)
-        {
-            if let Ok(when) = DateTime::parse_from_rfc3339(stamp) {
-                let local = when.with_timezone(zone).naive_local();
-                return (Some(local.time()), local.date() == day);
-            }
-        }
-        (None, true)
-    };
-    let mut events: Vec<Event> = items(&answer, "events")
-        .into_iter()
-        .filter(|event| event.get("status").and_then(Value::as_str) != Some("cancelled"))
-        .map(|event| {
-            let (start, today) = at(event, "start");
-            let (end, _) = at(event, "end");
-            // An event that started on an earlier day counts as all day.
-            let start = if today { start } else { None };
-            Event {
-                title: text_of(event.get("summary")).unwrap_or_else(|| "(no title)".to_string()),
-                start,
-                end: start.and(end),
-                location: text_of(event.get("location")),
-            }
-        })
-        .collect();
-    events.sort_by_key(|event| event.start);
-    Ok(events)
+/// The first of `keys` that `value` has.
+fn first_of<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter().find_map(|key| value.get(key))
 }
 
-/// Unread mail from `gog gmail messages search --json`, at most `max`
-/// asked for.
-pub fn parse_mail(output: &[u8], max: usize) -> Result<Mail, String> {
-    let answer: Value =
-        serde_json::from_slice(output).map_err(|_| "gog's answer could not be read".to_string())?;
-    let messages = items(&answer, "messages");
-    let estimate = answer
-        .get("resultSizeEstimate")
-        .and_then(Value::as_u64)
+/// The list in a tool's JSON: the answer itself when it is one, else the
+/// first of `keys` that holds one.
+fn list_in<'a>(answer: &'a Value, keys: &[&str]) -> Option<&'a Vec<Value>> {
+    match answer {
+        Value::Array(items) => Some(items),
+        other => keys
+            .iter()
+            .find_map(|key| other.get(key).and_then(Value::as_array)),
+    }
+}
+
+/// An MCP tool's answer (the result of `tools/call`): its text parts
+/// joined, and its JSON, from `structuredContent` or the text itself.
+/// A tool that says it failed is an error.
+fn tool_answer(result: &Value) -> Result<(String, Option<Value>), String> {
+    let text = result
+        .get("content")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|part| part.get("type").and_then(Value::as_str) == Some("text"))
+        .filter_map(|part| part.get("text").and_then(Value::as_str))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        let first = text
+            .lines()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("no reason given");
+        return Err(format!(
+            "the tool answered with an error: {}",
+            card::plain(first, 160)
+        ));
+    }
+    let json = match result.get("structuredContent") {
+        Some(structured @ (Value::Object(_) | Value::Array(_))) => Some(structured.clone()),
+        _ => serde_json::from_str::<Value>(text.trim())
+            .ok()
+            .filter(|v| v.is_object() || v.is_array()),
+    };
+    let text = if text.trim().is_empty() {
+        json.as_ref()
+            .and_then(|j| serde_json::to_string_pretty(j).ok())
+            .unwrap_or_default()
+    } else {
+        text
+    };
+    Ok((text, json))
+}
+
+/// A tool's free text made ready for the sheet: control characters
+/// dropped, blank lines folded, at most [`MAX_TEXT_LINES`] lines and
+/// [`MAX_TEXT`] characters.
+pub fn tool_text(text: &str) -> String {
+    let mut lines: Vec<String> = Vec::new();
+    let mut total = 0;
+    let mut cut = false;
+    for line in text.lines() {
+        let line: String = line
+            .chars()
+            .map(|c| if c == '\t' { ' ' } else { c })
+            .filter(|c| !c.is_control())
+            .collect();
+        let line = line.trim_end().to_string();
+        if line.is_empty() && lines.last().is_none_or(|l| l.is_empty()) {
+            continue;
+        }
+        let length = line.chars().count();
+        if lines.len() == MAX_TEXT_LINES || total + length > MAX_TEXT {
+            cut = true;
+            break;
+        }
+        total += length + 1;
+        lines.push(line);
+    }
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    if cut {
+        lines.push("…".to_string());
+    }
+    lines.join("\n")
+}
+
+/// A point in time as a calendar tool may write it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Point {
+    At(NaiveDateTime),
+    Day(NaiveDate),
+}
+
+impl Point {
+    fn date(self) -> NaiveDate {
+        match self {
+            Point::At(at) => at.date(),
+            Point::Day(day) => day,
+        }
+    }
+}
+
+/// "2026-12-10T09:30:00+01:00", "2026-12-10T09:30", "2026-12-10" or
+/// `{"dateTime": ...}` / `{"date": ...}`, on the clock of `zone`.
+fn point<Tz: TimeZone>(value: Option<&Value>, zone: &Tz) -> Option<Point> {
+    let value = value?;
+    if value.is_object() {
+        return point(
+            first_of(value, &["dateTime", "date_time", "datetime"]),
+            zone,
+        )
+        .or_else(|| point(value.get("date"), zone));
+    }
+    let text = value.as_str()?.trim();
+    if let Ok(when) = DateTime::parse_from_rfc3339(text) {
+        return Some(Point::At(when.with_timezone(zone).naive_local()));
+    }
+    for format in [
+        "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+    ] {
+        if let Ok(at) = NaiveDateTime::parse_from_str(text, format) {
+            return Some(Point::At(at));
+        }
+    }
+    NaiveDate::parse_from_str(text, "%Y-%m-%d")
+        .ok()
+        .map(Point::Day)
+}
+
+const START_KEYS: [&str; 5] = ["start", "startTime", "start_time", "starts", "begin"];
+const END_KEYS: [&str; 4] = ["end", "endTime", "end_time", "ends"];
+
+/// Today's events in a calendar tool's JSON, if it has a list of events
+/// with start times. Events on other days are left out; one that started
+/// earlier and is still going counts as all day.
+fn events_in<Tz: TimeZone>(answer: &Value, day: NaiveDate, zone: &Tz) -> Option<Vec<Event>> {
+    let list = list_in(answer, &["events", "items", "value", "data", "results"])?;
+    let mut recognized = list.is_empty();
+    let mut events = Vec::new();
+    for event in list {
+        let Some(start) = point(first_of(event, &START_KEYS), zone) else {
+            continue;
+        };
+        recognized = true;
+        let status = first_of(event, &["status"]).and_then(Value::as_str);
+        if status.is_some_and(|s| s.eq_ignore_ascii_case("cancelled")) {
+            continue;
+        }
+        let end = point(first_of(event, &END_KEYS), zone);
+        let (start, end) = match start {
+            Point::At(at) if at.date() == day => (
+                Some(at.time()),
+                match end {
+                    Some(Point::At(end)) if end.date() == day => Some(end.time()),
+                    _ => None,
+                },
+            ),
+            Point::Day(d) if d == day => (None, None),
+            // Started on an earlier day: all day if it is still going.
+            earlier if earlier.date() < day => match end {
+                Some(Point::Day(end)) if end > day => (None, None),
+                Some(Point::At(end)) if end.date() >= day => (None, None),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        let location = match first_of(event, &["location"]) {
+            Some(Value::Object(place)) => text_of(first_of(
+                &Value::Object(place.clone()),
+                &["displayName", "name"],
+            )),
+            other => text_of(other),
+        };
+        events.push(Event {
+            title: text_of(first_of(event, &["title", "summary", "subject", "name"]))
+                .unwrap_or_else(|| "(no title)".to_string()),
+            start,
+            end,
+            location,
+        });
+    }
+    if !recognized {
+        return None;
+    }
+    events.sort_by_key(|event| event.start);
+    Some(events)
+}
+
+/// What a calendar tool answered, for `day` on the clock of `zone` (the
+/// computer's own in use; tests pass a fixed one): its events when its
+/// JSON has recognizable ones, else its text.
+pub fn calendar_answer<Tz: TimeZone>(
+    result: &Value,
+    day: NaiveDate,
+    zone: &Tz,
+) -> Result<Found<Vec<Event>>, String> {
+    let (text, json) = tool_answer(result)?;
+    Ok(match json.as_ref().and_then(|j| events_in(j, day, zone)) {
+        Some(events) => Found::Known(events),
+        None => Found::Text(tool_text(&text)),
+    })
+}
+
+/// A sender as written: "Dana <dana@example.com>" from a string, or from
+/// `{"name": ..., "address": ...}`, or the first of a list.
+fn sender(value: Option<&Value>) -> Option<String> {
+    let value = value?;
+    match value {
+        Value::Array(list) => sender(list.first()),
+        Value::Object(fields) => {
+            // Microsoft Graph: {"emailAddress": {"name": ..., "address": ...}}
+            if let Some(inner @ Value::Object(_)) = fields.get("emailAddress") {
+                return sender(Some(inner));
+            }
+            let name = text_of(first_of(value, &["name", "displayName"]));
+            let address = text_of(first_of(value, &["address", "email"]));
+            match (name, address) {
+                (Some(name), Some(address)) => Some(format!("{name} <{address}>")),
+                (name, address) => address.or(name),
+            }
+        }
+        other => text_of(Some(other)),
+    }
+}
+
+const COUNT_KEYS: [&str; 7] = [
+    "unread",
+    "unreadCount",
+    "unread_count",
+    "total",
+    "totalCount",
+    "count",
+    "resultSizeEstimate",
+];
+
+/// Unread mail in a mail tool's JSON, if it has a list of messages with
+/// senders or subjects, or an unread count.
+fn mail_in(answer: &Value) -> Option<Mail> {
+    let count = COUNT_KEYS
+        .iter()
+        .find_map(|key| answer.get(key).and_then(Value::as_u64))
         .map(|n| n as usize);
-    let unread = estimate.unwrap_or(0).max(messages.len());
-    let more = estimate.is_none() && messages.len() >= max;
+    let list = list_in(
+        answer,
+        &[
+            "messages", "emails", "mails", "items", "value", "data", "results",
+        ],
+    );
+    let messages: Vec<&Value> = match list {
+        Some(list) => {
+            let mail_like = list.is_empty()
+                || list
+                    .iter()
+                    .any(|m| first_of(m, &["subject", "from", "sender"]).is_some());
+            if !mail_like {
+                return None;
+            }
+            list.iter()
+                .filter(|m| {
+                    let yes = |key: &str| m.get(key).and_then(Value::as_bool) == Some(true);
+                    let no = |key: &str| m.get(key).and_then(Value::as_bool) == Some(false);
+                    !(yes("isRead") || yes("read") || yes("seen") || no("unread"))
+                })
+                .collect()
+        }
+        None if count.is_some() => Vec::new(),
+        None => return None,
+    };
     let top = messages
         .iter()
         .take(TOP_MAIL)
         .map(|message| {
             (
-                text_of(message.get("from")).unwrap_or_default(),
-                text_of(message.get("subject")).unwrap_or_default(),
+                sender(first_of(message, &["from", "sender"])).unwrap_or_default(),
+                text_of(first_of(message, &["subject", "title"])).unwrap_or_default(),
             )
         })
         .collect();
-    Ok(Mail { unread, more, top })
+    Some(Mail {
+        unread: count.unwrap_or(0).max(messages.len()),
+        more: false,
+        top,
+    })
+}
+
+/// What a mail tool answered: the unread count and the newest senders when
+/// its JSON has recognizable ones, else its text.
+pub fn mail_answer(result: &Value) -> Result<Found<Mail>, String> {
+    let (text, json) = tool_answer(result)?;
+    Ok(match json.as_ref().and_then(mail_in) {
+        Some(mail) => Found::Known(mail),
+        None => Found::Text(tool_text(&text)),
+    })
 }
 
 /// The weather from Open-Meteo's forecast answer (`current` and `daily`).
@@ -1145,7 +1622,7 @@ mod tests {
     fn sample() -> Gathered {
         let t = |h, m| NaiveTime::from_hms_opt(h, m, 0);
         Gathered {
-            calendar: Got::Read(vec![
+            calendar: Got::Read(Found::Known(vec![
                 Event {
                     title: "Office closed".into(),
                     start: None,
@@ -1170,7 +1647,7 @@ mod tests {
                     end: t(17, 0),
                     location: None,
                 },
-            ]),
+            ])),
             weather: Got::Read(Weather {
                 place: "Lisbon".into(),
                 now: 11.6,
@@ -1192,7 +1669,7 @@ mod tests {
                     kind: reminders::Kind::Timer,
                 },
             ]),
-            mail: Got::Read(Mail {
+            mail: Got::Read(Found::Known(Mail {
                 unread: 5,
                 more: false,
                 top: vec![
@@ -1202,7 +1679,12 @@ mod tests {
                         "[repo] CI failed".into(),
                     ),
                 ],
-            }),
+            })),
+            called: vec![Called {
+                part: "mail",
+                tool: "mcp_mail_list_unread".into(),
+                how: "started on this computer".into(),
+            }],
         }
     }
 
@@ -1229,7 +1711,8 @@ mod tests {
         assert!(brief.sheet.contains("**All day** Office closed"));
         assert!(brief
             .sheet
-            .contains("[Open Gmail](https://mail.google.com/"));
+            .contains("Read through the tool `mcp_mail_list_unread`, started on this computer."));
+        assert!(!brief.sheet.contains("google.com"));
         assert!(brief.sheet.contains("**Dana** Lunch?"));
         assert!(brief.sheet.contains("timer: pasta"));
         // Text from the calendar cannot make links of its own.
@@ -1253,7 +1736,7 @@ mod tests {
     #[test]
     fn small_days_and_single_things_read_naturally() {
         let mut gathered = sample();
-        gathered.calendar = Got::Read(vec![]);
+        gathered.calendar = Got::Read(Found::Known(vec![]));
         gathered.weather = Got::Read(Weather {
             place: "Oslo".into(),
             now: -3.4,
@@ -1264,11 +1747,11 @@ mod tests {
             rain_chance: Some(0),
         });
         gathered.reminders = Got::Read(vec![]);
-        gathered.mail = Got::Read(Mail {
+        gathered.mail = Got::Read(Found::Known(Mail {
             unread: 1,
             more: false,
             top: vec![("\"Lee, Kim\" <kim@example.com>".into(), "Hi".into())],
-        });
+        }));
         let brief = compose(&gathered, at("2026-12-10", "07:30"));
         assert_eq!(
             brief.spoken,
@@ -1283,18 +1766,28 @@ mod tests {
     #[test]
     fn a_missing_or_failing_source_is_left_out_and_explained() {
         let mut gathered = sample();
-        gathered.calendar = Got::Missing("install gog and sign in".into());
-        gathered.mail = Got::Failed("gog took too long".into());
+        gathered.calendar = Got::Missing("no calendar tool is set".into());
+        gathered.mail = Got::Failed("it took longer than 20 s".into());
         gathered.weather = Got::Off;
         let brief = compose(&gathered, at("2026-12-10", "08:00"));
         assert_eq!(brief.spoken, "Morning. Two reminders.");
-        assert!(brief.sheet.contains("Not set up: install gog and sign in"));
+        assert!(brief.sheet.contains("Not set up: no calendar tool is set"));
         assert!(brief
             .sheet
-            .contains("Could not be read this time: gog took too long."));
+            .contains("Could not be read this time: it took longer than 20 s."));
         assert!(!brief.sheet.contains("### Weather"), "turned off");
         assert_eq!(gathered.read_sources(), ["reminders"]);
-        assert_eq!(gathered.hints(), [("calendar", "install gog and sign in")]);
+        let hints = gathered.hints();
+        assert_eq!(
+            hints[0],
+            (
+                "calendar".to_string(),
+                "no calendar tool is set".to_string()
+            )
+        );
+        assert_eq!(hints[1].0, "mail unreachable");
+        assert!(hints[1].1.contains("docs/tools.md"), "{}", hints[1].1);
+        assert!(hints[1].1.contains("it took longer than 20 s"));
     }
 
     #[test]
@@ -1309,40 +1802,194 @@ mod tests {
         assert_eq!(sender_name("GitHub <noreply@github.com>"), "GitHub");
     }
 
+    fn text_result(text: &str) -> Value {
+        serde_json::json!({"content": [{"type": "text", "text": text}]})
+    }
+
     #[test]
-    fn gog_calendar_answers_are_read() {
-        let output = br#"{"events": [
+    fn calendar_tools_answering_json_are_read() {
+        let events = r#"{"events": [
             {"summary": "Late one", "start": {"dateTime": "2026-12-10T16:00:00Z"}, "end": {"dateTime": "2026-12-10T17:00:00Z"}},
-            {"summary": "Standup", "start": {"dateTime": "2026-12-10T09:30:00+01:00"}, "end": {"dateTime": "2026-12-10T09:45:00+01:00"}, "location": "Room 2"},
+            {"title": "Standup", "start": "2026-12-10T09:30:00+01:00", "end": "2026-12-10T09:45:00+01:00", "location": "Room 2"},
             {"summary": "Holiday", "start": {"date": "2026-12-10"}, "end": {"date": "2026-12-11"}},
             {"summary": "Gone", "status": "cancelled", "start": {"dateTime": "2026-12-10T10:00:00Z"}},
-            {"start": {"dateTime": "2026-12-09T22:00:00Z"}, "end": {"dateTime": "2026-12-10T10:00:00Z"}}
+            {"start": {"dateTime": "2026-12-09T22:00:00Z"}, "end": {"dateTime": "2026-12-10T10:00:00Z"}},
+            {"title": "Tomorrow", "start": "2026-12-11T09:00"},
+            {"title": "Yesterday", "start": "2026-12-09", "end": "2026-12-10"}
         ]}"#;
         let zone = FixedOffset::east_opt(3600).unwrap();
         let day = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        let events = parse_calendar(output, day, &zone).unwrap();
+        let Found::Known(events) = calendar_answer(&text_result(events), day, &zone).unwrap()
+        else {
+            panic!("recognized");
+        };
         let titles: Vec<&str> = events.iter().map(|e| e.title.as_str()).collect();
         assert_eq!(titles, ["Holiday", "(no title)", "Standup", "Late one"]);
         assert_eq!(events[2].start, NaiveTime::from_hms_opt(9, 30, 0));
         assert_eq!(events[3].start, NaiveTime::from_hms_opt(17, 0, 0));
         assert_eq!(events[2].location.as_deref(), Some("Room 2"));
-        assert!(parse_calendar(b"not json", day, &zone).is_err());
+
+        // The same from structuredContent, as a bare list, and none at all.
+        let structured = serde_json::json!({
+            "content": [{"type": "text", "text": "1 event"}],
+            "structuredContent": [{"name": "Dentist", "startTime": "2026-12-10 15:00"}]
+        });
+        let found = calendar_answer(&structured, day, &zone).unwrap();
+        assert!(
+            matches!(&found, Found::Known(e) if e[0].title == "Dentist"),
+            "{found:?}"
+        );
+        let empty = calendar_answer(&text_result(r#"{"events": []}"#), day, &zone).unwrap();
+        assert_eq!(empty, Found::Known(vec![]));
     }
 
     #[test]
-    fn gog_mail_answers_are_read() {
-        let output = br#"{"messages": [
-            {"from": "Dana <dana@example.com>", "subject": "Lunch?"},
-            {"from": "b@example.com", "subject": "Two"}
-        ], "resultSizeEstimate": 7}"#;
-        let mail = parse_mail(output, 20).unwrap();
+    fn calendar_tools_answering_text_go_to_the_sheet_as_text() {
+        let zone = FixedOffset::east_opt(0).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let said = "Today:\n\n\n\n09:30 Standup\u{7} [click](javascript:alert(1))\n\
+                    ``` see https://meet.example.com/abc. and http://plain.example\n";
+        let found = calendar_answer(&text_result(said), day, &zone).unwrap();
+        let Found::Text(text) = &found else {
+            panic!("text");
+        };
+        assert_eq!(
+            text,
+            "Today:\n\n09:30 Standup [click](javascript:alert(1))\n\
+             ``` see https://meet.example.com/abc. and http://plain.example"
+        );
+        // JSON without events is text too.
+        let other = calendar_answer(&text_result(r#"{"note": "busy"}"#), day, &zone).unwrap();
+        assert!(matches!(other, Found::Text(t) if t.contains("busy")));
+
+        let mut gathered = Gathered::nothing();
+        gathered.calendar = Got::Read(found);
+        let brief = compose(&gathered, at("2026-12-10", "08:00"));
+        assert_eq!(brief.spoken, "Morning. Your calendar is on the sheet.");
+        // Plain text in a block: its brackets make no link, its backquotes
+        // cannot close the block, and only the https address is offered,
+        // shown as itself.
+        assert!(brief.sheet.contains("```\nToday:"), "{}", brief.sheet);
+        assert!(brief.sheet.contains("''' see"), "{}", brief.sheet);
+        assert_eq!(brief.sheet.matches("```").count(), 2, "one block, whole");
+        let block = brief.sheet.split("```").nth(1).unwrap();
+        assert!(block.contains("[click](javascript:alert(1))"));
+        assert!(brief
+            .sheet
+            .contains("- [https://meet.example.com/abc](https://meet.example.com/abc)"));
+        assert!(!brief.sheet.contains("](http://plain"));
+
+        gathered.mail = Got::Read(Found::Text("3 new".into()));
+        let brief = compose(&gathered, at("2026-12-10", "08:00"));
+        assert_eq!(
+            brief.spoken,
+            "Morning. Your calendar and mail are on the sheet."
+        );
+    }
+
+    #[test]
+    fn long_tool_text_is_capped() {
+        let long = "line\n".repeat(100);
+        let text = tool_text(&long);
+        assert_eq!(text.lines().count(), MAX_TEXT_LINES + 1);
+        assert!(text.ends_with('…'));
+        let wide = "x".repeat(MAX_TEXT + 10);
+        assert_eq!(tool_text(&wide), "…");
+    }
+
+    #[test]
+    fn a_tool_that_says_it_failed_is_a_failure() {
+        let result = serde_json::json!({
+            "content": [{"type": "text", "text": "\nnot signed in\nmore"}],
+            "isError": true
+        });
+        assert_eq!(
+            mail_answer(&result),
+            Err("the tool answered with an error: not signed in".to_string())
+        );
+    }
+
+    #[test]
+    fn mail_tools_answering_json_are_read() {
+        let result = text_result(
+            r#"{"messages": [
+                {"from": {"name": "Dana", "address": "dana@example.com"}, "subject": "Lunch?"},
+                {"from": "b@example.com", "subject": "Two"},
+                {"from": "old@example.com", "subject": "Seen", "isRead": true}
+            ], "unreadCount": 7}"#,
+        );
+        let Found::Known(mail) = mail_answer(&result).unwrap() else {
+            panic!("recognized");
+        };
         assert_eq!((mail.unread, mail.more), (7, false));
-        assert_eq!(mail.top[0].1, "Lunch?");
-        let full: Vec<Value> = (0..5)
-            .map(|i| serde_json::json!({"from": format!("p{i}@x.com"), "subject": "s"}))
-            .collect();
-        let mail = parse_mail(&serde_json::to_vec(&full).unwrap(), 5).unwrap();
-        assert_eq!((mail.unread, mail.more, mail.top.len()), (5, true, 3));
+        assert_eq!(
+            mail.top[0],
+            ("Dana <dana@example.com>".into(), "Lunch?".into())
+        );
+        assert_eq!(mail.top.len(), 2, "read mail is left out");
+
+        let graph = serde_json::json!({"structuredContent": {"value": [
+            {"sender": {"emailAddress": {"name": "Kim Lee", "address": "k@x.com"}}, "subject": "Hi"}
+        ]}});
+        let Found::Known(mail) = mail_answer(&graph).unwrap() else {
+            panic!("recognized");
+        };
+        assert_eq!(
+            (mail.unread, mail.top[0].0.as_str()),
+            (1, "Kim Lee <k@x.com>")
+        );
+        assert_eq!(
+            mail_answer(&text_result(r#"{"unread": 4}"#)).unwrap(),
+            Found::Known(Mail {
+                unread: 4,
+                more: false,
+                top: vec![]
+            })
+        );
+        assert_eq!(
+            mail_answer(&text_result("You have 4 unread messages.")).unwrap(),
+            Found::Text("You have 4 unread messages.".into())
+        );
+    }
+
+    #[test]
+    fn the_activity_says_what_was_read_and_where_it_went() {
+        let mut gathered = sample();
+        let entries = activity_entries(&gathered, false);
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            entries[0].target.as_deref(),
+            Some("calendar, weather, reminders, mail")
+        );
+        assert_eq!(entries[0].reach, Reach::ThisComputer);
+        assert_eq!(entries[1].target.as_deref(), Some("mcp_mail_list_unread"));
+        assert!(entries[1]
+            .what
+            .contains("through a program on this computer"));
+        assert_eq!(entries[1].reach, Reach::ThisComputer);
+        assert_eq!(entries[2].target.as_deref(), Some("open-meteo.com"));
+        assert_eq!(entries[2].reach, Reach::Cloud);
+        gathered.weather = Got::Missing("no place".into());
+        gathered.called.clear();
+        let entries = activity_entries(&gathered, true);
+        assert_eq!(entries.len(), 1, "no place, nothing sent");
+        assert_eq!(entries[0].allowed_by, AllowedBy::YouAsked);
+    }
+
+    #[test]
+    fn tool_settings_are_checked() {
+        let mut config = BriefConfig {
+            calendar_tool: "mcp_cal_today".into(),
+            mail_arguments: r#"{"folder": "INBOX"}"#.into(),
+            ..BriefConfig::default()
+        };
+        assert_eq!(config.validate(), Ok(()));
+        config.mail_tool = "rm -rf".into();
+        assert!(config.validate().is_err());
+        config.mail_tool = String::new();
+        config.calendar_arguments = "[1]".into();
+        assert!(config.validate().is_err());
+        assert_eq!(fixed_arguments(" ").unwrap().len(), 0);
     }
 
     #[test]

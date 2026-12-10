@@ -1,20 +1,21 @@
-//! Reads the morning brief's sources on this computer: the calendar and
-//! unread mail through gog, the weather from Open-Meteo, and the reminders
-//! from their file. Nothing read here goes to a brain; the words are put
-//! together by `alwaysbot_core::brief::compose`.
+//! Reads the morning brief's sources: the calendar and unread mail through
+//! tools of programs on this computer (MCP servers the user added with
+//! `alwaysbot mcp add` and whose tools they turned on), the weather from
+//! Open-Meteo, and the reminders from their file. Nothing read here goes
+//! to a brain; the words are put together by
+//! `alwaysbot_core::brief::compose`.
 //!
-//! gog runs with the same fixed, read-only command shape as the calendar
-//! and mail tools (`--readonly`, `--gmail-no-send`, `--no-input`, one exact
-//! command allowed), with explicit arguments and no shell, and without
-//! AlwaysBot's or Symbiont's secrets in its environment. A missing gog, a
-//! gog that is not signed in or a missing place for the weather leaves that
-//! part out and says how to set it up.
+//! A tool is called directly, on this computer, through the same MCP client
+//! the bridge uses: once, with the fixed arguments from `[brief]`, with a
+//! time limit, and only when it does not look like it sends, changes or
+//! deletes anything. No tool set, a tool that is not turned on or a missing
+//! place for the weather leaves that part out and says how to set it up.
 
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
-use alwaysbot_core::brief::{self, Event, Gathered, Got, Mail, Weather};
+use crate::mcp;
+use alwaysbot_core::brief::{self, Called, Event, Found, Gathered, Got, Mail, Weather};
 use alwaysbot_core::config::Config;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reminders::Reminders;
@@ -22,218 +23,165 @@ use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde_json::Value;
 
-/// How long gog may take for one answer.
-const GOG_SECONDS: u64 = 30;
+/// How long a calendar or mail tool may take to answer once its program
+/// is running (starting it has its own limit, `mcp::START_TIMEOUT`).
+pub const TOOL_SECONDS: u64 = 20;
 /// How long Open-Meteo may take for one answer.
 const WEATHER_SECONDS: u64 = 15;
-/// Unread messages asked for; more shows as "20 or more".
-pub const MAIL_MAX: usize = 20;
-/// The unread mail in the inbox, as a Gmail search.
-pub const MAIL_QUERY: &str = "is:unread in:inbox";
 
-pub const INSTALL_HINT: &str = "gog is not installed. Install it and sign in read only with \
-     `gog auth add you@gmail.com --services calendar,gmail --readonly` (see \"Calendar and \
-     mail\" in the tools guide).";
-pub const SIGN_IN_HINT: &str = "gog is not signed in to Google. Run `gog auth add \
-     you@gmail.com --services calendar,gmail --readonly`.";
 pub const PLACE_HINT: &str = "no place is set for the weather. Fill in \"Where you are\" in \
      the settings, or set `location` under `[brief]`.";
+
+/// The hint for a part with no tool set.
+pub fn no_tool_hint(part: &str) -> String {
+    let (holds, what, setting, key) = match part {
+        "calendar" => ("your calendar", "events", "Calendar tool", "calendar_tool"),
+        _ => ("your mail", "unread mail", "Mail tool", "mail_tool"),
+    };
+    format!(
+        "no {part} tool is set. Add the program on this computer that holds {holds} with \
+         `alwaysbot mcp add`, turn on its tool that lists today's {what} with `alwaysbot mcp \
+         enable`, and put that tool's name in the settings (Bot tab, \"{setting}\") or in \
+         `{key}` under `[brief]`; {}.",
+        brief::TOOLS_GUIDE,
+    )
+}
+
+/// What came of calling a tool: how it was reached, once it was found,
+/// and its result.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ToolCall {
+    /// Such as "started on this computer"; `None` when it was not called.
+    pub how: Option<String>,
+    pub got: Got<Value>,
+}
+
+impl ToolCall {
+    pub fn not_called(got: Got<Value>) -> Self {
+        Self { how: None, got }
+    }
+}
 
 /// Where each part of the brief comes from, behind a trait so tests and
 /// other systems can stand in.
 #[async_trait]
 pub trait Sources: Send + Sync {
-    /// Today's events.
-    async fn calendar(&self, day: NaiveDate) -> Got<Vec<Event>>;
-    /// Unread mail in the inbox.
-    async fn mail(&self) -> Got<Mail>;
+    /// Calls the turned-on tool `tool` once, with the fixed `arguments`
+    /// (one JSON object as text, or empty), for `part` ("calendar" or
+    /// "mail").
+    async fn call_tool(&self, part: &'static str, tool: &str, arguments: &str) -> ToolCall;
     /// Today's weather at `place`.
     async fn weather(&self, place: &str) -> Got<Weather>;
 }
 
-/// The real sources: gog and Open-Meteo.
+/// The real sources: the tools in `bridge.json` and Open-Meteo.
 pub struct Live {
-    /// The gog program; `gog` on the `PATH`.
-    pub gog: PathBuf,
-    /// The Google account, as `alwaysbot google connect` kept it.
-    pub account: Option<String>,
+    /// AlwaysBot's folder, where `bridge.json` is.
+    pub home: PathBuf,
+    pub tool_timeout: Duration,
     pub geocoding_url: String,
     pub forecast_url: String,
 }
 
 impl Live {
-    /// The sources for AlwaysBot's folder `home`: the account named in
-    /// `bridge.json`, if any.
+    /// The sources for AlwaysBot's folder `home`.
     pub fn new(home: &Path) -> Self {
-        let account = std::fs::read_to_string(home.join("bridge.json"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|v| v["account"].as_str().map(str::to_string))
-            .filter(|a| is_account(a));
         Self {
-            gog: PathBuf::from("gog"),
-            account,
+            home: home.to_path_buf(),
+            tool_timeout: Duration::from_secs(TOOL_SECONDS),
             geocoding_url: "https://geocoding-api.open-meteo.com/v1/search".to_string(),
             forecast_url: "https://api.open-meteo.com/v1/forecast".to_string(),
         }
     }
-
-    /// gog's options for one command: read only, no prompts, no sending,
-    /// only `command` allowed, JSON.
-    fn argv(&self, command: &str) -> Vec<String> {
-        let mut argv = Vec::new();
-        if let Some(account) = &self.account {
-            argv.extend(["--account".to_string(), account.clone()]);
-        }
-        argv.extend(
-            [
-                "--readonly",
-                "--no-input",
-                "--gmail-no-send",
-                "--enable-commands-exact",
-                command,
-                "--json",
-                "--color",
-                "never",
-            ]
-            .map(str::to_string),
-        );
-        argv
-    }
-
-    async fn run_gog(&self, args: Vec<String>) -> Result<Vec<u8>, Got<()>> {
-        let mut command = tokio::process::Command::new(&self.gog);
-        command
-            .args(&args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        scrub_environment(&mut command);
-        let child = match command.spawn() {
-            Ok(child) => child,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(Got::Missing(INSTALL_HINT.to_string()))
-            }
-            Err(e) => return Err(Got::Failed(format!("gog did not start: {e}"))),
-        };
-        let output =
-            tokio::time::timeout(Duration::from_secs(GOG_SECONDS), child.wait_with_output())
-                .await
-                .map_err(|_| Got::Failed(format!("gog took longer than {GOG_SECONDS} s")))?
-                .map_err(|e| Got::Failed(format!("gog failed: {e}")))?;
-        if output.status.success() {
-            return Ok(output.stdout);
-        }
-        Err(gog_trouble(&String::from_utf8_lossy(&output.stderr)))
-    }
 }
 
-/// What gog's complaint means: not signed in, or something else.
-pub fn gog_trouble(said: &str) -> Got<()> {
-    let lower = said.to_lowercase();
-    let signed_out = [
-        "auth",
-        "token",
-        "credential",
-        "no account",
-        "login",
-        "sign in",
-        "keyring",
-    ]
-    .iter()
-    .any(|word| lower.contains(word));
-    if signed_out {
-        return Got::Missing(SIGN_IN_HINT.to_string());
-    }
-    let first = said
-        .lines()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("no reason given");
-    Got::Failed(format!(
-        "gog failed: {}",
-        alwaysbot_core::card::plain(first, 160)
-    ))
-}
-
-fn is_account(account: &str) -> bool {
-    account.len() <= 254
-        && !account.starts_with('-')
-        && account.contains('@')
-        && account
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "._%+-@".contains(c))
-}
-
-/// Keeps AlwaysBot's and Symbiont's tokens and model keys away from gog.
-fn scrub_environment(command: &mut tokio::process::Command) {
-    for (name, _) in std::env::vars_os() {
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let secret = name.starts_with("ALWAYSBOT_")
-            || name.starts_with("SYMBIONT_")
-            || name.starts_with("TOOLCLAD_")
-            || alwaysbot_core::symbiont_env::PROVIDERS
-                .iter()
-                .any(|p| p.key == name);
-        if secret {
-            command.env_remove(name);
-        }
-    }
-}
-
-fn retyped<T>(got: Got<()>) -> Got<T> {
-    match got {
-        Got::Off => Got::Off,
-        Got::Read(()) => Got::Failed("nothing came back".to_string()),
-        Got::Missing(hint) => Got::Missing(hint),
-        Got::Failed(why) => Got::Failed(why),
-    }
+/// The tool's arguments from the fixed ones in `[brief]`, checked against
+/// what was recorded when the tool was turned on.
+pub fn tool_arguments(args: &mcp::Args, fixed: &str) -> Result<Value, String> {
+    let fixed = brief::fixed_arguments(fixed)?;
+    let query: Vec<(String, String)> = match args {
+        mcp::Args::Json => vec![("arguments".to_string(), Value::Object(fixed).to_string())],
+        mcp::Args::Typed(specs) => fixed
+            .iter()
+            .map(|(key, value)| {
+                let id = specs
+                    .iter()
+                    .find(|spec| &spec.name == key || &spec.id == key)
+                    .map_or(key.clone(), |spec| spec.id.clone());
+                let value = match value {
+                    Value::String(text) => text.clone(),
+                    Value::Number(n) => n.to_string(),
+                    Value::Bool(b) => b.to_string(),
+                    _ => return Err(format!("`{key}` must be text, a number, true or false")),
+                };
+                Ok((id, value))
+            })
+            .collect::<Result<_, String>>()?,
+    };
+    mcp::arguments(args, &query)
 }
 
 #[async_trait]
 impl Sources for Live {
-    async fn calendar(&self, day: NaiveDate) -> Got<Vec<Event>> {
-        let day_text = day.format("%Y-%m-%d").to_string();
-        let mut args = self.argv("calendar.events");
-        args.extend(
-            [
-                "calendar", "events", "--all", "--from", &day_text, "--to", &day_text, "--max",
-                "50", "--sort", "start",
-            ]
-            .map(str::to_string),
-        );
-        match self.run_gog(args).await {
-            Ok(output) => match brief::parse_calendar(&output, day, &Local) {
-                Ok(events) => Got::Read(events),
-                Err(why) => Got::Failed(why),
+    async fn call_tool(&self, part: &'static str, tool: &str, arguments: &str) -> ToolCall {
+        let servers = match std::fs::read_to_string(self.home.join("bridge.json")) {
+            Ok(text) => match mcp::servers_in(&text) {
+                Ok(servers) => servers,
+                Err(e) => {
+                    return ToolCall::not_called(Got::Failed(format!(
+                        "bridge.json could not be read: {}",
+                        mcp::clean(&format!("{e:#}"), 120)
+                    )))
+                }
             },
-            Err(got) => retyped(got),
+            Err(_) => Default::default(),
+        };
+        let found = servers
+            .values()
+            .find_map(|server| server.tools.get(tool).map(|enabled| (server, enabled)));
+        let Some((server, enabled)) = found else {
+            return ToolCall::not_called(Got::Missing(format!(
+                "the {part} tool `{tool}` is not turned on. `alwaysbot mcp list` shows the \
+                 tools that are; {}.",
+                brief::TOOLS_GUIDE
+            )));
+        };
+        if enabled.risky {
+            return ToolCall::not_called(Got::Missing(format!(
+                "the {part} tool `{tool}` looks like it may send, change or delete things, so \
+                 the brief does not call it. Pick a tool that only reads; {}.",
+                brief::TOOLS_GUIDE
+            )));
         }
-    }
-
-    async fn mail(&self) -> Got<Mail> {
-        let mut args = self.argv("gmail.messages.search");
-        args.extend(
-            [
-                "gmail",
-                "messages",
-                "search",
-                "--max",
-                &MAIL_MAX.to_string(),
-                // Everything after this is the query.
-                "--",
-                MAIL_QUERY,
-            ]
-            .map(str::to_string),
-        );
-        match self.run_gog(args).await {
-            Ok(output) => match brief::parse_mail(&output, MAIL_MAX) {
-                Ok(mail) => Got::Read(mail),
-                Err(why) => Got::Failed(why),
-            },
-            Err(got) => retyped(got),
+        let arguments = match tool_arguments(&enabled.args, arguments) {
+            Ok(arguments) => arguments,
+            Err(e) => {
+                return ToolCall::not_called(Got::Failed(format!(
+                    "the {part} tool's arguments do not fit it: {e}"
+                )))
+            }
+        };
+        let how = if server.url.is_some() {
+            "listening on this computer"
+        } else {
+            "started on this computer"
+        };
+        let (server, name, timeout) = (server.clone(), enabled.tool.clone(), self.tool_timeout);
+        let call = tokio::task::spawn_blocking(move || {
+            mcp::call_within(&server, &name, arguments, timeout)
+        });
+        // The call keeps its own limits; this one is for a program that
+        // hangs while starting.
+        let limit = timeout + mcp::START_TIMEOUT + Duration::from_secs(5);
+        let got = match tokio::time::timeout(limit, call).await {
+            Ok(Ok(Ok(result))) => Got::Read(result),
+            Ok(Ok(Err(e))) => Got::Failed(mcp::clean(&format!("{e:#}"), 160)),
+            Ok(Err(_)) => Got::Failed("the call stopped".to_string()),
+            Err(_) => Got::Failed(format!("it took longer than {} s", limit.as_secs())),
+        };
+        ToolCall {
+            how: Some(how.to_string()),
+            got,
         }
     }
 
@@ -314,6 +262,42 @@ async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
     brief::parse_weather(&answer, &name)
 }
 
+/// Calls the tool for `part` if it is wanted and set, and reads its answer
+/// with `read`. Notes in `called` when it was called.
+async fn from_tool<T>(
+    sources: &dyn Sources,
+    part: &'static str,
+    wanted: bool,
+    (tool, arguments): (&str, &str),
+    read: impl FnOnce(&Value) -> Result<Found<T>, String>,
+    called: &mut Vec<Called>,
+) -> Got<Found<T>> {
+    if !wanted {
+        return Got::Off;
+    }
+    let tool = tool.trim();
+    if tool.is_empty() {
+        return Got::Missing(no_tool_hint(part));
+    }
+    let answer = sources.call_tool(part, tool, arguments).await;
+    if let Some(how) = answer.how {
+        called.push(Called {
+            part,
+            tool: tool.to_string(),
+            how,
+        });
+    }
+    match answer.got {
+        Got::Read(result) => match read(&result) {
+            Ok(found) => Got::Read(found),
+            Err(why) => Got::Failed(why),
+        },
+        Got::Off => Got::Off,
+        Got::Missing(hint) => Got::Missing(hint),
+        Got::Failed(why) => Got::Failed(why),
+    }
+}
+
 /// Reads every source `config` turns on, for the day of `now`.
 pub async fn gather(
     config: &Config,
@@ -321,23 +305,28 @@ pub async fn gather(
     now: DateTime<Local>,
     sources: &dyn Sources,
 ) -> Gathered {
-    let wanted = config.brief.sources;
+    let settings = &config.brief;
+    let wanted = settings.sources;
     let today = now.date_naive();
-    let place = config.brief.place(&config.bot.location).to_string();
-    let calendar = async {
-        if wanted.calendar {
-            sources.calendar(today).await
-        } else {
-            Got::Off
-        }
-    };
-    let mail = async {
-        if wanted.mail {
-            sources.mail().await
-        } else {
-            Got::Off
-        }
-    };
+    let place = settings.place(&config.bot.location).to_string();
+    let mut called = Vec::new();
+    let mut called_mail = Vec::new();
+    let calendar = from_tool(
+        sources,
+        "calendar",
+        wanted.calendar,
+        (&settings.calendar_tool, &settings.calendar_arguments),
+        |result| brief::calendar_answer(result, today, &Local),
+        &mut called,
+    );
+    let mail = from_tool(
+        sources,
+        "mail",
+        wanted.mail,
+        (&settings.mail_tool, &settings.mail_arguments),
+        brief::mail_answer,
+        &mut called_mail,
+    );
     let weather = async {
         if wanted.weather {
             sources.weather(&place).await
@@ -345,17 +334,20 @@ pub async fn gather(
             Got::Off
         }
     };
-    let (calendar, mail, weather) = tokio::join!(calendar, mail, weather);
+    let (calendar, mail, weather): (Got<Found<Vec<Event>>>, Got<Found<Mail>>, _) =
+        tokio::join!(calendar, mail, weather);
     let reminders = if wanted.reminders {
         Got::Read(reminders_today(&paths.reminders(), today))
     } else {
         Got::Off
     };
+    called.extend(called_mail);
     Gathered {
         calendar,
         weather,
         reminders,
         mail,
+        called,
     }
 }
 
@@ -386,11 +378,12 @@ mod tests {
 
     #[async_trait]
     impl Sources for Fixed {
-        async fn calendar(&self, _day: NaiveDate) -> Got<Vec<Event>> {
-            Got::Missing(INSTALL_HINT.to_string())
-        }
-        async fn mail(&self) -> Got<Mail> {
-            Got::Failed("gog took longer than 30 s".to_string())
+        async fn call_tool(&self, part: &'static str, tool: &str, arguments: &str) -> ToolCall {
+            assert_eq!((part, tool, arguments), ("mail", "mcp_mail_unread", ""));
+            ToolCall {
+                how: Some("started on this computer".into()),
+                got: Got::Failed("it took longer than 45 s".to_string()),
+            }
         }
         async fn weather(&self, place: &str) -> Got<Weather> {
             assert_eq!(place, "Lisbon, Portugal");
@@ -418,9 +411,14 @@ mod tests {
         store.save(&paths.reminders()).unwrap();
         let mut config = Config::default();
         config.bot.location = "Lisbon, Portugal".into();
+        config.brief.mail_tool = "mcp_mail_unread".into();
         let gathered = gather(&config, &paths, now, &Fixed).await;
-        assert!(matches!(gathered.calendar, Got::Missing(_)));
+        // No calendar tool set: left out, with the way to set one up.
+        assert_eq!(gathered.calendar, Got::Missing(no_tool_hint("calendar")));
+        assert!(no_tool_hint("calendar").contains("docs/tools.md"));
         assert!(matches!(gathered.mail, Got::Failed(_)));
+        assert_eq!(gathered.called.len(), 1);
+        assert_eq!(gathered.called[0].tool, "mcp_mail_unread");
         assert!(gathered.weather.read().is_some());
         // A reminder a minute away is today, unless that is past midnight.
         let due = gathered.reminders.read().unwrap();
@@ -436,86 +434,149 @@ mod tests {
         assert_eq!(gathered, Gathered::nothing());
     }
 
+    fn bridge_json(dir: &Path, command: &[&str], risky: bool, args: Value) {
+        let bridge = serde_json::json!({"port": 8098, "mcp": {"cal": {
+            "command": command, "url": null,
+            "tools": {"mcp_cal_today": {"tool": "today", "description": "Today's events",
+                                        "risky": risky, "args": args}}
+        }}});
+        std::fs::write(dir.join("bridge.json"), bridge.to_string()).unwrap();
+    }
+
     #[tokio::test]
-    async fn a_missing_gog_says_how_to_install_it() {
-        let live = Live {
-            gog: PathBuf::from("/nonexistent/gog"),
-            ..Live::new(Path::new("/nonexistent"))
-        };
-        let day = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
-        assert_eq!(live.calendar(day).await, Got::Missing(INSTALL_HINT.into()));
-        assert_eq!(live.mail().await, Got::Missing(INSTALL_HINT.into()));
+    async fn a_tool_that_is_not_turned_on_or_may_change_things_is_not_called() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = Live::new(dir.path());
+        let call = live.call_tool("calendar", "mcp_cal_today", "").await;
+        assert_eq!(call.how, None);
+        assert!(
+            matches!(&call.got, Got::Missing(hint) if hint.contains("is not turned on")),
+            "{call:?}"
+        );
+        bridge_json(dir.path(), &["/nonexistent/cal-mcp"], true, "json".into());
+        let call = live.call_tool("calendar", "mcp_cal_today", "").await;
+        assert!(
+            matches!(&call.got, Got::Missing(hint) if hint.contains("only reads")),
+            "{call:?}"
+        );
+        // Turned on, but its program is not there.
+        bridge_json(dir.path(), &["/nonexistent/cal-mcp"], false, "json".into());
+        let call = live.call_tool("calendar", "mcp_cal_today", "").await;
+        assert_eq!(call.how.as_deref(), Some("started on this computer"));
+        assert!(matches!(&call.got, Got::Failed(_)), "{call:?}");
         assert_eq!(live.weather(" ").await, Got::Missing(PLACE_HINT.into()));
     }
 
     #[test]
-    fn gog_complaints_are_sorted() {
+    fn fixed_arguments_must_fit_the_tool() {
+        let typed = mcp::Args::Typed(vec![mcp::ArgSpec {
+            id: "days".into(),
+            name: "days".into(),
+            kind: mcp::Kind::Integer,
+            required: false,
+        }]);
         assert_eq!(
-            gog_trouble("error: no auth token for you@example.com"),
-            Got::Missing(SIGN_IN_HINT.into())
+            tool_arguments(&typed, r#"{"days": 1}"#),
+            Ok(serde_json::json!({"days": 1}))
         );
+        assert_eq!(tool_arguments(&typed, ""), Ok(serde_json::json!({})));
+        assert!(tool_arguments(&typed, r#"{"days": "x"}"#).is_err());
+        assert!(tool_arguments(&typed, r#"{"other": 1}"#).is_err());
         assert_eq!(
-            gog_trouble("\nquota exceeded\nmore"),
-            Got::Failed("gog failed: quota exceeded".into())
+            tool_arguments(&mcp::Args::Json, r#"{"range": {"days": 1}}"#),
+            Ok(serde_json::json!({"range": {"days": 1}}))
         );
     }
 
-    #[test]
-    fn gog_is_called_read_only_with_one_command() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("bridge.json"),
-            r#"{"account": "me@example.com", "calendar": true}"#,
-        )
-        .unwrap();
-        let live = Live::new(dir.path());
-        assert_eq!(live.account.as_deref(), Some("me@example.com"));
-        let argv = live.argv("gmail.messages.search");
-        assert_eq!(
-            argv,
-            [
-                "--account",
-                "me@example.com",
-                "--readonly",
-                "--no-input",
-                "--gmail-no-send",
-                "--enable-commands-exact",
-                "gmail.messages.search",
-                "--json",
-                "--color",
-                "never"
-            ]
-        );
-        std::fs::write(dir.path().join("bridge.json"), r#"{"account": "--help"}"#).unwrap();
-        assert_eq!(Live::new(dir.path()).account, None);
-    }
-
+    /// A stand-in MCP server: answers `initialize`, then the tool call
+    /// with `answer`, after `pause` seconds, writing the call it got to
+    /// `seen`.
     #[cfg(unix)]
-    #[tokio::test]
-    async fn gog_output_is_read_and_its_arguments_are_fixed() {
+    fn stand_in(dir: &Path, answer: &Value, pause: u32) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().unwrap();
-        let script = dir.path().join("gog");
-        let args_file = dir.path().join("args");
+        let script = dir.join("cal-mcp");
+        let seen = dir.join("seen");
+        let reply = serde_json::json!({"jsonrpc": "2.0", "id": 2, "result": answer});
         std::fs::write(
             &script,
             format!(
-                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\necho '{{\"messages\": [{{\"from\": \"Dana <d@x.com>\", \"subject\": \"Hi\"}}], \"resultSizeEstimate\": 4}}'\n",
-                args_file.display()
+                "#!/bin/sh\nread line\necho '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{}}}}}}'\nread line\nread line\nprintf '%s\\n' \"$line\" > '{}'\nsleep {pause}\necho '{}'\n",
+                seen.display(),
+                reply
             ),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_on_this_computer_is_called_once_with_its_fixed_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        let answer = serde_json::json!({"content": [{"type": "text",
+            "text": "{\"events\": [{\"title\": \"Standup\", \"start\": \"2099-01-01T09:30\"}]}"}]});
+        let script = stand_in(dir.path(), &answer, 0);
+        let args = serde_json::json!([{"id": "days", "name": "days", "kind": "integer",
+                                        "required": false}]);
+        bridge_json(dir.path(), &[script.to_str().unwrap()], false, args);
+        let live = Live::new(dir.path());
+        let call = live
+            .call_tool("calendar", "mcp_cal_today", r#"{"days": 1}"#)
+            .await;
+        assert_eq!(call.got, Got::Read(answer));
+        let seen: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.path().join("seen")).unwrap())
+                .unwrap();
+        assert_eq!(seen["method"], "tools/call");
+        assert_eq!(seen["params"]["name"], "today", "its name on its server");
+        assert_eq!(seen["params"]["arguments"], serde_json::json!({"days": 1}));
+
+        // Through gather: free text goes to the sheet as text.
+        let text = serde_json::json!({"content": [{"type": "text", "text": "Busy all day"}]});
+        stand_in(dir.path(), &text, 0);
+        let mut config = Config::default();
+        config.brief.calendar_tool = "mcp_cal_today".into();
+        config.brief.calendar_arguments = r#"{"days": 1}"#.into();
+        config.brief.sources = BriefSources {
+            calendar: true,
+            weather: false,
+            reminders: false,
+            mail: false,
+        };
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let gathered = gather(&config, &paths, Local::now(), &live).await;
+        assert_eq!(
+            gathered.calendar,
+            Got::Read(Found::Text("Busy all day".into()))
+        );
+        assert_eq!(gathered.called[0].how, "started on this computer");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_tool_that_takes_too_long_is_given_up_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let script = stand_in(dir.path(), &serde_json::json!({"content": []}), 5);
+        bridge_json(
+            dir.path(),
+            &[script.to_str().unwrap()],
+            false,
+            "json".into(),
+        );
         let live = Live {
-            gog: script,
+            tool_timeout: Duration::from_millis(300),
             ..Live::new(dir.path())
         };
-        let mail = live.mail().await;
-        assert_eq!(mail.read().map(|m| m.unread), Some(4));
-        let args = std::fs::read_to_string(&args_file).unwrap();
-        assert!(args.contains("--readonly\n"));
-        assert!(args.ends_with("--\nis:unread in:inbox\n"), "{args}");
-        assert!(!args.contains("--include-body"), "no message bodies");
+        let started = std::time::Instant::now();
+        let call = live.call_tool("calendar", "mcp_cal_today", "").await;
+        assert!(
+            matches!(&call.got, Got::Failed(why) if why.contains("did not answer")),
+            "{call:?}"
+        );
+        assert!(started.elapsed() < Duration::from_secs(4));
     }
 
     #[tokio::test]

@@ -43,6 +43,8 @@
     "brief_time",
     "brief_days",
     "brief_location",
+    "brief_calendar_tool",
+    "brief_mail_tool",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.

@@ -197,6 +197,12 @@ pub struct Settings {
     pub brief_mail: bool,
     #[serde(default)]
     pub brief_location: String,
+    /// The tools of programs on this computer (MCP) that list today's
+    /// events and unread mail, by name; empty for none.
+    #[serde(default)]
+    pub brief_calendar_tool: String,
+    #[serde(default)]
+    pub brief_mail_tool: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -1021,6 +1027,8 @@ impl Settings {
             brief_reminders: config.brief.sources.reminders,
             brief_mail: config.brief.sources.mail,
             brief_location: config.brief.location.clone(),
+            brief_calendar_tool: config.brief.calendar_tool.clone(),
+            brief_mail_tool: config.brief.mail_tool.clone(),
             permissions: String::new(),
             autostart: false,
         }
@@ -1202,6 +1210,8 @@ impl Settings {
             mail: self.brief_mail,
         };
         next.brief.location = self.brief_location.trim().to_string();
+        next.brief.calendar_tool = self.brief_calendar_tool.trim().to_string();
+        next.brief.mail_tool = self.brief_mail_tool.trim().to_string();
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -1463,11 +1473,14 @@ mod tests {
         settings.brief_days = "Sat, sun".to_string();
         settings.brief_mail = false;
         settings.brief_location = "Porto".to_string();
+        settings.brief_mail_tool = " mcp_mail_list_unread ".to_string();
         settings.apply(&mut config).unwrap();
         assert!(config.brief.enabled && !config.brief.sources.mail);
         assert_eq!(config.brief.time, "07:15");
         assert_eq!(config.brief.days, ["sat", "sun"]);
         assert_eq!(config.brief.location, "Porto");
+        assert_eq!(config.brief.mail_tool, "mcp_mail_list_unread");
+        assert_eq!(config.brief.calendar_tool, "");
         settings.brief_time = "7 am".to_string();
         assert!(settings.apply(&mut config).is_err());
         assert_eq!(config.brief.time, "07:15", "a bad value changes nothing");
