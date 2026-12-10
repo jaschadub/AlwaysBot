@@ -16,12 +16,15 @@ pub mod converse;
 mod direct;
 pub mod discover;
 mod fallback;
+pub mod myserver;
+pub mod own_agent;
 pub mod store;
 mod symbiont;
 
 use std::time::Duration;
 
-use alwaysbot_core::config::{BrainConfig, BrainKind, CloudFallback};
+use alwaysbot_core::config::{BrainConfig, BrainKind, CloudFallback, DirectConfig};
+use alwaysbot_core::endpoints::{DirectTarget, SERVER_AWAY};
 use alwaysbot_core::memory::{Role, Turn};
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
@@ -31,6 +34,7 @@ pub use approvals::{gatekeeper, Gatekeeper, SymbiontGate};
 pub use cli_agent::CliAgentBrain;
 pub use direct::{model_status, DirectBrain, ModelStatus};
 pub use fallback::FallbackBrain;
+pub use own_agent::OwnAgent;
 pub use symbiont::SymbiontBrain;
 
 #[derive(Debug, thiserror::Error)]
@@ -121,6 +125,10 @@ pub struct Origin {
     /// The brain was given only the question, without memory, notes or
     /// history, because it is a fallback in the cloud.
     pub question_only: bool,
+    /// Short words the label ends with, such as why a stand-in answered
+    /// ("Home GPU unavailable") or that the brain acts with its own
+    /// permissions.
+    pub asides: Vec<String>,
 }
 
 impl Origin {
@@ -129,11 +137,21 @@ impl Origin {
         self.reach != Reach::ThisComputer
     }
 
+    /// Whether front ends that only name brains elsewhere should still name
+    /// this one: it left this computer, or something stood in.
+    pub fn worth_saying(&self) -> bool {
+        self.left_this_computer() || !self.asides.is_empty()
+    }
+
     /// A short line for a chat, such as "this computer · direct".
     pub fn label(&self) -> String {
         let mut label = format!("{} · {}", self.reach.label(), self.brain);
         if self.question_only {
             label.push_str(" · just the question");
+        }
+        for aside in &self.asides {
+            label.push_str(" · ");
+            label.push_str(aside);
         }
         label
     }
@@ -178,6 +196,7 @@ pub trait Brain: Send + Sync {
                 brain: self.name().to_string(),
                 reach: self.reach(),
                 question_only: false,
+                asides: Vec::new(),
             },
         })
     }
@@ -248,18 +267,21 @@ pub fn describe(config: &BrainConfig, kind: BrainKind) -> String {
         Reach::Cloud => "in the cloud",
     };
     match kind {
-        BrainKind::Direct => {
-            let model = config.direct.model.trim();
-            let server = if is_ollama(&config.direct.base_url) {
-                "Ollama"
-            } else {
-                "an OpenAI-compatible model server"
-            };
-            format!(
-                "the language model \"{model}\", served by {server} {place}. \
-                 No coding agent is involved."
-            )
-        }
+        BrainKind::Direct => match config.direct_target() {
+            DirectTarget::Model => describe_model(&config.direct, place),
+            DirectTarget::MyServer => {
+                describe_model(&config.server.as_direct(&config.direct), place)
+            }
+            DirectTarget::Agent(preset) => {
+                let agent = preset.title();
+                format!(
+                    "the personal agent {agent}, which the user runs themselves. It \
+                     answers with its own tools, memory and permissions, and may use a \
+                     model {place}. AlwaysBot does not know which model {agent} uses, so \
+                     say that it is set in {agent}'s own settings."
+                )
+            }
+        },
         BrainKind::Symbiont => format!(
             "an agent in a Symbiont runtime {place}. The model behind it is chosen \
              in Symbiont's own settings and AlwaysBot does not know its name, so say \
@@ -292,6 +314,20 @@ pub fn describe(config: &BrainConfig, kind: BrainKind) -> String {
             format!("the coding agent {agent}, running {place}, asked for {model}.")
         }
     }
+}
+
+/// A model served at an OpenAI-compatible address.
+fn describe_model(direct: &DirectConfig, place: &str) -> String {
+    let model = direct.model.trim();
+    let server = if is_ollama(&direct.base_url) {
+        "Ollama"
+    } else {
+        "an OpenAI-compatible model server"
+    };
+    format!(
+        "the language model \"{model}\", served by {server} {place}. \
+         No coding agent is involved."
+    )
 }
 
 /// What a coding agent may do by itself, added to every conversation
@@ -335,12 +371,67 @@ fn is_ollama(url: &str) -> bool {
 }
 
 fn build_one(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
+    if kind == BrainKind::Direct {
+        if let Some(brain) = build_direct_elsewhere(config) {
+            return brain;
+        }
+    }
     Box::new(Placed {
         brain: build_backend(config, kind),
         reach: config.reach(kind),
         about: describe(config, kind),
         abilities: abilities(kind),
     })
+}
+
+/// The `direct` brain when it answers with a personal agent or the user's
+/// own server; `None` for the model in `[brain.direct]`.
+///
+/// A server that cannot be reached hands the turn to the model in
+/// `[brain.direct]` when that one is on this computer, and the answer says
+/// "Home GPU unavailable". Only an unreachable server does: one that
+/// answered with an error keeps its error.
+fn build_direct_elsewhere(config: &BrainConfig) -> Option<Box<dyn Brain>> {
+    let timeout = Duration::from_secs(config.timeout_seconds);
+    let about = describe(config, BrainKind::Direct);
+    match config.direct_target() {
+        DirectTarget::Model => None,
+        DirectTarget::Agent(preset) => {
+            let endpoint = config.agent.as_direct(&config.direct);
+            let placed = Placed {
+                brain: Box::new(DirectBrain::new(&endpoint, timeout).named(preset.as_str())),
+                reach: config.agent.reach(),
+                about,
+                abilities: String::new(),
+            };
+            Some(Box::new(OwnAgent::new(
+                Box::new(placed),
+                config.agent.send_memory,
+            )))
+        }
+        DirectTarget::MyServer => {
+            let endpoint = config.server.as_direct(&config.direct);
+            let server = Box::new(Placed {
+                brain: Box::new(DirectBrain::new(&endpoint, timeout)),
+                reach: config.server.reach(),
+                about,
+                abilities: String::new(),
+            });
+            let local_reach = config.local_reach();
+            if local_reach != Reach::ThisComputer {
+                return Some(server);
+            }
+            let standby = Box::new(Placed {
+                brain: Box::new(DirectBrain::new(&config.direct, timeout)),
+                reach: local_reach,
+                about: describe_model(&config.direct, "on the user's own computer"),
+                abilities: String::new(),
+            });
+            Some(Box::new(
+                FallbackBrain::new(server, standby).with_aside(SERVER_AWAY),
+            ))
+        }
+    }
 }
 
 fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
@@ -588,5 +679,155 @@ mod tests {
             for_turn(running.as_ref(), &built, &other),
             TurnBrain::Running(_)
         ));
+    }
+
+    mod elsewhere {
+        use super::*;
+        use alwaysbot_core::endpoints::AgentPreset;
+        use serde_json::json;
+        use wiremock::matchers::{header, method, path};
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+        fn sse(text: &str) -> ResponseTemplate {
+            let body = format!(
+                "data: {}\n\ndata: [DONE]\n\n",
+                json!({"choices": [{"delta": {"content": text}}]})
+            );
+            ResponseTemplate::new(200).set_body_raw(body, "text/event-stream")
+        }
+
+        fn request() -> BrainRequest {
+            BrainRequest {
+                system: "You are Pixel. What you remember: the user's name is Sam.".to_string(),
+                user: "hi".to_string(),
+                question_only: Some(Box::new(BrainRequest {
+                    system: "You are Pixel.".to_string(),
+                    user: "hi".to_string(),
+                    self_report: true,
+                    ..Default::default()
+                })),
+                ..Default::default()
+            }
+        }
+
+        async fn local_model(answer: &str, times: u64) -> MockServer {
+            let local = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .respond_with(sse(answer))
+                .expect(times)
+                .mount(&local)
+                .await;
+            local
+        }
+
+        fn with_server(local: &MockServer, server_url: String) -> BrainConfig {
+            let mut config = BrainConfig::default();
+            config.direct.base_url = format!("{}/v1", local.uri());
+            config.direct.model = "gemma4:e2b".to_string();
+            config.server.on = true;
+            config.server.base_url = server_url;
+            config.server.model = "qwen3.8:27b".to_string();
+            // A loopback stand-in for a computer on the home network.
+            config.server.reach = Some(Reach::MyServer);
+            config
+        }
+
+        #[tokio::test]
+        async fn the_local_model_stands_in_while_the_home_gpu_is_away() {
+            let local = local_model("[happy] Hi from here.", 1).await;
+            let config = with_server(&local, "http://127.0.0.1:1/v1".to_string());
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let answer = build(&config).answer(&request(), &tx).await.unwrap();
+            assert_eq!(answer.text, "[happy] Hi from here.");
+            assert_eq!(
+                answer.origin.label(),
+                "this computer · direct · Home GPU unavailable"
+            );
+            assert!(!answer.origin.left_this_computer());
+        }
+
+        #[tokio::test]
+        async fn the_home_gpu_answers_when_it_is_there() {
+            let local = local_model("unused", 0).await;
+            let gpu = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .respond_with(sse("From the GPU."))
+                .mount(&gpu)
+                .await;
+            let config = with_server(&local, format!("{}/v1", gpu.uri()));
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let answer = build(&config).answer(&request(), &tx).await.unwrap();
+            assert_eq!(answer.origin.label(), "my server · direct");
+            // The server gets the same request a model on this computer would.
+            let sent = &gpu.received_requests().await.unwrap()[0];
+            let body: serde_json::Value = sent.body_json().unwrap();
+            assert_eq!(body["model"], "qwen3.8:27b");
+            assert!(body["messages"][0]["content"]
+                .as_str()
+                .unwrap()
+                .contains("Sam"));
+        }
+
+        #[tokio::test]
+        async fn a_server_that_answered_with_an_error_is_not_retried() {
+            let local = local_model("unused", 0).await;
+            let gpu = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(ResponseTemplate::new(500).set_body_string("out of memory"))
+                .mount(&gpu)
+                .await;
+            let config = with_server(&local, format!("{}/v1", gpu.uri()));
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let error = build(&config).reply(&request(), &tx).await.unwrap_err();
+            assert!(matches!(error, BrainError::Failed { .. }));
+            assert!(error.to_string().contains("out of memory"));
+        }
+
+        #[tokio::test]
+        async fn no_stand_in_when_the_direct_model_is_not_on_this_computer() {
+            let mut config = BrainConfig::default();
+            config.direct.base_url = "https://api.example.com/v1".to_string();
+            config.server.on = true;
+            config.server.base_url = "http://127.0.0.1:1/v1".to_string();
+            config.server.model = "big".to_string();
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let error = build(&config).reply(&request(), &tx).await.unwrap_err();
+            assert!(matches!(error, BrainError::Unavailable { .. }));
+        }
+
+        #[tokio::test]
+        async fn an_agent_gets_the_question_with_its_key_and_is_labeled_cloud() {
+            let agent = MockServer::start().await;
+            Mock::given(method("POST"))
+                .and(path("/v1/chat/completions"))
+                .and(header("authorization", "Bearer claw-token"))
+                .respond_with(sse("[happy] Booked."))
+                .mount(&agent)
+                .await;
+            std::env::set_var("ALWAYSBOT_TEST_CLAW_TOKEN", "claw-token");
+            let mut config = BrainConfig::default();
+            config.agent.choose(AgentPreset::Openclaw);
+            config.agent.base_url = format!("{}/v1", agent.uri());
+            config.agent.api_key_env = "ALWAYSBOT_TEST_CLAW_TOKEN".to_string();
+            config.agent.model = AgentPreset::Openclaw.model_for("main");
+            assert_eq!(config.reach(BrainKind::Direct), Reach::Cloud);
+            let brain = build(&config);
+            assert_eq!(brain.name(), "openclaw");
+            let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+            let answer = brain.answer(&request(), &tx).await.unwrap();
+            assert_eq!(
+                answer.origin.label(),
+                "cloud · openclaw · its own permissions"
+            );
+            let sent: Vec<Request> = agent.received_requests().await.unwrap();
+            let body: serde_json::Value = sent[0].body_json().unwrap();
+            assert_eq!(body["model"], "openclaw/main");
+            let system = body["messages"][0]["content"].as_str().unwrap();
+            assert!(system.starts_with("You are Pixel."));
+            assert!(system.contains("the personal agent OpenClaw"), "{system}");
+            assert!(!body.to_string().contains("Sam"));
+        }
     }
 }

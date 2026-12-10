@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use alwaysbot_core::character;
-use alwaysbot_core::config::{BrainKind, CloudFallback, Config, VoiceEngine};
+use alwaysbot_core::config::{
+    validate_model, BrainConfig, BrainKind, CloudFallback, Config, VoiceEngine,
+};
 use alwaysbot_core::dnd::QuietHours;
+use alwaysbot_core::endpoints::{self, AgentPreset, DirectTarget};
 use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
@@ -34,6 +37,15 @@ pub struct Settings {
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
+    /// The user's own server, used while `brain` is `my-server`.
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub server_model: String,
+    /// The personal agent's model name (OpenClaw's agent), used while
+    /// `brain` is `openclaw` or `hermes`.
+    #[serde(default)]
+    pub agent_model: String,
     /// The model each coding agent brain asks for; empty for the agent's
     /// own default.
     #[serde(default)]
@@ -221,6 +233,10 @@ pub struct Choices {
     pub themes: Vec<Choice>,
     pub pet_sizes: Vec<Choice>,
     pub accents: Vec<AccentChoice>,
+    /// What can answer: the brains, then the user's own server and the
+    /// personal agents, which the `direct` brain talks to.
+    pub main_brains: Vec<&'static str>,
+    /// What can stand in when the main brain is not running.
     pub brains: Vec<&'static str>,
     /// Models offered for each coding agent brain. Others can be typed in.
     pub claude_code_models: Vec<Choice>,
@@ -251,6 +267,17 @@ pub struct Choices {
     /// their checks, with why.
     pub characters_folder: String,
     pub broken_characters: Vec<Choice>,
+}
+
+/// The brain picker's value for the user's own server.
+pub const MY_SERVER: &str = "my-server";
+
+/// What the brain picker offers.
+fn main_brains() -> Vec<&'static str> {
+    let mut brains: Vec<&'static str> = BrainKind::ALL.iter().map(|kind| kind.as_str()).collect();
+    brains.push(MY_SERVER);
+    brains.extend(AgentPreset::ALL.iter().map(|preset| preset.as_str()));
+    brains
 }
 
 /// The models offered for a coding agent.
@@ -699,6 +726,7 @@ impl Choices {
                 Choice::new("dark", "Dark"),
             ],
             accents: accent_choices(),
+            main_brains: main_brains(),
             brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
@@ -786,7 +814,11 @@ impl Settings {
             easter_eggs: config.bot.easter_eggs,
             location: config.bot.location.clone(),
             follow_up: config.bot.follow_up,
-            brain: config.brain.kind.as_str().to_string(),
+            brain: match (config.brain.kind, config.brain.direct_target()) {
+                (BrainKind::Direct, DirectTarget::MyServer) => MY_SERVER.to_string(),
+                (BrainKind::Direct, DirectTarget::Agent(preset)) => preset.as_str().to_string(),
+                (kind, _) => kind.as_str().to_string(),
+            },
             fallback: config
                 .brain
                 .fallback
@@ -795,6 +827,9 @@ impl Settings {
             cloud_fallback: config.brain.cloud_fallback.as_str().to_string(),
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
+            server_url: config.brain.server.base_url.clone(),
+            server_model: config.brain.server.model.clone(),
+            agent_model: config.brain.agent.model.clone(),
             claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
             codex_model: config.brain.model(BrainKind::Codex).to_string(),
             cursor_model: config.brain.model(BrainKind::Cursor).to_string(),
@@ -865,7 +900,7 @@ impl Settings {
         next.bot.location = self.location.trim().to_string();
         next.bot.follow_up = self.follow_up;
 
-        next.brain.kind = BrainKind::from_str(&self.brain).map_err(|e| e.to_string())?;
+        self.apply_brain(&mut next.brain)?;
         next.brain.fallback = match self.fallback.trim() {
             "" => None,
             kind => Some(BrainKind::from_str(kind).map_err(|e| e.to_string())?),
@@ -975,6 +1010,97 @@ impl Settings {
     }
 }
 
+impl Settings {
+    /// The brain picker: a brain, the user's own server or a personal
+    /// agent. The last two are the `direct` brain answering elsewhere.
+    fn apply_brain(&self, brain: &mut BrainConfig) -> Result<(), String> {
+        let chosen = self.brain.trim();
+        if chosen == MY_SERVER {
+            let base_url =
+                endpoints::server_base_url(&self.server_url).map_err(|e| e.to_string())?;
+            let model = self.server_model.trim();
+            if model.is_empty() {
+                return Err("pick your server's model; Test lists them".to_string());
+            }
+            validate_model(model).map_err(|e| e.to_string())?;
+            if base_url != brain.server.base_url {
+                brain.server.reach = None;
+            }
+            brain.kind = BrainKind::Direct;
+            brain.agent.on = false;
+            brain.server.on = true;
+            brain.server.base_url = base_url;
+            brain.server.model = model.to_string();
+            return Ok(());
+        }
+        if let Ok(preset) = AgentPreset::from_str(chosen) {
+            let same = brain.agent.preset == preset;
+            brain.kind = BrainKind::Direct;
+            brain.agent.choose(preset);
+            let model = self.agent_model.trim();
+            if same && !model.is_empty() {
+                let model = preset.model_for(model);
+                validate_model(&model).map_err(|e| e.to_string())?;
+                brain.agent.model = model;
+            }
+            return Ok(());
+        }
+        brain.kind = BrainKind::from_str(chosen).map_err(|e| e.to_string())?;
+        if brain.kind == BrainKind::Direct {
+            brain.server.on = false;
+            brain.agent.on = false;
+        }
+        Ok(())
+    }
+}
+
+/// What the Test button found at the user's server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerFound {
+    /// The address that will be saved, ending in `/v1`.
+    pub base_url: String,
+    /// One line for the window, such as "Ollama answers at ... (my server)".
+    pub summary: String,
+    pub models: Vec<Choice>,
+}
+
+/// Asks the server the user typed for its models.
+pub async fn test_server(address: &str, key_env: &str) -> Result<ServerFound, String> {
+    let base_url = endpoints::server_base_url(address).map_err(|e| e.to_string())?;
+    let found = alwaysbot_brain::myserver::check(&base_url, key_env)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(server_found(found))
+}
+
+fn server_found(found: alwaysbot_brain::myserver::ServerCheck) -> ServerFound {
+    let count = match found.models.len() {
+        0 => "no chat models yet".to_string(),
+        1 => "1 model".to_string(),
+        n => format!("{n} models"),
+    };
+    ServerFound {
+        summary: format!(
+            "{} answers at {}, {count}. Answers will be labeled \"{}\".",
+            found.api.label(),
+            found.base_url,
+            found.reach.label()
+        ),
+        base_url: found.base_url,
+        models: found
+            .models
+            .iter()
+            .map(|model| {
+                let label = match model.size {
+                    Some(bytes) => format!("{} ({:.1} GB)", model.name, bytes as f64 / 1e9),
+                    None => model.name.clone(),
+                };
+                Choice::new(&model.name, label)
+            })
+            .collect(),
+    }
+}
+
 fn parse_quiet_hours(text: &str) -> Result<Vec<QuietHours>, String> {
     text.split([',', ';', '\n'])
         .map(str::trim)
@@ -1010,6 +1136,73 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn the_brain_picker_offers_my_server_and_the_agents() {
+        let brains = main_brains();
+        assert!(brains.contains(&"direct"));
+        for extra in ["my-server", "openclaw", "hermes"] {
+            assert!(brains.contains(&extra), "{extra}");
+        }
+
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        settings.brain = MY_SERVER.to_string();
+        assert!(settings.apply(&mut config).is_err(), "no address yet");
+        settings.server_url = "192.168.1.20".to_string();
+        assert!(settings.apply(&mut config).is_err(), "no model yet");
+        settings.server_model = "qwen3.8:27b".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct_target(), DirectTarget::MyServer);
+        assert_eq!(config.brain.server.base_url, "http://192.168.1.20:11434/v1");
+        let shown = Settings::from_config(&config);
+        assert_eq!(shown.brain, "my-server");
+        assert_eq!(shown.server_url, "http://192.168.1.20:11434/v1");
+
+        let mut settings = shown;
+        settings.brain = "openclaw".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(
+            config.brain.direct_target(),
+            DirectTarget::Agent(AgentPreset::Openclaw)
+        );
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.brain, "openclaw");
+        settings.agent_model = "main".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.agent.model, "openclaw/main");
+
+        // The plain model on this computer turns both off and keeps them.
+        let mut settings = Settings::from_config(&config);
+        settings.brain = "direct".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct_target(), DirectTarget::Model);
+        assert_eq!(config.brain.server.model, "qwen3.8:27b");
+        // Neither can stand in as the fallback.
+        let mut settings = Settings::from_config(&config);
+        settings.fallback = "my-server".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn the_test_button_shows_models_with_sizes() {
+        use alwaysbot_core::endpoints::ListedModel;
+        use alwaysbot_core::reach::Reach;
+        let found = server_found(alwaysbot_brain::myserver::ServerCheck {
+            base_url: "http://gpu-box:11434/v1".to_string(),
+            api: alwaysbot_brain::myserver::ServerApi::Ollama,
+            models: vec![ListedModel {
+                name: "qwen3.8:27b".to_string(),
+                size: Some(17_000_000_000),
+            }],
+            reach: Reach::MyServer,
+        });
+        assert_eq!(
+            found.summary,
+            "Ollama answers at http://gpu-box:11434/v1, 1 model. Answers will be labeled \"my server\"."
+        );
+        assert_eq!(found.models[0].label, "qwen3.8:27b (17.0 GB)");
     }
 
     #[test]

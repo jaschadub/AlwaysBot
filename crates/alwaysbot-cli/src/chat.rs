@@ -125,7 +125,7 @@ async fn say(
             | ReplyEvent::SheetText(_) => {}
         }
     }
-    if let Some(origin) = outcome.origin.filter(|o| o.left_this_computer()) {
+    if let Some(origin) = outcome.origin.filter(|o| o.worth_saying()) {
         println!("  (answered by {})", origin.label());
     }
     Ok(())

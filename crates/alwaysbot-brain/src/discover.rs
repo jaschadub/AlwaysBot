@@ -158,7 +158,7 @@ pub fn is_chat_model(name: &str) -> bool {
 }
 
 /// The models of an Ollama `/api/tags` answer.
-fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
+pub(crate) fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
     let models = listing["models"].as_array()?;
     Some(
         models
@@ -175,7 +175,7 @@ fn ollama_models(listing: &Value) -> Option<Vec<LocalModel>> {
 }
 
 /// The models of an OpenAI-style `/v1/models` answer.
-fn openai_models(listing: &Value) -> Option<Vec<LocalModel>> {
+pub(crate) fn openai_models(listing: &Value) -> Option<Vec<LocalModel>> {
     let models = listing["data"].as_array()?;
     Some(
         models

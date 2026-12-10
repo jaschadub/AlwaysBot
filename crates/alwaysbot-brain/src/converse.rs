@@ -30,7 +30,8 @@ pub struct TurnOutcome {
 }
 
 /// Told to a brain that gets only the question.
-const QUESTION_ONLY_NOTE: &str = "This message was sent to a service outside the user's own \
+pub(crate) const QUESTION_ONLY_NOTE: &str =
+    "This message was sent to a service outside the user's own \
      computers, so you were given only the question: not what you remember about the user, \
      their notes, where they are or your earlier conversation. If the question needs those, \
      say in one short sentence that you cannot see them right now.";

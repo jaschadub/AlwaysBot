@@ -178,6 +178,33 @@
             <input id="direct_model" type="text" />
             <button id="find_models" type="button" class="secondary">Find models on this computer…</button>
           </div>
+          <div id="server_row" hidden>
+            <label for="server_url">Your server's address</label>
+            <input id="server_url" type="text" spellcheck="false" placeholder="192.168.1.20 or gpu-box:11434" />
+            <button id="server_test" type="button" class="secondary">Test</button>
+            <p id="server_found" class="hint" role="status"></p>
+            <label for="server_model">Model on your server</label>
+            <select id="server_model"></select>
+            <p class="hint">
+              The microphone, speech recognition, the memory and the notes index stay on this
+              computer. Each message sends your server the bot's character, what it remembers,
+              the recent conversation and the note excerpts that match. When the server is away,
+              the chat says “Home GPU unavailable” and the model above, on this computer, answers.
+            </p>
+          </div>
+          <div id="agent_row" hidden>
+            <label for="agent_model">Agent</label>
+            <input id="agent_model" type="text" maxlength="100" spellcheck="false" />
+            <p class="hint" id="agent_hint"></p>
+            <p class="hint">
+              The agent acts with its own tools and permissions, outside Symbiont, so the
+              permissions on the Tools tab and asking first do not apply. It may send your words
+              to a cloud model or a web service, so its answers are labeled cloud. It gets the
+              bot's character, the conversation so far and your message, not what the bot
+              remembers or your notes. Its key is read from the environment or the Symbiont
+              project's .env, never saved here.
+            </p>
+          </div>
           <div id="claude_code_row" class="agent-model" hidden>
             <label for="claude_code_pick">Claude Code model</label>
             <select id="claude_code_pick"></select>
