@@ -150,6 +150,16 @@ fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path, index:
         if !vault.path.is_dir() {
             continue;
         }
+        let earlier = &vaults[..vaults.iter().position(|v| v == vault).unwrap_or(0)];
+        if let Some(notes::Overlap::Inside(outer) | notes::Overlap::Contains(outer)) =
+            notes::overlap(&vault.path, earlier)
+        {
+            report.note(&format!(
+                "{place}: overlaps {}, also connected; each note is searched once. \
+                 Remove one with `alwaysbot notes remove <folder>`",
+                outer.display()
+            ));
+        }
         let status = notes::index::status(index, std::slice::from_ref(vault));
         let status = status.as_ref().and_then(|all| all.first());
         let line = format!("{place}: {}", describe_index(status));
