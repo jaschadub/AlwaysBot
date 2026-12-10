@@ -124,6 +124,7 @@ pub fn program_for(exe: &Path) -> PathBuf {
 
 /// One argument of an `Exec` line, quoted as the desktop entry
 /// specification asks, with the string escape for backslashes applied.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn exec_argument(arg: &str) -> Result<String, String> {
     if arg.is_empty() || arg.chars().any(char::is_control) {
         return Err(format!(
