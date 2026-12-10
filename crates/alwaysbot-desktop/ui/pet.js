@@ -101,6 +101,21 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
+
+  // The song that plays, with the player's buttons, under the chat. The
+  // title is shown only; the engine keeps none of it.
+  const song = document.getElementById("song");
+  function showSong(event) {
+    song.hidden = !event.title;
+    document.getElementById("song-title").textContent = event.title;
+    document.getElementById("song-artist").textContent = event.artist ? `· ${event.artist}` : "";
+    document.getElementById("song-play").textContent = event.playing ? "⏸" : "▶";
+  }
+  for (const button of song.querySelectorAll("button[data-button]")) {
+    button.addEventListener("click", () => {
+      call("music_button", { button: button.dataset.button }).catch(() => {});
+    });
+  }
   // Source lines link to the user's notes; only those links open here.
   const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
 
@@ -619,6 +634,9 @@
         break;
       case "timers":
         timers.set(event.timers);
+        break;
+      case "now_playing":
+        showSong(event);
         break;
       case "envelope":
         envelopes.add(event);

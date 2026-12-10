@@ -51,8 +51,19 @@ pub fn folder_from(config_home: Option<&str>, home: Option<&Path>) -> Option<Pat
     }
 }
 
-/// The autostart folder for this user, from the environment.
+/// Why start at login is not offered on this system, when it is not.
+/// Only Linux desktops read XDG autostart entries; a Mac needs a
+/// LaunchAgent instead (not built yet).
+pub fn unsupported() -> Option<&'static str> {
+    (!cfg!(target_os = "linux")).then_some("start at login works on Linux only for now")
+}
+
+/// The autostart folder for this user, from the environment. `None` on
+/// systems that do not read XDG autostart entries.
 pub fn folder() -> Option<PathBuf> {
+    if unsupported().is_some() {
+        return None;
+    }
     let config_home = std::env::var("XDG_CONFIG_HOME").ok();
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)

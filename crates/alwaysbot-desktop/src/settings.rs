@@ -563,7 +563,9 @@ pub fn apply_autostart_in(folder: &Path, wanted: bool, program: &Path) -> Result
 /// AppImage it runs from).
 pub fn apply_autostart(wanted: bool) -> Result<bool, String> {
     let folder = alwaysbot_core::autostart::folder()
-        .ok_or("neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder")?;
+        .ok_or(alwaysbot_core::autostart::unsupported().unwrap_or(
+            "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
+        ))?;
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     apply_autostart_in(
         &folder,

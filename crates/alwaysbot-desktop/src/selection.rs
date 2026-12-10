@@ -40,6 +40,12 @@ const XSEL: Reader = Reader {
 /// The programs to try, in order: `wl-paste` on Wayland, `xclip` or
 /// `xsel` on X11 (and for X11 programs on Wayland).
 pub fn readers(wayland: bool) -> Vec<Reader> {
+    // Only Linux desktops have a primary selection these programs read; a
+    // Mac counterpart (the selection through the accessibility API) is not
+    // built yet.
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
     if wayland {
         vec![WL_PASTE, XCLIP, XSEL]
     } else {
@@ -65,6 +71,9 @@ impl Failed {
     /// What the user is told, with what to do.
     pub fn explain(&self, wayland: bool) -> String {
         match self {
+            Failed::NoProgram if !cfg!(target_os = "linux") => {
+                "Asking about selected text works on Linux only for now.".to_string()
+            }
             Failed::NoProgram if wayland => "To read selected text I need wl-paste: install \
                  it with `sudo apt install wl-clipboard`."
                 .to_string(),

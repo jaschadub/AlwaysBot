@@ -709,7 +709,9 @@ fn desktop_program() -> Result<PathBuf> {
 fn autostart(state: Option<&str>) -> Result<()> {
     use alwaysbot_core::autostart::{self, Status, HYPRLAND_LINE};
     let folder = autostart::folder()
-        .context("neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder")?;
+        .context(alwaysbot_core::autostart::unsupported().unwrap_or(
+            "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
+        ))?;
     let entry = folder.join(autostart::FILE_NAME);
     match state {
         Some("on") => {

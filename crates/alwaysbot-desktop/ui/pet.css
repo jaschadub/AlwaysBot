@@ -2456,3 +2456,40 @@ body.pet-page {
   right: auto;
   translate: -50% 0;
 }
+
+/* Now playing, under the chat: the song and the player's buttons. */
+#song {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 85%, var(--accent));
+  color: var(--text);
+  font-size: 12px;
+}
+#song[hidden] {
+  display: none;
+}
+#song .song-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#song-artist {
+  color: var(--dim);
+}
+#song button {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+}
+#song button:hover {
+  color: var(--accent);
+}
