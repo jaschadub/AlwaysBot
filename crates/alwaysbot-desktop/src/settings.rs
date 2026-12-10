@@ -85,6 +85,9 @@ pub struct Settings {
     #[serde(default)]
     pub share_now_playing: bool,
     pub hotkey: String,
+    /// The key that hands the selected text to the bot.
+    #[serde(default)]
+    pub selection_hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
     /// The pet's character pack.
@@ -787,6 +790,7 @@ impl Settings {
             share_now_playing: config.voice.share_now_playing,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
+            selection_hotkey: config.voice.selection_hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
             pet_activity: config.bot.pet_activity,
@@ -889,6 +893,7 @@ impl Settings {
         next.voice.share_now_playing = self.share_now_playing;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
+        next.voice.selection_hotkey = self.selection_hotkey.trim().to_string();
 
         next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
 
@@ -1052,6 +1057,7 @@ mod tests {
         settings.microphone = "plughw:CARD=Webcam,DEV=0".to_string();
         settings.piper_voice = "/voices/en_GB-alba-medium.onnx".to_string();
         settings.hotkey = String::new();
+        settings.selection_hotkey = " ctrl+alt+q ".to_string();
         settings.echo_cancel = false;
         settings.text_only = true;
         settings.talk_over = false;
@@ -1083,6 +1089,7 @@ mod tests {
             Some(PathBuf::from("/voices/en_GB-alba-medium.onnx"))
         );
         assert_eq!(config.voice.hotkey, "");
+        assert_eq!(config.voice.selection_hotkey, "ctrl+alt+q");
         assert!(!config.voice.echo_cancel);
         assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);

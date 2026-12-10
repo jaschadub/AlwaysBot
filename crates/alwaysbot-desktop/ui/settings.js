@@ -24,6 +24,7 @@
     "speakers",
     "language",
     "hotkey",
+    "selection_hotkey",
     "quiet_hours",
     "hearing_words",
     "permissions",

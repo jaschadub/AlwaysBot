@@ -350,6 +350,13 @@
             A new hotkey works after AlwaysBot is restarted. A key bound to
             <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
           </p>
+          <label for="selection_hotkey">Hotkey to ask about selected text</label>
+          <input id="selection_hotkey" type="text" placeholder="none" />
+          <p class="hint">
+            Select text in any window and press it: the bot catches the text and asks what to do
+            with it. Needs <code>wl-clipboard</code> on Wayland or <code>xclip</code> on X11. A key
+            bound to <code>alwaysbot-desktop --ask-selection</code> does the same.
+          </p>
           <p class="notice" id="hotkey_notice" hidden></p>
           </div>
         </fieldset>
