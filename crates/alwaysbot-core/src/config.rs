@@ -1303,9 +1303,19 @@ impl Config {
         Ok((config, unknown))
     }
 
-    /// Whether this is the first start: no configuration file yet.
+    /// Whether this is the first start: AlwaysBot has not been set up yet.
+    ///
+    /// Setting up (`alwaysbot init` or the welcome window) gives the bot its
+    /// birthday, `bot.born`. A file without one was written by a single
+    /// setting, such as `alwaysbot text-only on`, before that, so the
+    /// welcome window still opens and `init` still asks everything. A file
+    /// that cannot be read is not a first start; loading it says why.
     pub fn is_first_run(path: &Path) -> bool {
-        !path.exists()
+        match fs::read_to_string(path) {
+            Ok(text) => toml::from_str::<toml::Table>(&text)
+                .is_ok_and(|table| table.get("bot").and_then(|bot| bot.get("born")).is_none()),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        }
     }
 
     /// Turns text-only chat on or off in the configuration file at `path`,
@@ -1455,13 +1465,43 @@ mod tests {
         assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Symbiont);
         fs::write(&path, "[brain]\nkind = \"direct\"\n").unwrap();
         assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Direct);
-        assert!(!Config::is_first_run(&path));
 
         // A saved file always names its brain, so it loads as saved.
         let mut config = Config::default();
         config.brain.kind = BrainKind::Codex;
         config.save(&path).unwrap();
         assert_eq!(Config::load(&path).unwrap().brain.kind, BrainKind::Codex);
+    }
+
+    #[test]
+    fn a_setting_saved_before_setup_is_still_the_first_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        assert!(Config::is_first_run(&path));
+
+        // `alwaysbot text-only on` and the like, before `init`.
+        assert!(Config::save_text_only(&path, true).unwrap());
+        assert!(path.exists());
+        assert!(Config::is_first_run(&path));
+        assert!(
+            Config::load(&path).unwrap().voice.text_only,
+            "kept for setup"
+        );
+
+        // Setting up gives the bot its birthday.
+        let mut config = Config::load(&path).unwrap();
+        config.bot.born = NaiveDate::from_ymd_opt(2026, 12, 10);
+        config.save(&path).unwrap();
+        assert!(!Config::is_first_run(&path));
+        assert!(Config::save_text_only(&path, false).unwrap());
+        assert!(
+            !Config::is_first_run(&path),
+            "later settings keep it set up"
+        );
+
+        // A broken file is not a first start: loading it says what is wrong.
+        fs::write(&path, "[bot\n").unwrap();
+        assert!(!Config::is_first_run(&path));
     }
 
     #[test]
