@@ -124,7 +124,13 @@ pub async fn take_turn_with(
 
     if let Some(command) = commands::parse(user_text) {
         let cleared = match command {
-            Command::Clear => memory.clear_conversation()?,
+            Command::Clear => {
+                // Links pasted before the clear may no longer be opened.
+                if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+                    alwaysbot_core::links::forget_user_links(&paths);
+                }
+                memory.clear_conversation()?
+            }
             Command::Private => {
                 let on = !memory.private()?;
                 memory.set_private(on)?;
@@ -187,6 +193,13 @@ pub async fn take_turn_with(
         }
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
+        }
+        // The page reader may open links the user sent; only the addresses
+        // are kept, for a few hours, and nothing in a private conversation.
+        if !private {
+            if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+                alwaysbot_core::links::note_user_links(&paths, user_text);
+            }
         }
         let reminders = alwaysbot_core::paths::Paths::discover()
             .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))

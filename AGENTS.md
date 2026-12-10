@@ -326,7 +326,14 @@ Check current model listings before changing the default; they move fast.
   narrow as the tool needs: one origin, one method, one path prefix, listed
   query keys, small limits. Never add a tool that takes a URL or host as an
   argument, never put a key in a manifest, and keep private addresses behind
-  the explicit `--local`. Check manifests with `symbi tools validate` (as a
+  the explicit `--local`. The one exception is `read_page`
+  (`alwaysbot search reader on`): it reaches only the loopback lookup helper
+  (`alwaysbot-cli/src/lookup.rs`), which opens only links from the user's
+  messages or search results (`alwaysbot-core/src/links.rs`), public
+  addresses only, checked again after every redirect. Search providers
+  (`alwaysbot-core/src/web.rs`) are ordinary one-origin manifests; Symbiont
+  3.0 gives command tools no network under `[outbound]`, which is why the
+  reader and the `agent` provider go through the helper. Check manifests with `symbi tools validate` (as a
   non-root user; root fails Symbiont's Landlock check).
 - Asking first: Symbiont holds a tool call whose manifest has
   `human_approval = true` and serves the waiting calls at

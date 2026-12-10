@@ -187,7 +187,7 @@ fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path, index:
     }
 }
 
-fn installed(program: &str) -> bool {
+pub(crate) fn installed(program: &str) -> bool {
     Command::new(program)
         .arg("--version")
         .stdin(Stdio::null())
@@ -824,6 +824,15 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
 
     println!("Notes");
     check_notes(&mut report, config, &paths.symbiont(), &paths.notes_index());
+
+    println!("Web lookups");
+    for (level, line) in crate::search::findings(paths, config).await {
+        match level {
+            crate::search::Level::Ok => report.ok(&line),
+            crate::search::Level::Note => report.note(&line),
+            crate::search::Level::Warn => report.warn(&line),
+        }
+    }
 
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either. Each

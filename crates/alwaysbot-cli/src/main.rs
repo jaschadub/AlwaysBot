@@ -7,9 +7,11 @@ mod doctor;
 mod echotest;
 mod face;
 mod hearbench;
+mod lookup;
 mod paths;
 mod runtime;
 mod scaffold;
+mod search;
 mod server;
 mod setup;
 mod tools;
@@ -222,6 +224,11 @@ enum Command {
     Tools {
         #[command(subcommand)]
         action: ToolsAction,
+    },
+    /// Look things up on the web: choose a search provider, turn the page reader on
+    Search {
+        #[command(subcommand)]
+        action: SearchAction,
     },
     /// Tool calls that wait for your yes or no: list, allow or deny them
     Approvals {
@@ -532,6 +539,33 @@ enum ToolsAction {
     },
     /// Remove a tool and what it was allowed to reach
     Remove { name: String },
+}
+
+#[derive(Subcommand)]
+enum SearchAction {
+    /// Choose who answers the bot's web searches: searxng, brave, tavily,
+    /// ollama, agent (Claude Code with only its web tools) or off
+    Use {
+        provider: alwaysbot_core::web::Provider,
+        /// Where your SearXNG answers (default http://127.0.0.1:8888)
+        #[arg(long)]
+        url: Option<String>,
+        /// NAME of the environment variable with the provider's key
+        /// (default BRAVE_API_KEY, TAVILY_API_KEY or OLLAMA_API_KEY)
+        #[arg(long, value_name = "NAME")]
+        key_env: Option<String>,
+    },
+    /// Let the bot read web pages you send it or that a search found
+    Reader { state: OnOff },
+    /// Show how web lookups are set up and whether they work
+    Status,
+    /// Run the helper behind the page reader and the agent provider
+    /// (`alwaysbot symbiont up` starts it by itself)
+    Serve {
+        /// Stop when the program that started it ends
+        #[arg(long, hide = true)]
+        with_parent: bool,
+    },
 }
 
 fn ask(question: &str, default: &str) -> Result<String> {
@@ -1506,6 +1540,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         },
         Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
+        Command::Search { action } => match action {
+            SearchAction::Use {
+                provider,
+                url,
+                key_env,
+            } => search::use_provider(&paths, config, provider, url, key_env)?,
+            SearchAction::Reader { state } => search::reader(&paths, config, state == OnOff::On)?,
+            SearchAction::Status => search::status(&paths, &config).await,
+            SearchAction::Serve { with_parent } => {
+                lookup::serve(&paths, &config, with_parent).await?
+            }
+        },
         Command::Approvals { action } => approvals(&config, action).await?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
