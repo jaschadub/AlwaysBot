@@ -422,12 +422,15 @@ pub(crate) fn manifest_path(project: &Path, name: &str) -> PathBuf {
 
 pub(crate) fn read_project(project: &Path) -> Result<DocumentMut> {
     let path = project.join("symbiont.toml");
-    let text = fs::read_to_string(&path).with_context(|| {
-        format!(
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        // The message says it all; the system's "No such file" adds nothing.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
             "no Symbiont project at {}; run `alwaysbot symbiont init` first",
             project.display()
-        )
-    })?;
+        ),
+        Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
+    };
     text.parse::<DocumentMut>()
         .with_context(|| format!("{} is not valid TOML", path.display()))
 }

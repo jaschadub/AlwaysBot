@@ -66,7 +66,8 @@ pub async fn download(paths: &Paths, config: &Config) -> Result<()> {
     if install == Install::Other {
         println!(
             "Get the new version from its release page: {}\n\
-             See docs/install.md (\"Checking a download\") to check it before installing.",
+             See https://docs.alwaysbot.org/install/#checking-a-download to check it before \
+             installing.",
             release.page
         );
         return Ok(());

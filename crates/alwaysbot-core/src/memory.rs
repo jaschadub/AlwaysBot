@@ -8,13 +8,40 @@ use rusqlite::{params, Connection};
 
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
+    // Not a `source`: the text of the SQLite error is already in the
+    // message, and chained it would be said two more times.
     #[error("memory database error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
+    Sqlite(rusqlite::Error),
+    /// The file is there but is not a memory database SQLite can read.
+    #[error(
+        "the memory file {path} is damaged or is not a memory database. Move it aside \
+         (rename it, say to memory.db.damaged) and AlwaysBot starts a new one; then \
+         `alwaysbot restore <file>` puts back a backup, if you have one"
+    )]
+    Damaged { path: String },
     #[error("could not create {path}: {source}")]
     Io {
         path: String,
         source: std::io::Error,
     },
+}
+
+impl From<rusqlite::Error> for MemoryError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Sqlite(e)
+    }
+}
+
+/// Whether SQLite found the file not to be a database it can read.
+fn is_damaged(e: &MemoryError) -> bool {
+    matches!(
+        e,
+        MemoryError::Sqlite(rusqlite::Error::SqliteFailure(failure, _))
+            if matches!(
+                failure.code,
+                rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+            )
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -231,7 +258,18 @@ impl Memory {
                 source,
             })?;
         }
-        let mut memory = Self::init(Connection::open(path)?)?;
+        let mut memory = Connection::open(path)
+            .map_err(MemoryError::from)
+            .and_then(Self::init)
+            .map_err(|e| {
+                if is_damaged(&e) {
+                    MemoryError::Damaged {
+                        path: path.display().to_string(),
+                    }
+                } else {
+                    e
+                }
+            })?;
         memory.folder = path.parent().map(Path::to_path_buf);
         Ok(memory)
     }
@@ -639,6 +677,25 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_memory_file_is_named_once_with_what_to_do() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory.db");
+        std::fs::write(
+            &path,
+            "this is not a database, just some words in a file\n".repeat(200),
+        )
+        .unwrap();
+        let Err(error) = Memory::open(&path) else {
+            panic!("a damaged file does not open");
+        };
+        assert!(matches!(error, MemoryError::Damaged { .. }), "{error:?}");
+        assert!(std::error::Error::source(&error).is_none());
+        let text = error.to_string();
+        assert_eq!(text.matches("not a").count(), 1, "{text}");
+        assert!(text.contains("Move it aside"), "{text}");
+    }
 
     #[test]
     fn clearing_the_conversation_keeps_facts_and_summaries() {

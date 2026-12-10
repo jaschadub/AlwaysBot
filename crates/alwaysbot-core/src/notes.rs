@@ -8,6 +8,7 @@
 //! sessions are appended as plain Markdown inside one folder of the vault, so
 //! they show up in the user's own tools and stay editable by hand.
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -145,6 +146,44 @@ fn note_files(root: &Path) -> (Vec<NoteFile>, bool) {
         }
     }
     (files, false)
+}
+
+/// How a folder relates to a vault that is already connected.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Overlap {
+    /// The folder is inside this connected vault, so its notes are already
+    /// searched.
+    Inside(PathBuf),
+    /// The folder holds this connected vault.
+    Contains(PathBuf),
+}
+
+/// A folder's real location, or the path as given when it cannot be
+/// resolved (it is gone, say).
+fn real(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The first connected vault that `folder` is inside of, or else the first
+/// one it contains, compared by real location. The same folder is no
+/// overlap: connecting it again only changes its settings.
+pub fn overlap(folder: &Path, vaults: &[Vault]) -> Option<Overlap> {
+    let folder = real(folder);
+    let others: Vec<(PathBuf, PathBuf)> = vaults
+        .iter()
+        .map(|vault| (vault.path.clone(), real(&vault.path)))
+        .filter(|(_, real)| *real != folder)
+        .collect();
+    others
+        .iter()
+        .find(|(_, real)| folder.starts_with(real))
+        .map(|(path, _)| Overlap::Inside(path.clone()))
+        .or_else(|| {
+            others
+                .iter()
+                .find(|(_, real)| real.starts_with(&folder))
+                .map(|(path, _)| Overlap::Contains(path.clone()))
+        })
 }
 
 /// Whether a vault's folder can be read, and how many notes it holds.
@@ -424,13 +463,28 @@ pub fn look_up_in(
         let _ = open.forget_vanished(&vaults.iter().map(|v| v.path.clone()).collect::<Vec<_>>());
     }
 
+    // A folder connected inside another one (or the same folder under two
+    // names) would see the same notes twice: each note counts once, for the
+    // first vault that holds it. The bot's own folder of every vault stays
+    // out, also when another vault holds it.
+    let own_folders: Vec<PathBuf> = vaults
+        .iter()
+        .map(|vault| real(&vault.path).join(BOT_FOLDER))
+        .collect();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+
     let mut found: Vec<(usize, Excerpt)> = Vec::new();
     for vault in vaults {
         if fs::read_dir(&vault.path).is_err() {
             continue;
         }
         shelf.readable += 1;
-        let (files, capped) = note_files(&vault.path);
+        let (mut files, capped) = note_files(&vault.path);
+        let root = real(&vault.path);
+        files.retain(|file| {
+            let at = root.join(file.path.strip_prefix(&vault.path).unwrap_or(&file.path));
+            !own_folders.iter().any(|own| at.starts_with(own)) && seen.insert(at)
+        });
         shelf.notes += files.len();
         shelf.capped |= capped;
         if recent > 0 {
@@ -975,6 +1029,71 @@ mod tests {
             write: false,
         };
         assert_eq!(access(&missing), Access::Missing);
+    }
+
+    #[test]
+    fn a_folder_inside_another_vault_does_not_count_its_notes_twice() {
+        let (dir, outer) = vault(false);
+        note(&outer, "bread recipes.md", "sourdough starter");
+        note(&outer, "sub dir/bread recipes.md", "more sourdough");
+        note(
+            &outer,
+            "sub dir/AlwaysBot/Memory.md",
+            "- sourdough (2026-12-07)",
+        );
+        note(&outer, "plain.md", "nothing here");
+        // The same folder under a second name, and one inside it.
+        let inner = Vault {
+            path: dir.path().join("sub dir/../sub dir"),
+            write: true,
+        };
+        let index_dir = tempfile::tempdir().unwrap();
+        let index = index_dir.path().join("notes.db");
+        for index in [None, Some(index.as_path())] {
+            for vaults in [
+                vec![outer.clone(), inner.clone()],
+                vec![inner.clone(), outer.clone()],
+            ] {
+                let found = look_up_in(index, &vaults, "sourdough", 5, 200, 10);
+                assert_eq!(found.shelf.notes, 3, "{vaults:?}");
+                assert_eq!(found.shelf.recent.len(), 3);
+                assert_eq!(found.excerpts.len(), 2, "{:?}", found.excerpts);
+                let mut real_paths: Vec<PathBuf> = found
+                    .excerpts
+                    .iter()
+                    .map(|e| fs::canonicalize(e.vault.join(&e.path)).unwrap())
+                    .collect();
+                real_paths.dedup();
+                assert_eq!(real_paths.len(), 2);
+            }
+        }
+    }
+
+    #[test]
+    fn overlapping_folders_are_found_by_real_location() {
+        let (dir, outer) = vault(false);
+        fs::create_dir_all(dir.path().join("sub dir/deeper")).unwrap();
+        fs::create_dir_all(dir.path().join("subway")).unwrap();
+        let vaults = std::slice::from_ref(&outer);
+        assert_eq!(
+            overlap(&dir.path().join("sub dir/../sub dir"), vaults),
+            Some(Overlap::Inside(outer.path.clone()))
+        );
+        // Same folder: no overlap; a sibling with a longer name neither.
+        assert_eq!(overlap(&dir.path().join("."), vaults), None);
+        let inner = [Vault {
+            path: dir.path().join("sub dir"),
+            write: false,
+        }];
+        assert_eq!(overlap(&dir.path().join("subway"), &inner), None);
+        assert_eq!(
+            overlap(dir.path(), &inner),
+            Some(Overlap::Contains(inner[0].path.clone()))
+        );
+        assert_eq!(
+            overlap(&dir.path().join("sub dir/deeper"), &inner),
+            Some(Overlap::Inside(inner[0].path.clone()))
+        );
     }
 
     #[test]

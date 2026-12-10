@@ -158,6 +158,9 @@ impl Session<'_> {
             return self.reply_started(may_speak);
         }
         let speech = &self.speech;
+        // The sheet is printed as it streams in; its last line is ended
+        // once the reply is done.
+        let sheet_mid_line = std::cell::Cell::new(false);
         // A vault connected or a model chosen while listening counts from
         // now on.
         let config = self.config.with_live_changes(&self.paths.config());
@@ -180,9 +183,11 @@ impl Session<'_> {
                 ReplyEvent::Shown(line) => println!("  {}", crate::term::clean(line)),
                 ReplyEvent::Mood(mood) => println!("  ({mood})"),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
-                ReplyEvent::Move(what) => {
+                // Only a move the character has is claimed.
+                ReplyEvent::Move(what) if config.bot.moves.contains(what) => {
                     println!("  *{name} does a {}*", crate::term::clean(what))
                 }
+                ReplyEvent::Move(_) => {}
                 ReplyEvent::Remember(fact) => {
                     println!("  (remembered: {})", crate::term::clean(fact))
                 }
@@ -199,10 +204,20 @@ impl Session<'_> {
                 ReplyEvent::Sheet(title) => {
                     println!("  [Info Sheet: {}]", crate::term::clean(title))
                 }
-                ReplyEvent::SheetText(text) => print!("{}", crate::term::clean(text)),
+                ReplyEvent::SheetText(text) => {
+                    let text = crate::term::clean(text);
+                    if !text.is_empty() {
+                        print!("{text}");
+                        let _ = std::io::Write::flush(&mut std::io::stdout());
+                        sheet_mid_line.set(!text.ends_with('\n'));
+                    }
+                }
             },
         )
         .await;
+        if sheet_mid_line.get() {
+            println!();
+        }
 
         match result {
             Ok(outcome) => {
@@ -509,6 +524,11 @@ pub fn mic_test(paths: &Paths, config: &Config, wait: f32) -> Result<()> {
     use alwaysbot_audio::miccheck::{listen_once, Heard};
     use std::sync::atomic::AtomicBool;
 
+    // A missing model is said before asking the user to speak.
+    let readiness = VoiceReadiness::from_parts(paths, config, Err(String::new()));
+    if let Err(missing) = readiness.hearing {
+        bail!("{missing}");
+    }
     println!("Getting the speech recognition ready...");
     println!(
         "Say something, such as \"what's the weather tomorrow\". Speech has to reach the | mark."
@@ -518,10 +538,19 @@ pub fn mic_test(paths: &Paths, config: &Config, wait: f32) -> Result<()> {
         print!("\r  mic [{}]", meter_line(level, mark, 40));
         let _ = std::io::stdout().flush();
     })
-    .context(
-        "the microphone test could not run (if AlwaysBot's face is running, it may hold the \
-         microphone: use the test in its settings, under Voice, or quit it first)",
-    )?;
+    .map_err(|e| {
+        let device = matches!(e, alwaysbot_audio::AudioError::Device(_));
+        let e = anyhow::Error::new(e);
+        if device {
+            e.context(
+                "the microphone test could not run (if AlwaysBot's face is running, it may \
+                 hold the microphone: use the test in its settings, under Voice, or quit it \
+                 first)",
+            )
+        } else {
+            e.context("the microphone test could not run")
+        }
+    })?;
     println!();
     match heard {
         Heard::Text(text) if text.is_empty() => {

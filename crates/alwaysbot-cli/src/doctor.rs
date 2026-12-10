@@ -150,6 +150,16 @@ fn check_notes(report: &mut Report, config: &Config, symbiont_dir: &Path, index:
         if !vault.path.is_dir() {
             continue;
         }
+        let earlier = &vaults[..vaults.iter().position(|v| v == vault).unwrap_or(0)];
+        if let Some(notes::Overlap::Inside(outer) | notes::Overlap::Contains(outer)) =
+            notes::overlap(&vault.path, earlier)
+        {
+            report.note(&format!(
+                "{place}: overlaps {}, also connected; each note is searched once. \
+                 Remove one with `alwaysbot notes remove <folder>`",
+                outer.display()
+            ));
+        }
         let status = notes::index::status(index, std::slice::from_ref(vault));
         let status = status.as_ref().and_then(|all| all.first());
         let line = format!("{place}: {}", describe_index(status));
@@ -789,11 +799,16 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     let mut report = Report::default();
 
     println!("Files in {}", paths.home.display());
-    if paths.config().exists() {
-        report.ok(&format!("configuration for \"{}\"", config.bot.name));
-    } else {
+    if !paths.config().exists() {
         report.note("no configuration yet (defaults are in use); start AlwaysBot to get the welcome window, \
              or run `alwaysbot init`");
+    } else if Config::is_first_run(&paths.config()) {
+        report.note(
+            "not set up yet (a few settings are saved, defaults for the rest); start AlwaysBot \
+             to get the welcome window, or run `alwaysbot init`",
+        );
+    } else {
+        report.ok(&format!("configuration for \"{}\"", config.bot.name));
     }
     for key in unknown {
         report.warn(&unknown_setting(key));

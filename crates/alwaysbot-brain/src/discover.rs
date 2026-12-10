@@ -280,6 +280,26 @@ pub const OLLAMA_INSTALL: &str = "curl -fsSL https://ollama.com/install.sh | sh"
 #[cfg(target_os = "macos")]
 pub const OLLAMA_INSTALL: &str = "brew install ollama";
 
+/// The terminal command that installs Ollama here, if there is one: on a
+/// Mac only when Homebrew is installed. Without one, Ollama comes from
+/// [`OLLAMA_DOWNLOAD_PAGE`].
+pub fn ollama_install_command() -> Option<&'static str> {
+    #[cfg(target_os = "macos")]
+    {
+        // An app started from the Dock has a short PATH; Homebrew lives in
+        // one of these.
+        let brew = on_path("brew")
+            || ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
+                .iter()
+                .any(|path| Path::new(path).is_file());
+        brew.then_some(OLLAMA_INSTALL)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(OLLAMA_INSTALL)
+    }
+}
+
 /// How to start an Ollama that is installed but not running.
 #[cfg(not(target_os = "macos"))]
 pub const OLLAMA_START: &str = "`systemctl start ollama` (or `ollama serve`)";

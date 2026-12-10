@@ -126,16 +126,27 @@ fn missing_lines(step: &NextStep) -> (Vec<String>, &'static str) {
         ),
         NextStep::InstallOllama { download } => (
             vec![
-                format!(
-                    "No model server found on this computer. Install Ollama: `{}`",
-                    discover::OLLAMA_INSTALL
-                ),
+                install_line(discover::ollama_install_command()),
                 format!(
                     "Then download a model ({}, {}): `ollama pull {}`",
                     download.label, download.about, download.model
                 ),
             ],
             download.model,
+        ),
+    }
+}
+
+/// How to install Ollama: the terminal command when there is one, or else
+/// its download page.
+fn install_line(command: Option<&str>) -> String {
+    match command {
+        Some(command) => {
+            format!("No model server found on this computer. Install Ollama: `{command}`")
+        }
+        None => format!(
+            "No model server found on this computer. Install Ollama from {}",
+            discover::OLLAMA_DOWNLOAD_PAGE
         ),
     }
 }
@@ -195,5 +206,13 @@ mod tests {
             download: DOWNLOADS[0],
         });
         assert!(lines[0].contains(discover::OLLAMA_START));
+    }
+
+    #[test]
+    fn without_an_install_command_the_download_page_is_given() {
+        assert!(install_line(Some("brew install ollama")).contains("`brew install ollama`"));
+        let line = install_line(None);
+        assert!(line.contains("https://ollama.com/download"), "{line}");
+        assert!(!line.contains('`'), "{line}");
     }
 }

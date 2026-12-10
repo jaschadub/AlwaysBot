@@ -6,5 +6,8 @@
   <string>AlwaysBot listens for its name and for what you say to it. What it hears stays on this Mac unless you choose a brain that runs elsewhere.</string>
   <key>LSUIElement</key>
   <true/>
+  <!-- The bundler's template asks for Carbon, which this app does not use. -->
+  <key>LSRequiresCarbon</key>
+  <false/>
 </dict>
 </plist>
