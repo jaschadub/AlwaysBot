@@ -405,3 +405,26 @@ pub fn memory() -> Option<(f64, f64)> {
         .map_or(0.0, |s| (s.used as f64 / s.total as f64).clamp(0.0, 1.0));
     Some((memory, swap))
 }
+
+// ------------------------------------------------------------- window level
+
+/// `NSStatusWindowLevel`: above the Dock (20) and ordinary floating
+/// windows (3), below menus, alerts and the screen saver.
+const ABOVE_DOCK: isize = 25;
+
+/// Puts a window above the Dock, so a pet on the screen's bottom edge stays
+/// in sight and can be clicked when an auto-hiding Dock slides up over it.
+/// `ns_window` is the window's `NSWindow`, as the window toolkit hands it
+/// out. Call it on the main thread.
+pub fn float_above_dock(ns_window: *mut std::ffi::c_void) -> Result<(), String> {
+    if ns_window.is_null() {
+        return Err("the window has no NSWindow".to_string());
+    }
+    // SAFETY: the pointer is a live NSWindow from the window toolkit, and
+    // `setLevel:` takes an NSInteger and returns nothing.
+    unsafe {
+        let window = &*(ns_window as *const objc2::runtime::AnyObject);
+        let _: () = objc2::msg_send![window, setLevel: ABOVE_DOCK];
+    }
+    Ok(())
+}

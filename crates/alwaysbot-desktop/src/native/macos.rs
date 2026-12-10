@@ -116,11 +116,15 @@ fn watch() {
     }
 }
 
-/// Keeps the pet's window above the others and on every desktop space.
+/// Keeps the pet's window above the others, the Dock included, and on
+/// every desktop space. Above the Dock because with the Dock hidden the
+/// pet walks on the screen's bottom edge, where the Dock slides up over it.
 pub fn make_overlay(window: &WebviewWindow, _wayland: bool) -> Result<(), String> {
     window
         .set_visible_on_all_workspaces(true)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let ns_window = window.ns_window().map_err(|e| e.to_string())?;
+    alwaysbot_layer::macos::float_above_dock(ns_window)
 }
 
 /// Keeps the app out of the Dock and the app switcher: it lives in the menu

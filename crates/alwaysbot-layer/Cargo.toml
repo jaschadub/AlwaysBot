@@ -18,6 +18,8 @@ libloading = "0.8"
 # Where the other windows are on a Mac, from Core Graphics.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString"] }
+# Raises the pet's window above the Dock.
+objc2 = "0.6"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow", "CGEvent", "CGEventSource", "CGEventTypes"] }
 
 # The one crate that may use `unsafe`: it calls into the gtk-layer-shell C
