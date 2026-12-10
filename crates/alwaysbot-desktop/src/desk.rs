@@ -176,6 +176,7 @@ impl Desk for Hyprland {
 /// Where the pointer is on Hyprland, in its own layout's pixels; `None`
 /// on any other desktop. The morning brief watches it to know the user is
 /// back at the computer.
+#[cfg(target_os = "linux")]
 pub fn hyprland_pointer() -> Option<(f64, f64)> {
     let text = Hyprland::find()?.ask("j/cursorpos").ok()?;
     let at: Value = serde_json::from_str(&text).ok()?;

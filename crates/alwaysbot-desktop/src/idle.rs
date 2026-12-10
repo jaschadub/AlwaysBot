@@ -52,6 +52,7 @@ impl Watch {
             .store(if idle { IDLE } else { ACTIVE }, Ordering::Relaxed);
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn forget(&self) {
         self.0.store(UNKNOWN, Ordering::Relaxed);
     }
