@@ -80,10 +80,14 @@ pub struct BotConfig {
     #[serde(skip_serializing_if = "is_on")]
     pub pet_surprises: bool,
     /// Big stunts that take the pet across the screen: swinging on a rope,
-    /// being thrown into the side of the screen. Left out of the file while
-    /// on.
+    /// being thrown into the side of the screen, planting a flag up windows that form steps, the cannon, the
+    /// zip line and the balloon ride. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
+    /// Very rarely, another of the user's characters walks in, they wave,
+    /// and it walks off again. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_visitors: bool,
     /// The pet appears in a puff of smoke when it starts and vanishes in
     /// one when the app quits, like a magician's act. Left out of the file
     /// while on.
@@ -171,6 +175,7 @@ impl Default for BotConfig {
             pet_activity: 3,
             pet_surprises: true,
             pet_stunts: true,
+            pet_visitors: true,
             pet_puff: true,
             pet_sweat: true,
             pet_music: true,
@@ -1488,9 +1493,10 @@ mod tests {
     #[test]
     fn pet_extras_are_on_and_left_out_of_the_file_unless_turned_off() {
         let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
-        assert!(config.bot.pet_surprises && config.bot.pet_stunts);
+        assert!(config.bot.pet_surprises && config.bot.pet_stunts && config.bot.pet_visitors);
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(!text.contains("pet_surprises") && !text.contains("pet_stunts"));
+        assert!(!text.contains("pet_visitors"));
 
         let mut config = config;
         config.bot.pet_stunts = false;

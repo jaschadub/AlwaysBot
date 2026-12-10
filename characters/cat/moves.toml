@@ -4,6 +4,11 @@
 # starts and ends at rest. Turns are degrees, clockwise for the character
 # facing right. Versions of AlwaysBot from before moves ignore this file.
 
+# A kitten: it trots a little quicker than most and loves to show off.
+[traits]
+walk_speed = 1.15
+show_off = 1.3
+
 # Wiggles, crouches and pounces at something only it can see.
 [[moves]]
 name = "pounce"
@@ -81,3 +86,136 @@ parts.head = { turn = 16, move = [10, 12] }
 parts.tail = { turn = -50 }
 parts.ear-left = { turn = -10 }
 parts.ear-right = { turn = 10 }
+
+# Grooms: holds a paw out beside its chin, where the big head does not
+# hide it, and gives it a few licks with the head tilted down to it.
+[[moves]]
+name = "groom"
+seconds = 2.4
+moods = ["confused"]
+
+[[moves.poses]]
+at = 0.08
+parts.head = { turn = -2 }
+parts.arm-left = { turn = 60, move = [-1, 0] }
+parts.tail = { turn = -6 }
+
+[[moves.poses]]
+at = 0.16
+ease = "out"
+parts.head = { turn = -4, move = [-1, 0] }
+parts.arm-left = { turn = 92, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = 0 }
+
+[[moves.poses]]
+at = 0.3
+parts.head = { turn = -7, move = [-2, 1] }
+parts.arm-left = { turn = 104, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = -12 }
+
+[[moves.poses]]
+at = 0.42
+parts.head = { turn = -4, move = [-1, 0] }
+parts.arm-left = { turn = 96, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = -12 }
+
+[[moves.poses]]
+at = 0.54
+parts.head = { turn = -7, move = [-2, 1] }
+parts.arm-left = { turn = 104, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = -12 }
+
+[[moves.poses]]
+at = 0.66
+parts.head = { turn = -4, move = [-1, 0] }
+parts.arm-left = { turn = 96, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = -12 }
+
+[[moves.poses]]
+at = 0.78
+parts.head = { turn = -7, move = [-2, 1] }
+parts.arm-left = { turn = 104, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = -12 }
+
+[[moves.poses]]
+at = 0.88
+ease = "linear"
+parts.head = { turn = -4, move = [-1, 0] }
+parts.arm-left = { turn = 92, move = [-5, -1] }
+parts.ear-left = { turn = -8 }
+parts.ear-right = { turn = 6 }
+parts.tail = { turn = 0 }
+
+# Spots its own tail and spins round after it, twice, then sits up as if
+# nothing happened. Flipping the body left and right reads as a spin.
+[[moves]]
+name = "tail-chase"
+seconds = 2.2
+moods = ["happy"]
+
+[[moves.poses]]
+at = 0.12
+parts.head = { turn = 10, move = [2, 1] }
+parts.tail = { turn = 18 }
+parts.ear-left = { turn = 10 }
+parts.ear-right = { turn = 10 }
+
+[[moves.poses]]
+at = 0.22
+ease = "in"
+body = { move = [0, 2], scale = [1.04, 0.94] }
+parts.head = { turn = 10, move = [2, 1] }
+parts.tail = { turn = 22 }
+parts.ear-left = { turn = 10 }
+parts.ear-right = { turn = 10 }
+
+[[moves.poses]]
+at = 0.36
+ease = "linear"
+body = { move = [0, -6], scale = [-1, 1] }
+parts.head = { turn = 10, move = [2, 1] }
+parts.tail = { turn = 28 }
+parts.arm-left = { turn = -40 }
+parts.arm-right = { turn = -50 }
+
+[[moves.poses]]
+at = 0.5
+ease = "linear"
+body = { move = [0, 0], scale = [1, 1] }
+parts.head = { turn = 10, move = [2, 1] }
+parts.tail = { turn = 22 }
+parts.arm-left = { turn = -30 }
+parts.arm-right = { turn = -40 }
+
+[[moves.poses]]
+at = 0.64
+ease = "linear"
+body = { move = [0, -6], scale = [-1, 1] }
+parts.head = { turn = 10, move = [2, 1] }
+parts.tail = { turn = 28 }
+parts.arm-left = { turn = -40 }
+parts.arm-right = { turn = -50 }
+
+[[moves.poses]]
+at = 0.78
+ease = "out"
+body = { move = [0, 0], scale = [1, 1] }
+parts.head = { turn = 10, move = [2, 1] }
+parts.tail = { turn = 18 }
+
+[[moves.poses]]
+at = 0.9
+parts.head = { turn = -4 }
+parts.tail = { turn = -10 }

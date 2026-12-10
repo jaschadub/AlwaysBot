@@ -102,10 +102,21 @@ pub enum Trick {
     /// The pet shows how it sweats when the computer works hard. Easter
     /// egg only.
     Sweat,
+    /// The pet's big stunts (`roam::big`), easter eggs only like the swing:
+    /// hopping up windows that form steps to plant a flag,
+    Stairs,
+    /// firing itself out of a cannon,
+    Cannon,
+    /// sliding down a zip line between two windows,
+    Zipline,
+    /// floating up on a balloon,
+    Balloon,
+    /// and a visit from another of the user's characters.
+    Visit,
 }
 
 impl Trick {
-    pub const ALL: [Trick; 9] = [
+    pub const ALL: [Trick; 14] = [
         Trick::Spin,
         Trick::Wiggle,
         Trick::Wink,
@@ -115,6 +126,11 @@ impl Trick {
         Trick::Dizzy,
         Trick::Knock,
         Trick::Sweat,
+        Trick::Stairs,
+        Trick::Cannon,
+        Trick::Zipline,
+        Trick::Balloon,
+        Trick::Visit,
     ];
 
     /// The tricks a brain may ask for.
@@ -137,6 +153,11 @@ impl Trick {
             Trick::Dizzy => "dizzy",
             Trick::Knock => "knock",
             Trick::Sweat => "sweat",
+            Trick::Stairs => "stairs",
+            Trick::Cannon => "cannon",
+            Trick::Zipline => "zipline",
+            Trick::Balloon => "balloon",
+            Trick::Visit => "visit",
         }
     }
 }

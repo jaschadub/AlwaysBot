@@ -836,6 +836,8 @@ fn main() {
             app.state::<PetLink>()
                 .tell(pet::told(&pack, config.bot.pet_size));
             app.state::<PetLink>()
+                .tell(pet::guests(&paths, &pack, config.bot.pet_size));
+            app.state::<PetLink>()
                 .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
             app.state::<PetLink>()
                 .tell(Input::Extras(pet_extras(&config)));
@@ -996,6 +998,7 @@ fn pet_extras(config: &Config) -> Extras {
     Extras {
         surprises: config.bot.pet_surprises,
         stunts: config.bot.pet_stunts,
+        visitors: config.bot.pet_visitors,
         sweat: config.bot.pet_sweat,
     }
 }

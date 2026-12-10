@@ -157,6 +157,36 @@ about fast with the pet on it is a fun ride, and on an empty desktop it runs
 laps. The livelier the pet, the more often these happen; the calmest pet
 never swings.
 
+The rope swing has company. When nothing else is going on, the pet now and
+then picks whichever of these fits where it is:
+
+- **Flag on the top step.** Where windows form steps, it hops up them one
+  after another and plants a little flag on the highest, with a ta-da. The
+  flag stays while the pet is near it. Ask with "plant a flag" or "climb the
+  stairs".
+- **Cannon.** A cannon rolls in behind it, it hops into the mouth, the fuse
+  burns, and it is fired across the screen in a puff of smoke, landing with
+  a ta-da. Ask with "human cannonball" or "fire the cannon".
+- **Zip line.** From a window top with a lower window across from it, it
+  plants a pole, flings a line to the other window and slides down it on a
+  handle. Ask with "do a zip line".
+- **Balloon ride.** It blows up a balloon and floats up past the windows
+  until the balloon pops near the top; the parachute brings it down. Ask
+  with "balloon ride" or "up, up and away".
+
+Very rarely, another character you have (any you picked up from the store
+or made, and the built-in ones) walks in along the bottom of the screen,
+the two wave to each other, and the visitor walks off again. It only
+happens while the pet is on the bottom of the screen; open the chat and the
+visitor heads off at once. Ask with "invite a friend". Switching desktops
+never plays any of this: a desktop switch is always instant.
+
+None of these start on their own while you talk with the pet, while a
+video plays, or while the computer works hard. Every prop (the cannon, the
+line and its poles, the balloon, the flag) is
+drawn by AlwaysBot itself, so every character, from the store too, does
+them at any size. Asked for one where it does not fit (no steps, no lower window across), the pet bounces instead.
+
 Two more are yours to set off, and they are separate from each other:
 
 - **Parachute.** Carry the pet up near the top of the screen and let go
@@ -184,7 +214,8 @@ Asking in the chat, or out loud, shows each one on demand (with "Easter eggs
 in the chat" on): "get dizzy", "knock on the glass" or "knock knock", and
 "are you sweating?" for the sweating below.
 
-During the swing, and on the way down under the parachute, the pet's window
+During the swing, the cannon, the zip line, the balloon ride and a visit,
+and on the way down under the parachute, the pet's window
 briefly covers the part of the screen the pet moves through and holds still
 there, which keeps the motion smooth. That costs more CPU than walking for
 those few seconds; clicks still go through everywhere but on the pet.
@@ -196,7 +227,8 @@ Pet tab, or under `[bot]` in the configuration:
 |---|---|---|
 | Always on | Walking, climbing, falling, sitting, napping, being carried | none |
 | Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute, getting dizzy, knocking on the glass | `pet_surprises = false` |
-| Big stunts | Swinging across the screen on a rope, throwing the pet into a side | `pet_stunts = false` |
+| Big stunts | Swinging across the screen on a rope, the flag on the top step, the cannon, the zip line, the balloon ride, throwing the pet into a side | `pet_stunts = false` |
+| Visitors | Very rarely, another of your characters drops by to wave | `pet_visitors = false` |
 | Puff of smoke | Appearing in a puff when the pet starts, vanishing in one when you quit | `pet_puff = false` |
 | Sweating | Sweating, fanning itself and panting while the computer works hard (below) | `pet_sweat = false` |
 
@@ -218,9 +250,26 @@ and walks slower. When it gets close to full (97% processor, 96% memory or
 80% swap) for half a minute, it sits down and pants. Once everything has
 been back under 70% processor, 85% memory and 40% swap for 15 seconds, it
 wipes its brow and carries on. The gap between the two marks keeps it from
-flickering on and off. Every character gets the same drops, fan and cloth,
-drawn by AlwaysBot; the robot's antenna bulb also glows hot and Ferris goes
-a deeper red. While it is hot it skips the rope swing, laps and knocking.
+flickering on and off.
+
+It does not sweat the whole time the load lasts. It sweats (or pants) in
+bouts of 15 to 25 seconds, wipes its brow, and goes back to what it usually
+does for a while before the next bout. How long that pause is goes with the
+activity slider:
+
+| Activity | Pause between bouts |
+|---|---|
+| 1 (calmest) | 1.5 to 2.5 minutes |
+| 2 | 1 to 2 minutes |
+| 3 (middle) | 45 to 90 seconds |
+| 4 | 35 to 70 seconds |
+| 5 (liveliest) | 25 to 50 seconds |
+
+The first bout starts as soon as the load counts as high. Until the load is
+gone it leaves out the big stunts, laps, knocks and visitors, also between
+bouts. Every character gets the same drops, fan and cloth, drawn by
+AlwaysBot; the robot's antenna bulb also glows hot and Ferris goes a deeper
+red.
 
 What is read, and nothing more: every five seconds, while the pet is out
 and this is on, the desktop app reads two totals files on this computer,

@@ -21,7 +21,8 @@ use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Shake, Size, STEPS_PER_SECOND,
+    Extras, Guest, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Shake, Size,
+    STEPS_PER_SECOND,
 };
 use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
 use tauri::{
@@ -305,6 +306,9 @@ pub enum Input {
     /// already applied), with these moves, drawn this many times its
     /// pack's own size.
     Character(Size, Repertoire, f64),
+    /// The user's other characters, as drawn at the pet size, who may
+    /// come to visit.
+    Guests(Vec<Guest>),
     /// Do the character's own move of this name, if it has one.
     Move(String),
     /// How lively the pet should be.
@@ -420,6 +424,7 @@ struct Roaming {
     /// How many times its pack's own size the pet is drawn.
     scale: Option<f64>,
     repertoire: Repertoire,
+    guests: Vec<Guest>,
     liveliness: Liveliness,
     extras: Extras,
     mood: &'static str,
@@ -633,6 +638,12 @@ impl Roaming {
                 }
                 self.repertoire = repertoire;
             }
+            Input::Guests(guests) => {
+                if let Some(pet) = &mut self.pet {
+                    pet.set_guests(guests.clone());
+                }
+                self.guests = guests;
+            }
             Input::Move(name) => {
                 if let Some(pet) = &mut self.pet {
                     pet.perform_move(&name);
@@ -793,6 +804,7 @@ impl Roaming {
         let (music, video) = self.media;
         let (quiet, strain) = (self.quiet, self.load.strain());
         let repertoire = &self.repertoire;
+        let guests = &self.guests;
         let scale = self.scale.unwrap_or(1.0);
         let pet = self.pet.get_or_insert_with(|| {
             let mut pet = Pet::sized(scene, seed(), size);
@@ -800,6 +812,7 @@ impl Roaming {
             pet.set_liveliness(liveliness);
             pet.set_extras(extras);
             pet.set_repertoire(repertoire.clone());
+            pet.set_guests(guests.clone());
             pet.set_media(music, video);
             pet.set_quiet(quiet);
             pet.set_strain(strain);
@@ -831,6 +844,14 @@ impl Roaming {
                 chute: view
                     .chute
                     .map(|chute| chute.shifted(-frame.left, -frame.top)),
+                props: view
+                    .props
+                    .into_iter()
+                    .map(|prop| prop.shifted(-frame.left, -frame.top))
+                    .collect(),
+                visitor: view
+                    .visitor
+                    .map(|visitor| visitor.shifted(-frame.left, -frame.top)),
                 ..view
             },
             frame,
@@ -1237,7 +1258,23 @@ pub fn character(link: State<'_, PetLink>, id: Option<String>) -> Result<Spec, S
         return Ok(pack.spec());
     }
     link.tell(told(&pack, config.bot.pet_size));
+    link.tell(guests(&paths, &pack, config.bot.pet_size));
     Ok(drawn(&pack, config.bot.pet_size))
+}
+
+/// The user's characters other than `pack`, who may visit, at `size`.
+pub fn guests(paths: &Paths, pack: &character::Pack, size: PetSize) -> Input {
+    let (packs, _) = character::available(paths);
+    Input::Guests(
+        packs
+            .iter()
+            .filter(|other| other.id != pack.id)
+            .map(|other| Guest {
+                id: other.id.clone(),
+                size: other.size().scaled(size.scale()),
+            })
+            .collect(),
+    )
 }
 
 /// What the pet's thread is told about `pack` drawn at `size`.
@@ -1259,6 +1296,7 @@ fn drawn(pack: &character::Pack, size: PetSize) -> Spec {
 pub fn show_character(app: &AppHandle, paths: &Paths, id: &str, size: PetSize) {
     let pack = character::chosen(paths, id);
     app.state::<PetLink>().tell(told(&pack, size));
+    app.state::<PetLink>().tell(guests(paths, &pack, size));
     let _ = app.emit_to(LABEL, "character", drawn(&pack, size));
 }
 
@@ -1775,6 +1813,7 @@ mod tests {
         pet.set_extras(Extras {
             surprises: false,
             stunts: true,
+            visitors: true,
             sweat: true,
         });
         pet.drop_down();
