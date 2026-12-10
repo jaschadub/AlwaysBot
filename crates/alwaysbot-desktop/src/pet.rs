@@ -32,6 +32,7 @@ use tauri::{
 };
 
 use crate::desk::{self, Desk, X11Screen};
+use crate::idle;
 use crate::Area;
 
 pub const LABEL: &str = "pet";
@@ -329,6 +330,9 @@ pub enum Input {
         music: bool,
         /// A video plays: settle down to watch.
         video: bool,
+        /// Anything plays at all, whatever the pet is set to do about it:
+        /// no big stunts then.
+        playing: bool,
     },
 }
 
@@ -440,6 +444,11 @@ struct Roaming {
     trick: Option<&'static str>,
     /// Music and a video playing, as the pet should act on them.
     media: (bool, bool),
+    /// Anything playing at all.
+    playing: bool,
+    /// Whether the user is away from the keyboard and mouse, as far as the
+    /// desktop says; started with the first look at the desktop.
+    idle: Option<idle::Watch>,
     panel: Option<Area>,
     shown: Option<Shown>,
     shape: Option<Shape>,
@@ -498,6 +507,9 @@ impl Roaming {
                     let found = desk::find(crate::control::on_wayland(), x11);
                     eprintln!("Pet mode: finding windows through {}.", found.name());
                     self.desk = Some(found);
+                }
+                if self.idle.is_none() {
+                    self.idle = Some(idle::Watch::start(crate::control::on_wayland()));
                 }
                 if self.scene.width <= 0.0 {
                     (self.scene.width, self.scene.height) = screen;
@@ -675,7 +687,9 @@ impl Roaming {
                 mood,
                 music,
                 video,
+                playing,
             } => {
+                self.playing = playing;
                 if (music, video) != self.media {
                     self.media = (music, video);
                     if let Some(pet) = &mut self.pet {
@@ -809,6 +823,8 @@ impl Roaming {
         let liveliness = self.liveliness;
         let extras = self.extras;
         let (music, video) = self.media;
+        let idle = self.idle.as_ref().and_then(idle::Watch::idle);
+        let playing = self.playing;
         let (quiet, strain) = (self.quiet, self.load.strain());
         let repertoire = &self.repertoire;
         let guests = &self.guests;
@@ -825,6 +841,7 @@ impl Roaming {
             pet.set_strain(strain);
             pet
         });
+        pet.set_desktop(idle, playing);
         let view = pet.step(scene, mind);
         let screen = (scene.width, scene.height);
         // While the user drags the chat's edge the window is as tall as the

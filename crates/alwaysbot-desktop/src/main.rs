@@ -7,6 +7,7 @@ mod dropped;
 mod engine;
 mod face_size;
 mod icon;
+mod idle;
 mod mictest;
 mod pet;
 mod settings;
@@ -1051,6 +1052,7 @@ fn main() {
                                 mood: view.mood,
                                 music: view.dance_to_music,
                                 video: view.watching_video,
+                                playing: view.media_playing,
                             });
                             let _ = handle.emit("face", view);
                         }

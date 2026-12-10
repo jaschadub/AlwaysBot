@@ -135,6 +135,9 @@ pub struct FaceView {
     /// A video plays and the pet should settle down to watch
     /// (`bot.pet_video`).
     pub watching_video: bool,
+    /// Anything plays at all, whatever the settings say about it: the pet
+    /// keeps its big stunts for a quiet desktop.
+    pub media_playing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -844,7 +847,11 @@ impl MediaWatcher {
             // Tests send what plays themselves; never look at the machine.
             return None;
         }
-        let pet = config.bot.pet_music || config.bot.pet_video;
+        // Big stunts and visits wait for quiet, so they need to know too.
+        let pet = config.bot.pet_music
+            || config.bot.pet_video
+            || config.bot.pet_stunts
+            || config.bot.pet_visitors;
         let voice =
             voiced && (config.voice.quiet_during_video || config.voice.stricter_wake_during_media);
         (pet || voice).then(|| Self::start(config))
@@ -1301,6 +1308,7 @@ pub async fn run(
             call: call.clone(),
             dance_to_music: media.music && config.bot.pet_music,
             watching_video: media.video && config.bot.pet_video,
+            media_playing: media.any(),
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));

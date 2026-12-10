@@ -458,6 +458,12 @@ Check current model listings before changing the default; they move fast.
   over it. The visitor is built by `character.js` like the pet; `pet.css`
   styles both through `:is(#pet, #visitor)`. Nothing here may be tied to
   switching desktops: a desktop switch is always instant.
+  Started by the pet itself, these, the rope swing, laps and visits wait
+  for a free desktop (`Pet::set_desktop`): `alwaysbot-desktop/src/idle.rs`
+  says whether the user has been away from keyboard and mouse for
+  `IDLE_AFTER` (Wayland ext-idle-notify, X11 screen saver extension; never
+  keys or pointer positions), and `FaceView.media_playing` says whether
+  anything plays regardless of the pet's music and video settings.
 - Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
   `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
   band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s
