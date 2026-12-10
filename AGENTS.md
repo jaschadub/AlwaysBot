@@ -221,9 +221,9 @@ Check current model listings before changing the default; they move fast.
   (`Command::PreviewVoice`, played through the link's own speakers).
 - Echo canceling (`alwaysbot-audio/src/echo.rs`): the speakers copy what
   they play into an `EchoTap`; the microphone takes the same amount for each
-  frame as it records it, so both stay in step, and the canceller (WebRTC
+  frame as it records it, so both stay in step, and the canceler (WebRTC
   AEC3 through the pure Rust `sonora` crate, feature `echo-cancel`) runs on
-  its own thread. Without a canceller, talking over is turned off unless
+  its own thread. Without a canceler, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.91 for it.
 - Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
@@ -608,7 +608,7 @@ the system-specific part as small as it can be, in one place.
 | Feature | Linux part | What a Mac counterpart needs |
 |---|---|---|
 | Clipboard help | `read_text` in `alwaysbot-desktop/src/clipboard.rs`: `wl-paste`, else `xclip` | The general pasteboard's text (NSPasteboard, through `pbpaste` with fixed arguments or the `arboard` crate). `alwaysbot_core::clipboard::holds` reads type names; map `public.utf8-plain-text` and `public.png` to it. |
-| Screenshot questions | `take_region` and `private_folder` in `alwaysbot-desktop/src/screen.rs`: `slurp` + `grim`, `gnome-screenshot -a`, `maim -s`, a 0700 folder under `XDG_RUNTIME_DIR` owned by the uid of `/proc/self` | `screencapture -i -x -t png <file>` (Esc leaves no file, which already reads as cancelled), the Screen Recording permission (asked by the system on first use), a 0700 folder under the per-user `$TMPDIR`. Tesseract from Homebrew. The install hints in `alwaysbot_core::screenshot` (`pick_taker`, `route`) name apt and need brew wording there. |
+| Screenshot questions | `take_region` and `private_folder` in `alwaysbot-desktop/src/screen.rs`: `slurp` + `grim`, `gnome-screenshot -a`, `maim -s`, a 0700 folder under `XDG_RUNTIME_DIR` owned by the uid of `/proc/self` | `screencapture -i -x -t png <file>` (Esc leaves no file, which already reads as canceled), the Screen Recording permission (asked by the system on first use), a 0700 folder under the per-user `$TMPDIR`. Tesseract from Homebrew. The install hints in `alwaysbot_core::screenshot` (`pick_taker`, `route`) name apt and need brew wording there. |
 | Notification awareness | `watch` in `alwaysbot-desktop/src/notices.rs`: `dbus-monitor` on the session bus | No public API lets an app observe other apps' notifications (UNUserNotificationCenter covers only its own; the Notification Center database is private and needs Full Disk Access). Expect this to stay unavailable on a Mac: hide or explain the switch. Reading out and questions are shared code and would work with any source. |
 | Pet monitor and workspace | `event_socket` and `listen` in `alwaysbot-desktop/src/outputs.rs`, `hyprland_outputs` in `desk.rs`, `move_to_output` in `pet.rs`, `set_monitor` in `alwaysbot-layer` (Hyprland IPC, gtk-layer-shell) | Displays from Core Graphics or NSScreen (`CGGetActiveDisplayList`, `CGDisplayBounds`, `NSScreen.localizedName`) turned into `outputs::Output`, and moving the window by setting its frame on that screen. Spaces have no public API, so there is no "which workspace is shown": `follow` maps to `NSWindowCollectionBehaviorCanJoinAllSpaces`, `stay` to leaving it off (the window keeps to the Space it opened on). |
 | Update notices | `detect_install` in `alwaysbot-brain/src/update.rs` (`$APPIMAGE`, `dpkg -S`, `rpm -qf`); `choose_asset` and `install_command` in `alwaysbot-core/src/update.rs` know .deb, .rpm and AppImage | Elsewhere `detect_install` says `Install::Other`, so only the release page is shown and no command. A Mac needs a `.dmg` asset per architecture from the release workflow, signed with cosign and listed in `SHA256SUMS`, an `Install` variant for an app bundle, and its command text (open the image, drag the app to Applications). `fetch::COSIGN_HINT` names apt; `brew install cosign` there. |
@@ -646,7 +646,14 @@ hotkey and by talking over the bot with echo canceling, signed Linux
 packages, the clock in every prompt, weather and user-added web APIs as
 narrowly scoped Symbiont tools, permissions presets with "ask first"
 approval (desktop face, terminal face, `alwaysbot chat` and `alwaysbot approvals`), tools that change things
-behind that approval, and the voice loop itself (all voice is little tested
-on real hardware).
+behind that approval, the voice loop itself (all voice is little tested
+on real hardware), pet mode with its characters, stunts and the character
+store, reminders and timers, notes commands, the notes search index, web
+search and the page reader, the local MCP bridge, your own server and
+personal agent brains, the morning brief, the activity log, "What I know
+about you", backup and restore, clipboard, screen and notification help,
+the update check and `doctor --fix`.
 
-Next: coding agents as Symbiont managed agents, more tools for local services.
+Next: see `docs/roadmap.md` (browser use, voice setup inside Settings,
+Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+lives on branch `feat/macos`, not in main.
