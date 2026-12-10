@@ -483,6 +483,12 @@ Check current model listings before changing the default; they move fast.
   before they start. Nothing goes online or updates unless the user asks
   (`character browse|add|remove`, the settings window's store list,
   `alwaysbot-desktop/src/store.rs`).
+- The published `index.json` must stay readable by released AlwaysBots,
+  which refuse any field they do not know (0.4.0-beta.2 and older). New
+  per-pack facts (the `added` day so far) go in `extras.json`, which the
+  app reads if it can and otherwise goes without; never add a field to
+  `index.json` entries. A pack this AlwaysBot cannot read is left out of
+  the list (`Index::skipped`), never the whole store.
 
 ## Packaging and releases
 
