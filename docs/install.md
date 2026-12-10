@@ -75,17 +75,22 @@ welcome window comes up next to the face:
    - Ollama runs but has no model: it offers one download, picked by your
      computer's memory (`gemma4:e2b` under 12 GB, otherwise `gemma4:e4b`),
      and shows its progress. The other sizes are in the same list.
-   - Ollama is installed but stopped: it shows `systemctl start ollama`.
-   - Nothing at all: it shows Ollama's install command. Press **Look again**
-     once it runs.
+   - Ollama is installed but stopped: **Start Ollama** starts it.
+   - Nothing at all: it links Ollama's download page and shows its install
+     command. The window notices by itself once Ollama runs.
+
+   At any point you can pick **An API key** instead (OpenAI, Anthropic or
+   OpenRouter: paste the key, press **Check key**, pick a model) or **A
+   coding agent** that is installed. Both send what you say to that service,
+   which bills your own key or plan; the window says so next to them.
 3. **Say hello** asks the model for one sentence, so you know it answers
    before you start. The first answer can take a minute while the model
    loads.
 4. **Start chatting** saves your choices and opens the chat. **Not now**
    closes the window; it comes back on the next start until you finish it.
 
-You can open it again from the tray menu (**Find a model…**) or from
-**Find models on this computer…** under Brain in the settings; it then
+You can open it again from the tray menu (**Pick who answers…**) or from
+**Pick a model or service…** under Brain in the settings; it then
 keeps the name and personality unless you change them.
 
 `alwaysbot init` does the same in a terminal: without `--brain` it looks for

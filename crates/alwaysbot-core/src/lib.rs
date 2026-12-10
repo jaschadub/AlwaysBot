@@ -18,6 +18,7 @@ pub mod forgetting;
 pub mod handed;
 pub mod hearing;
 pub mod journal;
+pub mod keys;
 pub mod look;
 pub mod memory;
 pub mod mic;

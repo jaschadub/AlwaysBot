@@ -14,6 +14,18 @@ use crate::{Brain, BrainError, BrainRequest};
 
 const NAME: &str = "direct";
 
+/// Adds the key to a request. Anthropic's model list wants its own header
+/// beside the bearer token that its OpenAI-style chat endpoint takes.
+pub fn authorize(http: reqwest::RequestBuilder, url: &str, key: &str) -> reqwest::RequestBuilder {
+    let http = http.bearer_auth(key);
+    if url.starts_with("https://api.anthropic.com/") {
+        http.header("x-api-key", key)
+            .header("anthropic-version", "2023-06-01")
+    } else {
+        http
+    }
+}
+
 pub struct DirectBrain {
     client: reqwest::Client,
     url: String,
@@ -25,10 +37,7 @@ pub struct DirectBrain {
 
 impl DirectBrain {
     pub fn new(config: &DirectConfig, timeout: Duration) -> Self {
-        let api_key = (!config.api_key_env.is_empty())
-            .then(|| std::env::var(&config.api_key_env).ok())
-            .flatten()
-            .filter(|key| !key.is_empty());
+        let api_key = alwaysbot_core::keys::lookup(&config.api_key_env);
         Self {
             client: reqwest::Client::new(),
             url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
@@ -49,12 +58,17 @@ impl DirectBrain {
             messages.push(json!({"role": role, "content": turn.text}));
         }
         messages.push(json!({"role": "user", "content": request.user}));
-        json!({
+        let mut body = json!({
             "model": self.model,
             "messages": messages,
-            "temperature": self.temperature,
             "stream": true,
-        })
+        });
+        // 1 is every service's own default, and some newer models refuse
+        // the setting altogether, so it is only sent when it says more.
+        if (self.temperature - 1.0).abs() > f32::EPSILON {
+            body["temperature"] = json!(self.temperature);
+        }
+        body
     }
 
     async fn stream(
@@ -64,7 +78,7 @@ impl DirectBrain {
     ) -> Result<String, BrainError> {
         let mut http = self.client.post(&self.url).json(&self.body(request));
         if let Some(key) = &self.api_key {
-            http = http.bearer_auth(key);
+            http = authorize(http, &self.url, key);
         }
         let response = http.send().await.map_err(|e| {
             if e.is_connect() {
@@ -130,13 +144,8 @@ pub async fn model_status(config: &DirectConfig) -> ModelStatus {
     let mut http = reqwest::Client::new()
         .get(&url)
         .timeout(Duration::from_secs(5));
-    if !config.api_key_env.is_empty() {
-        if let Some(key) = std::env::var(&config.api_key_env)
-            .ok()
-            .filter(|key| !key.is_empty())
-        {
-            http = http.bearer_auth(key);
-        }
+    if let Some(key) = alwaysbot_core::keys::lookup(&config.api_key_env) {
+        http = authorize(http, &url, &key);
     }
     let response = match http.send().await {
         Ok(response) => response,
