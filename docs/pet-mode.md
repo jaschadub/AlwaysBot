@@ -250,9 +250,26 @@ and walks slower. When it gets close to full (97% processor, 96% memory or
 80% swap) for half a minute, it sits down and pants. Once everything has
 been back under 70% processor, 85% memory and 40% swap for 15 seconds, it
 wipes its brow and carries on. The gap between the two marks keeps it from
-flickering on and off. Every character gets the same drops, fan and cloth,
-drawn by AlwaysBot; the robot's antenna bulb also glows hot and Ferris goes
-a deeper red. While it is hot it skips the rope swing, laps and knocking.
+flickering on and off.
+
+It does not sweat the whole time the load lasts. It sweats (or pants) in
+bouts of 15 to 25 seconds, wipes its brow, and goes back to what it usually
+does for a while before the next bout. How long that pause is goes with the
+activity slider:
+
+| Activity | Pause between bouts |
+|---|---|
+| 1 (calmest) | 1.5 to 2.5 minutes |
+| 2 | 1 to 2 minutes |
+| 3 (middle) | 45 to 90 seconds |
+| 4 | 35 to 70 seconds |
+| 5 (liveliest) | 25 to 50 seconds |
+
+The first bout starts as soon as the load counts as high. Until the load is
+gone it leaves out the big stunts, laps, knocks and visitors, also between
+bouts. Every character gets the same drops, fan and cloth, drawn by
+AlwaysBot; the robot's antenna bulb also glows hot and Ferris goes a deeper
+red.
 
 What is read, and nothing more: every five seconds, while the pet is out
 and this is on, the desktop app reads two totals files on this computer,
