@@ -99,11 +99,17 @@ impl StoreClient {
         Ok(body)
     }
 
-    /// The store's list of packs, checked.
+    /// The store's list of packs, checked, with what `extras.json` adds
+    /// when the store has it and it can be read.
     pub async fn index(&self) -> Result<Index, String> {
         let url = format!("{}{}", self.base, store::INDEX);
         let bytes = self.get(&url, MAX_INDEX_BYTES).await?;
-        Index::parse(&bytes).map_err(|problems| problems.to_string())
+        let mut index = Index::parse(&bytes).map_err(|problems| problems.to_string())?;
+        let extras = format!("{}{}", self.base, store::EXTRAS);
+        if let Ok(bytes) = self.get(&extras, MAX_INDEX_BYTES).await {
+            index.apply_extras(&bytes);
+        }
+        Ok(index)
     }
 
     async fn file(&self, entry: &Entry, file: &FileRef) -> Result<Vec<u8>, String> {
@@ -186,6 +192,7 @@ fill = "#336699"
                 preview: None,
                 added: None,
             }],
+            skipped: Vec::new(),
         }
     }
 
