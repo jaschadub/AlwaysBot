@@ -23,6 +23,8 @@
     "microphone",
     "speakers",
     "language",
+    "second_language",
+    "second_voice",
     "hotkey",
     "quiet_hours",
     "hearing_words",
@@ -239,6 +241,41 @@
     else if (outcome.kind === "nothing") micResultText(`Nothing heard. ${outcome.advice}`, "bad");
     else micResultText(`The test could not run: ${outcome.error}`, "bad");
   });
+
+  // ---- Voice previews: a short line in the voice picked here, without
+  // saving. Rust makes it and the bot says it; `voice-preview` says
+  // whether it could.
+  let previewing = null;
+
+  function previewText(id, text, bad = false) {
+    const line = byId(id);
+    line.textContent = text;
+    line.classList.toggle("bad", bad);
+  }
+
+  async function previewVoice(second) {
+    const id = second ? "preview_second_result" : "preview_result";
+    previewText(id, "Getting the voice ready…");
+    try {
+      await invoke("preview_voice", { settings: read(), second });
+      previewing = id;
+    } catch (error) {
+      previewText(id, String(error), true);
+    }
+  }
+
+  byId("preview_voice").addEventListener("click", () => previewVoice(false));
+  byId("preview_second").addEventListener("click", () => previewVoice(true));
+  listen("voice-preview", (event) => {
+    if (!previewing) return;
+    const refused = event.payload;
+    previewText(previewing, refused ?? "", Boolean(refused));
+    previewing = null;
+  });
+
+  function showSecondLanguage() {
+    byId("second_voice_row").hidden = byId("second_language").value === "";
+  }
 
   function showDirect() {
     const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
@@ -489,6 +526,8 @@
     addChoices(byId("microphone"), page.choices.microphones);
     addChoices(byId("speakers"), page.choices.speakers);
     addChoices(byId("language"), page.choices.languages);
+    addChoices(byId("second_language"), page.choices.second_languages);
+    addChoices(byId("second_voice"), page.choices.second_voices);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
     byId("tools_box").hidden = page.choices.permissions.length === 0;
@@ -537,6 +576,7 @@
     showAgentModels();
     showCloudFallback();
     showVoices();
+    showSecondLanguage();
     showThreshold();
     showPause();
     showFollowUp();
@@ -576,6 +616,7 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
+  byId("second_language").addEventListener("change", showSecondLanguage);
   byId("character").addEventListener("change", () => {
     showCharacter();
     previewLook();

@@ -247,6 +247,8 @@
               configuration file.
             </p>
           </div>
+          <button type="button" id="preview_voice" class="secondary">Preview this voice</button>
+          <p class="hint preview-result" id="preview_result" aria-live="polite"></p>
           <label for="microphone">Microphone</label>
           <select id="microphone"></select>
           <label for="speakers">Speakers</label>
@@ -262,6 +264,19 @@
             Other languages than English need a speech recognition model that is not English-only
             (a file without <code>.en</code> in its name).
           </p>
+          <label for="second_language">Second language</label>
+          <select id="second_language"></select>
+          <div id="second_voice_row">
+            <label for="second_voice">Voice for the second language</label>
+            <select id="second_voice"></select>
+            <button type="button" id="preview_second" class="secondary">Preview this voice</button>
+            <p class="hint preview-result" id="preview_second_result" aria-live="polite"></p>
+            <p class="hint">
+              It tells the two languages apart as you speak and answers in the one you used, in
+              this voice. Needs a speech recognition model that is not English-only. The wake word
+              stays as it is.
+            </p>
+          </div>
           <label for="pause_seconds">
             Pause before it answers <output id="pause_value" for="pause_seconds"></output>
           </label>

@@ -58,6 +58,12 @@ pub struct Settings {
     pub microphone: String,
     pub speakers: String,
     pub language: String,
+    /// A second language the user speaks; empty for none.
+    #[serde(default)]
+    pub second_language: String,
+    /// The Piper voice for the second language; empty for the usual voice.
+    #[serde(default)]
+    pub second_voice: String,
     pub wake_threshold: f32,
     /// How long a pause ends what the user says, in seconds.
     pub pause_seconds: f32,
@@ -236,6 +242,11 @@ pub struct Choices {
     /// by the system default on saving, and why.
     pub device_notice: Option<String>,
     pub languages: Vec<Choice>,
+    /// The second language: none, or one of the languages.
+    pub second_languages: Vec<Choice>,
+    /// Piper voices for the second language; the first entry is the usual
+    /// voice.
+    pub second_voices: Vec<Choice>,
     /// The permissions presets; empty when there is no Symbiont project.
     pub permissions: Vec<Choice>,
     /// The character packs: built-in ones, then the user's.
@@ -486,6 +497,28 @@ fn language_choices(current: &str) -> Vec<Choice> {
     with_current(choices, current, || current.to_string())
 }
 
+fn second_language_choices(current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", "None")];
+    choices.extend(
+        language_choices(current)
+            .into_iter()
+            .filter(|c| !c.value.is_empty()),
+    );
+    choices
+}
+
+/// Voices for the second language: the usual one, then each Piper voice
+/// found, by its file name so the configuration stays short.
+fn second_voice_choices(found: Vec<PathBuf>, current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", "The usual voice")];
+    for file in found {
+        if let Some(name) = file.file_name() {
+            choices.push(Choice::new(name.to_string_lossy(), piper_label(&file)));
+        }
+    }
+    with_current(choices, current, || piper_label(Path::new(current)))
+}
+
 fn permission_choices(project: &Path) -> Vec<Choice> {
     if !project.join("symbiont.toml").exists() {
         return Vec::new();
@@ -700,6 +733,15 @@ impl Choices {
                 .and_then(|server| card_notice(server, voice)),
             sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
+            second_languages: second_language_choices(&voice.second_language),
+            second_voices: second_voice_choices(
+                onnx_files(&paths.home.join("models")),
+                &voice
+                    .second_voice
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
             permissions: permission_choices(&paths.symbiont()),
             characters: characters.choices,
             character_details: characters.details,
@@ -776,6 +818,13 @@ impl Settings {
             microphone: config.voice.input_device.clone().unwrap_or_default(),
             speakers: config.voice.output_device.clone().unwrap_or_default(),
             language: config.voice.language.clone(),
+            second_language: config.voice.second_language.clone(),
+            second_voice: config
+                .voice
+                .second_voice
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             wake_threshold: config.voice.wake_threshold,
             pause_seconds: config.voice.silence_seconds,
             quick_finish: config.voice.quick_finish,
@@ -872,6 +921,17 @@ impl Settings {
             return Err("the language is empty; use a code such as en".to_string());
         }
         next.voice.language = language.to_string();
+        let second = self.second_language.trim();
+        if !second.is_empty() && !alwaysbot_core::languages::code_ok(second) {
+            return Err(format!("'{second}' is not a language code such as de"));
+        }
+        // The same language twice is no second language.
+        next.voice.second_language = if second == language {
+            String::new()
+        } else {
+            second.to_string()
+        };
+        next.voice.second_voice = chosen(&self.second_voice).map(PathBuf::from);
         next.voice.wake_threshold = self.wake_threshold;
         if !(0.3..=3.0).contains(&self.pause_seconds) {
             return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
@@ -1118,6 +1178,40 @@ mod tests {
         old.as_object_mut().unwrap().remove("follow_up_seconds");
         let old: Settings = serde_json::from_value(old).unwrap();
         assert_eq!(old.follow_up_seconds, 8.0);
+    }
+
+    #[test]
+    fn a_second_language_and_its_voice_are_saved() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.second_language, "");
+        settings.second_language = "de".to_string();
+        settings.second_voice = "de_DE-thorsten-medium.onnx".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.second_language, "de");
+        assert_eq!(
+            config.voice.second_voice,
+            Some(PathBuf::from("de_DE-thorsten-medium.onnx"))
+        );
+        assert_eq!(
+            Settings::from_config(&config).second_voice,
+            "de_DE-thorsten-medium.onnx"
+        );
+        // Back to one language.
+        settings.second_language = "en".to_string();
+        settings.second_voice = String::new();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.second_language, "");
+        assert_eq!(config.voice.second_voice, None);
+        settings.second_language = "Deutsch".to_string();
+        assert!(settings.apply(&mut config).unwrap_err().contains("Deutsch"));
+
+        let voices = second_voice_choices(vec![PathBuf::from("/m/de_DE-thorsten-medium.onnx")], "");
+        assert_eq!(voices[0].value, "");
+        assert_eq!(voices[1].value, "de_DE-thorsten-medium.onnx");
+        let languages = second_language_choices("");
+        assert_eq!(languages[0].label, "None");
+        assert!(languages.iter().any(|c| c.value == "de"));
     }
 
     #[test]

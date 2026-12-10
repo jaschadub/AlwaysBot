@@ -198,6 +198,11 @@ pub struct VoiceLink {
     /// Recognition ahead that covers the utterance just handed out, and
     /// that utterance's length: [`VoiceLink::transcribe`] answers with it.
     recognized: Arc<Mutex<Option<(usize, AheadResult)>>>,
+    /// The language the last utterance was recognized in, when a second
+    /// language is set (see [`Transcriber::heard_language`]).
+    heard_language: Arc<Mutex<Option<String>>>,
+    /// The language the voice speaks in now; `None` for the usual one.
+    speaking_language: Option<String>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -284,7 +289,12 @@ impl VoiceLink {
         // A voice that fails to start leaves the bot hearing, not deaf.
         let synth: Option<Box<dyn Synth>> = match &readiness.speaking {
             Ok(_) => match open_synth(paths, config) {
-                Ok(synth) => Some(synth),
+                Ok(synth) => {
+                    if let Some(Err(e)) = crate::bilingual::second_synth(paths, config) {
+                        notes.push(e.to_string());
+                    }
+                    Some(crate::bilingual::with_second_voice(paths, config, synth))
+                }
                 Err(e) => {
                     notes.push(format!("Replies are not spoken: {e}"));
                     None
@@ -404,6 +414,8 @@ impl VoiceLink {
             ahead: None,
             quick_finish: false,
             recognized: Arc::new(Mutex::new(None)),
+            heard_language: Arc::new(Mutex::new(None)),
+            speaking_language: None,
         };
         (link, inputs_tx)
     }
@@ -751,8 +763,12 @@ impl VoiceLink {
         let result = Arc::new(Mutex::new(None));
         let done = Arc::clone(&result);
         let transcriber = Arc::clone(&self.transcriber);
+        let heard = Arc::clone(&self.heard_language);
         std::thread::spawn(move || {
-            let text = lock(&transcriber).transcribe(&samples);
+            let mut transcriber = lock(&transcriber);
+            let text = transcriber.transcribe(&samples);
+            *lock(&heard) = transcriber.heard_language();
+            drop(transcriber);
             *lock(&done) = Some(text);
         });
         self.ahead = Some(Ahead {
@@ -795,6 +811,7 @@ impl VoiceLink {
             .filter(|(len, _)| *len == samples.len())
             .map(|(_, result)| result);
         let transcriber = Arc::clone(&self.transcriber);
+        let heard = Arc::clone(&self.heard_language);
         tokio::task::spawn_blocking(move || {
             if let Some(result) = ahead {
                 // Waits for the recognition that is running anyway rather
@@ -811,8 +828,17 @@ impl VoiceLink {
                 }
             }
             let mut transcriber = transcriber.lock().unwrap_or_else(|e| e.into_inner());
-            transcriber.transcribe(&samples)
+            let text = transcriber.transcribe(&samples);
+            *lock(&heard) = transcriber.heard_language();
+            text
         })
+    }
+
+    /// The language the last utterance was in, when a second language is
+    /// set and speech recognition told them apart; `None` otherwise. Read
+    /// it once [`Self::transcribe`] has answered.
+    pub fn heard_language(&self) -> Option<String> {
+        lock(&self.heard_language).clone()
     }
 
     /// Speaks one sentence of a reply, unless the bot has to stay quiet.
@@ -824,10 +850,45 @@ impl VoiceLink {
             State::Thinking | State::Speaking | State::Listening
         );
         if self.speaks() && (!self.hushed || asked_aloud) {
+            // An answer to something said in the second language is said
+            // in its voice; anything else in the usual one.
+            let language = if asked_aloud {
+                self.heard_language()
+            } else {
+                None
+            };
+            if language != self.speaking_language {
+                self.speech.set_language(language.clone());
+                self.speaking_language = language;
+            }
             self.speaking = true;
             self.core.set_playing(true);
             self.speech.say(sentence);
         }
+    }
+
+    /// Plays a voice sample, such as the settings window's preview, through
+    /// the bot's own speakers (so the echo canceller knows it). Refused,
+    /// with why, while the bot may not speak or is busy.
+    pub fn play_sample(&mut self, audio: crate::Pcm) -> Result<(), &'static str> {
+        if self.call_muted {
+            return Err("The bot is muted for a call, so it says nothing out loud.");
+        }
+        if self.muted {
+            return Err("The bot is muted. Unmute it to hear the voice.");
+        }
+        if !self.core.machine().may_speak() {
+            return Err("Do-not-disturb is on, so the bot says nothing out loud.");
+        }
+        let state = self.core.machine().state();
+        if self.speaking || !matches!(state, State::Idle | State::Sleeping) {
+            return Err("The bot is busy talking or listening. Try again in a moment.");
+        }
+        self.speaking = true;
+        self.core.set_playing(true);
+        self.speech.play(audio);
+        self.speech.finish_reply();
+        Ok(())
     }
 
     /// Asks the user something and listens for the answer once the question
@@ -1425,6 +1486,101 @@ mod tests {
         assert!(link.listening());
         link.hush();
         assert!(!link.listening());
+    }
+
+    /// Hears every utterance in German.
+    struct HearsGerman;
+
+    impl Transcriber for HearsGerman {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, AudioError> {
+            Ok("Wie wird das Wetter?".to_string())
+        }
+
+        fn heard_language(&self) -> Option<String> {
+            Some("de".to_string())
+        }
+    }
+
+    /// Writes down what it said, and in which language.
+    #[derive(Clone, Default)]
+    struct Tagged(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<String>>>);
+
+    impl Synth for Tagged {
+        fn synthesise(&mut self, text: &str) -> Result<crate::Pcm, AudioError> {
+            let language = lock(&self.1).clone().unwrap_or_else(|| "usual".to_string());
+            lock(&self.0).push(format!("{language}: {text}"));
+            Ok(crate::Pcm {
+                samples: vec![0; 16],
+                sample_rate: 16_000,
+            })
+        }
+
+        fn set_language(&mut self, language: Option<&str>) {
+            *lock(&self.1) = language.map(str::to_string);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_answer_to_the_second_language_is_said_in_its_voice() {
+        let synth = Tagged::default();
+        let (mut link, _inputs) = VoiceLink::from_parts(
+            Box::new(crate::testing::MarkerWake),
+            Box::new(HearsGerman),
+            Box::new(synth.clone()),
+            Box::new(crate::testing::PausingPlayer(std::time::Duration::ZERO)),
+            &Config::default(),
+        );
+        assert_eq!(link.heard_language(), None);
+        link.push_to_talk();
+        let mut said = None;
+        for level in [0.5; 5].into_iter().chain([0.0; 10]) {
+            said = said.or(link.feed(VoiceInput::Frame(vec![level; crate::testing::FRAME])));
+        }
+        let text = link.transcribe(said.unwrap()).await.unwrap().unwrap();
+        assert_eq!(text, "Wie wird das Wetter?");
+        assert_eq!(link.heard_language().as_deref(), Some("de"));
+        let said_so_far = |count: usize| {
+            for _ in 0..200 {
+                if lock(&synth.0).len() >= count {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        };
+        link.say("Sonnig.");
+        link.reply_done(true, true);
+        said_so_far(1);
+        link.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        link.hush();
+        // A typed question afterwards gets the usual voice.
+        link.say("Sunny.");
+        said_so_far(2);
+        assert_eq!(*lock(&synth.0), ["de: Sonnig.", "usual: Sunny."]);
+    }
+
+    #[test]
+    fn a_voice_sample_plays_only_when_the_bot_may_speak() {
+        let sample = || crate::Pcm {
+            samples: vec![0; 16],
+            sample_rate: 16_000,
+        };
+        let (mut bot, _synth) = link(true, true);
+        assert!(bot.play_sample(sample()).is_ok());
+        bot.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        assert!(bot.play_sample(sample()).is_ok());
+        assert!(bot.play_sample(sample()).unwrap_err().contains("busy"));
+        bot.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        bot.set_muted(true);
+        assert!(bot.play_sample(sample()).unwrap_err().contains("muted"));
+        bot.set_muted(false);
+        bot.set_dnd(true);
+        assert!(bot
+            .play_sample(sample())
+            .unwrap_err()
+            .contains("Do-not-disturb"));
+        bot.set_dnd(false);
+        bot.set_call_muted(true);
+        assert!(bot.play_sample(sample()).unwrap_err().contains("call"));
     }
 
     #[test]

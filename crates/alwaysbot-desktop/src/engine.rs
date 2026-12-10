@@ -93,6 +93,9 @@ pub enum Command {
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
     MicTest(bool),
+    /// Play a voice sample from the settings window; answered with
+    /// [`Update::VoicePreview`].
+    PreviewVoice(alwaysbot_audio::Pcm),
     /// A call started (`Some`, naming who is on it) or ended (`None`).
     /// The engine's own call watcher reports through its own channel and
     /// is handled the same way; tests send this.
@@ -240,6 +243,8 @@ pub enum Update {
     MicLevel(mictest::Level),
     /// How the microphone test ended.
     MicHeard(mictest::Outcome),
+    /// A voice sample played (`None`), or why it could not.
+    VoicePreview(Option<String>),
     /// The engine has saved what it had to and is gone.
     Stopped,
 }
@@ -1620,6 +1625,8 @@ pub async fn run(
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         listened_on = 0;
                         let text = text.trim().to_string();
+                        // Said in the second language: the brain hears so.
+                        let heard_in = link.heard_language();
                         if holding.is_none()
                             && about_reminders(
                                 &text,
@@ -1649,6 +1656,11 @@ pub async fn run(
                             },
                             None => (text.clone(), text),
                         };
+                        let sent = alwaysbot_core::languages::for_brain(
+                            sent,
+                            heard_in.as_deref(),
+                            &config.voice,
+                        );
                         presence.asked();
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
@@ -1693,6 +1705,14 @@ pub async fn run(
                 }
                 match command {
                 None | Some(Command::Quit) => break,
+                Some(Command::PreviewVoice(audio)) => {
+                    let refused = match voice.as_mut() {
+                        _ if text_only => Some("Text-only chat is on, so nothing is said out loud."),
+                        None => Some("Voice is not running. Check the Voice tab for what is missing."),
+                        Some(link) => link.play_sample(audio).err(),
+                    };
+                    emit(Update::VoicePreview(refused.map(str::to_string)));
+                }
                 Some(Command::MicTest(true)) => {
                     // A test that still runs is replaced.
                     if let Some(stop) = mic_stop.take() {
@@ -3259,6 +3279,75 @@ mod tests {
         // The same, with the window on: answered.
         let on = said_after_the_reply(|_| {}, Asking::Aloud).await;
         assert_eq!(on, ["What is the weather today?", "And tomorrow?"]);
+    }
+
+    /// Hears German and says so, as Whisper does with a second language.
+    struct HearsGerman;
+
+    impl alwaysbot_audio::Transcriber for HearsGerman {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, alwaysbot_audio::AudioError> {
+            Ok("Wie wird das Wetter morgen?".to_string())
+        }
+
+        fn heard_language(&self) -> Option<String> {
+            Some("de".to_string())
+        }
+    }
+
+    /// Answers "Sonnig." and keeps what it was asked.
+    struct Asked(std::sync::Mutex<Vec<String>>);
+
+    #[async_trait::async_trait]
+    impl Brain for Asked {
+        fn name(&self) -> &str {
+            "asked"
+        }
+
+        async fn reply(
+            &self,
+            request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            self.0.lock().unwrap().push(request.user.clone());
+            let _ = sink.send("Sonnig.".to_string());
+            Ok("Sonnig.".to_string())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_brain_hears_which_language_was_spoken() {
+        for second in ["de", ""] {
+            let mut bench = bench();
+            bench.config.voice.silence_seconds = 0.2;
+            bench.config.voice.second_language = second.to_string();
+            let (link, microphone) = VoiceLink::from_parts(
+                Box::new(MarkerWake),
+                Box::new(HearsGerman),
+                Box::new(RecordingSynth::default()),
+                Box::new(PausingPlayer(Duration::ZERO)),
+                &bench.config,
+            );
+            let brain = Asked(std::sync::Mutex::new(Vec::new()));
+            let updates = play_with(&bench, &brain, Some(link), |send| async move {
+                hear(&microphone, spoken_request());
+                tokio::time::sleep(Duration::from_millis(600)).await;
+                send.send(Command::Quit).unwrap();
+            })
+            .await;
+            // The chat and memory keep only what was said.
+            assert_eq!(you_said(&updates), ["Wie wird das Wetter morgen?"]);
+            let asked = brain.0.lock().unwrap();
+            assert_eq!(asked.len(), 1);
+            assert!(asked[0].contains("Wie wird das Wetter morgen?"));
+            assert_eq!(
+                asked[0].contains("(I said this in German. Answer in German.)"),
+                second == "de",
+                "{}",
+                asked[0]
+            );
+            let stored = bench.memory.recent_turns(10).unwrap();
+            assert!(!stored[0].text.contains("German"), "{:?}", stored[0]);
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]
