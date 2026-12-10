@@ -233,7 +233,16 @@ pub async fn take_turn_full(
         let facts = memory.facts(config.memory.max_facts)?;
         let entries = memory.latest_summaries(journal::LOOKBACK)?;
         let recall = journal::recall(&entries, now.to_utc());
-        let first_conversation = history.is_empty() && entries.is_empty();
+        // The bot introduces itself only when it has truly never talked
+        // with this user: nothing said, kept or summarized, the conversation
+        // never cleared, and not a private one (a private conversation
+        // leaves nothing behind, so it would greet every time).
+        let first_conversation = !private
+            && history.is_empty()
+            && entries.is_empty()
+            && facts.is_empty()
+            && memory.turn_count()? == 0
+            && memory.cleared_at()?.is_none();
         // The clock comes first: every brain knows the time without a tool.
         let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
         day.extend(clock::place_note(&config.bot.location));
@@ -825,6 +834,52 @@ mod tests {
         assert!(requests[0].full().contains("Right now:\n- It is "));
         assert!(requests[1].full().contains("(UTC"));
         assert!(!requests[1].full().contains("very first conversation"));
+    }
+
+    #[tokio::test]
+    async fn a_cleared_conversation_is_not_the_first() {
+        let brain = Scripted::new(&["[happy] Hi!"]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "hello", |_| {})
+            .await
+            .unwrap();
+        take_turn(&brain, &memory, &config, "s1", "/clear", |_| {})
+            .await
+            .unwrap();
+        take_turn(&brain, &memory, &config, "s2", "hello", |_| {})
+            .await
+            .unwrap();
+        let requests = brain.seen.lock().unwrap();
+        let after = requests.last().unwrap().full();
+        assert!(after.contains("cleared your conversation"));
+        assert!(!after.contains("very first conversation"));
+    }
+
+    #[tokio::test]
+    async fn remembered_facts_mean_it_is_not_the_first_conversation() {
+        let brain = Scripted::new(&["[happy] Hi!"]);
+        let memory = Memory::in_memory().unwrap();
+        memory.remember("name is Sam").unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "hello", |_| {})
+            .await
+            .unwrap();
+        let requests = brain.seen.lock().unwrap();
+        assert!(!requests[0].full().contains("very first conversation"));
+    }
+
+    #[tokio::test]
+    async fn a_private_conversation_is_never_introduced_as_the_first() {
+        let brain = Scripted::new(&["[happy] Hi!"]);
+        let memory = Memory::in_memory().unwrap();
+        memory.set_private(true).unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "hello", |_| {})
+            .await
+            .unwrap();
+        let requests = brain.seen.lock().unwrap();
+        assert!(!requests[0].full().contains("very first conversation"));
     }
 
     #[tokio::test]
