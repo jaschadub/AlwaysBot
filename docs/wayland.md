@@ -60,3 +60,16 @@ libraries no longer print their own device probing; set
 (Hyprland, Sway, KDE Plasma; not GNOME) and `libgtk-layer-shell0`. On
 Hyprland it is a layer surface with the namespace `alwaysbot-pet`, so
 `layerrule`s match it and window rules do not. See [Pet mode](pet-mode.md).
+
+**The pet on several monitors.** A layer surface belongs to a monitor, not
+a workspace, so Hyprland draws the pet over every workspace of its monitor.
+AlwaysBot reads Hyprland's event socket (`.socket2.sock`: `workspace`,
+`focusedmon`, `monitoradded`, `monitorremoved`) and its monitor list
+(`j/monitors` on `.socket.sock`, as `hyprctl -j monitors` shows it) to
+follow you to another monitor (`[pet] monitor`), to hide the pet while
+another workspace is shown when it should stay on one (`[pet] workspace =
+"stay"`), and to move it off a monitor that is unplugged. It moves the
+surface with gtk-layer-shell's own call for choosing a monitor. Other
+Wayland desktops leave the pet on the monitor that had focus when it
+started, on every workspace; see
+[Monitors and workspaces](pet-mode.md#monitors-and-workspaces).

@@ -177,7 +177,9 @@
       },
     };
     view = next;
-    pet.hidden = next.hidden || gone;
+    // Arrived on the other monitor without a puff (puffs were turned off).
+    if (away && !next.magic) away = false;
+    pet.hidden = next.hidden || gone || away;
     drawFace();
     drawAt(next.x, next.y);
     if (next.act === "held") drawHeld();
@@ -193,7 +195,10 @@
   // size. Rust holds the pet still while the smoke clears; each puff comes
   // with a take, so one that is told again is not played twice. A new kind
   // needs a class here and its keyframes in pet.css.
-  const MAGIC_MS = { appear: 800, vanish: 900 };
+  // "leave" is the vanishing puff before the pet goes to another monitor;
+  // it comes back with an "appear" there.
+  const MAGIC_MS = { appear: 800, vanish: 900, leave: 900 };
+  const MAGIC_LOOK = { leave: "vanish" };
   const stillMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let magicTake = 0;
   let magicTimer = null;
@@ -201,11 +206,19 @@
   // brings it back but a new start.
   let vanished = false;
   let gone = false;
+  // Gone to another monitor, until it appears there.
+  let away = false;
 
   function playMagic(magic, at) {
     if (magic.take === magicTake) return;
     magicTake = magic.take;
     const vanish = magic.kind === "vanish";
+    const leave = magic.kind === "leave";
+    const look = MAGIC_LOOK[magic.kind] ?? magic.kind;
+    if (magic.kind === "appear" && away) {
+      away = false;
+      pet.hidden = at.hidden || gone;
+    }
     if (vanish) {
       vanished = true;
       panel.hidden = true;
@@ -216,6 +229,9 @@
         gone = true;
         pet.hidden = true;
         call("pet_vanished");
+      } else if (leave) {
+        away = true;
+        pet.hidden = true;
       }
       return;
     }
@@ -225,25 +241,29 @@
     puff.style.setProperty("--puff", `${size}px`);
     puff.style.left = `${at.x}px`;
     puff.style.top = `${at.y - petHeight / 2}px`;
-    for (const kind of Object.keys(MAGIC_MS)) {
+    for (const kind of Object.values({ ...MAGIC_LOOK, appear: "appear", vanish: "vanish" })) {
       puff.classList.remove(kind);
       pet.classList.remove(`magic-${kind}`);
     }
     // Restart the animations even when the same kind played last.
     void puff.offsetWidth;
     puff.hidden = false;
-    puff.classList.add(magic.kind);
-    pet.classList.add(`magic-${magic.kind}`);
+    puff.classList.add(look);
+    pet.classList.add(`magic-${look}`);
     clearTimeout(magicTimer);
     magicTimer = setTimeout(() => {
       puff.hidden = true;
-      puff.classList.remove(magic.kind);
+      puff.classList.remove(look);
       if (vanish) {
         gone = true;
         pet.hidden = true;
         call("pet_vanished");
+      } else if (leave) {
+        away = true;
+        pet.hidden = true;
+        pet.classList.remove(`magic-${look}`);
       } else {
-        pet.classList.remove(`magic-${magic.kind}`);
+        pet.classList.remove(`magic-${look}`);
       }
     }, MAGIC_MS[magic.kind]);
   }

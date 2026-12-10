@@ -47,6 +47,34 @@ cloud model:
 reach = "cloud"
 ```
 
+## Updates
+
+```toml
+[updates]
+check = true            # look for a newer release once a day
+channel = "beta"        # "beta" includes pre-releases; "stable" only stable releases
+```
+
+With `check` on, AlwaysBot contacts **api.github.com** at most once a day:
+one plain request for the list of releases, carrying nothing but the header
+`User-Agent: AlwaysBot/<version>`. It keeps only when it last looked and the
+newest version it saw, in `update.json` in its folder. Set `check = false`
+(or untick "Look for a newer version once a day" on the settings window's
+Privacy tab) and it never looks by itself; `alwaysbot update check` still
+looks when you ask. `channel` defaults to `beta` on a beta build and
+`stable` on a stable one. See [Updates](install.md#updates).
+
+## Where the pet lives
+
+```toml
+[pet]
+monitor = "follow"      # "follow", "primary", or a monitor's name such as "DP-1"
+workspace = "follow"    # "follow" (every workspace) or "stay" (one workspace)
+```
+
+Both work on Hyprland; on other desktops the pet stays where the desktop put
+it. See [Pet mode](pet-mode.md#monitors-and-workspaces).
+
 `alwaysbot init` or the desktop's [first start](install.md#first-start) writes this file, the desktop settings window edits the
 settings people change most, and `alwaysbot doctor` checks it. The pages on
 [voice](voice.md#tuning), [brains](brains.md), [tools](tools.md),

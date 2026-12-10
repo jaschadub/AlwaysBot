@@ -29,6 +29,9 @@
     "permissions",
     "character",
     "theme",
+    "pet_monitor",
+    "pet_workspace",
+    "updates_channel",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -55,6 +58,7 @@
     "pet_music",
     "pet_video",
     "info_sheet",
+    "updates_check",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",

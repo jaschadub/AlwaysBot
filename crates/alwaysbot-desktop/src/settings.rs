@@ -114,6 +114,18 @@ pub struct Settings {
     /// The chat's accent: a preset's name or `character`.
     #[serde(default = "character_accent")]
     pub accent: String,
+    /// Which monitor the pet lives on: `follow`, `primary` or a name.
+    #[serde(default = "follow")]
+    pub pet_monitor: String,
+    /// `follow` (every workspace) or `stay` (one workspace).
+    #[serde(default = "follow")]
+    pub pet_workspace: String,
+    /// Look for a newer release once a day.
+    #[serde(default = "on")]
+    pub updates_check: bool,
+    /// `beta` or `stable`.
+    #[serde(default = "usual_channel")]
+    pub updates_channel: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -135,6 +147,16 @@ fn character_accent() -> String {
 
 fn on() -> bool {
     true
+}
+
+fn follow() -> String {
+    "follow".to_string()
+}
+
+fn usual_channel() -> String {
+    alwaysbot_core::update::Channel::default()
+        .as_str()
+        .to_string()
 }
 
 fn usual_liveliness() -> u8 {
@@ -788,6 +810,10 @@ impl Settings {
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
+            pet_monitor: config.pet.monitor.clone(),
+            pet_workspace: config.pet.workspace.as_str().to_string(),
+            updates_check: config.updates.check,
+            updates_channel: config.updates.channel.as_str().to_string(),
             permissions: String::new(),
         }
     }
@@ -913,6 +939,16 @@ impl Settings {
         }
         next.bot.accent = accent.to_string();
 
+        next.pet.monitor = match self.pet_monitor.trim() {
+            "" => "follow".to_string(),
+            monitor => monitor.to_string(),
+        };
+        next.pet.workspace = alwaysbot_core::placement::WorkspaceChoice::parse(&self.pet_workspace)
+            .ok_or_else(|| format!("'{}' is not follow or stay", self.pet_workspace))?;
+        next.updates.check = self.updates_check;
+        next.updates.channel = alwaysbot_core::update::Channel::parse(&self.updates_channel)
+            .ok_or_else(|| format!("'{}' is not beta or stable", self.updates_channel))?;
+
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
         Ok(())
@@ -954,6 +990,32 @@ mod tests {
         assert_eq!(settings.fallback, "");
         settings.apply(&mut config).unwrap();
         assert_eq!(config, before);
+    }
+
+    #[test]
+    fn the_pet_placement_and_updates_are_set() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(
+            (
+                settings.pet_monitor.as_str(),
+                settings.pet_workspace.as_str()
+            ),
+            ("follow", "follow")
+        );
+        settings.pet_monitor = "DP-2".to_string();
+        settings.pet_workspace = "stay".to_string();
+        settings.updates_check = false;
+        settings.updates_channel = "stable".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.pet.monitor, "DP-2");
+        assert_eq!(
+            config.pet.workspace,
+            alwaysbot_core::placement::WorkspaceChoice::Stay
+        );
+        assert!(!config.updates.check);
+        settings.pet_workspace = "sometimes".to_string();
+        assert!(settings.apply(&mut config).is_err());
     }
 
     #[test]

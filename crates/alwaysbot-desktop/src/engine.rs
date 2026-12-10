@@ -104,6 +104,12 @@ pub enum Command {
     Media(Media),
     /// The configuration changed; start over with the new one.
     Reload,
+    /// A newer AlwaysBot is out: carry an envelope with its version and
+    /// release page (see `updates.rs`).
+    UpdateOut {
+        version: String,
+        page: String,
+    },
     Quit,
 }
 
@@ -400,6 +406,11 @@ fn deliver(
 enum Carried {
     Reminder(Reminder),
     Reply,
+    /// A newer version is out, with its release page.
+    Update {
+        version: String,
+        page: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -413,6 +424,7 @@ impl Envelope {
         match self.carried {
             Carried::Reminder(_) => "reminder",
             Carried::Reply => "reply",
+            Carried::Update { .. } => "update",
         }
     }
 
@@ -434,6 +446,10 @@ impl Envelope {
             Carried::Reply => (
                 "Your answer".to_string(),
                 "came while you were away".to_string(),
+            ),
+            Carried::Update { version, .. } => (
+                format!("Version {version} is out"),
+                "the release notes are inside".to_string(),
             ),
         };
         ChatEvent::Envelope {
@@ -731,6 +747,17 @@ fn open_envelope(
             big: reminder.due_local().format("%-I:%M %p").to_string(),
             small: alwaysbot_core::card::plain(&reminder.text, alwaysbot_core::card::MAX_SMALL),
         }));
+        local_reply(name, presence, voice, &events, emit);
+    } else if let Carried::Update { version, page } = envelope.carried {
+        let events = [
+            ReplyEvent::Sentence(format!("Version {version} is out.")),
+            ReplyEvent::Shown(page),
+            ReplyEvent::Note(
+                "Download and verify it from the settings window (Privacy tab), or with \
+                 `alwaysbot update download`. Nothing is installed by itself."
+                    .to_string(),
+            ),
+        ];
         local_reply(name, presence, voice, &events, emit);
     }
     true
@@ -1750,6 +1777,18 @@ pub async fn run(
                     ended = Ended::Reload;
                     break;
                 }
+                Some(Command::UpdateOut { version, page }) => {
+                    let id = format!("update-{version}");
+                    if !carried.iter().any(|e| e.id == id) {
+                        let envelope = Envelope {
+                            id,
+                            carried: Carried::Update { version, page },
+                        };
+                        // A calm notice: never a sound.
+                        emit(Update::Chat(envelope.event(true)));
+                        carried.push(envelope);
+                    }
+                }
                 Some(Command::Refresh) => {
                     shown = None;
                     for envelope in &carried {
@@ -2633,6 +2672,46 @@ mod tests {
             text: "Reminder: water the plants.".to_string()
         }));
         assert!(Reminders::load(&bench.paths.reminders()).waiting.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_new_version_comes_as_a_quiet_envelope_with_its_link_shown_not_said() {
+        let bench = bench();
+        let brain = Scripted(&[]);
+        let page = "https://github.com/jaschadub/AlwaysBot/releases/tag/v9.9.9";
+        let updates = play(&bench, &brain, |send| async move {
+            let out = Command::UpdateOut {
+                version: "9.9.9".to_string(),
+                page: page.to_string(),
+            };
+            send.send(out.clone()).unwrap();
+            send.send(out).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Open("update-9.9.9".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let envelopes: Vec<_> = chat
+            .iter()
+            .filter(|e| matches!(e, ChatEvent::Envelope { what, .. } if what == "update"))
+            .collect();
+        assert_eq!(envelopes.len(), 1, "brought once: {chat:?}");
+        assert!(matches!(
+            envelopes[0],
+            ChatEvent::Envelope { quiet: true, .. }
+        ));
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "Version 9.9.9 is out.".to_string()
+        }));
+        assert!(chat.contains(&ChatEvent::Shown {
+            text: page.to_string()
+        }));
+        assert!(!chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Bot { text } if text.contains("https://"))));
     }
 
     #[tokio::test]

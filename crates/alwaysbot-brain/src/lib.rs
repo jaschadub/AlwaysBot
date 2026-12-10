@@ -18,6 +18,7 @@ pub mod discover;
 mod fallback;
 pub mod store;
 mod symbiont;
+pub mod update;
 
 use std::time::Duration;
 

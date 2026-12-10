@@ -27,6 +27,7 @@ pub mod notes;
 pub mod paths;
 pub mod permissions;
 pub mod persona;
+pub mod placement;
 pub mod presence;
 pub mod prompt;
 pub mod reach;
@@ -41,6 +42,7 @@ pub mod strain;
 pub mod symbiont_env;
 pub mod timing;
 pub mod unfinished;
+pub mod update;
 
 pub use config::Config;
 pub use memory::Memory;
