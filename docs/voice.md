@@ -75,6 +75,34 @@ face, run `alwaysbot listen`: say the wake phrase (or press Enter), wait for
 the chime and speak. After each reply the bot keeps listening for a few
 seconds so you can go on without the wake phrase.
 
+## Answering back without the wake word
+
+After the bot has said its answer out loud, it keeps listening for a little
+while (8 seconds by default): the face and the pet show their listening look
+and you just answer back, no "hey Pixel" needed. What you say then is
+handled exactly like a request after the wake word, and that answer opens
+the next window, so a back-and-forth flows by itself. When you stay quiet
+the window closes without a sound and the bot waits for its wake word again.
+
+There is no window
+
+- when the answer was not said out loud: you typed the question, there is
+  no voice, or the bot is muted, on a call, in do-not-disturb or in
+  [text-only chat](#text-only-chat),
+- while a video plays (see [Music and video](#music-and-video)),
+- when you stopped the bot (Esc, the stop button) or talked over it, which
+  starts listening right away anyway.
+
+The microphone opens only once the bot's voice has stopped, and the first
+moment after that is not listened to, so the end of its own voice in the
+room does not count as you. Speech in the window also has to be as loud as
+talking over the bot needs (`talk_over_level`, raised by itself with the
+echo that is left over). The window's length is `follow_up_seconds` under
+`[voice]`, "Listen for an answer" in the settings window (0 turns it off);
+"Keep listening after a reply" (`follow_up` under `[bot]`) turns it off
+too. The same listening without the wake word is used when the bot asks you
+something, such as "Shall I summarize it?" about a file you dropped on it.
+
 ## Talking over the bot
 
 You never have to wait for the bot to finish. Any of these cuts it off, also

@@ -21,6 +21,20 @@ use crate::{
 /// own "I'm listening" sound.
 const CHIME_GUARD_SECONDS: f32 = 0.35;
 
+/// Microphone audio ignored when a follow-up window opens, so the last
+/// moment of the bot's own voice in the room does not start a recording.
+const ECHO_TAIL_SECONDS: f32 = 0.3;
+
+/// Listening without the wake word once the bot's voice has stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AfterVoice {
+    /// The bot asked a question: listen for the answer, after the chime.
+    Answer,
+    /// The bot answered out loud: listen quietly for a while, so the user
+    /// can go on without the wake word (`voice.follow_up_seconds`).
+    FollowUp,
+}
+
 /// Which engine will speak, once [`VoiceEngine::Auto`] is settled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpeechEngine {
@@ -138,9 +152,12 @@ pub struct VoiceLink {
     /// Samples still to ignore after the chime.
     guard_samples: usize,
     speaking: bool,
-    /// Start listening once the current speech ends: the bot asked a
-    /// question and waits for the answer.
-    listen_after: bool,
+    /// Start listening once the current speech ends: for the answer to a
+    /// question, or for the user to go on after a spoken reply.
+    listen_after: Option<AfterVoice>,
+    /// How long the follow-up window after a spoken reply waits for
+    /// speech; `None` when it is off.
+    follow_up: Option<f32>,
     muted: bool,
     /// Muted because the user is on a call. Kept apart from `muted`, so the
     /// user's own choice is neither saved over nor lost when the call ends.
@@ -361,13 +378,17 @@ impl VoiceLink {
         });
         let link = Self {
             inputs_tx: inputs_tx.clone(),
-            core: VoiceCore::new(wake, config.voice.clone(), config.bot.follow_up),
+            // The link opens the follow-up window itself, once the reply
+            // was heard (see `AfterVoice`).
+            core: VoiceCore::new(wake, config.voice.clone(), false),
             speech,
             transcriber: Arc::new(Mutex::new(transcriber)),
             inputs,
             guard_samples: 0,
             speaking: false,
-            listen_after: false,
+            listen_after: None,
+            follow_up: (config.bot.follow_up && config.voice.follow_up_seconds > 0.0)
+                .then_some(config.voice.follow_up_seconds),
             muted: false,
             call_muted: false,
             hushed: false,
@@ -537,7 +558,7 @@ impl VoiceLink {
             return;
         }
         self.call_muted = on;
-        self.listen_after = false;
+        self.listen_after = None;
         let outputs = self.core.set_mic_off(self.silenced());
         self.apply(outputs);
         if on {
@@ -612,19 +633,46 @@ impl VoiceLink {
             VoiceInput::Speech(SpeechEvent::Idle) => {
                 self.speaking = false;
                 self.core.set_playing(false);
-                if std::mem::take(&mut self.listen_after) {
-                    // The question is out; the microphone opens only now,
-                    // so the bot cannot answer itself.
-                    self.core.event(Event::PushToTalk)
-                } else if self.core.machine().state() == State::Speaking {
-                    self.core.event(Event::ReplyFinished)
-                } else {
-                    Vec::new()
+                let after = self.listen_after.take();
+                let mut outputs = Vec::new();
+                if after != Some(AfterVoice::Answer)
+                    && self.core.machine().state() == State::Speaking
+                {
+                    outputs = self.core.event(Event::ReplyFinished);
                 }
+                if let Some(after) = after {
+                    outputs.extend(self.listen_after_voice(after));
+                }
+                outputs
             }
             VoiceInput::Speech(SpeechEvent::Failed(_)) => Vec::new(),
         };
         self.apply(outputs)
+    }
+
+    /// Listens without the wake word now that the bot's voice has stopped;
+    /// the microphone opens only now, so the bot cannot answer itself.
+    fn listen_after_voice(&mut self, after: AfterVoice) -> Vec<CoreOutput> {
+        match after {
+            AfterVoice::Answer => self.core.event(Event::PushToTalk),
+            AfterVoice::FollowUp => {
+                let Some(seconds) = self.follow_up.filter(|_| self.may_follow_up()) else {
+                    return Vec::new();
+                };
+                let outputs = self.core.listen_window(seconds);
+                if !outputs.is_empty() {
+                    self.guard_samples = (ECHO_TAIL_SECONDS * SAMPLE_RATE as f32) as usize;
+                }
+                outputs
+            }
+        }
+    }
+
+    /// Whether a follow-up window may open now: the voice may speak (not
+    /// muted, not on a call, no do-not-disturb), no video plays and the
+    /// microphone test does not run.
+    fn may_follow_up(&self) -> bool {
+        self.follow_up.is_some() && self.speaks() && !self.hushed && self.check.is_none()
     }
 
     /// Starts the microphone test: what is being said or recorded stops,
@@ -787,7 +835,7 @@ impl VoiceLink {
     pub fn ask(&mut self, question: &str) {
         if self.speaks() {
             self.speaking = true;
-            self.listen_after = true;
+            self.listen_after = Some(AfterVoice::Answer);
             self.core.set_playing(true);
             self.speech.say(question);
             self.speech.finish_reply();
@@ -798,7 +846,9 @@ impl VoiceLink {
 
     /// The question is settled; do not start listening for its answer.
     pub fn stop_asking(&mut self) {
-        self.listen_after = false;
+        if self.listen_after == Some(AfterVoice::Answer) {
+            self.listen_after = None;
+        }
     }
 
     /// The brain finished a reply, or failed to. `spoken` says whether the
@@ -817,9 +867,15 @@ impl VoiceLink {
             self.apply(outputs);
         }
         if self.speaking {
+            // A question asked out loud and answered out loud: once the
+            // answer was heard, the user may go on without the wake word.
+            if spoken && self.listen_after.is_none() && self.may_follow_up() {
+                self.listen_after = Some(AfterVoice::FollowUp);
+            }
             // `SpeechEvent::Idle` ends the reply once it was spoken.
             self.speech.finish_reply();
         } else if spoken {
+            // Answered in text only: no window, back to the wake word.
             let outputs = self.core.event(Event::ReplyFinished);
             self.apply(outputs);
         }
@@ -854,13 +910,16 @@ impl VoiceLink {
 
     /// Stops what is being said or recorded.
     pub fn hush(&mut self) {
-        self.listen_after = false;
+        self.listen_after = None;
         self.cut_off();
         let outputs = self.core.event(Event::Cancel);
         self.apply(outputs);
     }
 
     pub fn set_dnd(&mut self, on: bool) {
+        if on {
+            self.listen_after = None;
+        }
         let outputs = self.core.set_dnd(on);
         self.apply(outputs);
         if on && self.speaking {
@@ -878,6 +937,9 @@ impl VoiceLink {
     /// Mutes or unmutes; see [`Self::toggle_mute`].
     pub fn set_muted(&mut self, muted: bool) {
         self.muted = muted;
+        if muted {
+            self.listen_after = None;
+        }
         let outputs = self.core.set_mic_off(self.silenced());
         self.apply(outputs);
         if self.muted {
@@ -1268,6 +1330,101 @@ mod tests {
         );
         link.set_abilities(hands_free, voiced);
         (link, synth)
+    }
+
+    /// Asks something by the talk key and has it answered: out loud when
+    /// the link may speak.
+    fn answer_a_spoken_question(link: &mut VoiceLink) {
+        ask_aloud(link);
+        answer(link);
+    }
+
+    fn answer(link: &mut VoiceLink) {
+        link.say("Sunny all day.");
+        link.reply_done(true, true);
+        // What the speech thread sends once the answer was said.
+        link.feed(VoiceInput::Speech(SpeechEvent::Idle));
+    }
+
+    fn ask_aloud(link: &mut VoiceLink) {
+        use crate::testing::FRAME;
+        link.push_to_talk();
+        let mut said = None;
+        for _ in 0..5 {
+            said = said.or(link.feed(VoiceInput::Frame(vec![0.5; FRAME])));
+        }
+        for _ in 0..10 {
+            said = said.or(link.feed(VoiceInput::Frame(vec![0.0; FRAME])));
+        }
+        assert!(said.is_some() && link.thinking());
+    }
+
+    /// Feeds quiet until the link stops listening; how many frames that took.
+    fn quiet_until_idle(link: &mut VoiceLink) -> usize {
+        for frames in 0..200 {
+            if !link.listening() {
+                return frames;
+            }
+            link.feed(VoiceInput::Frame(vec![0.0; crate::testing::FRAME]));
+        }
+        panic!("still listening");
+    }
+
+    #[test]
+    fn after_a_spoken_answer_it_listens_quietly_for_a_while() {
+        let (mut link, _synth) = link(true, true);
+        answer_a_spoken_question(&mut link);
+        assert!(link.listening());
+        // 8 seconds by default, after the moment left for the echo.
+        let frames = quiet_until_idle(&mut link);
+        assert!((82..=86).contains(&frames), "{frames}");
+        assert!(!link.thinking());
+    }
+
+    #[test]
+    fn no_follow_up_window_unless_the_answer_was_heard() {
+        // Typed and answered out loud.
+        let (mut bot, _synth) = link(true, true);
+        bot.say("Typed answer.");
+        bot.reply_done(true, false);
+        bot.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        assert!(!bot.listening());
+
+        // Asked out loud, but there is no voice to answer with.
+        let (mut bot, _synth) = link(true, false);
+        answer_a_spoken_question(&mut bot);
+        assert!(!bot.listening());
+
+        // Do-not-disturb, or muted, while the answer was coming.
+        for silence in [VoiceLink::set_dnd, VoiceLink::set_muted] {
+            let (mut bot, _synth) = link(true, true);
+            ask_aloud(&mut bot);
+            silence(&mut bot, true);
+            answer(&mut bot);
+            assert!(!bot.listening());
+        }
+
+        // Turned off.
+        let mut config = Config::default();
+        config.voice.follow_up_seconds = 0.0;
+        let (mut bot, _inputs) = VoiceLink::from_parts(
+            Box::new(crate::testing::MarkerWake),
+            Box::new(crate::testing::FixedTranscriber("hello")),
+            Box::new(crate::testing::RecordingSynth::default()),
+            Box::new(crate::testing::PausingPlayer(std::time::Duration::ZERO)),
+            &config,
+        );
+        answer_a_spoken_question(&mut bot);
+        assert!(!bot.listening());
+    }
+
+    #[test]
+    fn stopping_the_bot_cancels_the_follow_up_window() {
+        let (mut link, _synth) = link(true, true);
+        answer_a_spoken_question(&mut link);
+        assert!(link.listening());
+        link.hush();
+        assert!(!link.listening());
     }
 
     #[test]

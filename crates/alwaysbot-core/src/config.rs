@@ -884,7 +884,8 @@ pub struct VoiceConfig {
     /// How long the bot waits for the user to start after the wake word.
     #[serde(serialize_with = "tidy")]
     pub wait_seconds: f32,
-    /// How long the bot keeps listening after its own reply.
+    /// How long the bot keeps listening after a spoken reply, so the user
+    /// can answer back without the wake word; 0 turns it off.
     #[serde(serialize_with = "tidy")]
     pub follow_up_seconds: f32,
     /// Idle time after which the bot falls asleep; 0 means never.
@@ -965,7 +966,7 @@ impl Default for VoiceConfig {
             quick_finish: false,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
-            follow_up_seconds: 4.0,
+            follow_up_seconds: 8.0,
             sleep_after_minutes: 10.0,
             echo_cancel: true,
             talk_over: true,

@@ -293,6 +293,17 @@
           <label class="check">
             <input id="follow_up" type="checkbox" /> Keep listening after a reply
           </label>
+          <div id="follow_up_row">
+            <label for="follow_up_seconds">
+              Listen for an answer <output id="follow_up_value" for="follow_up_seconds"></output>
+            </label>
+            <input id="follow_up_seconds" type="range" min="0" max="20" step="1" />
+            <p class="hint">
+              After a spoken answer it keeps listening this long, so you can answer back without
+              the wake word. Not while muted, on a call or in do-not-disturb, and not after a typed
+              question. 0 turns it off.
+            </p>
+          </div>
           <label class="check">
             <input id="talk_over" type="checkbox" /> Stop and listen when I talk over it
           </label>

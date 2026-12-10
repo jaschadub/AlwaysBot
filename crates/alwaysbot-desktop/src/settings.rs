@@ -24,6 +24,10 @@ pub struct Settings {
     pub location: String,
     /// Keep listening after a reply.
     pub follow_up: bool,
+    /// How long it listens after a spoken reply, in seconds; 0 for not at
+    /// all.
+    #[serde(default = "usual_follow_up")]
+    pub follow_up_seconds: f32,
     pub brain: String,
     /// The brain to try when the main one is not running; empty for none.
     pub fallback: String,
@@ -136,6 +140,13 @@ fn character_accent() -> String {
 fn on() -> bool {
     true
 }
+
+fn usual_follow_up() -> f32 {
+    alwaysbot_core::config::VoiceConfig::default().follow_up_seconds
+}
+
+/// The longest follow-up window the settings window offers.
+const MAX_FOLLOW_UP_SECONDS: f32 = 30.0;
 
 fn usual_liveliness() -> u8 {
     alwaysbot_core::roam::Liveliness::default().level()
@@ -741,6 +752,7 @@ impl Settings {
             easter_eggs: config.bot.easter_eggs,
             location: config.bot.location.clone(),
             follow_up: config.bot.follow_up,
+            follow_up_seconds: config.voice.follow_up_seconds,
             brain: config.brain.kind.as_str().to_string(),
             fallback: config
                 .brain
@@ -865,6 +877,12 @@ impl Settings {
             return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
         }
         next.voice.silence_seconds = self.pause_seconds;
+        if !(0.0..=MAX_FOLLOW_UP_SECONDS).contains(&self.follow_up_seconds) {
+            return Err(format!(
+                "listening after a reply must be between 0 and {MAX_FOLLOW_UP_SECONDS} seconds"
+            ));
+        }
+        next.voice.follow_up_seconds = self.follow_up_seconds;
         next.voice.quick_finish = self.quick_finish;
         next.voice.words = words_list(&self.hearing_words);
         next.voice.echo_cancel = self.echo_cancel;
@@ -1077,6 +1095,29 @@ mod tests {
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);
+    }
+
+    #[test]
+    fn the_follow_up_window_has_a_length_and_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.follow_up_seconds, 8.0);
+        settings.follow_up_seconds = 12.0;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.follow_up_seconds, 12.0);
+        settings.follow_up_seconds = 0.0;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.follow_up_seconds, 0.0);
+        for bad in [-1.0, 45.0, f32::NAN] {
+            settings.follow_up_seconds = bad;
+            let error = settings.apply(&mut config).unwrap_err();
+            assert!(error.contains("listening after a reply"), "{error}");
+        }
+        // A window from an older version, without the field, gets the usual.
+        let mut old = serde_json::to_value(Settings::from_config(&Config::default())).unwrap();
+        old.as_object_mut().unwrap().remove("follow_up_seconds");
+        let old: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(old.follow_up_seconds, 8.0);
     }
 
     #[test]

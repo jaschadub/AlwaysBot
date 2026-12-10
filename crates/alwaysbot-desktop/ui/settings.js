@@ -76,6 +76,7 @@
   const personality = byId("personality");
   const threshold = byId("wake_threshold");
   const pause = byId("pause_seconds");
+  const followUp = byId("follow_up_seconds");
   const activity = byId("pet_activity");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
@@ -284,6 +285,12 @@
 
   function showPause() {
     byId("pause_value").textContent = `${Number(pause.value).toFixed(1)} s`;
+  }
+
+  function showFollowUp() {
+    const seconds = Number(followUp.value);
+    byId("follow_up_value").textContent = seconds > 0 ? `${seconds} s` : "off";
+    byId("follow_up_row").hidden = !byId("follow_up").checked;
   }
 
   function showThreshold() {
@@ -521,6 +528,7 @@
     for (const id of CHECKS) byId(id).checked = settings[id];
     threshold.value = settings.wake_threshold;
     pause.value = settings.pause_seconds;
+    followUp.value = settings.follow_up_seconds ?? 8;
     activity.value = settings.pet_activity;
     const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
@@ -531,6 +539,7 @@
     showVoices();
     showThreshold();
     showPause();
+    showFollowUp();
     showActivity();
     showCharacter();
     showTextOnly();
@@ -548,6 +557,7 @@
     const settings = {
       wake_threshold: Number(threshold.value),
       pause_seconds: Number(pause.value),
+      follow_up_seconds: Number(followUp.value),
       pet_activity: Number(activity.value),
     };
     for (const id of TEXT) settings[id] = byId(id).value;
@@ -582,6 +592,8 @@
   }
   threshold.addEventListener("input", showThreshold);
   pause.addEventListener("input", showPause);
+  followUp.addEventListener("input", showFollowUp);
+  byId("follow_up").addEventListener("change", showFollowUp);
   activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
 
