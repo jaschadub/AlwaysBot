@@ -789,11 +789,16 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     let mut report = Report::default();
 
     println!("Files in {}", paths.home.display());
-    if paths.config().exists() {
-        report.ok(&format!("configuration for \"{}\"", config.bot.name));
-    } else {
+    if !paths.config().exists() {
         report.note("no configuration yet (defaults are in use); start AlwaysBot to get the welcome window, \
              or run `alwaysbot init`");
+    } else if Config::is_first_run(&paths.config()) {
+        report.note(
+            "not set up yet (a few settings are saved, defaults for the rest); start AlwaysBot \
+             to get the welcome window, or run `alwaysbot init`",
+        );
+    } else {
+        report.ok(&format!("configuration for \"{}\"", config.bot.name));
     }
     for key in unknown {
         report.warn(&unknown_setting(key));

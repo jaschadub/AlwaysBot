@@ -689,7 +689,9 @@ async fn init(
         None => config.bot.name,
     };
     validate_name(&config.bot.name)?;
-    let first_setup = !paths.config().exists();
+    // A file that only holds settings changed before setup (no birthday
+    // yet) still gets the full setup.
+    let first_setup = Config::is_first_run(&paths.config());
     let persona = match persona {
         Some(persona) => Some(persona),
         None if interactive && first_setup && personality.is_none() => {
