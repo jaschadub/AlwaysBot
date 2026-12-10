@@ -236,6 +236,26 @@ enum Command {
         #[arg(long, requires = "clear")]
         yes: bool,
     },
+    /// Save memory, settings, reminders, standing answers and characters
+    /// in one file (secrets left out unless asked)
+    Backup {
+        /// Where to write it; ~/AlwaysBot-backup-<date>.zip by default
+        file: Option<PathBuf>,
+        /// Also keep the activity log
+        #[arg(long)]
+        activity: bool,
+        /// Also keep the Symbiont project's tokens and keys (.env)
+        #[arg(long)]
+        include_secrets: bool,
+    },
+    /// Put back what a backup holds, after checking it and saving what is
+    /// here now
+    Restore {
+        file: PathBuf,
+        /// Do not ask first
+        #[arg(long)]
+        yes: bool,
+    },
     /// Check that everything the bot needs is in place
     Doctor,
 }
@@ -1327,6 +1347,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             clear,
             yes,
         } => trust::activity(&paths, today, all, clear, yes)?,
+        Command::Backup {
+            file,
+            activity,
+            include_secrets,
+        } => trust::backup(&paths, file, activity, include_secrets)?,
+        Command::Restore { file, yes } => trust::restore(&paths, &file, yes)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
             CharacterAction::Check { folder } => {

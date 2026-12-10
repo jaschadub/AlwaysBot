@@ -183,6 +183,48 @@ fn known_parts() -> Result<(Paths, Config, Memory), String> {
     Ok((paths, config, memory))
 }
 
+/// A backup made from the settings window.
+#[derive(Debug, Clone, Serialize)]
+pub struct BackedUp {
+    pub path: String,
+    pub files: usize,
+    /// Secret files that were left out.
+    pub left_out: Vec<String>,
+}
+
+/// Writes a backup to `~/AlwaysBot-backup-<date>.zip` (or `-2`, `-3` … when
+/// taken), without secrets. There is no file picker in the app, so the
+/// window says where it went.
+#[tauri::command]
+pub fn backup_now(activity_log: bool) -> Result<BackedUp, String> {
+    let paths = paths()?;
+    let folder = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(std::path::PathBuf::from)
+        .ok_or("no home folder to put the backup in; use `alwaysbot backup <file>`")?;
+    let out = alwaysbot_core::backup::free_name(&folder, chrono::Local::now().date_naive());
+    let made = alwaysbot_core::backup::create(
+        &paths,
+        &out,
+        alwaysbot_core::backup::Options {
+            activity: activity_log,
+            secrets: false,
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    activity::record(
+        &paths,
+        activity::Entry::new(activity::Kind::Backup, "made a backup")
+            .target(made.path.display().to_string())
+            .allowed_by(activity::AllowedBy::YouAsked),
+    );
+    Ok(BackedUp {
+        path: made.path.display().to_string(),
+        files: made.manifest.files.len(),
+        left_out: made.secrets_left_out,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

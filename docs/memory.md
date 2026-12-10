@@ -68,6 +68,9 @@ alwaysbot memory forget a:weather       # asked again next time
 alwaysbot memory forget location
 ```
 
+To keep all of it in one file, or move it to another computer, see
+[Backup and restore](backup.md).
+
 ## The journal
 
 When a conversation ends (you close the chat, the face or the pet), the bot

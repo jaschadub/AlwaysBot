@@ -7,6 +7,7 @@
 pub mod activity;
 pub mod agent_access;
 pub mod approval;
+pub mod backup;
 pub mod card;
 pub mod character;
 pub mod clock;

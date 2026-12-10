@@ -1018,7 +1018,8 @@ fn main() {
             trust::activity_clear,
             trust::known_list,
             trust::known_edit,
-            trust::known_delete
+            trust::known_delete,
+            trust::backup_now
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

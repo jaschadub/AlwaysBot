@@ -54,6 +54,10 @@ saved fact, past turns that mention it, sentences of the journal, and lines
 it wrote to your notes. `/private` turns saving off until you end it; the
 brain you chose still receives each message. A coding-agent brain keeps its own logs, which AlwaysBot cannot
 erase. See [Memory and notes](memory.md).
+A [backup](backup.md) leaves the Symbiont project's tokens and keys out
+unless you ask, is readable only by you, and is checked whole (no paths
+out of AlwaysBot's folder, no links, checksums) before a restore writes
+anything.
 
 ## Tools and permissions
 

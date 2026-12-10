@@ -815,6 +815,19 @@
   });
   storeSort.addEventListener("change", storeStartOver);
   byId("store_open").addEventListener("click", openStore);
+  byId("backup_now").addEventListener("click", async () => {
+    const said = byId("backup_said");
+    try {
+      const made = await invoke("backup_now", { activityLog: byId("backup_activity").checked });
+      said.textContent = `Saved ${made.files} files to ${made.path}. Tokens and keys were left out.`;
+    } catch (error) {
+      said.textContent = String(error);
+    }
+    said.hidden = false;
+  });
+  byId("restore_how").addEventListener("click", () => {
+    byId("restore_said").hidden = false;
+  });
 
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
