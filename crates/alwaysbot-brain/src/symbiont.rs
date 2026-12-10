@@ -186,6 +186,7 @@ impl Brain for SymbiontBrain {
                 reach: self.reach(),
                 question_only: false,
                 looked_up,
+                asides: Vec::new(),
             },
         })
     }

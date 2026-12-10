@@ -151,8 +151,8 @@ pub fn changes_things(manifest: &DocumentMut) -> bool {
     let writes = !read_only_post
         && http
             .and_then(|http| http.get("method"))
-        .and_then(Item::as_str)
-        .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"));
+            .and_then(Item::as_str)
+            .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"));
     let risky = manifest
         .get("tool")
         .and_then(|tool| tool.get("risk_tier"))

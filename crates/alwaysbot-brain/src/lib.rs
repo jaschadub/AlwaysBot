@@ -601,6 +601,7 @@ mod tests {
             reach: Reach::ThisComputer,
             question_only: false,
             looked_up: false,
+            asides: Vec::new(),
         };
         assert!(!origin.left_this_computer());
         origin.looked_up = true;
