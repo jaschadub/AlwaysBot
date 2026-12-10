@@ -357,6 +357,18 @@ Check current model listings before changing the default; they move fast.
   `Brain::answer`; front ends show `Origin::label`. Anything new that sends
   user context somewhere must go through the same check, and its tests must
   say what is and is not sent.
+- The user's own server and personal agents (`alwaysbot-core/src/endpoints.rs`)
+  are the `direct` brain answering elsewhere (`BrainConfig::direct_target`:
+  `[brain.agent]`, then `[brain.server]`, then `[brain.direct]`), not brain
+  kinds. A server (`alwaysbot server use`, `alwaysbot-brain/src/myserver.rs`)
+  gets the full request; when it cannot be reached the `[brain.direct]`
+  model on this computer stands in through `FallbackBrain::with_aside`
+  ("Home GPU unavailable"). An agent (OpenClaw, Hermes Agent;
+  `own_agent.rs`) counts as the cloud on any address and gets the
+  question-only prompt plus the conversation, never facts, journal or notes
+  unless `send_memory`; its answers carry "its own permissions" in
+  `Origin::asides`. Keys are only ever named (`api_key_env`), read from the
+  environment or the Symbiont project's `.env`.
 - Do not copy code from other projects without checking the license.
 
 ## Git

@@ -17,6 +17,20 @@ base_url = "http://127.0.0.1:11434/v1"
 model = "gemma4:12b"
 api_key_env = ""        # name of the environment variable holding an API key
 
+[brain.server]          # your own server; `alwaysbot server use <address>` writes it
+on = true               # off: the model in [brain.direct] answers, and the address stays
+base_url = "http://192.168.1.20:11434/v1"
+model = "qwen3.8:27b"
+api_key_env = ""
+
+[brain.agent]           # a personal agent; `alwaysbot brain set openclaw|hermes` writes it
+on = false
+preset = "openclaw"     # or "hermes"
+base_url = "http://127.0.0.1:18789/v1"
+model = "openclaw/default"
+api_key_env = "OPENCLAW_GATEWAY_TOKEN"
+send_memory = false     # true also sends what the bot remembers and matching notes
+
 [brain.claude_code]
 model = "haiku"         # "" leaves it to the agent; a command may place it with {model}
 folder = "~"            # where the agent starts; it uses your own permissions for that folder
@@ -25,6 +39,12 @@ folder = "~"            # where the agent starts; it uses your own permissions f
 A coding agent acts with the permissions you gave it yourself, read from
 its settings for `folder` (your home folder when left out); see
 [What a coding agent may do](brains.md#what-a-coding-agent-may-do).
+
+While `[brain.agent]` is on, the `direct` brain answers with the agent;
+otherwise, while `[brain.server]` is on, with your server, and the model in
+`[brain.direct]` stands in when the server cannot be reached. See
+[Your own server](brains.md#your-own-server) and
+[A personal agent](brains.md#a-personal-agent).
 
 A fallback is only used when the main brain cannot be reached at all. A request
 that Symbiont refused is never retried on another brain.
