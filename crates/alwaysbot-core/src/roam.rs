@@ -865,6 +865,35 @@ impl Pet {
         }
     }
 
+    /// Puts the pet straight onto the floor of `scene`, standing, as far
+    /// along it as `share` of its width. For a move to another monitor,
+    /// which must be seamless: no drop, no landing, no puff.
+    pub fn settle_on(&mut self, scene: &Scene, share: f64) {
+        self.start_falling();
+        self.trick = None;
+        let share = if share.is_finite() {
+            share.clamp(0.0, 1.0)
+        } else {
+            0.3
+        };
+        let low = self.size.width.min(scene.width / 2.0);
+        let high = (scene.width - self.size.width).max(low);
+        self.x = (scene.width * share).clamp(low, high);
+        let floor = scene.ledges(self.size)[0];
+        self.stand_on(floor, scene);
+        self.act = Act::Stand;
+        self.left = 0;
+    }
+
+    /// How far along the screen the pet is, from 0 at the left to 1.
+    pub fn share_of(&self, scene: &Scene) -> f64 {
+        if scene.width > 0.0 {
+            (self.x / scene.width).clamp(0.0, 1.0)
+        } else {
+            0.3
+        }
+    }
+
     pub fn size(&self) -> Size {
         self.size
     }

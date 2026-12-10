@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use alwaysbot_core::placement::{MonitorChoice, WorkspaceChoice};
 use serde_json::Value;
@@ -175,10 +175,6 @@ pub fn wanted<'a>(
     }
 }
 
-/// How long focus has to stay on another monitor before a pet that
-/// follows it goes there, so a glance at the other screen moves nothing.
-pub const FOLLOW_AFTER: Duration = Duration::from_secs(3);
-
 /// What the pet should do about monitors and workspaces now.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Decision {
@@ -200,8 +196,6 @@ pub struct Placement {
     pub current: Option<String>,
     /// The workspace it lives on, under `stay`.
     pub home: Option<i64>,
-    /// Another monitor it wants, since when.
-    pending: Option<(String, Instant)>,
 }
 
 impl Default for Placement {
@@ -217,7 +211,6 @@ impl Placement {
             workspace,
             current: None,
             home: None,
-            pending: None,
         }
     }
 
@@ -226,20 +219,17 @@ impl Placement {
         self.monitor = monitor;
         self.workspace = workspace;
         self.home = None;
-        self.pending = None;
     }
 
     /// The pet's window opened again: start from what is shown now.
     pub fn restart(&mut self) {
         self.current = None;
         self.home = None;
-        self.pending = None;
     }
 
     /// The window is on this monitor now.
     pub fn moved(&mut self, name: &str, workspace: Option<i64>) {
         self.current = Some(name.to_string());
-        self.pending = None;
         if self.workspace == WorkspaceChoice::Stay && self.home.is_none() {
             self.home = workspace;
         }
@@ -247,7 +237,7 @@ impl Placement {
 
     /// Decides from the monitors as they are now. `free` is whether the
     /// pet may move on its own (not carried, chatting or busy).
-    pub fn decide(&mut self, outputs: &[Output], now: Instant, free: bool) -> Decision {
+    pub fn decide(&mut self, outputs: &[Output], free: bool) -> Decision {
         let mut decision = Decision::default();
         if outputs.is_empty() {
             return decision;
@@ -285,18 +275,11 @@ impl Placement {
             return decision;
         };
         if target.name == current.name {
-            self.pending = None;
             return decision;
         }
-        let waited = match &self.pending {
-            Some((name, since)) if *name == target.name => now.duration_since(*since),
-            _ => {
-                self.pending = Some((target.name.clone(), now));
-                Duration::ZERO
-            }
-        };
-        let patient = self.monitor != MonitorChoice::Follow || waited >= FOLLOW_AFTER;
-        if free && patient {
+        // Switching monitors is seamless: the pet is simply there, with no
+        // wait and no animation (the owner's rule for desktop switches).
+        if free {
             decision.move_to = Some(target.clone());
         }
         decision
@@ -396,60 +379,40 @@ mod tests {
     }
 
     #[test]
-    fn following_focus_waits_so_a_glance_moves_nothing() {
-        let start = Instant::now();
+    fn following_focus_moves_the_pet_at_once() {
         let mut placement = Placement::default();
         let mut outputs = vec![
             output(0, "eDP-1", 0.0, true, 1),
             output(1, "DP-1", 1920.0, false, 2),
         ];
-        let first = placement.decide(&outputs, start, true);
+        let first = placement.decide(&outputs, true);
         assert_eq!(first.move_to.unwrap().name, "eDP-1");
         assert!(!first.urgent);
         placement.moved("eDP-1", Some(1));
 
         outputs[0].focused = false;
         outputs[1].focused = true;
-        assert_eq!(placement.decide(&outputs, start, true).move_to, None);
-        let later = start + FOLLOW_AFTER;
         assert_eq!(
-            placement.decide(&outputs, later, false).move_to,
+            placement.decide(&outputs, false).move_to,
             None,
             "not while it is busy"
         );
         assert_eq!(
-            placement
-                .decide(&outputs, later, true)
-                .move_to
-                .unwrap()
-                .name,
-            "DP-1"
-        );
-        // Focus came back before the wait was over: it stays.
-        placement.moved("DP-1", Some(2));
-        outputs[0].focused = true;
-        outputs[1].focused = false;
-        placement.decide(&outputs, later, true);
-        outputs[0].focused = false;
-        outputs[1].focused = true;
-        assert_eq!(
-            placement
-                .decide(&outputs, later + FOLLOW_AFTER, true)
-                .move_to,
-            None
+            placement.decide(&outputs, true).move_to.unwrap().name,
+            "DP-1",
+            "a switch moves it at once, with no wait"
         );
     }
 
     #[test]
     fn an_unplugged_monitor_sends_the_pet_to_one_that_is_there_at_once() {
-        let now = Instant::now();
         let mut placement = Placement::new(
             MonitorChoice::Named("HDMI-A-1".into()),
             WorkspaceChoice::Follow,
         );
         placement.moved("HDMI-A-1", Some(5));
         let outputs = [output(0, "eDP-1", 0.0, true, 1)];
-        let decision = placement.decide(&outputs, now, false);
+        let decision = placement.decide(&outputs, false);
         assert!(decision.urgent);
         assert_eq!(decision.move_to.unwrap().name, "eDP-1");
         placement.moved("eDP-1", Some(1));
@@ -459,33 +422,31 @@ mod tests {
             output(1, "HDMI-A-1", 1920.0, false, 5),
         ];
         assert_eq!(
-            placement.decide(&outputs, now, true).move_to.unwrap().name,
+            placement.decide(&outputs, true).move_to.unwrap().name,
             "HDMI-A-1"
         );
     }
 
     #[test]
     fn staying_on_a_workspace_hides_elsewhere_and_follows_the_workspace_between_monitors() {
-        let now = Instant::now();
         let mut placement = Placement::new(MonitorChoice::Follow, WorkspaceChoice::Stay);
         let mut outputs = vec![
             output(0, "eDP-1", 0.0, true, 1),
             output(1, "DP-1", 1920.0, false, 2),
         ];
         placement.moved("eDP-1", Some(1));
-        assert_eq!(placement.decide(&outputs, now, true), Decision::default());
+        assert_eq!(placement.decide(&outputs, true), Decision::default());
         // Focus moves to the other monitor: a pet that stays does not follow.
         outputs[0].focused = false;
         outputs[1].focused = true;
-        let later = now + FOLLOW_AFTER * 2;
-        assert_eq!(placement.decide(&outputs, later, true), Decision::default());
+        assert_eq!(placement.decide(&outputs, true), Decision::default());
         // Another workspace on its monitor: it hides.
         outputs[0].workspace = Some(3);
-        let decision = placement.decide(&outputs, later, true);
+        let decision = placement.decide(&outputs, true);
         assert!(decision.away && decision.move_to.is_none());
         // Its workspace is moved to the other monitor: it goes along.
         outputs[1].workspace = Some(1);
-        let decision = placement.decide(&outputs, later, true);
+        let decision = placement.decide(&outputs, true);
         assert_eq!(decision.move_to.unwrap().name, "DP-1");
     }
 }
