@@ -56,7 +56,7 @@ body {
   cursor: grab;
 }
 
-#face {
+:is(#face, #visitor-face) {
   position: absolute;
   inset: 0;
   display: flex;
@@ -158,7 +158,7 @@ body {
   height: 62px;
   width: 44px;
 }
-#face.mood-excited {
+:is(#face, #visitor-face).mood-excited {
   animation: hop 0.5s ease-in-out infinite;
 }
 .mood-excited .mouth {
@@ -295,7 +295,7 @@ body {
   animation: dots 0.9s steps(3) infinite;
 }
 
-#face.talking .mouth {
+:is(#face, #visitor-face).talking .mouth {
   width: 26px;
   border: 0;
   background: var(--eye);
@@ -369,26 +369,26 @@ body {
 }
 
 /* Tricks: each runs once, about as long as the engine keeps it going. */
-#face.trick-spin {
+:is(#face, #visitor-face).trick-spin {
   animation: spin 2.4s ease-in-out;
 }
-#face.trick-wiggle {
+:is(#face, #visitor-face).trick-wiggle {
   animation: wiggle 0.4s ease-in-out 6;
 }
-#face.trick-bounce,
-#face.trick-swing,
-#face.trick-knock,
-#face.trick-sweat {
+:is(#face, #visitor-face).trick-bounce,
+:is(#face, #visitor-face).trick-swing,
+:is(#face, #visitor-face).trick-knock,
+:is(#face, #visitor-face).trick-sweat {
   animation: bounce 0.6s ease-in-out 4;
 }
 /* Where there is no pet to wobble: a woozy sway. */
-#face.trick-dizzy {
+:is(#face, #visitor-face).trick-dizzy {
   animation: wiggle 0.8s ease-in-out 3;
 }
-#face.trick-dance {
+:is(#face, #visitor-face).trick-dance {
   animation: dance 0.8s ease-in-out 3;
 }
-#face.trick-wink .eye.right {
+:is(#face, #visitor-face).trick-wink .eye.right {
   animation: wink 2.4s ease-in-out;
 }
 
@@ -764,7 +764,7 @@ input:focus-visible {
   .eye,
   .eyes,
   .mouth,
-  #face,
+  :is(#face, #visitor-face),
   .face-extra {
     animation: none !important;
   }

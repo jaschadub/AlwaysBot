@@ -11,7 +11,7 @@ body.pet-page {
   height: 100vh;
 }
 
-#pet {
+:is(#pet, #visitor) {
   --edge: rgb(255 255 255 / 55%);
   position: absolute;
   left: 0;
@@ -23,20 +23,20 @@ body.pet-page {
 /* The pet size: the pack is built in its own units and zoomed, so every
    part, pose and trick grows with it and is drawn sharp at that size
    (pet.js sets --pet-zoom and the box's size). */
-#pet > * {
+:is(#pet, #visitor) > * {
   zoom: var(--pet-zoom, 1);
 }
-#pet[hidden],
+:is(#pet, #visitor)[hidden],
 #panel[hidden] {
   display: none;
 }
-#pet.act-held {
+:is(#pet, #visitor).act-held {
   cursor: grabbing;
   transition: none;
 }
 
 /* All of the pet, so tricks can move it as one piece. */
-#pet .rig {
+:is(#pet, #visitor) .rig {
   position: absolute;
   inset: 0;
   transform-origin: 50% 100%;
@@ -47,12 +47,12 @@ body.pet-page {
 
 /* Everything but the head turns with the way the pet faces, unless the
    pack walks sideways. */
-#pet .body {
+:is(#pet, #visitor) .body {
   position: absolute;
   inset: 0;
   transform-origin: 50% 100%;
 }
-#pet.left:not(.no-mirror) .body {
+:is(#pet, #visitor).left:not(.no-mirror) .body {
   transform: scaleX(-1);
 }
 
@@ -60,22 +60,22 @@ body.pet-page {
    parts drifts up and down, and the ground parts (a shadow) shrink a
    little as it rises. It holds still while it falls, is carried or thrown,
    and while it sleeps. */
-#pet .float {
+:is(#pet, #visitor) .float {
   position: absolute;
   inset: 0;
 }
-#pet.floats .float {
+:is(#pet, #visitor).floats .float {
   animation: pet-float var(--float-seconds, 3s) ease-in-out infinite;
 }
-#pet.floats .ground {
+:is(#pet, #visitor).floats .ground {
   animation: pet-float-ground var(--float-seconds, 3s) ease-in-out infinite;
 }
-#pet.floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-splat, .act-slide, .act-sleep)
+:is(#pet, #visitor).floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-splat, .act-slide, .act-sleep)
   :is(.float, .ground) {
   animation: none;
 }
 /* Off the ground, a shadow on the ground makes no sense. */
-#pet.floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-climb, .act-reel) .ground {
+:is(#pet, #visitor).floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-climb, .act-reel) .ground {
   opacity: 0;
 }
 @keyframes pet-float {
@@ -104,33 +104,33 @@ body.pet-page {
    come in toward the face from both sides. Working on an answer: three
    dots by its head take turns. They sit just outside the pet's box and
    grow with the pet size. */
-#pet .cue {
+:is(#pet, #visitor) .cue {
   position: absolute;
   display: none;
   pointer-events: none;
   color: var(--glow);
   filter: drop-shadow(0 0 1px rgb(0 0 0 / 70%));
 }
-:root[data-theme="light"] #pet .cue {
+:root[data-theme="light"] :is(#pet, #visitor) .cue {
   color: var(--accent);
   filter: drop-shadow(0 0 1px rgb(255 255 255 / 90%));
 }
-#pet.mood-listening:not(.act-sleep) .cue.hear,
-#pet.mood-thinking:not(.act-sleep) .cue.busy {
+:is(#pet, #visitor).mood-listening:not(.act-sleep) .cue.hear,
+:is(#pet, #visitor).mood-thinking:not(.act-sleep) .cue.busy {
   display: block;
 }
-#pet .cue.hear {
+:is(#pet, #visitor) .cue.hear {
   top: calc(var(--face-mid, 50%) - 13px);
   width: 22px;
   height: 26px;
 }
-#pet .cue.hear.left {
+:is(#pet, #visitor) .cue.hear.left {
   right: calc(100% + 1px);
 }
-#pet .cue.hear.right {
+:is(#pet, #visitor) .cue.hear.right {
   left: calc(100% + 1px);
 }
-#pet .cue.hear span {
+:is(#pet, #visitor) .cue.hear span {
   position: absolute;
   top: 50%;
   border: 3px solid transparent;
@@ -139,30 +139,30 @@ body.pet-page {
   animation: cue-hear 1.2s ease-in infinite;
 }
 /* Arcs round the face: the outer one first, so the sound travels in. */
-#pet .cue.hear span:nth-child(1) {
+:is(#pet, #visitor) .cue.hear span:nth-child(1) {
   width: 14px;
   height: 14px;
   margin-top: -7px;
   animation-delay: 0.6s;
 }
-#pet .cue.hear span:nth-child(2) {
+:is(#pet, #visitor) .cue.hear span:nth-child(2) {
   width: 26px;
   height: 26px;
   margin-top: -13px;
   animation-delay: 0.3s;
 }
-#pet .cue.hear span:nth-child(3) {
+:is(#pet, #visitor) .cue.hear span:nth-child(3) {
   width: 38px;
   height: 38px;
   margin-top: -19px;
 }
-#pet .cue.hear.right span {
+:is(#pet, #visitor) .cue.hear.right span {
   right: 100%;
   margin-right: -2px;
   translate: 50% 0;
   border-right-color: currentColor;
 }
-#pet .cue.hear.left span {
+:is(#pet, #visitor) .cue.hear.left span {
   left: 100%;
   margin-left: -2px;
   translate: -50% 0;
@@ -180,26 +180,26 @@ body.pet-page {
     opacity: 0;
   }
 }
-#pet .cue.busy {
+:is(#pet, #visitor) .cue.busy {
   left: calc(100% + 3px);
   top: calc(var(--face-top, 0px) - 6px);
   display: none;
   gap: 3px;
 }
-#pet.mood-thinking:not(.act-sleep) .cue.busy {
+:is(#pet, #visitor).mood-thinking:not(.act-sleep) .cue.busy {
   display: flex;
 }
-#pet .cue.busy span {
+:is(#pet, #visitor) .cue.busy span {
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: currentColor;
   animation: cue-busy 0.9s ease-in-out infinite;
 }
-#pet .cue.busy span:nth-child(2) {
+:is(#pet, #visitor) .cue.busy span:nth-child(2) {
   animation-delay: 0.15s;
 }
-#pet .cue.busy span:nth-child(3) {
+:is(#pet, #visitor) .cue.busy span:nth-child(3) {
   animation-delay: 0.3s;
 }
 @keyframes cue-busy {
@@ -216,10 +216,10 @@ body.pet-page {
 }
 
 /* A part: placed, sized and colored by its pack. */
-#pet .part {
+:is(#pet, #visitor) .part {
   position: absolute;
 }
-#pet .part > .art {
+:is(#pet, #visitor) .part > .art {
   position: absolute;
   inset: 0;
   background-position: center;
@@ -227,79 +227,79 @@ body.pet-page {
   background-size: 100% 100%;
   pointer-events: none;
 }
-#pet .filled {
+:is(#pet, #visitor) .filled {
   background-color: var(--fill);
   /* A pack's state look may swap the color (character.js showState). */
   transition: background-color 0.35s ease;
 }
-:root[data-theme="light"] #pet .filled {
+:root[data-theme="light"] :is(#pet, #visitor) .filled {
   background-color: var(--fill-light);
 }
-#pet .eye-fill {
+:is(#pet, #visitor) .eye-fill {
   background: var(--eye);
 }
-#pet .glow {
+:is(#pet, #visitor) .glow {
   box-shadow: 0 0 6px var(--eye);
 }
 /* A thin edge so the pet stays visible on backgrounds as dark as itself. */
-#pet .shadow {
+:is(#pet, #visitor) .shadow {
   box-shadow:
     0 0 0 1.5px var(--edge),
     0 1px 6px rgb(0 0 0 / 45%);
 }
-#pet .edge {
+:is(#pet, #visitor) .edge {
   box-shadow: 0 0 0 1px var(--edge);
 }
 /* On pictures the edge follows the drawing's outline, not its box. */
-#pet .pictured.shadow,
-#pet .pictured.edge {
+:is(#pet, #visitor) .pictured.shadow,
+:is(#pet, #visitor) .pictured.edge {
   box-shadow: none;
 }
-#pet .pictured.shadow > .art {
+:is(#pet, #visitor) .pictured.shadow > .art {
   filter: drop-shadow(0 0 0.6px var(--edge)) drop-shadow(0 0 0.6px var(--edge))
     drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
 }
-#pet .pictured.edge > .art {
+:is(#pet, #visitor) .pictured.edge > .art {
   filter: drop-shadow(0 0 0.6px var(--edge)) drop-shadow(0 0 0.6px var(--edge));
 }
-#pet .art.flip {
+:is(#pet, #visitor) .art.flip {
   transform: scaleX(-1);
 }
-#pet .light {
+:is(#pet, #visitor) .light {
   opacity: 0.85;
 }
-#pet .head {
+:is(#pet, #visitor) .head {
   transition: transform 0.3s ease;
 }
-#pet:not(.bare-face) .head {
+:is(#pet, #visitor):not(.bare-face) .head {
   overflow: hidden;
 }
 
 /* The full-size face from the window, scaled onto the pack's face area. */
-#pet #face {
+:is(#pet, #visitor) :is(#face, #visitor-face) {
   inset: auto;
   transform-origin: 0 0;
 }
 /* Faces drawn straight onto the body: no glow, the pack's eye color. */
-#pet.fixed-eyes #face {
+:is(#pet, #visitor).fixed-eyes :is(#face, #visitor-face) {
   --eye: var(--fixed-eye);
 }
-#pet.bare-face .eye {
+:is(#pet, #visitor).bare-face .eye {
   box-shadow: none;
 }
-#pet.round-eyes .eye {
+:is(#pet, #visitor).round-eyes .eye {
   border-radius: 50%;
 }
 /* A small open smile, for faces drawn on the body. */
-#pet.bare-face #face.mood-neutral .mouth {
+:is(#pet, #visitor).bare-face :is(#face, #visitor-face).mood-neutral .mouth {
   width: 30px;
   height: 12px;
   border-radius: 2px 2px 16px 16px;
 }
-#pet.glint .eye {
+:is(#pet, #visitor).glint .eye {
   position: relative;
 }
-#pet.glint .eye::after {
+:is(#pet, #visitor).glint .eye::after {
   content: "";
   position: absolute;
   right: 18%;
@@ -309,15 +309,15 @@ body.pet-page {
   border-radius: 50%;
   background: #fff;
 }
-#pet.glint #face.mood-asleep .eye::after,
-#pet.glint #face.mood-sleepy .eye::after,
-#pet.glint #face.mood-happy .eye::after {
+:is(#pet, #visitor).glint :is(#face, #visitor-face).mood-asleep .eye::after,
+:is(#pet, #visitor).glint :is(#face, #visitor-face).mood-sleepy .eye::after,
+:is(#pet, #visitor).glint :is(#face, #visitor-face).mood-happy .eye::after {
   display: none;
 }
 
 /* Pupils: a dark middle with the eye's color as a ring round it and a
    paler rim, while the eyes are open. */
-#pet.pupils #face:not(.mood-happy, .mood-sleepy, .mood-asleep, .mood-dizzy) .eye {
+:is(#pet, #visitor).pupils :is(#face, #visitor-face):not(.mood-happy, .mood-sleepy, .mood-asleep, .mood-dizzy) .eye {
   background: radial-gradient(
     circle closest-side,
     #0b0c10 0 50%,
@@ -326,7 +326,7 @@ body.pet-page {
   );
 }
 /* Black eyes cannot glow: they swell a little while listening instead. */
-#pet.fixed-eyes #face.mood-listening .eye {
+:is(#pet, #visitor).fixed-eyes :is(#face, #visitor-face).mood-listening .eye {
   animation-name: swell;
 }
 @keyframes swell {
@@ -339,14 +339,14 @@ body.pet-page {
   }
 }
 /* The pack's own mouth color: the mouth's rules all use --eye. */
-#pet.own-mouth #face .mouth {
+:is(#pet, #visitor).own-mouth :is(#face, #visitor-face) .mouth {
   --eye: var(--mouth);
 }
-:root[data-theme="light"] #pet.own-mouth .mouth {
+:root[data-theme="light"] :is(#pet, #visitor).own-mouth .mouth {
   filter: none;
 }
 /* A cat's mouth when calm: two small curves side by side. */
-#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth {
+:is(#pet, #visitor).cat-mouth :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth {
   position: relative;
   width: 34px;
   height: 12px;
@@ -354,8 +354,8 @@ body.pet-page {
   border-radius: 0;
   background: transparent;
 }
-#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::before,
-#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::after {
+:is(#pet, #visitor).cat-mouth :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth::before,
+:is(#pet, #visitor).cat-mouth :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth::after {
   content: "";
   position: absolute;
   top: 0;
@@ -366,19 +366,19 @@ body.pet-page {
   border-top: 0;
   border-radius: 0 0 10px 10px;
 }
-#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::before {
+:is(#pet, #visitor).cat-mouth :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth::before {
   left: 0;
 }
-#pet.cat-mouth #face.mood-neutral:not(.talking) .mouth::after {
+:is(#pet, #visitor).cat-mouth :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth::after {
   right: 0;
 }
 
 /* Out for a walk: a content little smile on a screen face too, so a calm
    stroll reads as cheerful rather than blank. */
-#pet.act-walk:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
-#pet.act-climb:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
-#pet.act-run:not(.bare-face) #face.mood-neutral:not(.talking) .mouth,
-#pet.act-reel:not(.bare-face) #face.mood-neutral:not(.talking) .mouth {
+:is(#pet, #visitor).act-walk:not(.bare-face) :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth,
+:is(#pet, #visitor).act-climb:not(.bare-face) :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth,
+:is(#pet, #visitor).act-run:not(.bare-face) :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth,
+:is(#pet, #visitor).act-reel:not(.bare-face) :is(#face, #visitor-face).mood-neutral:not(.talking) .mouth {
   width: 24px;
   height: 10px;
   box-sizing: border-box;
@@ -392,202 +392,202 @@ body.pet-page {
    step behind the left (the keyframes are symmetric, so "reverse" would
    move both sides together). A part's --phase, from its pack, shifts it
    further, so a crab's legs can ripple. */
-#pet.act-walk .leg.left,
-#pet.act-climb .leg.left,
-#pet.act-run .leg.left,
-#pet.act-reel .leg.left {
+:is(#pet, #visitor).act-walk .leg.left,
+:is(#pet, #visitor).act-climb .leg.left,
+:is(#pet, #visitor).act-run .leg.left,
+:is(#pet, #visitor).act-reel .leg.left {
   animation: swing 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
-#pet.act-walk .leg.right,
-#pet.act-climb .leg.right,
-#pet.act-run .leg.right,
-#pet.act-reel .leg.right {
+:is(#pet, #visitor).act-walk .leg.right,
+:is(#pet, #visitor).act-climb .leg.right,
+:is(#pet, #visitor).act-run .leg.right,
+:is(#pet, #visitor).act-reel .leg.right {
   animation: swing 0.5s ease-in-out calc((var(--phase, 0) - 0.5) * 0.5s) infinite;
 }
-#pet.act-walk .arm.left,
-#pet.act-run .arm.left {
+:is(#pet, #visitor).act-walk .arm.left,
+:is(#pet, #visitor).act-run .arm.left {
   animation: swing 0.5s ease-in-out -0.25s infinite;
 }
-#pet.act-walk .arm.right,
-#pet.act-run .arm.right {
+:is(#pet, #visitor).act-walk .arm.right,
+:is(#pet, #visitor).act-run .arm.right {
   animation: swing 0.5s ease-in-out infinite;
 }
-#pet.act-walk .head,
-#pet.act-walk .antenna,
-#pet.act-run .head,
-#pet.act-run .antenna {
+:is(#pet, #visitor).act-walk .head,
+:is(#pet, #visitor).act-walk .antenna,
+:is(#pet, #visitor).act-run .head,
+:is(#pet, #visitor).act-run .antenna {
   animation: bob 0.25s ease-in-out infinite alternate;
 }
 
 /* Falling and being carried: arms up, legs flailing. */
-#pet.act-fall .arm.left,
-#pet.act-held .arm.left,
-#pet.act-swing .arm.left,
-#pet.act-thrown .arm.left,
-#pet.act-parachute .arm.left {
+:is(#pet, #visitor).act-fall .arm.left,
+:is(#pet, #visitor).act-held .arm.left,
+:is(#pet, #visitor).act-swing .arm.left,
+:is(#pet, #visitor).act-thrown .arm.left,
+:is(#pet, #visitor).act-parachute .arm.left {
   transform: rotate(120deg);
 }
-#pet.act-fall .arm.right,
-#pet.act-held .arm.right,
-#pet.act-swing .arm.right,
-#pet.act-thrown .arm.right,
-#pet.act-parachute .arm.right {
+:is(#pet, #visitor).act-fall .arm.right,
+:is(#pet, #visitor).act-held .arm.right,
+:is(#pet, #visitor).act-swing .arm.right,
+:is(#pet, #visitor).act-thrown .arm.right,
+:is(#pet, #visitor).act-parachute .arm.right {
   transform: rotate(-120deg);
 }
-#pet.act-fall .leg.left,
-#pet.act-held .leg.left,
-#pet.act-swing .leg.left,
-#pet.act-thrown .leg.left,
-#pet.act-parachute .leg.left {
+:is(#pet, #visitor).act-fall .leg.left,
+:is(#pet, #visitor).act-held .leg.left,
+:is(#pet, #visitor).act-swing .leg.left,
+:is(#pet, #visitor).act-thrown .leg.left,
+:is(#pet, #visitor).act-parachute .leg.left {
   animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate;
 }
-#pet.act-fall .leg.right,
-#pet.act-held .leg.right,
-#pet.act-swing .leg.right,
-#pet.act-thrown .leg.right,
-#pet.act-parachute .leg.right {
+:is(#pet, #visitor).act-fall .leg.right,
+:is(#pet, #visitor).act-held .leg.right,
+:is(#pet, #visitor).act-swing .leg.right,
+:is(#pet, #visitor).act-thrown .leg.right,
+:is(#pet, #visitor).act-parachute .leg.right {
   animation: flail 0.3s ease-in-out calc(var(--phase, 0) * 0.3s) infinite alternate-reverse;
 }
 
 /* Landing: a little squash. */
-#pet.act-land .body,
-#pet.act-land .head {
+:is(#pet, #visitor).act-land .body,
+:is(#pet, #visitor).act-land .head {
   animation: squash 0.4s ease-out;
 }
 
 /* Climbing: hands over hands, facing the wall. */
-#pet.act-climb .arm.left,
-#pet.act-reel .arm.left {
+:is(#pet, #visitor).act-climb .arm.left,
+:is(#pet, #visitor).act-reel .arm.left {
   animation: reach 0.5s ease-in-out infinite;
 }
-#pet.act-climb .arm.right,
-#pet.act-reel .arm.right {
+:is(#pet, #visitor).act-climb .arm.right,
+:is(#pet, #visitor).act-reel .arm.right {
   animation: reach 0.5s ease-in-out -0.25s infinite;
 }
-#pet.act-climb .head {
+:is(#pet, #visitor).act-climb .head {
   transform: rotate(-8deg);
 }
-#pet.left.act-climb .head {
+:is(#pet, #visitor).left.act-climb .head {
   transform: rotate(8deg);
 }
 
 /* Sitting and sleeping: legs out in front, a bit lower. */
-#pet.act-sit .leg,
-#pet.act-sleep .leg {
+:is(#pet, #visitor).act-sit .leg,
+:is(#pet, #visitor).act-sleep .leg {
   z-index: 1;
   transform: translate(4px, 7px) rotate(-75deg);
 }
-#pet.act-sit .torso,
-#pet.act-sit .arm,
-#pet.act-sit .neck,
-#pet.act-sleep .torso,
-#pet.act-sleep .arm,
-#pet.act-sleep .neck {
+:is(#pet, #visitor).act-sit .torso,
+:is(#pet, #visitor).act-sit .arm,
+:is(#pet, #visitor).act-sit .neck,
+:is(#pet, #visitor).act-sleep .torso,
+:is(#pet, #visitor).act-sleep .arm,
+:is(#pet, #visitor).act-sleep .neck {
   translate: 0 8px;
 }
-#pet.act-sit .head,
-#pet.act-sit .antenna,
-#pet.act-sleep .head,
-#pet.act-sleep .antenna {
+:is(#pet, #visitor).act-sit .head,
+:is(#pet, #visitor).act-sit .antenna,
+:is(#pet, #visitor).act-sleep .head,
+:is(#pet, #visitor).act-sleep .antenna {
   translate: 0 8px;
 }
-#pet.act-sleep .head {
+:is(#pet, #visitor).act-sleep .head {
   transform: rotate(9deg);
 }
-#pet.act-sleep .light {
+:is(#pet, #visitor).act-sleep .light {
   animation: breathe 3s ease-in-out infinite;
 }
 
 /* Packs that sit by crouching (sit = "crouch"): legs fold under, the rest
    sinks down onto them. */
-#pet.sit-crouch.act-sit .leg,
-#pet.sit-crouch.act-sleep .leg {
+:is(#pet, #visitor).sit-crouch.act-sit .leg,
+:is(#pet, #visitor).sit-crouch.act-sleep .leg {
   z-index: auto;
   transform: scaleY(0.5);
 }
-#pet.sit-crouch.act-sit .part:not(.leg),
-#pet.sit-crouch.act-sleep .part:not(.leg) {
+:is(#pet, #visitor).sit-crouch.act-sit .part:not(.leg),
+:is(#pet, #visitor).sit-crouch.act-sleep .part:not(.leg) {
   translate: 0 var(--crouch, 8px);
 }
 /* A part inside another sinks with it already; a ground part (a floating
    pack's shadow) stays on the ground. */
-#pet.sit-crouch:is(.act-sit, .act-sleep) .part:not(.leg) .part,
-#pet.sit-crouch:is(.act-sit, .act-sleep) .part.ground {
+:is(#pet, #visitor).sit-crouch:is(.act-sit, .act-sleep) .part:not(.leg) .part,
+:is(#pet, #visitor).sit-crouch:is(.act-sit, .act-sleep) .part.ground {
   translate: none;
 }
-#pet.sit-crouch.act-sleep .head {
+:is(#pet, #visitor).sit-crouch.act-sleep .head {
   transform: none;
 }
-#pet.sit-crouch.act-sleep .claw {
+:is(#pet, #visitor).sit-crouch.act-sleep .claw {
   transform: rotate(var(--tuck, 0deg));
 }
 
 /* Paying attention: a small wave, then still. */
-#pet.act-attend .arm.right,
-#pet.act-attend .claw.right {
+:is(#pet, #visitor).act-attend .arm.right,
+:is(#pet, #visitor).act-attend .claw.right {
   animation: wave 0.6s ease-in-out 2;
 }
 
 /* Claws: raised arms, drawn pointing up. They snip while walking, wave
    when carried and dance in their own way. */
-#pet .claw.left {
+:is(#pet, #visitor) .claw.left {
   --snip: -1;
 }
-#pet .claw.right {
+:is(#pet, #visitor) .claw.right {
   --snip: 1;
 }
-#pet.act-walk .claw,
-#pet.act-climb .claw,
-#pet.act-run .claw,
-#pet.act-reel .claw {
+:is(#pet, #visitor).act-walk .claw,
+:is(#pet, #visitor).act-climb .claw,
+:is(#pet, #visitor).act-run .claw,
+:is(#pet, #visitor).act-reel .claw {
   animation: snip 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite;
 }
 /* A character's own walking pace (its pack's traits.walk_speed, set as
    --stride by pet.js): a slow walker swings its legs slower. Running stays
    quick. */
-#pet.act-walk .leg.left,
-#pet.act-climb .leg.left,
-#pet.act-walk .claw,
-#pet.act-climb .claw {
+:is(#pet, #visitor).act-walk .leg.left,
+:is(#pet, #visitor).act-climb .leg.left,
+:is(#pet, #visitor).act-walk .claw,
+:is(#pet, #visitor).act-climb .claw {
   animation-duration: var(--stride, 0.5s);
   animation-delay: calc(var(--phase, 0) * var(--stride, 0.5s));
 }
-#pet.act-walk .leg.right,
-#pet.act-climb .leg.right {
+:is(#pet, #visitor).act-walk .leg.right,
+:is(#pet, #visitor).act-climb .leg.right {
   animation-duration: var(--stride, 0.5s);
   animation-delay: calc((var(--phase, 0) - 0.5) * var(--stride, 0.5s));
 }
-#pet.act-walk .arm.left {
+:is(#pet, #visitor).act-walk .arm.left {
   animation-duration: var(--stride, 0.5s);
   animation-delay: calc(-0.5 * var(--stride, 0.5s));
 }
-#pet.act-walk .arm.right {
+:is(#pet, #visitor).act-walk .arm.right {
   animation-duration: var(--stride, 0.5s);
 }
-#pet.act-walk .head,
-#pet.act-walk .antenna {
+:is(#pet, #visitor).act-walk .head,
+:is(#pet, #visitor).act-walk .antenna {
   animation-duration: calc(0.5 * var(--stride, 0.5s));
 }
 
-#pet.act-fall .claw,
-#pet.act-held .claw,
-#pet.act-swing .claw,
-#pet.act-thrown .claw,
-#pet.act-parachute .claw {
+:is(#pet, #visitor).act-fall .claw,
+:is(#pet, #visitor).act-held .claw,
+:is(#pet, #visitor).act-swing .claw,
+:is(#pet, #visitor).act-thrown .claw,
+:is(#pet, #visitor).act-parachute .claw {
   animation: snap 0.3s ease-in-out infinite alternate;
 }
-#pet.act-attend .claw.right {
+:is(#pet, #visitor).act-attend .claw.right {
   animation-name: claw-wave;
 }
-#pet.trick-dance .claw,
-#pet.trick-bounce .claw,
-#pet.trick-wink .claw.right {
+:is(#pet, #visitor).trick-dance .claw,
+:is(#pet, #visitor).trick-bounce .claw,
+:is(#pet, #visitor).trick-wink .claw.right {
   animation: claw-wave 0.5s ease-in-out 0s 16;
 }
-#pet.trick-dance .claw.right {
+:is(#pet, #visitor).trick-dance .claw.right {
   animation-delay: -0.25s;
 }
-#pet.trick-spin .claw {
+:is(#pet, #visitor).trick-spin .claw {
   transform: rotate(calc(var(--snip) * 25deg));
 }
 
@@ -680,51 +680,51 @@ body.pet-page {
 
 /* Ears (inside the head, drawn behind it). --ear turns each one outwards.
    They twitch now and then and show the mood. */
-#pet .head {
+:is(#pet, #visitor) .head {
   isolation: isolate;
 }
-#pet .ear {
+:is(#pet, #visitor) .ear {
   z-index: -1;
   --ear: -1;
   transition: transform 0.25s ease;
   animation: twitch 7s ease-in-out infinite;
 }
-#pet .ear.right {
+:is(#pet, #visitor) .ear.right {
   --ear: 1;
   animation-delay: -3.1s;
 }
-#pet.mood-listening .ear,
-#pet.mood-surprised .ear,
-#pet.mood-excited .ear,
-#pet.act-attend .ear {
+:is(#pet, #visitor).mood-listening .ear,
+:is(#pet, #visitor).mood-surprised .ear,
+:is(#pet, #visitor).mood-excited .ear,
+:is(#pet, #visitor).act-attend .ear {
   animation: none;
   transform: scaleY(1.12);
 }
-#pet.mood-sad .ear,
-#pet.mood-sleepy .ear,
-#pet.mood-asleep .ear,
-#pet.act-sleep .ear {
+:is(#pet, #visitor).mood-sad .ear,
+:is(#pet, #visitor).mood-sleepy .ear,
+:is(#pet, #visitor).mood-asleep .ear,
+:is(#pet, #visitor).act-sleep .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 32deg)) scaleY(0.9);
 }
-#pet.mood-angry .ear {
+:is(#pet, #visitor).mood-angry .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 55deg)) scaleY(0.8);
 }
-#pet.mood-confused .ear.right {
+:is(#pet, #visitor).mood-confused .ear.right {
   animation: none;
   transform: rotate(30deg);
 }
-#pet.act-fall .ear,
-#pet.act-held .ear,
-#pet.act-swing .ear,
-#pet.act-thrown .ear,
-#pet.act-parachute .ear {
+:is(#pet, #visitor).act-fall .ear,
+:is(#pet, #visitor).act-held .ear,
+:is(#pet, #visitor).act-swing .ear,
+:is(#pet, #visitor).act-thrown .ear,
+:is(#pet, #visitor).act-parachute .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 18deg)) scaleY(1.1);
 }
-#pet.trick-dance .ear,
-#pet.trick-bounce .ear {
+:is(#pet, #visitor).trick-dance .ear,
+:is(#pet, #visitor).trick-bounce .ear {
   animation: ear-wiggle 0.25s ease-in-out 0s 32 alternate;
 }
 @keyframes twitch {
@@ -749,40 +749,40 @@ body.pet-page {
 
 /* Tails: draw one rising from its pivot. It sways, and says how the pet
    feels. */
-#pet .tail {
+:is(#pet, #visitor) .tail {
   --tail: 0deg;
   transition: transform 0.3s ease;
   animation: tail-sway 3.2s ease-in-out infinite;
 }
-#pet.act-walk .tail,
-#pet.act-run .tail {
+:is(#pet, #visitor).act-walk .tail,
+:is(#pet, #visitor).act-run .tail {
   animation-duration: 1s;
 }
-#pet.mood-happy .tail,
-#pet.mood-excited .tail,
-#pet.act-perform .tail {
+:is(#pet, #visitor).mood-happy .tail,
+:is(#pet, #visitor).mood-excited .tail,
+:is(#pet, #visitor).act-perform .tail {
   animation: wag 0.35s ease-in-out infinite alternate;
 }
-#pet.mood-angry .tail {
+:is(#pet, #visitor).mood-angry .tail {
   animation: wag 0.18s ease-in-out infinite alternate;
 }
-#pet.mood-sad .tail,
-#pet.act-climb .tail,
-#pet.act-reel .tail {
+:is(#pet, #visitor).mood-sad .tail,
+:is(#pet, #visitor).act-climb .tail,
+:is(#pet, #visitor).act-reel .tail {
   --tail: 45deg;
   animation-duration: 4.5s;
 }
-#pet.mood-surprised .tail,
-#pet.act-fall .tail,
-#pet.act-held .tail,
-#pet.act-swing .tail,
-#pet.act-thrown .tail,
-#pet.act-parachute .tail {
+:is(#pet, #visitor).mood-surprised .tail,
+:is(#pet, #visitor).act-fall .tail,
+:is(#pet, #visitor).act-held .tail,
+:is(#pet, #visitor).act-swing .tail,
+:is(#pet, #visitor).act-thrown .tail,
+:is(#pet, #visitor).act-parachute .tail {
   animation: none;
   transform: rotate(-14deg) scale(1.08);
 }
-#pet.mood-asleep .tail,
-#pet.act-sleep .tail {
+:is(#pet, #visitor).mood-asleep .tail,
+:is(#pet, #visitor).act-sleep .tail {
   animation: none;
   transform: rotate(62deg);
 }
@@ -807,54 +807,54 @@ body.pet-page {
 /* Standing still, the body shows the mood too: a droop when sad, a hop
    when surprised, a head tilt when puzzled. Moves on the way, tricks and
    being carried leave this alone. */
-#pet.act-stand.mood-sad .head,
-#pet.act-stand.mood-sad .antenna {
+:is(#pet, #visitor).act-stand.mood-sad .head,
+:is(#pet, #visitor).act-stand.mood-sad .antenna {
   translate: 0 2px;
 }
-#pet.act-stand.mood-sad .arm {
+:is(#pet, #visitor).act-stand.mood-sad .arm {
   transform: rotate(calc(var(--side, 1) * 6deg));
 }
-#pet.act-stand.mood-sad .claw,
-#pet.act-stand.mood-sleepy .claw {
+:is(#pet, #visitor).act-stand.mood-sad .claw,
+:is(#pet, #visitor).act-stand.mood-sleepy .claw {
   transform: rotate(calc(var(--snip) * 30deg));
 }
-#pet.act-stand.mood-angry .claw {
+:is(#pet, #visitor).act-stand.mood-angry .claw {
   animation: snap 0.3s ease-in-out infinite alternate;
 }
-#pet.act-stand.mood-angry .rig {
+:is(#pet, #visitor).act-stand.mood-angry .rig {
   animation: grr 0.12s ease-in-out 0s 8 alternate;
 }
-#pet.act-stand.mood-surprised .rig {
+:is(#pet, #visitor).act-stand.mood-surprised .rig {
   animation: startle 0.45s ease-out;
 }
-#pet.act-stand.mood-surprised .arm.left {
+:is(#pet, #visitor).act-stand.mood-surprised .arm.left {
   transform: rotate(40deg);
 }
-#pet.act-stand.mood-surprised .arm.right {
+:is(#pet, #visitor).act-stand.mood-surprised .arm.right {
   transform: rotate(-40deg);
 }
-#pet.act-stand.mood-surprised .claw {
+:is(#pet, #visitor).act-stand.mood-surprised .claw {
   transform: rotate(calc(var(--snip) * -10deg)) translateY(-3px);
 }
-#pet.act-stand.mood-excited .rig {
+:is(#pet, #visitor).act-stand.mood-excited .rig {
   animation: hop-small 0.5s ease-in-out infinite;
 }
-#pet.act-stand.mood-excited .claw {
+:is(#pet, #visitor).act-stand.mood-excited .claw {
   animation: claw-wave 0.5s ease-in-out infinite;
 }
-#pet.act-stand.mood-confused .head {
+:is(#pet, #visitor).act-stand.mood-confused .head {
   transform: rotate(-8deg);
 }
-#pet.act-stand.mood-listening .head {
+:is(#pet, #visitor).act-stand.mood-listening .head {
   transform: rotate(4deg);
 }
-#pet.act-stand.mood-thinking .head {
+:is(#pet, #visitor).act-stand.mood-thinking .head {
   animation: ponder 2.4s ease-in-out infinite;
 }
-#pet.act-stand.mood-sleepy .head {
+:is(#pet, #visitor).act-stand.mood-sleepy .head {
   animation: nod 3s ease-in-out infinite;
 }
-#pet .arm.left {
+:is(#pet, #visitor) .arm.left {
   --side: -1;
 }
 @keyframes grr {
@@ -1060,32 +1060,32 @@ body.pet-page {
 }
 
 /* Blushing cheeks when it is pleased with itself. */
-#pet .cheek {
+:is(#pet, #visitor) .cheek {
   opacity: 0;
   transition: opacity 0.3s ease;
 }
-#pet.mood-happy .cheek,
-#pet.mood-excited .cheek,
-#pet.act-perform .cheek {
+:is(#pet, #visitor).mood-happy .cheek,
+:is(#pet, #visitor).mood-excited .cheek,
+:is(#pet, #visitor).act-perform .cheek {
   opacity: 0.75;
 }
 /* A faint glow while out for a calm walk. */
-#pet.act-walk.mood-neutral .cheek,
-#pet.act-run.mood-neutral .cheek {
+:is(#pet, #visitor).act-walk.mood-neutral .cheek,
+:is(#pet, #visitor).act-run.mood-neutral .cheek {
   opacity: 0.4;
 }
 
 /* Music notes, only while it dances. */
-#pet .notes {
+:is(#pet, #visitor) .notes {
   position: absolute;
   inset: 0;
   pointer-events: none;
   display: none;
 }
-#pet.trick-dance .notes {
+:is(#pet, #visitor).trick-dance .notes {
   display: block;
 }
-#pet .notes span {
+:is(#pet, #visitor) .notes span {
   position: absolute;
   bottom: calc(100% - 34px);
   color: var(--eye);
@@ -1093,14 +1093,14 @@ body.pet-page {
   opacity: 0;
   animation: note 1.5s ease-out infinite;
 }
-#pet .notes span:nth-child(1) {
+:is(#pet, #visitor) .notes span:nth-child(1) {
   left: -8%;
 }
-#pet .notes span:nth-child(2) {
+:is(#pet, #visitor) .notes span:nth-child(2) {
   left: 92%;
   animation-delay: 0.5s;
 }
-#pet .notes span:nth-child(3) {
+:is(#pet, #visitor) .notes span:nth-child(3) {
   left: 45%;
   animation-delay: 1s;
 }
@@ -1108,72 +1108,72 @@ body.pet-page {
 /* The dance: eight seconds in four moves. A sway with hands in the air,
    hops with kicks, a twirl, then robot arms and a ta-da. Each move is its
    own animation that waits for the one before. */
-#pet.trick-dance .rig {
+:is(#pet, #visitor).trick-dance .rig {
   animation:
     sway 0.5s ease-in-out 0s 4,
     leap 0.5s ease-out 2s 4,
     twirl 1s ease-in-out 4s 2,
     bop 0.5s ease-in-out 6s 4;
 }
-#pet.trick-dance .arm.left {
+:is(#pet, #visitor).trick-dance .arm.left {
   animation:
     raise-wave-left 0.5s ease-in-out 0s 4,
     arms-out-left 0.5s ease-out 2s 4,
     arms-up-left 1s linear 4s 2,
     robot-left 1s steps(1) 6s 2;
 }
-#pet.trick-dance .arm.right {
+:is(#pet, #visitor).trick-dance .arm.right {
   animation:
     raise-wave-right 0.5s ease-in-out 0s 4,
     arms-out-right 0.5s ease-out 2s 4,
     arms-up-right 1s linear 4s 2,
     robot-right 1s steps(1) 6s 2;
 }
-#pet.trick-dance .leg.left {
+:is(#pet, #visitor).trick-dance .leg.left {
   animation:
     tap 0.5s ease-in-out 0s 4,
     kick 1s ease-out 2s 2,
     stomp 0.5s ease-in-out 6s 4;
 }
-#pet.trick-dance .leg.right {
+:is(#pet, #visitor).trick-dance .leg.right {
   animation:
     tap 0.5s ease-in-out 0.25s 4,
     kick 1s ease-out 2.5s 2,
     stomp 0.5s ease-in-out 6.25s 4;
 }
-#pet.trick-dance .head {
+:is(#pet, #visitor).trick-dance .head {
   animation:
     tilt 0.5s ease-in-out 0s 4,
     tilt 1s ease-in-out 6s 2;
 }
-#pet.trick-dance .antenna {
+:is(#pet, #visitor).trick-dance .antenna {
   animation: boing 0.25s ease-in-out 0s 32;
 }
 
 /* The other tricks, done with the whole body. */
-#pet.trick-spin .rig {
+:is(#pet, #visitor).trick-spin .rig {
   animation: twirl 0.75s ease-in-out 0s 4;
 }
-#pet.trick-spin .arm.left {
+:is(#pet, #visitor).trick-spin .arm.left {
   transform: rotate(100deg);
 }
-#pet.trick-spin .arm.right {
+:is(#pet, #visitor).trick-spin .arm.right {
   transform: rotate(-100deg);
 }
-#pet.trick-bounce .rig {
+:is(#pet, #visitor).trick-bounce .rig {
   animation: leap 0.5s ease-out 0s 6;
 }
-#pet.trick-bounce .arm.left {
+:is(#pet, #visitor).trick-bounce .arm.left {
   animation: flap 0.25s ease-in-out 0s 12;
 }
-#pet.trick-bounce .arm.right {
+:is(#pet, #visitor).trick-bounce .arm.right {
   animation: flap 0.25s ease-in-out 0s 12;
   scale: -1 1;
 }
-#pet.trick-wiggle .rig {
+:is(#pet, #visitor).trick-wiggle .rig {
   animation: shimmy 0.25s ease-in-out 0s 12;
 }
-#pet.trick-wink .arm.right {
+:is(#pet, #visitor).trick-wink .arm.right {
   animation: wave 0.6s ease-in-out 0s 4;
 }
 
@@ -1374,22 +1374,22 @@ body.pet-page {
 
 /* Light desktops (see theme.js): packs give each part a light color;
    shadows get softer and glowing parts a little darker. */
-:root[data-theme="light"] #pet {
+:root[data-theme="light"] :is(#pet, #visitor) {
   --edge: rgb(30 34 44 / 45%);
 }
-:root[data-theme="light"] #pet .shadow {
+:root[data-theme="light"] :is(#pet, #visitor) .shadow {
   box-shadow:
     0 0 0 1.5px var(--edge),
     0 1px 5px rgb(0 0 0 / 28%);
 }
-:root[data-theme="light"] #pet .pictured.shadow {
+:root[data-theme="light"] :is(#pet, #visitor) .pictured.shadow {
   box-shadow: none;
 }
-:root[data-theme="light"] #pet .pictured.shadow > .art {
+:root[data-theme="light"] :is(#pet, #visitor) .pictured.shadow > .art {
   filter: drop-shadow(0 0 0.5px var(--edge)) drop-shadow(0 1px 2px rgb(0 0 0 / 25%));
 }
-:root[data-theme="light"] #pet .eye-fill,
-:root[data-theme="light"] #pet .notes span {
+:root[data-theme="light"] :is(#pet, #visitor) .eye-fill,
+:root[data-theme="light"] :is(#pet, #visitor) .notes span {
   filter: brightness(0.8) saturate(1.5);
 }
 :root[data-theme="light"] #panel {
@@ -1488,9 +1488,9 @@ body.pet-page {
   animation: magic-spark 520ms ease-out both;
   animation-delay: calc(260ms + var(--d, 0ms));
 }
-/* On the pet's parts, not on #pet itself, whose transform places it: a
+/* On the pet's parts, not on :is(#pet, #visitor) itself, whose transform places it: a
    scale there would shrink it toward the window's corner. */
-#pet.magic-vanish > * {
+:is(#pet, #visitor).magic-vanish > * {
   animation: magic-shrink 900ms ease-in both !important;
   transform-origin: 50% 60%;
 }
@@ -1506,7 +1506,7 @@ body.pet-page {
   animation: magic-spark 480ms ease-out both;
   animation-delay: calc(180ms + var(--d, 0ms));
 }
-#pet.magic-appear > * {
+:is(#pet, #visitor).magic-appear > * {
   animation: magic-pop 800ms ease-out both !important;
   transform-origin: 50% 60%;
 }
@@ -1627,8 +1627,8 @@ body.pet-page {
 
 @media (prefers-reduced-motion: reduce) {
   #puff,
-  #pet,
-  #pet * {
+  :is(#pet, #visitor),
+  :is(#pet, #visitor) * {
     animation: none !important;
     transition: none !important;
   }
@@ -1639,92 +1639,92 @@ body.pet-page {
    with "egg-", so they never clash with style.css. */
 
 /* Laps: the walk, at a run. */
-#pet.act-run .leg.left,
-#pet.act-run .leg.right,
-#pet.act-run .arm.left,
-#pet.act-run .arm.right,
-#pet.act-run .claw.left,
-#pet.act-run .claw.right {
+:is(#pet, #visitor).act-run .leg.left,
+:is(#pet, #visitor).act-run .leg.right,
+:is(#pet, #visitor).act-run .arm.left,
+:is(#pet, #visitor).act-run .arm.right,
+:is(#pet, #visitor).act-run .claw.left,
+:is(#pet, #visitor).act-run .claw.right {
   animation-duration: 0.26s;
 }
-#pet.act-run .head,
-#pet.act-run .antenna {
+:is(#pet, #visitor).act-run .head,
+:is(#pet, #visitor).act-run .antenna {
   animation-duration: 0.13s;
 }
 
 /* Ta-da: arms up, as if it meant to land like that. */
-#pet.act-tada .rig {
+:is(#pet, #visitor).act-tada .rig {
   animation: egg-ta-da 0.6s ease-out;
 }
-#pet.act-tada .arm.left {
+:is(#pet, #visitor).act-tada .arm.left {
   transform: rotate(155deg);
 }
-#pet.act-tada .arm.right {
+:is(#pet, #visitor).act-tada .arm.right {
   transform: rotate(-155deg);
 }
-#pet.act-tada .claw {
+:is(#pet, #visitor).act-tada .claw {
   transform: rotate(calc(var(--snip) * -14deg)) translateY(-7px);
 }
-#pet.act-tada .ear {
+:is(#pet, #visitor).act-tada .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * -10deg)) scaleY(1.1);
 }
 
 /* The rope stunt. Shoot: one arm flings the line up. */
-#pet.act-shoot .arm.right {
+:is(#pet, #visitor).act-shoot .arm.right {
   animation: egg-fling 0.5s ease-out forwards;
 }
-#pet.act-shoot .claw.right {
+:is(#pet, #visitor).act-shoot .claw.right {
   transform: translateY(-8px) rotate(-12deg);
 }
 /* Reel and swing hang from the line: arms up (climb and fall above), and
    the whole pet leans along it (--tilt on .rig). */
-#pet.act-reel .head {
+:is(#pet, #visitor).act-reel .head {
   transform: none;
 }
 /* Splat: flattened against the side it bumped into, a little dazed. */
-#pet.act-splat .rig,
-#pet.act-slide .rig {
+:is(#pet, #visitor).act-splat .rig,
+:is(#pet, #visitor).act-slide .rig {
   transform-origin: 100% 60%;
   animation: egg-splat 1.5s ease-out forwards;
 }
-#pet.left.act-splat .rig,
-#pet.left.act-slide .rig {
+:is(#pet, #visitor).left.act-splat .rig,
+:is(#pet, #visitor).left.act-slide .rig {
   transform-origin: 0% 60%;
 }
-#pet.act-splat .arm.left,
-#pet.act-slide .arm.left {
+:is(#pet, #visitor).act-splat .arm.left,
+:is(#pet, #visitor).act-slide .arm.left {
   transform: rotate(150deg);
 }
-#pet.act-splat .arm.right,
-#pet.act-slide .arm.right {
+:is(#pet, #visitor).act-splat .arm.right,
+:is(#pet, #visitor).act-slide .arm.right {
   transform: rotate(-150deg);
 }
-#pet.act-splat .claw,
-#pet.act-slide .claw {
+:is(#pet, #visitor).act-splat .claw,
+:is(#pet, #visitor).act-slide .claw {
   transform: rotate(calc(var(--snip) * 30deg));
 }
-#pet.act-splat .ear,
-#pet.act-slide .ear {
+:is(#pet, #visitor).act-splat .ear,
+:is(#pet, #visitor).act-slide .ear {
   animation: none;
   transform: rotate(calc(var(--ear) * 60deg)) scaleY(0.8);
 }
 
 /* Hitting the side changes the face at once: an eye still fading out of
    the swing's excited look read as a bigger, pink-eyed pet stuck to it. */
-#pet:is(.act-splat, .act-slide) .eye {
+:is(#pet, #visitor):is(.act-splat, .act-slide) .eye {
   transition: none;
 }
 
 /* Thrown into the side: the splat, then a slow slide down it, still
    flattened, with a little wobble. */
-#pet.act-slide .rig {
+:is(#pet, #visitor).act-slide .rig {
   animation: egg-slide 0.5s ease-in-out infinite alternate;
 }
 
 /* Under the parachute: hands up on the lines, legs dangling slowly. */
-#pet.act-parachute .leg.left,
-#pet.act-parachute .leg.right {
+:is(#pet, #visitor).act-parachute .leg.left,
+:is(#pet, #visitor).act-parachute .leg.right {
   animation-duration: 1.1s;
 }
 
@@ -1864,15 +1864,15 @@ body.pet-page {
   padding-top: 10px;
 }
 /* Holding it: both arms (or claws) up. */
-#pet.holding .arm.left {
+:is(#pet, #visitor).holding .arm.left {
   animation: none;
   transform: rotate(160deg);
 }
-#pet.holding .arm.right {
+:is(#pet, #visitor).holding .arm.right {
   animation: none;
   transform: rotate(-160deg);
 }
-#pet.holding .claw {
+:is(#pet, #visitor).holding .claw {
   animation: none;
   transform: rotate(calc(var(--snip) * -10deg)) translateY(-8px);
 }
@@ -1890,14 +1890,14 @@ body.pet-page {
 }
 
 /* The pet holds its envelope in front, low on the body. */
-#pet .envelope {
+:is(#pet, #visitor) .envelope {
   left: 50%;
   bottom: 6px;
   margin-left: -19px;
 }
 /* A floating character holds it in front of its body, clear of the
    shadow on the ground below it. */
-#pet.floats .envelope {
+:is(#pet, #visitor).floats .envelope {
   bottom: 20%;
 }
 
@@ -1908,7 +1908,7 @@ body.pet-page {
 
 /* Dizzy: shaken while carried, it wobbles about on its feet with spirals
    for eyes and stars going round its head. */
-#pet.act-dizzy .rig {
+:is(#pet, #visitor).act-dizzy .rig {
   transform-origin: 50% 100%;
   animation: dizzy-wobble 0.8s ease-in-out infinite;
 }
@@ -1921,7 +1921,7 @@ body.pet-page {
     transform: translateX(2px) rotate(7deg);
   }
 }
-#pet #face.mood-dizzy .eye {
+:is(#pet, #visitor) :is(#face, #visitor-face).mood-dizzy .eye {
   width: 46px;
   height: 46px;
   border-radius: 0;
@@ -1933,13 +1933,13 @@ body.pet-page {
     center / contain no-repeat;
   animation: dizzy-eyes 0.9s linear infinite;
 }
-#pet #face.mood-dizzy .eye.right {
+:is(#pet, #visitor) :is(#face, #visitor-face).mood-dizzy .eye.right {
   animation-direction: reverse;
 }
-#pet.glint #face.mood-dizzy .eye::after {
+:is(#pet, #visitor).glint :is(#face, #visitor-face).mood-dizzy .eye::after {
   display: none;
 }
-#pet #face.mood-dizzy .mouth {
+:is(#pet, #visitor) :is(#face, #visitor-face).mood-dizzy .mouth {
   width: 24px;
   height: 8px;
   border-radius: 50%;
@@ -1950,16 +1950,16 @@ body.pet-page {
     transform: rotate(360deg);
   }
 }
-#pet .cue.stars {
+:is(#pet, #visitor) .cue.stars {
   left: calc(var(--face-left, 0px) + var(--face-width, 76px) / 2 - 20px);
   top: calc(var(--face-top, 0px) - 18px);
   width: 40px;
   height: 14px;
 }
-#pet.mood-dizzy .cue.stars {
+:is(#pet, #visitor).mood-dizzy .cue.stars {
   display: block;
 }
-#pet .cue.stars span {
+:is(#pet, #visitor) .cue.stars span {
   position: absolute;
   left: 15px;
   top: 2px;
@@ -1969,10 +1969,10 @@ body.pet-page {
   clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
   animation: dizzy-orbit 1.1s linear infinite;
 }
-#pet .cue.stars span:nth-child(2) {
+:is(#pet, #visitor) .cue.stars span:nth-child(2) {
   animation-delay: -0.367s;
 }
-#pet .cue.stars span:nth-child(3) {
+:is(#pet, #visitor) .cue.stars span:nth-child(3) {
   animation-delay: -0.733s;
 }
 @keyframes dizzy-orbit {
@@ -2007,7 +2007,7 @@ body.pet-page {
    KNOCK_STEPS; the bonks are over at 2.5 s (KNOCK_BONKS_STEPS). It grows
    about a point low on its body, so the head comes toward you rather than
    up. */
-#pet.act-knock .rig {
+:is(#pet, #visitor).act-knock .rig {
   transform-origin: 50% 85%;
   animation: knock-lean 4.5s ease-in-out forwards;
 }
@@ -2058,7 +2058,7 @@ body.pet-page {
    met the glass at the hardest bonk (grown 1.2 times about the same
    point): on the pet's own box, as the pet stands still until it has
    faded. */
-#pet .cue.smudge {
+:is(#pet, #visitor) .cue.smudge {
   --smudge-height: calc(var(--face-height, 52px) * 0.4);
   left: calc(var(--face-left, 0px) + var(--face-width, 76px) * 0.2);
   top: calc(
@@ -2068,10 +2068,10 @@ body.pet-page {
   height: var(--smudge-height);
   filter: none;
 }
-#pet.act-knock .cue.smudge {
+:is(#pet, #visitor).act-knock .cue.smudge {
   display: block;
 }
-#pet .cue.smudge span:nth-child(1) {
+:is(#pet, #visitor) .cue.smudge span:nth-child(1) {
   position: absolute;
   inset: 0;
   border-radius: 50%;
@@ -2079,7 +2079,7 @@ body.pet-page {
   opacity: 0;
   animation: knock-smudge 4.5s linear forwards;
 }
-:root[data-theme="light"] #pet .cue.smudge span:nth-child(1) {
+:root[data-theme="light"] :is(#pet, #visitor) .cue.smudge span:nth-child(1) {
   background: radial-gradient(closest-side, rgb(60 70 90 / 35%), rgb(60 70 90 / 15%) 60%, transparent);
 }
 @keyframes knock-smudge {
@@ -2102,7 +2102,7 @@ body.pet-page {
   }
 }
 /* A little ring flashes out at each bonk. */
-#pet .cue.smudge span:nth-child(2) {
+:is(#pet, #visitor) .cue.smudge span:nth-child(2) {
   position: absolute;
   left: 25%;
   right: 25%;
@@ -2145,22 +2145,22 @@ body.pet-page {
    brow with a cloth. */
 /* At its temples, a little in from the sides of its face, below where
    ears sit. */
-#pet .cue.sweat {
+:is(#pet, #visitor) .cue.sweat {
   top: calc(var(--face-top, 0px) + var(--face-height, 52px) * 0.22);
   width: 8px;
   height: 26px;
   filter: none;
 }
-#pet .cue.sweat.left {
+:is(#pet, #visitor) .cue.sweat.left {
   left: calc(var(--face-left, 0px) + var(--face-width, 76px) * 0.03);
 }
-#pet .cue.sweat.right {
+:is(#pet, #visitor) .cue.sweat.right {
   left: calc(var(--face-left, 0px) + var(--face-width, 76px) * 0.97 - 8px);
 }
-#pet:is(.strain-hot, .strain-extreme, .strain-relief) .cue.sweat {
+:is(#pet, #visitor):is(.strain-hot, .strain-extreme, .strain-relief) .cue.sweat {
   display: block;
 }
-#pet .cue.sweat span {
+:is(#pet, #visitor) .cue.sweat span {
   position: absolute;
   left: 1px;
   top: 0;
@@ -2172,24 +2172,24 @@ body.pet-page {
   opacity: 0;
   animation: sweat-drop 1.6s ease-in infinite;
 }
-#pet .cue.sweat span:nth-child(2) {
+:is(#pet, #visitor) .cue.sweat span:nth-child(2) {
   animation-delay: 0.8s;
 }
-#pet .cue.sweat.right span {
+:is(#pet, #visitor) .cue.sweat.right span {
   animation-delay: 0.45s;
 }
-#pet .cue.sweat.right span:nth-child(2) {
+:is(#pet, #visitor) .cue.sweat.right span:nth-child(2) {
   animation-delay: 1.25s;
 }
-#pet.strain-extreme .cue.sweat span {
+:is(#pet, #visitor).strain-extreme .cue.sweat span {
   animation-duration: 1s;
 }
 /* Wiping its brow: one last drop flicks away. */
-#pet.strain-relief .cue.sweat.left span,
-#pet.strain-relief .cue.sweat span:nth-child(2) {
+:is(#pet, #visitor).strain-relief .cue.sweat.left span,
+:is(#pet, #visitor).strain-relief .cue.sweat span:nth-child(2) {
   display: none;
 }
-#pet.strain-relief .cue.sweat.right span:nth-child(1) {
+:is(#pet, #visitor).strain-relief .cue.sweat.right span:nth-child(1) {
   animation: sweat-flick 0.9s ease-out 0.7s forwards;
 }
 @keyframes sweat-drop {
@@ -2219,17 +2219,17 @@ body.pet-page {
     opacity: 0;
   }
 }
-#pet .cue.blush {
+:is(#pet, #visitor) .cue.blush {
   left: var(--face-left, 0px);
   top: calc(var(--face-top, 0px) + var(--face-height, 52px) * 0.6);
   width: var(--face-width, 76px);
   height: calc(var(--face-height, 52px) * 0.16);
   filter: none;
 }
-#pet:is(.strain-hot, .strain-extreme) .cue.blush {
+:is(#pet, #visitor):is(.strain-hot, .strain-extreme) .cue.blush {
   display: block;
 }
-#pet .cue.blush span {
+:is(#pet, #visitor) .cue.blush span {
   position: absolute;
   top: 0;
   width: 18%;
@@ -2237,16 +2237,16 @@ body.pet-page {
   border-radius: 50%;
   background: rgb(255 80 80 / 50%);
 }
-#pet .cue.blush span:nth-child(1) {
+:is(#pet, #visitor) .cue.blush span:nth-child(1) {
   left: 8%;
 }
-#pet .cue.blush span:nth-child(2) {
+:is(#pet, #visitor) .cue.blush span:nth-child(2) {
   right: 8%;
 }
 /* Held up beside its face, clear of it even at the end of its swing: on
    a pack whose face sits inside a wider body (the Orb in its ring) it is
    in front of the body, by the face. */
-#pet .cue.fan {
+:is(#pet, #visitor) .cue.fan {
   left: calc(var(--face-left, 0px) - 38px);
   top: calc(var(--face-mid, 30px) - 10px);
   width: 30px;
@@ -2254,11 +2254,11 @@ body.pet-page {
   transform-origin: 50% 100%;
   filter: drop-shadow(0 0 1px rgb(0 0 0 / 60%));
 }
-#pet.strain-hot:not(.act-sleep) .cue.fan {
+:is(#pet, #visitor).strain-hot:not(.act-sleep) .cue.fan {
   display: block;
   animation: fan-wave 0.3s ease-in-out infinite alternate;
 }
-#pet .cue.fan .leaf {
+:is(#pet, #visitor) .cue.fan .leaf {
   position: absolute;
   left: 0;
   top: 0;
@@ -2267,7 +2267,7 @@ body.pet-page {
   border-radius: 30px 30px 2px 2px;
   background: repeating-conic-gradient(from -90deg at 50% 100%, #ffd166 0 10deg, #f0a23a 10deg 20deg);
 }
-#pet .cue.fan .stick {
+:is(#pet, #visitor) .cue.fan .stick {
   position: absolute;
   left: 13.5px;
   top: 15px;
@@ -2278,15 +2278,15 @@ body.pet-page {
 }
 /* In a hand: the arm comes up beside the face and fans; the fan sticks
    out from the hand along the arm. */
-#pet .cue.fan.in-hand {
+:is(#pet, #visitor) .cue.fan.in-hand {
   left: calc(50% - 15px);
   top: calc(100% - 30px);
   rotate: 180deg;
 }
-#pet.strain-hot:not(.act-sleep) .cue.fan.in-hand {
+:is(#pet, #visitor).strain-hot:not(.act-sleep) .cue.fan.in-hand {
   animation: none;
 }
-#pet.strain-hot:not(.act-sleep) .part.arm.holds-fan {
+:is(#pet, #visitor).strain-hot:not(.act-sleep) .part.arm.holds-fan {
   animation: fan-arm 0.3s ease-in-out infinite alternate;
 }
 @keyframes fan-arm {
@@ -2306,7 +2306,7 @@ body.pet-page {
   }
 }
 /* Too hot to move: sitting, it pants, its body heaving a little. */
-#pet.strain-extreme .rig {
+:is(#pet, #visitor).strain-extreme .rig {
   transform-origin: 50% 100%;
   animation: pant 0.5s ease-in-out infinite alternate;
 }
@@ -2318,7 +2318,7 @@ body.pet-page {
     transform: scale(1.03, 0.97);
   }
 }
-#pet.strain-extreme #face .mouth {
+:is(#pet, #visitor).strain-extreme :is(#face, #visitor-face) .mouth {
   width: 18px;
   height: 14px;
   border-radius: 50%;
@@ -2329,21 +2329,21 @@ body.pet-page {
     scale: 1 0.6;
   }
 }
-#pet.strain-extreme #face:not(.mood-asleep) .eye {
+:is(#pet, #visitor).strain-extreme :is(#face, #visitor-face):not(.mood-asleep) .eye {
   height: 34px;
 }
 /* The cloth sweeps across its forehead twice. */
-#pet .cue.cloth {
+:is(#pet, #visitor) .cue.cloth {
   left: var(--face-left, 0px);
   top: calc(var(--face-top, 0px) + 2px);
   width: var(--face-width, 76px);
   height: 10px;
   filter: drop-shadow(0 0 1px rgb(0 0 0 / 60%));
 }
-#pet.strain-relief .cue.cloth {
+:is(#pet, #visitor).strain-relief .cue.cloth {
   display: block;
 }
-#pet .cue.cloth span {
+:is(#pet, #visitor) .cue.cloth span {
   position: absolute;
   top: 0;
   left: 0;
@@ -2365,7 +2365,7 @@ body.pet-page {
 }
 /* Character touches: the robot's antenna bulb glows hot, Ferris's shell
    goes a deeper red. */
-#pet[data-character="robot"]:is(.strain-hot, .strain-extreme) .part.bulb {
+:is(#pet, #visitor)[data-character="robot"]:is(.strain-hot, .strain-extreme) .part.bulb {
   background: #ff5a36;
   box-shadow: 0 0 6px 2px rgb(255 90 54 / 75%);
   animation: bulb-hot 1s ease-in-out infinite alternate;
@@ -2375,6 +2375,347 @@ body.pet-page {
     box-shadow: 0 0 10px 4px rgb(255 90 54 / 90%);
   }
 }
-#pet[data-character="ferris"]:is(.strain-hot, .strain-extreme) .rig {
+:is(#pet, #visitor)[data-character="ferris"]:is(.strain-hot, .strain-extreme) .rig {
   filter: saturate(1.4) brightness(0.82);
+}
+
+/* ---- The big stunts (alwaysbot_core::roam::big). Poses go by role, so
+   every pack does them; the props are drawn in #props by pet.js. */
+
+/* A visitor is only looked at, never clicked. */
+#visitor {
+  pointer-events: none;
+}
+#visitor[hidden] {
+  display: none;
+}
+
+/* A hop up a step: arms swung up, legs tucked. */
+#pet.act-hop .arm.left {
+  transform: rotate(130deg);
+}
+#pet.act-hop .arm.right {
+  transform: rotate(-130deg);
+}
+#pet.act-hop .leg.left {
+  transform: rotate(28deg);
+}
+#pet.act-hop .leg.right {
+  transform: rotate(-28deg);
+}
+#pet.act-hop .rig {
+  animation: big-hop 0.45s ease-out;
+}
+@keyframes big-hop {
+  0% {
+    transform: scale(1.08, 0.88);
+  }
+  35% {
+    transform: scale(0.94, 1.08);
+  }
+  100% {
+    transform: none;
+  }
+}
+/* Planting the flag: a push down with one arm. */
+#pet.act-plant .arm.right {
+  animation: big-plant 0.4s ease-in-out infinite alternate;
+}
+#pet.act-plant .body {
+  transform: scale(1.03, 0.95);
+}
+@keyframes big-plant {
+  from {
+    transform: rotate(-70deg);
+  }
+  to {
+    transform: rotate(-35deg);
+  }
+}
+
+/* The cannon: it points at it, hops in and is gone until it fires. */
+#pet.act-roll .arm.right {
+  transform: rotate(-90deg);
+}
+#pet.act-load .rig {
+  animation: big-load 0.5s ease-in forwards;
+}
+@keyframes big-load {
+  0% {
+    transform: none;
+    opacity: 1;
+  }
+  70% {
+    transform: scale(0.7);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(0.35);
+    opacity: 0;
+  }
+}
+#pet.act-loaded {
+  visibility: hidden;
+}
+/* Flying out: tucked in a ball, spinning. */
+#pet.act-fired .rig {
+  transform-origin: 50% 55%;
+  animation: big-spin 0.55s linear infinite;
+}
+#pet.left.act-fired .rig {
+  animation-direction: reverse;
+}
+#pet.act-fired .arm.left {
+  transform: rotate(150deg);
+}
+#pet.act-fired .arm.right {
+  transform: rotate(-150deg);
+}
+#pet.act-fired .leg.left {
+  transform: rotate(40deg);
+}
+#pet.act-fired .leg.right {
+  transform: rotate(-40deg);
+}
+@keyframes big-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The zip line: one arm flings the line across, then both hold the
+   handle, legs trailing. */
+#pet.act-rig .arm.right {
+  animation: egg-fling 0.6s ease-out forwards;
+}
+#pet.act-zip .rig {
+  transform-origin: 50% 0%;
+}
+#pet.act-zip .arm.left {
+  transform: rotate(165deg);
+}
+#pet.act-zip .arm.right {
+  transform: rotate(-165deg);
+}
+#pet.act-zip .leg.left,
+#pet.act-zip .leg.right {
+  animation: flail 0.5s ease-in-out calc(var(--phase, 0) * 0.5s) infinite alternate;
+}
+
+/* The balloon: blowing it up with a hand out, then hanging from it by
+   one arm, legs dangling; arms up when it pops. */
+#pet.act-inflate .arm.right {
+  transform: rotate(-75deg);
+}
+#pet.act-inflate .body {
+  animation: big-puff 0.5s ease-in-out infinite alternate;
+}
+@keyframes big-puff {
+  to {
+    transform: scale(1.04, 0.97);
+  }
+}
+#pet:is(.act-rise, .act-pop) .rig {
+  transform-origin: 50% 0%;
+}
+#pet.act-rise .arm.right {
+  transform: rotate(-172deg);
+}
+#pet.act-rise .arm.left {
+  transform: rotate(20deg);
+}
+#pet.act-rise .leg.left,
+#pet.act-rise .leg.right {
+  animation: flail 1.1s ease-in-out calc(var(--phase, 0) * 1.1s) infinite alternate;
+}
+#pet.act-pop .arm.left {
+  transform: rotate(130deg);
+}
+#pet.act-pop .arm.right {
+  transform: rotate(-130deg);
+}
+
+/* Waving to a visitor (and the visitor back): both arms wave overhead;
+   a pack without arms rocks from side to side. */
+:is(#pet, #visitor).act-wave .arm.right {
+  animation: big-wave 0.35s ease-in-out infinite alternate;
+}
+:is(#pet, #visitor).act-wave .arm.left {
+  animation: big-wave-left 0.35s ease-in-out -0.17s infinite alternate;
+}
+@keyframes big-wave-left {
+  from {
+    transform: rotate(160deg);
+  }
+  to {
+    transform: rotate(115deg);
+  }
+}
+:is(#pet, #visitor).act-wave:not(:has(.arm)) .rig {
+  animation: big-rock 0.35s ease-in-out infinite alternate;
+}
+@keyframes big-wave {
+  from {
+    transform: rotate(-160deg);
+  }
+  to {
+    transform: rotate(-115deg);
+  }
+}
+@keyframes big-rock {
+  from {
+    transform: rotate(-6deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}
+
+/* The props, drawn the same for every character. */
+#props {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+#props line,
+#props path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#props .cannon .metal {
+  fill: #3c434f;
+  stroke: rgb(255 255 255 / 55%);
+  stroke-width: 1.5;
+}
+#props .cannon .band {
+  fill: #c99a3b;
+  stroke: rgb(0 0 0 / 45%);
+  stroke-width: 1;
+}
+#props .cannon .wheel {
+  fill: #8b5a2b;
+  stroke: rgb(0 0 0 / 60%);
+  stroke-width: 1.5;
+}
+#props .cannon .spoke {
+  stroke: #5a3818;
+  stroke-width: 2;
+}
+#props .cannon .hub {
+  fill: #c99a3b;
+}
+#props .cannon .spark {
+  fill: #ffd34d;
+  animation: big-spark 0.12s steps(2) infinite;
+}
+@keyframes big-spark {
+  50% {
+    fill: #ff7a2e;
+  }
+}
+#props .cannon.phase-fuse .body {
+  animation: big-rumble 0.08s linear infinite alternate;
+}
+@keyframes big-rumble {
+  to {
+    translate: 1.5px -1px;
+  }
+}
+#props .smoke circle {
+  fill: rgb(235 235 235 / 85%);
+  stroke: rgb(0 0 0 / 18%);
+  stroke-width: 1;
+}
+#props .flash {
+  fill: #ffcf4d;
+  opacity: 0.9;
+}
+#props .zipline .pole {
+  stroke: #8b5a2b;
+}
+#props .zipline .shade {
+  stroke: rgb(0 0 0 / 45%);
+}
+#props .zipline .cord {
+  stroke: #d9b26f;
+}
+#props .zipline .knot {
+  fill: #9aa1ae;
+  stroke: rgb(0 0 0 / 55%);
+  stroke-width: 1;
+}
+#props .zipline .trolley {
+  fill: #9aa1ae;
+  stroke: rgb(0 0 0 / 60%);
+  stroke-width: 1.5;
+}
+#props .zipline .strap {
+  stroke: #5b6270;
+  stroke-width: 2;
+}
+#props .zipline .grip {
+  stroke: #e2543e;
+}
+#props .balloon .skin {
+  fill: #e8505b;
+  stroke: rgb(0 0 0 / 45%);
+  stroke-width: 1.5;
+}
+#props .balloon .shine {
+  fill: rgb(255 255 255 / 60%);
+}
+#props .balloon .knot {
+  fill: #c23c47;
+}
+#props .balloon .string {
+  fill: none;
+  stroke: rgb(235 235 235 / 80%);
+  stroke-width: 1.3;
+}
+#props .balloon .scrap {
+  fill: #e8505b;
+}
+#props .balloon .pow {
+  stroke: #ffd34d;
+  stroke-width: 2.5;
+}
+#props .flag .staff {
+  stroke: #c9ced6;
+}
+#props .flag .finial {
+  fill: #ffd34d;
+  stroke: rgb(0 0 0 / 40%);
+  stroke-width: 1;
+}
+#props .flag .pennant {
+  fill: #ffcf3d;
+  stroke: rgb(0 0 0 / 45%);
+  stroke-width: 1.2;
+}
+#props .flag .cloth {
+  animation: big-flutter 0.6s ease-in-out infinite alternate;
+}
+@keyframes big-flutter {
+  to {
+    scale: 1 0.92;
+  }
+}
+#props .flag .star {
+  fill: #e2543e;
+}
+:root[data-theme="light"] #props .balloon .string {
+  stroke: rgb(60 60 60 / 75%);
+}
+:root[data-theme="light"] #props .flag .staff {
+  stroke: #6b7280;
+}
+:root[data-theme="light"] #props .cannon .metal {
+  stroke: rgb(0 0 0 / 50%);
+}
+:root[data-theme="light"] #props .smoke circle {
+  fill: rgb(205 210 218 / 90%);
+  stroke: rgb(0 0 0 / 30%);
 }

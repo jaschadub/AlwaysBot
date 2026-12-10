@@ -23,6 +23,9 @@
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
   const chute = document.getElementById("chute");
+  const props = document.getElementById("props");
+  const visitor = document.getElementById("visitor");
+  const visitorFace = document.getElementById("visitor-face");
   const puff = document.getElementById("puff");
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
@@ -175,6 +178,11 @@
         harness_x: next.chute.harness_x + dx,
         harness_y: next.chute.harness_y + dy,
       },
+      props: (next.props ?? []).map((prop) => ({
+        ...prop,
+        points: prop.points.map(([x, y]) => [x + dx, y + dy]),
+      })),
+      visitor: next.visitor && { ...next.visitor, x: next.visitor.x + dx, y: next.visitor.y + dy },
     };
     view = next;
     pet.hidden = next.hidden || gone;
@@ -184,6 +192,8 @@
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
     drawChute(next.hidden ? null : next.chute, next.tilt ?? 0);
+    drawProps(next.hidden ? [] : next.props);
+    showVisitor(next.hidden ? null : next.visitor);
     if (next.magic) playMagic(next.magic, next);
     placePanel();
   }
@@ -295,6 +305,247 @@
     const canopy = chute.querySelector(".canopy");
     canopy.style.transformOrigin = `${x}px ${open.harness_y}px`;
     canopy.style.rotate = `${(-tilt * 0.25).toFixed(2)}deg`;
+  }
+
+  // ---- The big stunts' props, drawn afresh each step from what Rust
+  // says (alwaysbot_core::roam::PropView), the same for every character.
+  // Sizes go by the pet's height (`size`) and its height over the robot's
+  // (`scale`), so they fit a small or a large pet.
+  const SVG = "http://www.w3.org/2000/svg";
+
+  function shape(parent, name, attributes) {
+    const element = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attributes)) {
+      element.setAttribute(key, typeof value === "number" ? value.toFixed(1) : value);
+    }
+    parent.append(element);
+    return element;
+  }
+
+  function group(parent, className, attributes = {}) {
+    return shape(parent, "g", { class: className, ...attributes });
+  }
+
+  function drawProps(list) {
+    props.replaceChildren();
+    for (const prop of list) {
+      const layer = group(props, `prop ${prop.kind} phase-${prop.phase}`, {
+        opacity: Math.max(0, Math.min(1, prop.fade)),
+      });
+      const draw = PROPS[prop.kind];
+      if (draw) draw(layer, prop);
+    }
+  }
+
+  const PROPS = {
+    // Wheels where it stands, the barrel tipped up the way it fires.
+    cannon(layer, prop) {
+      const [ax, ay] = prop.points[0];
+      const length = prop.size;
+      const way = prop.facing === "left" ? -1 : 1;
+      const wheel = 0.22 * length;
+      const cy = ay - wheel;
+      // Rolls in from behind.
+      const shift = -(1 - prop.t) * 1.4 * length * way;
+      const body = group(layer, "body", {
+        transform: `translate(${(ax + shift).toFixed(1)} ${cy.toFixed(1)})`,
+        opacity: Math.min(1, prop.t * 1.5),
+      });
+      const barrel = group(body, "barrel", {
+        transform: `scale(${way} 1) rotate(${-prop.angle})`,
+      });
+      const thick = 0.46 * length;
+      shape(barrel, "path", {
+        class: "metal",
+        d: `M${-0.3 * length},${-thick / 2} L${length},${-thick * 0.42} L${length},${thick * 0.42} L${-0.3 * length},${thick / 2} Q${-0.45 * length},0 ${-0.3 * length},${-thick / 2} Z`,
+      });
+      shape(barrel, "rect", {
+        class: "band",
+        x: length * 0.88,
+        y: -thick * 0.5,
+        width: length * 0.12,
+        height: thick,
+        rx: thick * 0.12,
+      });
+      shape(barrel, "rect", {
+        class: "band",
+        x: length * 0.2,
+        y: -thick * 0.52,
+        width: length * 0.08,
+        height: thick * 1.04,
+        rx: thick * 0.1,
+      });
+      if (prop.phase === "fuse") {
+        shape(barrel, "circle", { class: "spark", cx: -0.4 * length, cy: -thick * 0.3, r: 3 * prop.scale + 2 });
+      }
+      shape(body, "circle", { class: "wheel", cx: 0, cy: 0, r: wheel });
+      for (let i = 0; i < 3; i += 1) {
+        const a = (i * Math.PI) / 3;
+        shape(body, "line", {
+          class: "spoke",
+          x1: Math.cos(a) * wheel,
+          y1: Math.sin(a) * wheel,
+          x2: -Math.cos(a) * wheel,
+          y2: -Math.sin(a) * wheel,
+        });
+      }
+      shape(body, "circle", { class: "hub", cx: 0, cy: 0, r: wheel * 0.25 });
+      if (prop.u > 0 && prop.u < 1) {
+        const angle = (prop.angle * Math.PI) / 180;
+        const mx = ax + way * length * Math.cos(angle);
+        const my = cy - length * Math.sin(angle);
+        const smoke = group(layer, "smoke", { opacity: 1 - prop.u });
+        const puffs = [[0, 0, 0.35], [0.35, -0.25, 0.28], [0.5, 0.2, 0.25], [0.15, -0.5, 0.22], [-0.2, -0.3, 0.2]];
+        for (const [px, py, r] of puffs) {
+          const grow = 0.6 + prop.u * 1.6;
+          shape(smoke, "circle", {
+            cx: mx + way * px * length * grow,
+            cy: my + py * length * grow,
+            r: r * length * grow,
+          });
+        }
+        if (prop.u < 0.35) {
+          shape(layer, "circle", { class: "flash", cx: mx, cy: my, r: 0.3 * length * (1 - prop.u) });
+        }
+      }
+    },
+
+    // A pole on each window top and the line between them, with the
+    // handle the pet holds.
+    zipline(layer, prop) {
+      const [[sx, sy], [ex, ey], [hx, hy]] = prop.points;
+      const pole = prop.size;
+      const width = 1.5 + 1.5 * prop.scale;
+      const rising = Math.min(1, prop.u);
+      shape(layer, "line", { class: "pole", x1: sx, y1: sy + pole, x2: sx, y2: sy + pole * (1 - rising), "stroke-width": width * 2.2 });
+      const lx = sx + (ex - sx) * prop.t;
+      const ly = sy + (ey - sy) * prop.t;
+      if (prop.t > 0) {
+        shape(layer, "line", { class: "shade", x1: sx, y1: sy, x2: lx, y2: ly, "stroke-width": width + 2 });
+        shape(layer, "line", { class: "cord", x1: sx, y1: sy, x2: lx, y2: ly, "stroke-width": width });
+      }
+      // The far pole is there once the line gets to it.
+      const far = Math.max(0, (prop.t - 0.85) / 0.15);
+      if (far > 0) {
+        shape(layer, "line", { class: "pole", x1: ex, y1: ey + pole, x2: ex, y2: ey + pole * (1 - far), "stroke-width": width * 2.2 });
+      }
+      for (const [x, y] of [[sx, sy], [ex, ey]]) {
+        if (x === ex && far <= 0) continue;
+        shape(layer, "circle", { class: "knot", cx: x, cy: y, r: width * 1.4 });
+      }
+      if (prop.phase === "zip") {
+        const r = 4 + 2 * prop.scale;
+        const drop = 0.1 * pole;
+        shape(layer, "circle", { class: "trolley", cx: hx, cy: hy, r });
+        shape(layer, "line", { class: "strap", x1: hx, y1: hy, x2: hx - r, y2: hy + drop });
+        shape(layer, "line", { class: "strap", x1: hx, y1: hy, x2: hx + r, y2: hy + drop });
+        shape(layer, "line", { class: "grip", x1: hx - 2 * r, y1: hy + drop, x2: hx + 2 * r, y2: hy + drop, "stroke-width": width * 2 });
+      }
+    },
+
+    // On a string from the hand; bursting into scraps when it pops.
+    balloon(layer, prop) {
+      const [[hx, hy], [cx, cy]] = prop.points;
+      const r = prop.size;
+      if (prop.u > 0) {
+        const burst = group(layer, "burst", { opacity: 1 - prop.u });
+        for (let i = 0; i < 9; i += 1) {
+          const a = (i / 9) * Math.PI * 2;
+          const reach = r * (0.6 + 1.2 * prop.u);
+          shape(burst, "path", {
+            class: "scrap",
+            d: `M${cx + Math.cos(a) * reach},${cy + Math.sin(a) * reach} l${Math.cos(a + 1) * r * 0.25},${Math.sin(a + 1) * r * 0.25} l${Math.cos(a - 0.6) * r * 0.2},${Math.sin(a - 0.6) * r * 0.2} Z`,
+          });
+          shape(burst, "line", {
+            class: "pow",
+            x1: cx + Math.cos(a + 0.35) * r * 0.4,
+            y1: cy + Math.sin(a + 0.35) * r * 0.4,
+            x2: cx + Math.cos(a + 0.35) * r * (0.9 + prop.u),
+            y2: cy + Math.sin(a + 0.35) * r * (0.9 + prop.u),
+          });
+        }
+        return;
+      }
+      const bottom = cy + r;
+      shape(layer, "path", {
+        class: "string",
+        d: `M${hx},${hy} Q${(hx + cx) / 2 + r * 0.25},${(hy + bottom) / 2} ${cx},${bottom + 3}`,
+      });
+      shape(layer, "path", {
+        class: "knot",
+        d: `M${cx - r * 0.12},${bottom + r * 0.12} L${cx},${bottom - 1} L${cx + r * 0.12},${bottom + r * 0.12} Z`,
+      });
+      shape(layer, "ellipse", { class: "skin", cx, cy, rx: r * 0.9, ry: r });
+      shape(layer, "ellipse", {
+        class: "shine",
+        cx: cx - r * 0.35,
+        cy: cy - r * 0.4,
+        rx: r * 0.16,
+        ry: r * 0.28,
+        transform: `rotate(25 ${(cx - r * 0.35).toFixed(1)} ${(cy - r * 0.4).toFixed(1)})`,
+      });
+    },
+
+    // A little pennant run up its pole.
+    flag(layer, prop) {
+      const [fx, fy] = prop.points[0];
+      const pole = prop.size;
+      const way = prop.facing === "left" ? -1 : 1;
+      const width = 1.5 + 1.2 * prop.scale;
+      shape(layer, "line", { class: "staff", x1: fx, y1: fy, x2: fx, y2: fy - pole, "stroke-width": width });
+      shape(layer, "circle", { class: "finial", cx: fx, cy: fy - pole, r: width * 1.3 });
+      const top = fy - pole * (0.3 + 0.68 * prop.t) + width;
+      const tall = 0.3 * pole;
+      const cloth = group(layer, "cloth", {
+        transform: `translate(${fx.toFixed(1)} ${top.toFixed(1)}) scale(${way} 1)`,
+      });
+      shape(cloth, "path", {
+        class: "pennant",
+        d: `M0,0 Q${tall * 0.8},${-tall * 0.12} ${tall * 1.5},${tall * 0.1} Q${tall * 0.9},${tall * 0.4} ${tall * 1.4},${tall * 0.75} Q${tall * 0.7},${tall * 0.62} 0,${tall} Z`,
+      });
+      shape(cloth, "circle", { class: "star", cx: tall * 0.55, cy: tall * 0.45, r: tall * 0.14 });
+    },
+  };
+
+  // ---- A visitor: another of the user's characters, built from its own
+  // pack (Rust checks it, as for the pet) at the pet's size.
+  let visitorId = null;
+  let visitorSpec = null;
+  let visitorClasses = "";
+  let visitorAsked = null;
+
+  function showVisitor(guest) {
+    if (!guest) {
+      visitor.hidden = true;
+      return;
+    }
+    if (guest.id !== visitorId) {
+      visitor.hidden = true;
+      if (visitorAsked === guest.id) return;
+      visitorAsked = guest.id;
+      invoke("character", { id: guest.id })
+        .then((next) => {
+          if (visitorAsked !== guest.id) return;
+          visitorSpec = next;
+          visitorId = guest.id;
+          visitorClasses = window.AlwaysBotCharacter.build(visitor, visitorFace, next);
+          if (view) showVisitor(view.visitor);
+        })
+        .catch((error) => console.error("visitor", error));
+      return;
+    }
+    const width = visitorSpec.width * petScale;
+    const height = visitorSpec.height * petScale;
+    visitor.style.width = `${width}px`;
+    visitor.style.height = `${height}px`;
+    visitor.style.setProperty("--pet-zoom", String(petScale));
+    const pace = visitorSpec.traits?.walk_speed ?? 1;
+    visitor.style.setProperty("--stride", `${(0.5 / pace).toFixed(3)}s`);
+    const wanted = `act-${guest.act} ${guest.facing} mood-happy ${visitorClasses}`.trim();
+    if (visitor.className !== wanted) visitor.className = wanted;
+    if (visitorFace.className !== "mood-happy") visitorFace.className = "mood-happy";
+    visitor.style.transform = `translate(${guest.x - width / 2}px, ${guest.y - height}px)`;
+    visitor.hidden = false;
   }
 
   // The line from the pet's hand to its hook, as far as it has flown.

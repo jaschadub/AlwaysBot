@@ -50,6 +50,7 @@
     "quick_finish",
     "pet_surprises",
     "pet_stunts",
+    "pet_visitors",
     "pet_puff",
     "pet_sweat",
     "pet_music",
