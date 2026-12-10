@@ -31,7 +31,7 @@
   // Tabs.
   const views = {
     activity: { tab: $("tab-activity"), panel: $("activity"), load: loadActivity },
-    known: { tab: $("tab-known"), panel: $("known"), load: () => window.trustKnown?.load() },
+    known: { tab: $("tab-known"), panel: $("known"), load: () => loadKnown() },
   };
   function show(name) {
     if (!views[name]) name = "activity";
@@ -113,8 +113,106 @@
     loadActivity();
   });
 
-  window.trustSay = say;
-  window.trustEl = el;
+  // What the bot knows about the user: each item with where it came from,
+  // to change or delete.
+  async function loadKnown() {
+    const list = $("known-list");
+    let items;
+    try {
+      items = await invoke("known_list");
+    } catch (error) {
+      say(String(error), true);
+      return;
+    }
+    if (items.length === 0) {
+      list.replaceChildren(el("p", "empty", "Nothing is kept about you."));
+      return;
+    }
+    const out = [];
+    let heading = null;
+    let group = null;
+    for (const item of items) {
+      if (item.heading !== heading) {
+        heading = item.heading;
+        out.push(el("h2", "section", heading));
+        group = el("ul", "items");
+        out.push(group);
+      }
+      group.append(knownItem(item));
+    }
+    list.replaceChildren(...out);
+  }
+
+  function knownItem(item) {
+    const row = el("li", "item");
+    const text = el("p", "text", item.text);
+    const source = el("p", "source");
+    source.append(el("span", "", item.source));
+    for (const copy of item.copies) source.append(el("span", "", `also in ${copy}`));
+    const actions = el("div", "actions");
+    const editButton = el("button", "", item.edit_hint === "always-never" ? "Switch" : "Change");
+    editButton.type = "button";
+    const deleteButton = el("button", "danger", "Delete");
+    deleteButton.type = "button";
+    deleteButton.title = "Delete it everywhere it is kept";
+    actions.append(editButton, deleteButton);
+    row.append(text, source, actions);
+
+    editButton.addEventListener("click", async () => {
+      if (item.edit_hint === "always-never") {
+        const now = item.text.includes("without asking") && item.text.includes("runs");
+        await act("known_edit", { id: item.id, text: now ? "never" : "always" });
+        return;
+      }
+      const box = document.createElement("textarea");
+      box.rows = 2;
+      box.value = item.text.replace(/^Where you are: /, "");
+      box.setAttribute("aria-label", "New words");
+      const save = el("button", "", "Save");
+      save.type = "button";
+      const cancel = el("button", "quiet", "Cancel");
+      cancel.type = "button";
+      const editing = el("div", "actions");
+      editing.append(save, cancel);
+      row.replaceChildren(box, editing, source);
+      box.focus();
+      cancel.addEventListener("click", loadKnown);
+      save.addEventListener("click", () => act("known_edit", { id: item.id, text: box.value }));
+      box.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.shiftKey) {
+          event.preventDefault();
+          save.click();
+        } else if (event.key === "Escape") {
+          loadKnown();
+        }
+      });
+    });
+
+    deleteButton.addEventListener("click", () => {
+      const confirm = el("div", "confirm");
+      confirm.append(el("p", "", "Delete this everywhere it is kept? This cannot be undone."));
+      const yes = el("button", "danger", "Delete");
+      yes.type = "button";
+      const no = el("button", "", "Keep");
+      no.type = "button";
+      confirm.append(yes, no);
+      actions.replaceWith(confirm);
+      no.focus();
+      no.addEventListener("click", loadKnown);
+      yes.addEventListener("click", () => act("known_delete", { id: item.id }));
+    });
+    return row;
+  }
+
+  async function act(command, args) {
+    try {
+      const said = await invoke(command, args);
+      say(said.charAt(0).toUpperCase() + said.slice(1) + ".");
+    } catch (error) {
+      say(String(error), true);
+    }
+    loadKnown();
+  }
   window.addEventListener("focus", () => {
     if (!views.activity.panel.hidden) loadActivity();
   });

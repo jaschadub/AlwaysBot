@@ -327,6 +327,13 @@ pub async fn take_turn_with(
                     Target::Described(what),
                     true,
                 )?;
+                if !report.is_empty() {
+                    activity::record_for(
+                        memory,
+                        Entry::new(activity::Kind::Memory, "forgot something you asked me to")
+                            .allowed_by(AllowedBy::YouAsked),
+                    );
+                }
                 notes_after.push(report.describe());
             }
             ReplyEvent::Mood(_)
@@ -467,7 +474,8 @@ pub async fn summarise_session(
         memory.add_summary(session, &line)?;
         // A fact the conversation missed with [remember] joins the facts,
         // which every request carries.
-        if item.kind == Kind::Learned && memory.remember(&item.text)? {
+        let journal = alwaysbot_core::memory::Learned::Journal;
+        if item.kind == Kind::Learned && memory.remember_as(&item.text, None, &journal)? {
             for vault in writable() {
                 let _ = notes::write_fact(vault, &item.text, today);
             }

@@ -55,6 +55,68 @@ pub struct Fact {
     /// The user's message the fact was learned from, while it is stored.
     /// Facts saved before sources were kept have none.
     pub source: Option<i64>,
+    /// How the fact was learned; `None` for facts saved before that was
+    /// kept.
+    pub learned: Option<Learned>,
+    /// When the user last changed its words, if ever.
+    pub edited: Option<DateTime<Utc>>,
+}
+
+/// How a fact came to be remembered, for "what I know about you".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Learned {
+    /// From something the user typed in a chat.
+    Typed,
+    /// From something the user said out loud.
+    Spoken,
+    /// From a conversation, typed or spoken (front ends that do not say).
+    Conversation,
+    /// From the journal written after a conversation.
+    Journal,
+    /// From a file or text handed to the bot, by its name.
+    File(String),
+    /// Set by the user directly, such as in settings or on the command line.
+    Settings,
+}
+
+impl Learned {
+    /// How it is stored in the `facts.origin` column.
+    pub fn code(&self) -> String {
+        match self {
+            Learned::Typed => "typed".to_string(),
+            Learned::Spoken => "spoken".to_string(),
+            Learned::Conversation => "conversation".to_string(),
+            Learned::Journal => "journal".to_string(),
+            Learned::File(name) => format!("file:{name}"),
+            Learned::Settings => "settings".to_string(),
+        }
+    }
+
+    /// Reads a stored code back; an unknown one counts as a conversation.
+    pub fn from_code(code: &str) -> Learned {
+        match code {
+            "typed" => Learned::Typed,
+            "spoken" => Learned::Spoken,
+            "journal" => Learned::Journal,
+            "settings" => Learned::Settings,
+            _ => match code.strip_prefix("file:") {
+                Some(name) => Learned::File(name.to_string()),
+                None => Learned::Conversation,
+            },
+        }
+    }
+
+    /// In words, such as "from something you said out loud".
+    pub fn words(&self) -> String {
+        match self {
+            Learned::Typed => "from something you typed".to_string(),
+            Learned::Spoken => "from something you said out loud".to_string(),
+            Learned::Conversation => "from a conversation".to_string(),
+            Learned::Journal => "from the journal written after a conversation".to_string(),
+            Learned::File(name) => format!("from {name}, which you handed me"),
+            Learned::Settings => "set by you directly".to_string(),
+        }
+    }
 }
 
 /// A stored message with its number, for redacting.
@@ -79,6 +141,9 @@ pub struct Memory {
     /// (the activity log) can be found; `None` for a memory that lives
     /// only in this process, as in tests.
     folder: Option<PathBuf>,
+    /// How facts from the conversation now running are learned: typed or
+    /// spoken, as the front end says.
+    learning: std::cell::RefCell<Learned>,
 }
 
 const SCHEMA: &str = "
@@ -189,7 +254,20 @@ impl Memory {
         if !has_source {
             db.execute_batch("ALTER TABLE facts ADD COLUMN source INTEGER")?;
         }
-        Ok(Self { db, folder: None })
+        // And where they came from, and when they were last changed.
+        for column in ["origin", "edited"] {
+            let has = db
+                .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = ?1")?
+                .exists([column])?;
+            if !has {
+                db.execute_batch(&format!("ALTER TABLE facts ADD COLUMN {column} TEXT"))?;
+            }
+        }
+        Ok(Self {
+            db,
+            folder: None,
+            learning: std::cell::RefCell::new(Learned::Conversation),
+        })
     }
 
     /// Stores one message and returns its number. While the conversation is
@@ -284,20 +362,61 @@ impl Memory {
     /// Stores a fact. Returns `false` when it was already known, or when the
     /// conversation is private and nothing may be saved.
     pub fn remember(&self, fact: &str) -> Result<bool, MemoryError> {
-        self.remember_from(fact, None)
+        self.insert_fact(fact, None, None)
     }
 
-    /// Stores a fact learned from the saved message `source`.
+    /// Stores a fact learned from the saved message `source` in the
+    /// conversation now running (see [`Memory::set_learning`]).
     pub fn remember_from(&self, fact: &str, source: Option<i64>) -> Result<bool, MemoryError> {
+        let learned = self.learning.borrow().clone();
+        self.remember_as(fact, source, &learned)
+    }
+
+    /// Stores a fact with where it came from.
+    pub fn remember_as(
+        &self,
+        fact: &str,
+        source: Option<i64>,
+        learned: &Learned,
+    ) -> Result<bool, MemoryError> {
+        self.insert_fact(fact, source, Some(learned))
+    }
+
+    fn insert_fact(
+        &self,
+        fact: &str,
+        source: Option<i64>,
+        learned: Option<&Learned>,
+    ) -> Result<bool, MemoryError> {
         let fact = fact.trim();
         if fact.is_empty() || self.private()? {
             return Ok(false);
         }
         let added = self.db.execute(
-            "INSERT OR IGNORE INTO facts (text, at, source) VALUES (?1, ?2, ?3)",
-            params![fact, Utc::now().to_rfc3339(), source],
+            "INSERT OR IGNORE INTO facts (text, at, source, origin) VALUES (?1, ?2, ?3, ?4)",
+            params![
+                fact,
+                Utc::now().to_rfc3339(),
+                source,
+                learned.map(Learned::code)
+            ],
         )?;
         Ok(added > 0)
+    }
+
+    /// Says how facts from the conversation now running are learned, typed
+    /// or spoken. Front ends that know set it before each turn.
+    pub fn set_learning(&self, learned: Learned) {
+        *self.learning.borrow_mut() = learned;
+    }
+
+    /// Changes a fact's words. Returns `false` when there is no such fact.
+    /// Words another fact already has are refused by the database.
+    pub fn edit_fact(&self, id: i64, text: &str) -> Result<bool, MemoryError> {
+        Ok(self.db.execute(
+            "UPDATE facts SET text = ?1, edited = ?2 WHERE id = ?3",
+            params![text.trim(), Utc::now().to_rfc3339(), id],
+        )? > 0)
     }
 
     fn query_facts(&self, sql: &str, value: i64) -> Result<Vec<Fact>, MemoryError> {
@@ -309,6 +428,10 @@ impl Memory {
                     text: row.get(1)?,
                     at: parse_at(row.get(2)?),
                     source: row.get(3)?,
+                    learned: row
+                        .get::<_, Option<String>>(4)?
+                        .map(|code| Learned::from_code(&code)),
+                    edited: row.get::<_, Option<String>>(5)?.map(parse_at),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -319,7 +442,7 @@ impl Memory {
     pub fn facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut facts = self.query_facts(
-            "SELECT id, text, at, source FROM facts ORDER BY id DESC LIMIT ?1",
+            "SELECT id, text, at, source, origin, edited FROM facts ORDER BY id DESC LIMIT ?1",
             limit,
         )?;
         facts.reverse();
@@ -329,7 +452,10 @@ impl Memory {
     /// One fact, if there is one with that number.
     pub fn fact(&self, id: i64) -> Result<Option<Fact>, MemoryError> {
         Ok(self
-            .query_facts("SELECT id, text, at, source FROM facts WHERE id = ?1", id)?
+            .query_facts(
+                "SELECT id, text, at, source, origin, edited FROM facts WHERE id = ?1",
+                id,
+            )?
             .into_iter()
             .next())
     }
@@ -534,6 +660,49 @@ mod tests {
         assert_eq!(memory.clear_conversation().unwrap(), 0);
         memory.wipe().unwrap();
         assert_eq!(memory.cleared_at().unwrap(), None);
+    }
+
+    #[test]
+    fn facts_keep_where_they_came_from_and_old_files_still_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory.db");
+        {
+            // A file from before sources were kept: no source, origin or
+            // edited columns.
+            let db = Connection::open(&path).unwrap();
+            db.execute_batch(
+                "CREATE TABLE facts (id INTEGER PRIMARY KEY AUTOINCREMENT, \
+                 text TEXT NOT NULL UNIQUE COLLATE NOCASE, at TEXT NOT NULL); \
+                 INSERT INTO facts (text, at) VALUES ('likes tea', '2025-01-01T00:00:00Z');",
+            )
+            .unwrap();
+        }
+        let memory = Memory::open(&path).unwrap();
+        let old = &memory.facts(5).unwrap()[0];
+        assert_eq!(old.learned, None);
+        assert_eq!(old.edited, None);
+
+        memory.set_learning(Learned::Spoken);
+        memory.remember_from("has a dog", None).unwrap();
+        memory
+            .remember_as("reads sci-fi", None, &Learned::File("books.txt".into()))
+            .unwrap();
+        let facts = memory.facts(5).unwrap();
+        assert_eq!(facts[1].learned, Some(Learned::Spoken));
+        assert_eq!(facts[2].learned, Some(Learned::File("books.txt".into())));
+        assert!(facts[2]
+            .learned
+            .as_ref()
+            .unwrap()
+            .words()
+            .contains("books.txt"));
+
+        assert!(memory.edit_fact(facts[1].id, "has two dogs").unwrap());
+        let edited = memory.fact(facts[1].id).unwrap().unwrap();
+        assert_eq!(edited.text, "has two dogs");
+        assert!(edited.edited.is_some());
+        assert!(memory.edit_fact(facts[1].id, "likes tea").is_err());
+        assert!(!memory.edit_fact(999, "x").unwrap());
     }
 
     #[test]

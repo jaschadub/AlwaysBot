@@ -312,13 +312,22 @@ enum MemoryAction {
     /// List what is saved: facts with where they came from, the
     /// conversation, summaries and copies in your notes
     Show,
-    /// Forget one fact everywhere it is saved, by the number `memory show`
-    /// prints
+    /// Forget one item everywhere it is saved, by the number `memory show`
+    /// prints: a fact (12), a journal entry (j7), a standing answer
+    /// (a:weather) or `location`
     Forget {
-        id: i64,
+        id: String,
         /// Only say what would be removed
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Change the words of an item `memory show` lists (12, j7, location),
+    /// or a standing answer to always or never (a:weather never)
+    Edit {
+        id: String,
+        /// The new words
+        #[arg(required = true)]
+        text: Vec<String>,
     },
     /// Turn the private conversation on or off, or say whether it is on.
     /// While it is on nothing new is saved
@@ -679,15 +688,30 @@ fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
 fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
     let memory = Memory::open(&paths.memory())?;
     match action {
-        MemoryAction::Show => print!(
-            "{}",
-            saved::overview(
-                &memory,
-                &config.memory,
-                &paths.memory().display().to_string()
-            )?
-        ),
+        MemoryAction::Show => {
+            print!(
+                "{}",
+                saved::overview(
+                    &memory,
+                    &config.memory,
+                    &paths.memory().display().to_string()
+                )?
+            );
+            print!("{}", trust::the_rest(&memory, paths, config)?);
+        }
+        MemoryAction::Edit { id, text } => {
+            let said = alwaysbot_core::known::edit(&memory, paths, config, &id, &text.join(" "))?;
+            println!("Changed: {said}.");
+        }
+        MemoryAction::Forget { id, dry_run } if id.parse::<i64>().is_err() => {
+            if dry_run {
+                bail!("--dry-run works for facts only; `alwaysbot memory show` lists what {id} is");
+            }
+            let said = alwaysbot_core::known::delete(&memory, paths, config, &id)?;
+            println!("Removed: {said}.");
+        }
         MemoryAction::Forget { id, dry_run } => {
+            let id: i64 = id.parse()?;
             let vaults = &config.memory.vaults;
             let report =
                 forgetting::forget(&memory, vaults, forgetting::Target::Fact(id), !dry_run)?;
@@ -717,6 +741,23 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
             }
             for (file, lines) in &report.files {
                 println!("  {lines} line(s) in {}", file.display());
+            }
+            if report.activity > 0 {
+                println!(
+                    "  the words of {} activity log entry(ies) that mention it",
+                    report.activity
+                );
+            }
+            if !dry_run {
+                alwaysbot_core::activity::record(
+                    paths,
+                    alwaysbot_core::activity::Entry::new(
+                        alwaysbot_core::activity::Kind::Memory,
+                        "deleted a remembered fact",
+                    )
+                    .target(format!("fact {id}"))
+                    .allowed_by(alwaysbot_core::activity::AllowedBy::YouAsked),
+                );
             }
             if dry_run {
                 println!("Run it again without --dry-run to forget it.");
@@ -1189,6 +1230,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => init(&paths, config, name, persona, personality, brain).await?,
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
+            memory.set_learning(alwaysbot_core::memory::Learned::Typed);
             let brain = alwaysbot_brain::build(&config.brain);
             if message.is_empty() {
                 chat::interactive(brain.as_ref(), &memory, &config, &paths.config()).await?;
@@ -1218,6 +1260,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 );
             }
             let memory = Memory::open(&paths.memory())?;
+            memory.set_learning(alwaysbot_core::memory::Learned::Spoken);
             let brain = alwaysbot_brain::build(&config.brain);
             voice::listen(&paths, &config, brain.as_ref(), &memory).await?;
         }

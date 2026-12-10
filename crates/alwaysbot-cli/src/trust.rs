@@ -4,6 +4,9 @@
 use std::io::Write as _;
 
 use alwaysbot_core::activity;
+use alwaysbot_core::config::Config;
+use alwaysbot_core::known::{self, Group};
+use alwaysbot_core::memory::Memory;
 use alwaysbot_core::paths::Paths;
 use anyhow::{Context, Result};
 
@@ -62,4 +65,17 @@ pub fn confirm(question: &str) -> Result<bool> {
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+/// What `memory show` adds after the facts and the journal: the standing
+/// answers for tools and what was set in the settings, with their sources.
+pub fn the_rest(memory: &Memory, paths: &Paths, config: &Config) -> Result<String> {
+    let items: Vec<_> = known::gather(memory, paths, config)?
+        .into_iter()
+        .filter(|item| matches!(item.group, Group::Standing | Group::Setting))
+        .collect();
+    if items.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(known::render(&items))
 }

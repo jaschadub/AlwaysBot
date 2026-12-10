@@ -9,6 +9,9 @@
 
 use alwaysbot_core::activity::{self, Record};
 use alwaysbot_core::commands::{self, Command};
+use alwaysbot_core::config::Config;
+use alwaysbot_core::known;
+use alwaysbot_core::memory::Memory;
 use alwaysbot_core::paths::Paths;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
@@ -136,6 +139,48 @@ pub fn activity_list(today: bool) -> Result<Vec<Row>, String> {
 #[tauri::command]
 pub fn activity_clear() -> Result<usize, String> {
     activity::clear(&paths()?).map_err(|e| format!("the log could not be emptied: {e}"))
+}
+
+/// Everything remembered about the user, with where each item came from.
+#[tauri::command]
+pub fn known_list() -> Result<Vec<known::Item>, String> {
+    let (paths, config, memory) = known_parts()?;
+    known::gather(&memory, &paths, &config).map_err(|e| e.to_string())
+}
+
+/// Changes an item's words. Returns a line saying what changed.
+#[tauri::command]
+pub fn known_edit(app: AppHandle, id: String, text: String) -> Result<String, String> {
+    let (paths, config, memory) = known_parts()?;
+    let said = known::edit(&memory, &paths, &config, &id, &text).map_err(|e| e.to_string())?;
+    settings_changed(&app, &id);
+    Ok(said)
+}
+
+/// Deletes an item and every copy of it. Returns a line saying what went.
+#[tauri::command]
+pub fn known_delete(app: AppHandle, id: String) -> Result<String, String> {
+    let (paths, config, memory) = known_parts()?;
+    let said = known::delete(&memory, &paths, &config, &id).map_err(|e| e.to_string())?;
+    settings_changed(&app, &id);
+    Ok(said)
+}
+
+/// The location lives in the configuration: the bot starts again with it,
+/// and an open settings window shows it.
+fn settings_changed(app: &AppHandle, id: &str) {
+    if id.trim() == "location" {
+        app.state::<crate::Link>()
+            .tell(crate::engine::Command::Reload);
+        let _ = app.emit_to("settings", "config-changed", ());
+    }
+}
+
+fn known_parts() -> Result<(Paths, Config, Memory), String> {
+    let paths = paths()?;
+    let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+    let memory = Memory::open(&paths.memory()).map_err(|e| e.to_string())?;
+    Ok((paths, config, memory))
 }
 
 #[cfg(test)]

@@ -1128,8 +1128,18 @@ fn use_held(
             emit(Update::Chat(ChatEvent::You {
                 text: format!("Remember {}", item.label()),
             }));
-            match memory.remember(&fact) {
+            let from = alwaysbot_core::memory::Learned::File(item.label());
+            match memory.remember_as(&fact, None, &from) {
                 Ok(true) => {
+                    activity::record(
+                        paths,
+                        Entry::new(
+                            activity::Kind::Memory,
+                            "remembered something from what you handed me",
+                        )
+                        .target(item.label())
+                        .allowed_by(AllowedBy::YouAsked),
+                    );
                     emit(Update::Chat(ChatEvent::Card(alwaysbot_core::card::Card {
                         icon: alwaysbot_core::card::CardIcon::Star,
                         big: "Remembered".to_string(),
@@ -1324,6 +1334,13 @@ pub async fn run(
             }
             continue;
         }
+        // Facts learned in the reply now running say whether it was typed
+        // or said.
+        memory.set_learning(if spoken_turn {
+            alwaysbot_core::memory::Learned::Spoken
+        } else {
+            alwaysbot_core::memory::Learned::Typed
+        });
         if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
             emit(Update::Chat(ChatEvent::Note { text: trouble }));
         }

@@ -1015,7 +1015,10 @@ fn main() {
             preview_look,
             trust::open_trust,
             trust::activity_list,
-            trust::activity_clear
+            trust::activity_clear,
+            trust::known_list,
+            trust::known_edit,
+            trust::known_delete
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {
