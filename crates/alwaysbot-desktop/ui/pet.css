@@ -1917,6 +1917,77 @@ body.pet-page {
   bottom: 20%;
 }
 
+/* ---- Touch commands (alwaysbot-core touch.rs), the same for every pack.
+   Stroked: a warm glow and a slow, contented sway. Poked: a quick squish.
+   Shaken to stop: a little flinch. */
+#pet.touch-purr .rig {
+  transform-origin: 50% 100%;
+  filter: drop-shadow(0 0 10px var(--glow));
+  animation: touch-purr 0.6s ease-in-out infinite;
+}
+@keyframes touch-purr {
+  0%,
+  100% {
+    transform: rotate(-2deg);
+  }
+  50% {
+    transform: rotate(2deg) scaleY(0.98);
+  }
+}
+#pet.touch-boop .rig {
+  transform-origin: 50% 100%;
+  animation: touch-boop 0.6s ease-out;
+}
+@keyframes touch-boop {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: scale(1.08, 0.88);
+  }
+  60% {
+    transform: scale(0.96, 1.05);
+  }
+}
+#pet.touch-hush .rig {
+  animation: touch-hush 0.25s linear 4;
+}
+@keyframes touch-hush {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translateX(-3px);
+  }
+  75% {
+    transform: translateX(3px);
+  }
+}
+/* Flicked away: tucked mostly past the side of the screen, peeking back
+   out. The window stops at the screen's edge, so the rest is out of sight. */
+#pet.parked-left {
+  --hide-way: -1;
+}
+#pet.parked-right {
+  --hide-way: 1;
+}
+#pet.act-hide .rig {
+  transform-origin: 50% 100%;
+  transform: translateX(calc(var(--hide-way, 1) * 55%)) scale(0.9);
+}
+/* Tucked into a corner: curled up a little smaller in its sleep. */
+#pet.parked-corner.act-sleep .rig {
+  transform-origin: 50% 100%;
+  transform: scale(0.9);
+}
+@media (prefers-reduced-motion: reduce) {
+  #pet:is(.touch-purr, .touch-boop, .touch-hush) .rig {
+    animation: none;
+  }
+}
+
 /* ---- Dizzy, knocking on the glass, sweating under load. AlwaysBot draws
    these the same for every pack (character.js placeEggs), outside the
    pack's own drawing, so they read on a character with small hands or
@@ -2392,4 +2463,49 @@ body.pet-page {
 }
 #pet[data-character="ferris"]:is(.strain-hot, .strain-extreme) .rig {
   filter: saturate(1.4) brightness(0.82);
+}
+
+/* The pet wears its timer's countdown above its head. */
+#pet .timer-chip {
+  top: -6px;
+  left: 50%;
+  right: auto;
+  translate: -50% 0;
+}
+
+/* Now playing, under the chat: the song and the player's buttons. */
+#song {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 3px 6px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--panel) 85%, var(--accent));
+  color: var(--text);
+  font-size: 12px;
+}
+#song[hidden] {
+  display: none;
+}
+#song .song-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#song-artist {
+  color: var(--dim);
+}
+#song button {
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 3px;
+  font-size: 13px;
+}
+#song button:hover {
+  color: var(--accent);
 }

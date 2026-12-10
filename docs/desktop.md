@@ -102,7 +102,65 @@ area around them lets clicks through to the window underneath.
 A face that is running can be reached from outside, for key binds and
 scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
 `--show`, `--chat`, `--toggle-pet`, `--toggle-text-only` (or
-`--text-only-on` and `--text-only-off`) and `--quit`. Starting it a second time shows the one that runs.
+`--text-only-on` and `--text-only-off`), `--ask-selection` and `--quit`. Starting it a second time shows the one that runs.
+
+### Ask about selected text
+
+Select some text in any window and press Ctrl+Alt+A
+(`voice.selection_hotkey`, also in the settings under Voice; empty turns it
+off). The bot catches the selected text as if you had dropped it on it and
+offers its choices: summarize it, save it to your notes (with a writable
+notes folder), remember it (when it is short), or type a question about it. Only the selection is read (the "primary selection", what you last
+highlighted), never the clipboard, and nothing goes to a brain until you
+pick what to do. At most 256 KB is read, of which the bot keeps about the
+first 24,000 characters, and a clipboard program that does not answer within
+two seconds is stopped.
+
+It needs a small program to read the selection:
+
+```sh
+sudo apt install wl-clipboard    # Wayland: wl-paste
+sudo apt install xclip           # X11: xclip (xsel works too)
+```
+
+On Wayland the app cannot register the key itself, so bind one in your
+desktop to `alwaysbot-desktop --ask-selection`; on Hyprland:
+
+```ini
+bind = CTRL ALT, A, exec, alwaysbot-desktop --ask-selection
+```
+
+This is untested on Hyprland and other Wayland desktops so far, and
+`wl-paste` reads the selection only on desktops that let it (GNOME may not).
+
+### Start at login
+
+Starting at login is off until you turn it on: **Start at login** in
+Settings (the Bot tab), or from a terminal:
+
+```sh
+alwaysbot autostart on       # or off, or status
+```
+
+Either writes an XDG autostart entry, `~/.config/autostart/alwaysbot.desktop`
+(under `$XDG_CONFIG_HOME` when that is set), which GNOME, KDE Plasma, Xfce,
+Cinnamon, MATE, LXQt and most other desktops start when you log in. It starts
+`alwaysbot-desktop` when that is the installed program, the AppImage file
+itself when you run the AppImage (from Settings, since the AppImage has no
+`alwaysbot` command), and otherwise the program by its full path. Off removes
+the entry. A file of that name you wrote yourself is never replaced or
+removed.
+
+Hyprland and Sway do not read autostart entries. Add a line to your
+configuration instead:
+
+```ini
+# hyprland.conf
+exec-once = alwaysbot-desktop
+```
+
+On Sway, `exec alwaysbot-desktop` in its configuration. Under uwsm, or with
+`dex -a` run from `exec-once`, the autostart entry works too.
 
 On Wayland the desktop, not the app, decides whether the window stays on
 top and whether a global hotkey works; [Wayland](wayland.md) has the window
@@ -163,6 +221,7 @@ face when the chat is closed.
 | Esc | stops a reply that is taking too long, or closes the chat |
 | PgUp / PgDn | scrolls the chat |
 | Ctrl+D | turns do-not-disturb on or off |
+| y, a, n, N | answer a tool that [asks first](permissions.md): yes, always, no, never |
 | Ctrl+C | quits |
 
 Once [voice](voice.md) is set up, the face hears and speaks too: say the wake

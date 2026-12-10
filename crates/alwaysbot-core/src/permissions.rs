@@ -138,14 +138,27 @@ pub fn apply(project: &Path, preset: Preset) -> Result<Vec<String>, PermissionsE
     sync_manifests(project, preset == Preset::Ask)
 }
 
-/// Whether a manifest describes a tool that changes something: a web call
-/// with any method but GET or HEAD.
+/// Whether a manifest describes a tool that always asks first: a web call
+/// with any method but GET or HEAD (except the searches that are sent with
+/// POST but only read, `web::READ_ONLY_POSTS`), or a tool marked
+/// `risk_tier = "high"` or `"critical"` (mail search, a local program's
+/// tool that may send or delete), which Symbiont itself also holds for
+/// approval.
 pub fn changes_things(manifest: &DocumentMut) -> bool {
-    manifest
-        .get("http")
-        .and_then(|http| http.get("method"))
+    let http = manifest.get("http");
+    let url = http.and_then(|http| http.get("url")).and_then(Item::as_str);
+    let read_only_post = url.is_some_and(|url| crate::web::READ_ONLY_POSTS.contains(&url));
+    let writes = !read_only_post
+        && http
+            .and_then(|http| http.get("method"))
+            .and_then(Item::as_str)
+            .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"));
+    let risky = manifest
+        .get("tool")
+        .and_then(|tool| tool.get("risk_tier"))
         .and_then(Item::as_str)
-        .is_some_and(|method| !matches!(method.to_ascii_uppercase().as_str(), "GET" | "HEAD"))
+        .is_some_and(|tier| matches!(tier, "high" | "critical"));
+    writes || risky
 }
 
 /// Sets `human_approval` in one manifest's text: on when `ask_all` is set or
@@ -268,6 +281,18 @@ mod tests {
     }
 
     #[test]
+    fn high_risk_tools_ask_in_every_preset() {
+        let high = READ
+            .replace("name = \"weather\"", "name = \"send_mail\"")
+            .replace("risk_tier = \"low\"", "risk_tier = \"high\"");
+        for ask_all in [false, true] {
+            let updated = flag_manifest(&high, ask_all).unwrap().unwrap();
+            assert!(updated.contains("human_approval = true"));
+        }
+        assert_eq!(flag_manifest(READ, false).unwrap(), None);
+    }
+
+    #[test]
     fn a_hand_cleared_flag_on_a_changing_tool_is_put_back() {
         let text = WRITE.replace("[tool]\n", "[tool]\nhuman_approval = false\n");
         let updated = flag_manifest(&text, false).unwrap().unwrap();
@@ -302,6 +327,20 @@ mod tests {
         let locked = rules(Preset::Locked.policy());
         assert_eq!(locked.len(), 2);
         assert!(locked.iter().all(|rule| !rule.contains("tool_call")));
+    }
+
+    #[test]
+    fn searches_sent_with_post_only_read() {
+        let manifest = |url: &str| {
+            format!("[tool]\nname = \"search\"\n\n[http]\nmethod = \"POST\"\nurl = \"{url}\"\n")
+                .parse::<DocumentMut>()
+                .unwrap()
+        };
+        for url in crate::web::READ_ONLY_POSTS {
+            assert!(!changes_things(&manifest(url)), "{url}");
+        }
+        assert!(changes_things(&manifest("https://api.tavily.com/search/x")));
+        assert!(changes_things(&manifest("https://example.com/search")));
     }
 
     #[test]

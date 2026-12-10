@@ -18,6 +18,10 @@
   // alone: they are in too many names.
   const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/;
 
+  // Whether `onLink` takes this address. It may list what it takes in
+  // `accepts`; other links then show their address as text.
+  const opens = (onLink, url) => Boolean(onLink) && (!onLink.accepts || onLink.accepts(url));
+
   function inline(parent, text, onLink) {
     let rest = text;
     while (rest) {
@@ -40,7 +44,7 @@
         const node = el("em");
         inline(node, italic.slice(1, -1), onLink);
         parent.append(node);
-      } else if (link && !onLink) {
+      } else if (link && !opens(onLink, link.slice(link.indexOf("](") + 2, -1))) {
         // Where links cannot be opened, the address is shown as text.
         const close = link.indexOf("](");
         parent.append(`${link.slice(1, close)} (${link.slice(close + 2, -1)})`);
@@ -178,18 +182,28 @@
   // A reply in the chat arrives a sentence at a time, its line breaks
   // gone; a sentence that starts a heading, a list item, a quote or a rule
   // starts a new line again. `add` keeps the reply's text with its node
-  // and draws it again; links show their address and open nothing.
+  // and draws it again; links show their address and open nothing unless
+  // `onLink` takes them (links to the user's notes).
   const BLOCK = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|-{3,}$|\*{3,}$)/;
   const replies = new WeakMap();
   // `ownLine` puts the sentence on a line of its own, as for sources.
-  function add(node, sentence, ownLine = false) {
+  function add(node, sentence, ownLine = false, onLink = null) {
     const before = replies.get(node);
     const gap = ownLine ? "\n\n" : BLOCK.test(sentence) ? "\n" : " ";
     const text = before === undefined ? sentence : `${before}${gap}${sentence}`;
     replies.set(node, text);
-    render(node, text, null);
+    render(node, text, onLink);
     return text;
   }
 
-  window.AlwaysBotMarkdown = { render, add };
+  // Opens a link to one of the user's notes (an `obsidian://open` or
+  // `file:///` address that AlwaysBot made for a source line). Rust checks
+  // that it leads to a note in a connected folder before anything opens.
+  function noteOpener(invoke, onError) {
+    const open = (url) => invoke("open_note_link", { url }).catch((error) => onError(String(error)));
+    open.accepts = (url) => /^(obsidian:\/\/open\?|file:\/\/\/)/i.test(url);
+    return open;
+  }
+
+  window.AlwaysBotMarkdown = { render, add, noteOpener };
 })();

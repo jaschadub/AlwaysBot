@@ -109,6 +109,28 @@ without a click or a key from you comes as a blue envelope too; opening it,
 or the chat, shows the answer. The face window carries envelopes in the
 corner of its head.
 
+**Repeating reminders, timers and full-screen windows.** A reminder can
+come back: "remind me every day at 9am to take my pills", "every weekday at
+8 to stand up", "every Monday at 10 to send the report", "every 30 minutes
+to drink water" (5 minutes at the shortest). Once you open its envelope it
+moves on to its next time; "cancel my reminders" stops it. A running timer
+shows a countdown above the pet (in the corner of the face window), with
+"+1" and so on when more run; hover it to see each one. While a
+full-screen window is up, such as a film or a presentation, a reminder that
+comes due waits and arrives as soon as the window is gone. Only the pet
+sees full-screen windows, so with the face window alone reminders arrive
+as before.
+
+**Notes and quiet time without a model.** "Take a note: call Sam about the
+GPU", "note that the boiler code is 4411" and "save this as a note" (the
+bot's last answer) are saved by AlwaysBot itself as a note of their own in
+the `AlwaysBot/Notes` folder of the first notes folder that allows writing
+(see [Memory](memory.md)). "Mute until 3", "do not disturb until 3pm", "be
+quiet for an hour" switch do-not-disturb on until then (24 hours at most);
+"mute" or "do not disturb" alone keep it on until you say "unmute" or "you
+can talk again". This is the same do-not-disturb as `alwaysbot dnd` and the
+moon button; it does not close the microphone.
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;
@@ -170,9 +192,12 @@ Two more are yours to set off, and they are separate from each other:
   into a side of the screen, it smacks into it flat, the way the rope swing
   ends, then slides down the side or peels off and drops, and looks dazed
   for a moment once it is down. A gentle throw just bounces off the side.
+  A much harder, sideways flick is a [touch command](#touch-commands)
+  instead: it hides at that side.
 - **Dizzy.** Shake the pet back and forth while you carry it and its eyes
   turn to spirals; once it is down it wobbles about on its feet for a few
-  seconds with little stars going round its head.
+  seconds with little stars going round its head. While the bot answers,
+  talks or listens, the same shake [stops it](#touch-commands) instead.
 - **Knock on the glass.** Once in a long while (at the middle activity
   setting, roughly once a quarter of an hour) it leans up to the
   screen from the inside and bonks the glass with its head, three times.
@@ -208,6 +233,39 @@ let go of drops straight down however fast the mouse moved. How often the
 parachute opens goes with the activity slider; the throw happens every time
 you throw. In do-not-disturb the pet never knocks on the glass and shows no
 sweating; over a full-screen window it keeps out of sight as always.
+
+## Touch commands
+
+You can tell the pet a few things with the mouse instead of words:
+
+| Gesture | What it does |
+| --- | --- |
+| Stroke it: move the pointer back and forth over it, no button down | It glows and sways, purring. Nothing is sent anywhere. |
+| Poke it: a quick click on its body | It opens its newest envelope. With none, it says in the chat what it is doing when it is busy, asleep or in do-not-disturb, and the chat opens as with any click. |
+| Shake it while carrying it, while it answers, talks or listens | Stop, like the stop button: the speech and the reply on its way are cut off. It flinches instead of getting dizzy. With nothing to stop, a shake still makes it dizzy. |
+| Flick it: let go while moving fast sideways (about 1600 pixels a second or more) | It zips to that side of the screen and hides there, peeking out, with do-not-disturb on. |
+| Tuck it in: set it down gently in a bottom corner of the screen | Do-not-disturb on; it curls up and sleeps there. |
+| Drop a file or text on it | It catches it and offers what it can do (see "Hand it things" above). |
+
+The thresholds are set so that ordinary handling does not trigger them: a
+pointer passing over the pet is no stroke (it takes four turns back and
+forth within a couple of seconds), a slow press is an ordinary click, a
+shake needs five quick swings, and an ordinary throw, even one that smacks
+into the side of the screen, is still a throw. Only a flick far faster than
+that hides it, and only a pet set down slowly with its feet in a bottom
+corner, within its own width of the side, is tucked in.
+
+A hidden or tucked-in pet comes out when you pick it up, open its chat,
+talk to it, or turn do-not-disturb off. Do-not-disturb goes off again with
+it, unless it was already on before you put the pet away.
+
+Turn the gestures off with **Touch commands** in Settings (the Pet tab) or
+`pet_gestures = false` under `[bot]`. Then clicks, shakes and throws do what
+they did before.
+
+Pointer input in pet mode is only tested on X11 so far; on Hyprland and
+other Wayland desktops strokes, flicks and corners are untested. Set
+`ALWAYSBOT_PET_DEBUG=1` to see on the terminal what the pet recognizes.
 
 ## Sweating when the computer works hard
 
@@ -360,11 +418,12 @@ Characters other people made are in the
 [character store](https://characters.alwaysbot.org/), where you can see them
 move. To add one, press **Get more characters…** in the settings window's
 Pet tab, then **Show** to try one in the preview and **Add** to keep it. The
-list shows six at a time, newest first or from A to Z, and **Find** narrows
-it by name or description. Or from a terminal:
+list shows six at a time, newest first, popular first or from A to Z, and
+**Find** narrows it by name or description. Or from a terminal:
 
 ```sh
 alwaysbot character browse           # what the store has
+alwaysbot character browse --sort popular
 alwaysbot character add <name>       # shows who made it, asks, then adds it
 alwaysbot character add <name> --use # and makes it the pet
 alwaysbot character remove <name>    # removes one that came from the store
@@ -379,6 +438,15 @@ and the character passes the same checks as one you make yourself before it
 is written to your characters folder. A character of your own with the same
 name is never replaced, and `remove` touches only characters that came from
 the store.
+
+"Popular" puts the store maintainers' featured picks first, then the
+characters with the most votes. A vote is a thumbs-up on the character's
+vote issue on GitHub, linked from its card in the
+[gallery](https://characters.alwaysbot.org/); the store's own workflow counts
+them once a day and writes the numbers into its list
+([how votes work](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md#votes-and-the-popular-order)).
+AlwaysBot only reads those numbers from the list it already downloads; it
+never counts, sends or reports which characters you add.
 
 <p align="center">
   <img src="images/pet-poses.png" width="900" alt="The robot in the dark look, Ferris in the light look and the kitten in the dark look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">

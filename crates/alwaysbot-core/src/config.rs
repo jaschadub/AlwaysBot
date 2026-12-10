@@ -8,6 +8,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::dnd::QuietHours;
+use crate::endpoints::{AgentConfig, DirectTarget, ServerConfig};
 use crate::look::ThemeChoice;
 use crate::notes::Vault;
 use crate::reach::Reach;
@@ -56,6 +57,8 @@ pub struct Config {
     /// while default.
     #[serde(skip_serializing_if = "crate::placement::PetConfig::is_default")]
     pub pet: crate::placement::PetConfig,
+    /// Looking things up on the web (`alwaysbot search`).
+    pub search: crate::web::SearchConfig,
 }
 
 /// Who the bot is.
@@ -117,6 +120,11 @@ pub struct BotConfig {
     /// sight either way. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_video: bool,
+    /// Touch commands in pet mode: stroking, poking, shaking to stop,
+    /// flicking it away and tucking it into a corner (see
+    /// [`crate::touch`]). Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_gestures: bool,
     /// Long answers, such as a summary, open on the Info Sheet: a window of
     /// formatted text next to the bot, while the bot says one line. Off,
     /// they are said in full and kept in the chat. Left out of the file
@@ -188,6 +196,7 @@ impl Default for BotConfig {
             pet_sweat: true,
             pet_music: true,
             pet_video: true,
+            pet_gestures: true,
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
@@ -302,6 +311,14 @@ pub struct BrainConfig {
     pub timeout_seconds: u64,
     pub symbiont: SymbiontConfig,
     pub direct: DirectConfig,
+    /// The user's own model server, which the `direct` brain answers with
+    /// while it is on (`alwaysbot server use`).
+    #[serde(skip_serializing_if = "ServerConfig::is_unset")]
+    pub server: ServerConfig,
+    /// A personal agent, which the `direct` brain answers with while it is
+    /// on (`alwaysbot brain set openclaw`).
+    #[serde(skip_serializing_if = "AgentConfig::is_unset")]
+    pub agent: AgentConfig,
     pub claude_code: CliAgentConfig,
     pub codex: CliAgentConfig,
     pub cursor: CliAgentConfig,
@@ -318,6 +335,8 @@ impl Default for BrainConfig {
             timeout_seconds: 120,
             symbiont: SymbiontConfig::default(),
             direct: DirectConfig::default(),
+            server: ServerConfig::default(),
+            agent: AgentConfig::default(),
             claude_code: CliAgentConfig::claude_code(),
             codex: CliAgentConfig::codex(),
             cursor: CliAgentConfig::cursor(),
@@ -335,14 +354,50 @@ impl BrainConfig {
                 .symbiont
                 .reach
                 .unwrap_or_else(|| Reach::of_url(&self.symbiont.url)),
-            BrainKind::Direct => self
-                .direct
-                .reach
-                .unwrap_or_else(|| Reach::of_url(&self.direct.base_url)),
+            BrainKind::Direct => match self.direct_target() {
+                DirectTarget::Agent(_) => self.agent.reach(),
+                DirectTarget::MyServer => self.server.reach(),
+                DirectTarget::Model => self.local_reach(),
+            },
             BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => self
                 .cli_agent(kind)
                 .and_then(|agent| agent.reach)
                 .unwrap_or(Reach::Cloud),
+        }
+    }
+
+    /// Where the `direct` brain sends requests: a personal agent that is on
+    /// comes first, then the user's own server, then the model in
+    /// `[brain.direct]`.
+    pub fn direct_target(&self) -> DirectTarget {
+        if self.agent.on {
+            DirectTarget::Agent(self.agent.preset)
+        } else if self.server.on && !self.server.base_url.trim().is_empty() {
+            DirectTarget::MyServer
+        } else {
+            DirectTarget::Model
+        }
+    }
+
+    /// Where the model in `[brain.direct]` runs, whatever the `direct`
+    /// brain answers with now.
+    pub fn local_reach(&self) -> Reach {
+        self.direct
+            .reach
+            .unwrap_or_else(|| Reach::of_url(&self.direct.base_url))
+    }
+
+    /// The `direct` brain's name for people: "direct", "my server" or the
+    /// agent's name. Other brains are named as in the file.
+    pub fn display_name(&self, kind: BrainKind) -> String {
+        match (kind, self.direct_target()) {
+            (BrainKind::Direct, DirectTarget::MyServer) => {
+                format!("direct, on my server ({})", self.server.model)
+            }
+            (BrainKind::Direct, DirectTarget::Agent(preset)) => {
+                format!("{}, with its own permissions", preset.title())
+            }
+            _ => kind.as_str().to_string(),
         }
     }
 
@@ -887,6 +942,9 @@ pub struct VoiceConfig {
     /// A key combination that makes the bot listen at once, from any
     /// window, and interrupts it if it is talking. Empty for none.
     pub hotkey: String,
+    /// A key combination that hands the text selected in any window to
+    /// the bot, which catches it as if it were dropped. Empty for none.
+    pub selection_hotkey: String,
     /// The Piper program used for speech output.
     pub piper: String,
     /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
@@ -951,6 +1009,20 @@ pub struct VoiceConfig {
     /// program's name, such as "firefox".
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub media_ignore: Vec<String>,
+    /// Pause the music while the bot listens and answers, and play it again
+    /// after; players that do not speak MPRIS are turned down instead.
+    /// Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pause_music_on_wake: bool,
+    /// Show the song that plays, with previous, play/pause and next, under
+    /// the pet's chat. The title is shown only, never kept. Left out of the
+    /// file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub now_playing: bool,
+    /// Tell the brain the title and artist of the song that plays, so "what
+    /// song is this?" can be answered. Off unless turned on.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub share_now_playing: bool,
 }
 
 /// How much surer the wake word must be while music or a video plays.
@@ -985,6 +1057,7 @@ impl Default for VoiceConfig {
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
             hotkey: "ctrl+alt+space".to_string(),
+            selection_hotkey: "ctrl+alt+a".to_string(),
             piper: "piper".to_string(),
             voice_model: None,
             speech_level: 0.02,
@@ -1003,6 +1076,9 @@ impl Default for VoiceConfig {
             quiet_during_video: true,
             stricter_wake_during_media: true,
             media_ignore: Vec::new(),
+            pause_music_on_wake: true,
+            now_playing: true,
+            share_now_playing: false,
         }
     }
 }
@@ -1274,6 +1350,22 @@ impl Config {
                 "the fallback brain must differ from the main brain".to_string(),
             ));
         }
+        let web = |url: &str| url.starts_with("http://") || url.starts_with("https://");
+        let server = &self.brain.server;
+        if server.on && (!web(&server.base_url) || server.model.trim().is_empty()) {
+            return Err(ConfigError::Invalid(
+                "brain.server needs an http:// address and a model; run \
+                 `alwaysbot server use <address>`"
+                    .to_string(),
+            ));
+        }
+        let agent = &self.brain.agent;
+        if agent.on && (!web(&agent.base_url) || agent.model.trim().is_empty()) {
+            return Err(ConfigError::Invalid(format!(
+                "brain.agent needs an http:// address and a model; run `alwaysbot brain set {}`",
+                agent.preset
+            )));
+        }
         for kind in [BrainKind::ClaudeCode, BrainKind::Codex, BrainKind::Cursor] {
             let agent = self.brain.cli_agent(kind).expect("cli brain kind");
             if agent.command.is_empty() {
@@ -1502,6 +1594,61 @@ mod tests {
     }
 
     #[test]
+    fn the_direct_brain_answers_with_an_agent_then_a_server_then_its_model() {
+        use crate::endpoints::AgentPreset;
+        let mut brain = BrainConfig::default();
+        assert_eq!(brain.direct_target(), DirectTarget::Model);
+        assert_eq!(brain.display_name(BrainKind::Direct), "direct");
+        brain.server.base_url = "http://192.168.1.20:11434/v1".to_string();
+        brain.server.model = "qwen3.8:27b".to_string();
+        assert_eq!(brain.direct_target(), DirectTarget::Model, "off until on");
+        brain.server.on = true;
+        assert_eq!(brain.direct_target(), DirectTarget::MyServer);
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::MyServer);
+        assert_eq!(brain.local_reach(), Reach::ThisComputer);
+        assert!(brain.display_name(BrainKind::Direct).contains("my server"));
+        brain.agent.choose(AgentPreset::Hermes);
+        assert_eq!(
+            brain.direct_target(),
+            DirectTarget::Agent(AgentPreset::Hermes)
+        );
+        // On this computer's loopback, and labeled by where it may send.
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::Cloud);
+        assert!(brain
+            .display_name(BrainKind::Direct)
+            .contains("Hermes Agent, with its own permissions"));
+        // A cloud fallback behind an agent is cloud to cloud.
+        brain.fallback = Some(BrainKind::ClaudeCode);
+        assert!(!brain.fallback_leaves_home());
+    }
+
+    #[test]
+    fn server_and_agent_tables_stay_out_of_the_file_until_used() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!text.contains("[brain.server]") && !text.contains("[brain.agent]"));
+        let mut config = Config::default();
+        config.brain.server.on = true;
+        assert!(
+            config.validate().is_err(),
+            "an address and model are needed"
+        );
+        config.brain.server.base_url = "http://gpu-box:11434/v1".to_string();
+        config.brain.server.model = "qwen3:32b".to_string();
+        config.brain.server.api_key_env = "GPU_KEY".to_string();
+        config
+            .brain
+            .agent
+            .choose(crate::endpoints::AgentPreset::Openclaw);
+        config.validate().unwrap();
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("[brain.server]") && text.contains("[brain.agent]"));
+        assert!(text.contains("api_key_env = \"OPENCLAW_GATEWAY_TOKEN\""));
+        assert!(text.contains("send_memory = false"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.brain, config.brain);
+    }
+
+    #[test]
     fn only_a_handoff_from_home_to_the_cloud_counts_as_leaving() {
         let mut brain = BrainConfig {
             kind: BrainKind::Symbiont,
@@ -1537,15 +1684,19 @@ mod tests {
     #[test]
     fn media_settings_are_on_and_left_out_of_the_file_unless_turned_off() {
         let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
-        assert!(config.bot.pet_music && config.bot.pet_video);
+        assert!(config.bot.pet_music && config.bot.pet_video && config.bot.pet_gestures);
         assert!(config.voice.quiet_during_video && config.voice.stricter_wake_during_media);
         let text = toml::to_string_pretty(&config).unwrap();
         for key in [
             "pet_music",
             "pet_video",
+            "pet_gestures",
             "quiet_during_video",
             "stricter_wake_during_media",
             "media_ignore",
+            "pause_music_on_wake",
+            "now_playing",
+            "share_now_playing",
         ] {
             assert!(!text.contains(key), "{key}");
         }

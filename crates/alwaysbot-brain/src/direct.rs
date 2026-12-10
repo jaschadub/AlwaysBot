@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use alwaysbot_core::config::DirectConfig;
 use alwaysbot_core::memory::Role;
+use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
@@ -14,7 +15,13 @@ use crate::{Brain, BrainError, BrainRequest};
 
 const NAME: &str = "direct";
 
+/// How long to wait for a server to take the connection. A computer at home
+/// that is switched off never refuses, so without this a turn would wait for
+/// the whole reply timeout before the model on this computer stands in.
+const CONNECT_SECONDS: u64 = 4;
+
 pub struct DirectBrain {
+    name: String,
     client: reqwest::Client,
     url: String,
     model: String,
@@ -25,18 +32,22 @@ pub struct DirectBrain {
 
 impl DirectBrain {
     pub fn new(config: &DirectConfig, timeout: Duration) -> Self {
-        let api_key = (!config.api_key_env.is_empty())
-            .then(|| std::env::var(&config.api_key_env).ok())
-            .flatten()
-            .filter(|key| !key.is_empty());
         Self {
-            client: reqwest::Client::new(),
+            name: NAME.to_string(),
+            client: client_for(&config.base_url),
             url: format!("{}/chat/completions", config.base_url.trim_end_matches('/')),
             model: config.model.clone(),
-            api_key,
+            api_key: api_key(&config.api_key_env),
             temperature: config.temperature,
             timeout,
         }
+    }
+
+    /// The same brain under another name, for errors and answer labels,
+    /// such as a personal agent's.
+    pub fn named(mut self, name: &str) -> Self {
+        self.name = name.to_string();
+        self
     }
 
     fn body(&self, request: &BrainRequest) -> Value {
@@ -83,9 +94,9 @@ impl DirectBrain {
         }
         let response = http.send().await.map_err(|e| {
             if e.is_connect() {
-                BrainError::unavailable(NAME, format!("nothing is listening at {}", self.url))
+                BrainError::unavailable(&self.name, format!("nothing is listening at {}", self.url))
             } else {
-                BrainError::failed(NAME, e)
+                BrainError::failed(&self.name, e)
             }
         })?;
 
@@ -94,7 +105,7 @@ impl DirectBrain {
             let detail = response.text().await.unwrap_or_default();
             let detail: String = detail.chars().take(300).collect();
             return Err(BrainError::failed(
-                NAME,
+                &self.name,
                 format!("{} answered {status}: {detail}", self.url),
             ));
         }
@@ -103,7 +114,7 @@ impl DirectBrain {
         let mut buffer: Vec<u8> = Vec::new();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|e| BrainError::failed(NAME, e))?;
+            let chunk = chunk.map_err(|e| BrainError::failed(&self.name, e))?;
             buffer.extend_from_slice(&chunk);
             while let Some(newline) = buffer.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buffer.drain(..=newline).collect();
@@ -119,7 +130,7 @@ impl DirectBrain {
         }
 
         if full.trim().is_empty() {
-            return Err(BrainError::failed(NAME, "the model returned no text"));
+            return Err(BrainError::failed(&self.name, "the model returned no text"));
         }
         Ok(full)
     }
@@ -142,16 +153,11 @@ pub enum ModelStatus {
 /// chat request fails. This check finds that before the first chat does.
 pub async fn model_status(config: &DirectConfig) -> ModelStatus {
     let url = format!("{}/models", config.base_url.trim_end_matches('/'));
-    let mut http = reqwest::Client::new()
+    let mut http = client_for(&config.base_url)
         .get(&url)
         .timeout(Duration::from_secs(5));
-    if !config.api_key_env.is_empty() {
-        if let Some(key) = std::env::var(&config.api_key_env)
-            .ok()
-            .filter(|key| !key.is_empty())
-        {
-            http = http.bearer_auth(key);
-        }
+    if let Some(key) = api_key(&config.api_key_env) {
+        http = http.bearer_auth(key);
     }
     let response = match http.send().await {
         Ok(response) => response,
@@ -203,16 +209,31 @@ pub async fn sees_images(config: &DirectConfig, model: &str) -> bool {
     alwaysbot_core::screenshot::likely_vision(model)
 }
 
-/// Ollama treats a name without a tag as `name:latest`.
-pub(crate) fn same_model(listed: &str, wanted: &str) -> bool {
-    let full = |name: &str| {
-        if name.rsplit('/').next().unwrap_or(name).contains(':') {
-            name.to_string()
-        } else {
-            format!("{name}:latest")
-        }
+pub(crate) use alwaysbot_core::endpoints::same_model;
+
+/// The key in the variable `name`: from this process's environment, else
+/// from the Symbiont project's `.env`, so a key is set once and never
+/// written to the configuration. `None` for no variable or an empty one.
+pub(crate) fn api_key(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    alwaysbot_core::symbiont_env::lookup(name, name)
+        .or_else(|| std::env::var(name).ok().filter(|key| !key.is_empty()))
+}
+
+/// An HTTP client for `base_url`. A proxy would carry a request meant for
+/// this computer or the user's own network somewhere else, so only the
+/// cloud goes through one.
+pub(crate) fn client_for(base_url: &str) -> reqwest::Client {
+    let builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(CONNECT_SECONDS));
+    let builder = if Reach::of_url(base_url) == Reach::Cloud {
+        builder
+    } else {
+        builder.no_proxy()
     };
-    listed == wanted || full(listed) == full(wanted)
+    builder.build().unwrap_or_default()
 }
 
 /// Extracts the text of one server-sent event line, if it carries any.
@@ -229,7 +250,7 @@ fn delta_text(line: &str) -> Option<String> {
 #[async_trait]
 impl Brain for DirectBrain {
     fn name(&self) -> &str {
-        NAME
+        &self.name
     }
 
     async fn reply(
@@ -240,7 +261,7 @@ impl Brain for DirectBrain {
         tokio::time::timeout(self.timeout, self.stream(request, sink))
             .await
             .map_err(|_| BrainError::Timeout {
-                brain: NAME.to_string(),
+                brain: self.name.clone(),
                 seconds: self.timeout.as_secs(),
             })?
     }

@@ -341,6 +341,13 @@ The desktop app notices when music or a video plays, and acts on it:
   dialogue do not wake it. Push-to-talk and the button work as always.
 - The pet dances now and then to music and settles down during a video
   (see [pet mode](pet-mode.md#music-and-video)).
+- **Now playing.** While music plays, or a player holds a song paused, the
+  pet's chat shows the song's title and artist with previous, play/pause
+  and next buttons, sent to that player over MPRIS.
+- **Pause the music while you talk.** When it hears its name or the talk
+  key, the music pauses and plays again once the answer is done. A player
+  that does not speak MPRIS is turned down (`wpctl set-volume`) instead and
+  turned back up after. Typed questions leave the music alone.
 
 **How it knows.** Every two seconds it asks the players on the session
 bus (MPRIS, the same thing your desktop's media controls use) whether they
@@ -371,8 +378,9 @@ seconds after it is paused.
 **Privacy.** Only what players already tell every program on your desktop
 is read: that they play, and what they play as far as telling music from
 video goes (the address or file, and whether there is an album). Titles and
-artists are not kept, shown, put in the journal or memory, or given to the
-brain. No sound is recorded or analyzed, and nothing of this leaves your
+artists are not kept, put in the journal or memory, or given to the
+brain; they are shown only in the "now playing" line, and reach the brain
+only if you turn on `share_now_playing` ("what song is this?"). No sound is recorded or analyzed, and nothing of this leaves your
 computer. Your phone's music, shown through KDE Connect, is not counted.
 
 Check what it sees with `alwaysbot media` (once) or `alwaysbot media
@@ -383,6 +391,9 @@ under `[voice]` (the Voice tab) and `[bot]` (the Pet tab):
 |---|---|---|
 | `quiet_during_video` | `true` | "Don't talk over a video" |
 | `stricter_wake_during_media` | `true` | "Harder to wake while music or a video plays" |
+| `pause_music_on_wake` | `true` | "Pause the music while I talk to it" |
+| `now_playing` | `true` | "Show the song under the pet's chat" |
+| `share_now_playing` | `false` | "Tell the brain what's playing": the title and artist go with each question, which may go to a cloud brain |
 | `media_ignore` | `[]` | players never counted, such as `["firefox"]`, matched against the program's name |
 | `pet_music` (`[bot]`) | `true` | the pet dances now and then to music |
 | `pet_video` (`[bot]`) | `true` | the pet settles down to watch a video |

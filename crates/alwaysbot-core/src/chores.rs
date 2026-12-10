@@ -1,0 +1,325 @@
+//! Small jobs AlwaysBot does itself, without a model: "save this as a
+//! note", "note that the boiler code is 4411", "mute until 3", "be quiet
+//! for an hour", "you can talk again". Reminders have their own module
+//! ([`crate::reminders`]); this one holds the rest.
+
+use chrono::{DateTime, Duration, Local};
+
+/// The longest note kept from one message.
+pub const MAX_NOTE: usize = 4000;
+/// How far ahead "mute until" may reach.
+const MAX_MUTE_HOURS: i64 = 24;
+
+/// A job asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chore {
+    /// Save words as a note. `None` means "this": the bot's last answer.
+    Note { text: Option<String> },
+    /// Do-not-disturb until this time.
+    MuteUntil(DateTime<Local>),
+    /// Do-not-disturb until switched off.
+    Mute,
+    /// Do-not-disturb off.
+    Unmute,
+    /// A mute was asked for with a time that cannot be used; say why.
+    CannotMute(String),
+}
+
+/// Reads a message for one of these jobs. `None` when it is not one.
+pub fn understand(text: &str, now: DateTime<Local>) -> Option<Chore> {
+    let lower = text.trim().to_lowercase();
+    let lower = lower.trim_end_matches(['.', '!']).trim();
+    let words = strip_opening(lower);
+    note(text, words).or_else(|| mute(words, now))
+}
+
+fn strip_opening(text: &str) -> &str {
+    let mut words = text;
+    loop {
+        let before = words;
+        for opening in [
+            "hey ",
+            "ok ",
+            "okay ",
+            "please ",
+            "can you ",
+            "could you ",
+            "would you ",
+            "go ahead and ",
+        ] {
+            words = words.strip_prefix(opening).unwrap_or(words).trim_start();
+        }
+        if let Some((first, rest)) = words.split_once(", ") {
+            if !first.is_empty() && first.len() <= 24 && !first.contains(' ') {
+                words = rest.trim_start();
+            }
+        }
+        if words == before {
+            return words.trim_end_matches(" please").trim();
+        }
+    }
+}
+
+/// "save this as a note", "save that to my notes", "make a note of
+/// that", "note that X", "take a note: X", "add a note: X", "jot down X".
+fn note(original: &str, words: &str) -> Option<Chore> {
+    const THIS: [&str; 12] = [
+        "save this as a note",
+        "save that as a note",
+        "save this to my notes",
+        "save that to my notes",
+        "save this to notes",
+        "save that to notes",
+        "save this in my notes",
+        "save that in my notes",
+        "make a note of this",
+        "make a note of that",
+        "note this down",
+        "note that down",
+    ];
+    if THIS.contains(&words) || words == "save it as a note" || words == "keep this as a note" {
+        return Some(Chore::Note { text: None });
+    }
+    for opening in [
+        "take a note:",
+        "take a note",
+        "add a note:",
+        "add a note",
+        "make a note:",
+        "make a note that",
+        "make a note",
+        "new note:",
+        "note:",
+        "note that",
+        "jot down",
+        "write down",
+        "save a note:",
+        "save a note",
+        "save this as a note:",
+    ] {
+        if let Some(rest) = words.strip_prefix(opening) {
+            if !(rest.is_empty() || rest.starts_with([' ', ':', ','])) {
+                continue;
+            }
+            let rest = rest.trim_start_matches([':', ',', ' ']).trim();
+            if rest.is_empty() {
+                return Some(Chore::Note { text: None });
+            }
+            // Keep the user's own capitals: take the same tail of the
+            // original text.
+            let kept = tail(original, rest.len());
+            let kept: String = kept.chars().take(MAX_NOTE).collect();
+            return Some(Chore::Note {
+                text: Some(kept.trim().trim_end_matches(['.', '!']).trim().to_string()),
+            });
+        }
+    }
+    None
+}
+
+/// The last `len` bytes of the original text, falling back to the whole
+/// text when lower-casing changed its length.
+fn tail(original: &str, len: usize) -> String {
+    let trimmed = original.trim().trim_end_matches(['.', '!']).trim_end();
+    let trimmed = trimmed
+        .strip_suffix(" please")
+        .or_else(|| trimmed.strip_suffix(" Please"))
+        .unwrap_or(trimmed);
+    if trimmed.len() >= len && trimmed.is_char_boundary(trimmed.len() - len) {
+        trimmed[trimmed.len() - len..].to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// "mute until 3", "do not disturb until 3pm", "be quiet for an hour",
+/// "mute for 20 minutes", "mute", "unmute", "you can talk again".
+fn mute(words: &str, now: DateTime<Local>) -> Option<Chore> {
+    if matches!(
+        words,
+        "unmute"
+            | "unmute yourself"
+            | "you can talk again"
+            | "you can speak again"
+            | "do not disturb off"
+            | "dnd off"
+            | "turn off do not disturb"
+            | "turn do not disturb off"
+            | "stop do not disturb"
+    ) {
+        return Some(Chore::Unmute);
+    }
+    let mut rest = None;
+    for opening in [
+        "mute yourself",
+        "mute",
+        "be quiet",
+        "stay quiet",
+        "keep quiet",
+        "go quiet",
+        "do not disturb",
+        "don't disturb me",
+        "do not disturb me",
+        "dnd",
+        "turn on do not disturb",
+        "do not disturb on",
+        "hush",
+        "shush",
+        "silence",
+    ] {
+        if let Some(after) = words.strip_prefix(opening) {
+            if after.is_empty() || after.starts_with(' ') {
+                rest = Some(after.trim());
+                break;
+            }
+        }
+    }
+    let rest = rest?;
+    if rest.is_empty() || rest == "please" {
+        return Some(Chore::Mute);
+    }
+    let when = if let Some(t) = ["until ", "till ", "til "]
+        .iter()
+        .find_map(|p| rest.strip_prefix(p))
+    {
+        t
+    } else if rest.starts_with("for ") {
+        rest
+    } else {
+        // "mute the music" and the like are not for us.
+        return None;
+    };
+    let due = crate::reminders::time_from(when, now)?;
+    if due <= now {
+        return Some(Chore::CannotMute("that time has passed".to_string()));
+    }
+    if due - now > Duration::hours(MAX_MUTE_HOURS) {
+        return Some(Chore::CannotMute(format!(
+            "I can be muted for up to {MAX_MUTE_HOURS} hours at a time; say \"mute\" for until you turn it off"
+        )));
+    }
+    Some(Chore::MuteUntil(due))
+}
+
+/// A title for a note: its first words, at most eight.
+pub fn note_title(text: &str) -> String {
+    let first_line = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("Note");
+    let words: Vec<&str> = first_line
+        .trim_start_matches('#')
+        .split_whitespace()
+        .take(8)
+        .collect();
+    if words.is_empty() {
+        "Note".to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    fn at(h: u32, m: u32) -> DateTime<Local> {
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 3, 10).unwrap();
+        Local
+            .from_local_datetime(&day.and_hms_opt(h, m, 0).unwrap())
+            .earliest()
+            .unwrap()
+    }
+
+    #[test]
+    fn saving_the_last_answer() {
+        for said in [
+            "save this as a note",
+            "Save that to my notes.",
+            "please make a note of that",
+            "Pixel, save this as a note",
+        ] {
+            assert_eq!(
+                understand(said, at(9, 0)),
+                Some(Chore::Note { text: None }),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn saving_words_keeps_their_case() {
+        assert_eq!(
+            understand("Note that the Boiler code is 4411.", at(9, 0)),
+            Some(Chore::Note {
+                text: Some("the Boiler code is 4411".to_string())
+            })
+        );
+        assert_eq!(
+            understand("take a note: call Sam about the GPU", at(9, 0)),
+            Some(Chore::Note {
+                text: Some("call Sam about the GPU".to_string())
+            })
+        );
+    }
+
+    #[test]
+    fn notes_need_the_words() {
+        assert_eq!(understand("notebooks are expensive", at(9, 0)), None);
+        assert_eq!(understand("what's in my notes", at(9, 0)), None);
+    }
+
+    #[test]
+    fn mute_until_a_time() {
+        assert_eq!(
+            understand("mute until 3", at(13, 0)),
+            Some(Chore::MuteUntil(at(15, 0)))
+        );
+        assert_eq!(
+            understand("do not disturb until 3pm", at(9, 0)),
+            Some(Chore::MuteUntil(at(15, 0)))
+        );
+        assert_eq!(
+            understand("be quiet for an hour", at(9, 0)),
+            Some(Chore::MuteUntil(at(10, 0)))
+        );
+        assert_eq!(
+            understand("mute for 20 minutes", at(9, 0)),
+            Some(Chore::MuteUntil(at(9, 20)))
+        );
+    }
+
+    #[test]
+    fn mute_and_unmute_without_a_time() {
+        assert_eq!(understand("mute", at(9, 0)), Some(Chore::Mute));
+        assert_eq!(understand("unmute", at(9, 0)), Some(Chore::Unmute));
+        assert_eq!(
+            understand("You can talk again.", at(9, 0)),
+            Some(Chore::Unmute)
+        );
+    }
+
+    #[test]
+    fn not_every_mute_is_for_us() {
+        assert_eq!(understand("mute the music", at(9, 0)), None);
+        assert_eq!(understand("muted colors look nice", at(9, 0)), None);
+        assert!(matches!(
+            understand("mute for 3 days", at(9, 0)),
+            Some(Chore::CannotMute(_))
+        ));
+    }
+
+    #[test]
+    fn titles() {
+        assert_eq!(
+            note_title("call Sam about the GPU"),
+            "call Sam about the GPU"
+        );
+        assert_eq!(
+            note_title("one two three four five six seven eight nine"),
+            "one two three four five six seven eight"
+        );
+        assert_eq!(note_title(""), "Note");
+    }
+}

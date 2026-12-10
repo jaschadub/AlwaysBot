@@ -11,6 +11,11 @@ use std::time::Duration;
 use alwaysbot_core::roam::{Rect, Window};
 use serde_json::Value;
 
+/// Whether the pet last saw a full-screen window. Due reminders wait while
+/// it is set, so a film or a presentation is not interrupted; they arrive
+/// once it is gone. Only the pet looks, so without it nothing waits.
+pub static FULL_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What a look at the desktop found, in logical pixels from the top left
 /// corner of the screen the pet is on.
 #[derive(Debug, Clone, Default, PartialEq)]

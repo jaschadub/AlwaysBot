@@ -325,7 +325,8 @@ div[hidden] {
   font-size: 13px;
 }
 
-#mic_result.bad {
+#mic_result.bad,
+#server_found.bad {
   color: var(--bad);
 }
 

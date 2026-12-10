@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use alwaysbot_core::character;
-use alwaysbot_core::config::{BrainKind, CloudFallback, Config, VoiceEngine};
+use alwaysbot_core::config::{
+    validate_model, BrainConfig, BrainKind, CloudFallback, Config, VoiceEngine,
+};
 use alwaysbot_core::dnd::QuietHours;
+use alwaysbot_core::endpoints::{self, AgentPreset, DirectTarget};
 use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
@@ -38,6 +41,15 @@ pub struct Settings {
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
+    /// The user's own server, used while `brain` is `my-server`.
+    #[serde(default)]
+    pub server_url: String,
+    #[serde(default)]
+    pub server_model: String,
+    /// The personal agent's model name (OpenClaw's agent), used while
+    /// `brain` is `openclaw` or `hermes`.
+    #[serde(default)]
+    pub agent_model: String,
     /// The model each coding agent brain asks for; empty for the agent's
     /// own default.
     #[serde(default)]
@@ -85,7 +97,19 @@ pub struct Settings {
     /// A surer wake word while music or a video plays.
     #[serde(default = "on")]
     pub stricter_wake_during_media: bool,
+    /// Pause the music while it listens and answers.
+    #[serde(default = "on")]
+    pub pause_music_on_wake: bool,
+    /// The song and its buttons under the pet's chat.
+    #[serde(default = "on")]
+    pub now_playing: bool,
+    /// Tell the brain what plays.
+    #[serde(default)]
+    pub share_now_playing: bool,
     pub hotkey: String,
+    /// The key that hands the selected text to the bot.
+    #[serde(default)]
+    pub selection_hotkey: String,
     /// Daily do-not-disturb periods, such as "22:00-07:00, 13:00-14:00".
     pub quiet_hours: String,
     /// The pet's character pack.
@@ -112,6 +136,9 @@ pub struct Settings {
     /// The pet settles down to watch while a video plays.
     #[serde(default = "on")]
     pub pet_video: bool,
+    /// Touch commands: stroke, poke, shake to stop, flick away, tuck in.
+    #[serde(default = "on")]
+    pub pet_gestures: bool,
     /// Long answers open on the Info Sheet.
     #[serde(default = "on")]
     pub info_sheet: bool,
@@ -157,6 +184,10 @@ pub struct Settings {
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+    /// Start at login: AlwaysBot's XDG autostart entry. Not part of the
+    /// configuration file.
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 fn system() -> String {
@@ -259,6 +290,10 @@ pub struct Choices {
     pub themes: Vec<Choice>,
     pub pet_sizes: Vec<Choice>,
     pub accents: Vec<AccentChoice>,
+    /// What can answer: the brains, then the user's own server and the
+    /// personal agents, which the `direct` brain talks to.
+    pub main_brains: Vec<&'static str>,
+    /// What can stand in when the main brain is not running.
     pub brains: Vec<&'static str>,
     /// Models offered for each coding agent brain. Others can be typed in.
     pub claude_code_models: Vec<Choice>,
@@ -294,6 +329,17 @@ pub struct Choices {
     /// their checks, with why.
     pub characters_folder: String,
     pub broken_characters: Vec<Choice>,
+}
+
+/// The brain picker's value for the user's own server.
+pub const MY_SERVER: &str = "my-server";
+
+/// What the brain picker offers.
+fn main_brains() -> Vec<&'static str> {
+    let mut brains: Vec<&'static str> = BrainKind::ALL.iter().map(|kind| kind.as_str()).collect();
+    brains.push(MY_SERVER);
+    brains.extend(AgentPreset::ALL.iter().map(|preset| preset.as_str()));
+    brains
 }
 
 /// The models offered for a coding agent.
@@ -578,6 +624,37 @@ fn permission_choices(project: &Path) -> Vec<Choice> {
     })
 }
 
+/// Writes or removes the autostart entry in `folder` so that it matches
+/// `wanted`; `program` is what the entry starts. Says whether it changed
+/// anything. An entry AlwaysBot did not write is left alone.
+pub fn apply_autostart_in(folder: &Path, wanted: bool, program: &Path) -> Result<bool, String> {
+    use alwaysbot_core::autostart::{self, Status};
+    match (wanted, autostart::status(folder)) {
+        (true, Status::On { .. }) | (false, Status::Off | Status::Other) => Ok(false),
+        (true, _) => autostart::enable(folder, program)
+            .map(|()| true)
+            .map_err(|e| format!("could not set up starting at login: {e}")),
+        (false, Status::On { .. }) => {
+            autostart::disable(folder).map_err(|e| format!("could not stop starting at login: {e}"))
+        }
+    }
+}
+
+/// [`apply_autostart_in`] for this user, starting this program (or the
+/// AppImage it runs from).
+pub fn apply_autostart(wanted: bool) -> Result<bool, String> {
+    let folder = alwaysbot_core::autostart::folder()
+        .ok_or(alwaysbot_core::autostart::unsupported().unwrap_or(
+            "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
+        ))?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    apply_autostart_in(
+        &folder,
+        wanted,
+        &alwaysbot_core::autostart::program_for(&exe),
+    )
+}
+
 /// The permissions in the Symbiont project, as the picker names them.
 pub fn current_permissions(paths: &Paths) -> String {
     let project = paths.symbiont();
@@ -735,6 +812,7 @@ impl Choices {
                 Choice::new("dark", "Dark"),
             ],
             accents: accent_choices(),
+            main_brains: main_brains(),
             brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
@@ -832,7 +910,11 @@ impl Settings {
             location: config.bot.location.clone(),
             follow_up: config.bot.follow_up,
             follow_up_seconds: config.voice.follow_up_seconds,
-            brain: config.brain.kind.as_str().to_string(),
+            brain: match (config.brain.kind, config.brain.direct_target()) {
+                (BrainKind::Direct, DirectTarget::MyServer) => MY_SERVER.to_string(),
+                (BrainKind::Direct, DirectTarget::Agent(preset)) => preset.as_str().to_string(),
+                (kind, _) => kind.as_str().to_string(),
+            },
             fallback: config
                 .brain
                 .fallback
@@ -841,6 +923,9 @@ impl Settings {
             cloud_fallback: config.brain.cloud_fallback.as_str().to_string(),
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
+            server_url: config.brain.server.base_url.clone(),
+            server_model: config.brain.server.model.clone(),
+            agent_model: config.brain.agent.model.clone(),
             claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
             codex_model: config.brain.model(BrainKind::Codex).to_string(),
             cursor_model: config.brain.model(BrainKind::Cursor).to_string(),
@@ -871,8 +956,12 @@ impl Settings {
             mute_during_calls: config.voice.mute_during_calls,
             quiet_during_video: config.voice.quiet_during_video,
             stricter_wake_during_media: config.voice.stricter_wake_during_media,
+            pause_music_on_wake: config.voice.pause_music_on_wake,
+            now_playing: config.voice.now_playing,
+            share_now_playing: config.voice.share_now_playing,
             text_only: config.voice.text_only,
             hotkey: config.voice.hotkey.clone(),
+            selection_hotkey: config.voice.selection_hotkey.clone(),
             quiet_hours: quiet_hours.join(", "),
             character: config.bot.character.clone(),
             pet_activity: config.bot.pet_activity,
@@ -882,6 +971,7 @@ impl Settings {
             pet_sweat: config.bot.pet_sweat,
             pet_music: config.bot.pet_music,
             pet_video: config.bot.pet_video,
+            pet_gestures: config.bot.pet_gestures,
             info_sheet: config.bot.info_sheet,
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
@@ -896,12 +986,15 @@ impl Settings {
             updates_check: config.updates.check,
             updates_channel: config.updates.channel.as_str().to_string(),
             permissions: String::new(),
+            autostart: false,
         }
     }
 
     /// Adds what lives outside the configuration file.
     pub fn with_permissions(mut self, paths: &Paths) -> Self {
         self.permissions = current_permissions(paths);
+        self.autostart = alwaysbot_core::autostart::folder()
+            .is_some_and(|folder| alwaysbot_core::autostart::status(&folder).is_on());
         self
     }
 
@@ -920,7 +1013,7 @@ impl Settings {
         next.bot.location = self.location.trim().to_string();
         next.bot.follow_up = self.follow_up;
 
-        next.brain.kind = BrainKind::from_str(&self.brain).map_err(|e| e.to_string())?;
+        self.apply_brain(&mut next.brain)?;
         next.brain.fallback = match self.fallback.trim() {
             "" => None,
             kind => Some(BrainKind::from_str(kind).map_err(|e| e.to_string())?),
@@ -996,8 +1089,12 @@ impl Settings {
         next.voice.mute_during_calls = self.mute_during_calls;
         next.voice.quiet_during_video = self.quiet_during_video;
         next.voice.stricter_wake_during_media = self.stricter_wake_during_media;
+        next.voice.pause_music_on_wake = self.pause_music_on_wake;
+        next.voice.now_playing = self.now_playing;
+        next.voice.share_now_playing = self.share_now_playing;
         next.voice.text_only = self.text_only;
         next.voice.hotkey = self.hotkey.trim().to_string();
+        next.voice.selection_hotkey = self.selection_hotkey.trim().to_string();
 
         next.dnd.quiet_hours = parse_quiet_hours(&self.quiet_hours)?;
 
@@ -1023,6 +1120,7 @@ impl Settings {
         next.bot.pet_sweat = self.pet_sweat;
         next.bot.pet_music = self.pet_music;
         next.bot.pet_video = self.pet_video;
+        next.bot.pet_gestures = self.pet_gestures;
         next.bot.info_sheet = self.info_sheet;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;
@@ -1059,6 +1157,97 @@ impl Settings {
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
         Ok(())
+    }
+}
+
+impl Settings {
+    /// The brain picker: a brain, the user's own server or a personal
+    /// agent. The last two are the `direct` brain answering elsewhere.
+    fn apply_brain(&self, brain: &mut BrainConfig) -> Result<(), String> {
+        let chosen = self.brain.trim();
+        if chosen == MY_SERVER {
+            let base_url =
+                endpoints::server_base_url(&self.server_url).map_err(|e| e.to_string())?;
+            let model = self.server_model.trim();
+            if model.is_empty() {
+                return Err("pick your server's model; Test lists them".to_string());
+            }
+            validate_model(model).map_err(|e| e.to_string())?;
+            if base_url != brain.server.base_url {
+                brain.server.reach = None;
+            }
+            brain.kind = BrainKind::Direct;
+            brain.agent.on = false;
+            brain.server.on = true;
+            brain.server.base_url = base_url;
+            brain.server.model = model.to_string();
+            return Ok(());
+        }
+        if let Ok(preset) = AgentPreset::from_str(chosen) {
+            let same = brain.agent.preset == preset;
+            brain.kind = BrainKind::Direct;
+            brain.agent.choose(preset);
+            let model = self.agent_model.trim();
+            if same && !model.is_empty() {
+                let model = preset.model_for(model);
+                validate_model(&model).map_err(|e| e.to_string())?;
+                brain.agent.model = model;
+            }
+            return Ok(());
+        }
+        brain.kind = BrainKind::from_str(chosen).map_err(|e| e.to_string())?;
+        if brain.kind == BrainKind::Direct {
+            brain.server.on = false;
+            brain.agent.on = false;
+        }
+        Ok(())
+    }
+}
+
+/// What the Test button found at the user's server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ServerFound {
+    /// The address that will be saved, ending in `/v1`.
+    pub base_url: String,
+    /// One line for the window, such as "Ollama answers at ... (my server)".
+    pub summary: String,
+    pub models: Vec<Choice>,
+}
+
+/// Asks the server the user typed for its models.
+pub async fn test_server(address: &str, key_env: &str) -> Result<ServerFound, String> {
+    let base_url = endpoints::server_base_url(address).map_err(|e| e.to_string())?;
+    let found = alwaysbot_brain::myserver::check(&base_url, key_env)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(server_found(found))
+}
+
+fn server_found(found: alwaysbot_brain::myserver::ServerCheck) -> ServerFound {
+    let count = match found.models.len() {
+        0 => "no chat models yet".to_string(),
+        1 => "1 model".to_string(),
+        n => format!("{n} models"),
+    };
+    ServerFound {
+        summary: format!(
+            "{} answers at {}, {count}. Answers will be labeled \"{}\".",
+            found.api.label(),
+            found.base_url,
+            found.reach.label()
+        ),
+        base_url: found.base_url,
+        models: found
+            .models
+            .iter()
+            .map(|model| {
+                let label = match model.size {
+                    Some(bytes) => format!("{} ({:.1} GB)", model.name, bytes as f64 / 1e9),
+                    None => model.name.clone(),
+                };
+                Choice::new(&model.name, label)
+            })
+            .collect(),
     }
 }
 
@@ -1148,6 +1337,73 @@ mod tests {
     }
 
     #[test]
+    fn the_brain_picker_offers_my_server_and_the_agents() {
+        let brains = main_brains();
+        assert!(brains.contains(&"direct"));
+        for extra in ["my-server", "openclaw", "hermes"] {
+            assert!(brains.contains(&extra), "{extra}");
+        }
+
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        settings.brain = MY_SERVER.to_string();
+        assert!(settings.apply(&mut config).is_err(), "no address yet");
+        settings.server_url = "192.168.1.20".to_string();
+        assert!(settings.apply(&mut config).is_err(), "no model yet");
+        settings.server_model = "qwen3.8:27b".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct_target(), DirectTarget::MyServer);
+        assert_eq!(config.brain.server.base_url, "http://192.168.1.20:11434/v1");
+        let shown = Settings::from_config(&config);
+        assert_eq!(shown.brain, "my-server");
+        assert_eq!(shown.server_url, "http://192.168.1.20:11434/v1");
+
+        let mut settings = shown;
+        settings.brain = "openclaw".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(
+            config.brain.direct_target(),
+            DirectTarget::Agent(AgentPreset::Openclaw)
+        );
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.brain, "openclaw");
+        settings.agent_model = "main".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.agent.model, "openclaw/main");
+
+        // The plain model on this computer turns both off and keeps them.
+        let mut settings = Settings::from_config(&config);
+        settings.brain = "direct".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.brain.direct_target(), DirectTarget::Model);
+        assert_eq!(config.brain.server.model, "qwen3.8:27b");
+        // Neither can stand in as the fallback.
+        let mut settings = Settings::from_config(&config);
+        settings.fallback = "my-server".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn the_test_button_shows_models_with_sizes() {
+        use alwaysbot_core::endpoints::ListedModel;
+        use alwaysbot_core::reach::Reach;
+        let found = server_found(alwaysbot_brain::myserver::ServerCheck {
+            base_url: "http://gpu-box:11434/v1".to_string(),
+            api: alwaysbot_brain::myserver::ServerApi::Ollama,
+            models: vec![ListedModel {
+                name: "qwen3.8:27b".to_string(),
+                size: Some(17_000_000_000),
+            }],
+            reach: Reach::MyServer,
+        });
+        assert_eq!(
+            found.summary,
+            "Ollama answers at http://gpu-box:11434/v1, 1 model. Answers will be labeled \"my server\"."
+        );
+        assert_eq!(found.models[0].label, "qwen3.8:27b (17.0 GB)");
+    }
+
+    #[test]
     fn the_pet_extras_can_be_turned_off() {
         let mut config = Config::default();
         let mut settings = Settings::from_config(&config);
@@ -1228,6 +1484,7 @@ mod tests {
         settings.microphone = "plughw:CARD=Webcam,DEV=0".to_string();
         settings.piper_voice = "/voices/en_GB-alba-medium.onnx".to_string();
         settings.hotkey = String::new();
+        settings.selection_hotkey = " ctrl+alt+q ".to_string();
         settings.echo_cancel = false;
         settings.text_only = true;
         settings.talk_over = false;
@@ -1259,6 +1516,7 @@ mod tests {
             Some(PathBuf::from("/voices/en_GB-alba-medium.onnx"))
         );
         assert_eq!(config.voice.hotkey, "");
+        assert_eq!(config.voice.selection_hotkey, "ctrl+alt+q");
         assert!(!config.voice.echo_cancel);
         assert!(config.voice.text_only);
         assert!(!config.voice.talk_over);
@@ -1490,6 +1748,24 @@ mod tests {
         assert_eq!(choices.voices.len(), USUAL_VOICES.len());
         assert_eq!(choices.piper_voices.len(), 1);
         assert_eq!(choices.microphones[0].label, "System default");
+    }
+
+    #[test]
+    fn the_autostart_switch_writes_and_removes_the_entry() {
+        use alwaysbot_core::autostart::{status, Status, FILE_NAME};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("autostart");
+        let program = Path::new("alwaysbot-desktop");
+        assert!(!apply_autostart_in(&folder, false, program).unwrap());
+        assert!(apply_autostart_in(&folder, true, program).unwrap());
+        assert!(status(&folder).is_on());
+        assert!(!apply_autostart_in(&folder, true, program).unwrap());
+        assert!(apply_autostart_in(&folder, false, program).unwrap());
+        assert_eq!(status(&folder), Status::Off);
+        // A hand-made entry: off leaves it, on says why it cannot.
+        std::fs::write(folder.join(FILE_NAME), "[Desktop Entry]\nExec=x\n").unwrap();
+        assert!(!apply_autostart_in(&folder, false, program).unwrap());
+        assert!(apply_autostart_in(&folder, true, program).is_err());
     }
 
     #[test]

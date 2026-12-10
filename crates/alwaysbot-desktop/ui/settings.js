@@ -17,6 +17,9 @@
     "cloud_fallback",
     "direct_url",
     "direct_model",
+    "server_url",
+    "server_model",
+    "agent_model",
     "voice_engine",
     "voice_name",
     "piper_voice",
@@ -26,6 +29,7 @@
     "second_language",
     "second_voice",
     "hotkey",
+    "selection_hotkey",
     "quiet_hours",
     "hearing_words",
     "permissions",
@@ -54,6 +58,9 @@
     "mute_during_calls",
     "quiet_during_video",
     "stricter_wake_during_media",
+    "pause_music_on_wake",
+    "now_playing",
+    "share_now_playing",
     "quick_finish",
     "pet_surprises",
     "pet_stunts",
@@ -61,15 +68,20 @@
     "pet_sweat",
     "pet_music",
     "pet_video",
+    "pet_gestures",
     "info_sheet",
     "clipboard_help",
     "screen_questions",
     "notifications",
     "updates_check",
+    "autostart",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
     direct: "A model directly (local or API)",
+    "my-server": "My server (a home GPU)",
+    openclaw: "OpenClaw (its own permissions; may use the cloud)",
+    hermes: "Hermes Agent (its own permissions; may use the cloud)",
     "claude-code": "Claude Code",
     codex: "Codex",
     cursor: "Cursor",
@@ -285,10 +297,55 @@
   function showSecondLanguage() {
     byId("second_voice_row").hidden = byId("second_language").value === "";
   }
+  // How to turn on each personal agent's endpoint, and its model name.
+  const AGENT_HINTS = {
+    openclaw:
+      "Turn on gateway.http.endpoints.chatCompletions.enabled in OpenClaw's configuration " +
+      "and set OPENCLAW_GATEWAY_TOKEN for AlwaysBot too. Agent: openclaw/default, or the id of " +
+      "another agent such as main.",
+    hermes:
+      "Put API_SERVER_ENABLED=true and an API_SERVER_KEY in ~/.hermes/.env, run `hermes gateway`, " +
+      "and set API_SERVER_KEY for AlwaysBot too. Agent: hermes-agent.",
+  };
 
   function showDirect() {
-    const uses = byId("brain").value === "direct" || byId("fallback").value === "direct";
+    const brain = byId("brain").value;
+    const uses = ["direct", "my-server"].includes(brain) || byId("fallback").value === "direct";
     byId("direct").hidden = !uses;
+    byId("server_row").hidden = brain !== "my-server";
+    byId("agent_row").hidden = !(brain in AGENT_HINTS);
+    byId("agent_hint").textContent = AGENT_HINTS[brain] ?? "";
+  }
+
+  // The server's model picker: the models the Test button found, and the
+  // one in use even before a test.
+  function fillServerModels(models, current) {
+    const select = byId("server_model");
+    select.replaceChildren();
+    addChoices(select, models);
+    if (current && !models.some((model) => model.value === current)) {
+      addChoices(select, [{ value: current, label: current }]);
+    }
+    select.value = current || (models[0]?.value ?? "");
+  }
+
+  async function testServer() {
+    const found = byId("server_found");
+    const button = byId("server_test");
+    button.disabled = true;
+    found.textContent = "Asking your server…";
+    found.classList.remove("bad");
+    try {
+      const result = await invoke("server_test", { address: byId("server_url").value });
+      byId("server_url").value = result.base_url;
+      fillServerModels(result.models, byId("server_model").value);
+      found.textContent = result.summary;
+    } catch (error) {
+      found.textContent = String(error);
+      found.classList.add("bad");
+    } finally {
+      button.disabled = false;
+    }
   }
 
   function showCloudFallback() {
@@ -550,7 +607,7 @@
     personas = page.choices.personas;
     addChoices(byId("theme"), page.choices.themes);
     fillAccents(page.choices.accents);
-    addOptions(byId("brain"), page.choices.brains, BRAINS);
+    addOptions(byId("brain"), page.choices.main_brains ?? page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, BRAINS);
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
     addChoices(byId("voice_name"), page.choices.voices);
@@ -595,6 +652,7 @@
   let choices = null;
 
   function showValues(settings) {
+    fillServerModels([], settings.server_model);
     for (const id of TEXT) byId(id).value = settings[id];
     for (const id of CHECKS) byId(id).checked = settings[id];
     threshold.value = settings.wake_threshold;
@@ -769,6 +827,14 @@
     return `Added ${date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}.`;
   }
 
+  // The store's own numbers, from its list: votes people left on the
+  // store's GitHub page and the maintainers' picks. AlwaysBot only shows them.
+  function storeStanding(item) {
+    const votes = item.popularity === 1 ? "1 vote" : `${item.popularity} votes`;
+    if (item.featured != null) return item.popularity > 0 ? `Featured, ${votes}.` : "Featured.";
+    return item.popularity > 0 ? `${votes[0].toUpperCase()}${votes.slice(1)}.` : "";
+  }
+
   function storeItem(item) {
     const li = document.createElement("li");
     li.className = "store-item";
@@ -784,7 +850,9 @@
     about.textContent = item.description;
     const by = document.createElement("p");
     by.className = "hint";
-    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)}`.trim();
+    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)} ${storeStanding(item)}`
+      .replace(/\s+/g, " ")
+      .trim();
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(
@@ -854,6 +922,9 @@
     });
     const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
     if (storeSort.value === "name") return found.sort(byName);
+    // Featured first, then the most votes; the order comes worked out
+    // with the list.
+    if (storeSort.value === "popular") return found.sort((a, b) => a.popular - b.popular);
     // Newest first; packs without a day go last, by name.
     return found.sort((a, b) => (b.added ?? "").localeCompare(a.added ?? "") || byName(a, b));
   }
@@ -914,6 +985,7 @@
     byId("restore_said").hidden = false;
   });
 
+  byId("server_test").addEventListener("click", testServer);
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });

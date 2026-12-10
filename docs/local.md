@@ -13,7 +13,7 @@ of them is used unless you choose it.
 | Speech recognition (whisper.cpp) | On your machine, built in | None |
 | Echo canceling for talking over the bot (WebRTC AEC3) | On your machine, built in | None |
 | The bot's voice | Kokoro in a local speech server, or Piper | Any OpenAI-style speech server you point it at |
-| The brain | A local model through Ollama or LM Studio, directly or inside Symbiont | An API endpoint, or a coding agent (Claude Code, Codex, Cursor), which runs on its maker's service |
+| The brain | A local model through Ollama or LM Studio, directly or inside Symbiont, or [your own server](brains.md#your-own-server) at home | An API endpoint, a coding agent (Claude Code, Codex, Cursor), which runs on its maker's service, or a [personal agent](brains.md#a-personal-agent) (OpenClaw, Hermes Agent) |
 | Memory | A SQLite file in `~/.config/alwaysbot` | None |
 | Your notes | Searched on your machine | None; excerpts go to the brain you chose |
 | Face, pet, moods, do-not-disturb, clock | On your machine | None |
@@ -61,7 +61,7 @@ its address:
 |---|---|
 | This computer | A loopback address such as `127.0.0.1` or `localhost` |
 | My server | A private network address (`192.168.x.x`, `10.x.x.x`, Tailscale's `100.64.x.x`), or a name only your network knows (`gpu-box`, `*.local`, `*.lan`, `*.home.arpa`, `*.ts.net`) |
-| Cloud | Anything else, and every coding agent (Claude Code, Codex, Cursor) |
+| Cloud | Anything else, every coding agent (Claude Code, Codex, Cursor), and a personal agent (OpenClaw, Hermes Agent) even on this computer, since it may send your words on |
 
 The desktop chat puts the place and the brain under every answer, such as
 "this computer · direct", and an answer from the cloud stands out in amber.
@@ -69,6 +69,10 @@ The terminal chat, the face and `alwaysbot listen` add a line whenever an
 answer did not come from this computer. `alwaysbot brain show` and
 `alwaysbot doctor` say where the main brain, the fallback and the speech
 server run.
+
+When [your own server](brains.md#your-own-server) is away and the model on
+this computer answers instead, the label ends in "Home GPU unavailable",
+and the terminal shows it too.
 
 An address that hides where it runs, such as your own server under a public
 name, or a `symbi up` given a cloud model, is set with a `reach` line; see
@@ -99,7 +103,9 @@ added with `alwaysbot tools add-api --local`; see
 
 Only through the choices below, each of which you make yourself:
 
-- a brain that is a cloud API or a coding agent;
+- a brain that is a cloud API, a coding agent or a personal agent;
+- your own server, which gets each message's prompt over your network
+  (see [Your own server](brains.md#your-own-server));
 - a fallback brain in the cloud, used only when the main brain cannot be
   reached;
 - a speech server address that is not on this computer (the bot's replies go

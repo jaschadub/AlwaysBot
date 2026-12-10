@@ -79,6 +79,73 @@ pub struct Entry {
     /// repository's history; the store's list sorts "newest" by it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub added: Option<String>,
+    /// How many people voted for the pack (thumbs-up reactions on its vote
+    /// issue in the store repository), counted by the store's own workflow
+    /// from what GitHub already shows. AlwaysBot only reads the number; it
+    /// never counts or reports anything itself.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub popularity: u64,
+    /// A rank the store's maintainers picked by hand (1 comes first);
+    /// featured packs lead the "popular" order.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub featured: Option<u32>,
+}
+
+fn is_zero(number: &u64) -> bool {
+    *number == 0
+}
+
+/// The orders the store's list can be shown in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Order {
+    /// The day each joined the store, newest first; packs without a day
+    /// go last.
+    Newest,
+    /// By name, A to Z.
+    Name,
+    /// Featured packs first by their rank, then the most votes.
+    Popular,
+}
+
+impl Order {
+    /// Reads an order's name: `newest`, `name` or `popular`.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "newest" => Some(Self::Newest),
+            "name" => Some(Self::Name),
+            "popular" => Some(Self::Popular),
+            _ => None,
+        }
+    }
+}
+
+/// Sorts the store's packs. Ties fall back to the name, then the id, so
+/// the order never jumps around.
+pub fn sort(entries: &mut [Entry], order: Order) {
+    let by_name = |a: &Entry, b: &Entry| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    };
+    match order {
+        Order::Name => entries.sort_by(by_name),
+        Order::Newest => entries.sort_by(|a, b| {
+            b.added
+                .as_deref()
+                .unwrap_or("")
+                .cmp(a.added.as_deref().unwrap_or(""))
+                .then_with(|| by_name(a, b))
+        }),
+        Order::Popular => entries.sort_by(|a, b| {
+            // Some(rank) before None, then the lower rank.
+            let featured = |entry: &Entry| entry.featured.map_or((1, 0), |rank| (0, rank));
+            featured(a)
+                .cmp(&featured(b))
+                .then_with(|| b.popularity.cmp(&a.popularity))
+                .then_with(|| by_name(a, b))
+        }),
+    }
 }
 
 /// Whether `text` is a plain YYYY-MM-DD day.
@@ -219,6 +286,9 @@ impl Entry {
         }
         if self.added.as_deref().is_some_and(|day| !day_ok(day)) {
             problems.push(format!("{id}: the day it was added is not YYYY-MM-DD"));
+        }
+        if self.featured == Some(0) {
+            problems.push(format!("{id}: a featured rank starts at 1"));
         }
         if self.files.is_empty() || self.files.len() > MAX_FILES {
             problems.push(format!("{id}: lists {} files", self.files.len()));
@@ -486,6 +556,8 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
         files,
         preview,
         added: None,
+        popularity: 0,
+        featured: None,
     })
 }
 
@@ -694,6 +766,93 @@ mod tests {
     fn fields_from_a_newer_store_are_skipped() {
         let text = r#"{"format": 1, "packs": [], "featured": ["x"]}"#;
         assert!(Index::parse(text.as_bytes()).is_ok());
+    }
+
+    #[test]
+    fn popularity_is_read_and_an_older_index_without_it_still_works() {
+        let store = store_with_kitten();
+        let index = build_index(store.path()).expect("index");
+        let old = index.to_json();
+        assert!(!old.contains("popularity"), "{old}");
+        let read = Index::parse(old.as_bytes()).expect("old index");
+        assert_eq!(read.packs[0].popularity, 0);
+        assert_eq!(read.packs[0].featured, None);
+
+        let voted = old.replacen(
+            "\"revision\"",
+            "\"popularity\": 12, \"featured\": 2, \"vote_issue\": 7, \"revision\"",
+            1,
+        );
+        let read = Index::parse(voted.as_bytes()).expect("voted index");
+        assert_eq!(read.packs[0].popularity, 12);
+        assert_eq!(read.packs[0].featured, Some(2));
+
+        for bad in [
+            "\"featured\": 0, \"revision\"",
+            "\"popularity\": -1, \"revision\"",
+            "\"popularity\": \"lots\", \"revision\"",
+        ] {
+            let bad = old.replacen("\"revision\"", bad, 1);
+            assert!(Index::parse(bad.as_bytes()).is_err(), "{bad}");
+        }
+    }
+
+    fn listed(
+        id: &str,
+        name: &str,
+        added: Option<&str>,
+        votes: u64,
+        featured: Option<u32>,
+    ) -> Entry {
+        Entry {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            author: "Someone".into(),
+            license: "CC0-1.0".into(),
+            source: None,
+            revision: "abc".into(),
+            files: Vec::new(),
+            preview: None,
+            added: added.map(str::to_owned),
+            popularity: votes,
+            featured,
+        }
+    }
+
+    fn ids(entries: &[Entry]) -> Vec<&str> {
+        entries.iter().map(|entry| entry.id.as_str()).collect()
+    }
+
+    #[test]
+    fn the_store_sorts_newest_by_name_and_by_popularity() {
+        let mut entries = vec![
+            listed("bee", "Bee", Some("2026-01-02"), 3, None),
+            listed("ant", "ant", None, 40, None),
+            listed("cow", "Cow", Some("2026-03-01"), 3, None),
+            listed("dog", "Dog", Some("2025-12-31"), 0, Some(2)),
+            listed("eel", "Eel", Some("2026-02-01"), 1, Some(1)),
+        ];
+        sort(&mut entries, Order::Newest);
+        assert_eq!(ids(&entries), ["cow", "eel", "bee", "dog", "ant"]);
+        sort(&mut entries, Order::Name);
+        assert_eq!(ids(&entries), ["ant", "bee", "cow", "dog", "eel"]);
+        // Featured by rank, then the most votes, ties by name.
+        sort(&mut entries, Order::Popular);
+        assert_eq!(ids(&entries), ["eel", "dog", "ant", "bee", "cow"]);
+
+        // Without any numbers (an older index), popular is A to Z.
+        for entry in &mut entries {
+            entry.popularity = 0;
+            entry.featured = None;
+        }
+        sort(&mut entries, Order::Popular);
+        assert_eq!(ids(&entries), ["ant", "bee", "cow", "dog", "eel"]);
+
+        assert_eq!(Order::parse("popular"), Some(Order::Popular));
+        assert_eq!(Order::parse("newest"), Some(Order::Newest));
+        assert_eq!(Order::parse("name"), Some(Order::Name));
+        assert_eq!(Order::parse("votes"), None);
     }
 
     #[test]

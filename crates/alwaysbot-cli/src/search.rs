@@ -1,0 +1,545 @@
+//! `alwaysbot search`: choosing who answers the `search` tool, turning the
+//! page reader on and off, and saying how it all stands.
+//!
+//! What goes into the Symbiont project is worked out in
+//! `alwaysbot_core::web`; this writes it (a manifest in `tools/` and a
+//! capability under `[outbound]`) and keeps `[search]` in the
+//! configuration in step.
+
+use std::path::Path;
+use std::time::Duration;
+
+use alwaysbot_core::config::BrainKind;
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::permissions::{self, Preset};
+use alwaysbot_core::symbiont_env;
+use alwaysbot_core::web::{self, Provider, ToolPlan, HELPER_TOKEN_ENV, READER_TOOL, SEARCH_TOOL};
+use alwaysbot_core::Config;
+use anyhow::{bail, Context, Result};
+use toml_edit::{value, Array, Item, Table};
+
+use crate::tools;
+
+/// Writes a tool's manifest and its capability, replacing any earlier
+/// version of the same tool.
+pub fn write_tool(project: &Path, plan: &ToolPlan) -> Result<()> {
+    tools::remove(project, plan.name)?;
+    tools::ensure_outbound(project)?;
+    let mut document = tools::read_project(project)?;
+    let outbound = document["outbound"]
+        .as_table_mut()
+        .context("[outbound] in symbiont.toml is not a section")?;
+    let cap = &plan.capability;
+    let mut capability = Table::new();
+    capability["tool"] = value(plan.name);
+    capability["origin"] = value(&cap.origin);
+    capability["method"] = value(cap.method);
+    capability["path_prefix"] = value(&cap.path_prefix);
+    if cap.private_origin {
+        capability["private_origin"] = value(true);
+    }
+    if let Some(key) = &cap.credential {
+        let mut credential = Table::new();
+        credential["source"] = value("environment");
+        credential["variable"] = value(&key.variable);
+        credential["version"] = value("v1");
+        tools::child(outbound, "credentials").insert(plan.name, Item::Table(credential));
+        capability["credential"] = value(plan.name);
+        capability["header"] = value(key.header);
+        capability["prefix"] = value(key.prefix);
+    }
+    capability["allowed_query_keys"] = value(cap.query_keys.iter().copied().collect::<Array>());
+    capability["max_requests"] = value(i64::from(cap.max_requests));
+    capability["max_request_bytes"] = value(i64::from(cap.max_request_bytes));
+    capability["max_response_bytes"] = value(i64::from(cap.max_response_bytes));
+    capability["timeout_seconds"] = value(i64::from(cap.timeout_seconds));
+    tools::child(outbound, "capabilities").insert(plan.name, Item::Table(capability));
+
+    let manifest = tools::manifest_path(project, plan.name);
+    if let Some(folder) = manifest.parent() {
+        std::fs::create_dir_all(folder)
+            .with_context(|| format!("could not create {}", folder.display()))?;
+    }
+    std::fs::write(&manifest, &plan.manifest)
+        .with_context(|| format!("could not write {}", manifest.display()))?;
+    tools::write_project(project, &document)?;
+    if permissions::current(project) == Some(Preset::Ask) {
+        permissions::sync_manifests(project, true)?;
+    }
+    Ok(())
+}
+
+/// Makes sure the helper's token is in the project's `.env`.
+fn ensure_token(project: &Path) -> Result<()> {
+    let token = crate::runtime::secret()?;
+    symbiont_env::add_missing(project, &[(HELPER_TOKEN_ENV, token)]).with_context(|| {
+        format!(
+            "could not write {}",
+            symbiont_env::env_file(project).display()
+        )
+    })?;
+    Ok(())
+}
+
+fn need_project(project: &Path) -> Result<()> {
+    if !project.join("symbiont.toml").exists() {
+        bail!(
+            "web lookups run as Symbiont tools, and there is no Symbiont project yet; run \
+             `alwaysbot symbiont init` first (see docs/brains.md, \"Symbiont\")"
+        );
+    }
+    Ok(())
+}
+
+/// The helper may not share a port with the Symbiont runtime: a tool there
+/// could answer its own approvals.
+fn check_helper_port(config: &Config) -> Result<()> {
+    let port = config.search.helper_port;
+    let symbiont = &config.brain.symbiont;
+    let taken = [&symbiont.url, &symbiont.api_url]
+        .into_iter()
+        .filter_map(|url| crate::runtime::port_of(url))
+        .any(|p| p == port);
+    if port < 1024 || taken {
+        bail!(
+            "search.helper_port {port} cannot be used: pick a free port above 1023 that \
+             Symbiont does not use"
+        );
+    }
+    Ok(())
+}
+
+fn command_program(config: &Config) -> String {
+    config
+        .brain
+        .claude_code
+        .command
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "claude".to_string())
+}
+
+/// `alwaysbot search use <provider>`.
+pub fn use_provider(
+    paths: &Paths,
+    mut config: Config,
+    provider: Provider,
+    url: Option<String>,
+    key_env: Option<String>,
+) -> Result<()> {
+    let project = paths.symbiont();
+    if provider != Provider::Off {
+        need_project(&project)?;
+    }
+    config.search.provider = provider;
+    if let Some(url) = url {
+        config.search.searxng_url = url;
+    }
+    if let Some(key_env) = key_env {
+        config.search.key_env = key_env;
+    }
+    if provider == Provider::Agent {
+        check_helper_port(&config)?;
+        let program = command_program(&config);
+        if !crate::doctor::installed(&program) {
+            bail!(
+                "`{program}` is not installed. The agent provider uses Claude Code; install \
+                 it and sign in, or pick another provider. Codex and Cursor are left out: \
+                 they cannot be started with only their web tools"
+            );
+        }
+    }
+    // Checked before anything is written.
+    let plan = web::search_tool(&config.search).map_err(anyhow::Error::msg)?;
+    match &plan {
+        Some(plan) => {
+            write_tool(&project, plan)?;
+            if provider == Provider::Agent {
+                ensure_token(&project)?;
+            }
+        }
+        None => {
+            if project.join("symbiont.toml").exists() {
+                tools::remove(&project, SEARCH_TOOL)?;
+            }
+        }
+    }
+    config
+        .save(&paths.config())
+        .with_context(|| format!("could not save {}", paths.config().display()))?;
+
+    let Some(plan) = plan else {
+        println!("Web search is off. Restart `symbi up` for it to take effect.");
+        return Ok(());
+    };
+    let cap = &plan.capability;
+    println!(
+        "Search: {}. The tool may send {} requests to {}{} and nowhere else.",
+        provider.title(),
+        cap.method,
+        cap.origin,
+        cap.path_prefix
+    );
+    println!("Search words go {}.", provider.where_queries_go());
+    if let Some(variable) = config.search.key_variable() {
+        if symbiont_env::lookup_in(&project, &variable, &variable).is_some() {
+            println!("Its key comes from ${variable}, which is set.");
+        } else {
+            println!(
+                "Its key comes from ${variable}, which is not set yet: add \
+                 {variable}=<your key> to {} (or to `symbi up`'s environment).",
+                symbiont_env::env_file(&project).display()
+            );
+        }
+    }
+    if provider == Provider::Agent {
+        println!(
+            "Claude Code gets only the question, never your memory or notes, and only its \
+             web search and web fetch tools. `alwaysbot symbiont up` starts the helper that \
+             runs it; if you start `symbi up` yourself, run `alwaysbot search serve` too."
+        );
+    }
+    print_brain_note(&config);
+    println!("Restart `symbi up` for it to take effect. `alwaysbot search status` checks it.");
+    Ok(())
+}
+
+/// `alwaysbot search reader on|off`.
+pub fn reader(paths: &Paths, mut config: Config, on: bool) -> Result<()> {
+    let project = paths.symbiont();
+    if on {
+        need_project(&project)?;
+        check_helper_port(&config)?;
+        write_tool(&project, &web::reader_tool(&config.search))?;
+        ensure_token(&project)?;
+    } else if project.join("symbiont.toml").exists() {
+        tools::remove(&project, READER_TOOL)?;
+        alwaysbot_core::links::forget_user_links(paths);
+    }
+    config.search.reader = on;
+    config
+        .save(&paths.config())
+        .with_context(|| format!("could not save {}", paths.config().display()))?;
+    if on {
+        println!(
+            "The page reader is on. It opens only links you sent in this conversation or \
+             that a search returned, never addresses on this computer or your home \
+             network, and reads text only."
+        );
+        println!(
+            "`alwaysbot symbiont up` starts its helper; if you start `symbi up` yourself, run \
+             `alwaysbot search serve` too."
+        );
+        print_brain_note(&config);
+    } else {
+        println!("The page reader is off.");
+    }
+    println!("Restart `symbi up` for it to take effect.");
+    Ok(())
+}
+
+fn print_brain_note(config: &Config) {
+    if config.brain.kind != BrainKind::Symbiont {
+        println!(
+            "Note: only the symbiont brain uses these tools; the {} brain does not. \
+             `alwaysbot brain set symbiont` switches (it can use the same local model).",
+            config.brain.kind.as_str()
+        );
+    }
+}
+
+/// How sure a finding is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    Ok,
+    Note,
+    Warn,
+}
+
+/// What `search status` and `doctor` say about web lookups.
+pub async fn findings(paths: &Paths, config: &Config) -> Vec<(Level, String)> {
+    let mut found = Vec::new();
+    let search = &config.search;
+    let project = paths.symbiont();
+    let installed = |tool: &str| tools::manifest_path(&project, tool).exists();
+
+    match search.provider {
+        Provider::Off => found.push((
+            Level::Note,
+            "web search is off (`alwaysbot search use searxng|brave|tavily|ollama|agent`)"
+                .to_string(),
+        )),
+        provider => {
+            if installed(SEARCH_TOOL) {
+                found.push((
+                    Level::Ok,
+                    format!(
+                        "web search through {}; search words go {}",
+                        provider.title(),
+                        provider.where_queries_go()
+                    ),
+                ));
+            } else {
+                found.push((
+                    Level::Warn,
+                    format!(
+                        "web search is set to {provider} but the tool is missing from the \
+                         Symbiont project; run `alwaysbot search use {provider}` again"
+                    ),
+                ));
+            }
+        }
+    }
+    if let Some(variable) = search.key_variable() {
+        if symbiont_env::lookup_in(&project, &variable, &variable).is_some() {
+            found.push((Level::Ok, format!("search key in ${variable}")));
+        } else {
+            found.push((
+                Level::Warn,
+                format!(
+                    "${variable} is not set: add {variable}=<your key> to {}",
+                    symbiont_env::env_file(&project).display()
+                ),
+            ));
+        }
+    }
+    if search.provider == Provider::Searxng {
+        found.push(check_searxng(&search.searxng_url).await);
+    }
+    if search.provider == Provider::Agent {
+        let program = command_program(config);
+        if crate::doctor::installed(&program) {
+            found.push((Level::Ok, format!("`{program}` is installed for searches")));
+        } else {
+            found.push((
+                Level::Warn,
+                format!("`{program}` is not installed, so the agent provider cannot search"),
+            ));
+        }
+    }
+    if search.reader {
+        if installed(READER_TOOL) {
+            found.push((
+                Level::Ok,
+                "page reader: opens links you sent or a search returned".to_string(),
+            ));
+        } else {
+            found.push((
+                Level::Warn,
+                "the page reader is on but its tool is missing; run `alwaysbot search reader on` again"
+                    .to_string(),
+            ));
+        }
+    }
+    if search.needs_helper() {
+        if crate::lookup::helper_answers(search.helper_port).await {
+            found.push((
+                Level::Ok,
+                format!("lookup helper answers on 127.0.0.1:{}", search.helper_port),
+            ));
+        } else {
+            found.push((
+                Level::Warn,
+                format!(
+                    "the lookup helper is not running on 127.0.0.1:{}; `alwaysbot symbiont up` \
+                     starts it, or run `alwaysbot search serve`",
+                    search.helper_port
+                ),
+            ));
+        }
+    }
+    let any = search.provider != Provider::Off || search.reader;
+    if any && config.brain.kind != BrainKind::Symbiont {
+        found.push((
+            Level::Note,
+            format!(
+                "web lookups are Symbiont tools; the {} brain does not use them \
+                 (`alwaysbot brain set symbiont`)",
+                config.brain.kind.as_str()
+            ),
+        ));
+    }
+    found
+}
+
+/// Asks SearXNG for JSON once, to tell a missing server from a server
+/// without the JSON format.
+async fn check_searxng(url: &str) -> (Level, String) {
+    let Ok((origin, path, _)) = web::searxng_origin(url) else {
+        return (
+            Level::Warn,
+            format!("search.searxng_url {url} is not usable; see docs/tools.md"),
+        );
+    };
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(8))
+        .build();
+    let Ok(client) = client else {
+        return (Level::Warn, "could not check SearXNG".to_string());
+    };
+    let answer = client
+        .get(format!("{origin}{path}/search"))
+        .query(&[("q", "weather"), ("format", "json")])
+        .send()
+        .await;
+    match answer {
+        Ok(response) if response.status() == reqwest::StatusCode::FORBIDDEN => (
+            Level::Warn,
+            format!(
+                "SearXNG at {origin} refuses JSON: add `- json` under `search: formats:` in its \
+                 settings.yml and restart it (docs/tools.md)"
+            ),
+        ),
+        Ok(response) if response.status().is_success() => {
+            let json = response.json::<serde_json::Value>().await;
+            match json {
+                Ok(json) if json.get("results").is_some() => {
+                    (Level::Ok, format!("SearXNG answers at {origin}"))
+                }
+                _ => (
+                    Level::Warn,
+                    format!("something answers at {origin}, but not like SearXNG"),
+                ),
+            }
+        }
+        Ok(response) => (
+            Level::Warn,
+            format!("SearXNG at {origin} answered {}", response.status()),
+        ),
+        Err(_) => (
+            Level::Warn,
+            format!("SearXNG does not answer at {origin}; start it (docs/tools.md)"),
+        ),
+    }
+}
+
+/// `alwaysbot search status`.
+pub async fn status(paths: &Paths, config: &Config) {
+    for (level, line) in findings(paths, config).await {
+        let mark = match level {
+            Level::Ok => "ok      ",
+            Level::Note => "note    ",
+            Level::Warn => "WARNING ",
+        };
+        println!("  {mark} {line}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("symbiont.toml"),
+            "[runtime]\nname = \"x\"\n",
+        )
+        .unwrap();
+        dir
+    }
+
+    fn capabilities(dir: &Path) -> toml::Value {
+        let text = fs::read_to_string(dir.join("symbiont.toml")).unwrap();
+        toml::from_str::<toml::Value>(&text).unwrap()["outbound"].clone()
+    }
+
+    #[test]
+    fn a_provider_is_written_and_replaced() {
+        let dir = project();
+        let mut search = web::SearchConfig {
+            provider: Provider::Brave,
+            ..Default::default()
+        };
+        write_tool(dir.path(), &web::search_tool(&search).unwrap().unwrap()).unwrap();
+        let outbound = capabilities(dir.path());
+        let cap = &outbound["capabilities"]["search"];
+        assert_eq!(cap["origin"].as_str(), Some("https://api.search.brave.com"));
+        assert_eq!(cap["header"].as_str(), Some("x-subscription-token"));
+        assert_eq!(cap["prefix"].as_str(), Some(""));
+        assert_eq!(cap["credential"].as_str(), Some("search"));
+        assert_eq!(
+            outbound["credentials"]["search"]["variable"].as_str(),
+            Some("BRAVE_API_KEY")
+        );
+        // The built-in capabilities are still there.
+        assert!(outbound["capabilities"].get("weather").is_some());
+
+        search.provider = Provider::Searxng;
+        write_tool(dir.path(), &web::search_tool(&search).unwrap().unwrap()).unwrap();
+        let outbound = capabilities(dir.path());
+        let cap = &outbound["capabilities"]["search"];
+        assert_eq!(cap["origin"].as_str(), Some("http://127.0.0.1:8888"));
+        assert_eq!(cap["private_origin"].as_bool(), Some(true));
+        assert!(cap.get("credential").is_none());
+        assert!(outbound
+            .get("credentials")
+            .and_then(|c| c.get("search"))
+            .is_none());
+        let manifest = fs::read_to_string(dir.path().join("tools/search.clad.toml")).unwrap();
+        assert!(manifest.contains("127.0.0.1:8888/search?q={query}"));
+        let listed = tools::list(dir.path()).unwrap();
+        let search = listed.iter().find(|t| t.name == "search").unwrap();
+        assert_eq!(
+            search.reach,
+            "GET http://127.0.0.1:8888/search, on your own network"
+        );
+        assert!(!search.asks);
+    }
+
+    #[test]
+    fn a_post_search_does_not_ask_but_does_under_ask() {
+        let dir = project();
+        let search = web::SearchConfig {
+            provider: Provider::Tavily,
+            ..Default::default()
+        };
+        write_tool(dir.path(), &web::search_tool(&search).unwrap().unwrap()).unwrap();
+        let cap = &capabilities(dir.path())["capabilities"]["search"];
+        assert_eq!(cap["allowed_query_keys"].as_array().unwrap().len(), 0);
+        assert_eq!(cap["method"].as_str(), Some("POST"));
+        permissions::apply(dir.path(), Preset::Open).unwrap();
+        let listed = tools::list(dir.path()).unwrap();
+        assert!(!listed.iter().find(|t| t.name == "search").unwrap().asks);
+        permissions::apply(dir.path(), Preset::Ask).unwrap();
+        let listed = tools::list(dir.path()).unwrap();
+        assert!(listed.iter().find(|t| t.name == "search").unwrap().asks);
+    }
+
+    #[test]
+    fn the_reader_reaches_only_the_helper_with_its_token() {
+        let dir = project();
+        write_tool(dir.path(), &web::reader_tool(&web::SearchConfig::default())).unwrap();
+        ensure_token(dir.path()).unwrap();
+        let outbound = capabilities(dir.path());
+        let cap = &outbound["capabilities"]["read_page"];
+        assert_eq!(cap["origin"].as_str(), Some("http://127.0.0.1:8097"));
+        assert_eq!(cap["path_prefix"].as_str(), Some("/v1/read"));
+        assert_eq!(
+            outbound["credentials"]["read_page"]["variable"].as_str(),
+            Some(HELPER_TOKEN_ENV)
+        );
+        let env = symbiont_env::read(&symbiont_env::env_file(dir.path()));
+        let token = env.get(HELPER_TOKEN_ENV).unwrap().clone();
+        assert!(token.len() >= 32);
+        // A second time keeps the token.
+        ensure_token(dir.path()).unwrap();
+        let env = symbiont_env::read(&symbiont_env::env_file(dir.path()));
+        assert_eq!(env.get(HELPER_TOKEN_ENV), Some(&token));
+        assert!(tools::remove(dir.path(), READER_TOOL).unwrap());
+        assert!(!dir.path().join("tools/read_page.clad.toml").exists());
+    }
+
+    #[test]
+    fn the_helper_keeps_off_symbiont_ports() {
+        let mut config = Config::default();
+        assert!(check_helper_port(&config).is_ok());
+        config.search.helper_port = 8081;
+        assert!(check_helper_port(&config).is_err());
+        config.search.helper_port = 80;
+        assert!(check_helper_port(&config).is_err());
+    }
+}

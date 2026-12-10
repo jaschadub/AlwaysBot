@@ -31,7 +31,8 @@ pub struct TurnOutcome {
 }
 
 /// Told to a brain that gets only the question.
-const QUESTION_ONLY_NOTE: &str = "This message was sent to a service outside the user's own \
+pub(crate) const QUESTION_ONLY_NOTE: &str =
+    "This message was sent to a service outside the user's own \
      computers, so you were given only the question: not what you remember about the user, \
      their notes, where they are or your earlier conversation. If the question needs those, \
      say in one short sentence that you cannot see them right now.";
@@ -175,7 +176,13 @@ pub async fn take_turn_full(
                     .count()
             }),
             Command::Known => known_count(memory)?,
-            Command::Clear => memory.clear_conversation()?,
+            Command::Clear => {
+                // Links pasted before the clear may no longer be opened.
+                if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+                    alwaysbot_core::links::forget_user_links(&paths);
+                }
+                memory.clear_conversation()?
+            }
             Command::Private => {
                 let on = !memory.private()?;
                 memory.set_private(on)?;
@@ -208,6 +215,8 @@ pub async fn take_turn_full(
         }
     }
 
+    // The note excerpts the brain was given, for the source lines.
+    let mut given: Vec<notes::Excerpt> = Vec::new();
     let egg = config
         .bot
         .easter_eggs
@@ -237,6 +246,13 @@ pub async fn take_turn_full(
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
         }
+        // The page reader may open links the user sent; only the addresses
+        // are kept, for a few hours, and nothing in a private conversation.
+        if !private {
+            if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+                alwaysbot_core::links::note_user_links(&paths, user_text);
+            }
+        }
         let reminders = alwaysbot_core::paths::Paths::discover()
             .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
             .unwrap_or_default();
@@ -244,6 +260,7 @@ pub async fn take_turn_full(
             &reminders,
             now.with_timezone(&Local),
         ));
+        day.extend(alwaysbot_core::playing::note());
         day.extend(day_notes(&eggs, first_conversation));
         let vaults = &config.memory.vaults;
         let found = (!vaults.is_empty()).then(|| {
@@ -278,6 +295,7 @@ pub async fn take_turn_full(
             Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
             None => (None, &[][..]),
         };
+        given = excerpts.to_vec();
         // The time of this message sits right next to it, so the brain
         // does not take the time from an earlier answer in the history.
         let user = format!("{} {user_text}", clock::sent_mark(&now, &now));
@@ -336,6 +354,20 @@ pub async fn take_turn_full(
     }
 
     for event in parser.finish() {
+        on_event(&event);
+        events.push(event);
+    }
+    // Links to the notes the answer came from: shown, never said.
+    let said: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            ReplyEvent::Sentence(text) | ReplyEvent::Shown(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    let sources = notes::sources::source_lines(&given, parser.cited(), &said);
+    for line in sources {
+        let event = ReplyEvent::Shown(line);
         on_event(&event);
         events.push(event);
     }
@@ -796,6 +828,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cited_notes_are_shown_as_links_and_never_said() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("Sourdough.md"),
+            "# Bread\n\n## Feeding\n\nFeed the starter every 12 hours.",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.memory.vaults.push(notes::Vault {
+            path: dir.path().to_path_buf(),
+            write: false,
+        });
+        let memory = Memory::in_memory().unwrap();
+        let ask = "how do I feed my sourdough starter?";
+
+        let brain = Scripted::new(&["[happy] Every 12 hours. [cite: N1] [cite: N7]"]);
+        let outcome = take_turn(&brain, &memory, &config, "s1", ask, |_| {})
+            .await
+            .unwrap();
+        let shown: Vec<&String> = outcome
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                ReplyEvent::Shown(line) => Some(line),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(shown.len(), 1);
+        assert!(shown[0].starts_with("Note: [Sourdough › Feeding](file:///"));
+        assert!(shown[0].ends_with("/Sourdough.md)"));
+        assert_eq!(spoken_text(&outcome.events), "Every 12 hours.");
+
+        // Nothing cited and no note named: no source line, no error.
+        let brain = Scripted::new(&["[happy] Every 12 hours."]);
+        let outcome = take_turn(&brain, &memory, &config, "s1", ask, |_| {})
+            .await
+            .unwrap();
+        assert!(!outcome
+            .events
+            .iter()
+            .any(|event| matches!(event, ReplyEvent::Shown(_))));
+    }
+
+    #[tokio::test]
     async fn vault_notes_reach_the_brain_and_facts_are_mirrored() {
         let dir = std::env::temp_dir().join(format!("alwaysbot-vault-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -819,7 +895,7 @@ mod tests {
         .await
         .unwrap();
         let system = brain.seen.lock().unwrap()[0].full();
-        assert!(system.contains("Note \"Sourdough\": Feed the starter every 12 hours."));
+        assert!(system.contains("[N1] Note \"Sourdough\": Feed the starter every 12 hours."));
         assert!(system.contains("you have read access to one folder of the user's notes"));
         let mirror = dir.join("AlwaysBot").join("Memory.md");
         assert!(std::fs::read_to_string(&mirror)

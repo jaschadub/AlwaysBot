@@ -75,6 +75,12 @@
         <input id="input" type="text" placeholder="Say something" aria-label="Message" />
         <button id="send" type="submit">Send</button>
       </form>
+      <div id="song" hidden aria-label="Now playing">
+        <span class="song-text"><span id="song-title"></span> <span id="song-artist"></span></span>
+        <button type="button" data-button="previous" title="Previous"><span aria-hidden="true">⏮</span></button>
+        <button type="button" data-button="play_pause" title="Play or pause"><span aria-hidden="true" id="song-play">⏸</span></button>
+        <button type="button" data-button="next" title="Next"><span aria-hidden="true">⏭</span></button>
+      </div>
       <div id="tools">
         <button id="stop" type="button" title="Stop (Esc)" hidden><span aria-hidden="true">■</span></button>
         <button id="talk" type="button" title="Talk now" hidden><span aria-hidden="true">🎤</span></button>
@@ -100,6 +106,7 @@
     <script src="card.js"></script>
     <script src="drop.js"></script>
     <script src="envelope.js"></script>
+    <script src="timer.js"></script>
     <script src="follow.js"></script>
     <script src="slash.js"></script>
     <script src="pet.js"></script>

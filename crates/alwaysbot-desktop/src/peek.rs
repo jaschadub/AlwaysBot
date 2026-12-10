@@ -342,7 +342,12 @@ impl Job {
             Wanted::Screen(question) => {
                 let kind = config.brain.kind;
                 let vision = config.screenshot.vision_model.trim();
-                let sees = if kind == alwaysbot_core::config::BrainKind::Direct {
+                // Only the plain model on this computer is handed a
+                // picture; my server and personal agents get words at most.
+                let sees = if kind == alwaysbot_core::config::BrainKind::Direct
+                    && config.brain.direct_target()
+                        == alwaysbot_core::endpoints::DirectTarget::Model
+                {
                     let model = if vision.is_empty() {
                         config.brain.direct.model.as_str()
                     } else {

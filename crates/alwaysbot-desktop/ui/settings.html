@@ -41,6 +41,15 @@
             Summaries and other long answers open on a page next to the bot while it says one line. Off,
             it says the whole answer and it stays in the chat.
           </p>
+
+          <label class="check"><input id="autostart" type="checkbox" /> Start at login</label>
+          <p class="hint">
+            Adds AlwaysBot to the programs your desktop starts when you log in (an entry in
+            <code>~/.config/autostart</code>), for GNOME, KDE Plasma, Xfce and most others.
+            Hyprland and Sway do not read it: add <code>exec-once = alwaysbot-desktop</code> to
+            <code>hyprland.conf</code> (Sway: <code>exec alwaysbot-desktop</code>), or use
+            <code>dex -a</code> or uwsm.
+          </p>
         </fieldset>
       </section>
 
@@ -94,6 +103,7 @@
               <label for="store_sort">Order</label>
               <select id="store_sort">
                 <option value="newest">Newest first</option>
+                <option value="popular">Popular</option>
                 <option value="name">A to Z</option>
               </select>
             </div>
@@ -121,6 +131,13 @@
           <p class="hint">Like a magician's act: it appears in a puff when it starts and vanishes in one when you quit. Off, or with reduced motion on in your desktop's settings, it simply shows and goes.</p>
           <label class="check"><input id="pet_sweat" type="checkbox" /> Sweat when the computer works hard</label>
           <p class="hint">After half a minute of a busy processor, nearly full memory or heavy swap use, it sweats, fans itself and walks slower; close to full, it sits down and pants, and it wipes its brow when the load is gone. Only the totals are read, on this computer, every few seconds. Nothing about your programs, and nothing is kept or sent anywhere.</p>
+          <label class="check"><input id="pet_gestures" type="checkbox" /> Touch commands</label>
+          <p class="hint">
+            Stroke it with the pointer and it purrs. A quick click opens its newest envelope. Shake it while it
+            answers, talks or listens and it stops. Flick it hard toward a side of the screen and it hides there;
+            set it down in a bottom corner and it curls up to sleep. Hiding and sleeping turn do-not-disturb on
+            until you pick it up or open its chat.
+          </p>
         </fieldset>
         <fieldset>
           <legend>Where it lives</legend>
@@ -185,6 +202,33 @@
             <label for="direct_model">Model</label>
             <input id="direct_model" type="text" />
             <button id="find_models" type="button" class="secondary">Find models on this computer…</button>
+          </div>
+          <div id="server_row" hidden>
+            <label for="server_url">Your server's address</label>
+            <input id="server_url" type="text" spellcheck="false" placeholder="192.168.1.20 or gpu-box:11434" />
+            <button id="server_test" type="button" class="secondary">Test</button>
+            <p id="server_found" class="hint" role="status"></p>
+            <label for="server_model">Model on your server</label>
+            <select id="server_model"></select>
+            <p class="hint">
+              The microphone, speech recognition, the memory and the notes index stay on this
+              computer. Each message sends your server the bot's character, what it remembers,
+              the recent conversation and the note excerpts that match. When the server is away,
+              the chat says “Home GPU unavailable” and the model above, on this computer, answers.
+            </p>
+          </div>
+          <div id="agent_row" hidden>
+            <label for="agent_model">Agent</label>
+            <input id="agent_model" type="text" maxlength="100" spellcheck="false" />
+            <p class="hint" id="agent_hint"></p>
+            <p class="hint">
+              The agent acts with its own tools and permissions, outside Symbiont, so the
+              permissions on the Tools tab and asking first do not apply. It may send your words
+              to a cloud model or a web service, so its answers are labeled cloud. It gets the
+              bot's character, the conversation so far and your message, not what the bot
+              remembers or your notes. Its key is read from the environment or the Symbiont
+              project's .env, never saved here.
+            </p>
           </div>
           <div id="claude_code_row" class="agent-model" hidden>
             <label for="claude_code_pick">Claude Code model</label>
@@ -374,11 +418,39 @@
           <p class="hint">
             The wake word has to be a surer match then, so lyrics and dialogue do not wake it.
           </p>
+          <label class="check">
+            <input id="pause_music_on_wake" type="checkbox" /> Pause the music while I talk to it
+          </label>
+          <p class="hint">
+            Music pauses when it hears its name or the talk key and plays again after the answer.
+            Players that can't be paused are turned down instead.
+          </p>
+          <label class="check">
+            <input id="now_playing" type="checkbox" /> Show the song under the pet's chat
+          </label>
+          <p class="hint">
+            The song's title and artist, with previous, play/pause and next buttons. Shown only,
+            never kept.
+          </p>
+          <label class="check">
+            <input id="share_now_playing" type="checkbox" /> Tell the brain what's playing
+          </label>
+          <p class="hint">
+            So "what song is this?" gets an answer. The title and artist then go to the brain,
+            which may be a cloud service.
+          </p>
           <label for="hotkey">Hotkey to talk or interrupt</label>
           <input id="hotkey" type="text" placeholder="none" />
           <p class="hint">
             A new hotkey works after AlwaysBot is restarted. A key bound to
             <code>alwaysbot-desktop --talk</code> in your desktop's shortcut settings does the same.
+          </p>
+          <label for="selection_hotkey">Hotkey to ask about selected text</label>
+          <input id="selection_hotkey" type="text" placeholder="none" />
+          <p class="hint">
+            Select text in any window and press it: the bot catches the text and asks what to do
+            with it. Needs <code>wl-clipboard</code> on Wayland or <code>xclip</code> on X11. A key
+            bound to <code>alwaysbot-desktop --ask-selection</code> does the same.
           </p>
           <p class="notice" id="hotkey_notice" hidden></p>
           </div>
