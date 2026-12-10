@@ -11,29 +11,33 @@
 
 mod agent_stream;
 pub mod approvals;
+pub mod brief;
 mod cli_agent;
 pub mod cloud;
 pub mod converse;
 pub(crate) mod direct;
 pub mod discover;
 mod fallback;
+pub mod mcp;
 pub mod myserver;
 pub mod own_agent;
 pub mod store;
 mod symbiont;
+pub mod update;
 
 use std::time::Duration;
 
 use alwaysbot_core::config::{BrainConfig, BrainKind, CloudFallback, DirectConfig};
 use alwaysbot_core::endpoints::{DirectTarget, SERVER_AWAY};
 use alwaysbot_core::memory::{Role, Turn};
+use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub use approvals::{gatekeeper, Gatekeeper, SymbiontGate};
 pub use cli_agent::CliAgentBrain;
-pub use direct::{model_status, DirectBrain, ModelStatus};
+pub use direct::{model_status, sees_images, DirectBrain, ModelStatus};
 pub use fallback::FallbackBrain;
 pub use own_agent::OwnAgent;
 pub use symbiont::SymbiontBrain;
@@ -85,6 +89,31 @@ pub struct BrainRequest {
     /// where they run, written by whichever brain takes the request, so a
     /// fallback describes itself and not the brain it stands in for.
     pub self_report: bool,
+    /// Pictures that go with the newest message, such as a part of the
+    /// screen the user picked. Only the `direct` brain sends them; others
+    /// never see them, so the caller decides beforehand (see
+    /// `alwaysbot_core::screenshot::route`).
+    pub images: Vec<Image>,
+    /// The model to use for a request with pictures in place of the
+    /// brain's own, on the same server (`screenshot.vision_model`).
+    pub vision_model: Option<String>,
+}
+
+/// A picture sent inline with a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// Such as `image/png`.
+    pub mime: String,
+    /// The picture's bytes in base64.
+    pub base64: String,
+}
+
+impl Image {
+    /// The picture as a `data:` address, as OpenAI-compatible servers
+    /// (Ollama among them) take it.
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64)
+    }
 }
 
 #[cfg(test)]
@@ -488,19 +517,20 @@ fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
     let timeout = Duration::from_secs(config.timeout_seconds);
     match kind {
         // A tool call may wait for the user's answer on top of the reply.
-        BrainKind::Symbiont => Box::new(SymbiontBrain::new(
-            &config.symbiont,
-            timeout + Duration::from_secs(config.symbiont.ask_seconds),
-        )),
+        BrainKind::Symbiont => Box::new(
+            SymbiontBrain::new(
+                &config.symbiont,
+                timeout + Duration::from_secs(config.symbiont.ask_seconds),
+            )
+            .with_activity(Paths::discover().ok()),
+        ),
         BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout)),
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.cli_agent(kind).expect("cli brain kind");
-            Box::new(CliAgentBrain::new(
-                kind.as_str(),
-                agent,
-                config.model(kind),
-                timeout,
-            ))
+            Box::new(
+                CliAgentBrain::new(kind.as_str(), agent, config.model(kind), timeout)
+                    .with_activity(Paths::discover().ok()),
+            )
         }
     }
 }

@@ -91,17 +91,7 @@ impl Settings {
 
     pub fn parse(text: &str) -> Result<Self> {
         let value: Value = serde_json::from_str(text)?;
-        let mut servers = BTreeMap::new();
-        for (name, server) in value
-            .get("mcp")
-            .and_then(Value::as_object)
-            .into_iter()
-            .flatten()
-        {
-            let server = mcp::Server::from_json(server)
-                .with_context(|| format!("the MCP server {name} is not readable"))?;
-            servers.insert(name.clone(), server);
-        }
+        let servers = mcp::servers_in(text)?;
         Ok(Self {
             port: value
                 .get("port")
@@ -176,23 +166,6 @@ fn secret() -> Result<String> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .context("could not read random bytes for a token")?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// Keeps AlwaysBot's and Symbiont's tokens and model keys away from the
-/// programs the bridge starts.
-pub fn scrub_environment(command: &mut Command) {
-    for (name, _) in std::env::vars_os() {
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        let secret = name.starts_with("ALWAYSBOT_")
-            || name.starts_with("SYMBIONT_")
-            || name.starts_with("TOOLCLAD_")
-            || symbiont_env::PROVIDERS.iter().any(|p| p.key == name);
-        if secret {
-            command.env_remove(name);
-        }
-    }
 }
 
 /// What the bridge does for a request, behind a trait so tests can stand in

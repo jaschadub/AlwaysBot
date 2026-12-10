@@ -31,7 +31,10 @@ tricks, driven by the same behavior as the terminal face.
 - The tray icon brings it back, opens the chat, switches do-not-disturb, the
   microphone and a [private conversation](memory.md#private-conversation),
   finds a model on this computer (the [first start](install.md#first-start)
-  window) and quits.
+  window), asks about a part of your screen
+  ([Clipboard, screen and notifications](context.md); also
+  `alwaysbot-desktop --ask-screen`), gives the [morning brief](brief.md)
+  and quits.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with
@@ -185,6 +188,8 @@ work in every chat: the desktop face, the pet, `alwaysbot face` and
 | `/private` | `/incognito` | turns a private conversation on or off; nothing is saved while it is on ([Memory](memory.md#private-conversation)) |
 | `/text` | `/textonly`, `/text-only`, `/typing` | switches to [text-only chat](voice.md#text-only-chat) and back |
 | `/move` | `/trick` | shows off a move: `/move dance`, a character's own such as `/move kick`, or any with no name ([Pet mode](pet-mode.md)) |
+| `/activity` | `/log`, `/done` | opens the [activity log](activity.md): what the bot did for you and which permission allowed it |
+| `/known` | `/aboutme`, `/remembered` | opens what the bot [knows about you](memory.md#what-i-know-about-you), to change or delete |
 | `/help` | `/commands` | lists the commands |
 
 Type `/` in the chat of the desktop face or the pet and a list of the

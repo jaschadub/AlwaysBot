@@ -15,7 +15,10 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
+use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::config::CliAgentConfig;
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::process::Command;
@@ -33,6 +36,9 @@ pub struct CliAgentBrain {
     /// Where the agent starts; `None` leaves the current folder.
     folder: Option<PathBuf>,
     timeout: Duration,
+    /// Where the agent's tool use is recorded in the activity log; `None`
+    /// records nothing (tests).
+    activity: Option<Paths>,
 }
 
 impl CliAgentBrain {
@@ -45,7 +51,34 @@ impl CliAgentBrain {
             model: model.trim().to_string(),
             folder: config.working_folder(),
             timeout,
+            activity: None,
         }
+    }
+
+    /// Records the tools the agent uses in the activity log in `paths`'
+    /// folder.
+    pub fn with_activity(mut self, paths: Option<Paths>) -> Self {
+        self.activity = paths;
+        self
+    }
+
+    /// Notes one of the agent's own tools in the activity log: used, or
+    /// refused by the agent's settings. Only the tool's name is kept.
+    fn record_tool(&self, tool: &str, refused: bool) {
+        let Some(paths) = &self.activity else { return };
+        let what = if refused {
+            format!("{} was not allowed to use {tool}", self.name)
+        } else {
+            format!("{} used {tool}", self.name)
+        };
+        activity::record(
+            paths,
+            Entry::new(Kind::Tool, what)
+                .target(tool.to_string())
+                .allowed_by(AllowedBy::AgentPermissions)
+                .reach(Reach::Cloud)
+                .brain(self.name.clone()),
+        );
     }
 
     /// The command with the model in it: at a `{model}` placeholder when
@@ -156,7 +189,10 @@ impl CliAgentBrain {
                         let _ = sink.send(text);
                     }
                     Piece::Ready => timing::mark(&format!("{program} has started up")),
-                    Piece::Tool(name) => timing::mark(&format!("{program} uses {name}")),
+                    Piece::Tool(name) => {
+                        timing::mark(&format!("{program} uses {name}"));
+                        self.record_tool(&name, false);
+                    }
                     Piece::Done(done) => {
                         timing::mark(&match done.api_ms {
                             Some(ms) => format!("{program} is done ({ms} ms of that in its model)"),
@@ -167,6 +203,9 @@ impl CliAgentBrain {
                                 "{program} was refused: {} (not allowed in its settings)",
                                 done.refused.join(", ")
                             ));
+                            for tool in &done.refused {
+                                self.record_tool(tool, true);
+                            }
                         }
                         finish = Some(done);
                     }

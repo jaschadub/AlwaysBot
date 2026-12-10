@@ -6,6 +6,7 @@ brain you chose sends to its model.
 
 ```sh
 alwaysbot memory show                  # what is saved, where it came from, where copies are
+alwaysbot memory edit 3 takes coffee with oat milk
 alwaysbot memory forget 3 --dry-run    # every copy forgetting fact 3 would remove
 alwaysbot memory forget 3
 alwaysbot memory private on            # same as /private in a chat
@@ -26,6 +27,49 @@ and the journal of earlier sessions stays. Afterwards it knows that it was
 cleared, so "was it cleared?" gets a true answer. `/help` lists the commands, and typing `/` shows them
 ([Chat commands](desktop.md#chat-commands)).
 These are handled by AlwaysBot itself and never sent to the brain.
+
+## What I know about you
+
+Ask "what do you know about me?" (typed or said), type `/known`, use
+**What I know about you…** in the tray, or the 🛡 button in the chat, and a
+window lists everything AlwaysBot keeps about you, with where each item came
+from. AlwaysBot answers that question itself; no brain is asked.
+
+| Kept | Where it came from |
+|---|---|
+| Remembered facts | something you typed, something you said out loud, a conversation (from `alwaysbot face`, which mixes both), the journal, or a file you handed over (by its name); with the words you said when that message is still saved, and when it was saved |
+| Journal entries | lessons, open items, topics and what was learned, each with the day of the conversation it was written after |
+| Standing answers | the "always" or "never" you gave a tool on the ask-first card, and when |
+| Where you are | the location set in the settings, which goes with every message |
+
+Things saved by versions that did not keep sources yet say "before sources
+were kept".
+
+Each item has **Change** and **Delete**. Changing a fact also changes its
+line in your notes' `AlwaysBot/Memory.md`; changing a journal entry keeps its
+label (a lesson stays a lesson) and changes its line in
+`AlwaysBot/Journal/`. A standing answer switches between always and never.
+**Delete** removes every copy: for a fact that is everything listed under
+[What forgetting removes](#what-forgetting-removes); for a journal entry the
+entry and its line in your notes; for a standing answer the answer, so the
+tool asks again. Changes and deletions are noted in the
+[activity log](activity.md) by number only, never with their words.
+
+From a terminal, `alwaysbot memory show` lists the same with numbers:
+`12` for a fact, `j7` for a journal entry, `a:weather` for a standing
+answer, `location`. Then:
+
+```sh
+alwaysbot memory edit 12 has two dogs
+alwaysbot memory edit j7 Say when unsure instead of guessing.
+alwaysbot memory edit a:weather never
+alwaysbot memory forget j7
+alwaysbot memory forget a:weather       # asked again next time
+alwaysbot memory forget location
+```
+
+To keep all of it in one file, or move it to another computer, see
+[Backup and restore](backup.md).
 
 ## The journal
 
@@ -69,7 +113,9 @@ the list of facts:
 - the sentences of journal entries that mention it (an entry with
   nothing left is deleted);
 - with a writable notes folder, its line in `AlwaysBot/Memory.md` and the
-  journal sentences in `AlwaysBot/Journal/` that mention it.
+  journal sentences in `AlwaysBot/Journal/` that mention it;
+- the words of [activity log](activity.md) entries that mention it (the
+  entry stays, as "something you asked me to forget").
 
 "Mentions" is decided by the fact's own words (minus filler such as "user" or
 "likes"), so it may take out a little more than the fact, never on purpose

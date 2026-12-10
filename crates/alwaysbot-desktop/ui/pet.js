@@ -77,6 +77,9 @@
   let streaming = null;
   // The reply holds up an answer card.
   let carded = false;
+  // Until when the pet looks up at a notification (a timestamp).
+  let noticedUntil = 0;
+  let noticedTimer = null;
   // Something dropped on the pet that it holds, waiting to hear what to do.
   let holdingItem = null;
   // Something is being dragged over the pet.
@@ -221,6 +224,8 @@
   // size. Rust holds the pet still while the smoke clears; each puff comes
   // with a take, so one that is told again is not played twice. A new kind
   // needs a class here and its keyframes in pet.css.
+  // Moving to another monitor or workspace has no puff: desktop switches
+  // are always seamless.
   const MAGIC_MS = { appear: 800, vanish: 900 };
   const stillMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let magicTake = 0;
@@ -234,6 +239,7 @@
     if (magic.take === magicTake) return;
     magicTake = magic.take;
     const vanish = magic.kind === "vanish";
+    const look = magic.kind;
     if (vanish) {
       vanished = true;
       panel.hidden = true;
@@ -253,25 +259,25 @@
     puff.style.setProperty("--puff", `${size}px`);
     puff.style.left = `${at.x}px`;
     puff.style.top = `${at.y - petHeight / 2}px`;
-    for (const kind of Object.keys(MAGIC_MS)) {
+    for (const kind of ["appear", "vanish"]) {
       puff.classList.remove(kind);
       pet.classList.remove(`magic-${kind}`);
     }
     // Restart the animations even when the same kind played last.
     void puff.offsetWidth;
     puff.hidden = false;
-    puff.classList.add(magic.kind);
-    pet.classList.add(`magic-${magic.kind}`);
+    puff.classList.add(look);
+    pet.classList.add(`magic-${look}`);
     clearTimeout(magicTimer);
     magicTimer = setTimeout(() => {
       puff.hidden = true;
-      puff.classList.remove(magic.kind);
+      puff.classList.remove(look);
       if (vanish) {
         gone = true;
         pet.hidden = true;
         call("pet_vanished");
       } else {
-        pet.classList.remove(`magic-${magic.kind}`);
+        pet.classList.remove(`magic-${look}`);
       }
     }, MAGIC_MS[magic.kind]);
   }
@@ -682,9 +688,9 @@
 
   // A question with Allow and Deny buttons. The text is set as text, never
   // as markup: it holds what the model asked for.
-  function askLine(id, text) {
+  function askLine(id, text, offer) {
     const item = addLine("ask", text);
-    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always }), offer));
     questions.set(id, item);
     logView.update();
   }
@@ -850,7 +856,7 @@
         // The pet stops and holds up the question: what it wants to use
         // and where that reaches. The chat has the same question in full.
         streaming = null;
-        askLine(event.id, event.text);
+        askLine(event.id, event.text, event.offer);
         window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
           call("answer", { id: event.id, allow, always }),
         );
@@ -877,6 +883,14 @@
         // Who answered and where it runs, under the reply.
         streaming = null;
         addLine(event.away ? "origin away" : "origin", event.by);
+        break;
+      case "noticed":
+        // A desktop notification came: a twitch of the ears and a glance,
+        // nothing more. What it said is not on the page.
+        noticedUntil = Date.now() + 1200;
+        clearTimeout(noticedTimer);
+        noticedTimer = setTimeout(drawFace, 1250);
+        drawFace();
         break;
       case "done":
         streaming = null;
@@ -918,11 +932,12 @@
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
       // Sweating, panting or wiping its brow while the computer works hard.
       const strain = view.strain ? ` strain-${view.strain}` : "";
+      const noticed = Date.now() < noticedUntil ? " noticed" : "";
       // A touch command it just felt, and where one put it away.
       const touched = view.touch ? ` touch-${view.touch}` : "";
       const parked = view.parked ? ` parked-${view.parked}` : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${touched}${parked} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
@@ -1303,6 +1318,7 @@
   muteButton.addEventListener("click", () => call("toggle_mute"));
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  document.getElementById("trust").addEventListener("click", () => call("open_trust", { view: "activity" }));
   document.getElementById("window").addEventListener("click", () => call("set_pet", { on: false }));
   document.getElementById("close").addEventListener("click", closeChat);
 

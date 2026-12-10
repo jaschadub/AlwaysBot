@@ -1,0 +1,760 @@
+//! "What do you know about me": everything AlwaysBot keeps about the user
+//! in one list, each item with where it came from, to change or delete.
+//!
+//! The items are the remembered facts, the journal (lessons, open items,
+//! topics and what it learned), the standing "always" and "never" answers
+//! for tools, and the location set in the settings. Deleting goes through
+//! [`crate::forgetting`] for facts, so every copy goes (saved messages,
+//! journal sentences, the notes mirror, the activity log); a journal entry
+//! goes from the database and the notes journal alike. Changes and
+//! deletions are written to the activity log, by number only, never by
+//! their words.
+
+use chrono::{DateTime, Local, Utc};
+use serde::Serialize;
+
+use crate::activity::{self, AllowedBy, Entry, Kind as ActivityKind};
+use crate::approval::Standing;
+use crate::config::{Config, ConfigError};
+use crate::forgetting::{self, Target};
+use crate::journal::{self, Kind};
+use crate::memory::{Memory, MemoryError, Role};
+use crate::notes;
+use crate::paths::Paths;
+
+/// The longest text an item may be changed to.
+const MAX_TEXT: usize = 300;
+/// The longest quote of the message a fact came from.
+const QUOTE: usize = 80;
+
+#[derive(Debug, thiserror::Error)]
+pub enum KnownError {
+    #[error(transparent)]
+    Memory(#[from] MemoryError),
+    #[error(transparent)]
+    Config(#[from] ConfigError),
+    #[error("could not change {what}: {source}")]
+    Io {
+        what: String,
+        source: std::io::Error,
+    },
+    #[error("{0}")]
+    Refused(String),
+}
+
+/// Which list an item is in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    Fact,
+    Lesson,
+    Open,
+    Done,
+    Learned,
+    Topic,
+    Summary,
+    Standing,
+    Setting,
+}
+
+impl Group {
+    /// The heading the list goes under.
+    pub fn heading(self) -> &'static str {
+        match self {
+            Group::Fact => "Remembered facts",
+            Group::Lesson => "Journal: lessons",
+            Group::Open => "Journal: open items",
+            Group::Done => "Journal: done",
+            Group::Learned => "Journal: learned about you",
+            Group::Topic => "Journal: topics",
+            Group::Summary => "Journal: older summaries",
+            Group::Standing => "Standing answers for tools",
+            Group::Setting => "Set in settings",
+        }
+    }
+
+    /// The order of the lists.
+    pub const ALL: [Group; 9] = [
+        Group::Fact,
+        Group::Learned,
+        Group::Open,
+        Group::Lesson,
+        Group::Topic,
+        Group::Done,
+        Group::Summary,
+        Group::Standing,
+        Group::Setting,
+    ];
+
+    fn of(kind: Option<Kind>) -> Group {
+        match kind {
+            Some(Kind::Lesson) => Group::Lesson,
+            Some(Kind::Open) => Group::Open,
+            Some(Kind::Done) => Group::Done,
+            Some(Kind::Learned) => Group::Learned,
+            Some(Kind::Topic) => Group::Topic,
+            None => Group::Summary,
+        }
+    }
+}
+
+/// One thing kept about the user.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Item {
+    /// How to name it to [`edit`] and [`delete`]: `f12` (also just `12`)
+    /// for a fact, `j7` for a journal entry, `a:<tool>` for a standing
+    /// answer, `location`.
+    pub id: String,
+    pub group: Group,
+    pub heading: &'static str,
+    /// What is kept, as the bot sees it.
+    pub text: String,
+    /// Where it came from, in words: "from something you said out loud,
+    /// 2026-12-10 14:02".
+    pub source: String,
+    /// Other places a copy is kept, such as a notes file.
+    pub copies: Vec<String>,
+    /// What an edit takes: free text, or "always"/"never".
+    pub edit_hint: &'static str,
+}
+
+fn when(at: DateTime<Utc>) -> String {
+    at.with_timezone(&Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+fn quote(text: &str) -> String {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.chars().count() <= QUOTE {
+        text
+    } else {
+        let cut: String = text.chars().take(QUOTE - 1).collect();
+        format!("{}…", cut.trim_end())
+    }
+}
+
+/// Everything kept about the user, in [`Group::ALL`] order.
+pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Item>, KnownError> {
+    let mut items = Vec::new();
+    let writable: Vec<_> = config.memory.vaults.iter().filter(|v| v.write).collect();
+
+    for fact in memory.facts(usize::MAX)? {
+        let mut source = match (&fact.learned, fact.source) {
+            (None, None) => "before sources were kept".to_string(),
+            (learned, source) => {
+                let mut words = learned
+                    .as_ref()
+                    .map_or("from a conversation".to_string(), |l| l.words());
+                if let Some(Some(turn)) = source.map(|id| memory.turn(id).ok().flatten()) {
+                    if turn.role == Role::User && turn.text != crate::memory::REDACTED {
+                        words.push_str(&format!(": “{}”", quote(&turn.text)));
+                    }
+                }
+                words
+            }
+        };
+        source.push_str(&format!(", saved {}", when(fact.at)));
+        if let Some(edited) = fact.edited {
+            source.push_str(&format!(", changed by you {}", when(edited)));
+        }
+        let copies = writable
+            .iter()
+            .filter(|vault| notes::mirror_has_fact(vault, &fact.text))
+            .map(|vault| notes::mirror_file(vault).display().to_string())
+            .collect();
+        items.push(Item {
+            id: format!("f{}", fact.id),
+            group: Group::Fact,
+            heading: Group::Fact.heading(),
+            text: fact.text,
+            source,
+            copies,
+            edit_hint: "text",
+        });
+    }
+
+    let journal_copies: Vec<String> = writable
+        .iter()
+        .map(|vault| {
+            vault
+                .path
+                .join(notes::BOT_FOLDER)
+                .join("Journal")
+                .display()
+                .to_string()
+        })
+        .collect();
+    for entry in memory.stored_summaries()? {
+        let split = journal::split(&entry.text);
+        let group = Group::of(split.map(|(kind, _)| kind));
+        let source = if split.is_some() {
+            format!(
+                "written in the journal after a conversation, {}",
+                when(entry.at)
+            )
+        } else {
+            format!(
+                "a summary of a conversation by an older version, {}",
+                when(entry.at)
+            )
+        };
+        items.push(Item {
+            id: format!("j{}", entry.id),
+            group,
+            heading: group.heading(),
+            text: split.map_or(entry.text.clone(), |(_, text)| text.to_string()),
+            source,
+            copies: journal_copies.clone(),
+            edit_hint: "text",
+        });
+    }
+
+    let standing = Standing::load(&paths.standing_answers());
+    for (tool, allow) in &standing.tools {
+        let said = if *allow { "always" } else { "never" };
+        let source = match standing
+            .since
+            .get(tool)
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        {
+            Some(at) => format!(
+                "you said “{said}” when asked about {tool}, {}",
+                when(at.with_timezone(&Utc))
+            ),
+            None => "before sources were kept".to_string(),
+        };
+        items.push(Item {
+            id: format!("a:{tool}"),
+            group: Group::Standing,
+            heading: Group::Standing.heading(),
+            text: if *allow {
+                format!("{tool}: always runs without asking")
+            } else {
+                format!("{tool}: always turned down without asking")
+            },
+            source,
+            copies: vec![paths.standing_answers().display().to_string()],
+            edit_hint: "always-never",
+        });
+    }
+
+    if !config.bot.location.trim().is_empty() {
+        items.push(Item {
+            id: "location".to_string(),
+            group: Group::Setting,
+            heading: Group::Setting.heading(),
+            text: format!("Where you are: {}", config.bot.location),
+            source: "set by you in the settings (“Where you are”); sent with every message"
+                .to_string(),
+            copies: vec![paths.config().display().to_string()],
+            edit_hint: "text",
+        });
+    }
+
+    items.sort_by_key(|item| Group::ALL.iter().position(|g| *g == item.group));
+    Ok(items)
+}
+
+/// What an id names.
+enum Id<'a> {
+    Fact(i64),
+    Journal(i64),
+    Standing(&'a str),
+    Location,
+}
+
+fn parse_id(id: &str) -> Result<Id<'_>, KnownError> {
+    let id = id.trim();
+    let number = |text: &str| text.parse::<i64>().ok();
+    let found = if let Some(n) = number(id) {
+        Some(Id::Fact(n))
+    } else if let Some(n) = id.strip_prefix('f').and_then(number) {
+        Some(Id::Fact(n))
+    } else if let Some(n) = id.strip_prefix('j').and_then(number) {
+        Some(Id::Journal(n))
+    } else if let Some(tool) = id.strip_prefix("a:").filter(|t| !t.is_empty()) {
+        Some(Id::Standing(tool))
+    } else if id == "location" {
+        Some(Id::Location)
+    } else {
+        None
+    };
+    found.ok_or_else(|| {
+        KnownError::Refused(format!(
+            "“{id}” names nothing; use a number from `alwaysbot memory show` (12, j7, \
+             a:weather or location)"
+        ))
+    })
+}
+
+/// New words for an item: one line, not empty, not too long.
+fn checked(text: &str) -> Result<String, KnownError> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        return Err(KnownError::Refused(
+            "the new text is empty; to remove it, delete it instead".to_string(),
+        ));
+    }
+    if text.chars().count() > MAX_TEXT {
+        return Err(KnownError::Refused(format!(
+            "keep it under {MAX_TEXT} characters"
+        )));
+    }
+    Ok(text)
+}
+
+fn logged(paths: &Paths, what: &str, id: &str) {
+    activity::record(
+        paths,
+        Entry::new(ActivityKind::Memory, what)
+            .target(id.to_string())
+            .allowed_by(AllowedBy::YouAsked),
+    );
+}
+
+fn io(what: &str) -> impl FnOnce(std::io::Error) -> KnownError + '_ {
+    move |source| KnownError::Io {
+        what: what.to_string(),
+        source,
+    }
+}
+
+/// Changes an item's words (for a standing answer: "always" or "never").
+/// Copies in a writable notes folder change with it. Returns a line saying
+/// what changed.
+pub fn edit(
+    memory: &Memory,
+    paths: &Paths,
+    config: &Config,
+    id: &str,
+    text: &str,
+) -> Result<String, KnownError> {
+    let writable = || config.memory.vaults.iter().filter(|v| v.write);
+    match parse_id(id)? {
+        Id::Fact(n) => {
+            let text = checked(text)?;
+            let fact = memory
+                .fact(n)?
+                .ok_or_else(|| KnownError::Refused(format!("there is no fact number {n}")))?;
+            let taken = memory
+                .facts(usize::MAX)?
+                .iter()
+                .any(|f| f.id != n && f.text.eq_ignore_ascii_case(&text));
+            if taken {
+                return Err(KnownError::Refused(format!(
+                    "“{text}” is already remembered"
+                )));
+            }
+            memory.edit_fact(n, &text)?;
+            let today = Local::now().date_naive();
+            for vault in writable() {
+                if notes::remove_fact(vault, &fact.text).unwrap_or(false) {
+                    notes::write_fact(vault, &text, today).map_err(io("the notes mirror"))?;
+                }
+            }
+            logged(paths, "changed a remembered fact", &format!("fact {n}"));
+            Ok(format!("fact {n} now reads “{text}”"))
+        }
+        Id::Journal(n) => {
+            let text = checked(text)?;
+            let entry = memory
+                .stored_summaries()?
+                .into_iter()
+                .find(|e| e.id == n)
+                .ok_or_else(|| KnownError::Refused(format!("there is no journal entry j{n}")))?;
+            // The label stays: an edited lesson is still a lesson.
+            let new = match journal::split(&entry.text) {
+                Some((kind, _)) if journal::split(&text).is_none() => {
+                    format!("{}: {text}", kind.label())
+                }
+                _ => text,
+            };
+            memory.replace_summary(n, Some(&new))?;
+            let old = entry.text.clone();
+            for vault in writable() {
+                notes::rewrite_journal(vault, true, |line| {
+                    (line == old).then(|| Some(new.clone()))
+                })
+                .map_err(io("the notes journal"))?;
+            }
+            logged(
+                paths,
+                "changed a journal entry",
+                &format!("journal entry {n}"),
+            );
+            Ok(format!("journal entry j{n} now reads “{new}”"))
+        }
+        Id::Standing(tool) => {
+            let allow = match text.trim().to_lowercase().as_str() {
+                "always" | "yes" | "allow" => true,
+                "never" | "no" | "deny" => false,
+                _ => {
+                    return Err(KnownError::Refused(
+                        "a standing answer is “always” or “never”; delete it to be asked again"
+                            .to_string(),
+                    ))
+                }
+            };
+            let path = paths.standing_answers();
+            let mut standing = Standing::load(&path);
+            if standing.get(tool).is_none() {
+                return Err(KnownError::Refused(format!(
+                    "there is no standing answer for {tool}"
+                )));
+            }
+            standing.set(tool, allow);
+            standing.save(&path).map_err(io("the standing answers"))?;
+            logged(paths, "changed a standing answer", tool);
+            Ok(format!(
+                "{tool} is now {}",
+                if allow {
+                    "always allowed"
+                } else {
+                    "always turned down"
+                }
+            ))
+        }
+        Id::Location => {
+            let text = checked(text)?;
+            set_location(paths, &text)?;
+            logged(paths, "changed where you are", "location");
+            Ok(format!("where you are is now “{text}”"))
+        }
+    }
+}
+
+fn set_location(paths: &Paths, place: &str) -> Result<(), KnownError> {
+    let path = paths.config();
+    let mut config = Config::load(&path)?;
+    config.bot.location = place.to_string();
+    config.save(&path)?;
+    Ok(())
+}
+
+/// Deletes an item and every copy of it. Returns a line saying what went.
+pub fn delete(
+    memory: &Memory,
+    paths: &Paths,
+    config: &Config,
+    id: &str,
+) -> Result<String, KnownError> {
+    match parse_id(id)? {
+        Id::Fact(n) => {
+            let report = forgetting::forget(memory, &config.memory.vaults, Target::Fact(n), true)?;
+            if report.facts.is_empty() {
+                return Err(KnownError::Refused(format!("there is no fact number {n}")));
+            }
+            logged(paths, "deleted a remembered fact", &format!("fact {n}"));
+            Ok(report.describe())
+        }
+        Id::Journal(n) => {
+            let entry = memory
+                .stored_summaries()?
+                .into_iter()
+                .find(|e| e.id == n)
+                .ok_or_else(|| KnownError::Refused(format!("there is no journal entry j{n}")))?;
+            memory.replace_summary(n, None)?;
+            let mut lines = 0;
+            for vault in config.memory.vaults.iter().filter(|v| v.write) {
+                let changed = notes::rewrite_journal(vault, true, |line| {
+                    (line == entry.text).then_some(None)
+                })
+                .map_err(io("the notes journal"))?;
+                lines += changed.iter().map(|(_, n)| n).sum::<usize>();
+            }
+            logged(
+                paths,
+                "deleted a journal entry",
+                &format!("journal entry {n}"),
+            );
+            Ok(if lines > 0 {
+                format!("deleted journal entry j{n}, and its line in your notes' AlwaysBot folder")
+            } else {
+                format!("deleted journal entry j{n}")
+            })
+        }
+        Id::Standing(tool) => {
+            let path = paths.standing_answers();
+            let mut standing = Standing::load(&path);
+            if !standing.forget(tool) {
+                return Err(KnownError::Refused(format!(
+                    "there is no standing answer for {tool}"
+                )));
+            }
+            standing.save(&path).map_err(io("the standing answers"))?;
+            logged(paths, "deleted a standing answer", tool);
+            Ok(format!(
+                "deleted the standing answer for {tool}; I will ask again"
+            ))
+        }
+        Id::Location => {
+            set_location(paths, "")?;
+            logged(paths, "deleted where you are", "location");
+            Ok("deleted where you are; it is no longer sent with your messages".to_string())
+        }
+    }
+}
+
+/// The whole list as plain text, for `alwaysbot memory show`.
+pub fn render(items: &[Item]) -> String {
+    if items.is_empty() {
+        return "Nothing is kept about you.\n".to_string();
+    }
+    let mut out = String::new();
+    let mut heading = "";
+    for item in items {
+        if item.heading != heading {
+            heading = item.heading;
+            out.push_str(&format!("\n{heading}:\n"));
+        }
+        out.push_str(&format!("  {:>6}  {}\n", item.id, item.text));
+        out.push_str(&format!("          {}\n", item.source));
+        for copy in &item.copies {
+            out.push_str(&format!("          also in {copy}\n"));
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::memory::Learned;
+    use crate::notes::Vault;
+
+    struct Home {
+        dir: tempfile::TempDir,
+        paths: Paths,
+        memory: Memory,
+        config: Config,
+    }
+
+    fn home() -> Home {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("bot"),
+        };
+        let memory = Memory::open(&paths.memory()).unwrap();
+        let mut config = Config::default();
+        config.memory.vaults = vec![Vault {
+            path: dir.path().join("notes"),
+            write: true,
+        }];
+        Home {
+            dir,
+            paths,
+            memory,
+            config,
+        }
+    }
+
+    #[test]
+    fn everything_kept_is_listed_with_its_source() {
+        let h = home();
+        let said = h
+            .memory
+            .add_turn("s1", Role::User, "I take my coffee black")
+            .unwrap();
+        h.memory.set_learning(Learned::Spoken);
+        h.memory.remember_from("takes coffee black", said).unwrap();
+        h.memory
+            .remember_as("reads sci-fi", None, &Learned::File("books.txt".into()))
+            .unwrap();
+        h.memory.remember("old fact").unwrap();
+        h.memory
+            .add_summary("s0", "Lesson: Say when unsure.")
+            .unwrap();
+        h.memory.add_summary("s0", "We met.").unwrap();
+        let mut standing = Standing::default();
+        standing.set("weather", true);
+        standing.tools.insert("set_light".into(), false);
+        standing.save(&h.paths.standing_answers()).unwrap();
+        let mut config = h.config.clone();
+        config.bot.location = "Lisbon".into();
+
+        let items = gather(&h.memory, &h.paths, &config).unwrap();
+        let find = |id: &str| items.iter().find(|i| i.id == id).unwrap();
+        let coffee = items
+            .iter()
+            .find(|i| i.text == "takes coffee black")
+            .unwrap();
+        assert!(
+            coffee
+                .source
+                .starts_with("from something you said out loud: “I take my coffee black”"),
+            "{}",
+            coffee.source
+        );
+        let scifi = items.iter().find(|i| i.text == "reads sci-fi").unwrap();
+        assert!(scifi.source.contains("books.txt"));
+        let old = items.iter().find(|i| i.text == "old fact").unwrap();
+        assert!(old.source.starts_with("before sources were kept"));
+        let lesson = items.iter().find(|i| i.group == Group::Lesson).unwrap();
+        assert_eq!(lesson.text, "Say when unsure.");
+        assert!(items
+            .iter()
+            .any(|i| i.group == Group::Summary && i.text == "We met."));
+        assert!(find("a:weather").source.contains("you said “always”"));
+        assert_eq!(find("a:set_light").source, "before sources were kept");
+        assert!(find("location").text.contains("Lisbon"));
+        // Facts come first.
+        assert_eq!(items[0].group, Group::Fact);
+        assert!(render(&items).contains("Remembered facts:"));
+    }
+
+    #[test]
+    fn edits_change_every_copy_and_are_logged_without_their_words() {
+        let h = home();
+        h.memory.remember("has a cat").unwrap();
+        h.memory.remember("likes tea").unwrap();
+        let vault = &h.config.memory.vaults[0];
+        let today = Local::now().date_naive();
+        notes::write_fact(vault, "has a cat", today).unwrap();
+        h.memory.add_summary("s0", "Lesson: Ask first.").unwrap();
+        notes::write_summary(vault, "Lesson: Ask first.", today).unwrap();
+        let fact = h.memory.facts(5).unwrap()[0].id;
+        let entry = h.memory.stored_summaries().unwrap()[0].id;
+
+        edit(
+            &h.memory,
+            &h.paths,
+            &h.config,
+            &fact.to_string(),
+            "has two cats",
+        )
+        .unwrap();
+        assert_eq!(h.memory.fact(fact).unwrap().unwrap().text, "has two cats");
+        assert!(notes::mirror_has_fact(vault, "has two cats"));
+        assert!(!notes::mirror_has_fact(vault, "has a cat"));
+        assert!(edit(
+            &h.memory,
+            &h.paths,
+            &h.config,
+            &format!("f{fact}"),
+            "Likes Tea"
+        )
+        .is_err());
+        assert!(edit(&h.memory, &h.paths, &h.config, "f999", "x").is_err());
+        assert!(edit(&h.memory, &h.paths, &h.config, "f1", "  ").is_err());
+
+        edit(
+            &h.memory,
+            &h.paths,
+            &h.config,
+            &format!("j{entry}"),
+            "Check twice.",
+        )
+        .unwrap();
+        assert_eq!(h.memory.summaries(5).unwrap(), ["Lesson: Check twice."]);
+        let journal = std::fs::read_to_string(
+            vault
+                .path
+                .join("AlwaysBot/Journal")
+                .join(format!("{today}.md")),
+        )
+        .unwrap();
+        assert!(journal.contains("- Lesson: Check twice."), "{journal}");
+
+        let log = activity::recent(&h.paths, 10);
+        assert_eq!(log.len(), 2);
+        assert!(log.iter().all(|r| r.entry.kind == ActivityKind::Memory));
+        assert!(!log
+            .iter()
+            .any(|r| r.line().contains("cats") || r.line().contains("twice")));
+        drop(h.dir);
+    }
+
+    #[test]
+    fn deleting_removes_every_copy() {
+        let h = home();
+        let said = h
+            .memory
+            .add_turn("s1", Role::User, "my dog is called Rex")
+            .unwrap();
+        h.memory.add_turn("s1", Role::Bot, "Hi Rex!").unwrap();
+        h.memory.remember_from("dog is called Rex", said).unwrap();
+        let vault = &h.config.memory.vaults[0];
+        let today = Local::now().date_naive();
+        notes::write_fact(vault, "dog is called Rex", today).unwrap();
+        h.memory
+            .add_summary("s0", "Topic: Training Rex the dog.")
+            .unwrap();
+        notes::write_summary(vault, "Topic: Training Rex the dog.", today).unwrap();
+        activity::record(
+            &h.paths,
+            Entry::new(ActivityKind::Reminder, "set a reminder").target("walk Rex the dog"),
+        );
+        let mut standing = Standing::default();
+        standing.set("weather", true);
+        standing.save(&h.paths.standing_answers()).unwrap();
+
+        let fact = h.memory.facts(5).unwrap()[0].id;
+        let said = delete(&h.memory, &h.paths, &h.config, &fact.to_string()).unwrap();
+        assert!(said.starts_with("forgot"), "{said}");
+        assert!(h.memory.facts(5).unwrap().is_empty());
+        assert!(!notes::mirror_has_fact(vault, "dog is called Rex"));
+        assert!(h
+            .memory
+            .stored_turns()
+            .unwrap()
+            .iter()
+            .all(|t| !t.turn.text.contains("Rex")));
+        // The journal sentence and the reminder's words in the log went too.
+        assert!(h.memory.summaries(5).unwrap().is_empty());
+        assert!(!activity::read_in(&h.paths.home)
+            .iter()
+            .any(|r| r.line().contains("Rex")));
+
+        h.memory.add_summary("s0", "Open: Call the vet.").unwrap();
+        notes::write_summary(vault, "Open: Call the vet.", today).unwrap();
+        let entry = h.memory.stored_summaries().unwrap()[0].id;
+        delete(&h.memory, &h.paths, &h.config, &format!("j{entry}")).unwrap();
+        assert!(h.memory.stored_summaries().unwrap().is_empty());
+        let journal = std::fs::read_to_string(
+            vault
+                .path
+                .join("AlwaysBot/Journal")
+                .join(format!("{today}.md")),
+        )
+        .unwrap();
+        assert!(!journal.contains("vet"), "{journal}");
+
+        delete(&h.memory, &h.paths, &h.config, "a:weather").unwrap();
+        assert_eq!(
+            Standing::load(&h.paths.standing_answers()).get("weather"),
+            None
+        );
+        assert!(delete(&h.memory, &h.paths, &h.config, "a:weather").is_err());
+        assert!(delete(&h.memory, &h.paths, &h.config, "nonsense").is_err());
+    }
+
+    #[test]
+    fn location_can_be_changed_and_deleted() {
+        let h = home();
+        let mut config = h.config.clone();
+        config.bot.location = "Lisbon".into();
+        config.save(&h.paths.config()).unwrap();
+        edit(&h.memory, &h.paths, &config, "location", "Porto").unwrap();
+        assert_eq!(
+            Config::load(&h.paths.config()).unwrap().bot.location,
+            "Porto"
+        );
+        delete(&h.memory, &h.paths, &config, "location").unwrap();
+        assert_eq!(Config::load(&h.paths.config()).unwrap().bot.location, "");
+    }
+
+    #[test]
+    fn standing_answers_switch_between_always_and_never() {
+        let h = home();
+        let mut standing = Standing::default();
+        standing.set("weather", true);
+        standing.save(&h.paths.standing_answers()).unwrap();
+        edit(&h.memory, &h.paths, &h.config, "a:weather", "never").unwrap();
+        assert_eq!(
+            Standing::load(&h.paths.standing_answers()).get("weather"),
+            Some(false)
+        );
+        assert!(edit(&h.memory, &h.paths, &h.config, "a:weather", "maybe").is_err());
+    }
+}

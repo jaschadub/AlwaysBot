@@ -71,9 +71,24 @@ impl DirectBrain {
             };
             messages.push(json!({"role": role, "content": turn.text}));
         }
-        messages.push(json!({"role": "user", "content": request.user}));
+        if request.images.is_empty() {
+            messages.push(json!({"role": "user", "content": request.user}));
+        } else {
+            // OpenAI-style content parts; Ollama's compatible endpoint
+            // takes the same.
+            let mut parts = vec![json!({"type": "text", "text": request.user})];
+            for image in &request.images {
+                parts.push(json!({"type": "image_url", "image_url": {"url": image.data_url()}}));
+            }
+            messages.push(json!({"role": "user", "content": parts}));
+        }
+        let model = request
+            .vision_model
+            .as_deref()
+            .filter(|model| !request.images.is_empty() && !model.trim().is_empty())
+            .unwrap_or(&self.model);
         let mut body = json!({
-            "model": self.model,
+            "model": model,
             "messages": messages,
             "stream": true,
         });
@@ -184,6 +199,31 @@ pub async fn model_status(config: &DirectConfig) -> ModelStatus {
     } else {
         ModelStatus::Missing { available }
     }
+}
+
+/// Whether `model` on the `direct` brain's server takes pictures. Ollama
+/// says so itself (`/api/show`, "vision" among its capabilities); for other
+/// servers, or when Ollama does not answer, the model's name decides
+/// (`alwaysbot_core::screenshot::likely_vision`).
+pub async fn sees_images(config: &DirectConfig, model: &str) -> bool {
+    let base = config.base_url.trim_end_matches('/');
+    let root = base.strip_suffix("/v1").unwrap_or(base);
+    let asked = reqwest::Client::new()
+        .post(format!("{root}/api/show"))
+        .timeout(Duration::from_secs(5))
+        .json(&json!({"model": model}))
+        .send()
+        .await;
+    if let Ok(response) = asked {
+        if response.status().is_success() {
+            if let Ok(shown) = response.json::<Value>().await {
+                if let Some(capabilities) = shown["capabilities"].as_array() {
+                    return capabilities.iter().any(|c| c.as_str() == Some("vision"));
+                }
+            }
+        }
+    }
+    alwaysbot_core::screenshot::likely_vision(model)
 }
 
 pub(crate) use alwaysbot_core::endpoints::same_model;
@@ -331,6 +371,75 @@ mod tests {
             .unwrap_err();
         assert!(matches!(error, BrainError::Failed { .. }));
         assert!(error.to_string().contains("model not found"));
+    }
+
+    #[test]
+    fn pictures_go_as_content_parts_to_the_vision_model() {
+        let brain = brain("http://127.0.0.1:1/v1".to_string());
+        let plain = brain.body(&request());
+        assert_eq!(plain["model"], "test-model");
+        assert_eq!(plain["messages"][2]["content"], "hi");
+        let seeing = BrainRequest {
+            images: vec![crate::Image {
+                mime: "image/png".to_string(),
+                base64: "iVBORw==".to_string(),
+            }],
+            vision_model: Some("llava:13b".to_string()),
+            ..request()
+        };
+        let body = brain.body(&seeing);
+        assert_eq!(body["model"], "llava:13b");
+        assert_eq!(
+            body["messages"][2]["content"],
+            json!([
+                {"type": "text", "text": "hi"},
+                {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw=="}},
+            ])
+        );
+        // The earlier messages stay text.
+        assert_eq!(body["messages"][1]["content"], "earlier");
+        // A vision model is only for requests with pictures.
+        let no_pictures = BrainRequest {
+            vision_model: Some("llava:13b".to_string()),
+            ..request()
+        };
+        assert_eq!(brain.body(&no_pictures)["model"], "test-model");
+    }
+
+    #[tokio::test]
+    async fn ollama_says_whether_a_model_sees() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .and(body_partial_json(json!({"model": "seeing"})))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"capabilities": ["completion", "vision"]})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/show"))
+            .and(body_partial_json(json!({"model": "gemma4:12b"})))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"capabilities": ["completion"]})),
+            )
+            .mount(&server)
+            .await;
+        let config = DirectConfig {
+            base_url: format!("{}/v1", server.uri()),
+            ..DirectConfig::default()
+        };
+        assert!(sees_images(&config, "seeing").await);
+        // Ollama's word beats the name.
+        assert!(!sees_images(&config, "gemma4:12b").await);
+        // No answer: the name decides.
+        let gone = DirectConfig {
+            base_url: "http://127.0.0.1:1/v1".to_string(),
+            ..DirectConfig::default()
+        };
+        assert!(sees_images(&gone, "llava:7b").await);
+        assert!(!sees_images(&gone, "qwen3:8b").await);
     }
 
     #[test]

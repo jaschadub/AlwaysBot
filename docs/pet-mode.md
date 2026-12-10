@@ -386,6 +386,36 @@ with `pet_music = false` and `pet_video = false`. How music and video are
 told apart, and what is read to find out, is in
 [the voice page](voice.md#music-and-video).
 
+## Notifications
+
+With **Notice desktop notifications** on (Privacy tab, off by default), the
+pet twitches its ears and glances up when a desktop notification comes,
+without a word. "What was that?" reads the newest one; while you are busy
+they are held and come as one envelope later. See
+[Clipboard, screen and notifications](context.md#noticing-notifications).
+## Monitors and workspaces
+
+On Hyprland the pet can follow you between monitors and keep to one
+workspace. Set it under "Where it lives" on the settings window's Pet tab,
+or under `[pet]` in the configuration:
+
+| Setting | What it does |
+|---|---|
+| `monitor = "follow"` (the default) | It lives on the monitor you work on, the one with the focused window and the pointer. Switch to another monitor and it is simply there, standing on its floor: no animation and no wait, so desktop switches stay seamless. It does not move while you talk to it, carry it or it answers; it goes as soon as that is over. |
+| `monitor = "primary"` | It stays on Hyprland's first monitor. |
+| `monitor = "DP-1"` | It stays on that monitor (`hyprctl monitors` lists the names). While that monitor is unplugged it stays where it is, and goes back when it is plugged in again. |
+| `workspace = "follow"` (the default) | It shows on whichever workspace you switch to, as before. |
+| `workspace = "stay"` | It lives on the workspace it started on and keeps out of sight while another workspace is shown on its monitor. Move that workspace to another monitor and the pet goes along. |
+
+When its monitor is unplugged, the pet goes at once to one that is there.
+Moving between monitors and workspaces never plays a puff of smoke or any
+other animation. Turning pet mode off and on again starts it on the
+monitor and workspace you are on now.
+
+Elsewhere (Sway, KDE Plasma, X11) the pet stays on the monitor the desktop
+put it on when it started, and shows on every workspace there; these two
+settings change nothing.
+
 ## Setting it up on Ubuntu with Hyprland
 
 ```sh

@@ -28,6 +28,10 @@ pub struct Settings {
     pub location: String,
     /// Keep listening after a reply.
     pub follow_up: bool,
+    /// How long it listens after a spoken reply, in seconds; 0 for not at
+    /// all.
+    #[serde(default = "usual_follow_up")]
+    pub follow_up_seconds: f32,
     pub brain: String,
     /// The brain to try when the main one is not running; empty for none.
     pub fallback: String,
@@ -71,6 +75,12 @@ pub struct Settings {
     pub microphone: String,
     pub speakers: String,
     pub language: String,
+    /// A second language the user speaks; empty for none.
+    #[serde(default)]
+    pub second_language: String,
+    /// The Piper voice for the second language; empty for the usual voice.
+    #[serde(default)]
+    pub second_voice: String,
     pub wake_threshold: f32,
     /// How long a pause ends what the user says, in seconds.
     pub pause_seconds: f32,
@@ -150,6 +160,58 @@ pub struct Settings {
     /// The chat's accent: a preset's name or `character`.
     #[serde(default = "character_accent")]
     pub accent: String,
+    /// Clipboard help ("explain what I copied"); it asks before reading.
+    #[serde(default = "on")]
+    pub clipboard_help: bool,
+    /// Screenshot questions ("what is this error?"); each one asks first.
+    #[serde(default = "on")]
+    pub screen_questions: bool,
+    /// A model for pictures on the direct brain's server; empty for its
+    /// own.
+    #[serde(default)]
+    pub vision_model: String,
+    /// Notice desktop notifications.
+    #[serde(default)]
+    pub notifications: bool,
+    /// Programs whose notifications are never looked at, comma separated.
+    #[serde(default)]
+    pub notification_ignore: String,
+    /// Which monitor the pet lives on: `follow`, `primary` or a name.
+    #[serde(default = "follow")]
+    pub pet_monitor: String,
+    /// `follow` (every workspace) or `stay` (one workspace).
+    #[serde(default = "follow")]
+    pub pet_workspace: String,
+    /// Look for a newer release once a day.
+    #[serde(default = "on")]
+    pub updates_check: bool,
+    /// `beta` or `stable`.
+    #[serde(default = "usual_channel")]
+    pub updates_channel: String,
+    /// The morning brief (`[brief]`): on, when, which days (comma
+    /// separated), what goes in, and the place for the weather.
+    #[serde(default)]
+    pub brief_enabled: bool,
+    #[serde(default = "brief_time")]
+    pub brief_time: String,
+    #[serde(default = "brief_days")]
+    pub brief_days: String,
+    #[serde(default = "on")]
+    pub brief_calendar: bool,
+    #[serde(default = "on")]
+    pub brief_weather: bool,
+    #[serde(default = "on")]
+    pub brief_reminders: bool,
+    #[serde(default = "on")]
+    pub brief_mail: bool,
+    #[serde(default)]
+    pub brief_location: String,
+    /// The tools of programs on this computer (MCP) that list today's
+    /// events and unread mail, by name; empty for none.
+    #[serde(default)]
+    pub brief_calendar_tool: String,
+    #[serde(default)]
+    pub brief_mail_tool: String,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -159,6 +221,16 @@ pub struct Settings {
     /// configuration file.
     #[serde(default)]
     pub autostart: bool,
+}
+
+fn brief_time() -> String {
+    alwaysbot_core::brief::BriefConfig::default().time
+}
+
+fn brief_days() -> String {
+    alwaysbot_core::brief::BriefConfig::default()
+        .days
+        .join(", ")
 }
 
 fn system() -> String {
@@ -175,6 +247,22 @@ fn character_accent() -> String {
 
 fn on() -> bool {
     true
+}
+
+fn usual_follow_up() -> f32 {
+    alwaysbot_core::config::VoiceConfig::default().follow_up_seconds
+}
+
+/// The longest follow-up window the settings window offers.
+const MAX_FOLLOW_UP_SECONDS: f32 = 30.0;
+fn follow() -> String {
+    "follow".to_string()
+}
+
+fn usual_channel() -> String {
+    alwaysbot_core::update::Channel::default()
+        .as_str()
+        .to_string()
 }
 
 fn usual_liveliness() -> u8 {
@@ -269,6 +357,11 @@ pub struct Choices {
     /// by the system default on saving, and why.
     pub device_notice: Option<String>,
     pub languages: Vec<Choice>,
+    /// The second language: none, or one of the languages.
+    pub second_languages: Vec<Choice>,
+    /// Piper voices for the second language; the first entry is the usual
+    /// voice.
+    pub second_voices: Vec<Choice>,
     /// The permissions presets; empty when there is no Symbiont project.
     pub permissions: Vec<Choice>,
     /// The character packs: built-in ones, then the user's.
@@ -534,6 +627,28 @@ fn language_choices(current: &str) -> Vec<Choice> {
     with_current(choices, current, || current.to_string())
 }
 
+fn second_language_choices(current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", "None")];
+    choices.extend(
+        language_choices(current)
+            .into_iter()
+            .filter(|c| !c.value.is_empty()),
+    );
+    choices
+}
+
+/// Voices for the second language: the usual one, then each Piper voice
+/// found, by its file name so the configuration stays short.
+fn second_voice_choices(found: Vec<PathBuf>, current: &str) -> Vec<Choice> {
+    let mut choices = vec![Choice::new("", "The usual voice")];
+    for file in found {
+        if let Some(name) = file.file_name() {
+            choices.push(Choice::new(name.to_string_lossy(), piper_label(&file)));
+        }
+    }
+    with_current(choices, current, || piper_label(Path::new(current)))
+}
+
 fn permission_choices(project: &Path) -> Vec<Choice> {
     if !project.join("symbiont.toml").exists() {
         return Vec::new();
@@ -780,6 +895,15 @@ impl Choices {
                 .and_then(|server| card_notice(server, voice)),
             sound_server: devices.sound_server,
             languages: language_choices(&voice.language),
+            second_languages: second_language_choices(&voice.second_language),
+            second_voices: second_voice_choices(
+                onnx_files(&paths.home.join("models")),
+                &voice
+                    .second_voice
+                    .as_ref()
+                    .map(|path| path.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            ),
             permissions: permission_choices(&paths.symbiont()),
             characters: characters.choices,
             character_details: characters.details,
@@ -846,6 +970,7 @@ impl Settings {
             easter_eggs: config.bot.easter_eggs,
             location: config.bot.location.clone(),
             follow_up: config.bot.follow_up,
+            follow_up_seconds: config.voice.follow_up_seconds,
             brain: match (config.brain.kind, config.brain.direct_target()) {
                 (BrainKind::Direct, DirectTarget::MyServer) => MY_SERVER.to_string(),
                 (BrainKind::Direct, DirectTarget::Agent(preset)) => preset.as_str().to_string(),
@@ -877,6 +1002,13 @@ impl Settings {
             microphone: config.voice.input_device.clone().unwrap_or_default(),
             speakers: config.voice.output_device.clone().unwrap_or_default(),
             language: config.voice.language.clone(),
+            second_language: config.voice.second_language.clone(),
+            second_voice: config
+                .voice
+                .second_voice
+                .as_ref()
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             wake_threshold: config.voice.wake_threshold,
             pause_seconds: config.voice.silence_seconds,
             quick_finish: config.voice.quick_finish,
@@ -907,6 +1039,25 @@ impl Settings {
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
+            clipboard_help: config.clipboard.enabled,
+            screen_questions: config.screenshot.enabled,
+            vision_model: config.screenshot.vision_model.clone(),
+            notifications: config.notifications.enabled,
+            notification_ignore: config.notifications.ignore.join(", "),
+            pet_monitor: config.pet.monitor.clone(),
+            pet_workspace: config.pet.workspace.as_str().to_string(),
+            updates_check: config.updates.check,
+            updates_channel: config.updates.channel.as_str().to_string(),
+            brief_enabled: config.brief.enabled,
+            brief_time: config.brief.time.clone(),
+            brief_days: config.brief.days.join(", "),
+            brief_calendar: config.brief.sources.calendar,
+            brief_weather: config.brief.sources.weather,
+            brief_reminders: config.brief.sources.reminders,
+            brief_mail: config.brief.sources.mail,
+            brief_location: config.brief.location.clone(),
+            brief_calendar_tool: config.brief.calendar_tool.clone(),
+            brief_mail_tool: config.brief.mail_tool.clone(),
             permissions: String::new(),
             autostart: false,
         }
@@ -1006,11 +1157,28 @@ impl Settings {
             return Err("the language is empty; use a code such as en".to_string());
         }
         next.voice.language = language.to_string();
+        let second = self.second_language.trim();
+        if !second.is_empty() && !alwaysbot_core::languages::code_ok(second) {
+            return Err(format!("'{second}' is not a language code such as de"));
+        }
+        // The same language twice is no second language.
+        next.voice.second_language = if second == language {
+            String::new()
+        } else {
+            second.to_string()
+        };
+        next.voice.second_voice = chosen(&self.second_voice).map(PathBuf::from);
         next.voice.wake_threshold = self.wake_threshold;
         if !(0.3..=3.0).contains(&self.pause_seconds) {
             return Err("the pause before answering must be between 0.3 and 3 seconds".to_string());
         }
         next.voice.silence_seconds = self.pause_seconds;
+        if !(0.0..=MAX_FOLLOW_UP_SECONDS).contains(&self.follow_up_seconds) {
+            return Err(format!(
+                "listening after a reply must be between 0 and {MAX_FOLLOW_UP_SECONDS} seconds"
+            ));
+        }
+        next.voice.follow_up_seconds = self.follow_up_seconds;
         next.voice.quick_finish = self.quick_finish;
         next.voice.words = words_list(&self.hearing_words);
         next.voice.echo_cancel = self.echo_cancel;
@@ -1064,6 +1232,40 @@ impl Settings {
             return Err(format!("'{accent}' is not one of the accent colors"));
         }
         next.bot.accent = accent.to_string();
+
+        next.clipboard.enabled = self.clipboard_help;
+        next.screenshot.enabled = self.screen_questions;
+        let vision = self.vision_model.trim();
+        if vision.starts_with('-') || vision.chars().any(char::is_whitespace) {
+            return Err(format!("'{vision}' is not a model name"));
+        }
+        next.screenshot.vision_model = vision.to_string();
+        next.notifications.enabled = self.notifications;
+        next.notifications.ignore = words_list(&self.notification_ignore);
+        next.pet.monitor = match self.pet_monitor.trim() {
+            "" => "follow".to_string(),
+            monitor => monitor.to_string(),
+        };
+        next.pet.workspace = alwaysbot_core::placement::WorkspaceChoice::parse(&self.pet_workspace)
+            .ok_or_else(|| format!("'{}' is not follow or stay", self.pet_workspace))?;
+        next.updates.check = self.updates_check;
+        next.updates.channel = alwaysbot_core::update::Channel::parse(&self.updates_channel)
+            .ok_or_else(|| format!("'{}' is not beta or stable", self.updates_channel))?;
+        next.brief.enabled = self.brief_enabled;
+        next.brief.time = self.brief_time.trim().to_string();
+        next.brief.days = words_list(&self.brief_days)
+            .into_iter()
+            .map(|day| day.to_lowercase())
+            .collect();
+        next.brief.sources = alwaysbot_core::brief::BriefSources {
+            calendar: self.brief_calendar,
+            weather: self.brief_weather,
+            reminders: self.brief_reminders,
+            mail: self.brief_mail,
+        };
+        next.brief.location = self.brief_location.trim().to_string();
+        next.brief.calendar_tool = self.brief_calendar_tool.trim().to_string();
+        next.brief.mail_tool = self.brief_mail_tool.trim().to_string();
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -1200,6 +1402,54 @@ mod tests {
     }
 
     #[test]
+    fn what_the_bot_may_look_at_is_switched_here() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(settings.clipboard_help && settings.screen_questions);
+        assert!(
+            !settings.notifications,
+            "notifications are off unless turned on"
+        );
+        settings.notifications = true;
+        settings.notification_ignore = "Spotify, Steam ,".to_string();
+        settings.vision_model = " qwen2.5vl:7b ".to_string();
+        settings.clipboard_help = false;
+        settings.apply(&mut config).unwrap();
+        assert!(config.notifications.enabled);
+        assert_eq!(config.notifications.ignore, ["Spotify", "Steam"]);
+        assert_eq!(config.screenshot.vision_model, "qwen2.5vl:7b");
+        assert!(!config.clipboard.enabled);
+        settings.vision_model = "--help".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn the_pet_placement_and_updates_are_set() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(
+            (
+                settings.pet_monitor.as_str(),
+                settings.pet_workspace.as_str()
+            ),
+            ("follow", "follow")
+        );
+        settings.pet_monitor = "DP-2".to_string();
+        settings.pet_workspace = "stay".to_string();
+        settings.updates_check = false;
+        settings.updates_channel = "stable".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.pet.monitor, "DP-2");
+        assert_eq!(
+            config.pet.workspace,
+            alwaysbot_core::placement::WorkspaceChoice::Stay
+        );
+        assert!(!config.updates.check);
+        settings.pet_workspace = "sometimes".to_string();
+        assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
     fn the_brain_picker_offers_my_server_and_the_agents() {
         let brains = main_brains();
         assert!(brains.contains(&"direct"));
@@ -1264,6 +1514,30 @@ mod tests {
             "Ollama answers at http://gpu-box:11434/v1, 1 model. Answers will be labeled \"my server\"."
         );
         assert_eq!(found.models[0].label, "qwen3.8:27b (17.0 GB)");
+    }
+
+    #[test]
+    fn the_morning_brief_is_set_here() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert!(!settings.brief_enabled, "off unless turned on");
+        assert_eq!(settings.brief_days, "mon, tue, wed, thu, fri");
+        settings.brief_enabled = true;
+        settings.brief_time = " 07:15 ".to_string();
+        settings.brief_days = "Sat, sun".to_string();
+        settings.brief_mail = false;
+        settings.brief_location = "Porto".to_string();
+        settings.brief_mail_tool = " mcp_mail_list_unread ".to_string();
+        settings.apply(&mut config).unwrap();
+        assert!(config.brief.enabled && !config.brief.sources.mail);
+        assert_eq!(config.brief.time, "07:15");
+        assert_eq!(config.brief.days, ["sat", "sun"]);
+        assert_eq!(config.brief.location, "Porto");
+        assert_eq!(config.brief.mail_tool, "mcp_mail_list_unread");
+        assert_eq!(config.brief.calendar_tool, "");
+        settings.brief_time = "7 am".to_string();
+        assert!(settings.apply(&mut config).is_err());
+        assert_eq!(config.brief.time, "07:15", "a bad value changes nothing");
     }
 
     #[test]
@@ -1389,6 +1663,63 @@ mod tests {
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");
         assert_eq!(config.memory.history_turns, 3);
+    }
+
+    #[test]
+    fn the_follow_up_window_has_a_length_and_can_be_turned_off() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.follow_up_seconds, 8.0);
+        settings.follow_up_seconds = 12.0;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.follow_up_seconds, 12.0);
+        settings.follow_up_seconds = 0.0;
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.follow_up_seconds, 0.0);
+        for bad in [-1.0, 45.0, f32::NAN] {
+            settings.follow_up_seconds = bad;
+            let error = settings.apply(&mut config).unwrap_err();
+            assert!(error.contains("listening after a reply"), "{error}");
+        }
+        // A window from an older version, without the field, gets the usual.
+        let mut old = serde_json::to_value(Settings::from_config(&Config::default())).unwrap();
+        old.as_object_mut().unwrap().remove("follow_up_seconds");
+        let old: Settings = serde_json::from_value(old).unwrap();
+        assert_eq!(old.follow_up_seconds, 8.0);
+    }
+
+    #[test]
+    fn a_second_language_and_its_voice_are_saved() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.second_language, "");
+        settings.second_language = "de".to_string();
+        settings.second_voice = "de_DE-thorsten-medium.onnx".to_string();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.second_language, "de");
+        assert_eq!(
+            config.voice.second_voice,
+            Some(PathBuf::from("de_DE-thorsten-medium.onnx"))
+        );
+        assert_eq!(
+            Settings::from_config(&config).second_voice,
+            "de_DE-thorsten-medium.onnx"
+        );
+        // Back to one language.
+        settings.second_language = "en".to_string();
+        settings.second_voice = String::new();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.voice.second_language, "");
+        assert_eq!(config.voice.second_voice, None);
+        settings.second_language = "Deutsch".to_string();
+        assert!(settings.apply(&mut config).unwrap_err().contains("Deutsch"));
+
+        let voices = second_voice_choices(vec![PathBuf::from("/m/de_DE-thorsten-medium.onnx")], "");
+        assert_eq!(voices[0].value, "");
+        assert_eq!(voices[1].value, "de_DE-thorsten-medium.onnx");
+        let languages = second_language_choices("");
+        assert_eq!(languages[0].label, "None");
+        assert!(languages.iter().any(|c| c.value == "de"));
     }
 
     #[test]

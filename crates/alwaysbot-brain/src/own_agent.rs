@@ -55,6 +55,8 @@ impl OwnAgent {
             user: plain.user.clone(),
             question_only: None,
             self_report: plain.self_report,
+            // Pictures go only to the plain local model, never to an agent.
+            ..BrainRequest::default()
         })
     }
 }
@@ -142,6 +144,7 @@ mod tests {
                 ..Default::default()
             })),
             self_report: true,
+            ..Default::default()
         }
     }
 

@@ -77,6 +77,12 @@ pub struct WhisperTranscriber {
     /// Reused between requests: making one allocates the model's buffers.
     state: Option<WhisperState>,
     language: String,
+    /// The second language the user speaks; the two are told apart for
+    /// each utterance. Only with a model that knows more than English.
+    second_language: Option<String>,
+    /// The language the last utterance was recognized in, with a second
+    /// language set.
+    heard: Option<String>,
     threads: i32,
     options: WhisperOptions,
 }
@@ -139,6 +145,8 @@ impl WhisperTranscriber {
             context,
             state: None,
             language: language.to_string(),
+            second_language: None,
+            heard: None,
             threads,
             options,
         };
@@ -165,7 +173,46 @@ impl WhisperTranscriber {
             prompt: alwaysbot_core::hearing::prompt(config),
             ..WhisperOptions::default()
         };
-        Self::load_with(&paths.stt_model(config), &config.voice.language, options)
+        let mut transcriber =
+            Self::load_with(&paths.stt_model(config), &config.voice.language, options)?;
+        if let Some(pair) = alwaysbot_core::languages::Pair::from_config(&config.voice) {
+            if transcriber.context.is_multilingual() {
+                transcriber.second_language = Some(pair.second);
+            } else {
+                eprintln!(
+                    "The speech model {} knows only English, so voice.second_language is \
+                     ignored. Use a model without .en in its name (see docs/voice.md).",
+                    paths.stt_model(config).display()
+                );
+            }
+        }
+        Ok(transcriber)
+    }
+
+    /// Which of the two languages `samples` are in: Whisper's language
+    /// detection, with only the two languages counted. The first language
+    /// when detection fails.
+    fn detect(&mut self, samples: &[f32], second: &str) -> String {
+        let pair = alwaysbot_core::languages::Pair {
+            first: self.language.clone(),
+            second: second.to_string(),
+        };
+        let threads = usize::try_from(self.threads).unwrap_or(1).max(1);
+        let Some(state) = self.state.as_mut() else {
+            return pair.first;
+        };
+        let chances = match state
+            .pcm_to_mel(samples, threads)
+            .and_then(|()| state.lang_detect(0, threads))
+        {
+            Ok((_, chances)) => chances,
+            Err(_) => return pair.first,
+        };
+        let chance = |code: &str| {
+            let id = whisper_rs::get_lang_id(code)?;
+            chances.get(usize::try_from(id).ok()?).copied()
+        };
+        pair.pick(chance).to_string()
     }
 
     /// Changes the words to expect, for example after the bot was renamed.
@@ -184,12 +231,30 @@ impl Transcriber for WhisperTranscriber {
         if self.state.is_none() {
             self.state = Some(self.context.create_state().map_err(failed)?);
         }
+
+        // A quiet microphone's speech is often taken for silence.
+        let mut samples = crate::vad::normalised(samples);
+        if self.options.fit_audio {
+            // whisper.cpp wants at least a second.
+            let at_least = SAMPLE_RATE as usize + SAMPLE_RATE as usize / 10;
+            if samples.len() < at_least {
+                samples.resize(at_least, 0.0);
+            }
+        }
+        let language = match self.second_language.clone() {
+            Some(second) => {
+                let language = self.detect(&samples, &second);
+                self.heard = Some(language.clone());
+                language
+            }
+            None => self.language.clone(),
+        };
         let Some(state) = self.state.as_mut() else {
             unreachable!("made above")
         };
 
         let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-        params.set_language(Some(&self.language));
+        params.set_language(Some(&language));
         params.set_n_threads(self.threads);
         params.set_no_context(true);
         params.set_print_special(false);
@@ -208,14 +273,7 @@ impl Transcriber for WhisperTranscriber {
             params.set_temperature_inc(0.0);
         }
 
-        // A quiet microphone's speech is often taken for silence.
-        let mut samples = crate::vad::normalised(samples);
         if self.options.fit_audio {
-            // whisper.cpp wants at least a second.
-            let at_least = SAMPLE_RATE as usize + SAMPLE_RATE as usize / 10;
-            if samples.len() < at_least {
-                samples.resize(at_least, 0.0);
-            }
             params.set_audio_ctx(audio_context(samples.len()));
         }
         state.full(params, &samples).map_err(failed)?;
@@ -225,6 +283,10 @@ impl Transcriber for WhisperTranscriber {
             text.push_str(&state.full_get_segment_text_lossy(segment).map_err(failed)?);
         }
         Ok(clean(&text))
+    }
+
+    fn heard_language(&self) -> Option<String> {
+        self.heard.clone()
     }
 }
 

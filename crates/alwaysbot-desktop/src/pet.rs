@@ -35,6 +35,7 @@ use tauri::{
 use crate::desk::{self, Desk, X11Screen};
 use crate::engine::Command;
 use crate::idle;
+use crate::outputs::{self, Output, Placement};
 use crate::Area;
 
 pub const LABEL: &str = "pet";
@@ -275,6 +276,13 @@ pub enum Input {
     Vanish,
     /// The pet window is gone; stop.
     Stop,
+    /// Which monitor and workspace the pet lives on (`[pet]`).
+    Placement(alwaysbot_core::placement::PetConfig),
+    /// Hyprland said something changed: look again now.
+    Desktop(outputs::Event),
+    /// The desktop closed the pet's window, as Hyprland does when its
+    /// monitor is unplugged: put it on a monitor that is there.
+    Lost,
     /// The user picked the pet up, carries it, let it go: screen points.
     /// `grip` is where they took hold, from the middle of the pet's feet.
     Grab {
@@ -423,7 +431,8 @@ pub fn spawn(app: AppHandle) -> PetLink {
     let (sender, receiver) = channel();
     let leaving = Arc::new(Leaving::default());
     let told = Arc::clone(&leaving);
-    std::thread::spawn(move || run(app, receiver, told));
+    let events = sender.clone();
+    std::thread::spawn(move || run(app, receiver, told, events));
     PetLink { sender, leaving }
 }
 
@@ -493,6 +502,17 @@ struct Roaming {
     cpu_before: Option<((u64, u64), Instant)>,
     /// Do not disturb is on.
     quiet: bool,
+    /// Which monitor and workspace the pet lives on.
+    placement: Placement,
+    /// The pet goes to this monitor at this time.
+    moving: Option<(Output, Instant)>,
+    /// Keeps out of sight: another workspace than its own is shown.
+    away: bool,
+    /// For Hyprland's events, which are listened to once the pet starts.
+    events: Option<Sender<Input>>,
+    /// The desktop closed the window: it must be shown again even on the
+    /// monitor it was on.
+    remap: bool,
     /// Touch commands are on.
     gestures: bool,
     /// Whether the pointer going over the pet makes a stroke.
@@ -535,6 +555,15 @@ impl Roaming {
                     let found = desk::find(crate::control::on_wayland(), x11);
                     eprintln!("Pet mode: finding windows through {}.", found.name());
                     self.desk = Some(found);
+                    if let (Some(sender), Some(socket)) =
+                        (self.events.take(), outputs::event_socket())
+                    {
+                        outputs::listen(socket, sender, Input::Desktop);
+                    }
+                }
+                if !self.active {
+                    self.placement.restart();
+                    self.moving = None;
                 }
                 if self.idle.is_none() {
                     self.idle = Some(idle::Watch::start(crate::control::on_wayland()));
@@ -569,6 +598,16 @@ impl Roaming {
                 } else {
                     self.vanished();
                 }
+            }
+            Input::Placement(pet) => {
+                self.placement.set(pet.monitor_choice(), pet.workspace);
+            }
+            Input::Desktop(_) => {}
+            Input::Lost => {
+                // Placed again from scratch, at once and without a puff.
+                self.placement.restart();
+                self.moving = None;
+                self.remap = true;
             }
             Input::Stop => {
                 if self.magic == Some(Magic::Vanish) {
@@ -912,6 +951,8 @@ impl Roaming {
         self.scene.windows = sighting.windows;
         self.scene.sees_windows = true;
         self.scene.fullscreen = sighting.fullscreen;
+        self.place_on_outputs();
+        self.scene.fullscreen |= self.away;
         desk::FULL_SCREEN.store(sighting.fullscreen, std::sync::atomic::Ordering::Relaxed);
         self.scene.floor_margin = sighting.floor_margin;
         if let Some((width, height)) = sighting.screen {
@@ -988,6 +1029,75 @@ impl Roaming {
             frame,
             magic: self.magic_view(),
         })
+    }
+
+    /// Follows `[pet] monitor` and `workspace` where the desktop says
+    /// where its monitors are (Hyprland): moves it to another monitor at
+    /// once and with no animation, and hides the pet while another
+    /// workspace than its own is shown.
+    fn place_on_outputs(&mut self) {
+        let Some(found) = self.desk.as_ref().map(|desk| desk.outputs()) else {
+            return;
+        };
+        if found.is_empty() || self.moving.is_some() {
+            return;
+        }
+        let held = self
+            .shown
+            .as_ref()
+            .is_some_and(|shown| shown.pet.act == "held");
+        let free = self.mind() == Mind::Free && !held && self.magic.is_none();
+        let first = self.placement.current.is_none();
+        let now = Instant::now();
+        let decision = self.placement.decide(&found, free);
+        self.away = decision.away;
+        let Some(target) = decision.move_to else {
+            return;
+        };
+        if first && target.focused && !std::mem::take(&mut self.remap) {
+            // A new layer window opens on the focused monitor already.
+            self.placement.moved(&target.name, target.workspace);
+            if let Some(desk) = self.desk.as_mut() {
+                desk.use_output(&target.name);
+            }
+            return;
+        }
+        // Desktop switches are always seamless: no puff, no wait.
+        self.moving = Some((target, now));
+    }
+
+    /// The monitor the pet should go to now.
+    fn due_move(&self, now: Instant) -> Option<Output> {
+        self.moving
+            .as_ref()
+            .filter(|(_, at)| now >= *at)
+            .map(|(output, _)| output.clone())
+    }
+
+    /// The pet's window is on `output` now: the pet stands on its floor at
+    /// once, as far along as it was, with no drop and no puff, so a desktop
+    /// switch is seamless.
+    fn arrived(&mut self, output: &Output) {
+        let share = self.pet.as_ref().map(|pet| pet.share_of(&self.scene));
+        self.moving = None;
+        self.placement.moved(&output.name, output.workspace);
+        if let Some(desk) = self.desk.as_mut() {
+            desk.use_output(&output.name);
+        }
+        self.scene.width = output.width;
+        self.scene.height = output.height;
+        self.scene.windows.clear();
+        if let (Some(pet), Some(share)) = (self.pet.as_mut(), share) {
+            pet.settle_on(&self.scene, share);
+        }
+        self.shown = None;
+        self.shape = None;
+        if debugging() {
+            eprintln!(
+                "Pet mode debug: now on monitor {} ({}x{})",
+                output.name, output.width, output.height
+            );
+        }
     }
 
     /// Whether the pet comes and goes in puffs of smoke.
@@ -1126,9 +1236,10 @@ fn seed() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
-fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
+fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: Sender<Input>) {
     let mut roaming = Roaming {
         leaving: Some(leaving),
+        events: Some(events),
         ..Roaming::default()
     };
     let mut next_step = Instant::now();
@@ -1151,6 +1262,9 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
             }
         };
         if let Some(input) = input {
+            if matches!(input, Input::Desktop(_) | Input::Lost) {
+                next_look = Instant::now();
+            }
             // Follow the mouse at once rather than at the next step.
             let carried = matches!(
                 input,
@@ -1176,6 +1290,12 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
                 next_load = now + LOAD_EVERY;
             }
             roaming.follow_pointer();
+            if let Some(output) = roaming.due_move(now) {
+                if let Some(window) = app.get_webview_window(LABEL) {
+                    move_to_output(&window, &output);
+                }
+                roaming.arrived(&output);
+            }
             next_step = now
                 + if roaming.follows_pointer {
                     CARRY_STEP
@@ -1220,6 +1340,61 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
         }
         roaming.shown = Some(shown);
     }
+}
+
+/// Puts the pet's layer window on the GTK monitor that matches `output`,
+/// found by its place in the layout, else by its model; the desktop
+/// decides when none matches. The window is shown again there.
+#[cfg(not(target_os = "linux"))]
+fn move_to_output(_window: &WebviewWindow, output: &Output) {
+    // The Mac port moves the window to the display's frame here.
+    eprintln!(
+        "Pet mode: moving the pet to {} is not available on this system yet.",
+        output.name
+    );
+}
+
+/// Puts the pet's layer window on the GTK monitor that matches `output`,
+/// found by its place in the layout, else by its model; the desktop
+/// decides when none matches. The window is shown again there.
+#[cfg(target_os = "linux")]
+fn move_to_output(window: &WebviewWindow, output: &Output) {
+    if !crate::control::on_wayland() {
+        return;
+    }
+    let target = window.clone();
+    let output = output.clone();
+    let _ = window.run_on_main_thread(move || {
+        use gtk::prelude::{MonitorExt, WidgetExt};
+        let Ok(gtk_window) = target.gtk_window() else {
+            return;
+        };
+        let monitors: Vec<gtk::gdk::Monitor> = gtk::gdk::Display::default()
+            .map(|display| {
+                (0..display.n_monitors())
+                    .filter_map(|at| display.monitor(at))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let (x, y) = (output.x.round() as i32, output.y.round() as i32);
+        let monitor = monitors
+            .iter()
+            .find(|m| {
+                let area = m.geometry();
+                (area.x() - x).abs() <= 1 && (area.y() - y).abs() <= 1
+            })
+            .or_else(|| {
+                monitors.iter().find(|m| {
+                    !output.model.is_empty() && m.model().as_deref() == Some(output.model.as_str())
+                })
+            });
+        let window: &gtk::Window = gtk_window.upcast_ref();
+        window.hide();
+        if let Err(e) = alwaysbot_layer::set_monitor(window, monitor) {
+            eprintln!("Pet mode: could not move the pet to {}: {e}", output.name);
+        }
+        window.show();
+    });
 }
 
 /// Passes what the pet's touch commands ask for to the engine.
@@ -1351,6 +1526,17 @@ pub fn open(
         .inner_size(size.width, size.height)
         .build()
         .map_err(|e| e.to_string())?;
+    // Hyprland closes a layer window whose monitor is unplugged. The pet
+    // keeps its window and goes to a monitor that is there.
+    if wayland {
+        let lost = app.clone();
+        window.on_window_event(move |event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                lost.state::<PetLink>().tell(Input::Lost);
+            }
+        });
+    }
     let app = app.clone();
     let target = window.clone();
     window
@@ -1382,6 +1568,20 @@ pub fn close(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL) {
         let _ = window.hide();
     }
+}
+
+/// The monitors the pet can be put on, by name, for the settings window.
+/// Empty where the desktop does not say (anything but Hyprland).
+#[tauri::command]
+pub async fn pet_outputs() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        desk::hyprland_outputs()
+            .into_iter()
+            .map(|output| output.name)
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 /// The chosen character, or `id` for a preview, as the page draws it. The
@@ -1618,6 +1818,96 @@ mod tests {
             x11: None,
             fresh,
         });
+    }
+
+    /// A desktop with two monitors whose state the test changes.
+    struct TwoMonitors(Arc<Mutex<Vec<Output>>>);
+
+    impl Desk for TwoMonitors {
+        fn look(&mut self) -> Option<desk::Sighting> {
+            Some(desk::Sighting::default())
+        }
+        fn name(&self) -> &'static str {
+            "two monitors"
+        }
+        fn outputs(&self) -> Vec<Output> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    fn monitor(name: &str, x: f64, focused: bool, workspace: i64) -> Output {
+        Output {
+            id: x as i64,
+            name: name.to_string(),
+            x,
+            y: 0.0,
+            width: 1280.0,
+            height: 720.0,
+            focused,
+            workspace: Some(workspace),
+            model: String::new(),
+        }
+    }
+
+    fn on_two_monitors() -> (Roaming, Arc<Mutex<Vec<Output>>>) {
+        let shared = Arc::new(Mutex::new(vec![
+            monitor("eDP-1", 0.0, true, 1),
+            monitor("DP-1", 1280.0, false, 2),
+        ]));
+        let mut roaming = Roaming {
+            desk: Some(Box::new(TwoMonitors(Arc::clone(&shared)))),
+            ..roaming_with_puffs()
+        };
+        roaming.hear(Input::PageReady { still: false });
+        start(&mut roaming, false);
+        roaming.magic = None;
+        roaming.look();
+        show(&mut roaming);
+        (roaming, shared)
+    }
+
+    #[test]
+    fn the_pet_is_simply_there_on_the_focused_monitor_with_no_puff_or_wait() {
+        let (mut roaming, shared) = on_two_monitors();
+        assert_eq!(roaming.placement.current.as_deref(), Some("eDP-1"));
+        assert!(
+            roaming.moving.is_none(),
+            "it starts where the window opened"
+        );
+        {
+            let mut monitors = shared.lock().unwrap();
+            monitors[0].focused = false;
+            monitors[1].focused = true;
+        }
+        roaming.look();
+        let shown = show(&mut roaming);
+        assert_eq!(shown.magic, None, "no puff for a desktop switch");
+        let output = roaming
+            .due_move(Instant::now())
+            .expect("it goes at once, with no wait");
+        roaming.arrived(&output);
+        assert_eq!(roaming.placement.current.as_deref(), Some("DP-1"));
+        assert_eq!((roaming.scene.width, roaming.scene.height), (1280.0, 720.0));
+        let shown = show(&mut roaming);
+        assert_eq!(shown.magic, None, "and none when it is there");
+        assert_ne!(shown.pet.act, "fall", "it stands, it does not drop in");
+    }
+
+    #[test]
+    fn a_pet_that_stays_hides_on_other_workspaces() {
+        let (mut roaming, shared) = on_two_monitors();
+        roaming.hear(Input::Placement(alwaysbot_core::placement::PetConfig {
+            workspace: alwaysbot_core::placement::WorkspaceChoice::Stay,
+            ..Default::default()
+        }));
+        roaming.look();
+        assert!(!show(&mut roaming).pet.hidden);
+        shared.lock().unwrap()[0].workspace = Some(7);
+        roaming.look();
+        assert!(show(&mut roaming).pet.hidden);
+        shared.lock().unwrap()[0].workspace = Some(1);
+        roaming.look();
+        assert!(!show(&mut roaming).pet.hidden);
     }
 
     #[test]

@@ -51,22 +51,24 @@
   }
 
   // The four answers to "may I use this tool?": once, always, no, never.
-  // `answer(allow, always)` sends one.
-  function answers(answer) {
+  // `answer(allow, always)` sends one. `offer` names the ones to show
+  // ("once", "always", "no", "never"); all of them when it is missing.
+  function answers(answer, offer) {
     const row = document.createElement("div");
     row.className = "answers";
-    for (const [label, allow, always, kind] of [
-      ["Yes, once", true, false, "allow"],
-      ["Always", true, true, "allow always"],
-      ["No", false, false, "deny"],
-      ["Never", false, true, "deny always"],
+    for (const [id, label, allow, always, kind] of [
+      ["once", "Yes, once", true, false, "allow"],
+      ["always", "Always", true, true, "allow always"],
+      ["no", "No", false, false, "deny"],
+      ["never", "Never", false, true, "deny always"],
     ]) {
+      if (Array.isArray(offer) && !offer.includes(id)) continue;
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
       button.className = kind;
       button.title = always
-        ? `${label}: do not ask about this tool again (the settings can undo it)`
+        ? `${label}: do not ask about this again (the settings can undo it)`
         : `${label}: just this time`;
       button.addEventListener("click", (event) => {
         event.stopPropagation();
@@ -78,7 +80,9 @@
   }
 
   // The question card the bot holds up when a tool asks first: what it
-  // wants to use and where that reaches, with the four answers.
+  // wants to use and where that reaches, with the four answers. Reading
+  // the clipboard or the screen brings its own question and line, and
+  // fewer answers.
   function drawAsk(element, ask, answer) {
     element.replaceChildren();
     element.classList.add("answer-card", "ask-card");
@@ -91,12 +95,12 @@
     picture.textContent = "🔑";
     const big = document.createElement("strong");
     big.className = "card-big";
-    big.textContent = `May I use ${ask.tool}?`;
+    big.textContent = ask.title ?? `May I use ${ask.tool}?`;
     const small = document.createElement("span");
     small.className = "card-small";
-    small.textContent = `Reaches ${ask.to}`;
-    element.append(picture, big, small, answers(answer));
-    element.setAttribute("aria-label", `May I use ${ask.tool}? It reaches ${ask.to}.`);
+    small.textContent = ask.line ?? `Reaches ${ask.to}`;
+    element.append(picture, big, small, answers(answer, ask.offer));
+    element.setAttribute("aria-label", `${big.textContent} ${small.textContent}.`);
     return element;
   }
 

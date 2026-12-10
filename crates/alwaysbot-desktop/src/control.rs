@@ -29,6 +29,8 @@ pub enum Signal {
     /// Voice again after text-only chat.
     TextOnlyOff,
     ToggleTextOnly,
+    /// Ask about a part of the screen the user picks (it asks first).
+    AskScreen,
     /// Quit, the pet vanishing in a puff of smoke first.
     Quit,
     /// Hand the selected text (the primary selection) to the bot.
@@ -36,7 +38,7 @@ pub enum Signal {
 }
 
 impl Signal {
-    pub const ALL: [Signal; 11] = [
+    pub const ALL: [Signal; 12] = [
         Signal::Talk,
         Signal::ToggleMute,
         Signal::ToggleDnd,
@@ -46,6 +48,7 @@ impl Signal {
         Signal::TextOnlyOn,
         Signal::TextOnlyOff,
         Signal::ToggleTextOnly,
+        Signal::AskScreen,
         Signal::Quit,
         Signal::AskSelection,
     ];
@@ -62,6 +65,7 @@ impl Signal {
             Signal::TextOnlyOn => "text-only-on",
             Signal::TextOnlyOff => "text-only-off",
             Signal::ToggleTextOnly => "toggle-text-only",
+            Signal::AskScreen => "ask-screen",
             Signal::Quit => "quit",
             Signal::AskSelection => "ask-selection",
         }
@@ -90,7 +94,8 @@ AlwaysBot's face as a small desktop window.
 Usage: alwaysbot-desktop [--no-voice]
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
                          | --toggle-pet | --toggle-text-only | --text-only-on
-                         | --text-only-off | --ask-selection | --quit
+                         | --text-only-off | --ask-screen | --ask-selection
+                         | --quit
 
   --no-voice     start without the microphone and the voice, this time only
                  (text-only chat in the settings keeps them off for good)
@@ -103,6 +108,7 @@ Usage: alwaysbot-desktop [--no-voice]
   --toggle-text-only, --text-only-on, --text-only-off
                  typing only: close the microphone and stop speaking replies,
                  or bring voice back; kept for the next start
+  --ask-screen   ask about a part of the screen you pick (asks first)
   --ask-selection
                  hand the text selected in any window to the bot, which
                  catches it and asks what to do with it

@@ -4,12 +4,16 @@
 //! Nothing in this crate touches audio, the network or a window, so it can be
 //! tested headless and reused by any front end.
 
+pub mod activity;
 pub mod agent_access;
 pub mod approval;
 pub mod autostart;
+pub mod backup;
+pub mod brief;
 pub mod card;
 pub mod character;
 pub mod chores;
+pub mod clipboard;
 pub mod clock;
 pub mod commands;
 pub mod config;
@@ -22,6 +26,8 @@ pub mod handed;
 pub mod hearing;
 pub mod journal;
 pub mod keys;
+pub mod known;
+pub mod languages;
 pub mod links;
 pub mod look;
 pub mod memory;
@@ -29,9 +35,11 @@ pub mod mic;
 pub mod mood;
 pub mod moves;
 pub mod notes;
+pub mod notices;
 pub mod paths;
 pub mod permissions;
 pub mod persona;
+pub mod placement;
 pub mod playing;
 pub mod presence;
 pub mod prompt;
@@ -41,6 +49,7 @@ pub mod reminders;
 pub mod reply;
 pub mod roam;
 pub mod saved;
+pub mod screenshot;
 pub mod state;
 pub mod states;
 pub mod store;
@@ -49,6 +58,7 @@ pub mod symbiont_env;
 pub mod timing;
 pub mod touch;
 pub mod unfinished;
+pub mod update;
 pub mod web;
 
 pub use config::Config;

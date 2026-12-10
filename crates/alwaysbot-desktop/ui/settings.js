@@ -27,6 +27,8 @@
     "microphone",
     "speakers",
     "language",
+    "second_language",
+    "second_voice",
     "hotkey",
     "selection_hotkey",
     "quiet_hours",
@@ -34,6 +36,16 @@
     "permissions",
     "character",
     "theme",
+    "vision_model",
+    "notification_ignore",
+    "pet_monitor",
+    "pet_workspace",
+    "updates_channel",
+    "brief_time",
+    "brief_days",
+    "brief_location",
+    "brief_calendar_tool",
+    "brief_mail_tool",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -65,7 +77,16 @@
     "pet_video",
     "pet_gestures",
     "info_sheet",
+    "clipboard_help",
+    "screen_questions",
+    "notifications",
+    "updates_check",
     "autostart",
+    "brief_enabled",
+    "brief_calendar",
+    "brief_weather",
+    "brief_reminders",
+    "brief_mail",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
@@ -90,6 +111,7 @@
   const personality = byId("personality");
   const threshold = byId("wake_threshold");
   const pause = byId("pause_seconds");
+  const followUp = byId("follow_up_seconds");
   const activity = byId("pet_activity");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
@@ -253,6 +275,40 @@
     else micResultText(`The test could not run: ${outcome.error}`, "bad");
   });
 
+  // ---- Voice previews: a short line in the voice picked here, without
+  // saving. Rust makes it and the bot says it; `voice-preview` says
+  // whether it could.
+  let previewing = null;
+
+  function previewText(id, text, bad = false) {
+    const line = byId(id);
+    line.textContent = text;
+    line.classList.toggle("bad", bad);
+  }
+
+  async function previewVoice(second) {
+    const id = second ? "preview_second_result" : "preview_result";
+    previewText(id, "Getting the voice ready…");
+    try {
+      await invoke("preview_voice", { settings: read(), second });
+      previewing = id;
+    } catch (error) {
+      previewText(id, String(error), true);
+    }
+  }
+
+  byId("preview_voice").addEventListener("click", () => previewVoice(false));
+  byId("preview_second").addEventListener("click", () => previewVoice(true));
+  listen("voice-preview", (event) => {
+    if (!previewing) return;
+    const refused = event.payload;
+    previewText(previewing, refused ?? "", Boolean(refused));
+    previewing = null;
+  });
+
+  function showSecondLanguage() {
+    byId("second_voice_row").hidden = byId("second_language").value === "";
+  }
   // How to turn on each personal agent's endpoint, and its model name.
   const AGENT_HINTS = {
     openclaw:
@@ -398,6 +454,12 @@
     byId("pause_value").textContent = `${Number(pause.value).toFixed(1)} s`;
   }
 
+  function showFollowUp() {
+    const seconds = Number(followUp.value);
+    byId("follow_up_value").textContent = seconds > 0 ? `${seconds} s` : "off";
+    byId("follow_up_row").hidden = !byId("follow_up").checked;
+  }
+
   function showThreshold() {
     byId("wake_value").textContent = Number(threshold.value).toFixed(2);
   }
@@ -466,9 +528,32 @@
   }
 
   // Tools answered "always" or "never", each with a way to ask again.
+  // Answers for reading the clipboard are kept with them, under a name no
+  // tool can have ("clipboard to cloud"), and listed with the clipboard.
+  const CLIPBOARD = "clipboard to ";
   function fillStanding() {
     invoke("standing_answers")
-      .then((answers) => {
+      .then((all) => {
+        const answers = all.filter(({ tool }) => !tool.startsWith(CLIPBOARD));
+        const clipboard = all.filter(({ tool }) => tool.startsWith(CLIPBOARD));
+        const clipboardList = byId("clipboard_standing");
+        clipboardList.replaceChildren();
+        for (const { tool, allow } of clipboard) {
+          const key = tool.slice(CLIPBOARD.length);
+          const place = { "this-computer": "this computer", "my-server": "your server", cloud: "the cloud" }[key] ?? key;
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          name.textContent = `Brain on ${place}: ${allow ? "reads without asking" : "never reads"}`;
+          const forget = document.createElement("button");
+          forget.type = "button";
+          forget.textContent = "Ask again";
+          forget.addEventListener("click", () =>
+            invoke("forget_standing", { tool }).then(fillStanding).catch((e) => say(String(e), true)),
+          );
+          item.append(name, forget);
+          clipboardList.append(item);
+        }
+        byId("clipboard_standing_row").hidden = clipboard.length === 0;
         const list = byId("standing");
         list.replaceChildren();
         for (const { tool, allow } of answers) {
@@ -595,6 +680,8 @@
     addChoices(byId("microphone"), page.choices.microphones);
     addChoices(byId("speakers"), page.choices.speakers);
     addChoices(byId("language"), page.choices.languages);
+    addChoices(byId("second_language"), page.choices.second_languages);
+    addChoices(byId("second_voice"), page.choices.second_voices);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
     byId("tools_box").hidden = page.choices.permissions.length === 0;
@@ -635,6 +722,7 @@
     for (const id of CHECKS) byId(id).checked = settings[id];
     threshold.value = settings.wake_threshold;
     pause.value = settings.pause_seconds;
+    followUp.value = settings.follow_up_seconds ?? 8;
     activity.value = settings.pet_activity;
     const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
@@ -643,14 +731,32 @@
     showAgentModels();
     showCloudFallback();
     showVoices();
+    showSecondLanguage();
     showThreshold();
     showPause();
+    showFollowUp();
     showActivity();
     showCharacter();
     showTextOnly();
     showAccent(settings.accent);
     showSize(settings.pet_size);
+    showBriefDays();
     previewLook();
+  }
+
+  // The brief's days: the checkboxes stand for the hidden comma list.
+  const briefDays = () => [...document.querySelectorAll(".brief-days input[data-day]")];
+  function showBriefDays() {
+    const on = byId("brief_days").value.split(",").map((d) => d.trim().toLowerCase());
+    for (const box of briefDays()) box.checked = on.includes(box.dataset.day);
+  }
+  for (const box of briefDays()) {
+    box.addEventListener("change", () => {
+      byId("brief_days").value = briefDays()
+        .filter((b) => b.checked)
+        .map((b) => b.dataset.day)
+        .join(", ");
+    });
   }
 
   // With text only on, the voice's own options do not matter.
@@ -662,6 +768,7 @@
     const settings = {
       wake_threshold: Number(threshold.value),
       pause_seconds: Number(pause.value),
+      follow_up_seconds: Number(followUp.value),
       pet_activity: Number(activity.value),
     };
     for (const id of TEXT) settings[id] = byId(id).value;
@@ -680,6 +787,7 @@
     persona.value = "";
   });
   byId("voice_engine").addEventListener("change", showVoices);
+  byId("second_language").addEventListener("change", showSecondLanguage);
   byId("character").addEventListener("change", () => {
     showCharacter();
     previewLook();
@@ -696,6 +804,8 @@
   }
   threshold.addEventListener("input", showThreshold);
   pause.addEventListener("input", showPause);
+  followUp.addEventListener("input", showFollowUp);
+  byId("follow_up").addEventListener("change", showFollowUp);
   activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
 
@@ -961,6 +1071,19 @@
   });
   storeSort.addEventListener("change", storeStartOver);
   byId("store_open").addEventListener("click", openStore);
+  byId("backup_now").addEventListener("click", async () => {
+    const said = byId("backup_said");
+    try {
+      const made = await invoke("backup_now", { activityLog: byId("backup_activity").checked });
+      said.textContent = `Saved ${made.files} files to ${made.path}. Tokens and keys were left out.`;
+    } catch (error) {
+      said.textContent = String(error);
+    }
+    said.hidden = false;
+  });
+  byId("restore_how").addEventListener("click", () => {
+    byId("restore_said").hidden = false;
+  });
 
   byId("direct_service").addEventListener("change", pickService);
   byId("direct_url").addEventListener("input", showService);

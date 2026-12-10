@@ -51,6 +51,47 @@
             <code>dex -a</code> or uwsm.
           </p>
         </fieldset>
+        <fieldset id="brief_box">
+          <legend>Morning brief</legend>
+          <label class="check"><input id="brief_enabled" type="checkbox" /> A short summary of the day, every morning</label>
+          <p class="hint">
+            One short spoken line, with the details on a card and the Info Sheet: today's meetings,
+            the weather, reminders due today and unread mail. It is put together on this computer
+            from templates; no model sees your calendar or mail. While you are away or busy it waits
+            in an envelope. Say "brief me" or "what's my day" to get it any time.
+          </p>
+          <label for="brief_time">At</label>
+          <input id="brief_time" type="time" />
+          <input id="brief_days" type="hidden" />
+          <div class="brief-days" role="group" aria-label="On these days">
+            <label class="check"><input type="checkbox" data-day="mon" /> Mon</label>
+            <label class="check"><input type="checkbox" data-day="tue" /> Tue</label>
+            <label class="check"><input type="checkbox" data-day="wed" /> Wed</label>
+            <label class="check"><input type="checkbox" data-day="thu" /> Thu</label>
+            <label class="check"><input type="checkbox" data-day="fri" /> Fri</label>
+            <label class="check"><input type="checkbox" data-day="sat" /> Sat</label>
+            <label class="check"><input type="checkbox" data-day="sun" /> Sun</label>
+          </div>
+          <p class="hint">What goes in:</p>
+          <label class="check"><input id="brief_calendar" type="checkbox" /> Calendar (a tool of a program on this computer)</label>
+          <label class="check"><input id="brief_weather" type="checkbox" /> Weather (the place goes to Open-Meteo, api.open-meteo.com)</label>
+          <label class="check"><input id="brief_reminders" type="checkbox" /> Reminders, alarms and timers</label>
+          <label class="check"><input id="brief_mail" type="checkbox" /> Unread mail (a tool of a program on this computer)</label>
+          <label for="brief_location">Place for the weather</label>
+          <input id="brief_location" type="text" maxlength="100" placeholder="Empty: where you are (Privacy tab)" />
+          <label for="brief_calendar_tool">Calendar tool</label>
+          <input id="brief_calendar_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_calendar_today (empty: none)" />
+          <label for="brief_mail_tool">Mail tool</label>
+          <input id="brief_mail_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_mailspring_list_unread (empty: none)" />
+          <p class="hint">
+            Calendar and mail come from programs on this computer that speak MCP: add one with
+            <code>alwaysbot mcp add</code>, turn on a tool that only reads with
+            <code>alwaysbot mcp enable</code>, and put its name here (<code>alwaysbot mcp list</code>
+            shows the names). The brief calls it itself, on this computer; nothing goes to a brain.
+            See "Programs on your computer, through MCP" in the tools guide. A part that is not set
+            up is left out and the brief says how once.
+          </p>
+        </fieldset>
       </section>
 
       <section class="tab-panel" id="tab_look" role="tabpanel" aria-labelledby="tab_button_look" tabindex="0" hidden>
@@ -147,6 +188,31 @@
             answers, talks or listens and it stops. Flick it hard toward a side of the screen and it hides there;
             set it down in a bottom corner and it curls up to sleep. Hiding and sleeping turn do-not-disturb on
             until you pick it up or open its chat.
+          </p>
+        </fieldset>
+        <fieldset>
+          <legend>Where it lives</legend>
+          <label for="pet_monitor">Monitor</label>
+          <input id="pet_monitor" type="text" list="pet_monitors" maxlength="64" spellcheck="false" />
+          <datalist id="pet_monitors">
+            <option value="follow">The one you work on</option>
+            <option value="primary">The first monitor</option>
+          </datalist>
+          <p class="hint">
+            "follow" goes with you: switch to another monitor and the pet is simply there, with no
+            animation and no wait. "primary" keeps it on the first monitor, or type a
+            monitor's name, such as DP-1 (<code>hyprctl monitors</code> lists them). Unplug its
+            monitor and it moves to one that is there.
+          </p>
+          <label for="pet_workspace">Workspaces</label>
+          <select id="pet_workspace">
+            <option value="follow">Show on every workspace</option>
+            <option value="stay">Stay on one workspace</option>
+          </select>
+          <p class="hint">
+            Staying, it lives on the workspace it started on and keeps out of sight while you look
+            at another. Monitors and workspaces are followed on Hyprland; elsewhere the pet stays where
+            the desktop put it.
           </p>
         </fieldset>
         <fieldset>
@@ -329,6 +395,8 @@
               configuration file.
             </p>
           </div>
+          <button type="button" id="preview_voice" class="secondary">Preview this voice</button>
+          <p class="hint preview-result" id="preview_result" aria-live="polite"></p>
           <label for="microphone">Microphone</label>
           <select id="microphone"></select>
           <label for="speakers">Speakers</label>
@@ -344,6 +412,19 @@
             Other languages than English need a speech recognition model that is not English-only
             (a file without <code>.en</code> in its name).
           </p>
+          <label for="second_language">Second language</label>
+          <select id="second_language"></select>
+          <div id="second_voice_row">
+            <label for="second_voice">Voice for the second language</label>
+            <select id="second_voice"></select>
+            <button type="button" id="preview_second" class="secondary">Preview this voice</button>
+            <p class="hint preview-result" id="preview_second_result" aria-live="polite"></p>
+            <p class="hint">
+              It tells the two languages apart as you speak and answers in the one you used, in
+              this voice. Needs a speech recognition model that is not English-only. The wake word
+              stays as it is.
+            </p>
+          </div>
           <label for="pause_seconds">
             Pause before it answers <output id="pause_value" for="pause_seconds"></output>
           </label>
@@ -375,6 +456,17 @@
           <label class="check">
             <input id="follow_up" type="checkbox" /> Keep listening after a reply
           </label>
+          <div id="follow_up_row">
+            <label for="follow_up_seconds">
+              Listen for an answer <output id="follow_up_value" for="follow_up_seconds"></output>
+            </label>
+            <input id="follow_up_seconds" type="range" min="0" max="20" step="1" />
+            <p class="hint">
+              After a spoken answer it keeps listening this long, so you can answer back without
+              the wake word. Not while muted, on a call or in do-not-disturb, and not after a typed
+              question. 0 turns it off.
+            </p>
+          </div>
           <label class="check">
             <input id="talk_over" type="checkbox" /> Stop and listen when I talk over it
           </label>
@@ -467,6 +559,37 @@
           </div>
         </fieldset>
         <fieldset>
+          <legend>What the bot may look at</legend>
+          <label class="check"><input id="clipboard_help" type="checkbox" /> Help with what I copied</label>
+          <p class="hint">
+            "Explain what I copied", "translate this into Spanish", "summarize my clipboard". It asks
+            before every read, unless you answer "always" (kept separately for a brain on this
+            computer, on your own server and in the cloud). Only text, and only to answer that one
+            question. Needs <code>sudo apt install wl-clipboard</code>.
+          </p>
+          <div id="clipboard_standing_row" hidden>
+            <ul id="clipboard_standing" class="standing"></ul>
+          </div>
+          <label class="check"><input id="screen_questions" type="checkbox" /> Questions about my screen</label>
+          <p class="hint">
+            "What is this error?", "look at this", or "Ask about a screen region" in the tray. It asks
+            every time and names the brain that will see the picture; you pick the part. The picture
+            is deleted right after. Needs <code>sudo apt install grim slurp</code>, and
+            <code>tesseract-ocr</code> for brains that cannot see pictures.
+          </p>
+          <label for="vision_model">Model for pictures</label>
+          <input id="vision_model" type="text" maxlength="120" placeholder="the brain's own model" />
+          <p class="hint">Optional, for the direct brain: a model on the same server that can see, such as <code>qwen2.5vl:7b</code>.</p>
+          <label class="check"><input id="notifications" type="checkbox" /> Notice desktop notifications</label>
+          <p class="hint">
+            The pet looks up when one comes; "what was that?" or "read my notifications" reads the
+            latest. Held while you are busy and offered after as one envelope. Kept in memory only and
+            forgotten after half an hour; a brain sees them only when you ask it about one.
+          </p>
+          <label for="notification_ignore">Never look at notifications from</label>
+          <input id="notification_ignore" type="text" placeholder="Spotify, Steam" />
+        </fieldset>
+        <fieldset>
           <legend>What the bot is told</legend>
           <label for="location">Where you are</label>
           <input id="location" type="text" maxlength="80" placeholder="Lisbon, Portugal" />
@@ -474,6 +597,44 @@
             Optional. The bot is told with every request, so "what's the weather?" needs no place.
             It goes to whichever model answers.
           </p>
+        </fieldset>
+        <fieldset id="backup_box">
+          <legend>Backup</legend>
+          <p class="hint">
+            One file with your memory, journal, settings, reminders, standing answers and characters.
+            Tokens and keys stay out. It goes to your home folder.
+          </p>
+          <label class="check"><input id="backup_activity" type="checkbox" /> Include the activity log</label>
+          <button id="backup_now" type="button" class="secondary">Back up now</button>
+          <button id="restore_how" type="button" class="secondary">Restore…</button>
+          <p id="backup_said" class="hint" role="status" hidden></p>
+          <p id="restore_said" class="hint" hidden>
+            Restoring replaces memory and settings, so it runs from a terminal while the app is closed:
+            quit AlwaysBot from the tray, then run <code>alwaysbot restore ~/AlwaysBot-backup-&lt;date&gt;.zip</code>.
+            It checks the file, shows what it replaces, asks first and saves what is there now.
+          </p>
+        </fieldset>
+        <fieldset id="updates_box">
+          <legend>Updates</legend>
+          <label class="check"><input id="updates_check" type="checkbox" /> Look for a newer version once a day</label>
+          <p class="hint">
+            Once a day AlwaysBot asks api.github.com for its list of releases: one plain request that
+            says "AlwaysBot" and its version, and nothing about you. When a new version is out, the bot
+            brings you an envelope. Nothing is downloaded or installed unless you ask.
+          </p>
+          <label for="updates_channel">Which versions</label>
+          <select id="updates_channel">
+            <option value="beta">Betas too</option>
+            <option value="stable">Stable releases only</option>
+          </select>
+          <p class="hint" id="update_status" role="status"></p>
+          <div class="update-actions">
+            <button id="update_look" type="button" class="secondary">Look now</button>
+            <button id="update_download" type="button" hidden>Download and verify</button>
+            <button id="update_notes" type="button" class="secondary" hidden>Release notes</button>
+          </div>
+          <p class="hint" id="update_result" role="status" hidden></p>
+          <pre id="update_command" class="command" hidden></pre>
         </fieldset>
         <fieldset>
           <legend>Do not disturb</legend>
@@ -489,5 +650,6 @@
     </form>
     <script src="theme.js"></script>
     <script src="settings.js"></script>
+    <script src="updates.js"></script>
   </body>
 </html>

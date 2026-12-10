@@ -1,6 +1,8 @@
 //! AlwaysBot's face as a small window that floats on the desktop and opens
 //! into a chat.
 
+mod brief;
+mod clipboard;
 mod control;
 mod desk;
 mod dropped;
@@ -9,7 +11,11 @@ mod face_size;
 mod icon;
 mod idle;
 mod mictest;
+mod notices;
+mod outputs;
+mod peek;
 mod pet;
+mod screen;
 mod selection;
 mod services;
 mod settings;
@@ -17,6 +23,9 @@ mod setup;
 mod sheet;
 mod store;
 mod theme;
+mod trust;
+mod updates;
+mod voicepreview;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -637,6 +646,8 @@ fn save_settings(
     app.state::<PetLink>()
         .tell(Input::Magic(config.bot.pet_puff));
     app.state::<PetLink>()
+        .tell(Input::Placement(config.pet.clone()));
+    app.state::<PetLink>()
         .tell(Input::Gestures(config.bot.pet_gestures));
     Ok(switched)
 }
@@ -661,6 +672,31 @@ async fn server_test(address: String) -> Result<settings::ServerFound, String> {
 #[tauri::command]
 fn mic_test_stop(link: State<'_, Link>) {
     link.tell(Command::MicTest(false));
+}
+
+/// Says a short line in the voice picked in the settings window, without
+/// saving anything; `second` tries the second language's voice. The
+/// engine answers with `voice-preview` once it played it or could not.
+#[tauri::command]
+async fn preview_voice(
+    link: State<'_, Link>,
+    settings: Settings,
+    second: bool,
+) -> Result<(), String> {
+    use voicepreview::Which;
+    let which = if second { Which::Second } else { Which::Usual };
+    let (paths, config) = load_config()?;
+    if let Some(why) = voicepreview::refusal(&paths, &settings, which) {
+        return Err(why);
+    }
+    let (config, line) = voicepreview::planned(&config, &settings, which)?;
+    let audio = tauri::async_runtime::spawn_blocking(move || {
+        voicepreview::make(&paths, &config, which, &line)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    link.tell(Command::PreviewVoice(audio));
+    Ok(())
 }
 
 #[tauri::command]
@@ -907,13 +943,24 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
+    let activity = MenuItem::with_id(app, "activity", "What I did…", true, None::<&str>)?;
+    let known = MenuItem::with_id(app, "known", "What I know about you…", true, None::<&str>)?;
+    let screen = MenuItem::with_id(
+        app,
+        "ask_screen",
+        "Ask about a screen region…",
+        true,
+        None::<&str>,
+    )?;
+    let brief = MenuItem::with_id(app, "brief", "Morning brief", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Pick who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &dnd, &mute, &text_only, &private, &pet, &settings, &setup, &quit,
+            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &activity,
+            &known, &settings, &setup, &quit,
         ],
     )?;
 
@@ -931,6 +978,10 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
                 .state::<Link>()
                 .tell(Command::Send("/private".to_string())),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
+            "activity" => trust::open(app, trust::View::Activity),
+            "known" => trust::open(app, trust::View::Known),
+            "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
+            "brief" => app.state::<Link>().tell(Command::Brief { asked: true }),
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
@@ -1055,6 +1106,7 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::TextOnlyOn => app.state::<Link>().tell(Command::TextOnly(Some(true))),
         Signal::TextOnlyOff => app.state::<Link>().tell(Command::TextOnly(Some(false))),
         Signal::ToggleTextOnly => app.state::<Link>().tell(Command::TextOnly(None)),
+        Signal::AskScreen => app.state::<Link>().tell(Command::AskScreen),
         Signal::Quit => quit_app(app),
         Signal::AskSelection => ask_about_selection(app),
     }
@@ -1124,6 +1176,9 @@ fn main() {
 
             let (commands_in, commands) = unbounded_channel();
             app.manage(Link(commands_in));
+            updates::watch(app.handle().clone());
+            let handle = app.handle().clone();
+            brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
@@ -1139,6 +1194,8 @@ fn main() {
                 .tell(Input::Extras(pet_extras(&config)));
             app.state::<PetLink>()
                 .tell(Input::Magic(config.bot.pet_puff));
+            app.state::<PetLink>()
+                .tell(Input::Placement(config.pet.clone()));
             app.state::<PetLink>()
                 .tell(Input::Gestures(config.bot.pet_gestures));
 
@@ -1184,6 +1241,10 @@ fn main() {
                         }
                         Update::MicHeard(outcome) => {
                             let _ = handle.emit_to("settings", "mic-heard", outcome);
+                        }
+                        Update::Show(view) => trust::open(&handle, view),
+                        Update::VoicePreview(refused) => {
+                            let _ = handle.emit_to("settings", "voice-preview", refused);
                         }
                         Update::Stopped => {
                             let _ = std::fs::remove_file(&socket);
@@ -1267,6 +1328,7 @@ fn main() {
             save_settings,
             mic_test,
             mic_test_stop,
+            preview_voice,
             server_test,
             open_settings,
             setup_scan,
@@ -1293,13 +1355,24 @@ fn main() {
             pet::pet_chat_height,
             pet::pet_chat_height_saved,
             pet::character,
+            pet::pet_outputs,
             store::store_list,
             store::store_picture,
             store::store_try,
             store::store_add,
             store::store_remove,
             current_look,
-            preview_look
+            preview_look,
+            trust::open_trust,
+            trust::activity_list,
+            trust::activity_clear,
+            trust::known_list,
+            trust::known_edit,
+            trust::known_delete,
+            trust::backup_now,
+            updates::update_status,
+            updates::update_check_now,
+            updates::update_download
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

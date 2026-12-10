@@ -77,6 +77,34 @@ face, run `alwaysbot listen`: say the wake phrase (or press Enter), wait for
 the chime and speak. After each reply the bot keeps listening for a few
 seconds so you can go on without the wake phrase.
 
+## Answering back without the wake word
+
+After the bot has said its answer out loud, it keeps listening for a little
+while (8 seconds by default): the face and the pet show their listening look
+and you just answer back, no "hey Pixel" needed. What you say then is
+handled exactly like a request after the wake word, and that answer opens
+the next window, so a back-and-forth flows by itself. When you stay quiet
+the window closes without a sound and the bot waits for its wake word again.
+
+There is no window
+
+- when the answer was not said out loud: you typed the question, there is
+  no voice, or the bot is muted, on a call, in do-not-disturb or in
+  [text-only chat](#text-only-chat),
+- while a video plays (see [Music and video](#music-and-video)),
+- when you stopped the bot (Esc, the stop button) or talked over it, which
+  starts listening right away anyway.
+
+The microphone opens only once the bot's voice has stopped, and the first
+moment after that is not listened to, so the end of its own voice in the
+room does not count as you. Speech in the window also has to be as loud as
+talking over the bot needs (`talk_over_level`, raised by itself with the
+echo that is left over). The window's length is `follow_up_seconds` under
+`[voice]`, "Listen for an answer" in the settings window (0 turns it off);
+"Keep listening after a reply" (`follow_up` under `[bot]`) turns it off
+too. The same listening without the wake word is used when the bot asks you
+something, such as "Shall I summarize it?" about a file you dropped on it.
+
 ## Talking over the bot
 
 You never have to wait for the bot to finish. Any of these cuts it off, also
@@ -164,6 +192,62 @@ point `url`, `model` and `sample_rate` elsewhere to use any other server that
 speaks the same protocol. If replies come out slowly on your machine, switch
 to Piper.
 
+### Hearing a voice before you pick it
+
+In the settings window, "Preview this voice" under the voice choice says a
+short line ("Hi, I'm Pixel. This is how I sound.") in the voice picked
+there, before you save anything. It plays through the bot's own speakers,
+so it stays quiet, and says why, while the bot is muted, on a call, in
+do-not-disturb or in text-only chat, or while it is busy talking or
+listening. When the voice is missing it says what to install.
+
+## A second language
+
+If you speak two languages, the bot can follow you in both: ask in English
+and it answers in English, ask in German and it answers in German, in a
+German voice. Speech recognition tells the two apart each time you speak
+(only those two are considered), the brain is told which one you used, and
+the answer is said in the voice for that language. Typed messages and the
+wake word stay as they are.
+
+1. Use a Whisper model that knows more than English (no `.en` in its
+   name), for example:
+   ```sh
+   cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin
+   ```
+   and point `stt_model` at it. With an English-only model the second
+   language is ignored.
+2. Get a Piper voice for the second language from
+   [the Piper voices](https://huggingface.co/rhasspy/piper-voices/tree/main)
+   (each language has a folder; take both the `.onnx` and the `.onnx.json`
+   file). For German:
+   ```sh
+   sudo apt install curl          # if it is missing
+   cd ~/.config/alwaysbot/models
+   curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx
+   curl -LO https://huggingface.co/rhasspy/piper-voices/resolve/main/de/de_DE/thorsten/medium/de_DE-thorsten-medium.onnx.json
+   ```
+   It needs the `piper` program from step 2 of [Setting up](#setting-up),
+   also when the bot's usual voice is Kokoro.
+3. Pick "Second language" and "Voice for the second language" in the Voice
+   tab of the settings window (with "Preview this voice" to hear it), or
+   write it in the configuration:
+   ```toml
+   [voice]
+   language = "en"
+   second_language = "de"
+   second_voice = "de_DE-thorsten-medium.onnx"   # a file in models/, or a full path
+   stt_model = "/home/you/.config/alwaysbot/models/ggml-small-q5_1.bin"
+   ```
+
+Without `second_voice` the usual voice says both languages, usually with an
+accent. Telling the languages apart costs a little time for each request,
+one extra pass of the speech model over what you said.
+For now it works in the desktop app; `alwaysbot face` and `alwaysbot listen`
+recognize both languages but do not tell the brain which one you used.
+
+## Text-only chat
 ## Text-only chat
 
 Sometimes you just want to type. Text-only chat turns the audio off both

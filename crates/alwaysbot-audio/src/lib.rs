@@ -14,6 +14,7 @@
 
 #[cfg(feature = "stt-whisper")]
 pub mod bench;
+pub mod bilingual;
 pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
@@ -83,4 +84,10 @@ pub trait WakeDetector: Send {
 /// Turns a recorded utterance into text.
 pub trait Transcriber: Send {
     fn transcribe(&mut self, samples: &[f32]) -> Result<String, AudioError>;
+
+    /// The language the last utterance was in, when this transcriber
+    /// tells languages apart (a second language is set); `None` otherwise.
+    fn heard_language(&self) -> Option<String> {
+        None
+    }
 }

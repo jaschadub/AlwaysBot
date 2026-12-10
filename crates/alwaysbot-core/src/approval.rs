@@ -262,6 +262,10 @@ pub struct Standing {
     /// Tool name to whether it may run.
     #[serde(default)]
     pub tools: BTreeMap<String, bool>,
+    /// When each answer was given (RFC 3339), for "what I know about
+    /// you". Answers kept before this was recorded have none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub since: BTreeMap<String, String>,
 }
 
 impl Standing {
@@ -289,10 +293,13 @@ impl Standing {
 
     pub fn set(&mut self, tool: &str, allow: bool) {
         self.tools.insert(tool.to_string(), allow);
+        self.since
+            .insert(tool.to_string(), chrono::Utc::now().to_rfc3339());
     }
 
     /// Asks about `tool` again. Returns whether there was an answer to drop.
     pub fn forget(&mut self, tool: &str) -> bool {
+        self.since.remove(tool);
         self.tools.remove(tool).is_some()
     }
 }

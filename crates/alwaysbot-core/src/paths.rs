@@ -73,6 +73,20 @@ impl Paths {
             .unwrap_or_else(|| self.home.join("models").join("voice.onnx"))
     }
 
+    /// The Piper voice for the second language, when one is set: a path,
+    /// or a file name in the `models` folder.
+    pub fn second_voice_model(&self, config: &Config) -> Option<PathBuf> {
+        let voice = config.voice.second_voice.as_ref()?;
+        if voice.as_os_str().is_empty() {
+            return None;
+        }
+        Some(if voice.is_absolute() {
+            voice.clone()
+        } else {
+            self.home.join("models").join(voice)
+        })
+    }
+
     /// Tools the user said "always" or "never" to, so they are not asked
     /// about again.
     pub fn standing_answers(&self) -> PathBuf {
@@ -82,6 +96,12 @@ impl Paths {
     /// Reminders that wait to be handed over.
     pub fn reminders(&self) -> PathBuf {
         self.home.join("reminders.json")
+    }
+
+    /// The activity log: what the bot did on the user's behalf
+    /// (see [`crate::activity`]).
+    pub fn activity(&self) -> PathBuf {
+        self.home.join(crate::activity::FILE)
     }
 
     /// The search index of the connected note vaults. It holds copies of

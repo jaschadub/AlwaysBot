@@ -128,6 +128,7 @@ name = "alwaysbot-brain"
 version = "0.4.0-beta.2"
 dependencies = [
  "alwaysbot-core",
+ "anyhow",
  "async-trait",
  "chrono",
  "futures-util",
@@ -158,6 +159,7 @@ dependencies = [
  "toml 0.8.23",
  "toml_edit 0.22.27",
  "url",
+ "zip",
 ]
 
 [[package]]

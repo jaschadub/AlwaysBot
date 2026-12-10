@@ -44,8 +44,24 @@ pub struct Config {
     pub dnd: DndConfig,
     pub memory: MemoryConfig,
     pub voice: VoiceConfig,
+    /// Clipboard help (`clipboard.rs`).
+    pub clipboard: crate::clipboard::ClipboardConfig,
+    /// Screenshot questions (`screenshot.rs`).
+    pub screenshot: crate::screenshot::ScreenshotConfig,
+    /// Notification awareness (`notices.rs`).
+    pub notifications: crate::notices::NotificationsConfig,
+    /// Looking for a newer release. Left out of the file while default.
+    #[serde(skip_serializing_if = "crate::update::UpdatesConfig::is_default")]
+    pub updates: crate::update::UpdatesConfig,
+    /// Which monitor and workspace the pet lives on. Left out of the file
+    /// while default.
+    #[serde(skip_serializing_if = "crate::placement::PetConfig::is_default")]
+    pub pet: crate::placement::PetConfig,
     /// Looking things up on the web (`alwaysbot search`).
     pub search: crate::web::SearchConfig,
+    /// The morning brief (`brief.rs`). Left out of the file while default.
+    #[serde(skip_serializing_if = "crate::brief::BriefConfig::is_default")]
+    pub brief: crate::brief::BriefConfig,
 }
 
 /// Who the bot is.
@@ -912,6 +928,17 @@ pub struct VoiceConfig {
     pub stt_model: Option<PathBuf>,
     /// Language spoken to the bot, as a two-letter code.
     pub language: String,
+    /// A second language the user speaks, such as "de"; empty for none.
+    /// Speech recognition then tells the two apart, the brain is told which
+    /// one was spoken and the answer is said in `second_voice`. Needs a
+    /// Whisper model that is not English-only.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub second_language: String,
+    /// The Piper voice (`.onnx`) that speaks the second language: a path,
+    /// or a file name in the `models` folder. Unset, the usual voice says
+    /// it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub second_voice: Option<PathBuf>,
     /// Names and words the bot should expect to hear, such as people,
     /// places or programs it often mishears. The bot's own name is always
     /// included.
@@ -947,7 +974,8 @@ pub struct VoiceConfig {
     /// How long the bot waits for the user to start after the wake word.
     #[serde(serialize_with = "tidy")]
     pub wait_seconds: f32,
-    /// How long the bot keeps listening after its own reply.
+    /// How long the bot keeps listening after a spoken reply, so the user
+    /// can answer back without the wake word; 0 turns it off.
     #[serde(serialize_with = "tidy")]
     pub follow_up_seconds: f32,
     /// Idle time after which the bot falls asleep; 0 means never.
@@ -1031,6 +1059,8 @@ impl Default for VoiceConfig {
             wake_threshold: 0.5,
             stt_model: None,
             language: "en".to_string(),
+            second_language: String::new(),
+            second_voice: None,
             words: Vec::new(),
             engine: VoiceEngine::Auto,
             server: SpeechServerConfig::default(),
@@ -1043,7 +1073,7 @@ impl Default for VoiceConfig {
             quick_finish: false,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
-            follow_up_seconds: 4.0,
+            follow_up_seconds: 8.0,
             sleep_after_minutes: 10.0,
             echo_cancel: true,
             talk_over: true,
@@ -1101,6 +1131,12 @@ impl VoiceConfig {
             return Err(ConfigError::Invalid(
                 "voice.server.url must start with http:// or https://".to_string(),
             ));
+        }
+        let second = self.second_language.trim();
+        if !second.is_empty() && !crate::languages::code_ok(second) {
+            return Err(ConfigError::Invalid(format!(
+                "voice.second_language '{second}' is not a language code such as de"
+            )));
         }
         let not_negative = [
             ("follow_up_seconds", self.follow_up_seconds),
@@ -1358,6 +1394,8 @@ impl Config {
                 "brain.symbiont.ask_seconds must be between 10 and 600".to_string(),
             ));
         }
+        self.pet.validate().map_err(ConfigError::Invalid)?;
+        self.brief.validate().map_err(ConfigError::Invalid)?;
         for hours in &self.dnd.quiet_hours {
             hours.validate().map_err(ConfigError::Invalid)?;
         }

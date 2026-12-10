@@ -54,6 +54,11 @@ journals the answer; AlwaysBot only answers for you. Settings lists every
 kept answer under Tools with an **Ask again** button that drops it. Under
 `locked` nothing is allowed, whatever was said before.
 
+Every answer, and every tool that ran, goes into the
+[activity log](activity.md) with the permission that allowed it: the
+preset, "you allowed once", "standing answer: always" and so on. Ask "what
+have you done today?" to see it.
+
 **In the terminal.** The terminal face (`alwaysbot face`) and
 `alwaysbot chat` ask too, with the same rules: kept answers are used without
 asking, `locked` turns calls down, and no answer within `ask_seconds` is no.
@@ -72,6 +77,15 @@ down, since nobody is there to answer.
 
 From another terminal, `alwaysbot approvals` lists what waits, and
 `alwaysbot approvals allow <id>` or `deny <id>` answers.
+
+**The clipboard, the screen and notifications.** These are read by
+AlwaysBot itself, not by a tool, and ask on the same card: reading the
+clipboard offers **Yes, once**, **Always** and **No** (an always is kept per
+place, "clipboard to cloud" and the like, in the same `standing-answers.json`
+and listed under Privacy); a screenshot asks every time and has no always;
+notifications are off unless you turn them on, and reach a brain in the
+cloud only after asking. Each card names the brain that will see it and
+where it runs. See [Clipboard, screen and notifications](context.md).
 
 AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
 port 8080), which needs the token `symbi up` was started with in

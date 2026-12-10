@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use alwaysbot_core::activity;
 use alwaysbot_core::config::SymbiontConfig;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::symbiont_env;
@@ -32,6 +33,9 @@ pub struct SymbiontBrain {
     /// environment does not.
     project: Option<PathBuf>,
     timeout: Duration,
+    /// Where tool runs are recorded in the activity log; `None` records
+    /// nothing (tests).
+    activity: Option<Paths>,
 }
 
 impl SymbiontBrain {
@@ -43,6 +47,28 @@ impl SymbiontBrain {
             token_env: config.token_env.clone(),
             project: Paths::discover().ok().map(|paths| paths.symbiont()),
             timeout,
+            activity: None,
+        }
+    }
+
+    /// Records the tools Symbiont ran for a reply in the activity log in
+    /// `paths`' folder.
+    pub fn with_activity(mut self, paths: Option<Paths>) -> Self {
+        self.activity = paths;
+        self
+    }
+
+    /// Notes each tool the runtime says it ran in the activity log.
+    fn record_tools(&self, body: &Value) {
+        let Some(paths) = &self.activity else { return };
+        let project = paths.symbiont();
+        for tool in tool_runs(body) {
+            activity::record(
+                paths,
+                activity::tool_entry(&project, activity::Kind::Tool, format!("ran {tool}"), &tool)
+                    .allowed_by(activity::preset_of(&project))
+                    .brain(NAME),
+            );
         }
     }
 
@@ -121,6 +147,7 @@ impl SymbiontBrain {
             return Err(BrainError::failed(NAME, format!("{status}: {detail}")));
         }
 
+        self.record_tools(&body);
         match body["response"].as_str() {
             Some(reply) if !reply.trim().is_empty() => {
                 Ok((reply.to_string(), looked_up(&body["tool_runs"])))
@@ -131,6 +158,26 @@ impl SymbiontBrain {
             )),
         }
     }
+}
+
+/// The names of the tools in a reply's `tool_runs`, however each run is
+/// written: a name, or an object with `tool`, `name` or `tool_name`.
+fn tool_runs(body: &Value) -> Vec<String> {
+    body["tool_runs"]
+        .as_array()
+        .map(|runs| {
+            runs.iter()
+                .filter_map(|run| {
+                    run.as_str()
+                        .or_else(|| run["tool"].as_str())
+                        .or_else(|| run["name"].as_str())
+                        .or_else(|| run["tool_name"].as_str())
+                        .or_else(|| run["tool"]["name"].as_str())
+                })
+                .map(|name| name.chars().take(60).collect())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// Whether any of the runtime's `tool_runs` was a web lookup: the search
@@ -215,6 +262,51 @@ mod tests {
             user: "hi".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn tool_runs_are_read_in_any_shape() {
+        let body = json!({"tool_runs": ["weather", {"tool": "find_place"}, {"name": "read_file"},
+            {"tool_name": "grep_files"}, {"tool": {"name": "list_files"}}, 3]});
+        assert_eq!(
+            tool_runs(&body),
+            [
+                "weather",
+                "find_place",
+                "read_file",
+                "grep_files",
+                "list_files"
+            ]
+        );
+        assert!(tool_runs(&json!({})).is_empty());
+    }
+
+    #[tokio::test]
+    async fn tool_runs_go_to_the_activity_log() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "response": "[happy] Sunny.",
+                "tool_runs": [{"tool": "weather", "arguments": {"place": "Lisbon"}}],
+            })))
+            .mount(&server)
+            .await;
+        let brain = brain(
+            format!("{}/webhook", server.uri()),
+            "ALWAYSBOT_TEST_TOKEN_NONE",
+        )
+        .with_activity(Some(paths.clone()));
+        let (tx, _rx) = unbounded_channel();
+        brain.reply(&request(), &tx).await.unwrap();
+        let log = activity::recent(&paths, 5);
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].entry.what, "ran weather");
+        // The arguments the model chose are not kept.
+        assert!(!log[0].line().contains("Lisbon"));
     }
 
     #[tokio::test]

@@ -198,7 +198,7 @@ pub(crate) fn installed(program: &str) -> bool {
 }
 
 /// Whether something accepts connections at the host and port of `url`.
-fn listening(url: &str) -> bool {
+pub(crate) fn listening(url: &str) -> bool {
     let Some(rest) = url.split("://").nth(1) else {
         return false;
     };
@@ -636,7 +636,7 @@ fn check_model(report: &mut Report, status: ModelStatus, direct: &DirectConfig) 
 }
 
 /// Ollama's usual port; only used to word the advice.
-fn is_ollama(base_url: &str) -> bool {
+pub(crate) fn is_ollama(base_url: &str) -> bool {
     base_url.contains(":11434")
 }
 

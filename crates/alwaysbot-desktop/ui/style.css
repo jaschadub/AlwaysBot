@@ -732,7 +732,8 @@ input:focus-visible {
   color: var(--text);
   font: inherit;
 }
-#settings {
+#settings,
+#trust {
   flex: none;
   width: 36px;
   padding: 0;
@@ -743,7 +744,8 @@ input:focus-visible {
   font-size: 16px;
   cursor: pointer;
 }
-#settings:hover {
+#settings:hover,
+#trust:hover {
   color: var(--text);
 }
 #send {
@@ -800,7 +802,8 @@ input:focus-visible {
   background: #e7e9ef;
 }
 :root[data-theme="light"] #input,
-:root[data-theme="light"] #settings {
+:root[data-theme="light"] #settings,
+:root[data-theme="light"] #trust {
   border-color: #cfd3dc;
 }
 :root[data-theme="light"] #input {

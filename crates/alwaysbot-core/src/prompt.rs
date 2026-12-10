@@ -225,6 +225,8 @@ mod tests {
             text: "likes green tea".to_string(),
             at: Utc::now(),
             source: None,
+            learned: None,
+            edited: None,
         }];
         let prompt = system_prompt(
             &bot,
