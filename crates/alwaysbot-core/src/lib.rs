@@ -14,6 +14,7 @@ pub mod commands;
 pub mod config;
 pub mod dnd;
 pub mod eggs;
+pub mod endpoints;
 pub mod face;
 pub mod forgetting;
 pub mod handed;

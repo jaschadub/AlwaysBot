@@ -294,9 +294,10 @@ impl App {
         }
     }
 
-    /// Says where the reply came from when that was not this computer.
+    /// Says where the reply came from when that was not this computer, or
+    /// when a stand-in answered.
     pub fn on_answered_by(&mut self, origin: Option<&Origin>) {
-        if let Some(origin) = origin.filter(|o| o.left_this_computer()) {
+        if let Some(origin) = origin.filter(|o| o.worth_saying()) {
             self.note(format!("answered by {}", origin.label()));
         }
     }

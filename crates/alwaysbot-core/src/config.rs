@@ -8,6 +8,7 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use crate::dnd::QuietHours;
+use crate::endpoints::{AgentConfig, DirectTarget, ServerConfig};
 use crate::look::ThemeChoice;
 use crate::notes::Vault;
 use crate::reach::Reach;
@@ -289,6 +290,14 @@ pub struct BrainConfig {
     pub timeout_seconds: u64,
     pub symbiont: SymbiontConfig,
     pub direct: DirectConfig,
+    /// The user's own model server, which the `direct` brain answers with
+    /// while it is on (`alwaysbot server use`).
+    #[serde(skip_serializing_if = "ServerConfig::is_unset")]
+    pub server: ServerConfig,
+    /// A personal agent, which the `direct` brain answers with while it is
+    /// on (`alwaysbot brain set openclaw`).
+    #[serde(skip_serializing_if = "AgentConfig::is_unset")]
+    pub agent: AgentConfig,
     pub claude_code: CliAgentConfig,
     pub codex: CliAgentConfig,
     pub cursor: CliAgentConfig,
@@ -305,6 +314,8 @@ impl Default for BrainConfig {
             timeout_seconds: 120,
             symbiont: SymbiontConfig::default(),
             direct: DirectConfig::default(),
+            server: ServerConfig::default(),
+            agent: AgentConfig::default(),
             claude_code: CliAgentConfig::claude_code(),
             codex: CliAgentConfig::codex(),
             cursor: CliAgentConfig::cursor(),
@@ -322,14 +333,50 @@ impl BrainConfig {
                 .symbiont
                 .reach
                 .unwrap_or_else(|| Reach::of_url(&self.symbiont.url)),
-            BrainKind::Direct => self
-                .direct
-                .reach
-                .unwrap_or_else(|| Reach::of_url(&self.direct.base_url)),
+            BrainKind::Direct => match self.direct_target() {
+                DirectTarget::Agent(_) => self.agent.reach(),
+                DirectTarget::MyServer => self.server.reach(),
+                DirectTarget::Model => self.local_reach(),
+            },
             BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => self
                 .cli_agent(kind)
                 .and_then(|agent| agent.reach)
                 .unwrap_or(Reach::Cloud),
+        }
+    }
+
+    /// Where the `direct` brain sends requests: a personal agent that is on
+    /// comes first, then the user's own server, then the model in
+    /// `[brain.direct]`.
+    pub fn direct_target(&self) -> DirectTarget {
+        if self.agent.on {
+            DirectTarget::Agent(self.agent.preset)
+        } else if self.server.on && !self.server.base_url.trim().is_empty() {
+            DirectTarget::MyServer
+        } else {
+            DirectTarget::Model
+        }
+    }
+
+    /// Where the model in `[brain.direct]` runs, whatever the `direct`
+    /// brain answers with now.
+    pub fn local_reach(&self) -> Reach {
+        self.direct
+            .reach
+            .unwrap_or_else(|| Reach::of_url(&self.direct.base_url))
+    }
+
+    /// The `direct` brain's name for people: "direct", "my server" or the
+    /// agent's name. Other brains are named as in the file.
+    pub fn display_name(&self, kind: BrainKind) -> String {
+        match (kind, self.direct_target()) {
+            (BrainKind::Direct, DirectTarget::MyServer) => {
+                format!("direct, on my server ({})", self.server.model)
+            }
+            (BrainKind::Direct, DirectTarget::Agent(preset)) => {
+                format!("{}, with its own permissions", preset.title())
+            }
+            _ => kind.as_str().to_string(),
         }
     }
 
@@ -1258,6 +1305,22 @@ impl Config {
                 "the fallback brain must differ from the main brain".to_string(),
             ));
         }
+        let web = |url: &str| url.starts_with("http://") || url.starts_with("https://");
+        let server = &self.brain.server;
+        if server.on && (!web(&server.base_url) || server.model.trim().is_empty()) {
+            return Err(ConfigError::Invalid(
+                "brain.server needs an http:// address and a model; run \
+                 `alwaysbot server use <address>`"
+                    .to_string(),
+            ));
+        }
+        let agent = &self.brain.agent;
+        if agent.on && (!web(&agent.base_url) || agent.model.trim().is_empty()) {
+            return Err(ConfigError::Invalid(format!(
+                "brain.agent needs an http:// address and a model; run `alwaysbot brain set {}`",
+                agent.preset
+            )));
+        }
         for kind in [BrainKind::ClaudeCode, BrainKind::Codex, BrainKind::Cursor] {
             let agent = self.brain.cli_agent(kind).expect("cli brain kind");
             if agent.command.is_empty() {
@@ -1482,6 +1545,61 @@ mod tests {
         brain.symbiont.reach = Some(Reach::Cloud);
         assert_eq!(brain.reach(BrainKind::Symbiont), Reach::Cloud);
         assert_eq!(SpeechServerConfig::default().reach(), Reach::ThisComputer);
+    }
+
+    #[test]
+    fn the_direct_brain_answers_with_an_agent_then_a_server_then_its_model() {
+        use crate::endpoints::AgentPreset;
+        let mut brain = BrainConfig::default();
+        assert_eq!(brain.direct_target(), DirectTarget::Model);
+        assert_eq!(brain.display_name(BrainKind::Direct), "direct");
+        brain.server.base_url = "http://192.168.1.20:11434/v1".to_string();
+        brain.server.model = "qwen3.8:27b".to_string();
+        assert_eq!(brain.direct_target(), DirectTarget::Model, "off until on");
+        brain.server.on = true;
+        assert_eq!(brain.direct_target(), DirectTarget::MyServer);
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::MyServer);
+        assert_eq!(brain.local_reach(), Reach::ThisComputer);
+        assert!(brain.display_name(BrainKind::Direct).contains("my server"));
+        brain.agent.choose(AgentPreset::Hermes);
+        assert_eq!(
+            brain.direct_target(),
+            DirectTarget::Agent(AgentPreset::Hermes)
+        );
+        // On this computer's loopback, and labeled by where it may send.
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::Cloud);
+        assert!(brain
+            .display_name(BrainKind::Direct)
+            .contains("Hermes Agent, with its own permissions"));
+        // A cloud fallback behind an agent is cloud to cloud.
+        brain.fallback = Some(BrainKind::ClaudeCode);
+        assert!(!brain.fallback_leaves_home());
+    }
+
+    #[test]
+    fn server_and_agent_tables_stay_out_of_the_file_until_used() {
+        let text = toml::to_string_pretty(&Config::default()).unwrap();
+        assert!(!text.contains("[brain.server]") && !text.contains("[brain.agent]"));
+        let mut config = Config::default();
+        config.brain.server.on = true;
+        assert!(
+            config.validate().is_err(),
+            "an address and model are needed"
+        );
+        config.brain.server.base_url = "http://gpu-box:11434/v1".to_string();
+        config.brain.server.model = "qwen3:32b".to_string();
+        config.brain.server.api_key_env = "GPU_KEY".to_string();
+        config
+            .brain
+            .agent
+            .choose(crate::endpoints::AgentPreset::Openclaw);
+        config.validate().unwrap();
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("[brain.server]") && text.contains("[brain.agent]"));
+        assert!(text.contains("api_key_env = \"OPENCLAW_GATEWAY_TOKEN\""));
+        assert!(text.contains("send_memory = false"));
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.brain, config.brain);
     }
 
     #[test]

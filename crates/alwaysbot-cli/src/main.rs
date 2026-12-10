@@ -9,6 +9,7 @@ mod hearbench;
 mod paths;
 mod runtime;
 mod scaffold;
+mod server;
 mod setup;
 mod tools;
 mod voice;
@@ -200,6 +201,11 @@ enum Command {
         #[command(subcommand)]
         action: BrainAction,
     },
+    /// Answer with a model on your own server, such as a home GPU
+    Server {
+        #[command(subcommand)]
+        action: ServerAction,
+    },
     /// Set up the Symbiont project the bot runs in, and its permissions
     Symbiont {
         #[command(subcommand)]
@@ -340,9 +346,20 @@ enum NotesAction {
 enum BrainAction {
     /// Show the main and fallback brain
     Show,
-    /// Choose the main brain
+    /// Choose the main brain: symbiont, direct, claude-code, codex, cursor,
+    /// or a personal agent: openclaw or hermes
     Set {
-        kind: BrainKind,
+        kind: BrainChoice,
+        /// For openclaw: the agent to ask, such as main (sent as openclaw/main)
+        #[arg(long)]
+        agent: Option<String>,
+        /// For openclaw or hermes: the agent's address, when not the usual one
+        #[arg(long)]
+        url: Option<String>,
+        /// For openclaw or hermes: the environment variable (or Symbiont .env
+        /// entry) holding the agent's key
+        #[arg(long)]
+        key_env: Option<String>,
         /// Brain to use when the main one cannot be reached
         #[arg(long, conflicts_with = "no_fallback")]
         fallback: Option<BrainKind>,
@@ -370,6 +387,58 @@ enum BrainAction {
         #[arg(long)]
         agent_default: bool,
     },
+}
+
+/// What `brain set` takes: a brain, or a personal agent the `direct`
+/// brain talks to.
+#[derive(Clone, Copy)]
+enum BrainChoice {
+    Kind(BrainKind),
+    Agent(alwaysbot_core::endpoints::AgentPreset),
+}
+
+impl std::str::FromStr for BrainChoice {
+    type Err = String;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        if let Ok(kind) = s.parse::<BrainKind>() {
+            return Ok(BrainChoice::Kind(kind));
+        }
+        s.parse().map(BrainChoice::Agent).map_err(|_| {
+            format!(
+                "unknown brain '{s}', expected one of: symbiont, direct, claude-code, \
+                     codex, cursor, openclaw, hermes"
+            )
+        })
+    }
+}
+
+#[derive(Subcommand)]
+enum ServerAction {
+    /// Test a server, pick a model and answer with it from now on
+    Use {
+        /// Such as 192.168.1.20, gpu-box:11434 or http://gpu-box:8000/v1;
+        /// left out, the saved one
+        address: Option<String>,
+        /// The model to use; left out, the biggest one the server has
+        #[arg(long)]
+        model: Option<String>,
+        /// Environment variable (or Symbiont .env entry) holding the
+        /// server's key, for a server that wants one
+        #[arg(long)]
+        key_env: Option<String>,
+        /// Where the server runs, for an address that does not show it:
+        /// my-server or cloud
+        #[arg(long)]
+        reach: Option<alwaysbot_core::reach::Reach>,
+    },
+    /// Check that the server answers and list its models, changing nothing
+    Test {
+        /// Another address to try; left out, the saved one
+        address: Option<String>,
+    },
+    /// Answer with the model on this computer again; the server stays saved
+    Off,
 }
 
 #[derive(Subcommand)]
@@ -854,10 +923,43 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
         BrainAction::Show => {}
         BrainAction::Set {
             kind,
+            agent,
+            url,
+            key_env,
             fallback,
             no_fallback,
         } => {
-            set_brain(&mut config, kind, fallback, no_fallback);
+            match kind {
+                BrainChoice::Kind(kind) => {
+                    if agent.is_some() || url.is_some() || key_env.is_some() {
+                        bail!("--agent, --url and --key-env are for openclaw and hermes");
+                    }
+                    if kind == BrainKind::Direct {
+                        if config.brain.server.on {
+                            println!(
+                                "Your server stays saved; `alwaysbot server use` turns it \
+                                 back on."
+                            );
+                        }
+                        config.brain.server.on = false;
+                        config.brain.agent.on = false;
+                    }
+                    set_brain(&mut config, kind, fallback, no_fallback);
+                }
+                BrainChoice::Agent(preset) => {
+                    server::set_agent(
+                        &mut config,
+                        server::SetAgent {
+                            preset,
+                            agent,
+                            url,
+                            key_env,
+                        },
+                    )?;
+                    set_brain(&mut config, BrainKind::Direct, fallback, no_fallback);
+                }
+            }
+            config.validate()?;
             config.save(&paths.config())?;
         }
         BrainAction::CloudFallback { choice } => {
@@ -894,16 +996,32 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
     let brain = &config.brain;
     println!(
         "Main brain: {} (runs {})",
-        brain.kind.as_str(),
+        brain.display_name(brain.kind),
         brain.reach(brain.kind).place()
     );
     match brain.fallback {
         Some(fallback) => println!(
             "Fallback brain: {} (runs {})",
-            fallback.as_str(),
+            brain.display_name(fallback),
             brain.reach(fallback).place()
         ),
         None => println!("Fallback brain: none"),
+    }
+    let direct_in_use =
+        brain.kind == BrainKind::Direct || brain.fallback == Some(BrainKind::Direct);
+    match brain.direct_target() {
+        alwaysbot_core::endpoints::DirectTarget::Agent(preset) if direct_in_use => {
+            println!("{}", server::agent_warning(preset, brain.agent.send_memory));
+            if !server::agent_key_found(&config) {
+                println!(
+                    "No key in {} yet: {}, then set it in your environment or the Symbiont \
+                     project's .env.",
+                    brain.agent.api_key_env,
+                    preset.how_to_enable()
+                );
+            }
+        }
+        _ => {}
     }
     if brain.fallback_leaves_home() {
         println!(
@@ -1243,6 +1361,30 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action)?,
+        Command::Server { action } => match action {
+            ServerAction::Use {
+                address,
+                model,
+                key_env,
+                reach,
+            } => {
+                server::use_server(
+                    &paths,
+                    config,
+                    server::UseServer {
+                        address,
+                        model,
+                        key_env,
+                        reach,
+                    },
+                )
+                .await?
+            }
+            ServerAction::Test { address } => {
+                server::test_server(&config, address.as_deref()).await?
+            }
+            ServerAction::Off => server::server_off(&paths, config)?,
+        },
         Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
         Command::Approvals { action } => approvals(&config, action).await?,
