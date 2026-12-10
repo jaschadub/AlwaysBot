@@ -302,7 +302,7 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
         ),
         None => println!(
             "Note: Symbiont has no model yet, so it cannot answer. Add one to {} \
-             (see docs/brains.md, \"Symbiont\").",
+             (see https://docs.alwaysbot.org/brains/#symbiont).",
             symbiont_env::env_file(dir).display()
         ),
     }

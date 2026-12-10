@@ -647,7 +647,7 @@
       const switched = await invoke("save_settings", { settings: read(), loaded });
       window.alwaysbotPreviewing = false;
       await refresh();
-      say(switched ? "Saved. Restart Symbiont for the new permissions." : "Saved.");
+      say(switched ? "Saved. Restart Symbiont (alwaysbot symbiont up) for the new permissions." : "Saved.");
     } catch (error) {
       say(`Not saved: ${error}`, true);
     } finally {
@@ -672,6 +672,22 @@
 
   // The desktop turned light or dark: show the window's choice in the new
   // theme.
+  // Pet mode is not a saved setting but a switch, like the tray's: it
+  // changes the moment it is ticked. On a desktop without a tray this is
+  // the only way to it.
+  const petMode = byId("pet_mode");
+  invoke("pet_mode")
+    .then((on) => {
+      petMode.checked = on;
+    })
+    .catch(() => {});
+  petMode.addEventListener("change", () => {
+    invoke("set_pet", { on: petMode.checked }).catch((error) => say(String(error), true));
+  });
+  listen("pet-mode", (event) => {
+    petMode.checked = event.payload;
+  });
+
   listen("look", () => previewLook());
 
   listen("config-changed", () => {

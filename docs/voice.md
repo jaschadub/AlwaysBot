@@ -35,7 +35,8 @@ Spoken answers are kept as short as the question allows, usually one
 sentence. Sources, links and web addresses are never read out: they stay
 in the chat under the answer, and long answers go on the Info Sheet.
 
-1. **Ears.** Get a Whisper model for speech recognition:
+1. **Ears.** Get a Whisper model for speech recognition (about 150 MB; on a
+   Mac the folder is `~/Library/Application Support/alwaysbot/models`):
    ```sh
    mkdir -p ~/.config/alwaysbot/models && cd ~/.config/alwaysbot/models
    curl -LO https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin
@@ -51,7 +52,8 @@ in the chat under the answer, and long answers go on the Info Sheet.
    the face, Ctrl+L in the terminal face, Enter in `alwaysbot listen`, or a
    key bound to `alwaysbot-desktop --talk` (the way to go on
    [Wayland](wayland.md)). Replies appear as text.
-2. **A voice.** Start a Kokoro speech server (see
+2. **A voice.** Start a Kokoro speech server, which runs in Docker and
+   downloads a few GB (see
    [Which voice](#which-voice)), use Piper, or both. For Piper install the
    `piper` program and get a voice (skip both when you only use Kokoro, but
    then the bot is silent whenever the speech server is not running):

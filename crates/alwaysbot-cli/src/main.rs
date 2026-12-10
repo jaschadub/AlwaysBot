@@ -1096,7 +1096,7 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 ),
                 None => println!(
                     "Symbiont has no model yet, so it cannot answer. Point it at one in {} \
-                     (see docs/brains.md, \"Symbiont\").",
+                     (see https://docs.alwaysbot.org/brains/#symbiont).",
                     alwaysbot_core::symbiont_env::env_file(&dir).display()
                 ),
             }

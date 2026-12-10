@@ -354,7 +354,7 @@ const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of i
     hotkey is not active. Bind a key to `alwaysbot-desktop --talk` in your desktop's shortcut \
     settings instead; it does the same.";
 const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay on top, so \
-    the face cannot keep itself there. docs/wayland.md in the AlwaysBot repository lists \
+    the face cannot keep itself there. https://docs.alwaysbot.org/wayland/ lists \
     the window rules that do it.";
 
 /// What the chat should mention once, such as a hotkey that is not active.
@@ -607,6 +607,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
             let _ = window.show();
         }
         remember(false);
+        let _ = app.emit("pet-mode", false);
         return;
     }
     let title = load_config()
@@ -622,6 +623,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.show();
         }
+        let _ = handle.emit("pet-mode", false);
         let text = format!("pet mode is not available here: {reason}");
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
@@ -636,6 +638,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
                 let _ = window.hide();
             }
             remember(true);
+            let _ = app.emit("pet-mode", true);
         }
         Err(reason) => failed(reason),
     }
@@ -644,6 +647,12 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
 #[tauri::command]
 fn set_pet(app: AppHandle, on: bool) {
     set_pet_mode(&app, on);
+}
+
+/// Whether the bot is a pet right now, for the switch in the settings.
+#[tauri::command]
+fn pet_mode(app: AppHandle) -> bool {
+    in_pet_mode(&app)
 }
 
 fn show_or_hide(app: &AppHandle) {
@@ -1018,6 +1027,7 @@ fn main() {
             setup_finish,
             open_setup,
             set_pet,
+            pet_mode,
             pet::pet_grab,
             pet::pet_hold_small,
             pet::pet_log,

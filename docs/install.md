@@ -12,7 +12,7 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 |---|---|
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
-| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only. |
+| `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
 | `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). |
 
 On Ubuntu:
@@ -22,6 +22,10 @@ sudo apt install ./AlwaysBot_0.4.0-beta.2_amd64.deb
 ```
 
 Then open AlwaysBot from your app launcher; see [First start](#first-start).
+Without a launcher (a bare Hyprland or Sway setup), run `alwaysbot-desktop`,
+or start it with your session (`exec-once = alwaysbot-desktop` in
+Hyprland). [Wayland](wayland.md) has the window rules that keep the face on
+top, and `alwaysbot-desktop --quit` closes it when there is no tray.
 
 The package is called `always-bot` (`sudo apt remove always-bot` takes it
 away again). It pulls in what the window and sound need, and recommends
@@ -49,13 +53,28 @@ macOS refuses to open it at first:
 
 1. Open the `.dmg` and drag AlwaysBot to Applications.
 2. Right-click (Control-click) AlwaysBot in Applications, choose **Open**,
-   then **Open** again. Or, in a terminal:
+   then **Open** again. On macOS 15 (Sequoia) and newer that menu no longer
+   lets it through: open it once, then go to System Settings > Privacy &
+   Security and press **Open Anyway** next to AlwaysBot. If macOS says the
+   app "is damaged and can't be opened", that is the same refusal; the
+   terminal command below clears it. Or, in a terminal:
    ```sh
    xattr -dr com.apple.quarantine /Applications/AlwaysBot.app
    ```
 
-The command line program is inside the app, at
-`/Applications/AlwaysBot.app/Contents/MacOS/alwaysbot`.
+3. The first time the bot listens, macOS asks whether AlwaysBot may use
+   the microphone. If you said no, allow it later in System Settings >
+   Privacy & Security > Microphone.
+
+The command line program is inside the app. To run it as `alwaysbot`:
+
+```sh
+sudo mkdir -p /usr/local/bin
+sudo ln -sf /Applications/AlwaysBot.app/Contents/MacOS/alwaysbot /usr/local/bin/alwaysbot
+```
+
+On a Mac, AlwaysBot's folder is `~/Library/Application Support/alwaysbot`;
+use it wherever these pages say `~/.config/alwaysbot`.
 
 ## First start
 
@@ -119,7 +138,9 @@ cosign verify-blob AlwaysBot_0.4.0-beta.2_amd64.deb \
 
 `Verified OK` means the file was built by that workflow from that tag and
 has not changed since. `SHA256SUMS` is signed the same way; once it is
-checked, `sha256sum -c --ignore-missing SHA256SUMS` checks the rest.
+checked, `sha256sum -c --ignore-missing SHA256SUMS` checks the rest (on a
+Mac: `shasum -a 256 -c --ignore-missing SHA256SUMS`). On a Mac, install
+cosign with `brew install cosign`.
 
 ## From source
 

@@ -16,9 +16,9 @@ as with the window.
   <img src="images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
 </p>
 
-Switch it on and off from the tray ("Pet mode on/off"), with
-`alwaysbot-desktop --toggle-pet`, or with the window button in the pet's
-chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
+Switch it on and off from the tray ("Pet mode on/off"), under Pet in the
+settings, with `alwaysbot-desktop --toggle-pet`, or with the window button
+in the pet's chat. The choice is remembered in `desktop-mode` in AlwaysBot's folder.
 
 Short answers come as a card the pet holds up over its head: the weather as
 a picture and a temperature, a time, a date, a coin flip. When the answer is

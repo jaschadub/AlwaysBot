@@ -1,5 +1,6 @@
 //! Voice for a front end that has its own event loop.
 
+use std::path::Path;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
@@ -33,23 +34,61 @@ pub enum SpeechEngine {
 pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, String> {
     let voice = &config.voice;
     let piper_voice = paths.voice_model(config);
+    let piper_ready = || piper_voice.exists() && program_found(&voice.piper);
     match voice.engine {
         VoiceEngine::Server => Ok(SpeechEngine::Server),
-        VoiceEngine::Piper if piper_voice.exists() => Ok(SpeechEngine::Piper),
-        VoiceEngine::Piper => Err(format!(
-            "The voice is missing at {}. Download a Piper voice (see docs/voice.md) \
-             or set voice.voice_model.",
-            piper_voice.display()
-        )),
+        VoiceEngine::Piper if piper_ready() => Ok(SpeechEngine::Piper),
+        VoiceEngine::Piper => Err(piper_missing(&voice.piper, &piper_voice)),
         VoiceEngine::Auto if crate::server::reachable(&voice.server) => Ok(SpeechEngine::Server),
-        VoiceEngine::Auto if piper_voice.exists() => Ok(SpeechEngine::Piper),
+        VoiceEngine::Auto if piper_ready() => Ok(SpeechEngine::Piper),
         VoiceEngine::Auto => Err(format!(
-            "There is no voice: no speech server answers at {} and no Piper voice is at {}. \
-             Start a Kokoro speech server or download a Piper voice (see docs/voice.md).",
+            "There is no voice: no speech server answers at {}, and {}",
             voice.server.url,
-            piper_voice.display()
+            lowercase_first(&piper_missing(&voice.piper, &piper_voice)),
         )),
     }
+}
+
+/// Says which half of Piper (the program or the voice file) is missing.
+fn piper_missing(program: &str, voice_file: &Path) -> String {
+    let mut lacking = Vec::new();
+    if !program_found(program) {
+        lacking.push(format!("the `{program}` program is not installed"));
+    }
+    if !voice_file.exists() {
+        lacking.push(format!(
+            "there is no Piper voice at {}",
+            voice_file.display()
+        ));
+    }
+    let mut text = lacking.join(" and ");
+    if let Some(first) = text.get(..1) {
+        text.replace_range(..1, &first.to_uppercase());
+    }
+    format!("{text}. See {VOICE_DOCS} or set voice.piper and voice.voice_model.")
+}
+
+fn lowercase_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// Where the voice setup is explained, for people who installed a package
+/// and have no copy of the repository.
+pub const VOICE_DOCS: &str = "https://docs.alwaysbot.org/voice/";
+
+/// Whether `program` can be started: a path to a file, or a name found on
+/// PATH. Piper is run by name, so a missing program would otherwise only
+/// show up as a reply that is never spoken.
+fn program_found(program: &str) -> bool {
+    if program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
 }
 
 /// Builds the engine [`speech_engine`] picks.
