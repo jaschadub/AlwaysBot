@@ -1,20 +1,28 @@
 //! Reads the clipboard's text, for clipboard help
 //! (`alwaysbot_core::clipboard`). Only after the user said yes; only text;
-//! only up to `MAX_BYTES`. On Wayland through `wl-paste` (wl-clipboard),
-//! else `xclip`. Programs get fixed arguments, never anything the user or a
-//! model wrote.
+//! only up to `MAX_BYTES`. On Linux through `wl-paste` (wl-clipboard) on
+//! Wayland, else `xclip`; other systems get a "not available" answer from
+//! `read_text` until they have their own. Programs get fixed arguments,
+//! never anything the user or a model wrote.
 
 use std::time::Duration;
 
-use alwaysbot_core::clipboard::{self, Copied, Holds};
+use alwaysbot_core::activity::{self, AllowedBy};
+use alwaysbot_core::clipboard::Copied;
+#[cfg(target_os = "linux")]
+use alwaysbot_core::clipboard::{self, Holds};
+use alwaysbot_core::paths::Paths;
 use tokio::io::AsyncReadExt;
 
 /// How long the clipboard program may take. A clipboard whose owner hangs
 /// would otherwise hold the reply up for ever.
+#[cfg(any(target_os = "linux", test))]
 const WAIT: Duration = Duration::from_secs(4);
 
 /// What a program printed, cut to `max` bytes, and whether it ended well.
 pub(crate) struct Ran {
+    // Read where the clipboard and screenshots are (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub ok: bool,
     pub out: Vec<u8>,
 }
@@ -66,13 +74,32 @@ pub(crate) async fn run(
         .map_err(|_| format!("{program} took too long"))?
 }
 
+#[cfg(target_os = "linux")]
 fn on_path(program: &str) -> bool {
     alwaysbot_brain::discover::on_path(program)
 }
 
-/// The clipboard's text. Every read of the clipboard passes here.
-pub async fn read() -> Result<Copied, String> {
-    // activity: clipboard read
+/// The clipboard's text. Every read of the clipboard passes here, and
+/// each read is noted in the activity log (how many characters, never
+/// which), with the permission that allowed it.
+pub async fn read(paths: &Paths, allowed: &AllowedBy) -> Result<Copied, String> {
+    let copied = read_text().await?;
+    activity::record(
+        paths,
+        crate::peek::logged::clipboard_read(copied.chars(), allowed),
+    );
+    Ok(copied)
+}
+
+/// Not on Linux: the Mac port reads the pasteboard here.
+#[cfg(not(target_os = "linux"))]
+async fn read_text() -> Result<Copied, String> {
+    Err("Reading the clipboard is not available on this system yet.".to_string())
+}
+
+/// Reads the clipboard with `wl-paste` on Wayland, else `xclip`.
+#[cfg(target_os = "linux")]
+async fn read_text() -> Result<Copied, String> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
     let (program, list, take): (&str, &[&str], &[&str]) = if wayland && on_path("wl-paste") {
         (

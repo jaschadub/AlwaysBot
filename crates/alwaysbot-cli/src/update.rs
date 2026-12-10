@@ -78,6 +78,14 @@ pub async fn download(paths: &Paths, config: &Config) -> Result<()> {
         .await
         .map_err(anyhow::Error::msg)?;
     println!("Saved {}", done.file.display());
+    alwaysbot_core::activity::record(
+        paths,
+        update::download_entry(
+            &release.version,
+            &done.file,
+            done.signature == Signature::Verified,
+        ),
+    );
     match done.signature {
         Signature::Verified => println!(
             "The checksum matches SHA256SUMS and the signature checks out: it was built by \

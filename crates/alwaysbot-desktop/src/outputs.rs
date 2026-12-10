@@ -10,9 +10,10 @@
 //! only says when to look again, so a missed event costs at most the
 //! regular look a quarter second later. Other desktops tell nothing about
 //! monitors here, and the pet stays where the desktop put it.
+//!
+//! Only the Hyprland socket parts ([`event_socket`], [`listen`]) are Linux
+//! only; reading what they say and deciding where the pet goes is not.
 
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
@@ -65,6 +66,7 @@ pub fn parse_monitors(monitors: &Value) -> Vec<Output> {
 }
 
 /// The events from Hyprland's event socket that matter to the pet.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Another workspace is shown (by name, or `workspacev2` by id).
@@ -78,6 +80,7 @@ pub enum Event {
 }
 
 /// Reads one line of `.socket2.sock`, such as `focusedmon>>DP-1,3`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn parse_event(line: &str) -> Option<Event> {
     let (name, data) = line.trim_end().split_once(">>")?;
     let first = || data.split(',').next().unwrap_or_default().to_string();
@@ -100,7 +103,14 @@ pub fn parse_event(line: &str) -> Option<Event> {
     }
 }
 
+/// Hyprland's event socket, when this is Hyprland. Never on other systems.
+#[cfg(not(target_os = "linux"))]
+pub fn event_socket() -> Option<PathBuf> {
+    None
+}
+
 /// Hyprland's event socket, when this is Hyprland.
+#[cfg(target_os = "linux")]
 pub fn event_socket() -> Option<PathBuf> {
     let signature = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").ok()?;
     let mut places = Vec::new();
@@ -117,7 +127,11 @@ pub fn event_socket() -> Option<PathBuf> {
 /// Listens to Hyprland's events on a thread of its own and hands each one
 /// that matters to `tell`, until `tell` says to stop (the pet's thread is
 /// gone). Reconnects after a pause when Hyprland closes the socket.
+#[cfg(target_os = "linux")]
 pub fn listen<T: Send + 'static>(socket: PathBuf, sender: Sender<T>, wrap: fn(Event) -> T) {
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixStream;
+
     std::thread::spawn(move || loop {
         if let Ok(stream) = UnixStream::connect(&socket) {
             for line in BufReader::new(stream).lines() {
@@ -134,6 +148,11 @@ pub fn listen<T: Send + 'static>(socket: PathBuf, sender: Sender<T>, wrap: fn(Ev
         std::thread::sleep(Duration::from_secs(2));
     });
 }
+
+/// Not on Linux: there is no Hyprland to listen to ([`event_socket`] is
+/// always `None`), so nothing is started.
+#[cfg(not(target_os = "linux"))]
+pub fn listen<T: Send + 'static>(_socket: PathBuf, _sender: Sender<T>, _wrap: fn(Event) -> T) {}
 
 /// The monitor `choice` asks for among `outputs`, if any is there.
 /// A named monitor that is not plugged in gives way to the one the pet is

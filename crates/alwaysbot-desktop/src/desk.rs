@@ -168,12 +168,20 @@ pub fn hyprland_pointer() -> Option<(f64, f64)> {
 }
 
 /// Hyprland's monitors now; empty on any other desktop.
+#[cfg(target_os = "linux")]
 pub fn hyprland_outputs() -> Vec<crate::outputs::Output> {
     Hyprland::find()
         .and_then(|hyprland| hyprland.ask("j/monitors").ok())
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .map(|monitors| crate::outputs::parse_monitors(&monitors))
         .unwrap_or_default()
+}
+
+/// No Hyprland off Linux, so no monitors to list. The Mac port lists
+/// displays here (Core Graphics).
+#[cfg(not(target_os = "linux"))]
+pub fn hyprland_outputs() -> Vec<crate::outputs::Output> {
+    Vec::new()
 }
 
 /// The monitor with this name, or the focused one.
