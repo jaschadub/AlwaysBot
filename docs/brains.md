@@ -17,8 +17,8 @@ you ─► AlwaysBot (name, memory, do-not-disturb, moods)
 
 | Brain | What it is | Where the thinking happens | Tools |
 |---|---|---|---|
-| `symbiont` | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md) |
-| `direct` (default) | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, or a cloud API | No |
+| `symbiont` | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md), including [web search](tools.md#looking-things-up-on-the-web) once set up |
+| `direct` (default) | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, or a cloud API | No (use `symbiont` for [web search](tools.md#looking-things-up-on-the-web)) |
 | `claude-code` | The `claude` command line | The agent's cloud service, signed in as you | Whatever you allowed the agent, including web search ([below](#what-a-coding-agent-may-do)) |
 | `codex` | The `codex` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
 | `cursor` | The `cursor-agent` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
