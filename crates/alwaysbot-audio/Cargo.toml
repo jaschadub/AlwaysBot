@@ -35,7 +35,8 @@ tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
 earshot = "2"
 
-# Which other programs use the microphone, for noticing calls on a Mac.
+# Which other programs use the microphone or play, for noticing calls and
+# music on a Mac.
 [target.'cfg(target_os = "macos")'.dependencies]
 alwaysbot-layer = { path = "../alwaysbot-layer" }
 

@@ -10,7 +10,8 @@
 //! or, without it, `pactl` (PipeWire's or PulseAudio's sound server). Camera
 //! devices opened directly, as Zoom does, are found under `/proc`. On a Mac
 //! (macOS 14 or newer) Core Audio says which programs record from a
-//! microphone; the camera is not seen there. Other systems have no probe
+//! microphone, and Core Media IO whether any camera runs (not which
+//! program runs it). Other systems have no probe
 //! yet: [`probe`] says so and nothing is muted.
 //!
 //! [`CallWatch`] turns the probes into a call that starts and ends, so a
@@ -374,6 +375,17 @@ mod platform {
                 // One app often records from more than one process.
                 let mut seen = Vec::new();
                 merge(&mut seen, callers);
+                // macOS says that a camera runs, not who runs it.
+                // AlwaysBot never opens one, so it is someone else.
+                if alwaysbot_layer::macos::camera_in_use().unwrap_or(false) {
+                    merge(
+                        &mut seen,
+                        vec![Caller {
+                            program: "a camera".to_string(),
+                            signal: Signal::Camera,
+                        }],
+                    );
+                }
                 Probe::Seen(seen)
             }
             Err(e) => Probe::Unavailable(e),

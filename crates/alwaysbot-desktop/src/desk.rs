@@ -405,6 +405,10 @@ pub struct X11Screen {
     pub x: f64,
     pub y: f64,
     pub scale: f64,
+    /// Room at the bottom the desktop keeps for itself, in logical pixels,
+    /// such as a Mac's Dock. Only the Mac fills it in; X11 asks its window
+    /// manager instead.
+    pub floor_margin: f64,
 }
 
 pub struct X11 {
@@ -549,6 +553,8 @@ pub struct Mac {
     /// Where the pet's screen is, in points.
     left: f64,
     top: f64,
+    /// The Dock's room at the bottom.
+    floor_margin: f64,
     own_pid: i64,
 }
 
@@ -558,6 +564,7 @@ impl Mac {
         Self {
             left: screen.x / screen.scale,
             top: screen.y / screen.scale,
+            floor_margin: screen.floor_margin,
             own_pid: i64::from(std::process::id()),
         }
     }
@@ -576,7 +583,9 @@ impl Desk for Mac {
                 rect: Rect::new(w.x, w.y, w.width, w.height),
             })
             .collect::<Vec<_>>();
-        Some(mac_sighting(&found, self.left, self.top, self.own_pid))
+        let mut sighting = mac_sighting(&found, self.left, self.top, self.own_pid);
+        sighting.floor_margin = self.floor_margin;
+        Some(sighting)
     }
 
     fn name(&self) -> &'static str {

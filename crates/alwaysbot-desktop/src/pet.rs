@@ -737,14 +737,8 @@ impl Roaming {
             return;
         }
         let now = Instant::now();
-        let cpu = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|text| strain::parse_cpu(&text));
-        let memory = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|text| strain::parse_memory(&text));
-        let (Some(cpu), Some((memory, swap))) = (cpu, memory) else {
-            // Nothing to read here (not Linux): it never sweats.
+        let (Some(cpu), Some((memory, swap))) = (cpu_ticks(), memory_use()) else {
+            // Nothing to read here: it never sweats.
             return;
         };
         let before = self.cpu_before.replace((cpu, now));
@@ -1073,6 +1067,30 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
     }
 }
 
+/// The processor's busy and total time so far, from `/proc/stat` on Linux
+/// and the kernel's counters on a Mac.
+fn cpu_ticks() -> Option<(u64, u64)> {
+    #[cfg(target_os = "macos")]
+    let ticks = alwaysbot_layer::macos::cpu_ticks();
+    #[cfg(not(target_os = "macos"))]
+    let ticks = std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|text| strain::parse_cpu(&text));
+    ticks
+}
+
+/// The shares of memory and swap in use, from `/proc/meminfo` on Linux and
+/// the kernel's memory pressure figure on a Mac.
+fn memory_use() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    let used = alwaysbot_layer::macos::memory();
+    #[cfg(not(target_os = "macos"))]
+    let used = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| strain::parse_memory(&text));
+    used
+}
+
 /// Moves and sizes the pet's window.
 fn place(window: &WebviewWindow, last: Option<Frame>, frame: Frame) {
     let resized = last.is_none_or(|last| (last.width, last.height) != (frame.width, frame.height));
@@ -1127,10 +1145,17 @@ fn screen_of(app: &AppHandle, wayland: bool) -> Result<((f64, f64), Option<X11Sc
         f64::from(size.width) / scale,
         f64::from(size.height) / scale,
     );
+    // Room the desktop keeps at the bottom, such as a Mac's Dock: the
+    // difference between the screen and the part apps may use.
+    let work = monitor.work_area();
+    let floor_margin = (f64::from(position.y) + f64::from(size.height)
+        - (f64::from(work.position.y) + f64::from(work.size.height)))
+        / scale;
     let x11 = (!wayland).then_some(X11Screen {
         x: f64::from(position.x),
         y: f64::from(position.y),
         scale,
+        floor_margin: floor_margin.max(0.0),
     });
     Ok((logical, x11))
 }

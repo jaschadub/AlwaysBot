@@ -120,6 +120,7 @@ const PROCESS_LIST: u32 = u32::from_be_bytes(*b"prs#");
 const PROCESS_PID: u32 = u32::from_be_bytes(*b"ppid");
 const PROCESS_BUNDLE: u32 = u32::from_be_bytes(*b"pbid");
 const PROCESS_RECORDING: u32 = u32::from_be_bytes(*b"piri");
+const PROCESS_PLAYING: u32 = u32::from_be_bytes(*b"piro");
 
 fn address(selector: u32) -> Address {
     Address {
@@ -158,6 +159,18 @@ fn bundle_id(process: u32) -> Option<String> {
     Some(string.to_string()).filter(|s| !s.is_empty())
 }
 
+/// A program that uses sound now, as Core Audio counts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AudioProcess {
+    pub pid: i32,
+    /// Its bundle id, such as `us.zoom.xos`, when it has one.
+    pub bundle: Option<String>,
+    /// Records from a microphone.
+    pub recording: bool,
+    /// Plays sound.
+    pub playing: bool,
+}
+
 /// A program that records from a microphone now.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recording {
@@ -166,10 +179,10 @@ pub struct Recording {
     pub bundle: Option<String>,
 }
 
-/// The programs that record from a microphone now, as Core Audio counts
-/// them. Needs macOS 14 or newer, which added the list of processes; older
-/// systems give an error. No permission is asked and no audio is read.
-pub fn recording() -> Result<Vec<Recording>, String> {
+/// The programs that use sound now, recording or playing. Needs macOS 14
+/// or newer, which added the list of processes; older systems give an
+/// error. No permission is asked and no audio is read.
+pub fn audio_processes() -> Result<Vec<AudioProcess>, String> {
     let mut size = 0u32;
     // SAFETY: only writes the list's size in bytes into `size`.
     let status = unsafe {
@@ -182,11 +195,9 @@ pub fn recording() -> Result<Vec<Recording>, String> {
         )
     };
     if status != 0 {
-        return Err(
-            "this macOS does not list which programs use the microphone; \
+        return Err("this macOS does not list which programs use sound; \
                     macOS 14 or newer does"
-                .to_string(),
-        );
+            .to_string());
     }
     let mut ids = vec![0u32; size as usize / std::mem::size_of::<u32>()];
     let mut size = (ids.len() * std::mem::size_of::<u32>()) as u32;
@@ -207,12 +218,190 @@ pub fn recording() -> Result<Vec<Recording>, String> {
     ids.truncate(size as usize / std::mem::size_of::<u32>());
     Ok(ids
         .into_iter()
-        .filter(|&process| value::<u32>(process, PROCESS_RECORDING).unwrap_or(0) != 0)
         .filter_map(|process| {
-            Some(Recording {
+            let recording = value::<u32>(process, PROCESS_RECORDING).unwrap_or(0) != 0;
+            let playing = value::<u32>(process, PROCESS_PLAYING).unwrap_or(0) != 0;
+            if !recording && !playing {
+                return None;
+            }
+            Some(AudioProcess {
                 pid: value::<i32>(process, PROCESS_PID)?,
                 bundle: bundle_id(process),
+                recording,
+                playing,
             })
         })
         .collect())
+}
+
+/// The programs that record from a microphone now (see
+/// [`audio_processes`]).
+pub fn recording() -> Result<Vec<Recording>, String> {
+    Ok(audio_processes()?
+        .into_iter()
+        .filter(|p| p.recording)
+        .map(|p| Recording {
+            pid: p.pid,
+            bundle: p.bundle,
+        })
+        .collect())
+}
+
+// ----------------------------------------------------------------- cameras
+
+#[link(name = "CoreMediaIO", kind = "framework")]
+extern "C" {
+    fn CMIOObjectGetPropertyDataSize(
+        object: u32,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const std::ffi::c_void,
+        size: *mut u32,
+    ) -> i32;
+    fn CMIOObjectGetPropertyData(
+        object: u32,
+        address: *const Address,
+        qualifier_size: u32,
+        qualifier: *const std::ffi::c_void,
+        size: u32,
+        used: *mut u32,
+        data: *mut std::ffi::c_void,
+    ) -> i32;
+}
+
+const CMIO_DEVICES: u32 = u32::from_be_bytes(*b"dev#");
+const CMIO_RUNNING_SOMEWHERE: u32 = u32::from_be_bytes(*b"gone");
+
+/// Whether any program has a camera running now. Core Media IO says so for
+/// each camera without any permission; it does not say which program.
+pub fn camera_in_use() -> Result<bool, String> {
+    let mut size = 0u32;
+    // SAFETY: only writes the list's size in bytes into `size`.
+    let status = unsafe {
+        CMIOObjectGetPropertyDataSize(
+            SYSTEM_OBJECT,
+            &address(CMIO_DEVICES),
+            0,
+            std::ptr::null(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return Err(format!("the cameras could not be listed ({status})"));
+    }
+    let mut devices = vec![0u32; size as usize / std::mem::size_of::<u32>()];
+    let mut used = 0u32;
+    // SAFETY: `devices` has room for `size` bytes of object ids.
+    let status = unsafe {
+        CMIOObjectGetPropertyData(
+            SYSTEM_OBJECT,
+            &address(CMIO_DEVICES),
+            0,
+            std::ptr::null(),
+            (devices.len() * std::mem::size_of::<u32>()) as u32,
+            &mut used,
+            devices.as_mut_ptr().cast(),
+        )
+    };
+    if status != 0 {
+        return Err(format!("the cameras could not be listed ({status})"));
+    }
+    devices.truncate(used as usize / std::mem::size_of::<u32>());
+    Ok(devices.into_iter().any(|device| {
+        let mut running = 0u32;
+        let mut used = 0u32;
+        // SAFETY: `running` is a writable u32 and Core Media IO writes at
+        // most the size given.
+        let status = unsafe {
+            CMIOObjectGetPropertyData(
+                device,
+                &address(CMIO_RUNNING_SOMEWHERE),
+                0,
+                std::ptr::null(),
+                std::mem::size_of::<u32>() as u32,
+                &mut used,
+                (&mut running as *mut u32).cast(),
+            )
+        };
+        status == 0 && running != 0
+    }))
+}
+
+// -------------------------------------------------------------------- load
+
+extern "C" {
+    fn mach_host_self() -> u32;
+    fn host_statistics(host: u32, flavor: i32, info: *mut i32, count: *mut u32) -> i32;
+    fn sysctlbyname(
+        name: *const std::ffi::c_char,
+        old: *mut std::ffi::c_void,
+        old_size: *mut usize,
+        new: *mut std::ffi::c_void,
+        new_size: usize,
+    ) -> i32;
+}
+
+const HOST_CPU_LOAD_INFO: i32 = 3;
+
+/// The processor's busy and total time so far, in ticks, over all cores.
+/// Two readings give the share of time spent busy between them.
+pub fn cpu_ticks() -> Option<(u64, u64)> {
+    static HOST: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    // SAFETY: takes no arguments; the port is kept for the process's life.
+    let host = *HOST.get_or_init(|| unsafe { mach_host_self() });
+    // User, system, idle, nice.
+    let mut ticks = [0i32; 4];
+    let mut count = ticks.len() as u32;
+    // SAFETY: `ticks` has room for `count` integers, which is the size of
+    // HOST_CPU_LOAD_INFO.
+    let status =
+        unsafe { host_statistics(host, HOST_CPU_LOAD_INFO, ticks.as_mut_ptr(), &mut count) };
+    if status != 0 || count < 4 {
+        return None;
+    }
+    let ticks = ticks.map(|t| u64::from(t as u32));
+    let busy = ticks[0] + ticks[1] + ticks[3];
+    Some((busy, busy + ticks[2]))
+}
+
+/// A sysctl value of a fixed size.
+fn sysctl<T: Copy + Default>(name: &std::ffi::CStr) -> Option<T> {
+    let mut value = T::default();
+    let mut size = std::mem::size_of::<T>();
+    // SAFETY: `value` is a writable `T` of `size` bytes; sysctl writes at
+    // most that much and reports how much it wrote.
+    let status = unsafe {
+        sysctlbyname(
+            name.as_ptr(),
+            (&mut value as *mut T).cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    (status == 0 && size == std::mem::size_of::<T>()).then_some(value)
+}
+
+/// The swap file's size and use, as `vm.swapusage` gives them.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct SwapUsage {
+    total: u64,
+    available: u64,
+    used: u64,
+    page_size: u32,
+    /// A `boolean_t`, which is an int.
+    encrypted: u32,
+}
+
+/// The shares of memory and swap in use, each from 0 to 1. Memory in use
+/// is what macOS does not count as available (`kern.memorystatus_level` is
+/// the share still available, the figure behind memory pressure).
+pub fn memory() -> Option<(f64, f64)> {
+    let available: i32 = sysctl(c"kern.memorystatus_level")?;
+    let memory = (1.0 - f64::from(available) / 100.0).clamp(0.0, 1.0);
+    let swap = sysctl::<SwapUsage>(c"vm.swapusage")
+        .filter(|s| s.total > 0)
+        .map_or(0.0, |s| (s.used as f64 / s.total as f64).clamp(0.0, 1.0));
+    Some((memory, swap))
 }

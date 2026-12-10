@@ -15,12 +15,14 @@
 | Menu bar icon | The tray menu sits in the menu bar; the app has no Dock icon |
 | Hotkey (`voice.hotkey`, default `ctrl+alt+space`, which is Control-Option-Space) | Works without any extra permission |
 | Microphone, wake word, Whisper, echo cancelling | Built in; macOS asks for the microphone the first time |
-| Muting during calls (`voice.mute_during_calls`) | Notices a call when another program records from the microphone, on macOS 14 or newer. A camera used without the microphone is not noticed |
+| Muting during calls (`voice.mute_during_calls`) | Notices a call when another program records from the microphone (macOS 14 or newer) or any camera is on. macOS does not say which program has the camera, so the note says "a camera" |
+| Noticing music and video (dancing to music, keeping quiet over a film) | Known players are noticed when they play sound, on macOS 14 or newer: Spotify, Music, Podcasts, TIDAL, TV, QuickTime, VLC, IINA, mpv and others. A browser cannot say which page plays on a Mac, so any browser playing sound counts as video; a song on YouTube Music in a browser makes the bot keep quiet rather than dance |
+| Sweating under load | Same as on Linux, from the processor's counters, memory pressure and swap |
 | Finishing a thought, noise mid-sentence, the mic test | Same as on Linux |
 | Pet stunts and their switches, signature moves, pet size, parachute and throw | Same as on Linux. Carrying and throwing follow the real pointer, which macOS tells without asking for any permission |
 | Settings tabs, chat colors, light/dark choice | Same as on Linux |
 | Sound devices | Every input and output Core Audio sees can be picked in Settings |
-| Pet mode | Roams the screen and stands on other windows, which macOS lists without asking for any permission. It may walk in front of the Dock |
+| Pet mode | Roams the screen and stands on other windows, which macOS lists without asking for any permission. Its floor is above the Dock |
 | Symbiont tools, `alwaysbot symbiont up` | Not decided yet: Symbiont confines tools with Linux kernel features (Landlock), and setup asks for that sandbox. Use the `direct` brain (Ollama) for now |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |
 
