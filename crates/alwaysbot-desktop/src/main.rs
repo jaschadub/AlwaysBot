@@ -1,13 +1,17 @@
 //! AlwaysBot's face as a small window that floats on the desktop and opens
 //! into a chat.
 
+mod clipboard;
 mod control;
 mod desk;
 mod dropped;
 mod engine;
 mod icon;
 mod mictest;
+mod notices;
+mod peek;
 mod pet;
+mod screen;
 mod settings;
 mod setup;
 mod sheet;
@@ -701,14 +705,21 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
     let activity = MenuItem::with_id(app, "activity", "What I did…", true, None::<&str>)?;
     let known = MenuItem::with_id(app, "known", "What I know about you…", true, None::<&str>)?;
+    let screen = MenuItem::with_id(
+        app,
+        "ask_screen",
+        "Ask about a screen region…",
+        true,
+        None::<&str>,
+    )?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &dnd, &mute, &text_only, &private, &pet, &activity, &known, &settings,
-            &setup, &quit,
+            &show, &chat, &screen, &dnd, &mute, &text_only, &private, &pet, &activity, &known,
+            &settings, &setup, &quit,
         ],
     )?;
 
@@ -728,6 +739,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
             "activity" => trust::open(app, trust::View::Activity),
             "known" => trust::open(app, trust::View::Known),
+            "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
@@ -817,6 +829,7 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::TextOnlyOn => app.state::<Link>().tell(Command::TextOnly(Some(true))),
         Signal::TextOnlyOff => app.state::<Link>().tell(Command::TextOnly(Some(false))),
         Signal::ToggleTextOnly => app.state::<Link>().tell(Command::TextOnly(None)),
+        Signal::AskScreen => app.state::<Link>().tell(Command::AskScreen),
         Signal::Quit => quit_app(app),
     }
 }

@@ -31,6 +31,8 @@
     "permissions",
     "character",
     "theme",
+    "vision_model",
+    "notification_ignore",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -57,6 +59,9 @@
     "pet_music",
     "pet_video",
     "info_sheet",
+    "clipboard_help",
+    "screen_questions",
+    "notifications",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
@@ -398,9 +403,32 @@
   }
 
   // Tools answered "always" or "never", each with a way to ask again.
+  // Answers for reading the clipboard are kept with them, under a name no
+  // tool can have ("clipboard to cloud"), and listed with the clipboard.
+  const CLIPBOARD = "clipboard to ";
   function fillStanding() {
     invoke("standing_answers")
-      .then((answers) => {
+      .then((all) => {
+        const answers = all.filter(({ tool }) => !tool.startsWith(CLIPBOARD));
+        const clipboard = all.filter(({ tool }) => tool.startsWith(CLIPBOARD));
+        const clipboardList = byId("clipboard_standing");
+        clipboardList.replaceChildren();
+        for (const { tool, allow } of clipboard) {
+          const key = tool.slice(CLIPBOARD.length);
+          const place = { "this-computer": "this computer", "my-server": "your server", cloud: "the cloud" }[key] ?? key;
+          const item = document.createElement("li");
+          const name = document.createElement("span");
+          name.textContent = `Brain on ${place}: ${allow ? "reads without asking" : "never reads"}`;
+          const forget = document.createElement("button");
+          forget.type = "button";
+          forget.textContent = "Ask again";
+          forget.addEventListener("click", () =>
+            invoke("forget_standing", { tool }).then(fillStanding).catch((e) => say(String(e), true)),
+          );
+          item.append(name, forget);
+          clipboardList.append(item);
+        }
+        byId("clipboard_standing_row").hidden = clipboard.length === 0;
         const list = byId("standing");
         list.replaceChildren();
         for (const { tool, allow } of answers) {

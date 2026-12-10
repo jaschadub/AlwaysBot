@@ -24,7 +24,9 @@ tricks, driven by the same behavior as the terminal face.
 - The tray icon brings it back, opens the chat, switches do-not-disturb, the
   microphone and a [private conversation](memory.md#private-conversation),
   finds a model on this computer (the [first start](install.md#first-start)
-  window) and quits.
+  window), asks about a part of your screen
+  ([Clipboard, screen and notifications](context.md); also
+  `alwaysbot-desktop --ask-screen`) and quits.
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with

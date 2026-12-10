@@ -73,6 +73,9 @@
   let streaming = null;
   // The reply holds up an answer card.
   let carded = false;
+  // Until when the pet looks up at a notification (a timestamp).
+  let noticedUntil = 0;
+  let noticedTimer = null;
   // Something dropped on the pet that it holds, waiting to hear what to do.
   let holdingItem = null;
   // Something is being dragged over the pet.
@@ -413,9 +416,9 @@
 
   // A question with Allow and Deny buttons. The text is set as text, never
   // as markup: it holds what the model asked for.
-  function askLine(id, text) {
+  function askLine(id, text, offer) {
     const item = addLine("ask", text);
-    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always }), offer));
     questions.set(id, item);
     logView.update();
   }
@@ -576,7 +579,7 @@
         // The pet stops and holds up the question: what it wants to use
         // and where that reaches. The chat has the same question in full.
         streaming = null;
-        askLine(event.id, event.text);
+        askLine(event.id, event.text, event.offer);
         window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
           call("answer", { id: event.id, allow, always }),
         );
@@ -603,6 +606,14 @@
         // Who answered and where it runs, under the reply.
         streaming = null;
         addLine(event.away ? "origin away" : "origin", event.by);
+        break;
+      case "noticed":
+        // A desktop notification came: a twitch of the ears and a glance,
+        // nothing more. What it said is not on the page.
+        noticedUntil = Date.now() + 1200;
+        clearTimeout(noticedTimer);
+        noticedTimer = setTimeout(drawFace, 1250);
+        drawFace();
         break;
       case "done":
         streaming = null;
@@ -638,8 +649,9 @@
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
       // Sweating, panting or wiping its brow while the computer works hard.
       const strain = view.strain ? ` strain-${view.strain}` : "";
+      const noticed = Date.now() < noticedUntil ? " noticed" : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.

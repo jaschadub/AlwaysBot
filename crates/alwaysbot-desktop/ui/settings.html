@@ -383,6 +383,37 @@
           </div>
         </fieldset>
         <fieldset>
+          <legend>What the bot may look at</legend>
+          <label class="check"><input id="clipboard_help" type="checkbox" /> Help with what I copied</label>
+          <p class="hint">
+            "Explain what I copied", "translate this into Spanish", "summarize my clipboard". It asks
+            before every read, unless you answer "always" (kept separately for a brain on this
+            computer, on your own server and in the cloud). Only text, and only to answer that one
+            question. Needs <code>sudo apt install wl-clipboard</code>.
+          </p>
+          <div id="clipboard_standing_row" hidden>
+            <ul id="clipboard_standing" class="standing"></ul>
+          </div>
+          <label class="check"><input id="screen_questions" type="checkbox" /> Questions about my screen</label>
+          <p class="hint">
+            "What is this error?", "look at this", or "Ask about a screen region" in the tray. It asks
+            every time and names the brain that will see the picture; you pick the part. The picture
+            is deleted right after. Needs <code>sudo apt install grim slurp</code>, and
+            <code>tesseract-ocr</code> for brains that cannot see pictures.
+          </p>
+          <label for="vision_model">Model for pictures</label>
+          <input id="vision_model" type="text" maxlength="120" placeholder="the brain's own model" />
+          <p class="hint">Optional, for the direct brain: a model on the same server that can see, such as <code>qwen2.5vl:7b</code>.</p>
+          <label class="check"><input id="notifications" type="checkbox" /> Notice desktop notifications</label>
+          <p class="hint">
+            The pet looks up when one comes; "what was that?" or "read my notifications" reads the
+            latest. Held while you are busy and offered after as one envelope. Kept in memory only and
+            forgotten after half an hour; a brain sees them only when you ask it about one.
+          </p>
+          <label for="notification_ignore">Never look at notifications from</label>
+          <input id="notification_ignore" type="text" placeholder="Spotify, Steam" />
+        </fieldset>
+        <fieldset>
           <legend>What the bot is told</legend>
           <label for="location">Where you are</label>
           <input id="location" type="text" maxlength="80" placeholder="Lisbon, Portugal" />

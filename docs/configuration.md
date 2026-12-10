@@ -61,6 +61,26 @@ See [Answering back without the wake word](voice.md#answering-back-without-the-w
 and [A second language](voice.md#a-second-language), which also says how to
 download a Piper voice for it.
 
+Help with what you copied, questions about your screen and noticing
+notifications each have a section; see
+[Clipboard, screen and notifications](context.md#configuration):
+
+```toml
+[clipboard]
+enabled = true          # asks before every read unless you said always
+
+[screenshot]
+enabled = true          # asks every time
+vision_model = ""       # a model for pictures on the direct brain's server
+ocr = true              # tesseract for brains that cannot see pictures
+
+[notifications]
+enabled = false
+ignore = ["Spotify"]    # programs never looked at
+only = []               # when set, only these programs
+keep_minutes = 30       # kept in memory only, this long
+```
+
 `alwaysbot init` or the desktop's [first start](install.md#first-start) writes this file, the desktop settings window edits the
 settings people change most, and `alwaysbot doctor` checks it. The pages on
 [voice](voice.md#tuning), [brains](brains.md), [tools](tools.md),

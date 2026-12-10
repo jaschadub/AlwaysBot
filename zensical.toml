@@ -33,6 +33,7 @@ nav = [
   { "Safety and tools" = [
     { "Permissions" = "permissions.md" },
     { "Activity log" = "activity.md" },
+    { "Clipboard, screen and notifications" = "context.md" },
     { "Time, weather and web APIs" = "tools.md" },
     { "Security" = "security.md" },
   ] },

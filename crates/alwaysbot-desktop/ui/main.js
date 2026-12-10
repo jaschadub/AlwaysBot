@@ -101,9 +101,9 @@
 
   // A question with Allow and Deny buttons. The text is set as text, never
   // as markup: it holds what the model asked for.
-  function askLine(id, text) {
+  function askLine(id, text, offer) {
     const item = addLine("ask", text);
-    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always })));
+    item.append(window.AlwaysBotCard.answers((allow, always) => call("answer", { id, allow, always }), offer));
     questions.set(id, item);
     logView.update();
   }
@@ -215,7 +215,7 @@
         // The face holds up the question: what it wants to use and where
         // that reaches. The chat has the same question in full.
         streaming = null;
-        askLine(event.id, event.text);
+        askLine(event.id, event.text, event.offer);
         window.AlwaysBotCard.drawAsk(cardView, event, (allow, always) =>
           call("answer", { id: event.id, allow, always }),
         );

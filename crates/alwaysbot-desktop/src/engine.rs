@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::media::{self, Media, MediaWatch};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
-use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
+use alwaysbot_brain::converse::{summarise_session, take_turn_full, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
 use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::approval::{self, Held, Said, Standing};
@@ -29,6 +29,8 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::mictest;
+use crate::peek::{self, on_notice, peek_answer, peek_start, Peeks, Understood, Wanted};
+use alwaysbot_core::notices::{Board, Notice};
 use alwaysbot_core::reminders::{self, Answer, Asked, Missing, Reminder, Reminders};
 use alwaysbot_core::unfinished;
 
@@ -90,6 +92,13 @@ pub enum Command {
     LetGo,
     /// Open the envelope with this id.
     Open(String),
+    /// Ask about a part of the screen the user picks (tray, pet menu,
+    /// `--ask-screen`). It asks first.
+    AskScreen,
+    /// A desktop notification arrived. The engine's own watcher reports
+    /// through its own channel; tests send this.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Notified(Notice),
     /// Send the face again; the window just opened.
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
@@ -181,6 +190,17 @@ pub enum ChatEvent {
         text: String,
         tool: String,
         to: String,
+        /// The card's question in place of "May I use <tool>?", such as
+        /// "May I read your clipboard?".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        /// The card's line in place of "Reaches <to>".
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+        /// The answers offered, of "once", "always", "no", "never"; all of
+        /// them when `None`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        offer: Option<Vec<&'static str>>,
     },
     /// The question with this id is settled; its buttons go away.
     Asked {
@@ -227,6 +247,9 @@ pub enum ChatEvent {
         id: String,
         what: String,
     },
+    /// A desktop notification came: the pet looks up for a moment.
+    /// Nothing about it is in the event.
+    Noticed,
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
@@ -409,6 +432,8 @@ fn deliver(
 enum Carried {
     Reminder(Reminder),
     Reply,
+    /// Notifications held while the user was busy.
+    Notices(Vec<Notice>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,6 +447,7 @@ impl Envelope {
         match self.carried {
             Carried::Reminder(_) => "reminder",
             Carried::Reply => "reply",
+            Carried::Notices(_) => "notifications",
         }
     }
 
@@ -444,6 +470,7 @@ impl Envelope {
                 "Your answer".to_string(),
                 "came while you were away".to_string(),
             ),
+            Carried::Notices(held) => alwaysbot_core::notices::envelope(held.len()),
         };
         ChatEvent::Envelope {
             id: self.id.clone(),
@@ -718,7 +745,7 @@ fn quiet_now(dnd: bool, call: bool, text_only: bool, voice: &Option<VoiceLink>) 
 }
 
 /// A reply made here rather than by the brain: shown, said, and done.
-fn local_reply(
+pub(crate) fn local_reply(
     name: &str,
     presence: &mut Presence,
     voice: &mut Option<VoiceLink>,
@@ -756,7 +783,7 @@ fn open_envelope(
         id: envelope.id.clone(),
         what: envelope.kind().to_string(),
     }));
-    if let Carried::Reminder(reminder) = envelope.carried {
+    if let Carried::Reminder(reminder) = envelope.carried.clone() {
         store.remove(reminder.id);
         let mut events = Vec::new();
         if let Err(e) = store.save(&paths.reminders()) {
@@ -780,6 +807,9 @@ fn open_envelope(
             small: alwaysbot_core::card::plain(&reminder.text, alwaysbot_core::card::MAX_SMALL),
         }));
         local_reply(name, presence, voice, &events, emit);
+    }
+    if let Carried::Notices(held) = &envelope.carried {
+        local_reply(name, presence, voice, &peek::read_out(held), emit);
     }
     true
 }
@@ -1270,6 +1300,44 @@ pub async fn run(
             .map(|outcome| outcome.origin)
         })
     };
+    // A turn that first reads what the user allowed: the clipboard, a
+    // part of the screen, or the kept notifications.
+    let ask_peek = |job: peek::Job| -> Turn<'_> {
+        let sink = events_in.clone();
+        Box::pin(async move {
+            let live = config.with_live_changes(&paths.config());
+            let shown = job.shown.clone();
+            let holding_up = sink.clone();
+            let prepared = match job
+                .prepare(&live, move |event| {
+                    let _ = holding_up.send(event);
+                })
+                .await
+            {
+                Ok(prepared) => prepared,
+                Err(why) => {
+                    let _ = sink.send(ReplyEvent::Sentence(why));
+                    return Ok(None);
+                }
+            };
+            let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
+            take_turn_full(
+                brain.get(),
+                memory,
+                &live,
+                session,
+                &prepared.sent,
+                &shown,
+                prepared.sheet.as_deref(),
+                prepared.extras,
+                |event| {
+                    let _ = sink.send(event.clone());
+                },
+            )
+            .await
+            .map(|outcome| outcome.origin)
+        })
+    };
     let mut ticker = tokio::time::interval(TICK);
     let mut exchanges = 0;
     let mut shown: Option<FaceView> = None;
@@ -1297,6 +1365,14 @@ pub async fn run(
     // reach this loop; only whether music or a video plays.
     let mut media = Media::default();
     let mut media_watcher = MediaWatcher::wanted(config, voice.is_some());
+    // The clipboard, the screen and notifications, and what watches for
+    // notifications (only when turned on).
+    let mut peeks = Peeks {
+        pending: None,
+        board: Board::default(),
+        asked: 0,
+    };
+    let mut notice_watcher = crate::notices::NoticeWatcher::wanted(config);
 
     loop {
         if voice_back && turn.is_none() && hearing.is_none() {
@@ -1422,7 +1498,38 @@ pub async fn run(
                     activity::permission(paths, &held.tool, false, AllowedBy::NoAnswer);
                     deciding = Some(decide(held.id, false));
                 }
+                if let Some(pending) = peeks.pending.take_if(|p| now >= p.until) {
+                    if let Some(link) = voice.as_mut() {
+                        link.stop_asking();
+                    }
+                    emit(Update::Chat(ChatEvent::Asked { id: pending.id }));
+                    emit(Update::Chat(ChatEvent::Note {
+                        text: "no answer, so nothing was read".to_string(),
+                    }));
+                }
                 if now.is_multiple_of(TICKS_PER_SECOND) {
+                    // Notifications are forgotten after a while, and those
+                    // held while busy are offered as one envelope after.
+                    peeks
+                        .board
+                        .prune(std::time::Instant::now(), config.notifications.keep());
+                    let busy = peek::busy(
+                        dnd.is_some(),
+                        call.is_some(),
+                        voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                    );
+                    let offered = carried
+                        .iter()
+                        .any(|e| matches!(e.carried, Carried::Notices(_)));
+                    if !busy && !offered && peeks.board.held() > 0 {
+                        let envelope = Envelope {
+                            id: format!("notices-{now}"),
+                            carried: Carried::Notices(peeks.board.take_held()),
+                        };
+                        let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                        emit(Update::Chat(envelope.event(quiet)));
+                        carried.push(envelope);
+                    }
                     let clock = chrono::Local::now().timestamp();
                     let fresh: Vec<Reminder> = store
                         .due(clock)
@@ -1460,6 +1567,14 @@ pub async fn run(
                 media = playing;
                 on_media(config, media, &mut voice);
             }
+            found = crate::notices::next(&mut notice_watcher) => {
+                let busy = peek::busy(
+                    dnd.is_some(),
+                    call.is_some(),
+                    voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                );
+                on_notice(found, busy, &mut peeks, config, &mut notice_watcher, &mut emit);
+            }
             who = call_change(&mut call_watcher) => {
                 if who.is_some() {
                     said_so_far = None;
@@ -1496,6 +1611,9 @@ pub async fn run(
                                     text: approval::question(&name, &held),
                                     tool: approval::spoken_tool(&held.tool),
                                     to: approval::destination(&paths.symbiont(), &held.tool),
+                                    title: None,
+                                    line: None,
+                                    offer: None,
                                 }));
                                 if let Some(link) = voice.as_mut() {
                                     link.ask(&approval::spoken_question(&held));
@@ -1644,6 +1762,35 @@ pub async fn run(
                     Ok(text) => format!("speech recognized ({} characters)", text.chars().count()),
                     Err(_) => "speech recognition failed".to_string(),
                 });
+                if peeks.pending.is_some() && voice.is_some() {
+                    let text = heard.unwrap_or_default();
+                    let text = text.trim();
+                    if !text.is_empty() {
+                        emit(Update::Chat(ChatEvent::You { text: text.to_string() }));
+                    }
+                    match approval::answer_said(text) {
+                        Some(said) => {
+                            if let Some(job) = peek_answer(
+                                said, &mut peeks, &name, paths, config, &mut presence, &mut voice,
+                                &mut emit,
+                            ) {
+                                presence.asked();
+                                turn = Some(ask_peek(job));
+                                spoken_turn = true;
+                            }
+                        }
+                        None => {
+                            if let Some(link) = voice.as_mut() {
+                                link.not_understood();
+                            }
+                            emit(Update::Chat(ChatEvent::Note {
+                                text: "answer yes or no; click a button or say the wake word first"
+                                    .to_string(),
+                            }));
+                        }
+                    }
+                    continue;
+                }
                 let Some(link) = voice.as_mut() else { continue };
                 if asking.is_some() {
                     let text = heard.unwrap_or_default();
@@ -1717,6 +1864,23 @@ pub async fn run(
                         {
                             continue;
                         }
+                        let peeked = holding
+                            .is_none()
+                            .then(|| peek::understand(&text, config, &peeks.board, std::time::Instant::now()))
+                            .flatten();
+                        if let Some(understood) = peeked {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let until = presence.ticks() + ask_ticks;
+                            if let Some(job) = peek_start(
+                                understood, true, &mut peeks, until, &name, paths, config,
+                                &mut presence, &mut voice, &mut emit,
+                            ) {
+                                presence.asked();
+                                turn = Some(ask_peek(job));
+                                spoken_turn = true;
+                            }
+                            continue;
+                        }
                         let (shown, sent) = match holding.take() {
                             Some(item) => match use_held(
                                 &item,
@@ -1775,7 +1939,7 @@ pub async fn run(
             command = commands.recv() => {
                 if !matches!(
                     command,
-                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Quit)
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Quit)
                 ) {
                     last_touch = presence.ticks();
                 }
@@ -1957,6 +2121,28 @@ pub async fn run(
                         }
                     }
                 }
+                Some(Command::Answer { id, allow, always })
+                    if peeks.pending.as_ref().is_some_and(|p| p.id == id) =>
+                {
+                    if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
+                        link.hush();
+                    }
+                    if let Some(job) = peek_answer(
+                        Said::new(allow, always),
+                        &mut peeks,
+                        &name,
+                        paths,
+                        config,
+                        &mut presence,
+                        &mut voice,
+                        &mut emit,
+                    ) {
+                        if turn.is_none() {
+                            presence.asked();
+                            turn = Some(ask_peek(job));
+                        }
+                    }
+                }
                 Some(Command::Answer { id, allow, always }) => {
                     let matches = asking.as_ref().is_some_and(|a| a.held.id == id);
                     if matches && deciding.is_none() {
@@ -1974,6 +2160,9 @@ pub async fn run(
                 }
                 Some(Command::Cancel) => {
                     said_so_far = None;
+                    if let Some(pending) = peeks.pending.take() {
+                        emit(Update::Chat(ChatEvent::Asked { id: pending.id }));
+                    }
                     if holding.take().is_some() {
                         emit(Update::Chat(ChatEvent::LetGo));
                     }
@@ -2000,6 +2189,32 @@ pub async fn run(
                         presence.cancelled();
                         emit(Update::Chat(ChatEvent::Note { text: "stopped".to_string() }));
                         emit(Update::Chat(ChatEvent::Done));
+                    }
+                }
+                Some(Command::Send(text)) if peeks.pending.is_some() => {
+                    let text = text.trim().to_string();
+                    if text.is_empty() {
+                        continue;
+                    }
+                    emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                    match approval::answer_said(&text) {
+                        Some(said) => {
+                            if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
+                                link.hush();
+                            }
+                            if let Some(job) = peek_answer(
+                                said, &mut peeks, &name, paths, config, &mut presence, &mut voice,
+                                &mut emit,
+                            ) {
+                                if turn.is_none() {
+                                    presence.asked();
+                                    turn = Some(ask_peek(job));
+                                }
+                            }
+                        }
+                        None => emit(Update::Chat(ChatEvent::Note {
+                            text: "answer yes or no first".to_string(),
+                        })),
                     }
                 }
                 Some(Command::Send(text)) if asking.is_some() => {
@@ -2083,6 +2298,20 @@ pub async fn run(
                     {
                         continue;
                     }
+                    let peeked = (command.is_none() && holding.is_none())
+                        .then(|| peek::understand(&text, config, &peeks.board, std::time::Instant::now()))
+                        .flatten();
+                    if let Some(understood) = peeked {
+                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                        let until = presence.ticks() + ask_ticks;
+                        if let Some(job) = peek_start(
+                            understood, false, &mut peeks, until, &name, paths, config,
+                            &mut presence, &mut voice, &mut emit,
+                        ) {
+                            turn = Some(ask_peek(job));
+                        }
+                        continue;
+                    }
                     let (shown, sent) = match holding.take().filter(|_| command.is_none()) {
                         Some(item) => match use_held(
                             &item,
@@ -2137,6 +2366,39 @@ pub async fn run(
                         turn = Some(ask(sent, shown, sheet_for.take()));
                     }
                 }
+                Some(Command::AskScreen) => {
+                    if turn.is_some() || peeks.pending.is_some() || asking.is_some() {
+                        continue;
+                    }
+                    presence.touch();
+                    let understood = if config.screenshot.enabled {
+                        Understood::Wanted(Wanted::Screen(
+                            alwaysbot_core::screenshot::DEFAULT_QUESTION.to_string(),
+                        ))
+                    } else {
+                        Understood::Off(
+                            "Screenshot questions are off. Turn them on under Privacy in the \
+                             settings."
+                                .to_string(),
+                        )
+                    };
+                    let until = presence.ticks() + ask_ticks;
+                    if let Some(job) = peek_start(
+                        understood, false, &mut peeks, until, &name, paths, config,
+                        &mut presence, &mut voice, &mut emit,
+                    ) {
+                        presence.asked();
+                        turn = Some(ask_peek(job));
+                    }
+                }
+                Some(Command::Notified(notice)) => {
+                    let busy = peek::busy(
+                        dnd.is_some(),
+                        call.is_some(),
+                        voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                    );
+                    on_notice(Ok(notice), busy, &mut peeks, config, &mut notice_watcher, &mut emit);
+                }
                 Some(Command::Open(id)) => {
                     if turn.is_none() {
                         open_envelope(
@@ -2164,6 +2426,7 @@ pub async fn run(
     }
     drop(call_watcher);
     drop(media_watcher);
+    drop(notice_watcher);
     drop(polling);
     drop(deciding);
     drop(turn);
@@ -2502,6 +2765,154 @@ mod tests {
 
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
         assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
+    }
+
+    fn notice(app: &str, summary: &str) -> Notice {
+        Notice {
+            app: app.to_string(),
+            summary: summary.to_string(),
+            body: "a private body".to_string(),
+        }
+    }
+
+    fn said_by_bot(chat: &[ChatEvent]) -> Vec<String> {
+        chat.iter()
+            .filter_map(|e| match e {
+                ChatEvent::Bot { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_notification_is_noticed_and_read_out_without_a_brain() {
+        let mut bench = bench();
+        bench.config.notifications.enabled = true;
+        bench.config.notifications.ignore = vec!["Spotify".to_string()];
+        let brain = Scripted(&["[sad] The brain should not be asked. "]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Notified(notice("Spotify", "Now playing")))
+                .unwrap();
+            send.send(Command::Notified(notice("Mail", "Lunch?")))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Send("What was that?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert_eq!(
+            chat.iter().filter(|e| **e == ChatEvent::Noticed).count(),
+            1,
+            "{chat:?}"
+        );
+        assert_eq!(said_by_bot(&chat), ["From Mail: Lunch?"]);
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Card(card) if card.big == "Mail")));
+        assert!(!format!("{chat:?}").contains("a private body"));
+        assert!(!chat.iter().any(|e| matches!(e, ChatEvent::Answered { .. })));
+    }
+
+    #[tokio::test]
+    async fn notifications_wait_out_do_not_disturb_in_one_envelope() {
+        let mut bench = bench();
+        bench.config.notifications.enabled = true;
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::ToggleDnd).unwrap();
+            send.send(Command::Notified(notice("Mail", "One"))).unwrap();
+            send.send(Command::Notified(notice("Chat", "Two"))).unwrap();
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            send.send(Command::ToggleDnd).unwrap();
+            tokio::time::sleep(Duration::from_millis(1200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(!chat.contains(&ChatEvent::Noticed), "{chat:?}");
+        let envelopes: Vec<&ChatEvent> = chat
+            .iter()
+            .filter(|e| matches!(e, ChatEvent::Envelope { what, .. } if what == "notifications"))
+            .collect();
+        assert_eq!(envelopes.len(), 1, "{chat:?}");
+        let ChatEvent::Envelope { label, small, .. } = envelopes[0] else {
+            unreachable!()
+        };
+        assert_eq!(label, "2 notifications");
+        assert_eq!(small, "while you were busy");
+    }
+
+    #[tokio::test]
+    async fn a_screenshot_asks_first_and_no_means_nothing_is_taken() {
+        let bench = bench();
+        let brain = Scripted(&["[sad] The brain should not be asked. "]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what is this error?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Answer {
+                id: "peek-1".to_string(),
+                allow: false,
+                always: true,
+            })
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let ask = chat
+            .iter()
+            .find_map(|e| match e {
+                ChatEvent::Ask {
+                    id,
+                    title,
+                    line,
+                    offer,
+                    ..
+                } => Some((id.clone(), title.clone(), line.clone(), offer.clone())),
+                _ => None,
+            })
+            .expect("an ask card");
+        assert_eq!(ask.0, "peek-1");
+        assert_eq!(ask.1.as_deref(), Some("May I take a screenshot?"));
+        assert!(ask.2.unwrap().contains("(this computer)"));
+        assert_eq!(ask.3.unwrap(), ["once", "no"]);
+        assert!(chat.contains(&ChatEvent::Asked {
+            id: "peek-1".to_string()
+        }));
+        assert_eq!(said_by_bot(&chat), ["Okay, no screenshot."]);
+        assert!(Standing::load(&bench.paths.standing_answers())
+            .tools
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_clipboard_is_left_alone_on_a_typed_no() {
+        let bench = bench();
+        let brain = Scripted(&["[sad] The brain should not be asked. "]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("summarize my clipboard".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Send("hello?".to_string())).unwrap();
+            send.send(Command::Send("no".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.iter().any(|e| matches!(
+            e,
+            ChatEvent::Ask { offer: Some(offer), .. } if offer == &["once", "always", "no"]
+        )));
+        assert!(chat.contains(&ChatEvent::Note {
+            text: "answer yes or no first".to_string()
+        }));
+        assert_eq!(said_by_bot(&chat), ["Okay, I left your clipboard alone."]);
     }
 
     #[tokio::test]

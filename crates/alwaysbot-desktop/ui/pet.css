@@ -727,6 +727,22 @@ body.pet-page {
 #pet.trick-bounce .ear {
   animation: ear-wiggle 0.25s ease-in-out 0s 32 alternate;
 }
+/* A desktop notification came: the ears twitch and the head tips toward
+   it for a moment. Subtle, and only while standing about. */
+#pet.noticed:is(.act-stand, .act-sit, .act-walk, .act-attend) .ear {
+  animation: ear-wiggle 0.15s ease-in-out 0s 4 alternate;
+}
+#pet.noticed:is(.act-stand, .act-sit, .act-attend) .head {
+  rotate: -5deg;
+  transition: rotate 0.2s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  #pet.noticed .ear,
+  #pet.noticed .head {
+    animation: none;
+    rotate: none;
+  }
+}
 @keyframes twitch {
   0%,
   88%,

@@ -62,6 +62,15 @@ From a terminal, `alwaysbot approvals` lists what waits, and
 `alwaysbot chat` do not ask yet; answer from a second terminal or use the
 desktop face.
 
+**The clipboard, the screen and notifications.** These are read by
+AlwaysBot itself, not by a tool, and ask on the same card: reading the
+clipboard offers **Yes, once**, **Always** and **No** (an always is kept per
+place, "clipboard to cloud" and the like, in the same `standing-answers.json`
+and listed under Privacy); a screenshot asks every time and has no always;
+notifications are off unless you turn them on, and reach a brain in the
+cloud only after asking. Each card names the brain that will see it and
+where it runs. See [Clipboard, screen and notifications](context.md).
+
 AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
 port 8080), which needs the token `symbi up` was started with in
 `SYMBIONT_API_TOKEN`. `alwaysbot symbiont init` keeps it in the Symbiont

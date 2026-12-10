@@ -43,6 +43,12 @@ pub struct Config {
     pub dnd: DndConfig,
     pub memory: MemoryConfig,
     pub voice: VoiceConfig,
+    /// Clipboard help (`clipboard.rs`).
+    pub clipboard: crate::clipboard::ClipboardConfig,
+    /// Screenshot questions (`screenshot.rs`).
+    pub screenshot: crate::screenshot::ScreenshotConfig,
+    /// Notification awareness (`notices.rs`).
+    pub notifications: crate::notices::NotificationsConfig,
 }
 
 /// Who the bot is.

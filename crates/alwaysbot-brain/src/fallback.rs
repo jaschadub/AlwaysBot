@@ -189,6 +189,7 @@ mod tests {
                 ..Default::default()
             })),
             self_report: false,
+            ..Default::default()
         }
     }
 

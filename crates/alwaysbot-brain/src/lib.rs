@@ -30,7 +30,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 pub use approvals::{gatekeeper, Gatekeeper, SymbiontGate};
 pub use cli_agent::CliAgentBrain;
-pub use direct::{model_status, DirectBrain, ModelStatus};
+pub use direct::{model_status, sees_images, DirectBrain, ModelStatus};
 pub use fallback::FallbackBrain;
 pub use symbiont::SymbiontBrain;
 
@@ -81,6 +81,31 @@ pub struct BrainRequest {
     /// where they run, written by whichever brain takes the request, so a
     /// fallback describes itself and not the brain it stands in for.
     pub self_report: bool,
+    /// Pictures that go with the newest message, such as a part of the
+    /// screen the user picked. Only the `direct` brain sends them; others
+    /// never see them, so the caller decides beforehand (see
+    /// `alwaysbot_core::screenshot::route`).
+    pub images: Vec<Image>,
+    /// The model to use for a request with pictures in place of the
+    /// brain's own, on the same server (`screenshot.vision_model`).
+    pub vision_model: Option<String>,
+}
+
+/// A picture sent inline with a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// Such as `image/png`.
+    pub mime: String,
+    /// The picture's bytes in base64.
+    pub base64: String,
+}
+
+impl Image {
+    /// The picture as a `data:` address, as OpenAI-compatible servers
+    /// (Ollama among them) take it.
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64)
+    }
 }
 
 #[cfg(test)]
