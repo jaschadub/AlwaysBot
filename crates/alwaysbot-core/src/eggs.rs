@@ -111,6 +111,45 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 "[excited] [trick: swing] Stand back. I've been practising this.",
             ])
             .to_string(),
+"hang" | "hang from the window" | "hang from the edge" | "cliffhanger" => ctx
+            .pick(&[
+                "[excited] [trick: hang] Just hanging around.",
+                "[excited] [trick: hang] Don't look down. I mean me. Don't you look down either.",
+            ])
+            .to_string(),
+        "climb the stairs" | "stairs" | "plant a flag" | "plant your flag" | "climb to the top"
+        | "king of the hill" => ctx
+            .pick(&[
+                "[happy] [trick: stairs] Step by step. This summit is mine.",
+                "[happy] [trick: stairs] One small step for a desktop pet.",
+            ])
+            .to_string(),
+        "cannon" | "fire the cannon" | "human cannonball" | "cannonball" | "shoot yourself out of a cannon"
+        | "fire yourself out of a cannon" => ctx
+            .pick(&[
+                "[excited] [trick: cannon] Light the fuse. Stand well back.",
+                "[excited] [trick: cannon] Three, two, one...",
+            ])
+            .to_string(),
+        "zip line" | "zipline" | "do a zip line" | "zip line across" | "ride the zip line" => ctx
+            .pick(&[
+                "[excited] [trick: zipline] Hold on to your windows!",
+                "[excited] [trick: zipline] Line's up. Wheee incoming.",
+            ])
+            .to_string(),
+        "balloon" | "balloon ride" | "float away" | "fly away" | "up up and away" => ctx
+            .pick(&[
+                "[happy] [trick: balloon] Up, up and away. I packed a parachute.",
+                "[happy] [trick: balloon] Going up. Don't worry, I have a plan for coming down.",
+            ])
+            .to_string(),
+        "invite a friend" | "call a friend" | "have a visitor" | "visitor" | "bring a friend"
+        | "who s visiting" => ctx
+            .pick(&[
+                "[happy] [trick: visit] Let me see who's around.",
+                "[happy] [trick: visit] I'll ask a friend to drop by.",
+            ])
+            .to_string(),
         "get dizzy" | "be dizzy" | "are you dizzy" | "dizzy" | "spin until you re dizzy" => ctx
             .pick(&[
                 "[confused] [trick: dizzy] Whoa. Which one of you is the real you?",
@@ -270,6 +309,31 @@ mod tests {
             assert!(reply.contains("[trick: swing]"), "{said}");
         }
         assert_eq!(local_reply("swing by the shop later", &ctx(0)), None);
+    }
+
+    #[test]
+    fn each_big_stunt_has_words_that_start_it() {
+        for (said, trick) in [
+            ("Pixel, hang from the window", "hang"),
+            ("plant a flag!", "stairs"),
+            ("Human cannonball!", "cannon"),
+            ("do a zip line", "zipline"),
+            ("up, up and away", "balloon"),
+            ("hey Pixel, invite a friend", "visit"),
+        ] {
+            for entropy in [0, 1] {
+                let reply = local_reply(said, &ctx(entropy)).unwrap();
+                assert!(reply.contains(&format!("[trick: {trick}]")), "{said}");
+            }
+        }
+        // Everyday words stay with the brain.
+        for said in [
+            "hang on a second",
+            "the stairs are slippery",
+            "a balloon for her party",
+        ] {
+            assert_eq!(local_reply(said, &ctx(0)), None, "{said}");
+        }
     }
 
     #[test]

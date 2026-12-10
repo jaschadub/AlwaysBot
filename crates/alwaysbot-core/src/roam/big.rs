@@ -1,0 +1,2052 @@
+//! The pet's big stunts, beyond the rope swing: hanging from the edge of a
+//! window, hopping up windows that form steps to plant a flag on the
+//! highest, the cannon, the zip line and the balloon ride, and, very
+//! rarely, a visit from another character in the user's collection.
+//!
+//! Each prop (cannon, line, balloon, flag) is described here and drawn by
+//! the page the same way for every character, at any size. A stunt that
+//! takes the pet across the screen says how much room it needs from start
+//! to end, so the pet's window is sized once for all of it.
+
+use super::*;
+
+/// Chance per decision, in percent by liveliness, of a big stunt (the rope
+/// swing among them) when the pet is free and calm.
+pub(super) const STUNT_ODDS: [u32; 5] = [0, 1, 2, 4, 6];
+/// Chance, in percent by liveliness, that a pet walking off the end of a
+/// window grabs the edge and hangs from it instead.
+pub(super) const HANG_ODDS: [u32; 5] = [0, 6, 10, 15, 20];
+/// Chance per decision, per thousand by liveliness, of a visitor.
+pub(super) const VISIT_ODDS: [u32; 5] = [0, 1, 2, 3, 4];
+
+/// How long it hangs before it pulls itself up or drops, in steps.
+const HANG_STEPS: (u32, u32) = (2 * STEPS_PER_SECOND, 4 * STEPS_PER_SECOND);
+const PULL_UP_STEPS: u32 = STEPS_PER_SECOND * 7 / 10;
+/// Of a hop, the shortest; a higher step takes longer.
+const HOP_STEPS: f64 = 0.45 * STEPS_PER_SECOND as f64;
+const PLANT_STEPS: u32 = STEPS_PER_SECOND * 6 / 5;
+/// A planted flag stays this long while the pet is near it.
+const FLAG_STEPS: u32 = 45 * STEPS_PER_SECOND;
+const ROLL_STEPS: u32 = STEPS_PER_SECOND * 4 / 5;
+const LOAD_STEPS: u32 = STEPS_PER_SECOND / 2;
+const FUSE_STEPS: u32 = STEPS_PER_SECOND;
+/// How long the smoke from the cannon's mouth shows.
+const BOOM_STEPS: u32 = STEPS_PER_SECOND * 4 / 5;
+const CANNON_ANGLE: f64 = 50.0;
+const TADA_STEPS: u32 = STEPS_PER_SECOND * 3 / 2;
+const RIG_STEPS: u32 = STEPS_PER_SECOND * 6 / 5;
+/// Of the rig, the part where the pole goes up; then the line flies.
+const POLE_STEPS: u32 = STEPS_PER_SECOND * 2 / 5;
+const ZIP_TOP_SPEED: f64 = 520.0;
+const INFLATE_STEPS: u32 = STEPS_PER_SECOND * 8 / 5;
+const RISE_SPEED: f64 = 95.0;
+const POP_STEPS: u32 = STEPS_PER_SECOND * 2 / 5;
+const FADE_STEPS: u32 = STEPS_PER_SECOND * 3 / 5;
+const WAVE_STEPS: u32 = STEPS_PER_SECOND * 5 / 2;
+const VISITOR_SPEED: f64 = 90.0;
+
+/// A big stunt, as the user asks for it or the pet picks it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Big {
+    Hang,
+    Stairs,
+    Cannon,
+    Zip,
+    Balloon,
+    Visit,
+}
+
+impl Big {
+    /// The stunt a trick's name asks for (see [`crate::mood::Trick`]).
+    pub(super) fn named(trick: &str) -> Option<Big> {
+        Some(match trick {
+            "hang" => Big::Hang,
+            "stairs" => Big::Stairs,
+            "cannon" => Big::Cannon,
+            "zipline" => Big::Zip,
+            "balloon" => Big::Balloon,
+            "visit" => Big::Visit,
+            _ => return None,
+        })
+    }
+}
+
+/// Hanging from the edge of a window's top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Hang {
+    ledge: Ledge,
+    /// Where that window was when last seen, to follow it if it moves.
+    window_x: f64,
+    /// Which way from the ledge it hangs: 1 off its right end.
+    side: f64,
+    steps: u32,
+    length: u32,
+    /// Pulls itself back up at the end, or drops.
+    up: bool,
+}
+
+impl Hang {
+    fn edge(&self) -> f64 {
+        if self.side > 0.0 {
+            self.ledge.to
+        } else {
+            self.ledge.from
+        }
+    }
+}
+
+/// A hop up to the next window top.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Hop {
+    from: (f64, f64),
+    to: (f64, f64),
+    ledge: Ledge,
+    steps: u32,
+    length: u32,
+    /// How far above the straight line from start to end the arc rises.
+    arc: f64,
+}
+
+/// The little flag on top of the highest step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Flag {
+    x: f64,
+    y: f64,
+    window: Option<u64>,
+    window_x: f64,
+    /// How far up the pole the flag is, 0 to 1.
+    raised: f64,
+    left: u32,
+}
+
+/// The cannon and the flight out of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Cannon {
+    /// Where its wheels stand.
+    axle: (f64, f64),
+    way: f64,
+    length: f64,
+    steps: u32,
+    /// Steps since it went off, once it has.
+    fired: Option<u32>,
+    /// The speed it fires the pet at.
+    speed: (f64, f64),
+    stage: Rect,
+}
+
+impl Cannon {
+    fn radians() -> f64 {
+        CANNON_ANGLE.to_radians()
+    }
+
+    /// The middle of the cannon's mouth, where the pet's feet go in.
+    fn mouth(&self) -> (f64, f64) {
+        let wheel = 0.22 * self.length;
+        let angle = Self::radians();
+        (
+            self.axle.0 + self.way * self.length * angle.cos(),
+            self.axle.1 - wheel - self.length * angle.sin(),
+        )
+    }
+
+    fn view(&self, phase: &'static str, size: Size) -> PropView {
+        let roll = (f64::from(self.steps) / f64::from(ROLL_STEPS)).min(1.0);
+        PropView {
+            kind: "cannon",
+            phase,
+            points: vec![point(self.axle)],
+            size: self.length.round() as i32,
+            angle: CANNON_ANGLE as f32,
+            facing: facing(self.way),
+            t: if phase == "roll" { roll as f32 } else { 1.0 },
+            u: self.fired.map_or(0.0, |steps| {
+                (f64::from(steps) / f64::from(BOOM_STEPS)).min(1.0)
+            }) as f32,
+            fade: 1.0,
+            scale: (size.height / Size::ROBOT.height) as f32,
+        }
+    }
+}
+
+/// The zip line, from a pole on the window top it starts on to one on the
+/// window top it ends on.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Zip {
+    /// Where the line is tied at either end, at the tops of the poles.
+    start: (f64, f64),
+    end: (f64, f64),
+    pole: f64,
+    way: f64,
+    steps: u32,
+    /// How far along the line the handle is, and how fast it goes.
+    along: f64,
+    speed: f64,
+    stage: Rect,
+}
+
+impl Zip {
+    fn length(&self) -> f64 {
+        (self.end.0 - self.start.0).hypot(self.end.1 - self.start.1)
+    }
+
+    fn handle(&self) -> (f64, f64) {
+        let length = self.length().max(1.0);
+        let along = self.along / length;
+        (
+            self.start.0 + (self.end.0 - self.start.0) * along,
+            self.start.1 + (self.end.1 - self.start.1) * along,
+        )
+    }
+
+    fn view(&self, phase: &'static str, size: Size) -> PropView {
+        let pole = (f64::from(self.steps) / f64::from(POLE_STEPS)).min(1.0);
+        let line =
+            f64::from(self.steps.saturating_sub(POLE_STEPS)) / f64::from(RIG_STEPS - POLE_STEPS);
+        PropView {
+            kind: "zipline",
+            phase,
+            points: vec![point(self.start), point(self.end), point(self.handle())],
+            size: self.pole.round() as i32,
+            angle: 0.0,
+            facing: facing(self.way),
+            t: if phase == "rig" {
+                line.clamp(0.0, 1.0) as f32
+            } else {
+                1.0
+            },
+            u: if phase == "rig" { pole as f32 } else { 1.0 },
+            fade: 1.0,
+            scale: (size.height / Size::ROBOT.height) as f32,
+        }
+    }
+}
+
+/// The balloon ride, up to the top of the screen.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Balloon {
+    steps: u32,
+    /// How far the breeze may carry it, either way, and the breeze.
+    from: f64,
+    to: f64,
+    wind: f64,
+    /// Of the sway, in radians.
+    phase: f64,
+    radius: f64,
+    string: f64,
+    stage: Rect,
+}
+
+/// Another character on a visit.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Visit {
+    guest: Guest,
+    /// Where its feet are, across the floor.
+    x: f64,
+    y: f64,
+    way: f64,
+    /// Where it stops to wave, and the edge it came from and goes back to.
+    meet: f64,
+    edge: f64,
+    phase: Phase,
+    steps: u32,
+    stage: Rect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    In,
+    Wave,
+    Out,
+}
+
+/// One of the user's other characters: its pack's id and its size as
+/// drawn, at the same pet size as the pet.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct Guest {
+    pub id: String,
+    pub size: Size,
+}
+
+/// A prop fading away after its stunt.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Leftover {
+    prop: PropView,
+    left: u32,
+    stage: Rect,
+}
+
+/// A prop, for drawing. What the points are depends on the kind:
+///
+/// - `cannon`: where its wheels stand. `size` is the barrel's length,
+///   `angle` how far up it points, in degrees; `t` how far it has rolled
+///   in, `u` how far the smoke from its mouth has blown, 0 before it fires.
+///   `phase` is roll, load, fuse, fire or done.
+/// - `zipline`: the tops of the two poles, then the handle. `size` is a
+///   pole's height; `u` how far the first pole is up, `t` how far the line
+///   has flown to the other one.
+/// - `balloon`: the end of the string in the pet's hand, then the middle of
+///   the balloon. `size` is its radius; `t` how far it is blown up, `u`
+///   how far it has burst, 0 while whole.
+/// - `flag`: the foot of its pole. `size` is the pole's height, `t` how far
+///   up the flag is.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct PropView {
+    pub kind: &'static str,
+    pub phase: &'static str,
+    pub points: Vec<[i32; 2]>,
+    pub size: i32,
+    pub angle: f32,
+    /// "left" or "right", the way the stunt goes.
+    pub facing: &'static str,
+    pub t: f32,
+    pub u: f32,
+    /// 1 while it shows, down to 0 as it fades away.
+    pub fade: f32,
+    /// The pet's height over the robot's, for line widths and the like.
+    pub scale: f32,
+}
+
+impl PropView {
+    /// The same prop, moved by this much.
+    pub fn shifted(mut self, dx: i32, dy: i32) -> Self {
+        for point in &mut self.points {
+            point[0] += dx;
+            point[1] += dy;
+        }
+        self
+    }
+}
+
+/// A visiting character, for drawing.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+pub struct VisitorView {
+    /// Its character pack.
+    pub id: String,
+    /// The middle of its feet.
+    pub x: i32,
+    pub y: i32,
+    pub facing: &'static str,
+    /// walk, wave or stand.
+    pub act: &'static str,
+}
+
+impl VisitorView {
+    pub fn shifted(self, dx: i32, dy: i32) -> Self {
+        Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            ..self
+        }
+    }
+}
+
+fn point((x, y): (f64, f64)) -> [i32; 2] {
+    [x.round() as i32, y.round() as i32]
+}
+
+fn facing(way: f64) -> &'static str {
+    if way < 0.0 {
+        "left"
+    } else {
+        "right"
+    }
+}
+
+fn ease(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+impl Pet {
+    /// Tells the pet about the user's other characters, who may visit.
+    pub fn set_guests(&mut self, guests: Vec<Guest>) {
+        if let Some(visit) = &self.visit {
+            if !guests.iter().any(|g| g.id == visit.guest.id) {
+                self.visit = None;
+                if matches!(self.act, Act::Greet | Act::Wave) {
+                    self.stand();
+                }
+            }
+        }
+        self.guests = guests;
+    }
+
+    /// Big stunts switched off: whatever is under way stops, and a pet in
+    /// the air drops.
+    pub(super) fn end_big_stunts(&mut self) {
+        let airborne = matches!(
+            self.act,
+            Act::Hang | Act::PullUp | Act::Hop | Act::Fired | Act::Zip | Act::Rise | Act::Pop
+        );
+        let busy = self.act.big() || self.act == Act::Plant;
+        self.clear_big();
+        if airborne {
+            self.start_falling();
+        } else if busy {
+            self.stand();
+        }
+    }
+
+    /// Picked up: every stunt is off, the visitor gone.
+    pub(super) fn drop_big_stunts(&mut self) {
+        self.clear_big();
+        self.visit = None;
+    }
+
+    fn clear_big(&mut self) {
+        self.wanted = None;
+        self.approach = None;
+        self.hang = None;
+        self.hop = None;
+        self.stairs.clear();
+        self.cannon = None;
+        self.zip = None;
+        self.balloon = None;
+        self.leftover = None;
+        self.asked = false;
+        if self.act.big() {
+            self.stage = None;
+        }
+    }
+
+    /// Visitors switched off, or the pet is wanted: the visitor heads off.
+    pub(super) fn send_visitor_off(&mut self) {
+        if let Some(visit) = &mut self.visit {
+            if visit.phase != Phase::Out {
+                visit.phase = Phase::Out;
+                visit.way = -visit.way;
+                visit.steps = 0;
+            }
+        }
+    }
+
+    /// Starts one of the big stunts that fit where the pet is, the rope
+    /// swing among them, in a random order. Returns whether one started.
+    pub(super) fn any_big_stunt(&mut self, scene: &Scene) -> bool {
+        let Some((ledge, _)) = self.footing else {
+            return false;
+        };
+        let ledges = scene.ledges(self.size);
+        let mut order = [
+            None,
+            Some(Big::Cannon),
+            Some(Big::Balloon),
+            Some(Big::Zip),
+            Some(Big::Stairs),
+        ];
+        for i in (1..order.len()).rev() {
+            let j = self.between(0, i as u32) as usize;
+            order.swap(i, j);
+        }
+        for pick in order {
+            let started = match pick {
+                None => self.start_rope(scene),
+                Some(big) => self.start_big(big, ledge, &ledges, scene, false),
+            };
+            if started {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Starts `big` from `ledge`, if it fits there and is switched on.
+    pub(super) fn start_big(
+        &mut self,
+        big: Big,
+        ledge: Ledge,
+        ledges: &[Ledge],
+        scene: &Scene,
+        asked: bool,
+    ) -> bool {
+        if big == Big::Visit {
+            return self.extras.visitors && self.start_visit(scene, asked);
+        }
+        if !self.extras.stunts {
+            return false;
+        }
+        self.asked = asked;
+        let started = match big {
+            Big::Hang => self.plan_hang(ledge, ledges, scene),
+            Big::Stairs => self.plan_stairs(ledge, ledges),
+            Big::Cannon => self.start_cannon(ledge, scene),
+            Big::Zip => self.plan_zip(ledge, ledges, scene),
+            Big::Balloon => self.start_balloon(scene),
+            Big::Visit => false,
+        };
+        if !started {
+            self.asked = false;
+        }
+        started
+    }
+
+    /// Walks along its ledge to where the stunt starts, then starts it.
+    pub(super) fn go_to_stunt(
+        &mut self,
+        to: f64,
+        big: Big,
+        ledge: Ledge,
+        ledges: &[Ledge],
+        scene: &Scene,
+        mind: Mind,
+    ) {
+        if mind == Mind::Attending && !self.asked {
+            self.approach = None;
+            self.stairs.clear();
+            self.act = Act::Attend;
+            return;
+        }
+        let speed = WALK_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
+        let gap = to - self.x;
+        if gap.abs() > speed {
+            self.facing = gap.signum();
+            self.x = (self.x + self.facing * speed).clamp(ledge.from, ledge.to);
+            self.act = Act::Walk;
+            self.left = STEPS_PER_SECOND;
+            if (self.x - to).abs() > gap.abs() - speed / 2.0 {
+                // Stuck at the end of its ledge: give up.
+                self.approach = None;
+                self.stairs.clear();
+                self.stand();
+            }
+            return;
+        }
+        self.x = to;
+        self.approach = None;
+        let started = match big {
+            Big::Hang => {
+                self.facing = if (to - ledge.to).abs() < (to - ledge.from).abs() {
+                    1.0
+                } else {
+                    -1.0
+                };
+                self.begin_hang(ledge, ledges, scene)
+            }
+            Big::Stairs => self.begin_hop(ledge, ledges),
+            Big::Zip => self.begin_zip(ledge, ledges, scene),
+            _ => false,
+        };
+        if !started {
+            self.stairs.clear();
+            self.asked = false;
+            self.stand();
+        }
+    }
+
+    // ---- Hanging from the edge.
+
+    /// Asked to hang: off to the nearer end of the window it stands on.
+    fn plan_hang(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> bool {
+        if ledge.window.is_none() {
+            return false;
+        }
+        for side in [1.0, -1.0] {
+            let toward = if (self.x - ledge.from) < (ledge.to - self.x) {
+                -side
+            } else {
+                side
+            };
+            if !self.room_to_hang(ledge, toward, ledges, scene) {
+                continue;
+            }
+            let end = if toward > 0.0 {
+                ledge.to - 1.0
+            } else {
+                ledge.from + 1.0
+            };
+            self.approach = Some((end, Big::Hang));
+            return true;
+        }
+        false
+    }
+
+    fn room_to_hang(&self, ledge: Ledge, side: f64, ledges: &[Ledge], scene: &Scene) -> bool {
+        let edge = if side > 0.0 { ledge.to } else { ledge.from };
+        let body = edge + side * 0.3 * self.size.width;
+        let below = ledge.y + 1.2 * self.size.height;
+        let on_screen =
+            body - self.size.width / 2.0 >= 0.0 && body + self.size.width / 2.0 <= scene.width;
+        let clear = !ledges
+            .iter()
+            .any(|l| l.y > ledge.y + 4.0 && l.y < below && l.holds(body));
+        on_screen && clear && scene.floor(self.size) > below
+    }
+
+    /// Grabs the edge of `ledge` at the end it faces and hangs from it.
+    pub(super) fn begin_hang(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> bool {
+        let side = self.facing;
+        if ledge.window.is_none() || !self.room_to_hang(ledge, side, ledges, scene) {
+            return false;
+        }
+        let length = self.between(HANG_STEPS.0, HANG_STEPS.1);
+        let up = self.chance(65);
+        self.hang = Some(Hang {
+            ledge,
+            window_x: window_x(scene, ledge.window),
+            side,
+            steps: 0,
+            length,
+            up,
+        });
+        self.footing = None;
+        self.trick = None;
+        self.act = Act::Hang;
+        self.place_hanging();
+        true
+    }
+
+    fn place_hanging(&mut self) {
+        let Some(hang) = self.hang else { return };
+        let pull = if self.act == Act::PullUp {
+            ease(f64::from(hang.steps) / f64::from(PULL_UP_STEPS))
+        } else {
+            0.0
+        };
+        let edge = hang.edge();
+        let hanging_x = edge + hang.side * 0.3 * self.size.width;
+        let standing_x = edge - hang.side * 0.5 * self.size.width;
+        self.x = hanging_x + (standing_x - hanging_x) * pull;
+        // A little lift over the edge on the way up.
+        let lift = 0.25 * self.size.height * (std::f64::consts::PI * pull).sin();
+        self.y = hang.ledge.y + 0.95 * self.size.height * (1.0 - pull) - lift;
+    }
+
+    fn hang_step(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
+        let Some(mut hang) = self.hang else {
+            self.start_falling();
+            return;
+        };
+        // The window it hangs from may move, or close.
+        let now_x = window_x(scene, hang.ledge.window);
+        let moved = if now_x.is_finite() && hang.window_x.is_finite() {
+            now_x - hang.window_x
+        } else {
+            0.0
+        };
+        let edge = hang.edge() + moved;
+        let found = ledges.iter().find(|l| {
+            l.window == hang.ledge.window
+                && (l.y - hang.ledge.y).abs() < 1.0
+                && l.holds(edge - hang.side * 2.0)
+        });
+        let Some(ledge) = found.copied() else {
+            self.hang = None;
+            self.facing = hang.side;
+            self.start_falling();
+            return;
+        };
+        hang.ledge = ledge;
+        hang.window_x = now_x;
+        hang.steps += 1;
+        if self.act == Act::Hang {
+            if mind == Mind::Attending && !self.asked && hang.up {
+                hang.steps = hang.length;
+            }
+            if hang.steps >= hang.length {
+                if hang.up {
+                    self.act = Act::PullUp;
+                    hang.steps = 0;
+                } else {
+                    self.hang = None;
+                    self.asked = false;
+                    self.facing = hang.side;
+                    self.x += hang.side * 4.0;
+                    self.start_falling();
+                    return;
+                }
+            }
+            self.hang = Some(hang);
+            self.place_hanging();
+            return;
+        }
+        // Pulling itself up.
+        self.hang = Some(hang);
+        self.place_hanging();
+        if hang.steps >= PULL_UP_STEPS {
+            self.hang = None;
+            self.asked = false;
+            self.x = self.x.clamp(ledge.from, ledge.to);
+            self.stand_on(ledge, scene);
+            self.facing = -hang.side;
+            self.act = Act::Land;
+            self.left = STEPS_PER_SECOND / 2;
+        }
+    }
+
+    // ---- Up the steps to plant a flag.
+
+    /// Finds windows that form steps up from `here`, at least two hops,
+    /// and sets off up them.
+    fn plan_stairs(&mut self, here: Ledge, ledges: &[Ledge]) -> bool {
+        let mut best: Option<(Vec<Ledge>, f64)> = None;
+        for way in [1.0, -1.0] {
+            let chain = self.longest_climb(here, self.x, ledges, way, 0);
+            let better = match &best {
+                None => true,
+                Some((steps, _)) => {
+                    chain.len() > steps.len()
+                        || (chain.len() == steps.len()
+                            && chain.last().map(|l| l.y) < steps.last().map(|l| l.y))
+                }
+            };
+            if better {
+                best = Some((chain, way));
+            }
+        }
+        let Some((steps, way)) = best.filter(|(steps, _)| steps.len() >= 2) else {
+            return false;
+        };
+        let (takeoff, _) = self.takeoff(here, steps[0], way);
+        self.stairs = steps;
+        self.stairs_way = way;
+        self.approach = Some((takeoff, Big::Stairs));
+        true
+    }
+
+    /// The most steps up from `from` going `way`.
+    /// The most steps up from `from`, standing at `at`, going `way`; never
+    /// back the way it came.
+    fn longest_climb(
+        &self,
+        from: Ledge,
+        at: f64,
+        ledges: &[Ledge],
+        way: f64,
+        depth: usize,
+    ) -> Vec<Ledge> {
+        if depth >= 8 {
+            return Vec::new();
+        }
+        let mut best = Vec::new();
+        for next in ledges {
+            if !self.step_up(from, *next, way) {
+                continue;
+            }
+            let (takeoff, landing) = self.takeoff(from, *next, way);
+            if (takeoff - at) * way < -self.size.width {
+                continue;
+            }
+            let mut chain = vec![*next];
+            chain.extend(self.longest_climb(*next, landing, ledges, way, depth + 1));
+            if chain.len() > best.len() {
+                best = chain;
+            }
+        }
+        best
+    }
+
+    /// Whether the pet can hop from `a` up to `b`, going `way`.
+    fn step_up(&self, a: Ledge, b: Ledge, way: f64) -> bool {
+        let (w, h) = (self.size.width, self.size.height);
+        let rise = a.y - b.y;
+        let (takeoff, landing) = self.takeoff(a, b, way);
+        // The next step reaches on past where it lands.
+        let onward = if way > 0.0 {
+            b.to > landing + 0.3 * w
+        } else {
+            b.from < landing - 0.3 * w
+        };
+        rise >= (0.25 * h).max(20.0)
+            && rise <= 2.2 * h + 40.0
+            && b.to - b.from >= 0.8 * w
+            && onward
+            && (landing - takeoff).abs() <= 2.5 * w
+            && (landing - takeoff) * way >= -0.2 * w
+    }
+
+    /// Where on `a` to hop from, and where on `b` it lands.
+    fn takeoff(&self, a: Ledge, b: Ledge, way: f64) -> (f64, f64) {
+        let (w, half) = (self.size.width, self.size.width / 2.0);
+        let near = if way > 0.0 { b.from } else { b.to };
+        let takeoff = (near - way * 0.5 * w)
+            .clamp(a.from + 0.25 * w, (a.to - 0.25 * w).max(a.from + 0.25 * w));
+        let landing = (takeoff + way * w).clamp(b.from + half, (b.to - half).max(b.from + half));
+        (takeoff, landing)
+    }
+
+    fn begin_hop(&mut self, ledge: Ledge, ledges: &[Ledge]) -> bool {
+        let Some(next) = self.stairs.first().copied() else {
+            return false;
+        };
+        // The window may have moved or closed since the plan.
+        let Some(next) = ledges
+            .iter()
+            .find(|l| l.window == next.window && (l.y - next.y).abs() < 1.0)
+            .copied()
+        else {
+            return false;
+        };
+        let way = self.stairs_way;
+        if !self.step_up(ledge, next, way) {
+            return false;
+        }
+        let (_, landing) = self.takeoff(ledge, next, way);
+        let rise = (self.y - next.y).max(0.0);
+        let length = (HOP_STEPS + rise / 900.0 * f64::from(STEPS_PER_SECOND)).round() as u32;
+        self.hop = Some(Hop {
+            from: (self.x, self.y),
+            to: (landing, next.y),
+            ledge: next,
+            steps: 0,
+            length: length.max(4),
+            arc: 0.35 * rise + 0.45 * self.size.height,
+        });
+        self.facing = way;
+        self.footing = None;
+        self.act = Act::Hop;
+        true
+    }
+
+    fn hop_step(&mut self, ledges: &[Ledge], scene: &Scene) {
+        let Some(mut hop) = self.hop else {
+            self.start_falling();
+            return;
+        };
+        hop.steps += 1;
+        let t = (f64::from(hop.steps) / f64::from(hop.length)).min(1.0);
+        self.x = hop.from.0 + (hop.to.0 - hop.from.0) * t;
+        self.y = hop.from.1 + (hop.to.1 - hop.from.1) * t - 4.0 * hop.arc * t * (1.0 - t);
+        self.hop = Some(hop);
+        if t < 1.0 {
+            return;
+        }
+        self.hop = None;
+        let found = ledges
+            .iter()
+            .find(|l| {
+                l.window == hop.ledge.window && (l.y - hop.ledge.y).abs() < 1.0 && l.holds(self.x)
+            })
+            .copied();
+        let Some(ledge) = found else {
+            self.stairs.clear();
+            self.asked = false;
+            self.start_falling();
+            return;
+        };
+        self.stand_on(ledge, scene);
+        if !self.stairs.is_empty() {
+            self.stairs.remove(0);
+        }
+        match self.stairs.first().copied() {
+            Some(next) => {
+                let (takeoff, _) = self.takeoff(ledge, next, self.stairs_way);
+                self.approach = Some((takeoff, Big::Stairs));
+                self.act = Act::Land;
+                self.left = STEPS_PER_SECOND / 4;
+            }
+            None => {
+                // The top: plant the flag a little ahead.
+                let x = (self.x + self.facing * 0.55 * self.size.width)
+                    .clamp(ledge.from + 4.0, (ledge.to - 4.0).max(ledge.from + 4.0));
+                self.flag = Some(Flag {
+                    x,
+                    y: ledge.y,
+                    window: ledge.window,
+                    window_x: window_x(scene, ledge.window),
+                    raised: 0.0,
+                    left: FLAG_STEPS,
+                });
+                self.act = Act::Plant;
+                self.left = PLANT_STEPS;
+            }
+        }
+    }
+
+    fn plant_step(&mut self) {
+        self.left = self.left.saturating_sub(1);
+        if let Some(flag) = &mut self.flag {
+            flag.raised = 1.0 - f64::from(self.left) / f64::from(PLANT_STEPS);
+        }
+        if self.left == 0 {
+            self.asked = false;
+            self.act = Act::Tada;
+            self.left = TADA_STEPS;
+        }
+    }
+
+    /// The flag stays while the pet stays near it on the same window top.
+    fn flag_step(&mut self, scene: &Scene) {
+        let Some(mut flag) = self.flag else { return };
+        let now_x = window_x(scene, flag.window);
+        if now_x.is_finite() && flag.window_x.is_finite() {
+            flag.x += now_x - flag.window_x;
+        }
+        flag.window_x = now_x;
+        flag.left = flag.left.saturating_sub(1);
+        let here = matches!(self.footing, Some((ledge, _)) if ledge.window == flag.window
+            && (ledge.y - flag.y).abs() < 1.0);
+        let near = (self.x - flag.x).abs() < 110.0;
+        let planting = self.act == Act::Plant;
+        self.flag = (planting || (here && near && flag.left > 0)).then_some(flag);
+    }
+
+    // ---- The cannon.
+
+    fn start_cannon(&mut self, ledge: Ledge, scene: &Scene) -> bool {
+        let (w, h) = (self.size.width, self.size.height);
+        let length = (0.95 * h).max(0.8 * w);
+        let angle = Cannon::radians();
+        let (left_room, right_room) = (self.x, scene.width - self.x);
+        let way = if right_room >= left_room { 1.0 } else { -1.0 };
+        let room = left_room.max(right_room);
+        if room < (7.0 * w).max(500.0) {
+            return false;
+        }
+        let axle = (self.x - way * length * angle.cos(), ledge.y);
+        // The back of the cannon stays on the screen.
+        if axle.0 - 0.5 * length < 0.0 || axle.0 + 0.5 * length > scene.width {
+            return false;
+        }
+        let mut cannon = Cannon {
+            axle,
+            way,
+            length,
+            steps: 0,
+            fired: None,
+            speed: (0.0, 0.0),
+            stage: Rect::new(0.0, 0.0, 0.0, 0.0),
+        };
+        let mouth = cannon.mouth();
+        // Aim at a spot on the pet's own level, short of the far side; the
+        // flight may not go above the top of the screen.
+        let mut distance = ((room - 2.0 * w) * 0.75).clamp(4.0 * w, 1400.0);
+        let drop = ledge.y - mouth.1;
+        let mut speed = 0.0;
+        let mut apex = 0.0;
+        for _ in 0..12 {
+            let squared = GRAVITY * distance * distance
+                / (2.0 * angle.cos().powi(2) * (drop + distance * angle.tan()));
+            speed = squared.sqrt();
+            apex = squared * angle.sin().powi(2) / (2.0 * GRAVITY);
+            if mouth.1 - apex - h >= 8.0 {
+                break;
+            }
+            distance *= 0.85;
+        }
+        if mouth.1 - apex - h < 8.0 || distance < 3.0 * w {
+            return false;
+        }
+        cannon.speed = (way * speed * angle.cos(), -speed * angle.sin());
+        // Where it comes down, by flying the flight here first.
+        let (mut x, mut y, mut vy) = (mouth.0, mouth.1, cannon.speed.1);
+        let floor = scene.floor(self.size);
+        while y < floor && vy.abs() < 1e5 {
+            vy += GRAVITY * STEP;
+            y += vy * STEP;
+            x += cannon.speed.0 * STEP;
+        }
+        let half = w / 2.0;
+        if x - half < 0.0 || x + half > scene.width {
+            return false;
+        }
+        let low = (axle.0 - length).min(x - w).max(0.0);
+        let high = (axle.0 + length).max(x + w).min(scene.width);
+        let top = (mouth.1 - apex - h - 24.0).max(0.0);
+        cannon.stage = Rect::new(low, top, high - low, scene.height - top);
+        self.cannon = Some(cannon);
+        self.stage = Some(cannon.stage);
+        self.facing = way;
+        self.footing = None;
+        self.trick = None;
+        self.act = Act::Roll;
+        true
+    }
+
+    fn cannon_step(&mut self, ledges: &[Ledge], scene: &Scene) {
+        let Some(mut cannon) = self.cannon else {
+            self.start_falling();
+            return;
+        };
+        cannon.steps += 1;
+        if let Some(fired) = &mut cannon.fired {
+            *fired += 1;
+        }
+        self.cannon = Some(cannon);
+        match self.act {
+            Act::Roll => {
+                if cannon.steps >= ROLL_STEPS {
+                    cannon.steps = 0;
+                    self.cannon = Some(cannon);
+                    self.act = Act::Load;
+                }
+            }
+            Act::Load => {
+                // A hop up into its mouth.
+                let t = (f64::from(cannon.steps) / f64::from(LOAD_STEPS)).min(1.0);
+                let start = (
+                    cannon.axle.0 + cannon.way * cannon.length * Cannon::radians().cos(),
+                    cannon.axle.1,
+                );
+                let mouth = cannon.mouth();
+                self.x = start.0 + (mouth.0 - start.0) * t;
+                self.y = start.1 + (mouth.1 - start.1) * t
+                    - 4.0 * 0.4 * self.size.height * t * (1.0 - t);
+                if t >= 1.0 {
+                    cannon.steps = 0;
+                    self.cannon = Some(cannon);
+                    self.act = Act::Loaded;
+                }
+            }
+            Act::Loaded => {
+                if cannon.steps >= FUSE_STEPS {
+                    cannon.steps = 0;
+                    cannon.fired = Some(1);
+                    self.cannon = Some(cannon);
+                    let mouth = cannon.mouth();
+                    self.x = mouth.0;
+                    self.y = mouth.1;
+                    self.drift = cannon.speed.0;
+                    self.fall_speed = cannon.speed.1;
+                    self.drop_from = self.y;
+                    self.act = Act::Fired;
+                }
+            }
+            _ => {
+                // Flying.
+                let before = self.y;
+                self.fall_speed = (self.fall_speed + GRAVITY * STEP).min(MAX_FALL_SPEED);
+                self.y += self.fall_speed * STEP;
+                let half = self.size.width / 2.0;
+                self.x = (self.x + self.drift * STEP).clamp(half, (scene.width - half).max(half));
+                if self.fall_speed >= 0.0 && self.land_if_down(before, ledges, scene) {
+                    // As if it meant to land just like that.
+                    self.dazed = 0;
+                    self.act = Act::Tada;
+                    self.left = TADA_STEPS;
+                    self.asked = false;
+                    self.cannon = None;
+                    self.leave(cannon.view("done", self.size), TADA_STEPS, cannon.stage);
+                }
+            }
+        }
+    }
+
+    // ---- The zip line.
+
+    /// Finds a lower window top across from the end of the one it stands
+    /// on, then walks to that end to set up the line.
+    fn plan_zip(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> bool {
+        let Some(zip) = self.find_zip(ledge, ledges, scene) else {
+            return false;
+        };
+        let stand = zip.start.0 - zip.way * 0.45 * self.size.width;
+        self.approach = Some((stand.clamp(ledge.from, ledge.to), Big::Zip));
+        true
+    }
+
+    fn find_zip(&self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> Option<Zip> {
+        ledge.window?;
+        let (w, h) = (self.size.width, self.size.height);
+        let pole = 1.3 * h;
+        let mut best: Option<(f64, Zip)> = None;
+        for way in [1.0, -1.0] {
+            let edge = if way > 0.0 { ledge.to } else { ledge.from };
+            let pole_x = edge - way * 0.25 * w;
+            if (pole_x - ledge.from) < 0.3 * w && (ledge.to - pole_x) < 0.3 * w {
+                continue;
+            }
+            let start = (pole_x, ledge.y - pole);
+            if start.1 < 4.0 {
+                continue;
+            }
+            for end in ledges {
+                if end == &ledge {
+                    continue;
+                }
+                let drop = end.y - ledge.y;
+                if drop < (0.7 * h).max(70.0) {
+                    continue;
+                }
+                let wanted = (drop / 0.35).clamp(4.0 * w, 0.75 * scene.width);
+                let low = end.from + 0.4 * w;
+                let high = (end.to - 0.4 * w).max(low);
+                let end_x = (pole_x + way * wanted)
+                    .clamp(low, high)
+                    .clamp(0.4 * w, scene.width - 0.4 * w);
+                let across = (end_x - pole_x) * way;
+                if across < 4.0 * w || across > 0.8 * scene.width {
+                    continue;
+                }
+                let slope = drop / across;
+                if !(0.1..=0.9).contains(&slope) {
+                    continue;
+                }
+                // A window top is nicer to land on than the floor.
+                let score = (slope - 0.35).abs() + if end.window.is_none() { 0.5 } else { 0.0 };
+                let finish = (end_x, end.y - pole);
+                let left = (pole_x.min(end_x) - w).max(0.0);
+                let right = (pole_x.max(end_x) + w).min(scene.width);
+                let top = (start.1 - 0.4 * h).max(0.0);
+                let bottom = (end.y + 8.0).min(scene.height);
+                let zip = Zip {
+                    start,
+                    end: finish,
+                    pole,
+                    way,
+                    steps: 0,
+                    along: 0.0,
+                    speed: 0.0,
+                    stage: Rect::new(left, top, right - left, bottom - top),
+                };
+                if best.as_ref().is_none_or(|(s, _)| score < *s) {
+                    best = Some((score, zip));
+                }
+            }
+        }
+        best.map(|(_, zip)| zip)
+    }
+
+    fn begin_zip(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> bool {
+        let Some(zip) = self.find_zip(ledge, ledges, scene) else {
+            return false;
+        };
+        self.facing = zip.way;
+        self.zip = Some(zip);
+        self.stage = Some(zip.stage);
+        self.footing = None;
+        self.act = Act::Rig;
+        true
+    }
+
+    fn zip_step(&mut self) {
+        let Some(mut zip) = self.zip else {
+            self.start_falling();
+            return;
+        };
+        zip.steps += 1;
+        if self.act == Act::Rig {
+            self.zip = Some(zip);
+            if zip.steps >= RIG_STEPS {
+                // Takes hold of the handle and steps off.
+                zip.along = 0.3 * self.size.width;
+                zip.speed = 60.0 * self.scale;
+                self.zip = Some(zip);
+                self.act = Act::Zip;
+                self.place_on_line();
+            }
+            return;
+        }
+        let length = zip.length();
+        let sin = (zip.end.1 - zip.start.1) / length.max(1.0);
+        let top = ZIP_TOP_SPEED * self.scale.max(0.75);
+        zip.speed = (zip.speed + 900.0 * sin * STEP).min(top);
+        zip.along += zip.speed * STEP;
+        let arrived = zip.along >= length - 0.35 * self.size.width;
+        zip.along = zip.along.min(length);
+        self.zip = Some(zip);
+        self.place_on_line();
+        if arrived {
+            // Lets go just above the far window top and drops on to it.
+            self.zip = None;
+            self.asked = false;
+            self.start_falling();
+            self.leave(zip.view("done", self.size), FADE_STEPS, zip.stage);
+        }
+    }
+
+    fn place_on_line(&mut self) {
+        let Some(zip) = self.zip else { return };
+        let (x, y) = zip.handle();
+        self.x = x;
+        self.y = y + 1.05 * self.size.height;
+    }
+
+    // ---- The balloon ride.
+
+    fn start_balloon(&mut self, scene: &Scene) -> bool {
+        let (w, h) = (self.size.width, self.size.height);
+        let radius = 0.42 * w.max(0.8 * h);
+        let string = 0.8 * h;
+        // Where its feet are when the balloon pops near the top.
+        let popped = 6.0 + 2.0 * radius + string + 1.05 * h;
+        let floor = scene.floor(self.size);
+        if self.y - popped < 200.0 || floor - popped < BIG_DROP {
+            return false;
+        }
+        let half = w / 2.0;
+        let room = CHUTE_DRIFT * w;
+        let from = (self.x - room).max(half);
+        let to = (self.x + room).min((scene.width - half).max(half));
+        let wind = f64::from(self.between(0, 30)) - 15.0;
+        let chute = self.chute_view(Chute {
+            x: self.x,
+            steps: CHUTE_FREE_STEPS + CHUTE_OPEN_STEPS,
+            phase: 0.0,
+            wind,
+            from,
+            to,
+        });
+        let aside = f64::from(chute.aside).max(radius + 8.0);
+        let left = (from - aside).max(0.0);
+        let right = (to + aside).min(scene.width);
+        let stage = Rect::new(left, 0.0, right - left, scene.height);
+        self.balloon = Some(Balloon {
+            steps: 0,
+            from,
+            to,
+            wind,
+            phase: 0.0,
+            radius,
+            string,
+            stage,
+        });
+        self.stage = Some(stage);
+        self.footing = None;
+        self.trick = None;
+        self.act = Act::Inflate;
+        true
+    }
+
+    fn balloon_step(&mut self) {
+        let Some(mut balloon) = self.balloon else {
+            self.start_falling();
+            return;
+        };
+        balloon.steps += 1;
+        match self.act {
+            Act::Inflate => {
+                if balloon.steps >= INFLATE_STEPS {
+                    balloon.steps = 0;
+                    self.act = Act::Rise;
+                    self.fall_speed = 0.0;
+                }
+            }
+            Act::Rise => {
+                let speed = RISE_SPEED * self.scale.max(0.75);
+                self.fall_speed += (-speed - self.fall_speed) * 0.08;
+                self.y += self.fall_speed * STEP;
+                balloon.phase += std::f64::consts::TAU / (3.0 * f64::from(STEPS_PER_SECOND));
+                let sway = 0.6 * balloon.phase.cos() * 0.3 * self.size.width * STEP * 4.0;
+                self.x = (self.x + balloon.wind * STEP + sway).clamp(balloon.from, balloon.to);
+                let top = self.y - 1.05 * self.size.height - balloon.string - 2.0 * balloon.radius;
+                if top <= 6.0 {
+                    balloon.steps = 0;
+                    self.act = Act::Pop;
+                    self.fall_speed = 0.0;
+                }
+            }
+            _ => {
+                // Popped: the parachute takes it down from here.
+                if balloon.steps >= POP_STEPS {
+                    self.balloon = None;
+                    self.asked = false;
+                    self.chute = Some(Chute {
+                        x: self.x,
+                        steps: 0,
+                        phase: 0.0,
+                        wind: balloon.wind,
+                        from: balloon.from,
+                        to: balloon.to,
+                    });
+                    self.drop_from = self.y;
+                    self.fall_speed = 0.0;
+                    self.stage = Some(balloon.stage);
+                    self.act = Act::Parachute;
+                    return;
+                }
+            }
+        }
+        self.balloon = Some(balloon);
+    }
+
+    fn balloon_view(&self, balloon: Balloon) -> PropView {
+        let (w, h) = (self.size.width, self.size.height);
+        let grown = if self.act == Act::Inflate {
+            ease(f64::from(balloon.steps) / f64::from(INFLATE_STEPS))
+        } else {
+            1.0
+        };
+        // Held up high in one hand while it floats; at the side while
+        // it blows it up.
+        let hand = if self.act == Act::Inflate {
+            (self.x + self.facing * 0.35 * w, self.y - 0.7 * h)
+        } else {
+            (self.x, self.y - 1.05 * h)
+        };
+        let sway = if self.act == Act::Inflate {
+            0.0
+        } else {
+            0.25 * balloon.radius * balloon.phase.sin()
+        };
+        let radius = balloon.radius * (0.15 + 0.85 * grown);
+        let string = balloon.string * (0.3 + 0.7 * grown);
+        let middle = (hand.0 + sway, hand.1 - string - radius);
+        PropView {
+            kind: "balloon",
+            phase: self.act.name(),
+            points: vec![point(hand), point(middle)],
+            size: radius.round() as i32,
+            angle: 0.0,
+            facing: facing(self.facing),
+            t: grown as f32,
+            u: if self.act == Act::Pop {
+                (f64::from(balloon.steps) / f64::from(POP_STEPS)).min(1.0) as f32
+            } else {
+                0.0
+            },
+            fade: 1.0,
+            scale: (h / Size::ROBOT.height) as f32,
+        }
+    }
+
+    // ---- A visitor.
+
+    pub(super) fn start_visit(&mut self, scene: &Scene, asked: bool) -> bool {
+        if self.guests.is_empty() || self.visit.is_some() || !self.act.grounded() {
+            return false;
+        }
+        let Some((ledge, _)) = self.footing else {
+            return false;
+        };
+        if ledge.window.is_some() {
+            return false;
+        }
+        let pick = self.between(0, self.guests.len() as u32 - 1) as usize;
+        let guest = self.guests[pick].clone();
+        let (w, gw) = (self.size.width, guest.size.width);
+        let gap = 0.5 * w + 0.5 * gw + 0.25 * w.max(gw);
+        // From the nearer side, if there is room to meet there.
+        let nearer = if self.x < scene.width / 2.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let mut chosen = None;
+        for side in [nearer, -nearer] {
+            let meet = self.x + side * gap;
+            if meet - gw / 2.0 >= 0.0 && meet + gw / 2.0 <= scene.width {
+                chosen = Some((side, meet));
+                break;
+            }
+        }
+        let Some((side, meet)) = chosen else {
+            return false;
+        };
+        let edge = if side < 0.0 {
+            -gw / 2.0
+        } else {
+            scene.width + gw / 2.0
+        };
+        let tall = self.size.height.max(guest.size.height);
+        let floor = scene.floor(self.size);
+        let low = edge.min(self.x - w).max(0.0);
+        let high = edge.max(self.x + w).min(scene.width);
+        let top = (floor - tall - 0.6 * tall - 20.0).max(0.0);
+        let stage = Rect::new(low, top, high - low, scene.height - top);
+        self.visit = Some(Visit {
+            guest,
+            x: edge,
+            y: floor,
+            way: -side,
+            meet,
+            edge,
+            phase: Phase::In,
+            steps: 0,
+            stage,
+        });
+        self.asked = asked;
+        self.facing = side;
+        self.trick = None;
+        self.signature = None;
+        self.act = Act::Greet;
+        true
+    }
+
+    fn visit_step(&mut self, mind: Mind) {
+        let Some(mut visit) = self.visit.take() else {
+            return;
+        };
+        let wanted = mind == Mind::Attending && !self.asked;
+        let busy = !matches!(self.act, Act::Greet | Act::Wave);
+        if (wanted || busy) && visit.phase != Phase::Out {
+            visit.phase = Phase::Out;
+            visit.way = -visit.way;
+            visit.steps = 0;
+        }
+        visit.steps += 1;
+        let speed = VISITOR_SPEED * self.scale * STEP;
+        match visit.phase {
+            Phase::In => {
+                visit.x += visit.way * speed;
+                if (visit.meet - visit.x) * visit.way <= 0.0 {
+                    visit.x = visit.meet;
+                    visit.phase = Phase::Wave;
+                    visit.steps = 0;
+                    if self.act == Act::Greet {
+                        self.act = Act::Wave;
+                    }
+                }
+            }
+            Phase::Wave => {
+                if visit.steps >= WAVE_STEPS {
+                    visit.phase = Phase::Out;
+                    visit.way = -visit.way;
+                    visit.steps = 0;
+                }
+            }
+            Phase::Out => {
+                visit.x += visit.way * speed;
+                // A last wave as it goes.
+                if self.act == Act::Wave && visit.steps > STEPS_PER_SECOND {
+                    self.act = Act::Greet;
+                }
+                if (visit.edge - visit.x) * visit.way <= 0.0 {
+                    if matches!(self.act, Act::Greet | Act::Wave) {
+                        self.stand();
+                    }
+                    self.asked = false;
+                    return;
+                }
+            }
+        }
+        self.visit = Some(visit);
+    }
+
+    pub(super) fn visitor_view(&self) -> Option<VisitorView> {
+        let visit = self.visit.as_ref()?;
+        Some(VisitorView {
+            id: visit.guest.id.clone(),
+            x: visit.x.round() as i32,
+            y: visit.y.round() as i32,
+            facing: facing(visit.way),
+            act: match visit.phase {
+                Phase::Wave => "wave",
+                _ => "walk",
+            },
+        })
+    }
+
+    // ---- Shared.
+
+    /// Leaves `prop` on the screen to fade away over `steps`.
+    fn leave(&mut self, prop: PropView, steps: u32, stage: Rect) {
+        self.leftover = Some(Leftover {
+            prop,
+            left: steps,
+            stage,
+        });
+    }
+
+    /// Every step, whatever the pet does: the visitor walks, the flag and
+    /// a prop left behind fade.
+    pub(super) fn big_tick(&mut self, scene: &Scene, mind: Mind) {
+        self.visit_step(mind);
+        self.flag_step(scene);
+        if let Some(leftover) = &mut self.leftover {
+            leftover.left = leftover.left.saturating_sub(1);
+            if leftover.left == 0 {
+                self.leftover = None;
+            }
+        }
+    }
+
+    /// One step of a big stunt under way.
+    pub(super) fn big_step(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
+        match self.act {
+            Act::Hang | Act::PullUp => self.hang_step(ledges, scene, mind),
+            Act::Hop => self.hop_step(ledges, scene),
+            Act::Plant => self.plant_step(),
+            Act::Roll | Act::Load | Act::Loaded | Act::Fired => self.cannon_step(ledges, scene),
+            Act::Rig | Act::Zip => self.zip_step(),
+            Act::Inflate | Act::Rise | Act::Pop => self.balloon_step(),
+            _ => {}
+        }
+    }
+
+    pub(super) fn big_tilt(&self) -> f32 {
+        match self.act {
+            Act::Hang => {
+                let Some(hang) = self.hang else { return 0.0 };
+                // A swing that dies down, about the hand.
+                let t = f64::from(hang.steps) / f64::from(STEPS_PER_SECOND);
+                let swing = 16.0 * (std::f64::consts::TAU * t / 1.1).sin() * (-t / 1.6).exp();
+                (swing * hang.side) as f32
+            }
+            Act::Zip => {
+                let Some(zip) = self.zip else { return 0.0 };
+                // Legs trailing behind as it picks up speed.
+                (-zip.way * (6.0 + zip.speed / 40.0).min(18.0)) as f32
+            }
+            Act::Rise | Act::Pop => {
+                let Some(balloon) = self.balloon else {
+                    return 0.0;
+                };
+                (5.0 * balloon.phase.sin()) as f32
+            }
+            _ => 0.0,
+        }
+    }
+
+    pub(super) fn props(&self) -> Vec<PropView> {
+        let mut props = Vec::new();
+        if let Some(flag) = self.flag {
+            props.push(PropView {
+                kind: "flag",
+                phase: "up",
+                points: vec![point((flag.x, flag.y))],
+                size: (0.75 * self.size.height).round() as i32,
+                angle: 0.0,
+                facing: facing(self.facing),
+                t: flag.raised as f32,
+                u: 0.0,
+                fade: 1.0,
+                scale: (self.size.height / Size::ROBOT.height) as f32,
+            });
+        }
+        if let Some(cannon) = self.cannon {
+            let phase = match self.act {
+                Act::Roll => Some("roll"),
+                Act::Load => Some("load"),
+                Act::Loaded => Some("fuse"),
+                Act::Fired => Some("fire"),
+                _ => None,
+            };
+            if let Some(phase) = phase {
+                props.push(cannon.view(phase, self.size));
+            }
+        }
+        if let Some(zip) = self.zip {
+            if matches!(self.act, Act::Rig | Act::Zip) {
+                props.push(zip.view(self.act.name(), self.size));
+            }
+        }
+        if let Some(balloon) = self.balloon {
+            if matches!(self.act, Act::Inflate | Act::Rise | Act::Pop) {
+                props.push(self.balloon_view(balloon));
+            }
+        }
+        if let Some(leftover) = &self.leftover {
+            props.push(PropView {
+                fade: (f64::from(leftover.left) / f64::from(FADE_STEPS.max(TADA_STEPS))).min(1.0)
+                    as f32,
+                ..leftover.prop.clone()
+            });
+        }
+        props
+    }
+
+    /// The room a visit or a prop left behind takes, while the pet is
+    /// inside it.
+    pub(super) fn big_stage(&self) -> Option<Rect> {
+        let pet = Rect::new(
+            self.x - self.size.width / 2.0,
+            self.y - self.size.height,
+            self.size.width,
+            self.size.height,
+        );
+        let holds = |stage: &Rect| {
+            pet.x >= stage.x - 1.0
+                && pet.right() <= stage.right() + 1.0
+                && pet.y >= stage.y - 1.0
+                && pet.bottom() <= stage.bottom() + 1.0
+        };
+        if self.act == Act::Held {
+            return None;
+        }
+        self.visit
+            .as_ref()
+            .map(|visit| visit.stage)
+            .filter(holds)
+            .or(self.leftover.as_ref().map(|l| l.stage).filter(holds))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn screen(windows: Vec<Window>) -> Scene {
+        Scene {
+            width: 1920.0,
+            height: 1080.0,
+            floor_margin: 0.0,
+            windows,
+            fullscreen: false,
+            sees_windows: true,
+        }
+    }
+
+    fn window(id: u64, x: f64, y: f64, width: f64, height: f64) -> Window {
+        Window {
+            id,
+            rect: Rect::new(x, y, width, height),
+        }
+    }
+
+    /// A pet dropped in at `x`, landed on whatever is below, at `scale`.
+    fn landed(scene: &Scene, x: f64, seed: u64, scale: f64) -> Pet {
+        let mut pet = Pet::sized(scene, seed, Size::ROBOT.scaled(scale));
+        pet.set_scale(scale);
+        pet.x = x;
+        for _ in 0..3 * STEPS_PER_SECOND {
+            pet.step(scene, Mind::Attending);
+        }
+        pet.facing = 1.0;
+        pet.act = Act::Stand;
+        pet.left = 30 * STEPS_PER_SECOND;
+        pet
+    }
+
+    /// Asks for `trick` and runs the pet until it has done it and stands
+    /// about again, or `seconds` pass. Every view on the way.
+    fn asked(pet: &mut Pet, scene: &Scene, trick: &'static str, seconds: u32) -> Vec<PetView> {
+        pet.perform(trick);
+        let mut views = Vec::new();
+        let mut started = false;
+        for _ in 0..seconds * STEPS_PER_SECOND {
+            let view = pet.step(scene, Mind::Free);
+            started |= view.act != "stand" || pet.approach.is_some();
+            let done = started
+                && matches!(view.act, "stand" | "walk" | "sit" | "run")
+                && pet.approach.is_none()
+                && pet.visit.is_none()
+                && !pet.act.big();
+            views.push(view);
+            if done {
+                break;
+            }
+            // Keep it from wandering off on its own once done.
+            if !pet.act.big() && pet.approach.is_none() && pet.act == Act::Stand {
+                pet.left = pet.left.max(2);
+            }
+        }
+        views
+    }
+
+    fn acts(views: &[PetView]) -> Vec<&'static str> {
+        let mut acts: Vec<&'static str> = Vec::new();
+        for view in views {
+            if acts.last() != Some(&view.act) {
+                acts.push(view.act);
+            }
+        }
+        acts
+    }
+
+    fn inside(area: Rect, stage: Rect) -> bool {
+        area.x >= stage.x - 1.5
+            && area.x + area.width <= stage.x + stage.width + 1.5
+            && area.y >= stage.y - 1.5
+            && area.y + area.height <= stage.y + stage.height + 1.5
+    }
+
+    /// The pet stays on the screen and, while a stunt holds the window
+    /// still, inside that window, and so do its props' points.
+    fn stays_in_view(views: &[PetView], scene: &Scene) {
+        for view in views {
+            let area = view.area();
+            assert!(area.y >= -1.0, "above the screen: {view:?}");
+            assert!(
+                area.x >= -1.0 && area.x + area.width <= scene.width + 1.0,
+                "{view:?}"
+            );
+            if let Some(stage) = view.stage {
+                if view.act != "loaded" {
+                    assert!(inside(area, stage), "out of its stage: {view:?}");
+                }
+                for prop in &view.props {
+                    for [x, y] in &prop.points {
+                        let spot = Rect::new(f64::from(*x), f64::from(*y), 0.0, 0.0);
+                        assert!(inside(spot, stage), "{} out of the stage", prop.kind);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn asked_to_hang_it_goes_to_the_edge_hangs_and_pulls_up_or_drops() {
+        let scene = screen(vec![window(1, 400.0, 500.0, 700.0, 400.0)]);
+        let (mut ups, mut drops) = (0, 0);
+        for seed in 1..=12 {
+            let mut pet = landed(&scene, 700.0, seed, 1.0);
+            assert_eq!(pet.y, 500.0);
+            let views = asked(&mut pet, &scene, "hang", 20);
+            let acts = acts(&views);
+            assert!(acts.contains(&"hang"), "{acts:?}");
+            let hanging = views.iter().find(|v| v.act == "hang").unwrap();
+            // Below the top it hangs from, off its end.
+            assert!(hanging.y > 500 && hanging.y < 620, "{hanging:?}");
+            assert!(hanging.x < 400 || hanging.x > 1100, "{hanging:?}");
+            if acts.contains(&"pullup") {
+                ups += 1;
+                assert_eq!(pet.y, 500.0, "back on top");
+            } else {
+                drops += 1;
+                assert_eq!(pet.y, scene.floor(pet.size), "dropped to the floor");
+            }
+            stays_in_view(&views, &scene);
+        }
+        assert!(ups > 0 && drops > 0, "{ups} {drops}");
+    }
+
+    #[test]
+    fn on_the_floor_there_is_no_edge_to_hang_from() {
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 700.0, 3, 1.0);
+        pet.perform("hang");
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.trick, Some("bounce"));
+    }
+
+    fn steps_scene() -> Scene {
+        // Three windows like steps, up to the right.
+        screen(vec![
+            window(1, 300.0, 880.0, 500.0, 300.0),
+            window(2, 650.0, 760.0, 500.0, 400.0),
+            window(3, 1000.0, 640.0, 500.0, 500.0),
+        ])
+    }
+
+    #[test]
+    fn it_hops_up_windows_that_form_steps_and_plants_a_flag_on_top() {
+        let scene = steps_scene();
+        for scale in [0.75, 1.0, 1.5] {
+            let mut pet = landed(&scene, 150.0, 5, scale);
+            assert_eq!(pet.y, scene.floor(pet.size));
+            let views = asked(&mut pet, &scene, "stairs", 30);
+            let acts = acts(&views);
+            let hops = views
+                .windows(2)
+                .filter(|w| w[0].act != "hop" && w[1].act == "hop")
+                .count();
+            assert!(hops >= 3, "{scale}: {acts:?}");
+            assert_eq!(pet.y, 640.0, "on the top step at {scale}");
+            assert!(
+                acts.contains(&"plant") && acts.contains(&"tada"),
+                "{acts:?}"
+            );
+            let last = views.last().unwrap();
+            let flag = last
+                .props
+                .iter()
+                .find(|p| p.kind == "flag")
+                .expect("a flag");
+            assert_eq!(flag.points[0][1], 640);
+            assert!(flag.t >= 0.99);
+            stays_in_view(&views, &scene);
+        }
+    }
+
+    #[test]
+    fn without_steps_there_is_no_flag() {
+        let scene = screen(vec![window(1, 300.0, 300.0, 500.0, 300.0)]);
+        let mut pet = landed(&scene, 1500.0, 5, 1.0);
+        pet.perform("stairs");
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.trick, Some("bounce"));
+    }
+
+    #[test]
+    fn it_fires_itself_out_of_a_cannon_and_lands_with_a_ta_da() {
+        let scene = screen(vec![]);
+        for scale in [0.75, 1.0, 1.5] {
+            for x in [300.0, 1600.0] {
+                let mut pet = landed(&scene, x, 9, scale);
+                let views = asked(&mut pet, &scene, "cannon", 20);
+                let acts = acts(&views);
+                let wanted = ["roll", "load", "loaded", "fired", "tada"];
+                let found: Vec<_> = acts
+                    .iter()
+                    .filter(|a| wanted.contains(a))
+                    .copied()
+                    .collect();
+                assert_eq!(found, wanted, "{scale} {x}: {acts:?}");
+                assert!(
+                    (pet.x - x).abs() >= 4.0 * pet.size.width,
+                    "flew far: {}",
+                    pet.x
+                );
+                assert_eq!(pet.y, scene.floor(pet.size));
+                // The cannon shows from the start, smokes once fired and
+                // fades after.
+                let cannon = |v: &PetView| v.props.iter().find(|p| p.kind == "cannon").cloned();
+                assert!(views
+                    .iter()
+                    .filter(|v| v.act == "roll")
+                    .all(|v| cannon(v).is_some()));
+                assert!(views
+                    .iter()
+                    .filter(|v| v.act == "fired")
+                    .all(|v| cannon(v).unwrap().u > 0.0));
+                stays_in_view(&views, &scene);
+            }
+        }
+    }
+
+    fn zip_scene() -> Scene {
+        screen(vec![
+            window(1, 200.0, 300.0, 500.0, 500.0),
+            window(2, 1300.0, 650.0, 500.0, 400.0),
+        ])
+    }
+
+    #[test]
+    fn it_zips_down_a_line_to_a_lower_window() {
+        let scene = zip_scene();
+        for scale in [0.75, 1.0, 1.5] {
+            let mut pet = landed(&scene, 400.0, 11, scale);
+            assert_eq!(pet.y, 300.0);
+            let views = asked(&mut pet, &scene, "zipline", 25);
+            let acts = acts(&views);
+            assert!(acts.contains(&"rig") && acts.contains(&"zip"), "{acts:?}");
+            assert_eq!(pet.y, 650.0, "on the lower window at {scale}: {acts:?}");
+            let line = views
+                .iter()
+                .find_map(|v| v.props.iter().find(|p| p.kind == "zipline").cloned())
+                .unwrap();
+            assert!(line.points[1][0] > line.points[0][0] && line.points[1][1] > line.points[0][1]);
+            // It hangs under the line all the way.
+            for view in views.iter().filter(|v| v.act == "zip") {
+                let prop = view.props.iter().find(|p| p.kind == "zipline").unwrap();
+                let [hx, hy] = prop.points[2];
+                assert_eq!(view.x, hx);
+                assert!(view.y > hy);
+            }
+            stays_in_view(&views, &scene);
+        }
+    }
+
+    #[test]
+    fn it_floats_up_on_a_balloon_and_comes_down_by_parachute() {
+        let scene = screen(vec![window(1, 900.0, 200.0, 500.0, 300.0)]);
+        for scale in [0.75, 1.0, 1.5] {
+            let mut pet = landed(&scene, 400.0, 13, scale);
+            let views = asked(&mut pet, &scene, "balloon", 40);
+            let acts = acts(&views);
+            let wanted = ["inflate", "rise", "pop", "parachute"];
+            let found: Vec<_> = acts
+                .iter()
+                .filter(|a| wanted.contains(a))
+                .copied()
+                .collect();
+            assert_eq!(found, wanted, "{scale}: {acts:?}");
+            let top = views.iter().map(|v| v.y).min().unwrap();
+            assert!(f64::from(top) < 400.0, "rose high: {top}");
+            assert_eq!(pet.y, scene.floor(pet.size));
+            for view in views.iter().filter(|v| v.act == "rise") {
+                let balloon = view.props.iter().find(|p| p.kind == "balloon").unwrap();
+                assert!(
+                    balloon.points[1][1] - balloon.size >= 0,
+                    "balloon on the screen"
+                );
+            }
+            // One window for all of it: the rise and the parachute alike.
+            let stages: Vec<_> = views
+                .iter()
+                .filter(|v| matches!(v.act, "inflate" | "rise" | "pop" | "parachute"))
+                .map(|v| v.stage)
+                .collect();
+            assert!(stages.windows(2).all(|w| w[0] == w[1]) && stages[0].is_some());
+            stays_in_view(&views, &scene);
+        }
+    }
+
+    fn guest() -> Guest {
+        Guest {
+            id: "cat".to_string(),
+            size: Size {
+                width: 90.0,
+                height: 80.0,
+            },
+        }
+    }
+
+    #[test]
+    fn a_visitor_walks_in_they_wave_and_it_walks_off() {
+        let scene = screen(vec![]);
+        for x in [300.0, 1000.0, 1800.0] {
+            let mut pet = landed(&scene, x, 17, 1.0);
+            pet.set_guests(vec![guest()]);
+            let views = asked(&mut pet, &scene, "visit", 60);
+            let seen: Vec<_> = views.iter().filter_map(|v| v.visitor.clone()).collect();
+            assert!(!seen.is_empty());
+            assert!(seen.iter().all(|v| v.id == "cat"));
+            assert!(seen.iter().any(|v| v.act == "wave"));
+            assert!(views.iter().any(|v| v.act == "wave"));
+            // In from off the screen and back out again.
+            let off = |v: &VisitorView| v.x < 0 || f64::from(v.x) > scene.width;
+            assert!(seen.first().is_some_and(off) && seen.last().is_some_and(off));
+            assert!(pet.visit.is_none() && views.last().unwrap().visitor.is_none());
+            // Facing each other while they wave.
+            let waving = views.iter().find(|v| v.act == "wave").unwrap();
+            let visitor = waving.visitor.clone().unwrap();
+            assert_eq!(waving.facing == "right", visitor.x > waving.x);
+            assert_ne!(waving.facing, visitor.facing);
+            assert!((visitor.x - waving.x).abs() > 60);
+            stays_in_view(&views, &scene);
+        }
+    }
+
+    #[test]
+    fn no_visit_without_other_characters_or_with_visitors_off() {
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 900.0, 17, 1.0);
+        pet.perform("visit");
+        assert_eq!(pet.step(&scene, Mind::Free).trick, Some("bounce"));
+
+        let mut pet = landed(&scene, 900.0, 17, 1.0);
+        pet.set_guests(vec![guest()]);
+        pet.set_extras(Extras {
+            visitors: false,
+            ..Extras::default()
+        });
+        pet.perform("visit");
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.trick, Some("bounce"));
+        assert!(view.visitor.is_none());
+    }
+
+    #[test]
+    fn opening_the_chat_sends_the_visitor_off() {
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 900.0, 19, 1.0);
+        pet.set_guests(vec![guest()]);
+        assert!(pet.start_visit(&scene, false));
+        for _ in 0..STEPS_PER_SECOND {
+            pet.step(&scene, Mind::Free);
+        }
+        let coming = pet.visit.as_ref().unwrap().x;
+        for _ in 0..STEPS_PER_SECOND / 4 {
+            assert_eq!(pet.step(&scene, Mind::Attending).act, "attend");
+        }
+        let visit = pet.visit.as_ref().unwrap();
+        assert_eq!(visit.phase, Phase::Out);
+        assert!((visit.x - visit.edge).abs() < (coming - visit.edge).abs());
+    }
+
+    #[test]
+    fn picking_it_up_ends_any_stunt_and_the_visit() {
+        let scene = zip_scene();
+        for (trick, x) in [
+            ("hang", 400.0),
+            ("cannon", 1000.0),
+            ("zipline", 400.0),
+            ("balloon", 1000.0),
+        ] {
+            let mut pet = landed(&scene, x, 23, 1.0);
+            pet.perform(trick);
+            let mut busy = false;
+            for _ in 0..6 * STEPS_PER_SECOND {
+                pet.step(&scene, Mind::Free);
+                if pet.act.big() {
+                    busy = true;
+                    break;
+                }
+            }
+            assert!(busy, "{trick} started");
+            pet.grab(pet.x, pet.y - 20.0);
+            let view = pet.view();
+            assert!(
+                view.props.is_empty() && view.stage.is_none(),
+                "{trick}: {view:?}"
+            );
+            pet.drop_down();
+            let views: Vec<_> = (0..4 * STEPS_PER_SECOND)
+                .map(|_| pet.step(&scene, Mind::Free))
+                .collect();
+            assert!(
+                views
+                    .iter()
+                    .all(|v| !matches!(v.act, "fired" | "zip" | "rise")),
+                "{trick}"
+            );
+        }
+    }
+
+    /// Which big stunts a pet does by itself over `minutes`.
+    fn by_itself(
+        scene: &Scene,
+        extras: Extras,
+        mind: Mind,
+        lively: u8,
+        minutes: u32,
+    ) -> Vec<&'static str> {
+        let mut done = Vec::new();
+        for seed in 1..=4 {
+            let mut pet = landed(scene, 400.0, seed, 1.0);
+            pet.set_liveliness(Liveliness::new(lively));
+            pet.set_extras(extras);
+            pet.set_guests(vec![guest()]);
+            for _ in 0..minutes * 60 * STEPS_PER_SECOND {
+                let view = pet.step(scene, mind);
+                let big = matches!(
+                    view.act,
+                    "hang" | "hop" | "roll" | "rig" | "inflate" | "shoot" | "wave"
+                );
+                if big && done.last() != Some(&view.act) {
+                    done.push(view.act);
+                }
+                if view.act == "held" {
+                    break;
+                }
+            }
+        }
+        done
+    }
+
+    #[test]
+    fn a_lively_pet_does_big_stunts_by_itself_and_never_with_them_off() {
+        let scene = zip_scene();
+        let lively = by_itself(&scene, Extras::default(), Mind::Free, 5, 20);
+        assert!(lively.len() >= 4, "{lively:?}");
+        let kinds: std::collections::BTreeSet<_> = lively.iter().collect();
+        assert!(kinds.len() >= 3, "{kinds:?}");
+
+        let off = Extras {
+            stunts: false,
+            visitors: false,
+            ..Extras::default()
+        };
+        assert_eq!(
+            by_itself(&scene, off, Mind::Free, 5, 10),
+            Vec::<&str>::new()
+        );
+        // Nor while the user talks with it.
+        assert_eq!(
+            by_itself(&scene, Extras::default(), Mind::Attending, 5, 5),
+            Vec::<&str>::new()
+        );
+        // A calm pet keeps still.
+        assert_eq!(
+            by_itself(&scene, Extras::default(), Mind::Free, 1, 10),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn under_load_it_does_no_big_stunts_by_itself() {
+        let scene = zip_scene();
+        let mut pet = landed(&scene, 400.0, 29, 1.0);
+        pet.set_liveliness(Liveliness::new(5));
+        pet.set_strain(crate::strain::Strain::Hot);
+        for _ in 0..10 * 60 * STEPS_PER_SECOND {
+            let view = pet.step(&scene, Mind::Free);
+            assert!(
+                !matches!(
+                    view.act,
+                    "hang" | "roll" | "rig" | "inflate" | "hop" | "shoot"
+                ),
+                "{view:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn switching_stunts_off_mid_air_drops_it() {
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 400.0, 31, 1.0);
+        pet.perform("balloon");
+        for _ in 0..4 * STEPS_PER_SECOND {
+            pet.step(&scene, Mind::Free);
+        }
+        assert_eq!(pet.act, Act::Rise);
+        pet.set_extras(Extras {
+            stunts: false,
+            ..Extras::default()
+        });
+        let view = pet.step(&scene, Mind::Free);
+        assert_eq!(view.act, "fall");
+        assert!(view.props.is_empty());
+    }
+}

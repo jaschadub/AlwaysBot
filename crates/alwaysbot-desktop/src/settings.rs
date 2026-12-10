@@ -87,9 +87,13 @@ pub struct Settings {
     /// The pet's little surprises: ta-da, fast rides, laps, tricks.
     #[serde(default = "on")]
     pub pet_surprises: bool,
-    /// The pet's big stunts across the screen: the rope swing.
+    /// The pet's big stunts across the screen: the rope swing, the hang,
+    /// the flag, the cannon, the zip line and the balloon.
     #[serde(default = "on")]
     pub pet_stunts: bool,
+    /// Now and then another of the user's characters visits.
+    #[serde(default = "on")]
+    pub pet_visitors: bool,
     /// The pet comes and goes in a puff of smoke.
     #[serde(default = "on")]
     pub pet_puff: bool,
@@ -780,6 +784,7 @@ impl Settings {
             pet_activity: config.bot.pet_activity,
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
+            pet_visitors: config.bot.pet_visitors,
             pet_puff: config.bot.pet_puff,
             pet_sweat: config.bot.pet_sweat,
             pet_music: config.bot.pet_music,
@@ -895,6 +900,7 @@ impl Settings {
         next.bot.pet_activity = self.pet_activity;
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
+        next.bot.pet_visitors = self.pet_visitors;
         next.bot.pet_puff = self.pet_puff;
         next.bot.pet_sweat = self.pet_sweat;
         next.bot.pet_music = self.pet_music;
