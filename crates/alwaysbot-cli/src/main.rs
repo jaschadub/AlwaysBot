@@ -1080,6 +1080,25 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
             if !path.is_dir() {
                 bail!("{} is not a folder", path.display());
             }
+            match notes::overlap(&path, &config.memory.vaults) {
+                Some(notes::Overlap::Inside(outer)) => bail!(
+                    "{} is inside {}, which is already connected, so its notes are \
+                     already searched. To connect only this folder, first run \
+                     `alwaysbot notes remove \"{}\"`",
+                    path.display(),
+                    outer.display(),
+                    outer.display()
+                ),
+                Some(notes::Overlap::Contains(inner)) => bail!(
+                    "{} holds {}, which is already connected; connecting both would \
+                     search the same notes twice. To connect the larger folder, first run \
+                     `alwaysbot notes remove \"{}\"`",
+                    path.display(),
+                    inner.display(),
+                    inner.display()
+                ),
+                None => {}
+            }
             config
                 .memory
                 .vaults
