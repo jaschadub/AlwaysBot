@@ -181,7 +181,7 @@ impl WhisperTranscriber {
             } else {
                 eprintln!(
                     "The speech model {} knows only English, so voice.second_language is \
-                     ignored. Use a model without .en in its name (see docs/voice.md).",
+                     ignored. Use a model without .en in its name (see https://docs.alwaysbot.org/voice/#which-model).",
                     paths.stt_model(config).display()
                 );
             }

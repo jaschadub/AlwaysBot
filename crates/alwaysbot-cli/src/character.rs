@@ -55,8 +55,45 @@ pub fn list(paths: &Paths, config: &Config) {
 
 /// Checks a pack folder the way AlwaysBot will when it loads it. Returns
 /// whether it passed.
+/// Loads the pack in `folder` for `check` and `preview`. A folder that is
+/// not there is said as such, or, when it names a character that comes
+/// with AlwaysBot, that one is used.
+fn load(folder: &Path) -> Result<Pack, character::Problems> {
+    if folder.exists() {
+        return Pack::load(folder);
+    }
+    let name = folder.to_string_lossy();
+    if let Some(pack) = character::built_in()
+        .into_iter()
+        .find(|pack| pack.id == name)
+    {
+        println!("\"{name}\" is built into AlwaysBot; there is no folder by that name here.");
+        return Ok(pack);
+    }
+    Err(character::Problems(vec![format!(
+        "There is no folder {}. Give the folder that holds {}.",
+        folder.display(),
+        character::MANIFEST
+    )]))
+}
+
+/// Why the pack in `folder` cannot be used. A folder that is not there
+/// gets one plain line.
+fn say_problems(folder: &Path, problems: character::Problems) {
+    if !folder.exists() {
+        for problem in problems.0 {
+            println!("{problem}");
+        }
+        return;
+    }
+    println!("{} does not pass:", folder.display());
+    for problem in problems.0 {
+        println!("  - {problem}");
+    }
+}
+
 pub fn check(folder: &Path) -> bool {
-    match Pack::load(folder) {
+    match load(folder) {
         Ok(pack) => {
             let manifest = &pack.manifest;
             println!(
@@ -97,10 +134,7 @@ pub fn check(folder: &Path) -> bool {
             true
         }
         Err(problems) => {
-            println!("{} does not pass:", folder.display());
-            for problem in problems.0 {
-                println!("  - {problem}");
-            }
+            say_problems(folder, problems);
             false
         }
     }
@@ -128,13 +162,10 @@ pub fn preview_page(pack: &Pack) -> Result<String> {
 
 /// Writes the preview page for the pack in `folder`.
 pub fn preview(folder: &Path, out: &Path) -> Result<bool> {
-    let pack = match Pack::load(folder) {
+    let pack = match load(folder) {
         Ok(pack) => pack,
         Err(problems) => {
-            println!("{} does not pass:", folder.display());
-            for problem in problems.0 {
-                println!("  - {problem}");
-            }
+            say_problems(folder, problems);
             return Ok(false);
         }
     };
@@ -407,6 +438,20 @@ pub fn index(packs: &Path, out: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_folder_is_said_and_a_built_in_name_is_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let gone = dir.path().join("nonexistent");
+        let problems = load(&gone).expect_err("no folder, no pack").0;
+        assert_eq!(problems.len(), 1);
+        assert!(
+            problems[0].starts_with("There is no folder"),
+            "{problems:?}"
+        );
+        let robot = load(Path::new(character::DEFAULT)).expect("the built-in robot");
+        assert!(robot.built_in);
+    }
 
     #[test]
     fn the_preview_page_holds_the_pack_and_cannot_be_broken_out_of() {

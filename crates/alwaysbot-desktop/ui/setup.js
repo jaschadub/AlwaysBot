@@ -133,16 +133,20 @@
       const startable = step.step === "start_ollama";
       byId("start_ollama").hidden = !startable;
       byId("ollama_page").hidden = startable;
+      // Without a terminal command (a Mac without Homebrew) only the
+      // download page is offered.
+      const command = startable ? page.ollama_start : page.ollama_install;
+      byId("install_or").hidden = !command;
+      byId("install_command").parentElement.hidden = !command;
       if (startable) {
         byId("install_text").textContent = "Ollama is installed but not running.";
         byId("install_or").textContent = "Or start it in a terminal:";
-        byId("install_command").textContent = page.ollama_start;
       } else {
         byId("install_text").textContent =
           "Ollama runs models on this computer. Install it from its download page.";
         byId("install_or").textContent = "Or install it in a terminal:";
-        byId("install_command").textContent = page.ollama_install;
       }
+      byId("install_command").textContent = command || "";
       byId("install_then").textContent =
         `AlwaysBot notices when it runs and then offers ${d.model} (${d.label}, ${d.about}).`;
     }

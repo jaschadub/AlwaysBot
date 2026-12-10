@@ -85,7 +85,7 @@ fn need_project(project: &Path) -> Result<()> {
     if !project.join("symbiont.toml").exists() {
         bail!(
             "web lookups run as Symbiont tools, and there is no Symbiont project yet; run \
-             `alwaysbot symbiont init` first (see docs/brains.md, \"Symbiont\")"
+             `alwaysbot symbiont init` first (see https://docs.alwaysbot.org/brains/#symbiont)"
         );
     }
     Ok(())
@@ -368,7 +368,9 @@ async fn check_searxng(url: &str) -> (Level, String) {
     let Ok((origin, path, _)) = web::searxng_origin(url) else {
         return (
             Level::Warn,
-            format!("search.searxng_url {url} is not usable; see docs/tools.md"),
+            format!(
+                "search.searxng_url {url} is not usable; see https://docs.alwaysbot.org/tools/"
+            ),
         );
     };
     let client = reqwest::Client::builder()
@@ -389,7 +391,7 @@ async fn check_searxng(url: &str) -> (Level, String) {
             Level::Warn,
             format!(
                 "SearXNG at {origin} refuses JSON: add `- json` under `search: formats:` in its \
-                 settings.yml and restart it (docs/tools.md)"
+                 settings.yml and restart it (https://docs.alwaysbot.org/tools/)"
             ),
         ),
         Ok(response) if response.status().is_success() => {
@@ -410,7 +412,9 @@ async fn check_searxng(url: &str) -> (Level, String) {
         ),
         Err(_) => (
             Level::Warn,
-            format!("SearXNG does not answer at {origin}; start it (docs/tools.md)"),
+            format!(
+                "SearXNG does not answer at {origin}; start it (https://docs.alwaysbot.org/tools/)"
+            ),
         ),
     }
 }

@@ -45,7 +45,8 @@ const MAX_LINKS: usize = 5;
 const MAX_ARGUMENTS: usize = 4096;
 /// Where setting up a tool is explained.
 pub const TOOLS_GUIDE: &str = "see \"Programs on your computer, through MCP\" in the tools \
-     guide (docs/tools.md) and the morning brief guide (docs/brief.md)";
+     guide (https://docs.alwaysbot.org/tools/#programs-on-your-computer-through-mcp) and the \
+     morning brief guide (https://docs.alwaysbot.org/brief/)";
 
 const DAY_NAMES: [(&str, Weekday); 7] = [
     ("mon", Weekday::Mon),
@@ -1786,7 +1787,11 @@ mod tests {
             )
         );
         assert_eq!(hints[1].0, "mail unreachable");
-        assert!(hints[1].1.contains("docs/tools.md"), "{}", hints[1].1);
+        assert!(
+            hints[1].1.contains("docs.alwaysbot.org/tools/"),
+            "{}",
+            hints[1].1
+        );
         assert!(hints[1].1.contains("it took longer than 20 s"));
     }
 
