@@ -138,11 +138,10 @@ pub fn explain(findings: &Findings, level: f32, stats: EchoStats) -> String {
         out.push('\n');
     };
     if !findings.mic_works {
-        line(
-            "The microphone delivered only silence. Check that the right microphone is the \
-              default in your sound settings and that it is not muted."
-                .to_string(),
-        );
+        line(format!(
+            "The microphone delivered only silence. {}",
+            alwaysbot_audio::miccheck::SILENCE_HINT
+        ));
         return out;
     }
     if !findings.tap_works {

@@ -46,6 +46,16 @@ pub enum CheckEvent {
 }
 
 /// One run of the microphone check.
+/// What to check when a microphone sends only silence. macOS hands an app
+/// silence, not an error, while its microphone access is off.
+#[cfg(target_os = "macos")]
+pub const SILENCE_HINT: &str = "Check that AlwaysBot is allowed in System Settings > Privacy & \
+     Security > Microphone (quit and restart it after allowing), that the microphone is not \
+     muted, and that it is the input in System Settings > Sound.";
+#[cfg(not(target_os = "macos"))]
+pub const SILENCE_HINT: &str =
+    "Check that it is not muted and that it is the default input in your sound settings.";
+
 pub struct MicCheck {
     recorder: Recorder,
     /// Meter position of the last frame.
@@ -127,9 +137,7 @@ impl MicCheck {
     /// Advice for when nothing was heard, from how loud it got.
     pub fn advice(&self) -> String {
         if self.peak < 0.0005 {
-            "The microphone sent only silence. Check that it is not muted and that it is \
-             the default input in your sound settings."
-                .to_string()
+            format!("The microphone sent only silence. {}", SILENCE_HINT)
         } else if self.peak < self.recorder.threshold() {
             format!(
                 "Sound came in but never loud enough to count as speech (loudest {:.3}, \

@@ -1,8 +1,8 @@
 # macOS
 
-> **Status: in progress, not yet tried on a real Mac.** Mac support is
-> being built on the `feat/macos` branch. It builds and its tests run on
-> GitHub's Apple silicon Macs; nobody has used it on a desktop yet.
+> **Status: experimental.** Mac support is built on the `feat/macos`
+> branch. It builds and its tests run on GitHub's Apple silicon Macs, and
+> first tries on a real Mac have started; expect rough edges.
 
 ## What to expect
 
@@ -23,26 +23,33 @@
 | Settings tabs, chat colors, light/dark choice | Same as on Linux |
 | Sound devices | Every input and output Core Audio sees can be picked in Settings |
 | Pet mode | Roams the screen and stands on other windows, which macOS lists without asking for any permission. Its floor is above the Dock, and it is drawn above the Dock, so with an auto-hiding Dock it stays in sight on the screen's bottom edge when the Dock slides up. With the Dock on the left or right it can walk over the Dock's edge; the Dock stays clickable everywhere except right under the pet |
-| Symbiont tools, `alwaysbot symbiont up` | Not decided yet: Symbiont confines tools with Linux kernel features (Landlock), and setup asks for that sandbox. Use the `direct` brain (Ollama) for now |
+| Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings does not offer the Symbiont brain on a Mac. Use a local model (Ollama), an API key or a coding agent |
+| Microphone access | If the mic test hears only silence, allow AlwaysBot in System Settings > Privacy & Security > Microphone, then quit and restart it |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |
 
 ## Trying the test build
 
-Each push to `feat/macos` builds an unsigned disk image for Apple silicon
-Macs (M1 and later) with macOS 12 or newer.
+The build is for Apple silicon Macs (M1 and later) with macOS 12 or newer.
 
-1. Open the [macOS workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/macos.yml?query=branch%3Afeat%2Fmacos),
-   pick the newest green run, and download `alwaysbot-macos-arm64` at the
-   bottom of its page. Unzip it to get the `.dmg`.
+1. Download `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg` from the
+   newest [release](https://github.com/jaschadub/AlwaysBot/releases). For
+   something newer than the last release, open the [macOS workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/macos.yml?query=branch%3Afeat%2Fmacos),
+   pick the newest green run and download `alwaysbot-macos-arm64` at the
+   bottom of its page (you need to be signed in to GitHub); unzip it to get
+   the `.dmg`.
 2. Open the `.dmg` and drag AlwaysBot to Applications.
-3. The app is not signed, so macOS refuses to open it at first. Either
-   right-click (Control-click) it in Applications and choose **Open**, then
-   **Open** again; or in a terminal:
+3. The app is not signed with an Apple Developer ID, so macOS refuses to
+   open it at first. Either try to open it once, then go to System Settings
+   > Privacy & Security and press **Open Anyway** (on older macOS:
+   right-click it in Applications and choose **Open**); or in a terminal:
    ```sh
    xattr -dr com.apple.quarantine /Applications/AlwaysBot.app
    ```
-4. Start it. The welcome window looks for Ollama (`brew install ollama`,
-   then `ollama serve` or the Ollama app) and offers a model.
+   A message that the app "is damaged" comes from builds before ad-hoc
+   signing; the same command fixes it.
+4. Start it. The welcome window offers a model on this computer (it finds
+   the Ollama app or a Homebrew install and can start it), an API key for
+   OpenAI, Anthropic or OpenRouter, or an installed coding agent.
 
 The command line program is inside the app:
 `/Applications/AlwaysBot.app/Contents/MacOS/alwaysbot`. Link it onto your

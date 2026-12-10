@@ -250,6 +250,19 @@ pub struct Choices {
     pub notes: crate::services::Notes,
 }
 
+/// The brains the settings offer. Symbiont confines its tools with Linux
+/// kernel features, so on other systems it is only listed while the file
+/// already names it.
+fn offered_brains(config: &Config) -> Vec<&'static str> {
+    let in_use =
+        [Some(config.brain.kind), config.brain.fallback].contains(&Some(BrainKind::Symbiont));
+    BrainKind::ALL
+        .iter()
+        .filter(|kind| **kind != BrainKind::Symbiont || cfg!(target_os = "linux") || in_use)
+        .map(|kind| kind.as_str())
+        .collect()
+}
+
 /// The models offered for a coding agent.
 fn model_choices(kind: BrainKind) -> Vec<Choice> {
     kind.suggested_models()
@@ -667,7 +680,7 @@ impl Choices {
                 Choice::new("dark", "Dark"),
             ],
             accents: accent_choices(),
-            brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
+            brains: offered_brains(config),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
             cursor_models: model_choices(BrainKind::Cursor),
@@ -1286,7 +1299,14 @@ mod tests {
         // Nothing listens here, so the usual voices are offered.
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
         let choices = Choices::gather(&paths, &config);
-        assert_eq!(choices.brains.len(), BrainKind::ALL.len());
+        let symbiont_offered = cfg!(target_os = "linux");
+        assert_eq!(
+            choices.brains.len(),
+            BrainKind::ALL.len() - usize::from(!symbiont_offered)
+        );
+        assert_eq!(choices.brains.contains(&"symbiont"), symbiont_offered);
+        config.brain.kind = BrainKind::Symbiont;
+        assert!(offered_brains(&config).contains(&"symbiont"));
         assert_eq!(choices.claude_code_models[0].value, "haiku");
         assert!(choices.codex_models.iter().any(|m| m.value.is_empty()));
         assert!(choices.cursor_models.iter().any(|m| m.value.is_empty()));

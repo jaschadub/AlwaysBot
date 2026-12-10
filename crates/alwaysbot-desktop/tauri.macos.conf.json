@@ -7,6 +7,7 @@
     ],
     "macOS": {
       "minimumSystemVersion": "12.0",
+      "signingIdentity": "-",
       "files": {
         "MacOS/alwaysbot": "../../target/release/alwaysbot"
       }
