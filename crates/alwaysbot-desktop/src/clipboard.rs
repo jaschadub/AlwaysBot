@@ -23,8 +23,8 @@ const WAIT: Duration = Duration::from_secs(4);
 
 /// What a program printed, cut to `max` bytes, and whether it ended well.
 pub(crate) struct Ran {
-    // Read where the clipboard and screenshots are (Linux and macOS).
-    #[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+    // Read where the clipboard and screenshots are (Linux).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub ok: bool,
     pub out: Vec<u8>,
 }
