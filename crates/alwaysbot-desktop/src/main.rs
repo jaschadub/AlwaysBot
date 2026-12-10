@@ -13,6 +13,7 @@ mod setup;
 mod sheet;
 mod store;
 mod theme;
+mod trust;
 
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
@@ -672,13 +673,16 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
+    let activity = MenuItem::with_id(app, "activity", "What I did…", true, None::<&str>)?;
+    let known = MenuItem::with_id(app, "known", "What I know about you…", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Find a model…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &dnd, &mute, &text_only, &private, &pet, &settings, &setup, &quit,
+            &show, &chat, &dnd, &mute, &text_only, &private, &pet, &activity, &known, &settings,
+            &setup, &quit,
         ],
     )?;
 
@@ -696,6 +700,8 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
                 .state::<Link>()
                 .tell(Command::Send("/private".to_string())),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
+            "activity" => trust::open(app, trust::View::Activity),
+            "known" => trust::open(app, trust::View::Known),
             "settings" => {
                 if let Err(e) = show_settings(app) {
                     eprintln!("The settings window could not be opened: {e}");
@@ -907,6 +913,7 @@ fn main() {
                         Update::MicHeard(outcome) => {
                             let _ = handle.emit_to("settings", "mic-heard", outcome);
                         }
+                        Update::Show(view) => trust::open(&handle, view),
                         Update::Stopped => {
                             let _ = std::fs::remove_file(&socket);
                             handle.state::<PetLink>().wait_until_gone();
@@ -1005,7 +1012,10 @@ fn main() {
             store::store_add,
             store::store_remove,
             current_look,
-            preview_look
+            preview_look,
+            trust::open_trust,
+            trust::activity_list,
+            trust::activity_clear
         ])
         .run(tauri::generate_context!());
     if let Err(e) = result {

@@ -1,6 +1,7 @@
 //! One conversational turn, shared by every front end: build the request from
 //! memory, stream the brain's reply through the parser, and store the result.
 
+use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::clock;
 use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::config::Config;
@@ -121,8 +122,18 @@ pub async fn take_turn_with(
         }
     };
 
-    if let Some(command) = commands::parse(user_text) {
+    let command =
+        commands::parse(user_text).or_else(|| commands::asked_for(user_text, &config.bot.name));
+    if let Some(command) = command {
         let cleared = match command {
+            Command::Activity => memory.folder().map_or(0, |folder| {
+                let today = activity::start_of_today();
+                activity::read_in(folder)
+                    .iter()
+                    .filter(|record| record.at >= today)
+                    .count()
+            }),
+            Command::Known => known_count(memory)?,
             Command::Clear => memory.clear_conversation()?,
             Command::Private => {
                 let on = !memory.private()?;
@@ -206,8 +217,21 @@ pub async fn take_turn_with(
                 RECENT_NOTES_IN_PROMPT,
             )
         });
-        if found.is_some() {
+        if let Some(found) = &found {
             alwaysbot_core::timing::mark("notes searched");
+            if !found.excerpts.is_empty() {
+                let titles: Vec<&str> = found.excerpts.iter().map(|e| e.title.as_str()).collect();
+                activity::record_for(
+                    memory,
+                    Entry::new(
+                        activity::Kind::Read,
+                        format!("read {} matching note(s) for the brain", titles.len()),
+                    )
+                    .target(titles.join(", "))
+                    .allowed_by(AllowedBy::Setting("a connected notes folder".to_string()))
+                    .reach(brain.reach()),
+                );
+            }
         }
         let (shelf, excerpts) = match &found {
             Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
@@ -260,7 +284,11 @@ pub async fn take_turn_with(
         };
         let (result, ()) = tokio::join!(reply, consume);
         alwaysbot_core::timing::mark("the brain finished its reply");
-        origin = Some(result?.origin);
+        let answered = result?.origin;
+        if answered.left_this_computer() {
+            record_sent(memory, &answered);
+        }
+        origin = Some(answered);
     }
 
     for event in parser.finish() {
@@ -319,6 +347,36 @@ pub async fn take_turn_with(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// Notes in the activity log that a message went to a brain off this
+/// computer: which brain, where, and whether it got just the question. The
+/// message itself is never logged.
+fn record_sent(memory: &Memory, origin: &Origin) {
+    let (what, why) = if origin.question_only {
+        (
+            "sent just your question (no memory, notes or history)",
+            "the cloud fallback".to_string(),
+        )
+    } else {
+        (
+            "sent your message with its context",
+            format!("brain = {}", origin.brain),
+        )
+    };
+    activity::record_for(
+        memory,
+        Entry::new(activity::Kind::Sent, what)
+            .brain(origin.brain.clone())
+            .reach(origin.reach)
+            .allowed_by(AllowedBy::Setting(why)),
+    );
+}
+
+/// How many things are remembered about the user, for `/known` where no
+/// window can show them.
+fn known_count(memory: &Memory) -> Result<usize, MemoryError> {
+    Ok(memory.facts(usize::MAX)?.len() + memory.stored_summaries()?.len())
 }
 
 /// The request without anything private: who the bot is, the time and the
@@ -466,6 +524,40 @@ mod tests {
             }
             Ok(self.chunks.concat())
         }
+    }
+
+    #[tokio::test]
+    async fn a_message_to_the_cloud_is_logged_without_its_words() {
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Memory::open(&dir.path().join("memory.db")).unwrap();
+        let config = Config::default();
+        // The stand-in brain counts as the cloud, like any brain that does
+        // not say where it runs.
+        let brain = Scripted::new(&["[happy] Sure."]);
+        take_turn(&brain, &memory, &config, "s1", "my secret plan", |_| {})
+            .await
+            .unwrap();
+        let log = activity::read_in(dir.path());
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].entry.kind, activity::Kind::Sent);
+        assert_eq!(log[0].entry.brain.as_deref(), Some("scripted"));
+        assert!(!log[0].line().contains("secret"));
+
+        // Asking what was done is answered here and counts it.
+        let brain = Scripted::new(&[]);
+        let events = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "What have you done today?",
+            |_| {},
+        )
+        .await
+        .unwrap()
+        .events;
+        assert!(stored_text(&events).contains("1 thing"), "{events:?}");
+        assert!(brain.seen.lock().unwrap().is_empty());
     }
 
     #[tokio::test]

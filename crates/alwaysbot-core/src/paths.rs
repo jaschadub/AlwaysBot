@@ -84,6 +84,12 @@ impl Paths {
         self.home.join("reminders.json")
     }
 
+    /// The activity log: what the bot did on the user's behalf
+    /// (see [`crate::activity`]).
+    pub fn activity(&self) -> PathBuf {
+        self.home.join(crate::activity::FILE)
+    }
+
     /// The Symbiont project that holds the bot's agent, tools and policies.
     pub fn symbiont(&self) -> PathBuf {
         self.home.join("symbiont")

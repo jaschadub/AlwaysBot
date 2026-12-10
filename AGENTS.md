@@ -245,6 +245,17 @@ Check current model listings before changing the default; they move fast.
   lines that only say nothing was learned, rest on what the user asked or
   guess (`ABSENCE`, `NOT_LEARNED`). Rows without a label are
   summaries from older versions and count as recent conversations.
+- The activity log (`alwaysbot-core/src/activity.rs`, `activity.jsonl`):
+  anything that acts for the user (a tool, an answer to ask-first, a file
+  handed over, a reminder, a message sent off this computer, a change to
+  memory) adds one short entry with `activity::record(&paths, Entry::new(kind,
+  what).target(..).allowed_by(..).reach(..))`, or `record_for(&memory, ..)`.
+  Never put prompts, replies, tool arguments or file contents in it; in a
+  private conversation only the kind is kept, and forgetting takes words
+  out of it. Brains built by `alwaysbot_brain::build` record their tool use;
+  ones built in tests record nothing. The desktop shows it in the `trust`
+  window (`alwaysbot-desktop/src/trust.rs`, `ui/trust.*`), opened by
+  `/activity` or "what have you done today?" (`commands::asked_for`).
 - `/private` sets a `meta` flag: messages then go to a TEMP table that
   lives only as long as the connection, and facts and summaries are not
   saved. Ending it drops those messages.

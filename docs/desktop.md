@@ -120,6 +120,8 @@ work in every chat: the desktop face, the pet, `alwaysbot face` and
 | `/private` | `/incognito` | turns a private conversation on or off; nothing is saved while it is on ([Memory](memory.md#private-conversation)) |
 | `/text` | `/textonly`, `/text-only`, `/typing` | switches to [text-only chat](voice.md#text-only-chat) and back |
 | `/move` | `/trick` | shows off a move: `/move dance`, a character's own such as `/move kick`, or any with no name ([Pet mode](pet-mode.md)) |
+| `/activity` | `/log`, `/done` | opens the [activity log](activity.md): what the bot did for you and which permission allowed it |
+| `/known` | `/aboutme`, `/remembered` | opens what the bot [knows about you](memory.md#what-i-know-about-you), to change or delete |
 | `/help` | `/commands` | lists the commands |
 
 Type `/` in the chat of the desktop face or the pet and a list of the

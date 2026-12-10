@@ -11,6 +11,7 @@ mod runtime;
 mod scaffold;
 mod setup;
 mod tools;
+mod trust;
 mod voice;
 
 use std::io::{IsTerminal, Write};
@@ -219,6 +220,21 @@ enum Command {
     Character {
         #[command(subcommand)]
         action: CharacterAction,
+    },
+    /// What the bot did on your behalf and which permission allowed it
+    Activity {
+        /// Only today's entries
+        #[arg(long)]
+        today: bool,
+        /// Every entry kept, not only the newest
+        #[arg(long, conflicts_with = "today")]
+        all: bool,
+        /// Delete the whole log
+        #[arg(long, conflicts_with_all = ["today", "all"])]
+        clear: bool,
+        /// With --clear, do not ask first
+        #[arg(long, requires = "clear")]
+        yes: bool,
     },
     /// Check that everything the bot needs is in place
     Doctor,
@@ -1018,8 +1034,9 @@ fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<
     Ok(())
 }
 
-async fn approvals(config: &Config, action: Option<ApprovalsAction>) -> Result<()> {
+async fn approvals(paths: &Paths, config: &Config, action: Option<ApprovalsAction>) -> Result<()> {
     use alwaysbot_brain::Gatekeeper as _;
+    use alwaysbot_core::activity::{self, AllowedBy};
     let gate = alwaysbot_brain::SymbiontGate::new(&config.brain.symbiont);
     match action.unwrap_or(ApprovalsAction::List) {
         ApprovalsAction::List => {
@@ -1036,15 +1053,30 @@ async fn approvals(config: &Config, action: Option<ApprovalsAction>) -> Result<(
             }
         }
         ApprovalsAction::Allow { id } => {
+            let tool = held_tool(&gate, &id).await;
             gate.decide(&id, true).await.map_err(anyhow::Error::msg)?;
+            activity::permission(paths, &tool, true, AllowedBy::YouOnce);
             println!("Allowed.");
         }
         ApprovalsAction::Deny { id } => {
+            let tool = held_tool(&gate, &id).await;
             gate.decide(&id, false).await.map_err(anyhow::Error::msg)?;
+            activity::permission(paths, &tool, false, AllowedBy::YouSaidNo);
             println!("Turned down.");
         }
     }
     Ok(())
+}
+
+/// The tool a held call is for, for the activity log; "a tool" when it
+/// cannot be found.
+async fn held_tool(gate: &alwaysbot_brain::SymbiontGate, id: &str) -> String {
+    use alwaysbot_brain::Gatekeeper as _;
+    gate.held()
+        .await
+        .ok()
+        .and_then(|held| held.into_iter().find(|call| call.id == id))
+        .map_or_else(|| "a tool".to_string(), |call| call.tool)
 }
 
 async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Result<()> {
@@ -1245,7 +1277,13 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Brain { action } => brain(&paths, config, action)?,
         Command::Symbiont { action } => symbiont(&paths, &config, action).await?,
         Command::Tools { action } => tools_command(&paths, &config, action)?,
-        Command::Approvals { action } => approvals(&config, action).await?,
+        Command::Approvals { action } => approvals(&paths, &config, action).await?,
+        Command::Activity {
+            today,
+            all,
+            clear,
+            yes,
+        } => trust::activity(&paths, today, all, clear, yes)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
             CharacterAction::Check { folder } => {

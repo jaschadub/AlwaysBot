@@ -4,6 +4,7 @@
 //! Nothing in this crate touches audio, the network or a window, so it can be
 //! tested headless and reused by any front end.
 
+pub mod activity;
 pub mod agent_access;
 pub mod approval;
 pub mod card;

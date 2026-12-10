@@ -1,7 +1,7 @@
 //! Persistent memory in a local SQLite file: the conversation log, facts the
 //! bot was asked to remember, and short summaries of past sessions.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
@@ -75,6 +75,10 @@ pub struct StoredSummary {
 
 pub struct Memory {
     db: Connection,
+    /// The folder the database file is in, so records kept next to it
+    /// (the activity log) can be found; `None` for a memory that lives
+    /// only in this process, as in tests.
+    folder: Option<PathBuf>,
 }
 
 const SCHEMA: &str = "
@@ -125,6 +129,35 @@ fn parse_at(text: String) -> DateTime<Utc> {
         .unwrap_or_default()
 }
 
+/// Whether the conversation is private, read from the database at `path`
+/// without changing it, for code that has no [`Memory`] open. A file that
+/// does not exist is not private; one that cannot be read counts as
+/// private, so nothing is recorded by mistake.
+pub fn private_at(path: &Path) -> bool {
+    if !path.exists() {
+        return false;
+    }
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let Ok(db) = Connection::open_with_flags(path, flags) else {
+        return true;
+    };
+    match db.query_row(
+        "SELECT COUNT(*) FROM meta WHERE key = ?1",
+        [PRIVATE],
+        |row| row.get::<_, i64>(0),
+    ) {
+        Ok(count) => count > 0,
+        // A file made before the meta table existed has nothing private.
+        Err(rusqlite::Error::SqliteFailure(_, Some(message)))
+            if message.contains("no such table") =>
+        {
+            false
+        }
+        Err(_) => true,
+    }
+}
+
 impl Memory {
     pub fn open(path: &Path) -> Result<Self, MemoryError> {
         if let Some(parent) = path.parent() {
@@ -133,11 +166,18 @@ impl Memory {
                 source,
             })?;
         }
-        Self::init(Connection::open(path)?)
+        let mut memory = Self::init(Connection::open(path)?)?;
+        memory.folder = path.parent().map(Path::to_path_buf);
+        Ok(memory)
     }
 
     pub fn in_memory() -> Result<Self, MemoryError> {
         Self::init(Connection::open_in_memory()?)
+    }
+
+    /// The folder the database file is in; `None` for [`Memory::in_memory`].
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
 
     fn init(db: Connection) -> Result<Self, MemoryError> {
@@ -149,7 +189,7 @@ impl Memory {
         if !has_source {
             db.execute_batch("ALTER TABLE facts ADD COLUMN source INTEGER")?;
         }
-        Ok(Self { db })
+        Ok(Self { db, folder: None })
     }
 
     /// Stores one message and returns its number. While the conversation is

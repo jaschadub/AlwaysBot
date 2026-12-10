@@ -41,12 +41,18 @@ pub struct Forgotten {
     /// Files in a note vault's `AlwaysBot` folder that changed, with how
     /// many lines each lost or had rewritten.
     pub files: Vec<(PathBuf, usize)>,
+    /// Activity log entries whose words were taken out.
+    pub activity: usize,
 }
 
 impl Forgotten {
     /// Whether nothing at all was found.
     pub fn is_empty(&self) -> bool {
-        self.facts.is_empty() && self.messages == 0 && self.summaries == 0 && self.files.is_empty()
+        self.facts.is_empty()
+            && self.messages == 0
+            && self.summaries == 0
+            && self.files.is_empty()
+            && self.activity == 0
     }
 
     /// One plain line for the chat, such as "forgot “likes green tea”;
@@ -68,6 +74,13 @@ impl Forgotten {
             places.push(format!(
                 "{} in your notes' AlwaysBot folder",
                 count(lines, "line", "lines")
+            ));
+        }
+        if self.activity > 0 {
+            places.push(count(
+                self.activity,
+                "activity log entry",
+                "activity log entries",
             ));
         }
         let places = join(&places);
@@ -280,6 +293,11 @@ pub fn forget(
         }
         let journal = notes::rewrite_journal(vault, apply, |line| redact_summary(line, &mentions));
         report.files.extend(journal.unwrap_or_default());
+    }
+
+    if let Some(folder) = memory.folder() {
+        let mentioned = |text: &str| mentions.iter().any(|m| m.in_text(text));
+        report.activity = crate::activity::redact_in(folder, apply, mentioned).unwrap_or(0);
     }
 
     if apply {

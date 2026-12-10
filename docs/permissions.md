@@ -52,6 +52,11 @@ journals the answer; AlwaysBot only answers for you. Settings lists every
 kept answer under Tools with an **Ask again** button that drops it. Under
 `locked` nothing is allowed, whatever was said before.
 
+Every answer, and every tool that ran, goes into the
+[activity log](activity.md) with the permission that allowed it: the
+preset, "you allowed once", "standing answer: always" and so on. Ask "what
+have you done today?" to see it.
+
 From a terminal, `alwaysbot approvals` lists what waits, and
 `alwaysbot approvals allow <id>` or `deny <id>` answers. The terminal face and
 `alwaysbot chat` do not ask yet; answer from a second terminal or use the

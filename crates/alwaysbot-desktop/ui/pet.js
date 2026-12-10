@@ -999,6 +999,7 @@
   muteButton.addEventListener("click", () => call("toggle_mute"));
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  document.getElementById("trust").addEventListener("click", () => call("open_trust", { view: "activity" }));
   document.getElementById("window").addEventListener("click", () => call("set_pet", { on: false }));
   document.getElementById("close").addEventListener("click", closeChat);
 

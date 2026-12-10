@@ -70,6 +70,11 @@ Tools run only with the Symbiont brain, inside a local
 - Web APIs are added one at a time, each with its own address and method
   ([Time, weather and web APIs](tools.md)).
 - Every tool call is written to Symbiont's audit journal.
+- AlwaysBot keeps its own [activity log](activity.md) in plain words: each
+  tool that ran, each ask-first answer, each file handed to it, each
+  message that went to a brain off this computer, and which permission
+  allowed it. It keeps short labels only, never what was said, and only
+  the kind of thing in a private conversation.
 
 The `direct` and API brains get no tools at all. A coding-agent brain
 (Claude Code, Codex, Cursor) runs as its own program, signed in as you,
