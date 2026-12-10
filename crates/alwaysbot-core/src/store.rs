@@ -29,6 +29,11 @@ pub const STORE_BASE: &str =
     "https://raw.githubusercontent.com/jaschadub/alwaysbot-characters/main/";
 /// The index's file name, at the top of the store.
 pub const INDEX: &str = "index.json";
+/// What the store knows about its packs beyond the index: the day each
+/// joined, and whatever comes later. Kept out of `index.json` because
+/// AlwaysBot 0.4.0-beta.2 and older refuse an index with a field they do
+/// not know; an AlwaysBot without this file simply goes without.
+pub const EXTRAS: &str = "extras.json";
 /// The folder in the store that holds one folder per pack.
 pub const PACKS: &str = "packs";
 /// The version of the index format this program reads.
@@ -48,13 +53,41 @@ const MAX_FILES: usize = 64;
 const RECORD: &str = ".store.json";
 
 /// The store's list of packs. Fields this AlwaysBot does not know are
-/// skipped rather than refused, so the store can add one (as it added
-/// `added`) without breaking older copies; a change older copies must not
-/// misread raises `format` instead.
+/// skipped rather than refused, and a pack this AlwaysBot cannot read is
+/// left out of the list rather than taking the whole store down with it.
+/// The store itself still publishes only the fields every released
+/// AlwaysBot knows (see `EXTRAS`); a change older copies must not misread
+/// raises `format` instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     pub format: u32,
     pub packs: Vec<Entry>,
+    /// Why packs were left out when the index was read. Never published.
+    #[serde(skip)]
+    pub skipped: Vec<String>,
+}
+
+/// The contents of `extras.json`: more about each pack, by id.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Extras {
+    pub format: u32,
+    #[serde(default)]
+    pub packs: BTreeMap<String, EntryExtras>,
+}
+
+/// More about one pack. Every field is optional, and fields this AlwaysBot
+/// does not know are skipped.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EntryExtras {
+    /// The day the pack joined the store (YYYY-MM-DD).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<String>,
+    /// Votes for the pack (see [`Entry::popularity`]).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub popularity: u64,
+    /// A hand-picked rank (see [`Entry::featured`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub featured: Option<u32>,
 }
 
 /// One pack in the store.
@@ -76,18 +109,21 @@ pub struct Entry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<FileRef>,
     /// The day the pack joined the store (YYYY-MM-DD), from the store
-    /// repository's history; the store's list sorts "newest" by it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// repository's history; the store's list sorts "newest" by it. Read
+    /// from `extras.json` (or from an index that still carries it), never
+    /// written into `index.json`, where older AlwaysBots would refuse it.
+    #[serde(default, skip_serializing)]
     pub added: Option<String>,
     /// How many people voted for the pack (thumbs-up reactions on its vote
     /// issue in the store repository), counted by the store's own workflow
     /// from what GitHub already shows. AlwaysBot only reads the number; it
-    /// never counts or reports anything itself.
-    #[serde(default, skip_serializing_if = "is_zero")]
+    /// never counts or reports anything itself. Like `added`, it travels
+    /// in `extras.json`, never in `index.json`.
+    #[serde(default, skip_serializing)]
     pub popularity: u64,
     /// A rank the store's maintainers picked by hand (1 comes first);
-    /// featured packs lead the "popular" order.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// featured packs lead the "popular" order. In `extras.json` only.
+    #[serde(default, skip_serializing)]
     pub featured: Option<u32>,
 }
 
@@ -228,33 +264,108 @@ impl Index {
                 head.format
             )]));
         }
-        let index: Index = serde_json::from_slice(bytes)
+        // Each pack on its own, so one this AlwaysBot cannot read is left
+        // out instead of making the whole store unreadable.
+        #[derive(Deserialize)]
+        struct Raw {
+            packs: Vec<serde_json::Value>,
+        }
+        let raw: Raw = serde_json::from_slice(bytes)
             .map_err(|error| Problems(vec![format!("the store's index is unreadable: {error}")]))?;
-        let mut problems = Vec::new();
-        if index.packs.len() > MAX_ENTRIES {
-            problems.push(format!("the store lists more than {MAX_ENTRIES} packs"));
+        if raw.packs.len() > MAX_ENTRIES {
+            return Err(Problems(vec![format!(
+                "the store lists more than {MAX_ENTRIES} packs"
+            )]));
         }
+        let mut index = Index {
+            format: head.format,
+            packs: Vec::new(),
+            skipped: Vec::new(),
+        };
         let mut ids = BTreeSet::new();
-        for entry in &index.packs {
-            if !ids.insert(entry.id.as_str()) {
-                problems.push(format!("the store lists \"{}\" twice", entry.id));
+        for (at, value) in raw.packs.into_iter().enumerate() {
+            let mut entry: Entry = match serde_json::from_value(value) {
+                Ok(entry) => entry,
+                Err(error) => {
+                    index.skipped.push(format!(
+                        "pack {} in the list is unreadable: {error}",
+                        at + 1
+                    ));
+                    continue;
+                }
+            };
+            // A day that is not a plain date is dropped, not the pack.
+            entry.added = entry.added.filter(|day| day_ok(day));
+            if let Err(Problems(found)) = entry.check() {
+                index.skipped.extend(found);
+                continue;
             }
-            if let Err(Problems(mut found)) = entry.check() {
-                problems.append(&mut found);
+            if !ids.insert(entry.id.clone()) {
+                index
+                    .skipped
+                    .push(format!("the store lists \"{}\" twice", entry.id));
+                continue;
+            }
+            index.packs.push(entry);
+        }
+        Ok(index)
+    }
+
+    /// Takes what `extras.json` says about the packs. A file that is
+    /// unreadable, or a value that is not right, is left out: these are
+    /// niceties, never a reason to fail.
+    pub fn apply_extras(&mut self, bytes: &[u8]) {
+        if bytes.len() as u64 > MAX_INDEX_BYTES {
+            return;
+        }
+        let Ok(extras) = serde_json::from_slice::<Extras>(bytes) else {
+            return;
+        };
+        if extras.format != INDEX_FORMAT {
+            return;
+        }
+        for entry in &mut self.packs {
+            if let Some(more) = extras.packs.get(&entry.id) {
+                if let Some(day) = more.added.as_deref().filter(|day| day_ok(day)) {
+                    entry.added = Some(day.to_owned());
+                }
+                entry.popularity = more.popularity;
+                // A rank of 0 is not a rank.
+                entry.featured = more.featured.filter(|rank| *rank > 0);
             }
         }
-        if problems.is_empty() {
-            Ok(index)
-        } else {
-            Err(Problems(problems))
-        }
+    }
+
+    /// `extras.json` as the store publishes it.
+    pub fn extras_json(&self) -> String {
+        let extras = Extras {
+            format: INDEX_FORMAT,
+            packs: self
+                .packs
+                .iter()
+                .map(|entry| {
+                    (
+                        entry.id.clone(),
+                        EntryExtras {
+                            added: entry.added.clone(),
+                            popularity: entry.popularity,
+                            featured: entry.featured,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let mut text = serde_json::to_string_pretty(&extras).unwrap_or_default();
+        text.push('\n');
+        text
     }
 
     pub fn find(&self, id: &str) -> Option<&Entry> {
         self.packs.iter().find(|entry| entry.id == id)
     }
 
-    /// The index as the store publishes it.
+    /// The index as the store publishes it: only fields every released
+    /// AlwaysBot reads.
     pub fn to_json(&self) -> String {
         let mut text = serde_json::to_string_pretty(self).unwrap_or_default();
         text.push('\n');
@@ -283,9 +394,6 @@ impl Entry {
             || !short(&self.revision, 64)
         {
             problems.push(format!("{id}: a text field is too long or empty"));
-        }
-        if self.added.as_deref().is_some_and(|day| !day_ok(day)) {
-            problems.push(format!("{id}: the day it was added is not YYYY-MM-DD"));
         }
         if self.featured == Some(0) {
             problems.push(format!("{id}: a featured rank starts at 1"));
@@ -466,6 +574,7 @@ pub fn build_index(packs: &Path) -> Result<Index, Vec<String>> {
         Ok(Index {
             format: INDEX_FORMAT,
             packs: entries,
+            skipped: Vec::new(),
         })
     } else {
         Err(problems)
@@ -762,6 +871,91 @@ mod tests {
         assert_eq!(again, index);
     }
 
+    /// AlwaysBot 0.4.0-beta.2 and older read the index with
+    /// `deny_unknown_fields`: the published index must hold only the
+    /// fields they know, and the rest travels in `extras.json`.
+    #[test]
+    fn the_published_index_stays_readable_by_released_versions() {
+        let store = store_with_kitten();
+        let mut index = build_index(store.path()).expect("index");
+        index.packs[0].added = Some("2026-12-09".into());
+        let published: serde_json::Value = serde_json::from_str(&index.to_json()).expect("json");
+        let top: BTreeSet<&str> = published
+            .as_object()
+            .expect("object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(top, BTreeSet::from(["format", "packs"]));
+        let released = [
+            "id",
+            "name",
+            "description",
+            "author",
+            "license",
+            "source",
+            "revision",
+            "files",
+            "preview",
+        ];
+        for entry in published["packs"].as_array().expect("packs") {
+            for key in entry.as_object().expect("entry").keys() {
+                assert!(
+                    released.contains(&key.as_str()),
+                    "{key} would break 0.4.0-beta.2"
+                );
+            }
+        }
+
+        let mut read = Index::parse(index.to_json().as_bytes()).expect("parse");
+        assert_eq!(read.packs[0].added, None);
+        read.apply_extras(index.extras_json().as_bytes());
+        assert_eq!(read.packs[0].added.as_deref(), Some("2026-12-09"));
+
+        // Broken or odd extras change nothing.
+        let mut again = Index::parse(index.to_json().as_bytes()).expect("parse");
+        for bad in [
+            "not json",
+            r#"{"format": 9, "packs": {"kitten": {"added": "2026-12-09"}}}"#,
+            r#"{"format": 1, "packs": {"kitten": {"added": "next week"}}}"#,
+            r#"{"format": 1, "packs": {"kitten": {"added": 7}}}"#,
+        ] {
+            again.apply_extras(bad.as_bytes());
+            assert_eq!(again.packs[0].added, None, "{bad}");
+        }
+        let newer =
+            r#"{"format": 1, "packs": {"kitten": {"added": "2026-12-01", "votes": 3}}, "x": 1}"#;
+        again.apply_extras(newer.as_bytes());
+        assert_eq!(again.packs[0].added.as_deref(), Some("2026-12-01"));
+    }
+
+    #[test]
+    fn a_pack_that_cannot_be_read_is_left_out_not_the_store() {
+        let store = store_with_kitten();
+        let index = build_index(store.path()).expect("index");
+        let good = index.to_json();
+        let value: serde_json::Value = serde_json::from_str(&good).expect("json");
+        let kitten = value["packs"][0].clone();
+        let mut odd = kitten.clone();
+        odd["id"] = "odd".into();
+        odd["files"] = "lots".into();
+        let mut dup = kitten.clone();
+        dup["name"] = "Copy".into();
+        let mut dated = kitten.clone();
+        dated["id"] = "dated".into();
+        dated["added"] = "next week".into();
+        let text = serde_json::json!({
+            "format": 1,
+            "packs": [kitten, odd, dup, dated, 42],
+        })
+        .to_string();
+        let read = Index::parse(text.as_bytes()).expect("readable");
+        let ids: Vec<&str> = read.packs.iter().map(|entry| entry.id.as_str()).collect();
+        assert_eq!(ids, ["kitten", "dated"]);
+        assert_eq!(read.packs[1].added, None);
+        assert_eq!(read.skipped.len(), 3, "{:?}", read.skipped);
+    }
+
     #[test]
     fn fields_from_a_newer_store_are_skipped() {
         let text = r#"{"format": 1, "packs": [], "featured": ["x"]}"#;
@@ -769,32 +963,32 @@ mod tests {
     }
 
     #[test]
-    fn popularity_is_read_and_an_older_index_without_it_still_works() {
+    fn popularity_travels_in_extras_and_never_in_the_index() {
         let store = store_with_kitten();
-        let index = build_index(store.path()).expect("index");
-        let old = index.to_json();
-        assert!(!old.contains("popularity"), "{old}");
-        let read = Index::parse(old.as_bytes()).expect("old index");
+        let mut index = build_index(store.path()).expect("index");
+        index.packs[0].popularity = 12;
+        index.packs[0].featured = Some(2);
+        let published = index.to_json();
+        assert!(!published.contains("popularity"), "{published}");
+        assert!(!published.contains("featured"), "{published}");
+        let mut read = Index::parse(published.as_bytes()).expect("index");
         assert_eq!(read.packs[0].popularity, 0);
         assert_eq!(read.packs[0].featured, None);
 
-        let voted = old.replacen(
-            "\"revision\"",
-            "\"popularity\": 12, \"featured\": 2, \"vote_issue\": 7, \"revision\"",
-            1,
-        );
-        let read = Index::parse(voted.as_bytes()).expect("voted index");
+        read.apply_extras(index.extras_json().as_bytes());
         assert_eq!(read.packs[0].popularity, 12);
         assert_eq!(read.packs[0].featured, Some(2));
 
-        for bad in [
-            "\"featured\": 0, \"revision\"",
-            "\"popularity\": -1, \"revision\"",
-            "\"popularity\": \"lots\", \"revision\"",
-        ] {
-            let bad = old.replacen("\"revision\"", bad, 1);
-            assert!(Index::parse(bad.as_bytes()).is_err(), "{bad}");
-        }
+        // A rank of 0 is no rank; odd values change nothing.
+        let mut again = Index::parse(published.as_bytes()).expect("index");
+        again.apply_extras(
+            br#"{"format": 1, "packs": {"kitten": {"featured": 0, "popularity": 3}}}"#,
+        );
+        assert_eq!(again.packs[0].featured, None);
+        assert_eq!(again.packs[0].popularity, 3);
+        let mut odd = Index::parse(published.as_bytes()).expect("index");
+        odd.apply_extras(br#"{"format": 1, "packs": {"kitten": {"popularity": "lots"}}}"#);
+        assert_eq!(odd.packs[0].popularity, 0);
     }
 
     fn listed(
@@ -925,13 +1119,15 @@ mod tests {
         for (from, to) in [
             ("\"kitten\"", "\"../kitten\""),
             ("\"torso.svg\"", "\"../../.bashrc\""),
-            ("\"format\": 1", "\"format\": 9"),
-            ("\"revision\"", "\"added\": \"next week\", \"revision\""),
         ] {
             let bad = good.replacen(from, to, 1);
             assert_ne!(bad, good, "{from}");
-            assert!(Index::parse(bad.as_bytes()).is_err(), "{from} -> {to}");
+            let read = Index::parse(bad.as_bytes()).expect("the rest of the store");
+            assert!(read.packs.is_empty(), "{from} -> {to}");
+            assert!(!read.skipped.is_empty(), "{from} -> {to}");
         }
+        let newer = good.replacen("\"format\": 1", "\"format\": 9", 1);
+        assert!(Index::parse(newer.as_bytes()).is_err());
         let too_big = vec![b' '; MAX_INDEX_BYTES as usize + 1];
         assert!(Index::parse(&too_big).is_err());
 

@@ -56,7 +56,7 @@ body {
   cursor: grab;
 }
 
-#face {
+:is(#face, #visitor-face) {
   position: absolute;
   inset: 0;
   display: flex;
@@ -158,7 +158,7 @@ body {
   height: 62px;
   width: 44px;
 }
-#face.mood-excited {
+:is(#face, #visitor-face).mood-excited {
   animation: hop 0.5s ease-in-out infinite;
 }
 .mood-excited .mouth {
@@ -295,7 +295,7 @@ body {
   animation: dots 0.9s steps(3) infinite;
 }
 
-#face.talking .mouth {
+:is(#face, #visitor-face).talking .mouth {
   width: 26px;
   border: 0;
   background: var(--eye);
@@ -369,26 +369,26 @@ body {
 }
 
 /* Tricks: each runs once, about as long as the engine keeps it going. */
-#face.trick-spin {
+:is(#face, #visitor-face).trick-spin {
   animation: spin 2.4s ease-in-out;
 }
-#face.trick-wiggle {
+:is(#face, #visitor-face).trick-wiggle {
   animation: wiggle 0.4s ease-in-out 6;
 }
-#face.trick-bounce,
-#face.trick-swing,
-#face.trick-knock,
-#face.trick-sweat {
+:is(#face, #visitor-face).trick-bounce,
+:is(#face, #visitor-face).trick-swing,
+:is(#face, #visitor-face).trick-knock,
+:is(#face, #visitor-face).trick-sweat {
   animation: bounce 0.6s ease-in-out 4;
 }
 /* Where there is no pet to wobble: a woozy sway. */
-#face.trick-dizzy {
+:is(#face, #visitor-face).trick-dizzy {
   animation: wiggle 0.8s ease-in-out 3;
 }
-#face.trick-dance {
+:is(#face, #visitor-face).trick-dance {
   animation: dance 0.8s ease-in-out 3;
 }
-#face.trick-wink .eye.right {
+:is(#face, #visitor-face).trick-wink .eye.right {
   animation: wink 2.4s ease-in-out;
 }
 
@@ -513,6 +513,60 @@ input:focus-visible {
   color: var(--text);
 }
 
+/* The corner that resizes the window (resize.js): on the face it scales the
+   whole face and shows with the buttons; on the open chat it sets the
+   chat's width and height. Three short diagonal lines, as on a window. */
+.resize {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 2;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0.55;
+  background: linear-gradient(
+    135deg,
+    transparent 0 46%,
+    var(--dim) 46% 54%,
+    transparent 54% 64%,
+    var(--dim) 64% 72%,
+    transparent 72% 82%,
+    var(--dim) 82% 90%,
+    transparent 90%
+  );
+  transition: opacity 0.15s;
+}
+.resize:hover,
+#app.resizing .resize {
+  opacity: 1;
+}
+#face-grip {
+  display: none;
+}
+#app.collapsed.controls #face-grip,
+#app.collapsed.resizing #face-grip {
+  display: block;
+}
+#chat-grip {
+  right: 2px;
+  bottom: 2px;
+  width: 11px;
+  height: 11px;
+}
+/* While the face is dragged it is shown scaled from the window's corner;
+   the page is zoomed for real once the pointer is let go. */
+#app.resizing {
+  transform-origin: 0 0;
+}
+#app.resizing,
+#app.resizing * {
+  cursor: nwse-resize !important;
+  user-select: none;
+}
+
 /* The last answer, shown while the chat is closed. A long answer does not
    fit in three lines: the bubble scrolls (it follows the newest words, and
    the wheel goes back to the start), a fade at the top says there is more,
@@ -563,6 +617,7 @@ input:focus-visible {
 }
 
 #chat {
+  position: relative;
   display: none;
   flex: 1;
   min-height: 0;
@@ -764,7 +819,7 @@ input:focus-visible {
   .eye,
   .eyes,
   .mouth,
-  #face,
+  :is(#face, #visitor-face),
   .face-extra {
     animation: none !important;
   }

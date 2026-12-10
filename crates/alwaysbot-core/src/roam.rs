@@ -13,6 +13,11 @@ use crate::moves::Repertoire;
 use crate::strain::Strain;
 use crate::touch::Side;
 
+mod big;
+
+use big::{Balloon, Big, Cannon, Flag, Hop, Leftover, Visit, Zip};
+pub use big::{Guest, PropView, VisitorView};
+
 /// The space the pet takes up, in the screen's logical pixels. Each
 /// character pack has its own; the robot's is the default.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
@@ -113,9 +118,13 @@ pub struct Extras {
     /// then a parachute when let go high up, getting dizzy when shaken,
     /// and, rarely, knocking its head on the glass of the screen.
     pub surprises: bool,
-    /// Stunts that take the pet across the screen: the rope swing, and
-    /// being thrown into the side of the screen.
+    /// Stunts that take the pet across the screen: the rope swing, being
+    /// thrown into the side of the screen, hopping up windows that form steps to plant a flag, the cannon, the
+    /// zip line and the balloon ride.
     pub stunts: bool,
+    /// Very rarely, another character from the user's collection walks in,
+    /// they wave, and it walks off again.
+    pub visitors: bool,
     /// Sweating, fanning itself and panting while the computer works hard
     /// (see [`crate::strain`]).
     pub sweat: bool,
@@ -126,6 +135,7 @@ impl Default for Extras {
         Self {
             surprises: true,
             stunts: true,
+            visitors: true,
             sweat: true,
         }
     }
@@ -219,6 +229,11 @@ const PHEW_STEPS: u32 = STEPS_PER_SECOND * 2;
 /// the wipe.
 const DEMO_HOT_STEPS: u32 = STEPS_PER_SECOND * 6;
 const DEMO_STEPS: u32 = DEMO_HOT_STEPS + STEPS_PER_SECOND * 5;
+/// While the load stays up it sweats in bouts, this many seconds each,
+const SWEAT_BOUT_SECONDS: (u32, u32) = (15, 25);
+/// with a pause of this many seconds between, when it carries on as usual,
+/// by liveliness: a calm pet rests longer.
+const SWEAT_PAUSE_SECONDS: [(u32, u32); 5] = [(90, 150), (60, 120), (45, 90), (35, 70), (25, 50)];
 
 // The parachute: let go high up, the pet may open one and float down.
 /// The pet's head must be within this share of the screen from the top.
@@ -428,6 +443,32 @@ enum Act {
     Knock,
     /// Wiping its brow, the computer's hard work over.
     Phew,
+    /// A hop from one window top up to the next, up windows that form steps,
+    Hop,
+    /// and planting a little flag on the highest one.
+    Plant,
+    /// The cannon: it rolls in behind the pet,
+    Roll,
+    /// the pet hops into its mouth,
+    Load,
+    /// out of sight inside while the fuse burns,
+    Loaded,
+    /// and flies out across the screen, to land with a ta-da.
+    Fired,
+    /// The zip line: a pole goes up and the line flies to the far end,
+    Rig,
+    /// and the pet slides down it holding a handle.
+    Zip,
+    /// The balloon ride: it blows up a balloon,
+    Inflate,
+    /// floats up past the windows on it,
+    Rise,
+    /// and the balloon pops near the top; the parachute takes it down.
+    Pop,
+    /// Another character is visiting: it watches it come and go,
+    Greet,
+    /// and they wave to each other.
+    Wave,
     /// Flicked away: hiding at the side of the screen, peeking out, until
     /// called (see [`Parked`]).
     Hide,
@@ -458,6 +499,19 @@ impl Act {
             Act::Dizzy => "dizzy",
             Act::Knock => "knock",
             Act::Phew => "phew",
+            Act::Hop => "hop",
+            Act::Plant => "plant",
+            Act::Roll => "roll",
+            Act::Load => "load",
+            Act::Loaded => "loaded",
+            Act::Fired => "fired",
+            Act::Rig => "rig",
+            Act::Zip => "zip",
+            Act::Inflate => "inflate",
+            Act::Rise => "rise",
+            Act::Pop => "pop",
+            Act::Greet => "stand",
+            Act::Wave => "wave",
             Act::Hide => "hide",
         }
     }
@@ -466,6 +520,25 @@ impl Act {
         !matches!(self, Act::Fall | Act::Climb | Act::Held | Act::Parachute)
             && !self.on_the_rope()
             && !self.thrown()
+            && !self.big()
+    }
+
+    /// Part of one of the big stunts in [`big`], which moves the pet itself
+    /// and keeps it busy to its end.
+    fn big(self) -> bool {
+        matches!(
+            self,
+            Act::Hop
+                | Act::Roll
+                | Act::Load
+                | Act::Loaded
+                | Act::Fired
+                | Act::Rig
+                | Act::Zip
+                | Act::Inflate
+                | Act::Rise
+                | Act::Pop
+        )
     }
 
     /// Thrown, or still getting over hitting the side of the screen.
@@ -637,6 +710,11 @@ pub struct PetView {
     /// How the computer's load shows on it: "hot" (sweat drops, a fan),
     /// "extreme" (sitting, panting) or "relief" (wiping its brow).
     pub strain: Option<&'static str>,
+    /// What the big stunts set up around the pet, drawn by the page the
+    /// same for every character: a cannon, a zip line, a balloon, a flag.
+    pub props: Vec<PropView>,
+    /// Another character visiting, if one is.
+    pub visitor: Option<VisitorView>,
     /// A touch command it just felt: "purr" (stroked), "boop" (poked) or
     /// "hush" (shaken to stop).
     pub touch: Option<&'static str>,
@@ -727,10 +805,34 @@ pub struct Pet {
     strain: Strain,
     /// Steps left of showing off its sweating when asked to.
     demo: u32,
+    /// Steps left of the bout of sweating under way, and of the pause
+    /// before the next one, while the load stays up.
+    sweat_bout: u32,
+    sweat_pause: u32,
     /// The strain it showed at the last step, to tell when it eases.
     shown_strain: Strain,
     /// Do not disturb: no knocking, no sweating.
     quiet: bool,
+    /// A big stunt the user asked for; it starts at the next chance.
+    wanted: Option<Big>,
+    /// The big stunt under way was asked for: it goes on while the user
+    /// talks with the pet.
+    asked: bool,
+    /// Walking to where a big stunt starts: there, and which.
+    approach: Option<(f64, Big)>,
+    hop: Option<Hop>,
+    /// The window tops still to hop up to, nearest first.
+    stairs: Vec<Ledge>,
+    stairs_way: f64,
+    flag: Option<Flag>,
+    cannon: Option<Cannon>,
+    zip: Option<Zip>,
+    balloon: Option<Balloon>,
+    /// The user's other characters, who may come to visit.
+    guests: Vec<Guest>,
+    visit: Option<Visit>,
+    /// A prop fading away after its stunt, with the room it takes.
+    leftover: Option<Leftover>,
     /// Put away by a touch command, until called or pulled out.
     parked: Option<Parked>,
     /// The touch command it shows it felt, and for how many more steps.
@@ -786,8 +888,23 @@ impl Pet {
             dizzy: false,
             strain: Strain::Calm,
             demo: 0,
+            sweat_bout: 0,
+            sweat_pause: 0,
             shown_strain: Strain::Calm,
             quiet: false,
+            wanted: None,
+            asked: false,
+            approach: None,
+            hop: None,
+            stairs: Vec::new(),
+            stairs_way: 1.0,
+            flag: None,
+            cannon: None,
+            zip: None,
+            balloon: None,
+            guests: Vec::new(),
+            visit: None,
+            leftover: None,
             parked: None,
             touch: None,
         }
@@ -814,6 +931,12 @@ impl Pet {
         }
         if !extras.sweat {
             self.demo = 0;
+        }
+        if !extras.stunts {
+            self.end_big_stunts();
+        }
+        if !extras.visitors {
+            self.send_visitor_off();
         }
     }
 
@@ -922,8 +1045,41 @@ impl Pet {
             } else {
                 Strain::Extreme
             }
+        } else if self.sweat_bout == 0 {
+            // Between bouts it carries on as usual.
+            Strain::Calm
         } else {
             self.strain
+        }
+    }
+
+    /// The computer works hard and the pet is to show it, in a bout of
+    /// sweating or not.
+    fn under_load(&self) -> bool {
+        self.extras.sweat && !self.quiet && self.strain != Strain::Calm
+    }
+
+    /// While the load stays up, sweating comes and goes: a bout of it, then
+    /// a pause of carrying on as usual, then another bout. The first bout
+    /// starts as soon as the load is up; once it is down, the next time
+    /// starts with a bout again.
+    fn pace_sweating(&mut self) {
+        if self.strain == Strain::Calm {
+            self.sweat_bout = 0;
+            self.sweat_pause = 0;
+            return;
+        }
+        if self.sweat_bout > 0 {
+            self.sweat_bout -= 1;
+            if self.sweat_bout == 0 {
+                let (low, high) = self.liveliness.pick(SWEAT_PAUSE_SECONDS);
+                self.sweat_pause = self.between(low, high) * STEPS_PER_SECOND;
+            }
+        } else if self.sweat_pause > 0 {
+            self.sweat_pause -= 1;
+        } else {
+            let (low, high) = SWEAT_BOUT_SECONDS;
+            self.sweat_bout = self.between(low, high) * STEPS_PER_SECOND;
         }
     }
 
@@ -1060,7 +1216,7 @@ impl Pet {
                 (Act::Parachute, Some(chute)) => -self.chute_angle(chute).to_degrees() as f32,
                 // Leaning into the throw.
                 (Act::Thrown, _) => (self.drift / 60.0).clamp(-20.0, 20.0) as f32,
-                _ => 0.0,
+                _ => self.big_tilt(),
             },
         };
         PetView {
@@ -1089,6 +1245,10 @@ impl Pet {
                     }
                     _ => Some("surprised"),
                 },
+                Act::Roll | Act::Load | Act::Loaded | Act::Fired | Act::Zip => Some("excited"),
+                Act::Hop | Act::Plant | Act::Rig | Act::Inflate | Act::Rise => Some("happy"),
+                Act::Greet | Act::Wave => Some("happy"),
+                Act::Pop => Some("surprised"),
                 Act::Land if self.dazed > 0 => Some("confused"),
                 Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
                 _ => None,
@@ -1117,12 +1277,17 @@ impl Pet {
             } else {
                 None
             },
+            props: self.props(),
+            visitor: self.visitor_view(),
             touch: self.touch.map(|(name, _)| name),
             parked: self.parked.map(Parked::name),
             size: self.size,
-            stage: rope.map(|rope| rope.stage).or(self
-                .stage
-                .filter(|_| matches!(self.act, Act::Parachute | Act::Slide))),
+            stage: rope
+                .map(|rope| rope.stage)
+                .or(self
+                    .stage
+                    .filter(|_| matches!(self.act, Act::Parachute | Act::Slide) || self.act.big()))
+                .or(self.big_stage()),
         }
     }
 
@@ -1205,6 +1370,10 @@ impl Pet {
             self.wants_rope = true;
             return;
         }
+        if let Some(big) = Big::named(trick) {
+            self.wanted = Some(big);
+            return;
+        }
         match trick {
             "dizzy" => {
                 self.act = Act::Dizzy;
@@ -1242,6 +1411,7 @@ impl Pet {
     pub fn grab_by(&mut self, x: f64, y: f64, grip: (f64, f64)) {
         self.act = Act::Held;
         self.dizzy = false;
+        self.drop_big_stunts();
         // Pulled out of where it was put away.
         self.parked = None;
         self.rope = None;
@@ -1319,7 +1489,9 @@ impl Pet {
             self.dazed = self.dazed.saturating_sub(1);
         }
         self.demo = self.demo.saturating_sub(1);
+        self.pace_sweating();
         self.follow_strain(mind);
+        self.big_tick(scene, mind);
         let released = std::mem::take(&mut self.released);
         if released && self.act == Act::Fall && self.wants_parachute(scene, mind) {
             let half = self.size.width / 2.0;
@@ -1353,6 +1525,7 @@ impl Pet {
             Act::Smack | Act::Slide => self.against_the_side(&ledges, scene),
             Act::Parachute => self.float(&ledges, scene),
             act if act.on_the_rope() => self.rope_step(),
+            act if act.big() || act == Act::Plant => self.big_step(&ledges, scene),
             _ => self.on_the_ground(&ledges, scene, mind),
         }
         self.view()
@@ -1660,6 +1833,20 @@ impl Pet {
             }
             return;
         }
+        if let Some(big) = self.wanted.take() {
+            if !self.start_big(big, ledge, ledges, scene, true) {
+                self.perform("bounce");
+            }
+            return;
+        }
+        if let Some((to, big)) = self.approach {
+            self.go_to_stunt(to, big, ledge, ledges, scene, mind);
+            return;
+        }
+        // Watching a visitor come and go, unless the user wants it.
+        if matches!(self.act, Act::Greet | Act::Wave) && mind != Mind::Attending {
+            return;
+        }
 
         // A trick runs to its end, whatever else is going on.
         if self.act.runs_to_its_end() {
@@ -1930,10 +2117,24 @@ impl Pet {
             self.left = self.between(4, 8) * STEPS_PER_SECOND;
             return;
         }
-        let calm = strain == Strain::Calm;
-        // Now and then, when nothing else is going on, the rope stunt.
-        let stunt = lively.pick([0, 1, 2, 3, 5]);
-        if calm && self.extras.stunts && stunt > 0 && self.chance(stunt) && self.start_rope(scene) {
+        // Between bouts of sweating it carries on as usual, but leaves the
+        // stunts, laps, knocks and visitors until the load is gone.
+        let calm = strain == Strain::Calm && !self.under_load();
+        // Now and then, when nothing else is going on, a big stunt: the
+        // rope swing or one of the others, whichever fits where it is.
+        let stunt = lively.pick(big::STUNT_ODDS);
+        if calm
+            && self.extras.stunts
+            && stunt > 0
+            && self.chance(stunt)
+            && self.any_big_stunt(scene)
+        {
+            return;
+        }
+        // Very rarely, a visitor.
+        let visit = lively.pick(big::VISIT_ODDS);
+        let can_visit = calm && self.extras.visitors && !self.guests.is_empty();
+        if can_visit && self.between(0, 999) < visit && self.start_visit(scene, false) {
             return;
         }
         // Rarely, it knocks on the glass of the screen from the inside.
@@ -2622,7 +2823,8 @@ mod tests {
         pet.set_strain(Strain::Extreme);
         let view = pet.step(&scene, Mind::Free);
         assert_eq!((view.act, view.strain), ("sit", Some("extreme")));
-        for _ in 0..(60 * STEPS_PER_SECOND) {
+        // For the rest of the bout (at least 15 s in all).
+        for _ in 0..(10 * STEPS_PER_SECOND) {
             let view = pet.step(&scene, Mind::Free);
             assert!(matches!(view.act, "sit"), "{}", view.act);
         }
@@ -2632,6 +2834,49 @@ mod tests {
         assert_eq!((view.act, view.strain), ("phew", Some("relief")));
         let view = run(&mut pet, &scene, Mind::Free, PHEW_STEPS + 1);
         assert_eq!(view.strain, None);
+    }
+
+    #[test]
+    fn under_a_lasting_load_it_sweats_in_bouts_with_pauses_between() {
+        let scene = screen(vec![]);
+        for level in 1..=5 {
+            let mut pet = standing(&scene, 400.0, 11);
+            pet.set_liveliness(Liveliness::new(level));
+            pet.set_strain(Strain::Hot);
+            // Ten minutes of load: lengths of the runs with and without sweat.
+            let mut runs: Vec<(bool, u32)> = Vec::new();
+            for _ in 0..(10 * 60 * STEPS_PER_SECOND) {
+                pet.step(&scene, Mind::Free);
+                // Shown whenever it is on its feet (not while it climbs).
+                let sweating = pet.felt_strain() == Strain::Hot;
+                match runs.last_mut() {
+                    Some((was, steps)) if *was == sweating => *steps += 1,
+                    _ => runs.push((sweating, 1)),
+                }
+            }
+            assert!(runs[0].0, "it starts sweating at once");
+            let seconds = |steps: u32| steps / STEPS_PER_SECOND;
+            let (bouts, pauses): (Vec<_>, Vec<_>) = runs[..runs.len() - 1]
+                .iter()
+                .partition(|(sweating, _)| *sweating);
+            assert!(bouts.len() >= 3, "level {level}: {runs:?}");
+            for (_, steps) in &bouts {
+                assert!((14..=25).contains(&seconds(*steps)), "{runs:?}");
+            }
+            let (low, high) = Liveliness::new(level).pick(SWEAT_PAUSE_SECONDS);
+            for (_, steps) in &pauses {
+                assert!((low..=high + 1).contains(&seconds(*steps)), "{runs:?}");
+            }
+        }
+        // Once the load is gone and back, the next time starts with a bout.
+        let mut pet = standing(&scene, 400.0, 11);
+        pet.set_strain(Strain::Hot);
+        run(&mut pet, &scene, Mind::Free, 40 * STEPS_PER_SECOND);
+        pet.set_strain(Strain::Calm);
+        run(&mut pet, &scene, Mind::Free, 5 * STEPS_PER_SECOND);
+        pet.set_strain(Strain::Hot);
+        let view = run(&mut pet, &scene, Mind::Free, 2);
+        assert_eq!(view.strain, Some("hot"));
     }
 
     #[test]
@@ -3040,8 +3285,10 @@ mod tests {
     #[test]
     fn with_surprises_off_it_only_walks_climbs_and_rests() {
         let scene = screen(vec![]);
+        // Big stunts off too: the cannon ends in a ta-da of its own.
         let off = Extras {
             surprises: false,
+            stunts: false,
             ..Extras::default()
         };
         let mut pet = standing(&scene, 500.0, 5);
@@ -3134,6 +3381,7 @@ mod tests {
         quiet.set_extras(Extras {
             surprises: false,
             stunts: true,
+            visitors: true,
             sweat: true,
         });
         run(&mut quiet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
@@ -3347,6 +3595,7 @@ mod tests {
             plain.set_extras(Extras {
                 surprises: false,
                 stunts: true,
+                visitors: true,
                 sweat: true,
             });
             plain.drop_down();
@@ -3454,6 +3703,7 @@ mod tests {
         pet.set_extras(Extras {
             surprises: true,
             stunts: false,
+            visitors: true,
             sweat: true,
         });
         pet.let_go(1800.0, 0.0);

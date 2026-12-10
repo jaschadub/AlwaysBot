@@ -225,8 +225,14 @@ pub async fn browse(paths: &Paths, order: &str) -> Result<()> {
     let mut index = client.index().await.map_err(|error| anyhow!(error))?;
     store::sort(&mut index.packs, order);
     let added = store::installed(paths);
-    if index.packs.is_empty() {
+    if index.packs.is_empty() && index.skipped.is_empty() {
         println!("The store has no characters yet.");
+    }
+    if !index.skipped.is_empty() {
+        println!("Some of the store's characters need a newer AlwaysBot and are left out:");
+        for problem in &index.skipped {
+            println!("  - {problem}");
+        }
     }
     for entry in &index.packs {
         let mark = match added.get(&entry.id) {
@@ -340,7 +346,7 @@ pub fn remove(paths: &Paths, config: &mut Config, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Builds the store's `index.json` and one preview page per pack. Used by
+/// Builds the store's `index.json`, `extras.json` and one preview page per pack. Used by
 /// the store's own checks; returns whether every pack passed.
 pub fn index(packs: &Path, out: &Path) -> Result<bool> {
     let mut index = match store::build_index(packs) {
@@ -387,10 +393,12 @@ pub fn index(packs: &Path, out: &Path) -> Result<bool> {
         serde_json::to_string_pretty(&built_in)? + "\n",
     )?;
     std::fs::write(out.join(store::INDEX), index.to_json())?;
+    std::fs::write(out.join(store::EXTRAS), index.extras_json())?;
     println!(
-        "{} packs pass; wrote {} and {}.",
+        "{} packs pass; wrote {}, {} and {}.",
         index.packs.len(),
         out.join(store::INDEX).display(),
+        out.join(store::EXTRAS).display(),
         previews.display()
     );
     Ok(true)

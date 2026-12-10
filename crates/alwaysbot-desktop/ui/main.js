@@ -398,6 +398,16 @@
     },
   });
 
+  // The window's size: a corner to drag, Ctrl and the wheel over the face.
+  window.AlwaysBotResize.attach({
+    app,
+    head,
+    grips: document.querySelectorAll(".resize"),
+    call,
+    invoke,
+    expanded: () => expanded,
+  });
+
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", () => setExpanded(true));

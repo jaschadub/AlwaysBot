@@ -43,6 +43,9 @@ pub struct StorePage {
     pub items: Vec<StoreItem>,
     /// Where people see the store in a browser and send in packs.
     pub page: &'static str,
+    /// How many of the store's packs this AlwaysBot could not read and
+    /// left out of the list.
+    pub skipped: usize,
 }
 
 fn client() -> Result<StoreClient, String> {
@@ -101,9 +104,13 @@ pub async fn store_list() -> Result<StorePage, String> {
     let index = client.index().await?;
     let added = store::installed(&paths);
     remember(&index);
+    for problem in &index.skipped {
+        eprintln!("character store: left out of the list: {problem}");
+    }
     Ok(StorePage {
         items: items(&index, &added),
         page: store::STORE_PAGE,
+        skipped: index.skipped.len(),
     })
 }
 

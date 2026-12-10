@@ -394,12 +394,21 @@ Check current model listings before changing the default; they move fast.
 
 ## Desktop window notes
 
-- The face window is resizable in name only: its smallest and largest size
+- The face window's size is always pinned: its smallest and largest size
   are both set to the size wanted (`fix_size` in the desktop crate). A GTK
   window marked not resizable ignores later size changes and takes its
   content's natural size, which made the window far too large on Wayland.
+  The user resizes it from the page (`ui/resize.js`, a corner handle and
+  Ctrl+wheel), never through the desktop's own resizing: with the chat
+  closed the face scales by zooming the page (`set_zoom`, so it is drawn
+  afresh and stays sharp; the layout stays 240 by 250 page units), with the
+  chat open the window takes any size. `face_size.rs` holds the sizes,
+  bounds and the `face-size` file; `FaceWindow` in main.rs applies them.
 - `set_click_areas` sets the GTK input shape from the page's visible parts,
-  so the see-through area lets clicks through.
+  so the see-through area lets clicks through. The page measures in its
+  own units; Rust multiplies by the zoom and sets the shape again whenever
+  the zoom changes, and while the size is dragged the whole window takes
+  the pointer.
 - `theme.rs` reads light or dark from `org.gnome.desktop.interface` through
   GIO, follows changes, and the pages get it through `ui/theme.js`
   (`data-theme` on the root; light styles at the end of each style sheet).
@@ -467,6 +476,15 @@ Check current model listings before changing the default; they move fast.
   a knock on the glass, sweat drops, flushed cheeks, a fan and a cloth),
   shown by `act-*` and `strain-*` classes, so no pack needs anything for
   them.
+- Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
+  the zip line, the balloon ride (ending under the parachute) and a rare
+  visit from another of the user's characters (`Pet::set_guests`, sent by
+  `pet.rs` from `character::available`). Each describes its props as
+  `PropView`s, which `ui/pet.js` (`drawProps`) draws in one SVG layer for
+  every pack, and says how much room it needs so the window holds still
+  over it. The visitor is built by `character.js` like the pet; `pet.css`
+  styles both through `:is(#pet, #visitor)`. Nothing here may be tied to
+  switching desktops: a desktop switch is always instant.
 - Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
   `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
   band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s
@@ -511,6 +529,12 @@ Check current model listings before changing the default; they move fast.
   before they start. Nothing goes online or updates unless the user asks
   (`character browse|add|remove`, the settings window's store list,
   `alwaysbot-desktop/src/store.rs`).
+- The published `index.json` must stay readable by released AlwaysBots,
+  which refuse any field they do not know (0.4.0-beta.2 and older). New
+  per-pack facts (the `added` day so far) go in `extras.json`, which the
+  app reads if it can and otherwise goes without; never add a field to
+  `index.json` entries. A pack this AlwaysBot cannot read is left out of
+  the list (`Index::skipped`), never the whole store.
 
 ## Packaging and releases
 

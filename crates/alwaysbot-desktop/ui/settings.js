@@ -57,6 +57,7 @@
     "quick_finish",
     "pet_surprises",
     "pet_stunts",
+    "pet_visitors",
     "pet_puff",
     "pet_sweat",
     "pet_music",
@@ -854,7 +855,10 @@
         storeShown = STORE_PAGE_SIZE;
         byId("store_where").textContent = `Browse them, or send in your own, at ${page.page}.`;
         byId("store_tools").hidden = page.items.length <= STORE_PAGE_SIZE;
-        storeStatus.textContent = page.items.length === 0 ? "The store has no characters yet." : "";
+        const left = page.skipped
+          ? `${page.skipped === 1 ? "One character" : `${page.skipped} characters`} in the store need a newer AlwaysBot and are not shown.`
+          : "";
+        storeStatus.textContent = page.items.length === 0 && !page.skipped ? "The store has no characters yet." : left;
         openStore.refresh();
       })
       .catch((error) => (storeStatus.textContent = `The store could not be reached: ${error}`));

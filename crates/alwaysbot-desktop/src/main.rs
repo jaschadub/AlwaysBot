@@ -5,6 +5,7 @@ mod control;
 mod desk;
 mod dropped;
 mod engine;
+mod face_size;
 mod icon;
 mod mictest;
 mod pet;
@@ -31,9 +32,7 @@ use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
 use alwaysbot_core::roam::{Extras, Liveliness};
 
-/// The window with only the face, and with the chat open.
-const FACE_SIZE: (f64, f64) = (240.0, 250.0);
-const CHAT_SIZE: (f64, f64) = (360.0, 600.0);
+use crate::face_size::FaceSize;
 
 /// The way to the engine.
 struct Link(UnboundedSender<Command>);
@@ -244,11 +243,166 @@ fn fix_size(window: &WebviewWindow, (width, height): (f64, f64)) -> tauri::Resul
     window.set_size(LogicalSize::new(width, height))
 }
 
+/// The face window as it is now: the sizes the user chose, whether the chat
+/// is open, the parts of the page that take clicks, and whether its size is
+/// being dragged.
+#[derive(Default)]
+struct FaceWindowState {
+    size: FaceSize,
+    expanded: bool,
+    areas: Vec<Area>,
+    dragging: bool,
+}
+
+struct FaceWindow(std::sync::Mutex<FaceWindowState>);
+
+impl FaceWindow {
+    fn with<T>(&self, change: impl FnOnce(&mut FaceWindowState) -> T) -> T {
+        change(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+}
+
+/// The screen the window is on, in logical pixels, when the desktop says.
+fn screen_of(window: &WebviewWindow) -> Option<face_size::Size> {
+    let monitor = window.current_monitor().ok().flatten()?;
+    let size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+    Some(face_size::Size::new(size.width, size.height))
+}
+
+/// Gives the window the zoom, size and click areas the state asks for.
+fn apply_face_window(window: &WebviewWindow, state: &FaceWindow) -> Result<(), String> {
+    let (zoom, size, areas) = state.with(|now| {
+        let zoom = now.size.zoom(now.expanded);
+        (zoom, now.size.window(now.expanded), click_region(now, zoom))
+    });
+    window.set_zoom(zoom).map_err(|e| e.to_string())?;
+    fix_size(window, (size.width, size.height)).map_err(|e| e.to_string())?;
+    shape_input(window, areas)
+}
+
+/// The click areas in window pixels. While the size is dragged the whole
+/// window takes the pointer, wherever it goes.
+fn click_region(state: &FaceWindowState, zoom: f64) -> Vec<[f64; 4]> {
+    if state.dragging {
+        return Vec::new();
+    }
+    face_size::zoomed(&state.areas, zoom, |area| {
+        [area.x, area.y, area.width, area.height]
+    })
+}
+
+/// Saves the sizes the user chose; a failure only costs remembering them.
+fn remember_face_size(size: &FaceSize) {
+    if let Ok(paths) = Paths::discover() {
+        if let Err(e) = size.save(&paths.home) {
+            eprintln!("could not remember the window's size: {e}");
+        }
+    }
+}
+
 /// Grows the window for the chat or shrinks it back to the face.
 #[tauri::command]
-fn set_expanded(window: WebviewWindow, expanded: bool) -> Result<(), String> {
-    let size = if expanded { CHAT_SIZE } else { FACE_SIZE };
-    fix_size(&window, size).map_err(|e| e.to_string())
+fn set_expanded(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    expanded: bool,
+) -> Result<(), String> {
+    state.with(|now| {
+        now.expanded = expanded;
+        now.dragging = false;
+    });
+    apply_face_window(&window, &state)
+}
+
+/// What the page needs to know to resize the window.
+#[derive(serde::Serialize)]
+struct FaceSizeView {
+    /// The face's scale, which is also the page's zoom while the chat is
+    /// closed.
+    scale: f64,
+    /// The window's size now, in logical pixels.
+    window: face_size::Size,
+}
+
+#[tauri::command]
+fn face_size(state: State<'_, FaceWindow>) -> FaceSizeView {
+    state.with(|now| FaceSizeView {
+        scale: now.size.scale,
+        window: now.size.window(now.expanded),
+    })
+}
+
+/// The user drags the window's corner: `width` and `height` are where the
+/// corner is, in logical pixels from the window's top left, and none means
+/// the usual size (a double-click). While the chat is closed the face keeps
+/// its shape and only scales; the page is zoomed once they let go, and
+/// until then the window only grows so the page can show the new size.
+/// With the chat open the window takes the size as it is dragged. Returns
+/// the size the face or chat takes, for the page to show.
+#[tauri::command]
+fn resize_face(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    width: Option<f64>,
+    height: Option<f64>,
+    dragging: bool,
+) -> Result<face_size::Size, String> {
+    let screen = screen_of(&window);
+    let wanted = width.zip(height).map(|(w, h)| face_size::Size::new(w, h));
+    let (shown, during) = state.with(|now| {
+        now.dragging = dragging;
+        if now.expanded {
+            let chat = wanted
+                .map(|wanted| face_size::clamp_chat(wanted, screen))
+                .unwrap_or(face_size::CHAT);
+            now.size.chat = chat;
+            return (chat, dragging.then_some(chat));
+        }
+        let scale = wanted
+            .map(|wanted| face_size::scale_for(wanted, screen))
+            .unwrap_or(1.0);
+        let face = FaceSize { scale, ..now.size };
+        let during = dragging.then(|| now.size.face_window().union(face.face_window()));
+        if !dragging {
+            now.size.scale = scale;
+        }
+        (face.face_window(), during)
+    });
+    match during {
+        Some(size) => {
+            fix_size(&window, (size.width, size.height)).map_err(|e| e.to_string())?;
+            shape_input(&window, Vec::new())?;
+        }
+        None => {
+            remember_face_size(&state.with(|now| now.size));
+            apply_face_window(&window, &state)?;
+        }
+    }
+    Ok(shown)
+}
+
+/// Ctrl and the mouse wheel over the face: a tenth larger or smaller per
+/// step.
+#[tauri::command]
+fn zoom_face(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    steps: f64,
+) -> Result<f64, String> {
+    let screen = screen_of(&window);
+    let scale = state.with(|now| {
+        if now.expanded || now.dragging {
+            return None;
+        }
+        now.size.scale = face_size::clamp_scale(now.size.scale + steps * 0.1, screen);
+        Some(now.size.scale)
+    });
+    let Some(scale) = scale else {
+        return Ok(state.with(|now| now.size.scale));
+    };
+    remember_face_size(&state.with(|now| now.size));
+    apply_face_window(&window, &state)?;
+    Ok(scale)
 }
 
 /// A part of the window, in the page's own units.
@@ -262,9 +416,25 @@ struct Area {
 
 /// Says which parts of the window take clicks. Everything else, the
 /// see-through area around the head, lets them through to whatever is
-/// underneath. An empty list means the whole window takes clicks.
+/// underneath. An empty list means the whole window takes clicks. The page
+/// measures in its own units; with the face zoomed they are scaled here, and
+/// again whenever the zoom changes.
 #[tauri::command]
-fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String> {
+fn set_click_areas(
+    window: WebviewWindow,
+    state: State<'_, FaceWindow>,
+    areas: Vec<Area>,
+) -> Result<(), String> {
+    let region = state.with(|now| {
+        now.areas = areas;
+        click_region(now, now.size.zoom(now.expanded))
+    });
+    shape_input(&window, region)
+}
+
+/// Lets clicks reach the window only in these rectangles (x, y, width,
+/// height in window pixels); none means everywhere.
+fn shape_input(window: &WebviewWindow, areas: Vec<[f64; 4]>) -> Result<(), String> {
     use gtk::cairo::{RectangleInt, Region};
     use gtk::prelude::WidgetExt;
 
@@ -280,12 +450,12 @@ fn set_click_areas(window: WebviewWindow, areas: Vec<Area>) -> Result<(), String
             }
             let rectangles: Vec<RectangleInt> = areas
                 .iter()
-                .map(|area| {
+                .map(|&[x, y, width, height]| {
                     RectangleInt::new(
-                        area.x.floor() as i32,
-                        area.y.floor() as i32,
-                        area.width.ceil() as i32 + 1,
-                        area.height.ceil() as i32 + 1,
+                        x.floor() as i32,
+                        y.floor() as i32,
+                        width.ceil() as i32 + 1,
+                        height.ceil() as i32 + 1,
                     )
                 })
                 .collect();
@@ -885,6 +1055,7 @@ fn main() {
     let result = tauri::Builder::default()
         .setup(move |app| {
             let paths = Paths::discover()?;
+            let face_home = paths.home.clone();
             let first_run = Config::is_first_run(&paths.config());
             let (config, unknown) = Config::load_reporting(&paths.config())?;
             for key in unknown {
@@ -924,6 +1095,8 @@ fn main() {
             let configured = (config.bot.theme, pack.palette(&config.bot.accent));
             app.state::<PetLink>()
                 .tell(pet::told(&pack, config.bot.pet_size));
+            app.state::<PetLink>()
+                .tell(pet::guests(&paths, &pack, config.bot.pet_size));
             app.state::<PetLink>()
                 .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
             app.state::<PetLink>()
@@ -984,9 +1157,13 @@ fn main() {
                 });
             });
 
+            app.manage(FaceWindow(std::sync::Mutex::new(FaceWindowState {
+                size: FaceSize::load(&face_home),
+                ..FaceWindowState::default()
+            })));
             if let Some(window) = main_window(app.handle()) {
                 let _ = window.set_title(&name);
-                let _ = fix_size(&window, FACE_SIZE);
+                let _ = apply_face_window(&window, &app.state::<FaceWindow>());
             }
             tray(app, &name)?;
             let wayland = control::on_wayland();
@@ -1043,6 +1220,9 @@ fn main() {
             composing,
             refresh,
             set_expanded,
+            face_size,
+            resize_face,
+            zoom_face,
             set_click_areas,
             startup_notes,
             hide,
@@ -1092,6 +1272,7 @@ fn pet_extras(config: &Config) -> Extras {
     Extras {
         surprises: config.bot.pet_surprises,
         stunts: config.bot.pet_stunts,
+        visitors: config.bot.pet_visitors,
         sweat: config.bot.pet_sweat,
     }
 }
