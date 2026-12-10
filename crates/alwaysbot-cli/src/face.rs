@@ -675,6 +675,12 @@ where
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
+            // Reminders ring only in the desktop app: asking for one is
+            // answered here.
+            if let Some(line) = crate::remind::answer_here(&text) {
+                let _ = sink.send(ReplyEvent::Sentence(line));
+                return Ok(None);
+            }
             // A vault connected or a model chosen while the face runs
             // counts from now on.
             let live = config.with_live_changes(&paths.config());

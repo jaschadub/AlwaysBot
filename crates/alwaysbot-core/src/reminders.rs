@@ -5,6 +5,7 @@
 //! they outlast a restart, and handed over as envelopes when they are due.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,20 @@ pub const MAX_WAITING: usize = 50;
 pub const NO_TEXT: &str = "the reminder you asked for";
 /// How far ahead a reminder may be set.
 const MAX_AHEAD_DAYS: i64 = 7;
+
+/// Whether this process can set reminders. Only the desktop app rings
+/// them; the terminal program turns this off at startup.
+static CAN_SET: AtomicBool = AtomicBool::new(true);
+
+/// Says whether reminders can be set in this process.
+pub fn set_can_set(can: bool) {
+    CAN_SET.store(can, Ordering::Relaxed);
+}
+
+/// Whether reminders can be set in this process.
+pub fn can_set() -> bool {
+    CAN_SET.load(Ordering::Relaxed)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reminder {
@@ -996,6 +1011,27 @@ fn clock_time(time: &str) -> Option<(NaiveTime, bool, bool)> {
 /// What the model is told about reminders with every message, so that it
 /// never claims to have set one and can say what is set.
 pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
+    note_for(reminders, now, can_set())
+}
+
+/// What the model is told when reminders cannot be set where it runs.
+const CANNOT_SET_RULE: &str = "Reminders, alarms and timers work only in the AlwaysBot \
+                desktop app (the face or the pet), not in this terminal. If asked for \
+                one, say so in one short line. Never use a reminder tag and never say \
+                one is set.";
+
+fn note_for(reminders: &Reminders, now: DateTime<Local>, can_set: bool) -> String {
+    if !can_set {
+        let set = set_now(reminders, now);
+        return if set.is_empty() {
+            format!("{CANNOT_SET_RULE} No reminders are set right now.")
+        } else {
+            format!(
+                "{CANNOT_SET_RULE} Reminders set in the desktop app right now: {}.",
+                set.join("; ")
+            )
+        };
+    }
     let rule = "Reminders, alarms and timers: AlwaysBot understands most requests for \
                 them itself, before they reach you. If one still reaches you, set it \
                 with a tag like [remind: 14:00 | take a walk]: first the time, as \
@@ -1005,17 +1041,22 @@ pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
                 say one short line such as \"I'll remind you at 2 PM.\" If the time is \
                 missing, ask only for the time. Never tell anyone to word a reminder \
                 differently, and never say one is set without the tag.";
-    let set: Vec<String> = reminders
-        .waiting
-        .iter()
-        .take(10)
-        .map(|r| format!("{} ({})", r.text, when_said(r.due_local(), now)))
-        .collect();
+    let set = set_now(reminders, now);
     if set.is_empty() {
         format!("{rule} No reminders are set right now.")
     } else {
         format!("{rule} Reminders set right now: {}.", set.join("; "))
     }
+}
+
+/// The reminders waiting, each as "what (when)", the first ten.
+pub fn set_now(reminders: &Reminders, now: DateTime<Local>) -> Vec<String> {
+    reminders
+        .waiting
+        .iter()
+        .take(10)
+        .map(|r| format!("{} ({})", r.text, when_said(r.due_local(), now)))
+        .collect()
 }
 
 /// How a due time reads: "at 3:00 PM", or "tomorrow at 9:00 AM".
@@ -1419,5 +1460,20 @@ mod tests {
         assert_eq!(text.chars().count(), MAX_TEXT);
         let (_, text) = set("remind me in 2 minutes to a\u{7}b", at(10, 0));
         assert_eq!(text, "a b");
+    }
+
+    #[test]
+    fn the_prompt_says_where_reminders_cannot_be_set() {
+        let now = at(10, 0);
+        let mut reminders = Reminders::default();
+        let note = note_for(&reminders, now, false);
+        assert!(note.contains("only in the AlwaysBot desktop app"), "{note}");
+        assert!(!note.contains("[remind:"), "{note}");
+        assert!(note.ends_with("No reminders are set right now."), "{note}");
+        reminders.add(at(14, 0).timestamp(), "take a walk").unwrap();
+        let note = note_for(&reminders, now, false);
+        assert!(note.contains("take a walk (at 2:00 PM)"), "{note}");
+        let note = note_for(&reminders, now, true);
+        assert!(note.contains("[remind:"), "{note}");
     }
 }
