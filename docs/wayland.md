@@ -50,6 +50,11 @@ Hyprland:
 bind = CTRL ALT, space, exec, alwaysbot-desktop --talk
 ```
 
+**Starting at login.** Hyprland does not read XDG autostart entries, so
+`alwaysbot autostart on` and the settings switch do nothing there on their
+own. Add `exec-once = alwaysbot-desktop` to `hyprland.conf` (or let uwsm or
+`dex -a` run the entry); see [Start at login](desktop.md#start-at-login).
+
 **Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
 realized window` and `libayatana-appindicator is deprecated` come from the
 window and tray libraries, on every start, and mean nothing is wrong. Audio

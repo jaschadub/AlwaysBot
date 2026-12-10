@@ -395,6 +395,12 @@ Check current model listings before changing the default; they move fast.
   --talk` and friends reach the running face, and a second start shows the
   first. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
+- Start at login (`alwaysbot-core/src/autostart.rs`): an opt-in XDG
+  autostart entry written and removed by the settings switch and
+  `alwaysbot autostart on|off|status`. It starts `$APPIMAGE` when set, the
+  bare program name when that is what `PATH` finds, else the full path; a
+  mark line keeps hand-made entries from being replaced or removed.
+  Hyprland and Sway ignore these entries (`exec-once`, documented).
 - Audio device probing runs with the process's error output switched off
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from

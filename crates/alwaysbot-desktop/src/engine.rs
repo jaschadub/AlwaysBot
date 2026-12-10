@@ -1058,7 +1058,7 @@ impl MusicHush {
                 runtime.spawn(async move {
                     if let Ok(hushed) = hushing.await {
                         if !hushed.is_empty() {
-                            let _ = tokio::task::spawn_blocking(move || player::restore(hushed));
+                            drop(tokio::task::spawn_blocking(move || player::restore(hushed)));
                         }
                     }
                 });

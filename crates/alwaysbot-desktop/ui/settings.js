@@ -58,6 +58,7 @@
     "pet_music",
     "pet_video",
     "info_sheet",
+    "autostart",
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",

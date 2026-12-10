@@ -443,6 +443,7 @@ fn save_settings(
     let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
+    settings::apply_autostart(settings.autostart)?;
     let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);

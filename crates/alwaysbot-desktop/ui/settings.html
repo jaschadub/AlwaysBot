@@ -41,6 +41,15 @@
             Summaries and other long answers open on a page next to the bot while it says one line. Off,
             it says the whole answer and it stays in the chat.
           </p>
+
+          <label class="check"><input id="autostart" type="checkbox" /> Start at login</label>
+          <p class="hint">
+            Adds AlwaysBot to the programs your desktop starts when you log in (an entry in
+            <code>~/.config/autostart</code>), for GNOME, KDE Plasma, Xfce and most others.
+            Hyprland and Sway do not read it: add <code>exec-once = alwaysbot-desktop</code> to
+            <code>hyprland.conf</code> (Sway: <code>exec alwaysbot-desktop</code>), or use
+            <code>dex -a</code> or uwsm.
+          </p>
         </fieldset>
       </section>
 

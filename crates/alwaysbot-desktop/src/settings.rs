@@ -128,6 +128,10 @@ pub struct Settings {
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
+    /// Start at login: AlwaysBot's XDG autostart entry. Not part of the
+    /// configuration file.
+    #[serde(default)]
+    pub autostart: bool,
 }
 
 fn system() -> String {
@@ -506,6 +510,35 @@ fn permission_choices(project: &Path) -> Vec<Choice> {
     })
 }
 
+/// Writes or removes the autostart entry in `folder` so that it matches
+/// `wanted`; `program` is what the entry starts. Says whether it changed
+/// anything. An entry AlwaysBot did not write is left alone.
+pub fn apply_autostart_in(folder: &Path, wanted: bool, program: &Path) -> Result<bool, String> {
+    use alwaysbot_core::autostart::{self, Status};
+    match (wanted, autostart::status(folder)) {
+        (true, Status::On { .. }) | (false, Status::Off | Status::Other) => Ok(false),
+        (true, _) => autostart::enable(folder, program)
+            .map(|()| true)
+            .map_err(|e| format!("could not set up starting at login: {e}")),
+        (false, Status::On { .. }) => {
+            autostart::disable(folder).map_err(|e| format!("could not stop starting at login: {e}"))
+        }
+    }
+}
+
+/// [`apply_autostart_in`] for this user, starting this program (or the
+/// AppImage it runs from).
+pub fn apply_autostart(wanted: bool) -> Result<bool, String> {
+    let folder = alwaysbot_core::autostart::folder()
+        .ok_or("neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder")?;
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    apply_autostart_in(
+        &folder,
+        wanted,
+        &alwaysbot_core::autostart::program_for(&exe),
+    )
+}
+
 /// The permissions in the Symbiont project, as the picker names them.
 pub fn current_permissions(paths: &Paths) -> String {
     let project = paths.symbiont();
@@ -801,12 +834,15 @@ impl Settings {
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
             permissions: String::new(),
+            autostart: false,
         }
     }
 
     /// Adds what lives outside the configuration file.
     pub fn with_permissions(mut self, paths: &Paths) -> Self {
         self.permissions = current_permissions(paths);
+        self.autostart = alwaysbot_core::autostart::folder()
+            .is_some_and(|folder| alwaysbot_core::autostart::status(&folder).is_on());
         self
     }
 
@@ -1257,6 +1293,24 @@ mod tests {
         assert_eq!(choices.voices.len(), USUAL_VOICES.len());
         assert_eq!(choices.piper_voices.len(), 1);
         assert_eq!(choices.microphones[0].label, "System default");
+    }
+
+    #[test]
+    fn the_autostart_switch_writes_and_removes_the_entry() {
+        use alwaysbot_core::autostart::{status, Status, FILE_NAME};
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("autostart");
+        let program = Path::new("alwaysbot-desktop");
+        assert!(!apply_autostart_in(&folder, false, program).unwrap());
+        assert!(apply_autostart_in(&folder, true, program).unwrap());
+        assert!(status(&folder).is_on());
+        assert!(!apply_autostart_in(&folder, true, program).unwrap());
+        assert!(apply_autostart_in(&folder, false, program).unwrap());
+        assert_eq!(status(&folder), Status::Off);
+        // A hand-made entry: off leaves it, on says why it cannot.
+        std::fs::write(folder.join(FILE_NAME), "[Desktop Entry]\nExec=x\n").unwrap();
+        assert!(!apply_autostart_in(&folder, false, program).unwrap());
+        assert!(apply_autostart_in(&folder, true, program).is_err());
     }
 
     #[test]
