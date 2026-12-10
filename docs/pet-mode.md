@@ -181,6 +181,7 @@ Pet tab, or under `[bot]` in the configuration:
 | Always on | Walking, climbing, falling, sitting, napping, being carried | none |
 | Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute | `pet_surprises = false` |
 | Big stunts | Swinging across the screen on a rope, throwing the pet into a side | `pet_stunts = false` |
+| Puff of smoke | Appearing in a puff when the pet starts, vanishing in one when you quit | `pet_puff = false` |
 
 How often the extras that are on happen is up to the activity slider. The
 "Easter eggs in the chat" switch (`easter_eggs`) is separate: it covers the
@@ -189,6 +190,22 @@ swing with stunts off gets a bounce instead. With stunts off, a pet you
 let go of drops straight down however fast the mouse moved. How often the
 parachute opens goes with the activity slider; the throw happens every time
 you throw.
+
+### Coming and going
+
+Like a magician's act, the pet appears in a puff of smoke when it starts (or
+when you switch to pet mode) and vanishes in one when you quit, from the tray
+menu or with `alwaysbot-desktop --quit`. The smoke bursts out, the pet
+shrinks away inside it, a few sparkles flash and the smoke clears to nothing.
+Every character gets the same puff at every size, built-in or your own; packs
+need nothing for it.
+
+The pet stands still while the smoke clears, under a second; you can click or
+pick it up at any time. Quitting waits for the puff, at most a little over a
+second, while the bot saves the chat as it always did. Only a quit you ask for
+waits: if the app is killed or you log out, it ends at once. With reduced
+motion on in your desktop's settings, or `pet_puff = false`, the pet simply
+shows and goes.
 
 ## Music and video
 

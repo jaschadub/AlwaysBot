@@ -1402,7 +1402,231 @@ body.pet-page {
   background: rgb(0 0 0 / 12%);
 }
 
+/* ---- Puffs of smoke (pet.js playMagic): the pet appears in one when it
+   starts and vanishes in one when the app quits, like a magician's act.
+   Drawn over any character at any size: pet.js centers #puff on the pet
+   and sets --puff, the puff's size. Each cloud and sparkle has its own
+   way out (--dx, --dy as parts of --puff), size (--s) and start (--d).
+   Keyframe names start with "magic-". */
+#puff {
+  --puff: 150px;
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+#puff[hidden] {
+  display: none;
+}
+#puff .cloud,
+#puff .spark {
+  position: absolute;
+  left: 0;
+  top: 0;
+  opacity: 0;
+  animation-delay: var(--d, 0ms);
+  animation-fill-mode: both;
+}
+#puff .cloud {
+  --size: calc(var(--s) * var(--puff));
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 38% 34%,
+    rgb(255 255 255) 0%,
+    rgb(238 238 246) 42%,
+    rgb(196 196 212) 78%,
+    rgb(168 168 188) 100%
+  );
+  box-shadow:
+    inset calc(var(--size) * -0.06) calc(var(--size) * -0.08) 0 rgb(90 90 120 / 16%),
+    0 0 calc(var(--size) * 0.08) rgb(0 0 0 / 18%);
+}
+:root[data-theme="light"] #puff .cloud {
+  background: radial-gradient(
+    circle at 38% 34%,
+    rgb(255 255 255) 0%,
+    rgb(232 232 240) 40%,
+    rgb(178 178 196) 78%,
+    rgb(140 140 162) 100%
+  );
+  box-shadow:
+    inset calc(var(--size) * -0.06) calc(var(--size) * -0.08) 0 rgb(60 60 90 / 22%),
+    0 0 calc(var(--size) * 0.06) rgb(0 0 0 / 30%);
+}
+/* Four-pointed sparkles: gold, the character's accent, and white. */
+#puff .spark {
+  --size: calc(var(--puff) * 0.14);
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  background: rgb(255 214 74);
+  clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%);
+  filter: drop-shadow(0 0 2px rgb(255 255 255 / 80%));
+}
+#puff .spark.k1 {
+  background: var(--accent, rgb(167 139 250));
+}
+#puff .spark.k2 {
+  --size: calc(var(--puff) * 0.1);
+  background: rgb(255 255 255);
+  filter: drop-shadow(0 0 2px rgb(120 120 150 / 90%));
+}
+
+/* Vanish: the smoke bursts out, the pet squashes, stretches and shrinks
+   to nothing inside it, sparkles flash, and the smoke drifts up and clears
+   to nothing (900 ms, pet.js MAGIC_MS). */
+#puff.vanish .cloud {
+  animation-name: magic-cloud-out;
+  animation-duration: 820ms;
+  animation-timing-function: cubic-bezier(0.2, 0.7, 0.3, 1);
+}
+#puff.vanish .spark {
+  animation: magic-spark 520ms ease-out both;
+  animation-delay: calc(260ms + var(--d, 0ms));
+}
+/* On the pet's parts, not on #pet itself, whose transform places it: a
+   scale there would shrink it toward the window's corner. */
+#pet.magic-vanish > * {
+  animation: magic-shrink 900ms ease-in both !important;
+  transform-origin: 50% 60%;
+}
+
+/* Appear: the smoke is there at once, the pet pops up inside it with a
+   little bounce, and the smoke clears (800 ms). */
+#puff.appear .cloud {
+  animation-name: magic-cloud-in;
+  animation-duration: 760ms;
+  animation-timing-function: ease-out;
+}
+#puff.appear .spark {
+  animation: magic-spark 480ms ease-out both;
+  animation-delay: calc(180ms + var(--d, 0ms));
+}
+#pet.magic-appear > * {
+  animation: magic-pop 800ms ease-out both !important;
+  transform-origin: 50% 60%;
+}
+
+@keyframes magic-cloud-out {
+  0% {
+    opacity: 0;
+    scale: 0.15;
+    translate: 0 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  38% {
+    opacity: 1;
+    scale: 1;
+    translate: calc(var(--dx) * var(--puff) * 0.55) calc(var(--dy) * var(--puff) * 0.55);
+  }
+  62% {
+    opacity: 0.9;
+    scale: 1.1;
+    translate: calc(var(--dx) * var(--puff) * 0.68)
+      calc(var(--dy) * var(--puff) * 0.68 - var(--puff) * 0.06);
+  }
+  100% {
+    opacity: 0;
+    scale: 1.3;
+    translate: calc(var(--dx) * var(--puff) * 0.85)
+      calc(var(--dy) * var(--puff) * 0.85 - var(--puff) * 0.2);
+  }
+}
+@keyframes magic-cloud-in {
+  0% {
+    opacity: 0;
+    scale: 0.4;
+    translate: calc(var(--dx) * var(--puff) * 0.3) calc(var(--dy) * var(--puff) * 0.3);
+  }
+  12% {
+    opacity: 1;
+    scale: 1;
+    translate: calc(var(--dx) * var(--puff) * 0.55) calc(var(--dy) * var(--puff) * 0.55);
+  }
+  40% {
+    opacity: 0.95;
+    scale: 1.08;
+    translate: calc(var(--dx) * var(--puff) * 0.65)
+      calc(var(--dy) * var(--puff) * 0.65 - var(--puff) * 0.04);
+  }
+  100% {
+    opacity: 0;
+    scale: 1.3;
+    translate: calc(var(--dx) * var(--puff) * 0.85)
+      calc(var(--dy) * var(--puff) * 0.85 - var(--puff) * 0.2);
+  }
+}
+@keyframes magic-spark {
+  0% {
+    opacity: 0;
+    scale: 0;
+    rotate: 0deg;
+    translate: calc(var(--dx) * var(--puff) * 0.8) calc(var(--dy) * var(--puff) * 0.8);
+  }
+  40% {
+    opacity: 1;
+    scale: 1.2;
+    rotate: 45deg;
+  }
+  100% {
+    opacity: 0;
+    scale: 0;
+    rotate: 90deg;
+    translate: calc(var(--dx) * var(--puff)) calc(var(--dy) * var(--puff));
+  }
+}
+@keyframes magic-shrink {
+  0% {
+    scale: 1;
+    rotate: 0deg;
+    opacity: 1;
+  }
+  12% {
+    scale: 1.1 0.86;
+  }
+  24% {
+    scale: 0.88 1.14;
+    rotate: 0deg;
+    opacity: 1;
+  }
+  40%,
+  100% {
+    scale: 0;
+    rotate: 30deg;
+    opacity: 0;
+  }
+}
+@keyframes magic-pop {
+  0%,
+  22% {
+    scale: 0;
+    rotate: -30deg;
+    opacity: 0;
+  }
+  42% {
+    scale: 1.14 0.88;
+    rotate: 0deg;
+    opacity: 1;
+  }
+  56% {
+    scale: 0.94 1.08;
+  }
+  70%,
+  100% {
+    scale: 1;
+    rotate: 0deg;
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  #puff,
   #pet,
   #pet * {
     animation: none !important;

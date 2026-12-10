@@ -23,6 +23,7 @@
   const pet = document.getElementById("pet");
   const rope = document.getElementById("rope");
   const chute = document.getElementById("chute");
+  const puff = document.getElementById("puff");
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
   const panel = document.getElementById("panel");
@@ -176,14 +177,75 @@
       },
     };
     view = next;
-    pet.hidden = next.hidden;
+    pet.hidden = next.hidden || gone;
     drawFace();
     drawAt(next.x, next.y);
     if (next.act === "held") drawHeld();
     pet.style.setProperty("--tilt", `${next.tilt ?? 0}deg`);
     drawRope(next.hidden ? null : next.rope);
     drawChute(next.hidden ? null : next.chute, next.tilt ?? 0);
+    if (next.magic) playMagic(next.magic, next);
     placePanel();
+  }
+
+  // ---- Puffs of smoke. The pet appears in one when it starts and
+  // vanishes in one when the app quits, the same for every character and
+  // size. Rust holds the pet still while the smoke clears; each puff comes
+  // with a take, so one that is told again is not played twice. A new kind
+  // needs a class here and its keyframes in pet.css.
+  const MAGIC_MS = { appear: 800, vanish: 900 };
+  const stillMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let magicTake = 0;
+  let magicTimer = null;
+  // The pet is vanishing, and once the puff is over, it is gone: nothing
+  // brings it back but a new start.
+  let vanished = false;
+  let gone = false;
+
+  function playMagic(magic, at) {
+    if (magic.take === magicTake) return;
+    magicTake = magic.take;
+    const vanish = magic.kind === "vanish";
+    if (vanish) {
+      vanished = true;
+      panel.hidden = true;
+      clearTimeout(bubbleTimer);
+    }
+    if (stillMotion() || at.hidden || !MAGIC_MS[magic.kind]) {
+      if (vanish) {
+        gone = true;
+        pet.hidden = true;
+        call("pet_vanished");
+      }
+      return;
+    }
+    // The puff is centered on the pet's middle and a good deal bigger
+    // than the pet, whatever its shape and size.
+    const size = Math.max(petWidth, petHeight) * 1.5;
+    puff.style.setProperty("--puff", `${size}px`);
+    puff.style.left = `${at.x}px`;
+    puff.style.top = `${at.y - petHeight / 2}px`;
+    for (const kind of Object.keys(MAGIC_MS)) {
+      puff.classList.remove(kind);
+      pet.classList.remove(`magic-${kind}`);
+    }
+    // Restart the animations even when the same kind played last.
+    void puff.offsetWidth;
+    puff.hidden = false;
+    puff.classList.add(magic.kind);
+    pet.classList.add(`magic-${magic.kind}`);
+    clearTimeout(magicTimer);
+    magicTimer = setTimeout(() => {
+      puff.hidden = true;
+      puff.classList.remove(magic.kind);
+      if (vanish) {
+        gone = true;
+        pet.hidden = true;
+        call("pet_vanished");
+      } else {
+        pet.classList.remove(`magic-${magic.kind}`);
+      }
+    }, MAGIC_MS[magic.kind]);
   }
 
   // The parachute: a striped dome on lines down to the pet's shoulders. It
@@ -294,7 +356,7 @@
 
   function showPanel() {
     panel.classList.toggle("bubble-only", !chatOpen);
-    panel.hidden = !(chatOpen || speaking);
+    panel.hidden = vanished || !(chatOpen || speaking);
     // A card said out loud needs no words under it: they are in the chat.
     panel.classList.toggle("card-voiced", carded && willSpeak(bot));
     drawFace();
@@ -998,5 +1060,9 @@
   invoke("character")
     .then(useCharacter)
     .catch((error) => console.error("character", error))
-    .finally(() => call("refresh"));
+    .finally(() => {
+      call("refresh");
+      // The pet may appear now, its look known.
+      call("pet_ready", { still: stillMotion() });
+    });
 })();
