@@ -43,12 +43,22 @@ and the same for `size 440 560`, `noblur`, `noshadow` and `noborder`. Wayland
 does not let the app place it, so the desktop decides where it opens.
 
 **The hotkey.** Wayland does not let an app register a global hotkey, so
-`voice.hotkey` is not active there. Bind a key in the desktop instead. On
+`voice.hotkey` and `voice.selection_hotkey` are not active there. Bind a key in the desktop instead. On
 Hyprland:
 
 ```ini
 bind = CTRL ALT, space, exec, alwaysbot-desktop --talk
+bind = CTRL ALT, A, exec, alwaysbot-desktop --ask-selection
 ```
+
+The second one hands the selected text to the bot and needs `wl-paste`
+(`sudo apt install wl-clipboard`); it is untested on Hyprland so far. See
+[Ask about selected text](desktop.md#ask-about-selected-text).
+
+**Starting at login.** Hyprland does not read XDG autostart entries, so
+`alwaysbot autostart on` and the settings switch do nothing there on their
+own. Add `exec-once = alwaysbot-desktop` to `hyprland.conf` (or let uwsm or
+`dex -a` run the entry); see [Start at login](desktop.md#start-at-login).
 
 **Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
 realized window` and `libayatana-appindicator is deprecated` come from the

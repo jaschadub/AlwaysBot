@@ -36,14 +36,21 @@ pub struct Vault {
     pub write: bool,
 }
 
+pub mod index;
+pub mod sources;
+
 /// A piece of a note that matched the user's words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Excerpt {
     /// The note's name, without its extension.
     pub title: String,
     /// Path of the note inside its vault.
     pub path: PathBuf,
     pub text: String,
+    /// The nearest heading above the matching text, if the note has one.
+    pub heading: Option<String>,
+    /// The vault the note is in.
+    pub vault: PathBuf,
 }
 
 const STOPWORDS: [&str; 60] = [
@@ -77,11 +84,27 @@ fn is_note(path: &Path) -> bool {
         .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "md" | "markdown" | "txt"))
 }
 
+/// A note file found in a vault.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NoteFile {
+    pub path: PathBuf,
+    /// When it last changed.
+    pub changed: SystemTime,
+    pub size: u64,
+}
+
+/// The note's name: its file name without the extension.
+fn title_of(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Collects the note files of a vault with the time each last changed.
 /// Hidden folders (`.obsidian`, `.git`, `.trash`), the bot's own folder and
 /// symlinks are skipped. The second value says whether the walk stopped at
 /// [`MAX_FILES`].
-fn note_files(root: &Path) -> (Vec<(PathBuf, SystemTime)>, bool) {
+fn note_files(root: &Path) -> (Vec<NoteFile>, bool) {
     let mut files = Vec::new();
     let mut stack = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = stack.pop() {
@@ -109,7 +132,11 @@ fn note_files(root: &Path) -> (Vec<(PathBuf, SystemTime)>, bool) {
                 };
                 if meta.len() <= MAX_FILE_BYTES {
                     let changed = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    files.push((path, changed));
+                    files.push(NoteFile {
+                        path,
+                        changed,
+                        size: meta.len(),
+                    });
                     if files.len() >= MAX_FILES {
                         return (files, true);
                     }
@@ -198,25 +225,134 @@ fn shorten(text: &str, max_chars: usize) -> String {
     format!("{}…", cut.trim_end())
 }
 
-/// The first paragraph of `body` that matches the most terms. With no terms,
-/// the first paragraph.
-fn best_paragraph(body: &str, terms: &[String]) -> Option<String> {
-    let mut best: Option<(usize, &str)> = None;
-    for paragraph in body.split("\n\n").map(str::trim) {
+/// The first paragraph of `body` that matches the most terms, with where it
+/// starts in `body`. With no terms, the first paragraph.
+fn best_paragraph<'a>(body: &'a str, terms: &[String]) -> Option<(usize, &'a str)> {
+    let mut best: Option<(usize, usize, &str)> = None;
+    let mut start = 0;
+    for part in body.split("\n\n") {
+        let at = start + (part.len() - part.trim_start().len());
+        start += part.len() + 2;
+        let paragraph = part.trim();
         if paragraph.is_empty() {
             continue;
         }
+        if terms.is_empty() {
+            return Some((at, paragraph));
+        }
         let lower = paragraph.to_lowercase();
         let score: usize = terms.iter().map(|t| count(&lower, t).min(3)).sum();
-        if terms.is_empty() {
-            best = Some((0, paragraph));
-            break;
-        }
-        if score > 0 && best.is_none_or(|(top, _)| score > top) {
-            best = Some((score, paragraph));
+        if score > 0 && best.is_none_or(|(top, _, _)| score > top) {
+            best = Some((score, at, paragraph));
         }
     }
-    best.map(|(_, p)| p.split_whitespace().collect::<Vec<_>>().join(" "))
+    best.map(|(_, at, paragraph)| (at, paragraph))
+}
+
+/// The text of a Markdown heading line (`# Title`, up to six marks), or
+/// `None` for any other line.
+fn heading_text(line: &str) -> Option<&str> {
+    let line = line.trim_end();
+    let marks = line.chars().take_while(|&c| c == '#').count();
+    if marks == 0 || marks > 6 {
+        return None;
+    }
+    let rest = &line[marks..];
+    if !rest.is_empty() && !rest.starts_with([' ', '\t']) {
+        return None; // A tag such as #idea.
+    }
+    let text = rest.trim().trim_end_matches('#').trim_end();
+    (!text.is_empty()).then_some(text)
+}
+
+/// Longest heading handed on with an excerpt.
+const MAX_HEADING_CHARS: usize = 80;
+
+/// The nearest heading above byte `at` of `body`, or on the line where it
+/// is: `# Title` headings and underlined ones (`===` or `---` below a line
+/// of text). Lines inside fenced code blocks are not headings.
+pub(crate) fn heading_above(body: &str, at: usize) -> Option<String> {
+    let mut at = at.min(body.len());
+    while !body.is_char_boundary(at) {
+        at -= 1;
+    }
+    // The whole line the position is on counts as "above".
+    let end = body[at..].find('\n').map_or(body.len(), |i| at + i);
+    let mut found: Option<&str> = None;
+    let mut fenced = false;
+    let mut previous: Option<&str> = None;
+    for line in body[..end].lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            previous = None;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if let Some(text) = heading_text(trimmed) {
+            found = Some(text);
+            previous = None;
+            continue;
+        }
+        let underline = !trimmed.is_empty()
+            && (trimmed.chars().all(|c| c == '=') || trimmed.chars().all(|c| c == '-'))
+            && trimmed.len() >= 2;
+        match previous {
+            Some(text) if underline => {
+                found = Some(text);
+                previous = None;
+            }
+            _ => previous = (!trimmed.is_empty()).then_some(trimmed),
+        }
+    }
+    found
+        .map(|text| shorten(&one_line(text), MAX_HEADING_CHARS))
+        .filter(|text| !text.is_empty())
+}
+
+/// How well a note matches `terms`: words in the title count five times,
+/// and a note matching several different words beats one repeating a
+/// single word. Zero when nothing matches.
+fn score(title: &str, body: &str, terms: &[String]) -> usize {
+    let title_lower = title.to_lowercase();
+    let body_lower = body.to_lowercase();
+    let mut score = 0;
+    let mut matched = 0;
+    for term in terms {
+        let hits = count(&title_lower, term) * 5 + count(&body_lower, term).min(5);
+        if hits > 0 {
+            matched += 1;
+        }
+        score += hits;
+    }
+    score * matched
+}
+
+/// The excerpt shown for a note that matched: its best paragraph, cut to
+/// `max_chars`, and the heading above it.
+fn excerpt_of(
+    vault: &Path,
+    path: PathBuf,
+    title: String,
+    body: &str,
+    terms: &[String],
+    max_chars: usize,
+) -> Excerpt {
+    let (at, paragraph) = best_paragraph(body, terms)
+        .or_else(|| best_paragraph(body, &[]))
+        .unwrap_or((0, ""));
+    // A paragraph that is only a heading tells little; the heading still
+    // names the section.
+    let heading = heading_above(body, at).filter(|heading| *heading != title);
+    Excerpt {
+        title,
+        path,
+        text: shorten(&one_line(paragraph), max_chars),
+        heading,
+        vault: vault.to_path_buf(),
+    }
 }
 
 /// Finds the notes that best match `query` across all vaults. Returns at most
@@ -228,10 +364,45 @@ pub fn search(vaults: &[Vault], query: &str, limit: usize, max_chars: usize) -> 
     look_up(vaults, query, limit, max_chars, 0).excerpts
 }
 
+/// The search index AlwaysBot keeps in its own folder, when that folder
+/// exists. Tests of this crate never touch the user's folder.
+pub fn default_index() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
+    let paths = crate::paths::Paths::discover().ok()?;
+    paths.home.is_dir().then(|| paths.notes_index())
+}
+
 /// Reads the vaults once: what is on the shelf (with the titles of the
 /// `recent` most recently changed notes) and the excerpts that best match
-/// `query`, as in [`search`].
+/// `query`, as in [`search`]. Uses the search index in AlwaysBot's folder
+/// ([`default_index`]), so only notes that changed since the last request
+/// are read again; without one it reads every note.
 pub fn look_up(
+    vaults: &[Vault],
+    query: &str,
+    limit: usize,
+    max_chars: usize,
+    recent: usize,
+) -> Lookup {
+    look_up_in(
+        default_index().as_deref(),
+        vaults,
+        query,
+        limit,
+        max_chars,
+        recent,
+    )
+}
+
+/// Most notes the index hands on for scoring per vault and request.
+const MAX_CANDIDATES: usize = 400;
+
+/// [`look_up`] with the index at `index`, or none. An index that cannot be
+/// opened or read is no error: the notes are then read from their folders.
+pub fn look_up_in(
+    index: Option<&Path>,
     vaults: &[Vault],
     query: &str,
     limit: usize,
@@ -246,6 +417,12 @@ pub fn look_up(
         ..Shelf::default()
     };
     let mut changed: Vec<(SystemTime, String)> = Vec::new();
+    let mut opened = index.and_then(|path| index::NoteIndex::open(path).ok());
+    if let Some(open) = &opened {
+        // Vaults whose folder is gone (a removed temporary folder, say)
+        // leave the index; others are kept for `notes reindex` to decide.
+        let _ = open.forget_vanished(&vaults.iter().map(|v| v.path.clone()).collect::<Vec<_>>());
+    }
 
     let mut found: Vec<(usize, Excerpt)> = Vec::new();
     for vault in vaults {
@@ -256,55 +433,57 @@ pub fn look_up(
         let (files, capped) = note_files(&vault.path);
         shelf.notes += files.len();
         shelf.capped |= capped;
-        for (file, when) in files {
-            let title = file
-                .file_stem()
-                .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if recent > 0 {
-                changed.push((when, title.clone()));
-            }
-            if !wanted {
-                continue;
-            }
-            let Ok(text) = fs::read_to_string(&file) else {
-                continue; // Not UTF-8, or it vanished.
-            };
-            let body = strip_front_matter(&text);
-            let title_lower = title.to_lowercase();
-            let body_lower = body.to_lowercase();
-
-            let mut score = 0;
-            let mut matched = 0;
-            for term in &terms {
-                let hits = count(&title_lower, term) * 5 + count(&body_lower, term).min(5);
-                if hits > 0 {
-                    matched += 1;
+        if recent > 0 {
+            changed.extend(
+                files
+                    .iter()
+                    .map(|file| (file.changed, title_of(&file.path))),
+            );
+        }
+        if !wanted {
+            // Kept up to date even so, so the next question is quick.
+            if let Some(open) = &opened {
+                if open.sync(&vault.path, &files).is_err() {
+                    opened = None;
                 }
-                score += hits;
             }
-            if score == 0 {
-                continue;
+            continue;
+        }
+        let indexed = opened.as_ref().and_then(|open| {
+            open.sync(&vault.path, &files).ok()?;
+            open.candidates(&vault.path, &terms, MAX_CANDIDATES).ok()
+        });
+        if indexed.is_none() {
+            opened = None;
+        }
+        let notes: Vec<(PathBuf, String, String)> = match indexed {
+            Some(notes) => notes,
+            None => files
+                .iter()
+                .filter_map(|file| {
+                    // Not UTF-8, or it vanished.
+                    let text = fs::read_to_string(&file.path).ok()?;
+                    let path = file
+                        .path
+                        .strip_prefix(&vault.path)
+                        .unwrap_or(&file.path)
+                        .to_path_buf();
+                    Some((
+                        path,
+                        title_of(&file.path),
+                        strip_front_matter(&text).to_string(),
+                    ))
+                })
+                .collect(),
+        };
+        for (path, title, body) in notes {
+            let score = score(&title, &body, &terms);
+            if score > 0 {
+                found.push((
+                    score,
+                    excerpt_of(&vault.path, path, title, &body, &terms, max_chars),
+                ));
             }
-            // A note matching several different words beats one repeating a
-            // single word.
-            score *= matched;
-
-            let paragraph = best_paragraph(body, &terms)
-                .or_else(|| best_paragraph(body, &[]))
-                .unwrap_or_default();
-            let path = file
-                .strip_prefix(&vault.path)
-                .unwrap_or(&file)
-                .to_path_buf();
-            found.push((
-                score,
-                Excerpt {
-                    title,
-                    path,
-                    text: shorten(&paragraph, max_chars),
-                },
-            ));
         }
     }
 
@@ -315,7 +494,11 @@ pub fn look_up(
         .filter(|title| !title.is_empty())
         .take(recent)
         .collect();
-    found.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.path.cmp(&b.1.path)));
+    found.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.path.cmp(&b.1.path))
+            .then_with(|| a.1.vault.cmp(&b.1.vault))
+    });
     Lookup {
         shelf,
         excerpts: found.into_iter().take(limit).map(|(_, e)| e).collect(),
@@ -431,6 +614,17 @@ pub fn write_inbox(
     today: NaiveDate,
 ) -> std::io::Result<PathBuf> {
     write_page(vault, "Inbox", title, text, today)
+}
+
+/// Saves a note the user asked for ("save this as a note") in the vault's
+/// `AlwaysBot/Notes` folder. Returns the note's path.
+pub fn write_note(
+    vault: &Vault,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    write_page(vault, "Notes", title, text, today)
 }
 
 /// A note of its own in `AlwaysBot/<folder>`, named after the day and its
@@ -864,5 +1058,44 @@ mod tests {
             sandbox_roots(&hidden),
             ["/home/sam/.notes:/workspace/notes/_notes:ro"]
         );
+    }
+    #[test]
+    fn finds_the_nearest_heading_above_a_match() {
+        let body = "Intro line.\n\n# Bread\n\nAbout bread.\n\n## Feeding ##\n\nFeed it.\n\n\
+                    ```\n# not a heading\n```\n\nStill feeding.\n\nPlain\n=====\n\nUnder plain.\n\n#tag line";
+        let at = |text: &str| body.find(text).unwrap();
+        assert_eq!(heading_above(body, at("Intro")), None);
+        assert_eq!(heading_above(body, at("About")).as_deref(), Some("Bread"));
+        assert_eq!(
+            heading_above(body, at("Feed it")).as_deref(),
+            Some("Feeding")
+        );
+        assert_eq!(heading_above(body, at("Still")).as_deref(), Some("Feeding"));
+        assert_eq!(heading_above(body, at("Under")).as_deref(), Some("Plain"));
+        assert_eq!(heading_above(body, at("#tag")).as_deref(), Some("Plain"));
+        // A match on the heading's own line belongs to it.
+        assert_eq!(heading_above(body, at("Bread")).as_deref(), Some("Bread"));
+        assert_eq!(
+            heading_above(body, body.len() + 5).as_deref(),
+            Some("Plain")
+        );
+        assert_eq!(heading_text("####### seven"), None);
+        assert_eq!(heading_text("#"), None);
+    }
+
+    #[test]
+    fn excerpts_carry_their_vault_and_heading() {
+        let (_dir, vault) = vault(false);
+        note(
+            &vault,
+            "Bread.md",
+            "# Bread\n\nIntro.\n\n## Feeding\n\nFeed the starter daily.",
+        );
+        let found = search(std::slice::from_ref(&vault), "starter", 1, 200);
+        assert_eq!(found[0].heading.as_deref(), Some("Feeding"));
+        assert_eq!(found[0].vault, vault.path);
+        // A heading that only repeats the title is left out.
+        let found = search(std::slice::from_ref(&vault), "intro", 1, 200);
+        assert_eq!(found[0].heading, None);
     }
 }

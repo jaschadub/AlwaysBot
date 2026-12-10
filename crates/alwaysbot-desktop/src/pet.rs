@@ -21,10 +21,11 @@ use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
-    Extras, Guest, Liveliness, Mind, Pet, PetSize, PetView, Rect, Scene, Shake, Size,
+    Extras, Guest, Liveliness, Mind, Parked, Pet, PetSize, PetView, Rect, Scene, Shake, Size,
     STEPS_PER_SECOND,
 };
 use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
+use alwaysbot_core::touch::{self, Stroke};
 use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
@@ -32,6 +33,7 @@ use tauri::{
 };
 
 use crate::desk::{self, Desk, X11Screen};
+use crate::engine::Command;
 use crate::idle;
 use crate::Area;
 
@@ -317,6 +319,19 @@ pub enum Input {
     Liveliness(Liveliness),
     /// Which of the pet's surprises and stunts are on.
     Extras(Extras),
+    /// Whether touch commands are on (`bot.pet_gestures`).
+    Gestures(bool),
+    /// The pointer is over the pet with no button down, at this screen
+    /// point: stroking it, perhaps.
+    Hover {
+        x: f64,
+        y: f64,
+    },
+    /// A click on the pet's body that did not move it, the button down for
+    /// this long: a poke, if quick.
+    Poke {
+        held_ms: f64,
+    },
     /// What the rest of the bot is doing, and the trick it started, if any.
     Bot {
         asleep: bool,
@@ -478,6 +493,19 @@ struct Roaming {
     cpu_before: Option<((u64, u64), Instant)>,
     /// Do not disturb is on.
     quiet: bool,
+    /// Touch commands are on.
+    gestures: bool,
+    /// Whether the pointer going over the pet makes a stroke.
+    stroke: Stroke,
+    /// The clock the stroke is measured by.
+    hover_since: Option<Instant>,
+    /// Where a touch command put the pet away, as of the last look.
+    parked: Option<Parked>,
+    /// Do-not-disturb was turned on by putting the pet away, so pulling it
+    /// out turns it off again.
+    dnd_by_touch: bool,
+    /// What the rest of the app should do, for the pet's thread to pass on.
+    requests: Vec<Command>,
 }
 
 impl Roaming {
@@ -565,6 +593,7 @@ impl Roaming {
                 self.follows_pointer = pointer.is_some();
                 self.trail.clear();
                 self.shake.reset();
+                self.stroke.start_over();
                 self.carried_since = Some(Instant::now());
                 if let Some((x, y)) = pointer {
                     self.trail.push_back((Instant::now(), x, y));
@@ -622,8 +651,52 @@ impl Roaming {
                 }
                 self.follows_pointer = false;
                 self.trail.clear();
+                let (gestures, scene) = (self.gestures, &self.scene);
                 if let Some(pet) = &mut self.pet {
-                    pet.let_go(speed.0, speed.1);
+                    let view = pet.view();
+                    let size = pet.size();
+                    let flick = touch::flick(speed.0, speed.1).filter(|_| gestures);
+                    let tuck = touch::tuck(
+                        (f64::from(view.x), f64::from(view.y)),
+                        speed,
+                        scene.width,
+                        scene.floor(size),
+                        (size.width, size.height),
+                    )
+                    .filter(|_| gestures);
+                    let touched = match (flick, tuck) {
+                        (Some(side), _) => pet.flick(side),
+                        (None, Some(side)) => pet.tuck(side),
+                        (None, None) => false,
+                    };
+                    if !touched {
+                        pet.let_go(speed.0, speed.1);
+                    } else if debugging() {
+                        eprintln!("Pet mode debug: put away ({:?})", pet.parked());
+                    }
+                }
+            }
+            Input::Gestures(on) => {
+                self.gestures = on;
+                self.stroke.start_over();
+            }
+            Input::Hover { x, .. } => {
+                let since = *self.hover_since.get_or_insert_with(Instant::now);
+                let stroked = self.gestures
+                    && self.stroke.feed(since.elapsed().as_secs_f64(), x)
+                    && self.pet.as_mut().is_some_and(Pet::stroked);
+                if stroked && debugging() {
+                    eprintln!("Pet mode debug: stroked");
+                }
+            }
+            Input::Poke { held_ms } => {
+                // A click that opens the chat or closes it is not a poke
+                // while the chat is open.
+                if self.gestures && touch::is_poke(held_ms) && !self.chat {
+                    if let Some(pet) = &mut self.pet {
+                        pet.poked();
+                    }
+                    self.requests.push(Command::Poke);
                 }
             }
             Input::HoldSmall => self.hold_small = true,
@@ -747,12 +820,45 @@ impl Roaming {
         let since = *self.carried_since.get_or_insert_with(Instant::now);
         let seconds = since.elapsed().as_secs_f64();
         if self.shake.feed(seconds, x, y) {
+            let stop = self.gestures && self.busy;
             if let Some(pet) = &mut self.pet {
-                if pet.shaken() && debugging() {
+                if stop {
+                    // Shaken while it answers, talks or listens: stop, like
+                    // the stop button. With nothing to stop it gets dizzy.
+                    pet.hushed();
+                    self.requests.push(Command::Cancel);
+                    if debugging() {
+                        eprintln!("Pet mode debug: shaken, stop");
+                    }
+                } else if pet.shaken() && debugging() {
                     eprintln!("Pet mode debug: shaken, dizzy once it is down");
                 }
             }
         }
+    }
+
+    /// Turns do-not-disturb on when a touch command put the pet away, and
+    /// off again when it comes out, if it was the one that turned it on.
+    fn follow_parking(&mut self) {
+        let now = self.pet.as_ref().and_then(Pet::parked);
+        match (self.parked, now) {
+            (None, Some(_)) if !self.quiet => {
+                self.dnd_by_touch = true;
+                self.requests.push(Command::Dnd(true));
+            }
+            (Some(_), None) if self.dnd_by_touch => {
+                self.dnd_by_touch = false;
+                self.requests.push(Command::Dnd(false));
+            }
+            _ => {}
+        }
+        self.parked = now;
+    }
+
+    /// What the rest of the app should do, oldest first.
+    fn take_requests(&mut self) -> Vec<Command> {
+        self.follow_parking();
+        std::mem::take(&mut self.requests)
     }
 
     /// Looks at how hard the computer works, while sweating is on: the
@@ -806,6 +912,7 @@ impl Roaming {
         self.scene.windows = sighting.windows;
         self.scene.sees_windows = true;
         self.scene.fullscreen = sighting.fullscreen;
+        desk::FULL_SCREEN.store(sighting.fullscreen, std::sync::atomic::Ordering::Relaxed);
         self.scene.floor_margin = sighting.floor_margin;
         if let Some((width, height)) = sighting.screen {
             self.scene.width = width;
@@ -1054,6 +1161,7 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
                     | Input::ChatHeight { .. }
             );
             roaming.hear(input);
+            tell_app(&app, roaming.take_requests());
             if !carried {
                 continue;
             }
@@ -1078,7 +1186,9 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
         if !roaming.active || roaming.held_by_magic(Instant::now()) {
             continue;
         }
-        let Some(shown) = roaming.step() else {
+        let shown = roaming.step();
+        tell_app(&app, roaming.take_requests());
+        let Some(shown) = shown else {
             continue;
         };
         let Some(window) = app.get_webview_window(LABEL) else {
@@ -1109,6 +1219,13 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>) {
             roaming.shape = Some(shape);
         }
         roaming.shown = Some(shown);
+    }
+}
+
+/// Passes what the pet's touch commands ask for to the engine.
+fn tell_app(app: &AppHandle, requests: Vec<Command>) {
+    for command in requests {
+        app.state::<crate::Link>().tell(command);
     }
 }
 
@@ -1330,6 +1447,20 @@ pub fn pet_grab(
 ) {
     let grip = grip_x.zip(grip_y);
     link.tell(Input::Grab { x, y, grip });
+}
+
+/// The pointer moved over the pet with no button down.
+#[tauri::command]
+pub fn pet_hover(link: State<'_, PetLink>, x: f64, y: f64) {
+    if x.is_finite() && y.is_finite() {
+        link.tell(Input::Hover { x, y });
+    }
+}
+
+/// A click on the pet's body that did not carry it.
+#[tauri::command]
+pub fn pet_poke(link: State<'_, PetLink>, ms: f64) {
+    link.tell(Input::Poke { held_ms: ms });
 }
 
 #[tauri::command]
@@ -1663,6 +1794,155 @@ mod tests {
         let chatting = Frame::around(1000, 1080, large.height, SCREEN, Some(0));
         let usual_chat = Frame::around(1000, 1080, Size::ROBOT.height, SCREEN, Some(0));
         assert_eq!(chatting.height, usual_chat.height + more);
+    }
+
+    /// A pet standing on the screen, gestures on or off, the bot busy or not.
+    fn touchable(gestures: bool, busy: bool) -> Roaming {
+        let mut roaming = Roaming {
+            desk: Some(Box::new(desk::Blind)),
+            leaving: Some(Arc::new(Leaving::default())),
+            ..Roaming::default()
+        };
+        start(&mut roaming, false);
+        roaming.hear(Input::Gestures(gestures));
+        roaming.hear(bot(busy, false));
+        for _ in 0..3 * STEPS_PER_SECOND {
+            roaming.step();
+        }
+        roaming.take_requests();
+        roaming
+    }
+
+    fn bot(busy: bool, quiet: bool) -> Input {
+        Input::Bot {
+            asleep: false,
+            quiet,
+            busy,
+            trick: None,
+            mood: "neutral",
+            music: false,
+            video: false,
+            playing: false,
+        }
+    }
+
+    fn grab(roaming: &mut Roaming, x: f64, y: f64) {
+        roaming.hear(Input::Grab { x, y, grip: None });
+    }
+
+    fn shake(roaming: &mut Roaming) {
+        for i in 0..12 {
+            std::thread::sleep(Duration::from_millis(15));
+            let x = if i % 2 == 0 { 560.0 } else { 440.0 };
+            roaming.hear(Input::Carry { x, y: 600.0 });
+        }
+    }
+
+    #[test]
+    fn shaken_while_busy_it_stops_the_bot_and_otherwise_gets_dizzy() {
+        let mut roaming = touchable(true, true);
+        grab(&mut roaming, 500.0, 600.0);
+        shake(&mut roaming);
+        let asked = roaming.take_requests();
+        assert!(matches!(asked.as_slice(), [Command::Cancel]), "{asked:?}");
+        assert_eq!(roaming.step().unwrap().pet.touch, Some("hush"));
+
+        // Nothing to stop: the old surprise, and nothing asked of the app.
+        let mut roaming = touchable(true, false);
+        grab(&mut roaming, 500.0, 600.0);
+        shake(&mut roaming);
+        assert!(roaming.take_requests().is_empty());
+        assert_eq!(roaming.step().unwrap().pet.mood, Some("dizzy"));
+
+        // Gestures off: dizzy even while busy.
+        let mut roaming = touchable(false, true);
+        grab(&mut roaming, 500.0, 600.0);
+        shake(&mut roaming);
+        assert!(roaming.take_requests().is_empty());
+    }
+
+    #[test]
+    fn a_flick_hides_it_with_do_not_disturb_until_it_is_picked_up() {
+        let mut roaming = touchable(true, false);
+        grab(&mut roaming, 960.0, 500.0);
+        roaming.hear(Input::Drop {
+            speed: (2600.0, -100.0),
+        });
+        let asked = roaming.take_requests();
+        assert!(
+            matches!(asked.as_slice(), [Command::Dnd(true)]),
+            "{asked:?}"
+        );
+        roaming.hear(bot(false, true));
+        let mut last = None;
+        for _ in 0..10 * STEPS_PER_SECOND {
+            last = roaming.step();
+        }
+        assert_eq!(last.unwrap().pet.act, "hide");
+        // Picked up again: do-not-disturb goes off with it.
+        grab(&mut roaming, 1900.0, 1000.0);
+        let asked = roaming.take_requests();
+        assert!(
+            matches!(asked.as_slice(), [Command::Dnd(false)]),
+            "{asked:?}"
+        );
+
+        // An ordinary throw is still a throw, and with gestures off a flick
+        // is one too.
+        for (gestures, speed) in [(true, (900.0, -100.0)), (false, (2600.0, -100.0))] {
+            let mut roaming = touchable(gestures, false);
+            grab(&mut roaming, 960.0, 500.0);
+            roaming.hear(Input::Drop { speed });
+            assert!(roaming.take_requests().is_empty());
+            assert_eq!(roaming.step().unwrap().pet.act, "thrown");
+        }
+    }
+
+    #[test]
+    fn put_away_under_do_not_disturb_it_leaves_it_on() {
+        let mut roaming = touchable(true, false);
+        roaming.hear(bot(false, true));
+        // Held by the feet and set down in the bottom left corner.
+        roaming.hear(Input::Grab {
+            x: 30.0,
+            y: 1070.0,
+            grip: Some((0.0, 0.0)),
+        });
+        roaming.hear(Input::Drop { speed: (0.0, 0.0) });
+        assert_eq!(
+            roaming.pet.as_ref().and_then(Pet::parked),
+            Some(Parked::Corner(touch::Side::Left))
+        );
+        assert!(roaming.take_requests().is_empty());
+        grab(&mut roaming, 30.0, 900.0);
+        assert!(roaming.take_requests().is_empty());
+    }
+
+    #[test]
+    fn a_quick_click_pokes_and_a_stroke_purrs() {
+        let mut roaming = touchable(true, false);
+        roaming.hear(Input::Poke { held_ms: 1200.0 });
+        assert!(roaming.take_requests().is_empty());
+        roaming.hear(Input::Poke { held_ms: 120.0 });
+        let asked = roaming.take_requests();
+        assert!(matches!(asked.as_slice(), [Command::Poke]), "{asked:?}");
+        // Not while the chat is open: that click closes it.
+        roaming.hear(Input::Chat(true));
+        roaming.hear(Input::Poke { held_ms: 120.0 });
+        assert!(roaming.take_requests().is_empty());
+        roaming.hear(Input::Chat(false));
+
+        let x = f64::from(roaming.step().unwrap().pet.x);
+        for i in 0..40 {
+            std::thread::sleep(Duration::from_millis(20));
+            let dx = if (i / 4) % 2 == 0 { 8.0 } else { -8.0 } * f64::from(i % 4);
+            roaming.hear(Input::Hover {
+                x: x + dx,
+                y: 1000.0,
+            });
+        }
+        assert!(roaming.take_requests().is_empty(), "a stroke sends nothing");
+        assert_eq!(roaming.step().unwrap().pet.touch, Some("purr"));
     }
 
     #[test]

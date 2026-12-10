@@ -11,14 +11,16 @@ you ─► AlwaysBot (name, memory, do-not-disturb, moods)
             ▼
          a brain ──► Symbiont agent ──► model (local or API)
             │              └─► tools, gated by your policies and audited
-            ├──────► any OpenAI-compatible endpoint (Ollama, LM Studio, cloud)
+            ├──────► any OpenAI-compatible endpoint (Ollama, LM Studio, your own server, cloud)
+            ├──────► a personal agent: OpenClaw or Hermes Agent
             └──────► a coding agent: Claude Code, Codex or Cursor
 ```
 
 | Brain | What it is | Where the thinking happens | Tools |
 |---|---|---|---|
-| `symbiont` | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md) |
-| `direct` (default) | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, or a cloud API | No |
+| `symbiont` | An agent in a local Symbiont 3.0 runtime | Whichever model you give Symbiont: local (Ollama) or an API | Yes, under your [policies](permissions.md), including [web search](tools.md#looking-things-up-on-the-web) once set up |
+| `direct` (default) | An OpenAI-compatible endpoint | On your machine with Ollama or LM Studio, [your own server](#your-own-server), or a cloud API | No (use `symbiont` for [web search](tools.md#looking-things-up-on-the-web)) |
+| `openclaw`, `hermes` | A [personal agent](#a-personal-agent) through its chat endpoint (the `direct` brain) | Wherever the agent sends it, counted as the cloud | The agent's own, with its own permissions |
 | `claude-code` | The `claude` command line | The agent's cloud service, signed in as you | Whatever you allowed the agent, including web search ([below](#what-a-coding-agent-may-do)) |
 | `codex` | The `codex` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
 | `cursor` | The `cursor-agent` command line | The agent's cloud service, signed in as you | Whatever the agent allows |
@@ -83,6 +85,94 @@ The `direct` brain speaks to any OpenAI-compatible endpoint. By hand, point
 `base_url` under `[brain.direct]` at it, set `model`, and name the
 environment variable that holds your key in `api_key_env`. AlwaysBot looks
 for that variable in the environment and then in `keys.env`.
+
+## Your own server
+
+A computer with a big graphics card at home can answer for the laptop you
+talk to. Run Ollama (or llama.cpp, vLLM, LM Studio) there, listening on the
+network rather than only on itself (for Ollama, `OLLAMA_HOST=0.0.0.0`), and
+then on the laptop:
+
+```sh
+alwaysbot server use 192.168.1.20     # or gpu-box, gpu-box:8000, http://gpu-box:8000/v1
+alwaysbot server test                 # checks it again and lists its models
+alwaysbot server off                  # back to the model on this computer
+```
+
+`server use` asks the server for its models (Ollama's `/api/tags`, else the
+OpenAI-style `/v1/models`), picks the biggest one unless you name one with
+`--model`, and saves it under `[brain.server]`. An address without a port
+means Ollama's 11434. A server that wants a key gets the name of the
+variable that holds it with `--key-env`; the key is read from the
+environment or the Symbiont project's `.env` and never saved in the
+configuration. In the desktop settings, choose "My server (a home GPU)"
+under "Who answers", type the address, press Test and pick a model.
+
+Answers are labeled "my server" when the address is a private one or a
+name only your network knows (see
+[Running fully local](local.md#where-each-answer-came-from)). For your own
+machine under a public name, add `--reach my-server`.
+
+**What goes to the server.** The microphone, speech recognition, the
+memory database and the notes index stay on the laptop. With each message
+the server gets what a model on the laptop would: the bot's character,
+what it remembers about you (saved facts and journal lines), the recent
+conversation, and the excerpts of your connected notes that match the
+message. Nothing else is read or sent.
+
+**When the server is away.** The model in `[brain.direct]` on this
+computer stands in, and the answer says "this computer · direct · Home GPU
+unavailable". `server use` picks that stand-in: the configured model if
+this computer has it, otherwise the smallest one it has. AlwaysBot gives up
+connecting to the server after four seconds, so a switched-off machine
+costs little. Only a server that cannot be reached is replaced; one that
+answered with an error keeps its error, and a request Symbiont refused is
+never retried anywhere. `alwaysbot doctor` checks the server, its model and
+the stand-in.
+
+## A personal agent
+
+If you already run [OpenClaw](https://docs.openclaw.ai/) or
+[Hermes Agent](https://hermesagent.com/), it can answer for AlwaysBot, with
+its own search, browser, mail and other tools. AlwaysBot stays the face and
+voice. Both serve an OpenAI-style chat endpoint, so this is the `direct`
+brain with a preset:
+
+| Agent | Turn its endpoint on | AlwaysBot command | Address | Key variable | Model |
+|---|---|---|---|---|---|
+| OpenClaw | `gateway.http.endpoints.chatCompletions.enabled: true` in OpenClaw's configuration | `alwaysbot brain set openclaw` | `http://127.0.0.1:18789/v1` | `OPENCLAW_GATEWAY_TOKEN` | `openclaw/default`, or `--agent main` for `openclaw/main` |
+| Hermes Agent | `API_SERVER_ENABLED=true` and an `API_SERVER_KEY` in `~/.hermes/.env`, then `hermes gateway` | `alwaysbot brain set hermes` | `http://127.0.0.1:8642/v1` | `API_SERVER_KEY` | `hermes-agent` |
+
+Give AlwaysBot the same key the agent uses: set the variable in your
+environment or in the Symbiont project's `.env`. Only the variable's name
+is saved, under `[brain.agent]`. `--url` and `--key-env` change the
+address and variable. In the desktop settings, pick OpenClaw or Hermes
+Agent under "Who answers". `alwaysbot brain set direct` goes back to the
+model on this computer.
+
+**Its own permissions.** The agent runs its tools with the permissions you
+gave it, outside Symbiont: AlwaysBot's permissions, asking first and audit
+journal do not apply. Both projects describe their endpoint as full
+operator access to the agent, so keep it on this computer. Even on
+`127.0.0.1`, the agent may send your words to a cloud model or a web
+service, so its answers are labeled by where it may send them: "cloud ·
+openclaw · its own permissions". `alwaysbot brain show` and `alwaysbot
+doctor` say the same, and doctor checks that the endpoint listens, the key
+is set and (for OpenClaw) that the agent exists. Set `reach =
+"this-computer"` under `[brain.agent]` only if the agent uses a local
+model and no web tools.
+
+**Memory.** The agent keeps its own memory and persona, so AlwaysBot sends
+it the bot's character, the conversation so far and your message, and
+tells it to use its own memory and tools. AlwaysBot's saved facts, journal,
+note excerpts and your location are not sent, and session summaries are
+not asked of it. AlwaysBot still keeps its own memory of the conversation.
+To send everything a local model would get, set `send_memory = true` under
+`[brain.agent]`. The agent remembers what you tell it by its own rules,
+also during `/private`.
+
+This was checked against OpenClaw's and Hermes Agent's documentation in
+December 2026, not against running agents.
 
 ## Symbiont
 

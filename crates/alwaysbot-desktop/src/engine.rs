@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::media::{self, Media, MediaWatch};
+use alwaysbot_audio::player;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, BrainError, Gatekeeper, Origin};
@@ -67,6 +68,12 @@ pub enum Command {
     /// Turn the microphone and the bot's voice off, or on again.
     ToggleMute,
     ToggleDnd,
+    /// Do-not-disturb on or off, as a touch command in pet mode put the
+    /// pet away or it was pulled out again.
+    Dnd(bool),
+    /// The pet was poked: open the newest envelope, or say what the bot is
+    /// doing.
+    Poke,
     /// Text-only chat on (`Some(true)`), off (`Some(false)`) or switched
     /// (`None`): no microphone and no spoken replies. Kept in the settings.
     TextOnly(Option<bool>),
@@ -226,10 +233,29 @@ pub enum ChatEvent {
         id: String,
         what: String,
     },
+    /// The song that plays, for the line under the pet's chat. `title`
+    /// is empty when no music plays; the line then goes away.
+    NowPlaying {
+        title: String,
+        artist: String,
+        playing: bool,
+    },
+    /// The timers running now, for a countdown; empty when none run.
+    Timers {
+        timers: Vec<Timer>,
+    },
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
     Clear,
+}
+
+/// A running timer: when it rings (seconds since 1970) and what for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Timer {
+    pub id: u64,
+    pub due: i64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -497,8 +523,25 @@ fn about_reminders(
     }));
     let mut events = Vec::new();
     match (asked, answered) {
-        (_, Some(Answer::Set { due, text, kind })) | (Some(Asked::Set { due, text, kind }), _) => {
-            set_reminder(paths, store, due, &text, kind, now, &mut events);
+        (
+            _,
+            Some(Answer::Set {
+                due,
+                text,
+                kind,
+                repeat,
+            }),
+        )
+        | (
+            Some(Asked::Set {
+                due,
+                text,
+                kind,
+                repeat,
+            }),
+            _,
+        ) => {
+            set_reminder(paths, store, due, &text, (kind, repeat), now, &mut events);
         }
         (_, Some(Answer::Again { why })) => {
             if let Some(missing @ Missing::When { kind, .. }) = asking {
@@ -552,7 +595,7 @@ fn about_reminders(
             let list: Vec<String> = store
                 .waiting
                 .iter()
-                .map(|r| format!("{} {}", r.text, reminders::when_said(r.due_local(), now)))
+                .map(|r| format!("{} {}", r.text, r.said(now)))
                 .collect();
             let sentence = match list.len() {
                 0 => "You have no reminders.".to_string(),
@@ -592,6 +635,121 @@ fn about_reminders(
     true
 }
 
+/// Answers the small jobs AlwaysBot does without a model ("save this as
+/// a note", "mute until 3"). Returns false when the message is none of
+/// them. `dnd` follows a change at once.
+#[allow(clippy::too_many_arguments)]
+fn about_chores(
+    text: &str,
+    paths: &Paths,
+    config: &Config,
+    memory: &Memory,
+    name: &str,
+    dnd: &mut Option<String>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    use alwaysbot_core::chores::{self, Chore};
+    let now = chrono::Local::now();
+    let Some(chore) = chores::understand(text, now) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: text.to_string(),
+    }));
+    let mut events = Vec::new();
+    let switch = |on: alwaysbot_core::dnd::DndSwitch, events: &mut Vec<ReplyEvent>| match on
+        .save(&paths.dnd())
+    {
+        Ok(()) => true,
+        Err(e) => {
+            events.push(ReplyEvent::Note(format!(
+                "do-not-disturb could not be saved: {e}"
+            )));
+            false
+        }
+    };
+    match chore {
+        Chore::Note { text: words } => {
+            let words = match words {
+                Some(words) => Some(words),
+                // "this": the bot's last answer.
+                None => memory.recent_turns(1).ok().and_then(|turns| {
+                    turns
+                        .into_iter()
+                        .rev()
+                        .find(|t| t.role == alwaysbot_core::memory::Role::Bot)
+                        .map(|t| t.text)
+                }),
+            };
+            let live = config.with_live_changes(&paths.config());
+            match (words, live.memory.vaults.iter().find(|vault| vault.write)) {
+                (None, _) => events.push(ReplyEvent::Sentence(
+                    "There's nothing to save yet. Say \"take a note:\" and the words.".to_string(),
+                )),
+                (Some(_), None) => events.push(ReplyEvent::Sentence(
+                    "I have no notes folder I may write to. Turn on writing for one in settings."
+                        .to_string(),
+                )),
+                (Some(words), Some(vault)) => {
+                    let title = chores::note_title(&words);
+                    match alwaysbot_core::notes::write_note(vault, &title, &words, now.date_naive())
+                    {
+                        Ok(path) => {
+                            events.push(ReplyEvent::Sentence("Saved it as a note.".to_string()));
+                            events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
+                                icon: alwaysbot_core::card::CardIcon::Check,
+                                big: "Saved".to_string(),
+                                small: alwaysbot_core::card::plain(
+                                    &title,
+                                    alwaysbot_core::card::MAX_SMALL,
+                                ),
+                            }));
+                            events.push(ReplyEvent::Note(format!("saved to {}", path.display())));
+                        }
+                        Err(e) => events.push(ReplyEvent::Sentence(format!(
+                            "I couldn't save the note: {e}."
+                        ))),
+                    }
+                }
+            }
+        }
+        Chore::MuteUntil(until) => {
+            let on = alwaysbot_core::dnd::DndSwitch::on(Some(until.with_timezone(&chrono::Utc)));
+            if switch(on, &mut events) {
+                events.push(ReplyEvent::Sentence(format!(
+                    "Okay, quiet until {}.",
+                    until.format("%-I:%M %p")
+                )));
+            }
+        }
+        Chore::Mute => {
+            if switch(alwaysbot_core::dnd::DndSwitch::on(None), &mut events) {
+                events.push(ReplyEvent::Sentence(
+                    "Okay, quiet until you say I can talk again.".to_string(),
+                ));
+            }
+        }
+        Chore::Unmute => {
+            if switch(alwaysbot_core::dnd::DndSwitch::off(), &mut events) {
+                events.push(ReplyEvent::Sentence("I'm back.".to_string()));
+            }
+        }
+        Chore::CannotMute(why) => {
+            events.push(ReplyEvent::Sentence(format!("{}.", capitalized(&why))));
+        }
+    }
+    // The answer is said before do-not-disturb silences the voice.
+    local_reply(name, presence, voice, &events, emit);
+    *dnd = dnd_reason(paths, config);
+    presence.set_dnd(dnd.is_some());
+    if let Some(link) = voice.as_mut() {
+        link.set_dnd(dnd.is_some());
+    }
+    true
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -616,11 +774,11 @@ fn set_reminder(
     store: &mut Reminders,
     due: chrono::DateTime<chrono::Local>,
     text: &str,
-    kind: reminders::Kind,
+    (kind, repeat): (reminders::Kind, Option<reminders::Repeat>),
     now: chrono::DateTime<chrono::Local>,
     events: &mut Vec<ReplyEvent>,
 ) {
-    let reminder = match store.add(due.timestamp(), text) {
+    let reminder = match store.add_with(due.timestamp(), text, kind, repeat) {
         Ok(reminder) => reminder,
         Err(why) => {
             events.push(ReplyEvent::Sentence(format!("I can't: {why}.")));
@@ -633,7 +791,7 @@ fn set_reminder(
         )));
         return;
     }
-    let when = reminders::when_said(due, now);
+    let when = reminder.said(now);
     let named = text != reminders::NO_TEXT;
     let sentence = match (kind, named) {
         (reminders::Kind::Reminder, true) => format!("Okay, I'll remind you {when} to {text}."),
@@ -729,7 +887,7 @@ fn open_envelope(
         what: envelope.kind().to_string(),
     }));
     if let Carried::Reminder(reminder) = envelope.carried {
-        store.remove(reminder.id);
+        store.done(reminder.id, chrono::Local::now().timestamp());
         let mut events = Vec::new();
         if let Err(e) = store.save(&paths.reminders()) {
             events.push(ReplyEvent::Note(format!(
@@ -904,6 +1062,120 @@ impl Drop for MediaWatcher {
     fn drop(&mut self) {
         self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     }
+}
+
+/// Pauses the music when the user starts talking to the bot (wake word or
+/// talk key) and plays it again once the answer is done. Dropped with the
+/// engine, it plays the music again too.
+#[derive(Default)]
+struct MusicHush {
+    hushing: Option<tokio::task::JoinHandle<player::Hushed>>,
+}
+
+impl MusicHush {
+    fn follow(&mut self, listening: bool, engaged: bool, config: &Config) {
+        if self.hushing.is_none() && listening {
+            let ignore = media::Ignore::new(&config.voice.media_ignore);
+            self.hushing = Some(tokio::task::spawn_blocking(move || player::hush(&ignore)));
+        } else if self.hushing.is_some() && !engaged {
+            self.release();
+        }
+    }
+
+    fn release(&mut self) {
+        if let Some(hushing) = self.hushing.take() {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    if let Ok(hushed) = hushing.await {
+                        if !hushed.is_empty() {
+                            drop(tokio::task::spawn_blocking(move || player::restore(hushed)));
+                        }
+                    }
+                });
+            }
+        }
+    }
+}
+
+impl Drop for MusicHush {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
+/// The player the "now playing" buttons go to.
+pub static PLAYER_BUS: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Looks at the music player every two seconds and sends the song when it
+/// changes.
+struct SongWatcher {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    changes: UnboundedReceiver<Option<player::NowPlaying>>,
+}
+
+impl SongWatcher {
+    fn start(config: &Config) -> Self {
+        use std::sync::atomic::Ordering;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (send, changes) = unbounded_channel();
+        let ignore = media::Ignore::new(&config.voice.media_ignore);
+        let stopped = std::sync::Arc::clone(&stop);
+        std::thread::spawn(move || {
+            let mut last: Option<player::NowPlaying> = None;
+            while !stopped.load(Ordering::Relaxed) {
+                let now = player::now_playing(&ignore);
+                if now != last {
+                    if send.send(now.clone()).is_err() {
+                        return;
+                    }
+                    last = now;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        Self { stop, changes }
+    }
+}
+
+impl Drop for SongWatcher {
+    fn drop(&mut self) {
+        self.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The next song change, or never without a watcher.
+async fn song_change(watcher: &mut Option<SongWatcher>) -> Option<player::NowPlaying> {
+    let Some(watcher) = watcher else {
+        return std::future::pending().await;
+    };
+    match watcher.changes.recv().await {
+        Some(song) => song,
+        None => std::future::pending().await,
+    }
+}
+
+/// Shows a new song (or none) and shares it with the brain when allowed.
+fn on_song(config: &Config, song: Option<player::NowPlaying>, emit: &mut impl FnMut(Update)) {
+    if let Ok(mut bus) = PLAYER_BUS.lock() {
+        *bus = song.as_ref().map(|s| s.bus.clone());
+    }
+    alwaysbot_core::playing::share(
+        song.as_ref()
+            .filter(|_| config.voice.share_now_playing)
+            .map(|s| {
+                if s.artist.is_empty() {
+                    s.title.clone()
+                } else {
+                    format!("{} by {}", s.title, s.artist)
+                }
+            }),
+    );
+    let shown = song.filter(|_| config.voice.now_playing);
+    emit(Update::Chat(ChatEvent::NowPlaying {
+        title: shown.as_ref().map(|s| s.title.clone()).unwrap_or_default(),
+        artist: shown.as_ref().map(|s| s.artist.clone()).unwrap_or_default(),
+        playing: shown.as_ref().is_some_and(|s| s.playing),
+    }));
 }
 
 /// The next change in what plays, or never without a watcher.
@@ -1247,6 +1519,7 @@ pub async fn run(
     // Reminders that wait, and the envelopes the bot carries.
     let mut store = Reminders::load(&paths.reminders());
     let mut carried: Vec<Envelope> = Vec::new();
+    let mut shown_timers: Vec<Timer> = Vec::new();
     let mut next_reply_envelope = 0u64;
     // When the user last clicked, typed or talked.
     let mut last_touch = 0u64;
@@ -1256,6 +1529,11 @@ pub async fn run(
     // reach this loop; only whether music or a video plays.
     let mut media = Media::default();
     let mut media_watcher = MediaWatcher::wanted(config, voice.is_some());
+    // The song under the pet's chat, and the brain's line about it.
+    let mut song_watcher = (config.voice.now_playing || config.voice.share_now_playing)
+        .then(|| SongWatcher::start(config));
+    // Music paused while the user talks to the bot.
+    let mut music_hush = MusicHush::default();
 
     loop {
         if voice_back && turn.is_none() && hearing.is_none() {
@@ -1307,6 +1585,15 @@ pub async fn run(
         presence.set_voice(voice_view);
         let voice_busy = voice_view
             .is_some_and(|v| v.speaking || matches!(v.state, State::Listening | State::Speaking));
+        if config.voice.pause_music_on_wake {
+            let listening = voice.as_ref().is_some_and(VoiceLink::listening);
+            let engaged = voice_busy
+                || turn.is_some()
+                || hearing.is_some()
+                || said_so_far.is_some()
+                || voice.as_ref().is_some_and(VoiceLink::thinking);
+            music_hush.follow(listening, engaged, config);
+        }
         let view = FaceView {
             name: name.clone(),
             mood: presence.mood().as_str(),
@@ -1374,7 +1661,26 @@ pub async fn run(
                     }));
                     deciding = Some(decide(held.id, false));
                 }
+                let held_back =
+                    crate::desk::FULL_SCREEN.load(std::sync::atomic::Ordering::Relaxed);
                 if now.is_multiple_of(TICKS_PER_SECOND) {
+                    let clock = chrono::Local::now().timestamp();
+                    let timers: Vec<Timer> = store
+                        .timers(clock)
+                        .map(|r| Timer {
+                            id: r.id,
+                            due: r.due,
+                            text: r.text.clone(),
+                        })
+                        .collect();
+                    if timers != shown_timers {
+                        emit(Update::Chat(ChatEvent::Timers {
+                            timers: timers.clone(),
+                        }));
+                        shown_timers = timers;
+                    }
+                }
+                if now.is_multiple_of(TICKS_PER_SECOND) && !held_back {
                     let clock = chrono::Local::now().timestamp();
                     let fresh: Vec<Reminder> = store
                         .due(clock)
@@ -1407,6 +1713,9 @@ pub async fn run(
                 for event in model_reminder(event, paths, &mut store) {
                     deliver(&name, &mut presence, &mut voice, &event, &mut emit);
                 }
+            }
+            song = song_change(&mut song_watcher) => {
+                on_song(config, song, &mut emit);
             }
             playing = media_change(&mut media_watcher) => {
                 media = playing;
@@ -1646,7 +1955,7 @@ pub async fn run(
                         listened_on = 0;
                         let text = text.trim().to_string();
                         if holding.is_none()
-                            && about_reminders(
+                            && (about_reminders(
                                 &text,
                                 paths,
                                 &name,
@@ -1655,7 +1964,17 @@ pub async fn run(
                                 &mut presence,
                                 &mut voice,
                                 &mut emit,
-                            )
+                            ) || about_chores(
+                                &text,
+                                paths,
+                                config,
+                                memory,
+                                &name,
+                                &mut dnd,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            ))
                         {
                             continue;
                         }
@@ -1804,6 +2123,48 @@ pub async fn run(
                     presence.set_dnd(dnd.is_some());
                     if let Some(link) = voice.as_mut() {
                         link.set_dnd(dnd.is_some());
+                    }
+                }
+                Some(Command::Dnd(on)) => {
+                    let switch = if on {
+                        dnd::DndSwitch::on(None)
+                    } else {
+                        dnd::DndSwitch::off()
+                    };
+                    if let Err(e) = switch.save(&paths.dnd()) {
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: format!("do not disturb could not be changed: {e}"),
+                        }));
+                    }
+                    dnd = dnd_reason(paths, config);
+                    presence.set_dnd(dnd.is_some());
+                    if let Some(link) = voice.as_mut() {
+                        link.set_dnd(dnd.is_some());
+                    }
+                }
+                Some(Command::Poke) => {
+                    presence.touch();
+                    match carried.last().map(|envelope| envelope.id.clone()) {
+                        Some(id) if turn.is_none() => {
+                            open_envelope(
+                                &id,
+                                paths,
+                                &name,
+                                &mut store,
+                                &mut carried,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            );
+                        }
+                        _ => {
+                            let doing = presence.doing();
+                            if let Some(text) =
+                                alwaysbot_core::touch::poke_note(&name, doing, dnd.as_deref())
+                            {
+                                emit(Update::Chat(ChatEvent::Note { text }));
+                            }
+                        }
                     }
                 }
                 Some(Command::Media(playing)) => {
@@ -1993,7 +2354,7 @@ pub async fn run(
                     }
                     if command.is_none()
                         && holding.is_none()
-                        && about_reminders(
+                        && (about_reminders(
                             &text,
                             paths,
                             &name,
@@ -2002,7 +2363,17 @@ pub async fn run(
                             &mut presence,
                             &mut voice,
                             &mut emit,
-                        )
+                        ) || about_chores(
+                            &text,
+                            paths,
+                            config,
+                            memory,
+                            &name,
+                            &mut dnd,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        ))
                     {
                         continue;
                     }
@@ -3544,6 +3915,39 @@ mod tests {
         );
         assert!(!faces(&updates).last().unwrap().busy);
         assert!(bench.memory.recent_turns(10).unwrap().is_empty());
+    }
+
+    /// The pet's touch commands: putting it away turns do-not-disturb on
+    /// and pulling it out turns it off; a poke says what the bot is doing
+    /// only when there is something to say.
+    #[tokio::test]
+    async fn touch_commands_set_do_not_disturb_and_a_poke_answers() {
+        let bench = bench();
+        let updates = play(&bench, &Stuck, |send| async move {
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Dnd(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Dnd(false)).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let notes: Vec<String> = chat(&updates)
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::Note { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("do not disturb is on"), "{notes:?}");
+        let faces = faces(&updates);
+        assert!(faces.iter().any(|f| f.dnd.is_some()));
+        assert!(faces.last().unwrap().dnd.is_none());
+        assert!(!dnd::DndSwitch::load(&bench.paths.dnd()).on);
     }
 
     #[tokio::test]

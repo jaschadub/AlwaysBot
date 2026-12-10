@@ -23,6 +23,14 @@ pub struct StoreItem {
     pub size: String,
     /// The day it joined the store (YYYY-MM-DD), when the store says.
     pub added: Option<String>,
+    /// Votes the store counted for it (0 when it has none or the store's
+    /// list is older than votes).
+    pub popularity: u64,
+    /// The maintainers' hand-picked rank, 1 first.
+    pub featured: Option<u32>,
+    /// Its place in the "popular" order, 0 first, worked out here so the
+    /// page and the command line sort alike.
+    pub popular: usize,
     /// Whether the store has a preview picture for it; the page asks for
     /// each one with `store_picture` as it comes into view.
     pub has_picture: bool,
@@ -95,8 +103,23 @@ pub async fn store_list() -> Result<StorePage, String> {
     let client = client()?;
     let index = client.index().await?;
     let added = store::installed(&paths);
-    let mut items = Vec::new();
     remember(&index);
+    for problem in &index.skipped {
+        eprintln!("character store: left out of the list: {problem}");
+    }
+    Ok(StorePage {
+        items: items(&index, &added),
+        page: store::STORE_PAGE,
+        skipped: index.skipped.len(),
+    })
+}
+
+/// The list's items, in the store's order, each knowing its place in the
+/// popular order.
+fn items(index: &Index, added: &std::collections::BTreeMap<String, String>) -> Vec<StoreItem> {
+    let mut popular = index.packs.clone();
+    store::sort(&mut popular, store::Order::Popular);
+    let mut items = Vec::new();
     for entry in &index.packs {
         let state = match added.get(&entry.id) {
             Some(revision) if *revision == entry.revision => "added",
@@ -111,18 +134,17 @@ pub async fn store_list() -> Result<StorePage, String> {
             license: entry.license.clone(),
             size: format!("{} KB", entry.bytes().div_ceil(1024).max(1)),
             added: entry.added.clone(),
+            popularity: entry.popularity,
+            featured: entry.featured,
+            popular: popular
+                .iter()
+                .position(|other| other.id == entry.id)
+                .unwrap_or(usize::MAX),
             has_picture: entry.preview.is_some(),
             state,
         });
     }
-    for problem in &index.skipped {
-        eprintln!("character store: left out of the list: {problem}");
-    }
-    Ok(StorePage {
-        items,
-        page: store::STORE_PAGE,
-        skipped: index.skipped.len(),
-    })
+    items
 }
 
 /// One pack's preview picture as a data: address, or nothing when it has
@@ -183,5 +205,34 @@ mod tests {
         assert!(picture(preview).is_some());
         assert!(picture(b"\x89PNG\r\n\x1a\nshort").is_none());
         assert!(picture(b"<svg onload=alert(1)>").is_none());
+    }
+
+    #[test]
+    fn each_item_knows_its_place_in_the_popular_order() {
+        let text = r#"{"format": 1, "packs": [
+            {"id": "ant", "name": "Ant", "author": "A", "license": "MIT", "revision": "1",
+             "files": [{"name": "character.toml", "bytes": 1, "sha256": "SHA"}],
+             "popularity": 2},
+            {"id": "bee", "name": "Bee", "author": "B", "license": "MIT", "revision": "2",
+             "files": [{"name": "character.toml", "bytes": 1, "sha256": "SHA"}],
+             "popularity": 9},
+            {"id": "cow", "name": "Cow", "author": "C", "license": "MIT", "revision": "3",
+             "files": [{"name": "character.toml", "bytes": 1, "sha256": "SHA"}],
+             "featured": 1},
+            {"id": "dog", "name": "Dog", "author": "D", "license": "MIT", "revision": "4",
+             "files": [{"name": "character.toml", "bytes": 1, "sha256": "SHA"}]}
+        ]}"#
+        .replace("SHA", &"0".repeat(64));
+        let index = Index::parse(text.as_bytes()).expect("index");
+        let added = [("dog".to_string(), "4".to_string())].into_iter().collect();
+        let items = items(&index, &added);
+        let places: Vec<_> = items
+            .iter()
+            .map(|item| (item.id.as_str(), item.popular))
+            .collect();
+        assert_eq!(places, [("ant", 2), ("bee", 1), ("cow", 0), ("dog", 3)]);
+        assert_eq!(items[1].popularity, 9);
+        assert_eq!(items[2].featured, Some(1));
+        assert_eq!(items[3].state, "added");
     }
 }
