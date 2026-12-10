@@ -288,8 +288,6 @@ Idle behavior treated as a release feature:
 - Idle CPU measured and brought down for the pet, the face and a tray-only
   mode. Today, drawn without a graphics card, the face takes about a fifth
   of a CPU core and the pet about a third.
-- Pet mode checked on Hyprland itself (so far it has been tried on Sway and
-  X11).
 
 ## Also planned
 

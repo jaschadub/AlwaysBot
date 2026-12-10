@@ -397,7 +397,7 @@ Check current model listings before changing the default; they move fast.
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from
   user reports.
-- Pet mode (experimental): how the pet moves is `alwaysbot-core/src/roam.rs`
+- Pet mode: how the pet moves is `alwaysbot-core/src/roam.rs`
   (pure, tested); `pet.rs` steps it 20 times a second on its own thread and
   moves a small window with it (a window the size of the screen cost several
   times the CPU when drawn without a GPU). On Wayland that window is a

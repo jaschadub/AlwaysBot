@@ -56,8 +56,8 @@ anywhere.
 <p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
 
 > **Status: beta (0.4.0-beta.2), Linux only.** Text chat, the brains,
-> memory, do-not-disturb and the desktop face work today. Voice, talking over
-> the bot and pet mode are new and still being tried on real hardware,
+> memory, do-not-disturb, the desktop face and pet mode work today. Voice
+> and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
 
 ## Quick start
