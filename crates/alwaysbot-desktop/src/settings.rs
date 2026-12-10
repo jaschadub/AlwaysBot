@@ -111,6 +111,9 @@ pub struct Settings {
     /// The pet settles down to watch while a video plays.
     #[serde(default = "on")]
     pub pet_video: bool,
+    /// Touch commands: stroke, poke, shake to stop, flick away, tuck in.
+    #[serde(default = "on")]
+    pub pet_gestures: bool,
     /// Long answers open on the Info Sheet.
     #[serde(default = "on")]
     pub info_sheet: bool,
@@ -829,6 +832,7 @@ impl Settings {
             pet_sweat: config.bot.pet_sweat,
             pet_music: config.bot.pet_music,
             pet_video: config.bot.pet_video,
+            pet_gestures: config.bot.pet_gestures,
             info_sheet: config.bot.info_sheet,
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
@@ -950,6 +954,7 @@ impl Settings {
         next.bot.pet_sweat = self.pet_sweat;
         next.bot.pet_music = self.pet_music;
         next.bot.pet_video = self.pet_video;
+        next.bot.pet_gestures = self.pet_gestures;
         next.bot.info_sheet = self.info_sheet;
         next.bot.pet_size = PetSize::parse(self.pet_size.trim())
             .ok_or_else(|| format!("'{}' is not small, medium or large", self.pet_size))?;

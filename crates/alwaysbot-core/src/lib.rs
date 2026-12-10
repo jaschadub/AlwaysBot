@@ -43,6 +43,7 @@ pub mod store;
 pub mod strain;
 pub mod symbiont_env;
 pub mod timing;
+pub mod touch;
 pub mod unfinished;
 
 pub use config::Config;

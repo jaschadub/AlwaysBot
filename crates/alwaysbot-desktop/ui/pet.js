@@ -642,8 +642,11 @@
       const holding = (carded && speaking && !chatOpen) || catching ? " holding" : "";
       // Sweating, panting or wiping its brow while the computer works hard.
       const strain = view.strain ? ` strain-${view.strain}` : "";
+      // A touch command it just felt, and where one put it away.
+      const touched = view.touch ? ` touch-${view.touch}` : "";
+      const parked = view.parked ? ` parked-${view.parked}` : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${touched}${parked} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
@@ -758,6 +761,8 @@
   }
 
   let press = null;
+  let hoverFrame = 0;
+  let hoverTo = null;
   let carryFrame = 0;
   let carryTo = null;
   // ALWAYSBOT_PET_DEBUG=1 has the page say what it sees, on the terminal.
@@ -809,6 +814,8 @@
     press = {
       at,
       last: at,
+      // When the button went down, for how long a click was.
+      t: event.timeStamp,
       // Where on the pet it was taken hold of, from the middle of its feet,
       // as the page draws it: the pet stays under the pointer by this much.
       grip: { x: event.clientX - view.x, y: event.clientY - view.y },
@@ -825,7 +832,21 @@
       else resizeTo(event, true);
       return;
     }
-    if (!press) return;
+    if (!press) {
+      // Over the pet with no button down: Rust tells a stroke from a
+      // pointer passing by.
+      if (pet.contains(event.target)) {
+        hoverTo = onScreen(event.clientX, event.clientY, null);
+        if (!hoverFrame) {
+          hoverFrame = requestAnimationFrame(() => {
+            hoverFrame = 0;
+            if (hoverTo) call("pet_hover", hoverTo);
+            hoverTo = null;
+          });
+        }
+      }
+      return;
+    }
     // The button came up where the page did not hear it.
     if (press.moved && (event.buttons & 1) === 0) {
       letGo(event);
@@ -901,7 +922,10 @@
       return;
     }
     if (!press) return;
+    const held = event.timeStamp - press.t;
     if (letGo(event)) return;
+    // Rust decides whether the click was a poke; the chat opens either way.
+    if (!stoppable) call("pet_poke", { ms: held });
     if (stoppable && !chatOpen) {
       // A click while it talks stops it; the next click opens the chat.
       call("cancel");

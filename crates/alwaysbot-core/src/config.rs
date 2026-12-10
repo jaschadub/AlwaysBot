@@ -104,6 +104,11 @@ pub struct BotConfig {
     /// sight either way. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_video: bool,
+    /// Touch commands in pet mode: stroking, poking, shaking to stop,
+    /// flicking it away and tucking it into a corner (see
+    /// [`crate::touch`]). Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub pet_gestures: bool,
     /// Long answers, such as a summary, open on the Info Sheet: a window of
     /// formatted text next to the bot, while the bot says one line. Off,
     /// they are said in full and kept in the chat. Left out of the file
@@ -175,6 +180,7 @@ impl Default for BotConfig {
             pet_sweat: true,
             pet_music: true,
             pet_video: true,
+            pet_gestures: true,
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
@@ -1520,12 +1526,13 @@ mod tests {
     #[test]
     fn media_settings_are_on_and_left_out_of_the_file_unless_turned_off() {
         let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
-        assert!(config.bot.pet_music && config.bot.pet_video);
+        assert!(config.bot.pet_music && config.bot.pet_video && config.bot.pet_gestures);
         assert!(config.voice.quiet_during_video && config.voice.stricter_wake_during_media);
         let text = toml::to_string_pretty(&config).unwrap();
         for key in [
             "pet_music",
             "pet_video",
+            "pet_gestures",
             "quiet_during_video",
             "stricter_wake_during_media",
             "media_ignore",

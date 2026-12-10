@@ -454,6 +454,16 @@ Check current model listings before changing the default; they move fast.
   while `bot.pet_sweat` is on and calls `Pet::set_strain`. Only totals,
   never process names; nothing is stored or sent. Shaking while carried is
   `roam::Shake`, fed the carried pointer's places in `pet.rs`.
+- Touch commands (`alwaysbot-core/src/touch.rs`, `bot.pet_gestures`): the
+  page only reports hover places (`pet_hover`) and click lengths
+  (`pet_poke`); `pet.rs` (`Roaming`) recognizes strokes, pokes, flicks
+  (`touch::flick`, far faster than an ordinary throw, which keeps its
+  splat) and corner tucks (`touch::tuck`), and turns a shake into
+  `Command::Cancel` while the bot is busy (dizzy otherwise). Putting the pet
+  away (`roam::Parked`, `Pet::flick`/`tuck`) sends `Command::Dnd(true)`,
+  and pulling it out `Dnd(false)` unless do-not-disturb was already on; a
+  poke is `Command::Poke` (newest envelope, else `touch::poke_note`).
+  Pointer input is untested on Wayland.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and
