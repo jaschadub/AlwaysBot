@@ -14,7 +14,7 @@ use crate::strain::Strain;
 
 mod big;
 
-use big::{Balloon, Big, Cannon, Flag, Hang, Hop, Leftover, Visit, Zip};
+use big::{Balloon, Big, Cannon, Flag, Hop, Leftover, Visit, Zip};
 pub use big::{Guest, PropView, VisitorView};
 
 /// The space the pet takes up, in the screen's logical pixels. Each
@@ -118,8 +118,7 @@ pub struct Extras {
     /// and, rarely, knocking its head on the glass of the screen.
     pub surprises: bool,
     /// Stunts that take the pet across the screen: the rope swing, being
-    /// thrown into the side of the screen, hanging from a window's edge,
-    /// hopping up windows that form steps to plant a flag, the cannon, the
+    /// thrown into the side of the screen, hopping up windows that form steps to plant a flag, the cannon, the
     /// zip line and the balloon ride.
     pub stunts: bool,
     /// Very rarely, another character from the user's collection walks in,
@@ -438,10 +437,6 @@ enum Act {
     Knock,
     /// Wiping its brow, the computer's hard work over.
     Phew,
-    /// Hanging by one arm from the edge of a window's top,
-    Hang,
-    /// then pulling itself back up on to it (or letting go and dropping).
-    PullUp,
     /// A hop from one window top up to the next, up windows that form steps,
     Hop,
     /// and planting a little flag on the highest one.
@@ -495,8 +490,6 @@ impl Act {
             Act::Dizzy => "dizzy",
             Act::Knock => "knock",
             Act::Phew => "phew",
-            Act::Hang => "hang",
-            Act::PullUp => "pullup",
             Act::Hop => "hop",
             Act::Plant => "plant",
             Act::Roll => "roll",
@@ -525,9 +518,7 @@ impl Act {
     fn big(self) -> bool {
         matches!(
             self,
-            Act::Hang
-                | Act::PullUp
-                | Act::Hop
+            Act::Hop
                 | Act::Roll
                 | Act::Load
                 | Act::Loaded
@@ -783,7 +774,6 @@ pub struct Pet {
     asked: bool,
     /// Walking to where a big stunt starts: there, and which.
     approach: Option<(f64, Big)>,
-    hang: Option<Hang>,
     hop: Option<Hop>,
     /// The window tops still to hop up to, nearest first.
     stairs: Vec<Ledge>,
@@ -853,7 +843,6 @@ impl Pet {
             wanted: None,
             asked: false,
             approach: None,
-            hang: None,
             hop: None,
             stairs: Vec::new(),
             stairs_way: 1.0,
@@ -1106,9 +1095,7 @@ impl Pet {
                     }
                     _ => Some("surprised"),
                 },
-                Act::Hang | Act::Roll | Act::Load | Act::Loaded | Act::Fired | Act::Zip => {
-                    Some("excited")
-                }
+                Act::Roll | Act::Load | Act::Loaded | Act::Fired | Act::Zip => Some("excited"),
                 Act::Hop | Act::Plant | Act::Rig | Act::Inflate | Act::Rise => Some("happy"),
                 Act::Greet | Act::Wave => Some("happy"),
                 Act::Pop => Some("surprised"),
@@ -1377,7 +1364,7 @@ impl Pet {
             Act::Smack | Act::Slide => self.against_the_side(&ledges, scene),
             Act::Parachute => self.float(&ledges, scene),
             act if act.on_the_rope() => self.rope_step(),
-            act if act.big() || act == Act::Plant => self.big_step(&ledges, scene, mind),
+            act if act.big() || act == Act::Plant => self.big_step(&ledges, scene),
             _ => self.on_the_ground(&ledges, scene, mind),
         }
         self.view()
@@ -1887,17 +1874,7 @@ impl Pet {
                 self.x = self.x.clamp(other.from, other.to);
                 self.stand_on(other, scene);
             }
-            None => {
-                // Now and then, off the end of a window it grabs the edge.
-                let odds = self.liveliness.pick(big::HANG_ODDS);
-                let free = self.extras.stunts
-                    && !self.video
-                    && ledge.window.is_some()
-                    && self.felt_strain() == Strain::Calm;
-                if !(free && self.chance(odds) && self.begin_hang(ledge, ledges, scene)) {
-                    self.start_falling();
-                }
-            }
+            None => self.start_falling(),
         }
     }
 

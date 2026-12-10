@@ -440,8 +440,7 @@ Check current model listings before changing the default; they move fast.
   a knock on the glass, sweat drops, flushed cheeks, a fan and a cloth),
   shown by `act-*` and `strain-*` classes, so no pack needs anything for
   them.
-- Big stunts (`alwaysbot-core/src/roam/big.rs`): hanging from a window's
-  edge, hopping up windows that form steps to plant a flag, the cannon,
+- Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute) and a rare
   visit from another of the user's characters (`Pet::set_guests`, sent by
   `pet.rs` from `character::available`). Each describes its props as

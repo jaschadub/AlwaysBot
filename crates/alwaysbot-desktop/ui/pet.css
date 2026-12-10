@@ -2389,32 +2389,6 @@ body.pet-page {
   display: none;
 }
 
-/* Hanging from the edge by one arm, swaying about the hand (--tilt). */
-#pet.act-hang .rig {
-  transform-origin: 50% 0%;
-}
-#pet.act-hang .arm.left {
-  transform: rotate(172deg);
-}
-#pet.act-hang .arm.right {
-  transform: rotate(-30deg);
-}
-#pet.act-hang .leg.left,
-#pet.act-hang .leg.right {
-  animation: flail 0.9s ease-in-out calc(var(--phase, 0) * 0.9s) infinite alternate;
-}
-/* Pulling itself up: both hands on the edge, legs kicking. */
-#pet.act-pullup .arm.left,
-#pet.act-pullup .arm.right {
-  animation: reach 0.35s ease-in-out infinite;
-}
-#pet.act-pullup .leg.left {
-  animation: swing 0.3s ease-in-out infinite;
-}
-#pet.act-pullup .leg.right {
-  animation: swing 0.3s ease-in-out -0.15s infinite;
-}
-
 /* A hop up a step: arms swung up, legs tucked. */
 #pet.act-hop .arm.left {
   transform: rotate(130deg);
@@ -2707,17 +2681,6 @@ body.pet-page {
   stroke: #ffd34d;
   stroke-width: 2.5;
 }
-#props .grip .arm {
-  stroke: #c9ced6;
-}
-#props .grip .mitt {
-  fill: #f4f1ea;
-  stroke: rgb(0 0 0 / 55%);
-  stroke-width: 1.2;
-}
-:root[data-theme="light"] #props .grip .arm {
-  stroke: #6b7280;
-}
 #props .flag .staff {
   stroke: #c9ced6;
 }
@@ -2745,18 +2708,7 @@ body.pet-page {
 :root[data-theme="light"] #props .balloon .string {
   stroke: rgb(60 60 60 / 75%);
 }
-:root[data-theme="light"] #props .grip .arm {
-  stroke: #c9ced6;
-}
-#props .grip .mitt {
-  fill: #f4f1ea;
-  stroke: rgb(0 0 0 / 55%);
-  stroke-width: 1.2;
-}
-:root[data-theme="light"] #props .grip .arm {
-  stroke: #6b7280;
-}
-#props .flag .staff {
+:root[data-theme="light"] #props .flag .staff {
   stroke: #6b7280;
 }
 :root[data-theme="light"] #props .cannon .metal {

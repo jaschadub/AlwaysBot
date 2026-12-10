@@ -486,23 +486,6 @@
       });
     },
 
-    // Hanging from an edge: two gloved hands over it and arms down to the
-    // top of the pet's head, for every character, with arms or without.
-    grip(layer, prop) {
-      const [[gx, gy], [hx, hy]] = prop.points;
-      const reach = 0.16 * prop.size;
-      const width = 2 + 2 * prop.scale;
-      const tilt = (prop.angle * Math.PI) / 180;
-      for (const side of [-1, 1]) {
-        const mx = gx + side * 0.09 * prop.size;
-        // The shoulders turn with the swing, about the top of the head.
-        const sx = hx + side * reach * Math.cos(tilt);
-        const sy = hy + side * reach * Math.sin(tilt);
-        shape(layer, "line", { class: "arm", x1: mx, y1: gy, x2: sx, y2: sy, "stroke-width": width });
-        shape(layer, "ellipse", { class: "mitt", cx: mx, cy: gy - width * 0.4, rx: width * 1.6, ry: width * 1.3 });
-      }
-    },
-
     // A little pennant run up its pole.
     flag(layer, prop) {
       const [fx, fy] = prop.points[0];

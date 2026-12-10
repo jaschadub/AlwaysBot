@@ -87,8 +87,8 @@ pub struct Settings {
     /// The pet's little surprises: ta-da, fast rides, laps, tricks.
     #[serde(default = "on")]
     pub pet_surprises: bool,
-    /// The pet's big stunts across the screen: the rope swing, the hang,
-    /// the flag, the cannon, the zip line and the balloon.
+    /// The pet's big stunts across the screen: the rope swing, the flag,
+    /// the cannon, the zip line and the balloon.
     #[serde(default = "on")]
     pub pet_stunts: bool,
     /// Now and then another of the user's characters visits.

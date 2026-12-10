@@ -160,10 +160,6 @@ never swings.
 The rope swing has company. When nothing else is going on, the pet now and
 then picks whichever of these fits where it is:
 
-- **Hanging from the edge.** Walking off the end of a window, it sometimes
-  grabs the edge instead of dropping, hangs there swaying, then pulls itself
-  back up or lets go. Ask with "hang from the window" while it stands on a
-  window.
 - **Flag on the top step.** Where windows form steps, it hops up them one
   after another and plants a little flag on the highest, with a ta-da. The
   flag stays while the pet is near it. Ask with "plant a flag" or "climb the
@@ -187,10 +183,9 @@ never plays any of this: a desktop switch is always instant.
 
 None of these start on their own while you talk with the pet, while a
 video plays, or while the computer works hard. Every prop (the cannon, the
-line and its poles, the balloon, the flag, the hands holding the edge) is
+line and its poles, the balloon, the flag) is
 drawn by AlwaysBot itself, so every character, from the store too, does
-them at any size. Asked for one where it does not fit (no window to hang
-from, no steps, no lower window across), the pet bounces instead.
+them at any size. Asked for one where it does not fit (no steps, no lower window across), the pet bounces instead.
 
 Two more are yours to set off, and they are separate from each other:
 
@@ -232,7 +227,7 @@ Pet tab, or under `[bot]` in the configuration:
 |---|---|---|
 | Always on | Walking, climbing, falling, sitting, napping, being carried | none |
 | Little surprises | Ta-da after a big drop, a fast ride on a window, laps on an empty desktop, tricks of its own, the parachute, getting dizzy, knocking on the glass | `pet_surprises = false` |
-| Big stunts | Swinging across the screen on a rope, hanging from a window's edge, the flag on the top step, the cannon, the zip line, the balloon ride, throwing the pet into a side | `pet_stunts = false` |
+| Big stunts | Swinging across the screen on a rope, the flag on the top step, the cannon, the zip line, the balloon ride, throwing the pet into a side | `pet_stunts = false` |
 | Visitors | Very rarely, another of your characters drops by to wave | `pet_visitors = false` |
 | Puff of smoke | Appearing in a puff when the pet starts, vanishing in one when you quit | `pet_puff = false` |
 | Sweating | Sweating, fanning itself and panting while the computer works hard (below) | `pet_sweat = false` |

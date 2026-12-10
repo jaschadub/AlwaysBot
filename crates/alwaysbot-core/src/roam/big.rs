@@ -1,5 +1,4 @@
-//! The pet's big stunts, beyond the rope swing: hanging from the edge of a
-//! window, hopping up windows that form steps to plant a flag on the
+//! The pet's big stunts, beyond the rope swing: hopping up windows that form steps to plant a flag on the
 //! highest, the cannon, the zip line and the balloon ride, and, very
 //! rarely, a visit from another character in the user's collection.
 //!
@@ -13,19 +12,9 @@ use super::*;
 /// Chance per decision, in percent by liveliness, of a big stunt (the rope
 /// swing among them) when the pet is free and calm.
 pub(super) const STUNT_ODDS: [u32; 5] = [0, 1, 2, 4, 6];
-/// Chance, in percent by liveliness, that a pet walking off the end of a
-/// window grabs the edge and hangs from it instead.
-pub(super) const HANG_ODDS: [u32; 5] = [0, 6, 10, 15, 20];
 /// Chance per decision, per thousand by liveliness, of a visitor.
 pub(super) const VISIT_ODDS: [u32; 5] = [0, 1, 2, 3, 4];
 
-/// How long it hangs before it pulls itself up or drops, in steps.
-const HANG_STEPS: (u32, u32) = (2 * STEPS_PER_SECOND, 4 * STEPS_PER_SECOND);
-const PULL_UP_STEPS: u32 = STEPS_PER_SECOND * 7 / 10;
-/// How far below the edge its feet are while it hangs, in its heights:
-/// the top of its head a little under the edge, its hands (drawn by the
-/// page) reaching up over it.
-const HANG_DROP: f64 = 1.45;
 /// Of a hop, the shortest; a higher step takes longer.
 const HOP_STEPS: f64 = 0.45 * STEPS_PER_SECOND as f64;
 const PLANT_STEPS: u32 = STEPS_PER_SECOND * 6 / 5;
@@ -52,7 +41,6 @@ const VISITOR_SPEED: f64 = 90.0;
 /// A big stunt, as the user asks for it or the pet picks it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Big {
-    Hang,
     Stairs,
     Cannon,
     Zip,
@@ -64,7 +52,6 @@ impl Big {
     /// The stunt a trick's name asks for (see [`crate::mood::Trick`]).
     pub(super) fn named(trick: &str) -> Option<Big> {
         Some(match trick {
-            "hang" => Big::Hang,
             "stairs" => Big::Stairs,
             "cannon" => Big::Cannon,
             "zipline" => Big::Zip,
@@ -72,30 +59,6 @@ impl Big {
             "visit" => Big::Visit,
             _ => return None,
         })
-    }
-}
-
-/// Hanging from the edge of a window's top.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) struct Hang {
-    ledge: Ledge,
-    /// Where that window was when last seen, to follow it if it moves.
-    window_x: f64,
-    /// Which way from the ledge it hangs: 1 off its right end.
-    side: f64,
-    steps: u32,
-    length: u32,
-    /// Pulls itself back up at the end, or drops.
-    up: bool,
-}
-
-impl Hang {
-    fn edge(&self) -> f64 {
-        if self.side > 0.0 {
-            self.ledge.to
-        } else {
-            self.ledge.from
-        }
     }
 }
 
@@ -291,8 +254,6 @@ pub(super) struct Leftover {
 /// - `balloon`: the end of the string in the pet's hand, then the middle of
 ///   the balloon. `size` is its radius; `t` how far it is blown up, `u`
 ///   how far it has burst, 0 while whole.
-/// - `grip`: the pet's hands over the edge it hangs from, then the top of
-///   its head. `size` is the pet's width, `angle` how far it swings.
 /// - `flag`: the foot of its pole. `size` is the pole's height, `t` how far
 ///   up the flag is.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -382,7 +343,7 @@ impl Pet {
     pub(super) fn end_big_stunts(&mut self) {
         let airborne = matches!(
             self.act,
-            Act::Hang | Act::PullUp | Act::Hop | Act::Fired | Act::Zip | Act::Rise | Act::Pop
+            Act::Hop | Act::Fired | Act::Zip | Act::Rise | Act::Pop
         );
         let busy = self.act.big() || self.act == Act::Plant;
         self.clear_big();
@@ -402,7 +363,6 @@ impl Pet {
     fn clear_big(&mut self) {
         self.wanted = None;
         self.approach = None;
-        self.hang = None;
         self.hop = None;
         self.stairs.clear();
         self.cannon = None;
@@ -473,7 +433,6 @@ impl Pet {
         }
         self.asked = asked;
         let started = match big {
-            Big::Hang => self.plan_hang(ledge, ledges, scene),
             Big::Stairs => self.plan_stairs(ledge, ledges),
             Big::Cannon => self.start_cannon(ledge, scene),
             Big::Zip => self.plan_zip(ledge, ledges, scene),
@@ -521,14 +480,6 @@ impl Pet {
         self.x = to;
         self.approach = None;
         let started = match big {
-            Big::Hang => {
-                self.facing = if (to - ledge.to).abs() < (to - ledge.from).abs() {
-                    1.0
-                } else {
-                    -1.0
-                };
-                self.begin_hang(ledge, ledges, scene)
-            }
             Big::Stairs => self.begin_hop(ledge, ledges),
             Big::Zip => self.begin_zip(ledge, ledges, scene),
             _ => false,
@@ -537,146 +488,6 @@ impl Pet {
             self.stairs.clear();
             self.asked = false;
             self.stand();
-        }
-    }
-
-    // ---- Hanging from the edge.
-
-    /// Asked to hang: off to the nearer end of the window it stands on.
-    fn plan_hang(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> bool {
-        if ledge.window.is_none() {
-            return false;
-        }
-        for side in [1.0, -1.0] {
-            let toward = if (self.x - ledge.from) < (ledge.to - self.x) {
-                -side
-            } else {
-                side
-            };
-            if !self.room_to_hang(ledge, toward, ledges, scene) {
-                continue;
-            }
-            let end = if toward > 0.0 {
-                ledge.to - 1.0
-            } else {
-                ledge.from + 1.0
-            };
-            self.approach = Some((end, Big::Hang));
-            return true;
-        }
-        false
-    }
-
-    fn room_to_hang(&self, ledge: Ledge, side: f64, ledges: &[Ledge], scene: &Scene) -> bool {
-        let edge = if side > 0.0 { ledge.to } else { ledge.from };
-        let body = edge + side * 0.55 * self.size.width;
-        let below = ledge.y + HANG_DROP * self.size.height + 0.2 * self.size.height;
-        let on_screen =
-            body - self.size.width / 2.0 >= 0.0 && body + self.size.width / 2.0 <= scene.width;
-        let clear = !ledges
-            .iter()
-            .any(|l| l.y > ledge.y + 4.0 && l.y < below && l.holds(body));
-        on_screen && clear && scene.floor(self.size) > below
-    }
-
-    /// Grabs the edge of `ledge` at the end it faces and hangs from it.
-    pub(super) fn begin_hang(&mut self, ledge: Ledge, ledges: &[Ledge], scene: &Scene) -> bool {
-        let side = self.facing;
-        if ledge.window.is_none() || !self.room_to_hang(ledge, side, ledges, scene) {
-            return false;
-        }
-        let length = self.between(HANG_STEPS.0, HANG_STEPS.1);
-        let up = self.chance(65);
-        self.hang = Some(Hang {
-            ledge,
-            window_x: window_x(scene, ledge.window),
-            side,
-            steps: 0,
-            length,
-            up,
-        });
-        self.footing = None;
-        self.trick = None;
-        self.act = Act::Hang;
-        self.place_hanging();
-        true
-    }
-
-    fn place_hanging(&mut self) {
-        let Some(hang) = self.hang else { return };
-        let pull = if self.act == Act::PullUp {
-            ease(f64::from(hang.steps) / f64::from(PULL_UP_STEPS))
-        } else {
-            0.0
-        };
-        let edge = hang.edge();
-        let hanging_x = edge + hang.side * 0.55 * self.size.width;
-        let standing_x = edge - hang.side * 0.5 * self.size.width;
-        self.x = hanging_x + (standing_x - hanging_x) * pull;
-        // A little lift over the edge on the way up.
-        let lift = 0.25 * self.size.height * (std::f64::consts::PI * pull).sin();
-        self.y = hang.ledge.y + HANG_DROP * self.size.height * (1.0 - pull) - lift;
-    }
-
-    fn hang_step(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
-        let Some(mut hang) = self.hang else {
-            self.start_falling();
-            return;
-        };
-        // The window it hangs from may move, or close.
-        let now_x = window_x(scene, hang.ledge.window);
-        let moved = if now_x.is_finite() && hang.window_x.is_finite() {
-            now_x - hang.window_x
-        } else {
-            0.0
-        };
-        let edge = hang.edge() + moved;
-        let found = ledges.iter().find(|l| {
-            l.window == hang.ledge.window
-                && (l.y - hang.ledge.y).abs() < 1.0
-                && l.holds(edge - hang.side * 2.0)
-        });
-        let Some(ledge) = found.copied() else {
-            self.hang = None;
-            self.facing = hang.side;
-            self.start_falling();
-            return;
-        };
-        hang.ledge = ledge;
-        hang.window_x = now_x;
-        hang.steps += 1;
-        if self.act == Act::Hang {
-            if mind == Mind::Attending && !self.asked && hang.up {
-                hang.steps = hang.length;
-            }
-            if hang.steps >= hang.length {
-                if hang.up {
-                    self.act = Act::PullUp;
-                    hang.steps = 0;
-                } else {
-                    self.hang = None;
-                    self.asked = false;
-                    self.facing = hang.side;
-                    self.x += hang.side * 4.0;
-                    self.start_falling();
-                    return;
-                }
-            }
-            self.hang = Some(hang);
-            self.place_hanging();
-            return;
-        }
-        // Pulling itself up.
-        self.hang = Some(hang);
-        self.place_hanging();
-        if hang.steps >= PULL_UP_STEPS {
-            self.hang = None;
-            self.asked = false;
-            self.x = self.x.clamp(ledge.from, ledge.to);
-            self.stand_on(ledge, scene);
-            self.facing = -hang.side;
-            self.act = Act::Land;
-            self.left = STEPS_PER_SECOND / 2;
         }
     }
 
@@ -1448,9 +1259,8 @@ impl Pet {
     }
 
     /// One step of a big stunt under way.
-    pub(super) fn big_step(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
+    pub(super) fn big_step(&mut self, ledges: &[Ledge], scene: &Scene) {
         match self.act {
-            Act::Hang | Act::PullUp => self.hang_step(ledges, scene, mind),
             Act::Hop => self.hop_step(ledges, scene),
             Act::Plant => self.plant_step(),
             Act::Roll | Act::Load | Act::Loaded | Act::Fired => self.cannon_step(ledges, scene),
@@ -1462,13 +1272,6 @@ impl Pet {
 
     pub(super) fn big_tilt(&self) -> f32 {
         match self.act {
-            Act::Hang => {
-                let Some(hang) = self.hang else { return 0.0 };
-                // A swing that dies down, about the hand.
-                let t = f64::from(hang.steps) / f64::from(STEPS_PER_SECOND);
-                let swing = 16.0 * (std::f64::consts::TAU * t / 1.1).sin() * (-t / 1.6).exp();
-                (swing * hang.side) as f32
-            }
             Act::Zip => {
                 let Some(zip) = self.zip else { return 0.0 };
                 // Legs trailing behind as it picks up speed.
@@ -1486,28 +1289,6 @@ impl Pet {
 
     pub(super) fn props(&self) -> Vec<PropView> {
         let mut props = Vec::new();
-        if let Some(hang) = self
-            .hang
-            .filter(|_| matches!(self.act, Act::Hang | Act::PullUp))
-        {
-            // Its hands over the edge, and arms down to the top of its head.
-            let grip = (
-                hang.edge() - hang.side * 0.08 * self.size.width,
-                hang.ledge.y,
-            );
-            props.push(PropView {
-                kind: "grip",
-                phase: self.act.name(),
-                points: vec![point(grip), point((self.x, self.y - self.size.height))],
-                size: self.size.width.round() as i32,
-                angle: f64::from(self.big_tilt()) as f32,
-                facing: facing(hang.side),
-                t: 1.0,
-                u: 0.0,
-                fade: 1.0,
-                scale: (self.size.height / Size::ROBOT.height) as f32,
-            });
-        }
         if let Some(flag) = self.flag {
             props.push(PropView {
                 kind: "flag",
@@ -1681,41 +1462,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    #[test]
-    fn asked_to_hang_it_goes_to_the_edge_hangs_and_pulls_up_or_drops() {
-        let scene = screen(vec![window(1, 400.0, 500.0, 700.0, 400.0)]);
-        let (mut ups, mut drops) = (0, 0);
-        for seed in 1..=12 {
-            let mut pet = landed(&scene, 700.0, seed, 1.0);
-            assert_eq!(pet.y, 500.0);
-            let views = asked(&mut pet, &scene, "hang", 20);
-            let acts = acts(&views);
-            assert!(acts.contains(&"hang"), "{acts:?}");
-            let hanging = views.iter().find(|v| v.act == "hang").unwrap();
-            // Below the top it hangs from, off its end.
-            assert!(hanging.y > 620 && hanging.y < 680, "{hanging:?}");
-            assert!(hanging.x < 400 || hanging.x > 1100, "{hanging:?}");
-            if acts.contains(&"pullup") {
-                ups += 1;
-                assert_eq!(pet.y, 500.0, "back on top");
-            } else {
-                drops += 1;
-                assert_eq!(pet.y, scene.floor(pet.size), "dropped to the floor");
-            }
-            stays_in_view(&views, &scene);
-        }
-        assert!(ups > 0 && drops > 0, "{ups} {drops}");
-    }
-
-    #[test]
-    fn on_the_floor_there_is_no_edge_to_hang_from() {
-        let scene = screen(vec![]);
-        let mut pet = landed(&scene, 700.0, 3, 1.0);
-        pet.perform("hang");
-        let view = pet.step(&scene, Mind::Free);
-        assert_eq!(view.trick, Some("bounce"));
     }
 
     fn steps_scene() -> Scene {
@@ -1947,12 +1693,7 @@ mod tests {
     #[test]
     fn picking_it_up_ends_any_stunt_and_the_visit() {
         let scene = zip_scene();
-        for (trick, x) in [
-            ("hang", 400.0),
-            ("cannon", 1000.0),
-            ("zipline", 400.0),
-            ("balloon", 1000.0),
-        ] {
+        for (trick, x) in [("cannon", 1000.0), ("zipline", 400.0), ("balloon", 1000.0)] {
             let mut pet = landed(&scene, x, 23, 1.0);
             pet.perform(trick);
             let mut busy = false;
@@ -2001,7 +1742,7 @@ mod tests {
                 let view = pet.step(scene, mind);
                 let big = matches!(
                     view.act,
-                    "hang" | "hop" | "roll" | "rig" | "inflate" | "shoot" | "wave"
+                    "hop" | "roll" | "rig" | "inflate" | "shoot" | "wave"
                 );
                 if big && done.last() != Some(&view.act) {
                     done.push(view.act);
@@ -2052,10 +1793,7 @@ mod tests {
         for _ in 0..10 * 60 * STEPS_PER_SECOND {
             let view = pet.step(&scene, Mind::Free);
             assert!(
-                !matches!(
-                    view.act,
-                    "hang" | "roll" | "rig" | "inflate" | "hop" | "shoot"
-                ),
+                !matches!(view.act, "roll" | "rig" | "inflate" | "hop" | "shoot"),
                 "{view:?}"
             );
         }

@@ -111,13 +111,7 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 "[excited] [trick: swing] Stand back. I've been practising this.",
             ])
             .to_string(),
-"hang" | "hang from the window" | "hang from the edge" | "cliffhanger" => ctx
-            .pick(&[
-                "[excited] [trick: hang] Just hanging around.",
-                "[excited] [trick: hang] Don't look down. I mean me. Don't you look down either.",
-            ])
-            .to_string(),
-        "climb the stairs" | "stairs" | "plant a flag" | "plant your flag" | "climb to the top"
+"climb the stairs" | "stairs" | "plant a flag" | "plant your flag" | "climb to the top"
         | "king of the hill" => ctx
             .pick(&[
                 "[happy] [trick: stairs] Step by step. This summit is mine.",
@@ -314,7 +308,6 @@ mod tests {
     #[test]
     fn each_big_stunt_has_words_that_start_it() {
         for (said, trick) in [
-            ("Pixel, hang from the window", "hang"),
             ("plant a flag!", "stairs"),
             ("Human cannonball!", "cannon"),
             ("do a zip line", "zipline"),

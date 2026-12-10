@@ -179,7 +179,6 @@ fn motion(trick: Option<(Trick, u32)>, mood: Mood, tick: u64) -> Motion {
         Trick::Bounce
         | Trick::Swing
         | Trick::Sweat
-        | Trick::Hang
         | Trick::Stairs
         | Trick::Cannon
         | Trick::Zipline
