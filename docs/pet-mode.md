@@ -109,6 +109,28 @@ without a click or a key from you comes as a blue envelope too; opening it,
 or the chat, shows the answer. The face window carries envelopes in the
 corner of its head.
 
+**Repeating reminders, timers and full-screen windows.** A reminder can
+come back: "remind me every day at 9am to take my pills", "every weekday at
+8 to stand up", "every Monday at 10 to send the report", "every 30 minutes
+to drink water" (5 minutes at the shortest). Once you open its envelope it
+moves on to its next time; "cancel my reminders" stops it. A running timer
+shows a countdown above the pet (in the corner of the face window), with
+"+1" and so on when more run; hover it to see each one. While a
+full-screen window is up, such as a film or a presentation, a reminder that
+comes due waits and arrives as soon as the window is gone. Only the pet
+sees full-screen windows, so with the face window alone reminders arrive
+as before.
+
+**Notes and quiet time without a model.** "Take a note: call Sam about the
+GPU", "note that the boiler code is 4411" and "save this as a note" (the
+bot's last answer) are saved by AlwaysBot itself as a note of their own in
+the `AlwaysBot/Notes` folder of the first notes folder that allows writing
+(see [Memory](memory.md)). "Mute until 3", "do not disturb until 3pm", "be
+quiet for an hour" switch do-not-disturb on until then (24 hours at most);
+"mute" or "do not disturb" alone keep it on until you say "unmute" or "you
+can talk again". This is the same do-not-disturb as `alwaysbot dnd` and the
+moon button; it does not close the microphone.
+
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a
 trick. Ask it to dance and it does an eight-second routine with music notes;

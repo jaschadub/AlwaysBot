@@ -2377,3 +2377,11 @@ body.pet-page {
 #pet[data-character="ferris"]:is(.strain-hot, .strain-extreme) .rig {
   filter: saturate(1.4) brightness(0.82);
 }
+
+/* The pet wears its timer's countdown above its head. */
+#pet .timer-chip {
+  top: -6px;
+  left: 50%;
+  right: auto;
+  translate: -50% 0;
+}

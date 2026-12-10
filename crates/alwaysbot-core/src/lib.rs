@@ -8,6 +8,7 @@ pub mod agent_access;
 pub mod approval;
 pub mod card;
 pub mod character;
+pub mod chores;
 pub mod clock;
 pub mod commands;
 pub mod config;

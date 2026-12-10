@@ -25,14 +25,16 @@ Small, reliable things worth summoning the bot for every day, answered by
 AlwaysBot itself even when no model is running (as "flip a coin" already
 is):
 
-- Reminders ("remind me in 20 minutes to stretch", "remind me Friday at
-  4pm to send the report") are understood without a model, survive a
-  restart and arrive as envelopes the pet carries. Still to come: repeating
-  reminders, timers with a countdown, and holding the tap until a
-  full-screen window is gone.
-- "Save this as a note", into a connected notes folder.
-- "Mute until 3" and similar, by voice or text (today do-not-disturb for a
-  set time is `alwaysbot dnd on --minutes`).
+- **Built:** reminders ("remind me in 20 minutes to stretch", "remind me
+  Friday at 4pm to send the report") are understood without a model,
+  survive a restart and arrive as envelopes the pet carries. They can
+  repeat ("every weekday at 8"), timers show a countdown, and a reminder
+  waits while a full-screen window is up.
+- **Built:** "save this as a note" and "take a note: ...", into a
+  connected notes folder.
+- **Built:** "mute until 3" and similar, by voice or text in the desktop
+  app.
+- Still to come: the same jobs in `alwaysbot chat` and the terminal face.
 
 ## Your own server
 

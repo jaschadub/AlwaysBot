@@ -36,6 +36,7 @@
   const choicesView = document.getElementById("choices");
   // Envelopes it carries: reminders and replies that came while away.
   const envelopes = window.AlwaysBotEnvelope.attach(pet, (id) => call("open_envelope", { id }));
+  const timers = window.AlwaysBotTimer.attach(pet);
   const sayView = window.AlwaysBotFollow.follow(say);
   const form = document.getElementById("form");
   const input = document.getElementById("input");
@@ -608,6 +609,9 @@
         streaming = null;
         replyDone = true;
         fadeBubble();
+        break;
+      case "timers":
+        timers.set(event.timers);
         break;
       case "envelope":
         envelopes.add(event);

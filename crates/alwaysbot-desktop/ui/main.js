@@ -19,6 +19,7 @@
   const head = document.getElementById("head");
   // Envelopes it carries: reminders and replies that came while away.
   const envelopes = window.AlwaysBotEnvelope.attach(head, (id) => call("open_envelope", { id }));
+  const timers = window.AlwaysBotTimer.attach(head);
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -243,6 +244,9 @@
         break;
       case "done":
         streaming = null;
+        break;
+      case "timers":
+        timers.set(event.timers);
         break;
       case "envelope":
         envelopes.add(event);

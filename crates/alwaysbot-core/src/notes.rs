@@ -433,6 +433,17 @@ pub fn write_inbox(
     write_page(vault, "Inbox", title, text, today)
 }
 
+/// Saves a note the user asked for ("save this as a note") in the vault's
+/// `AlwaysBot/Notes` folder. Returns the note's path.
+pub fn write_note(
+    vault: &Vault,
+    title: &str,
+    text: &str,
+    today: NaiveDate,
+) -> std::io::Result<PathBuf> {
+    write_page(vault, "Notes", title, text, today)
+}
+
 /// A note of its own in `AlwaysBot/<folder>`, named after the day and its
 /// title, never replacing one that is there.
 fn write_page(

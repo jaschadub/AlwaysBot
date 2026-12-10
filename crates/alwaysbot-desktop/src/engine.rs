@@ -223,10 +223,22 @@ pub enum ChatEvent {
         id: String,
         what: String,
     },
+    /// The timers running now, for a countdown; empty when none run.
+    Timers {
+        timers: Vec<Timer>,
+    },
     /// The reply is complete.
     Done,
     /// The user cleared the conversation; the chat panel empties.
     Clear,
+}
+
+/// A running timer: when it rings (seconds since 1970) and what for.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Timer {
+    pub id: u64,
+    pub due: i64,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -477,8 +489,25 @@ fn about_reminders(
     }));
     let mut events = Vec::new();
     match (asked, answered) {
-        (_, Some(Answer::Set { due, text, kind })) | (Some(Asked::Set { due, text, kind }), _) => {
-            set_reminder(paths, store, due, &text, kind, now, &mut events);
+        (
+            _,
+            Some(Answer::Set {
+                due,
+                text,
+                kind,
+                repeat,
+            }),
+        )
+        | (
+            Some(Asked::Set {
+                due,
+                text,
+                kind,
+                repeat,
+            }),
+            _,
+        ) => {
+            set_reminder(paths, store, due, &text, (kind, repeat), now, &mut events);
         }
         (_, Some(Answer::Again { why })) => {
             if let Some(missing @ Missing::When { kind, .. }) = asking {
@@ -532,7 +561,7 @@ fn about_reminders(
             let list: Vec<String> = store
                 .waiting
                 .iter()
-                .map(|r| format!("{} {}", r.text, reminders::when_said(r.due_local(), now)))
+                .map(|r| format!("{} {}", r.text, r.said(now)))
                 .collect();
             let sentence = match list.len() {
                 0 => "You have no reminders.".to_string(),
@@ -572,6 +601,121 @@ fn about_reminders(
     true
 }
 
+/// Answers the small jobs AlwaysBot does without a model ("save this as
+/// a note", "mute until 3"). Returns false when the message is none of
+/// them. `dnd` follows a change at once.
+#[allow(clippy::too_many_arguments)]
+fn about_chores(
+    text: &str,
+    paths: &Paths,
+    config: &Config,
+    memory: &Memory,
+    name: &str,
+    dnd: &mut Option<String>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    use alwaysbot_core::chores::{self, Chore};
+    let now = chrono::Local::now();
+    let Some(chore) = chores::understand(text, now) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: text.to_string(),
+    }));
+    let mut events = Vec::new();
+    let switch = |on: alwaysbot_core::dnd::DndSwitch, events: &mut Vec<ReplyEvent>| match on
+        .save(&paths.dnd())
+    {
+        Ok(()) => true,
+        Err(e) => {
+            events.push(ReplyEvent::Note(format!(
+                "do-not-disturb could not be saved: {e}"
+            )));
+            false
+        }
+    };
+    match chore {
+        Chore::Note { text: words } => {
+            let words = match words {
+                Some(words) => Some(words),
+                // "this": the bot's last answer.
+                None => memory.recent_turns(1).ok().and_then(|turns| {
+                    turns
+                        .into_iter()
+                        .rev()
+                        .find(|t| t.role == alwaysbot_core::memory::Role::Bot)
+                        .map(|t| t.text)
+                }),
+            };
+            let live = config.with_live_changes(&paths.config());
+            match (words, live.memory.vaults.iter().find(|vault| vault.write)) {
+                (None, _) => events.push(ReplyEvent::Sentence(
+                    "There's nothing to save yet. Say \"take a note:\" and the words.".to_string(),
+                )),
+                (Some(_), None) => events.push(ReplyEvent::Sentence(
+                    "I have no notes folder I may write to. Turn on writing for one in settings."
+                        .to_string(),
+                )),
+                (Some(words), Some(vault)) => {
+                    let title = chores::note_title(&words);
+                    match alwaysbot_core::notes::write_note(vault, &title, &words, now.date_naive())
+                    {
+                        Ok(path) => {
+                            events.push(ReplyEvent::Sentence("Saved it as a note.".to_string()));
+                            events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
+                                icon: alwaysbot_core::card::CardIcon::Check,
+                                big: "Saved".to_string(),
+                                small: alwaysbot_core::card::plain(
+                                    &title,
+                                    alwaysbot_core::card::MAX_SMALL,
+                                ),
+                            }));
+                            events.push(ReplyEvent::Note(format!("saved to {}", path.display())));
+                        }
+                        Err(e) => events.push(ReplyEvent::Sentence(format!(
+                            "I couldn't save the note: {e}."
+                        ))),
+                    }
+                }
+            }
+        }
+        Chore::MuteUntil(until) => {
+            let on = alwaysbot_core::dnd::DndSwitch::on(Some(until.with_timezone(&chrono::Utc)));
+            if switch(on, &mut events) {
+                events.push(ReplyEvent::Sentence(format!(
+                    "Okay, quiet until {}.",
+                    until.format("%-I:%M %p")
+                )));
+            }
+        }
+        Chore::Mute => {
+            if switch(alwaysbot_core::dnd::DndSwitch::on(None), &mut events) {
+                events.push(ReplyEvent::Sentence(
+                    "Okay, quiet until you say I can talk again.".to_string(),
+                ));
+            }
+        }
+        Chore::Unmute => {
+            if switch(alwaysbot_core::dnd::DndSwitch::off(), &mut events) {
+                events.push(ReplyEvent::Sentence("I'm back.".to_string()));
+            }
+        }
+        Chore::CannotMute(why) => {
+            events.push(ReplyEvent::Sentence(format!("{}.", capitalized(&why))));
+        }
+    }
+    // The answer is said before do-not-disturb silences the voice.
+    local_reply(name, presence, voice, &events, emit);
+    *dnd = dnd_reason(paths, config);
+    presence.set_dnd(dnd.is_some());
+    if let Some(link) = voice.as_mut() {
+        link.set_dnd(dnd.is_some());
+    }
+    true
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -596,11 +740,11 @@ fn set_reminder(
     store: &mut Reminders,
     due: chrono::DateTime<chrono::Local>,
     text: &str,
-    kind: reminders::Kind,
+    (kind, repeat): (reminders::Kind, Option<reminders::Repeat>),
     now: chrono::DateTime<chrono::Local>,
     events: &mut Vec<ReplyEvent>,
 ) {
-    let reminder = match store.add(due.timestamp(), text) {
+    let reminder = match store.add_with(due.timestamp(), text, kind, repeat) {
         Ok(reminder) => reminder,
         Err(why) => {
             events.push(ReplyEvent::Sentence(format!("I can't: {why}.")));
@@ -613,7 +757,7 @@ fn set_reminder(
         )));
         return;
     }
-    let when = reminders::when_said(due, now);
+    let when = reminder.said(now);
     let named = text != reminders::NO_TEXT;
     let sentence = match (kind, named) {
         (reminders::Kind::Reminder, true) => format!("Okay, I'll remind you {when} to {text}."),
@@ -709,7 +853,7 @@ fn open_envelope(
         what: envelope.kind().to_string(),
     }));
     if let Carried::Reminder(reminder) = envelope.carried {
-        store.remove(reminder.id);
+        store.done(reminder.id, chrono::Local::now().timestamp());
         let mut events = Vec::new();
         if let Err(e) = store.save(&paths.reminders()) {
             events.push(ReplyEvent::Note(format!(
@@ -1223,6 +1367,7 @@ pub async fn run(
     // Reminders that wait, and the envelopes the bot carries.
     let mut store = Reminders::load(&paths.reminders());
     let mut carried: Vec<Envelope> = Vec::new();
+    let mut shown_timers: Vec<Timer> = Vec::new();
     let mut next_reply_envelope = 0u64;
     // When the user last clicked, typed or talked.
     let mut last_touch = 0u64;
@@ -1349,7 +1494,26 @@ pub async fn run(
                     }));
                     deciding = Some(decide(held.id, false));
                 }
+                let held_back =
+                    crate::desk::FULL_SCREEN.load(std::sync::atomic::Ordering::Relaxed);
                 if now.is_multiple_of(TICKS_PER_SECOND) {
+                    let clock = chrono::Local::now().timestamp();
+                    let timers: Vec<Timer> = store
+                        .timers(clock)
+                        .map(|r| Timer {
+                            id: r.id,
+                            due: r.due,
+                            text: r.text.clone(),
+                        })
+                        .collect();
+                    if timers != shown_timers {
+                        emit(Update::Chat(ChatEvent::Timers {
+                            timers: timers.clone(),
+                        }));
+                        shown_timers = timers;
+                    }
+                }
+                if now.is_multiple_of(TICKS_PER_SECOND) && !held_back {
                     let clock = chrono::Local::now().timestamp();
                     let fresh: Vec<Reminder> = store
                         .due(clock)
@@ -1621,7 +1785,7 @@ pub async fn run(
                         listened_on = 0;
                         let text = text.trim().to_string();
                         if holding.is_none()
-                            && about_reminders(
+                            && (about_reminders(
                                 &text,
                                 paths,
                                 &name,
@@ -1630,7 +1794,17 @@ pub async fn run(
                                 &mut presence,
                                 &mut voice,
                                 &mut emit,
-                            )
+                            ) || about_chores(
+                                &text,
+                                paths,
+                                config,
+                                memory,
+                                &name,
+                                &mut dnd,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            ))
                         {
                             continue;
                         }
@@ -1968,7 +2142,7 @@ pub async fn run(
                     }
                     if command.is_none()
                         && holding.is_none()
-                        && about_reminders(
+                        && (about_reminders(
                             &text,
                             paths,
                             &name,
@@ -1977,7 +2151,17 @@ pub async fn run(
                             &mut presence,
                             &mut voice,
                             &mut emit,
-                        )
+                        ) || about_chores(
+                            &text,
+                            paths,
+                            config,
+                            memory,
+                            &name,
+                            &mut dnd,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        ))
                     {
                         continue;
                     }

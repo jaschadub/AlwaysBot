@@ -781,6 +781,7 @@ impl Roaming {
         self.scene.windows = sighting.windows;
         self.scene.sees_windows = true;
         self.scene.fullscreen = sighting.fullscreen;
+        desk::FULL_SCREEN.store(sighting.fullscreen, std::sync::atomic::Ordering::Relaxed);
         self.scene.floor_margin = sighting.floor_margin;
         if let Some((width, height)) = sighting.screen {
             self.scene.width = width;
