@@ -687,6 +687,14 @@
     return `Added ${date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" })}.`;
   }
 
+  // The store's own numbers, from its list: votes people left on the
+  // store's GitHub page and the maintainers' picks. AlwaysBot only shows them.
+  function storeStanding(item) {
+    const votes = item.popularity === 1 ? "1 vote" : `${item.popularity} votes`;
+    if (item.featured != null) return item.popularity > 0 ? `Featured, ${votes}.` : "Featured.";
+    return item.popularity > 0 ? `${votes[0].toUpperCase()}${votes.slice(1)}.` : "";
+  }
+
   function storeItem(item) {
     const li = document.createElement("li");
     li.className = "store-item";
@@ -702,7 +710,9 @@
     about.textContent = item.description;
     const by = document.createElement("p");
     by.className = "hint";
-    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)}`.trim();
+    by.textContent = `By ${item.author}, ${item.license}, ${item.size}. ${addedOn(item.added)} ${storeStanding(item)}`
+      .replace(/\s+/g, " ")
+      .trim();
     const actions = document.createElement("div");
     actions.className = "actions";
     actions.append(
@@ -772,6 +782,9 @@
     });
     const byName = (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
     if (storeSort.value === "name") return found.sort(byName);
+    // Featured first, then the most votes; the order comes worked out
+    // with the list.
+    if (storeSort.value === "popular") return found.sort((a, b) => a.popular - b.popular);
     // Newest first; packs without a day go last, by name.
     return found.sort((a, b) => (b.added ?? "").localeCompare(a.added ?? "") || byName(a, b));
   }

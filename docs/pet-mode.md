@@ -352,11 +352,12 @@ Characters other people made are in the
 [character store](https://characters.alwaysbot.org/), where you can see them
 move. To add one, press **Get more characters…** in the settings window's
 Pet tab, then **Show** to try one in the preview and **Add** to keep it. The
-list shows six at a time, newest first or from A to Z, and **Find** narrows
-it by name or description. Or from a terminal:
+list shows six at a time, newest first, popular first or from A to Z, and
+**Find** narrows it by name or description. Or from a terminal:
 
 ```sh
 alwaysbot character browse           # what the store has
+alwaysbot character browse --sort popular
 alwaysbot character add <name>       # shows who made it, asks, then adds it
 alwaysbot character add <name> --use # and makes it the pet
 alwaysbot character remove <name>    # removes one that came from the store
@@ -371,6 +372,15 @@ and the character passes the same checks as one you make yourself before it
 is written to your characters folder. A character of your own with the same
 name is never replaced, and `remove` touches only characters that came from
 the store.
+
+"Popular" puts the store maintainers' featured picks first, then the
+characters with the most votes. A vote is a thumbs-up on the character's
+vote issue on GitHub, linked from its card in the
+[gallery](https://characters.alwaysbot.org/); the store's own workflow counts
+them once a day and writes the numbers into its list
+([how votes work](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md#votes-and-the-popular-order)).
+AlwaysBot only reads those numbers from the list it already downloads; it
+never counts, sends or reports which characters you add.
 
 <p align="center">
   <img src="images/pet-poses.png" width="900" alt="The robot in the dark look, Ferris in the light look and the kitten in the dark look, each standing, walking, falling, climbing, sitting, sleeping, being held and performing">

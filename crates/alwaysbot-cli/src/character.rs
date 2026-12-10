@@ -200,13 +200,30 @@ fn describe(entry: &Entry) {
     if let Some(source) = &entry.source {
         println!("    art from {source}");
     }
+    match (entry.featured, entry.popularity) {
+        (Some(_), 0) => println!("    featured"),
+        (Some(_), votes) => println!("    featured, {}", votes_text(votes)),
+        (None, 0) => {}
+        (None, votes) => println!("    {}", votes_text(votes)),
+    }
 }
 
-/// Lists what the store has, marking what is already added.
-pub async fn browse(paths: &Paths) -> Result<()> {
+fn votes_text(votes: u64) -> String {
+    if votes == 1 {
+        "1 vote".into()
+    } else {
+        format!("{votes} votes")
+    }
+}
+
+/// Lists what the store has in the order asked for (`newest`, `name` or
+/// `popular`), marking what is already added.
+pub async fn browse(paths: &Paths, order: &str) -> Result<()> {
+    let order = store::Order::parse(order).ok_or_else(|| anyhow!("unknown order {order:?}"))?;
     let client = StoreClient::new().map_err(|error| anyhow!(error))?;
     println!("Asking the character store at {}", client.base());
-    let index = client.index().await.map_err(|error| anyhow!(error))?;
+    let mut index = client.index().await.map_err(|error| anyhow!(error))?;
+    store::sort(&mut index.packs, order);
     let added = store::installed(paths);
     if index.packs.is_empty() {
         println!("The store has no characters yet.");

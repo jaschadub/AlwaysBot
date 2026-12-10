@@ -242,7 +242,12 @@ enum CharacterAction {
     /// Print the folder for your own character packs
     Folder,
     /// List the characters in the character store (goes online)
-    Browse,
+    Browse {
+        /// The order: newest, name or popular (featured first, then the
+        /// most votes on the store's GitHub page)
+        #[arg(long, default_value = "newest", value_parser = ["newest", "name", "popular"])]
+        sort: String,
+    },
     /// Add a character from the character store (goes online)
     Add {
         /// The pack's name, as `character browse` shows it
@@ -1263,7 +1268,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 character::choose(&paths, &mut config, &name)?;
             }
             CharacterAction::Folder => character::folder(&paths)?,
-            CharacterAction::Browse => character::browse(&paths).await?,
+            CharacterAction::Browse { sort } => character::browse(&paths, &sort).await?,
             CharacterAction::Add { id, yes, choose } => {
                 let mut config = config;
                 if !character::add(&paths, &mut config, &id, yes, choose).await? {
