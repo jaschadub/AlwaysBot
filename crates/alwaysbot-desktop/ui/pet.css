@@ -2243,10 +2243,11 @@ body.pet-page {
 #pet .cue.blush span:nth-child(2) {
   right: 8%;
 }
-/* Held up beside its face: on a pack whose face sits inside a wider body
-   (the Orb in its ring) it is in front of the body, by the face. */
+/* Held up beside its face, clear of it even at the end of its swing: on
+   a pack whose face sits inside a wider body (the Orb in its ring) it is
+   in front of the body, by the face. */
 #pet .cue.fan {
-  left: calc(var(--face-left, 0px) - 26px);
+  left: calc(var(--face-left, 0px) - 38px);
   top: calc(var(--face-mid, 30px) - 10px);
   width: 30px;
   height: 30px;
