@@ -1919,17 +1919,19 @@ body.pet-page {
    cheeks flush, and it fans itself with a paper fan. Close to full it sits
    panting instead, sweating more, and once the load is gone it wipes its
    brow with a cloth. */
+/* At its temples, a little in from the sides of its face, below where
+   ears sit. */
 #pet .cue.sweat {
-  top: calc(var(--face-top, 0px) + 2px);
+  top: calc(var(--face-top, 0px) + var(--face-height, 52px) * 0.22);
   width: 8px;
   height: 26px;
   filter: none;
 }
 #pet .cue.sweat.left {
-  left: calc(var(--face-left, 0px) - 6px);
+  left: calc(var(--face-left, 0px) + var(--face-width, 76px) * 0.03);
 }
 #pet .cue.sweat.right {
-  left: calc(var(--face-left, 0px) + var(--face-width, 76px) - 2px);
+  left: calc(var(--face-left, 0px) + var(--face-width, 76px) * 0.97 - 8px);
 }
 #pet:is(.strain-hot, .strain-extreme, .strain-relief) .cue.sweat {
   display: block;
@@ -2048,6 +2050,27 @@ body.pet-page {
   height: 15px;
   border-radius: 2px;
   background: #8a5a2b;
+}
+/* In a hand: the arm comes up beside the face and fans; the fan sticks
+   out from the hand along the arm. */
+#pet .cue.fan.in-hand {
+  left: calc(50% - 15px);
+  top: calc(100% - 30px);
+  rotate: 180deg;
+}
+#pet.strain-hot:not(.act-sleep) .cue.fan.in-hand {
+  animation: none;
+}
+#pet.strain-hot:not(.act-sleep) .part.arm.holds-fan {
+  animation: fan-arm 0.3s ease-in-out infinite alternate;
+}
+@keyframes fan-arm {
+  from {
+    transform: rotate(150deg);
+  }
+  to {
+    transform: rotate(118deg);
+  }
 }
 @keyframes fan-wave {
   from {

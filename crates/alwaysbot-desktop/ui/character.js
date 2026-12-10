@@ -117,7 +117,6 @@
     else pet.style.removeProperty("--eye");
     if (area.mouth) pet.style.setProperty("--mouth", area.mouth);
     else pet.style.removeProperty("--mouth");
-    placeCues(pet, spec);
     if (float) {
       pet.style.setProperty("--float-bob", px(float.bob));
       pet.style.setProperty("--float-seconds", `${float.seconds}s`);
@@ -126,6 +125,8 @@
       pet.style.removeProperty("--float-seconds");
     }
     pet.prepend(rig);
+    // After the body is in place: the fan goes into a hand.
+    placeCues(pet, spec);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
     if (!spec.mirror) classes.push("no-mirror");
@@ -208,6 +209,16 @@
     stick.className = "stick";
     fan.append(leaf, stick);
     add("cloth", 1);
+    // A pack with arms holds the fan in the hand of its left arm, which
+    // fans it; one without (the Orb, a crab's claws) has it waving by its
+    // face on its own.
+    const arm =
+      pet.querySelector(".rig .part.arm.left") ?? pet.querySelector(".rig .part.arm");
+    if (arm) {
+      arm.classList.add("holds-fan");
+      fan.classList.add("in-hand");
+      arm.append(fan);
+    }
   }
 
   // Acts where the pet is up and moving about. A bot that has been left alone
