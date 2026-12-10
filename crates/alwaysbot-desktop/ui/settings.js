@@ -51,6 +51,7 @@
     "pet_surprises",
     "pet_stunts",
     "pet_puff",
+    "pet_sweat",
     "pet_music",
     "pet_video",
     "info_sheet",

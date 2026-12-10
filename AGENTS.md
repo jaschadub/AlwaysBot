@@ -435,7 +435,17 @@ Check current model listings before changing the default; they move fast.
   built-in test and the store's index refuse packs without them); a user's
   own pack still loads without. Besides, `placeCues` in `ui/character.js`
   draws AlwaysBot's own signs for every pack (sound arcs while listening,
-  dots while working; `pet.css` shows them by mood).
+  dots while working; `pet.css` shows them by mood). `placeEggs` adds the
+  props for the pet's surprises the same way (dizzy stars, the smudge of
+  a knock on the glass, sweat drops, flushed cheeks, a fan and a cloth),
+  shown by `act-*` and `strain-*` classes, so no pack needs anything for
+  them.
+- Sweating under load: `alwaysbot-core/src/strain.rs` turns totals from
+  `/proc/stat` and `/proc/meminfo` into a `Strain` with a 30 s delay and a
+  band either side (`LoadWatch`); `pet.rs` reads the two files every 5 s
+  while `bot.pet_sweat` is on and calls `Pet::set_strain`. Only totals,
+  never process names; nothing is stored or sent. Shaking while carried is
+  `roam::Shake`, fed the carried pointer's places in `pet.rs`.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and

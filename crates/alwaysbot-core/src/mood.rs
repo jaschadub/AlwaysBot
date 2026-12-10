@@ -94,16 +94,27 @@ pub enum Trick {
     /// The pet's rope stunt. Only an easter egg asks for it: the brain is
     /// not offered it, so it stays a surprise.
     Swing,
+    /// The pet wobbles about with swirly eyes, as when shaken. Easter egg
+    /// only, like the swing.
+    Dizzy,
+    /// The pet knocks on the screen's glass with its head. Easter egg only.
+    Knock,
+    /// The pet shows how it sweats when the computer works hard. Easter
+    /// egg only.
+    Sweat,
 }
 
 impl Trick {
-    pub const ALL: [Trick; 6] = [
+    pub const ALL: [Trick; 9] = [
         Trick::Spin,
         Trick::Wiggle,
         Trick::Wink,
         Trick::Dance,
         Trick::Bounce,
         Trick::Swing,
+        Trick::Dizzy,
+        Trick::Knock,
+        Trick::Sweat,
     ];
 
     /// The tricks a brain may ask for.
@@ -123,6 +134,9 @@ impl Trick {
             Trick::Dance => "dance",
             Trick::Bounce => "bounce",
             Trick::Swing => "swing",
+            Trick::Dizzy => "dizzy",
+            Trick::Knock => "knock",
+            Trick::Sweat => "sweat",
         }
     }
 }

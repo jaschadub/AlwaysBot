@@ -376,8 +376,14 @@ body {
   animation: wiggle 0.4s ease-in-out 6;
 }
 #face.trick-bounce,
-#face.trick-swing {
+#face.trick-swing,
+#face.trick-knock,
+#face.trick-sweat {
   animation: bounce 0.6s ease-in-out 4;
+}
+/* Where there is no pet to wobble: a woozy sway. */
+#face.trick-dizzy {
+  animation: wiggle 0.8s ease-in-out 3;
 }
 #face.trick-dance {
   animation: dance 0.8s ease-in-out 3;

@@ -37,6 +37,7 @@ pub mod saved;
 pub mod state;
 pub mod states;
 pub mod store;
+pub mod strain;
 pub mod symbiont_env;
 pub mod timing;
 pub mod unfinished;

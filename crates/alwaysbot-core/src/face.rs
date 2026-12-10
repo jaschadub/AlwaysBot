@@ -156,6 +156,15 @@ fn motion(trick: Option<(Trick, u32)>, mood: Mood, tick: u64) -> Motion {
         Trick::Spin => {
             motion.eye_width = [5, 3, 1, 3][(at / 2 % 4) as usize];
         }
+        // Where there is no pet: the face sways and its eyes go round.
+        Trick::Dizzy => {
+            motion.dx = [-1, 0, 1, 0][(at / 2 % 4) as usize];
+            motion.eye_width = [5, 3, 1, 3][(at / 3 % 4) as usize];
+        }
+        // Up close to the glass: a nod for each bonk.
+        Trick::Knock => {
+            motion.dy = if at % 6 < 2 { 1 } else { 0 };
+        }
         Trick::Wiggle => {
             motion.dx = [0, 2, 0, -2][(at / 2 % 4) as usize];
         }
@@ -167,7 +176,7 @@ fn motion(trick: Option<(Trick, u32)>, mood: Mood, tick: u64) -> Motion {
             motion.dy = [0, -1, 0, -1][(at / 3 % 4) as usize];
         }
         // Where there is no pet to swing, a bounce.
-        Trick::Bounce | Trick::Swing => {
+        Trick::Bounce | Trick::Swing | Trick::Sweat => {
             motion.dy = [0, -1, 0, 1][(at / 2 % 4) as usize];
         }
     }

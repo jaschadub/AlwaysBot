@@ -117,7 +117,6 @@
     else pet.style.removeProperty("--eye");
     if (area.mouth) pet.style.setProperty("--mouth", area.mouth);
     else pet.style.removeProperty("--mouth");
-    placeCues(pet, spec);
     if (float) {
       pet.style.setProperty("--float-bob", px(float.bob));
       pet.style.setProperty("--float-seconds", `${float.seconds}s`);
@@ -126,6 +125,8 @@
       pet.style.removeProperty("--float-seconds");
     }
     pet.prepend(rig);
+    // After the body is in place: the fan goes into a hand.
+    placeCues(pet, spec);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
     if (!spec.mirror) classes.push("no-mirror");
@@ -151,15 +152,20 @@
     // Where the face is in the pet's box: its part's place plus every
     // parent's.
     let top = spec.face.y;
+    let left = spec.face.x;
     let name = spec.face.part;
     while (name) {
       const part = spec.parts.find((p) => p.name === name);
       if (!part) break;
       top += part.y;
+      left += part.x;
       name = part.parent;
     }
     pet.style.setProperty("--face-mid", px(top + spec.face.height / 2));
     pet.style.setProperty("--face-top", px(top));
+    pet.style.setProperty("--face-left", px(left));
+    pet.style.setProperty("--face-width", px(spec.face.width));
+    pet.style.setProperty("--face-height", px(spec.face.height));
     for (const side of ["left", "right"]) {
       const hear = document.createElement("div");
       hear.className = `cue hear ${side}`;
@@ -172,6 +178,47 @@
     busy.setAttribute("aria-hidden", "true");
     for (let i = 0; i < 3; i++) busy.append(document.createElement("span"));
     pet.append(busy);
+    placeEggs(pet);
+  }
+
+  // The props AlwaysBot draws for the pet's surprises, the same for every
+  // pack, so a character with small hands or none (the Orb) shows them as
+  // well as the robot: stars circling its head while it is dizzy, the
+  // smudge its head leaves on the glass when it knocks, and, while the
+  // computer works hard, sweat drops, flushed cheeks, a paper fan and the
+  // cloth it wipes its brow with afterward (pet.css shows them by act and
+  // by strain-* class).
+  function placeEggs(pet) {
+    const add = (className, spans) => {
+      const element = document.createElement("div");
+      element.className = `cue ${className}`;
+      element.setAttribute("aria-hidden", "true");
+      for (let i = 0; i < spans; i++) element.append(document.createElement("span"));
+      pet.append(element);
+      return element;
+    };
+    add("stars", 3);
+    add("smudge", 2);
+    add("sweat left", 2);
+    add("sweat right", 2);
+    add("blush", 2);
+    const fan = add("fan", 0);
+    const leaf = document.createElement("span");
+    leaf.className = "leaf";
+    const stick = document.createElement("span");
+    stick.className = "stick";
+    fan.append(leaf, stick);
+    add("cloth", 1);
+    // A pack with arms holds the fan in the hand of its left arm, which
+    // fans it; one without (the Orb, a crab's claws) has it waving by its
+    // face on its own.
+    const arm =
+      pet.querySelector(".rig .part.arm.left") ?? pet.querySelector(".rig .part.arm");
+    if (arm) {
+      arm.classList.add("holds-fan");
+      fan.classList.add("in-hand");
+      arm.append(fan);
+    }
   }
 
   // Acts where the pet is up and moving about. A bot that has been left alone

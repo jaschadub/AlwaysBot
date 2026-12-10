@@ -93,6 +93,9 @@ pub struct Settings {
     /// The pet comes and goes in a puff of smoke.
     #[serde(default = "on")]
     pub pet_puff: bool,
+    /// The pet sweats while the computer works hard.
+    #[serde(default = "on")]
+    pub pet_sweat: bool,
     /// The pet dances now and then while music plays.
     #[serde(default = "on")]
     pub pet_music: bool,
@@ -778,6 +781,7 @@ impl Settings {
             pet_surprises: config.bot.pet_surprises,
             pet_stunts: config.bot.pet_stunts,
             pet_puff: config.bot.pet_puff,
+            pet_sweat: config.bot.pet_sweat,
             pet_music: config.bot.pet_music,
             pet_video: config.bot.pet_video,
             info_sheet: config.bot.info_sheet,
@@ -892,6 +896,7 @@ impl Settings {
         next.bot.pet_surprises = self.pet_surprises;
         next.bot.pet_stunts = self.pet_stunts;
         next.bot.pet_puff = self.pet_puff;
+        next.bot.pet_sweat = self.pet_sweat;
         next.bot.pet_music = self.pet_music;
         next.bot.pet_video = self.pet_video;
         next.bot.info_sheet = self.info_sheet;
@@ -959,6 +964,10 @@ mod tests {
         settings.pet_stunts = false;
         settings.apply(&mut config).unwrap();
         assert!(!config.bot.pet_stunts && config.bot.pet_surprises);
+        assert!(settings.pet_sweat);
+        settings.pet_sweat = false;
+        settings.apply(&mut config).unwrap();
+        assert!(!config.bot.pet_sweat && config.bot.pet_surprises);
     }
 
     #[test]
