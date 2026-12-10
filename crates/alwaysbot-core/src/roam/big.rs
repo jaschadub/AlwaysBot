@@ -22,6 +22,10 @@ pub(super) const VISIT_ODDS: [u32; 5] = [0, 1, 2, 3, 4];
 /// How long it hangs before it pulls itself up or drops, in steps.
 const HANG_STEPS: (u32, u32) = (2 * STEPS_PER_SECOND, 4 * STEPS_PER_SECOND);
 const PULL_UP_STEPS: u32 = STEPS_PER_SECOND * 7 / 10;
+/// How far below the edge its feet are while it hangs, in its heights:
+/// the top of its head a little under the edge, its hands (drawn by the
+/// page) reaching up over it.
+const HANG_DROP: f64 = 1.45;
 /// Of a hop, the shortest; a higher step takes longer.
 const HOP_STEPS: f64 = 0.45 * STEPS_PER_SECOND as f64;
 const PLANT_STEPS: u32 = STEPS_PER_SECOND * 6 / 5;
@@ -287,6 +291,8 @@ pub(super) struct Leftover {
 /// - `balloon`: the end of the string in the pet's hand, then the middle of
 ///   the balloon. `size` is its radius; `t` how far it is blown up, `u`
 ///   how far it has burst, 0 while whole.
+/// - `grip`: the pet's hands over the edge it hangs from, then the top of
+///   its head. `size` is the pet's width, `angle` how far it swings.
 /// - `flag`: the foot of its pole. `size` is the pole's height, `t` how far
 ///   up the flag is.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -496,7 +502,8 @@ impl Pet {
             self.act = Act::Attend;
             return;
         }
-        let speed = WALK_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
+        // Eager: a brisk walk to where it starts.
+        let speed = 1.5 * WALK_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
         let gap = to - self.x;
         if gap.abs() > speed {
             self.facing = gap.signum();
@@ -562,8 +569,8 @@ impl Pet {
 
     fn room_to_hang(&self, ledge: Ledge, side: f64, ledges: &[Ledge], scene: &Scene) -> bool {
         let edge = if side > 0.0 { ledge.to } else { ledge.from };
-        let body = edge + side * 0.3 * self.size.width;
-        let below = ledge.y + 1.2 * self.size.height;
+        let body = edge + side * 0.55 * self.size.width;
+        let below = ledge.y + HANG_DROP * self.size.height + 0.2 * self.size.height;
         let on_screen =
             body - self.size.width / 2.0 >= 0.0 && body + self.size.width / 2.0 <= scene.width;
         let clear = !ledges
@@ -603,12 +610,12 @@ impl Pet {
             0.0
         };
         let edge = hang.edge();
-        let hanging_x = edge + hang.side * 0.3 * self.size.width;
+        let hanging_x = edge + hang.side * 0.55 * self.size.width;
         let standing_x = edge - hang.side * 0.5 * self.size.width;
         self.x = hanging_x + (standing_x - hanging_x) * pull;
         // A little lift over the edge on the way up.
         let lift = 0.25 * self.size.height * (std::f64::consts::PI * pull).sin();
-        self.y = hang.ledge.y + 0.95 * self.size.height * (1.0 - pull) - lift;
+        self.y = hang.ledge.y + HANG_DROP * self.size.height * (1.0 - pull) - lift;
     }
 
     fn hang_step(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
@@ -747,7 +754,7 @@ impl Pet {
             b.from < landing - 0.3 * w
         };
         rise >= (0.25 * h).max(20.0)
-            && rise <= 2.2 * h + 40.0
+            && rise <= (2.2 * h + 40.0).max(240.0)
             && b.to - b.from >= 0.8 * w
             && onward
             && (landing - takeoff).abs() <= 2.5 * w
@@ -1304,7 +1311,7 @@ impl Pet {
         let pick = self.between(0, self.guests.len() as u32 - 1) as usize;
         let guest = self.guests[pick].clone();
         let (w, gw) = (self.size.width, guest.size.width);
-        let gap = 0.5 * w + 0.5 * gw + 0.25 * w.max(gw);
+        let gap = 0.5 * w + 0.5 * gw + 0.45 * w.max(gw);
         // From the nearer side, if there is room to meet there.
         let nearer = if self.x < scene.width / 2.0 {
             -1.0
@@ -1479,12 +1486,34 @@ impl Pet {
 
     pub(super) fn props(&self) -> Vec<PropView> {
         let mut props = Vec::new();
+        if let Some(hang) = self
+            .hang
+            .filter(|_| matches!(self.act, Act::Hang | Act::PullUp))
+        {
+            // Its hands over the edge, and arms down to the top of its head.
+            let grip = (
+                hang.edge() - hang.side * 0.08 * self.size.width,
+                hang.ledge.y,
+            );
+            props.push(PropView {
+                kind: "grip",
+                phase: self.act.name(),
+                points: vec![point(grip), point((self.x, self.y - self.size.height))],
+                size: self.size.width.round() as i32,
+                angle: f64::from(self.big_tilt()) as f32,
+                facing: facing(hang.side),
+                t: 1.0,
+                u: 0.0,
+                fade: 1.0,
+                scale: (self.size.height / Size::ROBOT.height) as f32,
+            });
+        }
         if let Some(flag) = self.flag {
             props.push(PropView {
                 kind: "flag",
                 phase: "up",
                 points: vec![point((flag.x, flag.y))],
-                size: (0.75 * self.size.height).round() as i32,
+                size: (0.8 * self.size.height.max(0.8 * self.size.width)).round() as i32,
                 angle: 0.0,
                 facing: facing(self.facing),
                 t: flag.raised as f32,
@@ -1666,7 +1695,7 @@ mod tests {
             assert!(acts.contains(&"hang"), "{acts:?}");
             let hanging = views.iter().find(|v| v.act == "hang").unwrap();
             // Below the top it hangs from, off its end.
-            assert!(hanging.y > 500 && hanging.y < 620, "{hanging:?}");
+            assert!(hanging.y > 620 && hanging.y < 680, "{hanging:?}");
             assert!(hanging.x < 400 || hanging.x > 1100, "{hanging:?}");
             if acts.contains(&"pullup") {
                 ups += 1;
