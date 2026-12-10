@@ -373,12 +373,21 @@ Check current model listings before changing the default; they move fast.
 
 ## Desktop window notes
 
-- The face window is resizable in name only: its smallest and largest size
+- The face window's size is always pinned: its smallest and largest size
   are both set to the size wanted (`fix_size` in the desktop crate). A GTK
   window marked not resizable ignores later size changes and takes its
   content's natural size, which made the window far too large on Wayland.
+  The user resizes it from the page (`ui/resize.js`, a corner handle and
+  Ctrl+wheel), never through the desktop's own resizing: with the chat
+  closed the face scales by zooming the page (`set_zoom`, so it is drawn
+  afresh and stays sharp; the layout stays 240 by 250 page units), with the
+  chat open the window takes any size. `face_size.rs` holds the sizes,
+  bounds and the `face-size` file; `FaceWindow` in main.rs applies them.
 - `set_click_areas` sets the GTK input shape from the page's visible parts,
-  so the see-through area lets clicks through.
+  so the see-through area lets clicks through. The page measures in its
+  own units; Rust multiplies by the zoom and sets the shape again whenever
+  the zoom changes, and while the size is dragged the whole window takes
+  the pointer.
 - `theme.rs` reads light or dark from `org.gnome.desktop.interface` through
   GIO, follows changes, and the pages get it through `ui/theme.js`
   (`data-theme` on the root; light styles at the end of each style sheet).
