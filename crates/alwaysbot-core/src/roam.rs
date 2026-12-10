@@ -1068,7 +1068,7 @@ impl Pet {
         }
         match self.act {
             Act::Fall => self.fall(&ledges, scene),
-            Act::Climb => self.climb(&ledges, scene),
+            Act::Climb => self.climb(&ledges, scene, mind),
             Act::Thrown => self.fly(&ledges, scene),
             Act::Smack | Act::Slide => self.against_the_side(&ledges, scene),
             Act::Parachute => self.float(&ledges, scene),
@@ -1248,8 +1248,14 @@ impl Pet {
         self.dazed = DAZED_STEPS;
     }
 
-    fn climb(&mut self, ledges: &[Ledge], scene: &Scene) {
-        self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
+    /// Climbing up the side of a window or of the screen. While the user
+    /// talks with it (its chat is open, or it is listening or answering)
+    /// it holds on where it is and goes on once they are done.
+    fn climb(&mut self, ledges: &[Ledge], scene: &Scene, mind: Mind) {
+        let holding_on = mind == Mind::Attending;
+        if !holding_on {
+            self.y -= CLIMB_SPEED * self.repertoire.traits.walk_speed * self.scale * STEP;
+        }
         if let Some(goal) = self.goal {
             // Up the side of a window, as long as it is still there.
             let Some(top) = ledges
@@ -1268,6 +1274,9 @@ impl Pet {
                 self.act = Act::Land;
                 self.left = STEPS_PER_SECOND / 2;
             }
+            return;
+        }
+        if holding_on {
             return;
         }
         self.left = self.left.saturating_sub(1);
@@ -1960,6 +1969,38 @@ mod tests {
             }
         }
         assert!(climbs > 3, "climbed {climbs} times");
+    }
+
+    #[test]
+    fn it_holds_on_while_its_chat_is_open_and_climbs_on_after() {
+        let scene = screen(vec![window(1, 600.0, 400.0, 600.0, 680.0)]);
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        let top = scene
+            .ledges(Size::ROBOT)
+            .into_iter()
+            .find(|l| l.window == Some(1))
+            .unwrap();
+        pet.act = Act::Climb;
+        pet.x = 600.0;
+        pet.y = 900.0;
+        pet.goal = Some(top);
+        pet.footing = None;
+        let held = run(&mut pet, &scene, Mind::Attending, 20 * STEPS_PER_SECOND);
+        assert_eq!((held.act, held.x, held.y), ("climb", 600, 900));
+        let on = run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        assert!(on.y < 900);
+
+        // Up the side of the screen too: it does not let go while held up.
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        pet.act = Act::Climb;
+        pet.x = Size::ROBOT.width / 2.0;
+        pet.y = 800.0;
+        pet.footing = None;
+        pet.left = STEPS_PER_SECOND;
+        let held = run(&mut pet, &scene, Mind::Attending, 10 * STEPS_PER_SECOND);
+        assert_eq!((held.act, held.y), ("climb", 800));
     }
 
     #[test]
