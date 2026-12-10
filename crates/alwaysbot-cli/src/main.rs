@@ -1,13 +1,16 @@
 //! The `alwaysbot` command line.
 
 mod ask;
+mod bridge;
 mod character;
 mod chat;
 mod doctor;
 mod echotest;
 mod face;
+mod gog;
 mod hearbench;
 mod lookup;
+mod mcp;
 mod paths;
 mod runtime;
 mod scaffold;
@@ -229,6 +232,23 @@ enum Command {
     Search {
         #[command(subcommand)]
         action: SearchAction,
+    },
+    /// Calendar and mail for a Google account, read through gog
+    Google {
+        #[command(subcommand)]
+        action: gog::GoogleAction,
+    },
+    /// Programs on this computer that speak MCP: add them, turn tools on
+    Mcp {
+        #[command(subcommand)]
+        action: mcp::McpAction,
+    },
+    /// Run AlwaysBot's bridge for calendar, mail and MCP tools (started by
+    /// `alwaysbot symbiont up` when something is turned on)
+    Bridge {
+        /// Stop when this process ends
+        #[arg(long, hide = true)]
+        parent: Option<u32>,
     },
     /// Tool calls that wait for your yes or no: list, allow or deny them
     Approvals {
@@ -1375,7 +1395,10 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                  model are in the project's .env, which both programs read."
             );
         }
-        SymbiontAction::Up => runtime::up(&dir, config).await?,
+        SymbiontAction::Up => {
+            bridge::start_beside_runtime(paths)?;
+            runtime::up(&dir, config).await?
+        }
         SymbiontAction::Permissions { preset: None } => match scaffold::current_preset(&dir) {
             Some(preset) => println!("Permissions: {} ({}).", preset.name(), preset.describe()),
             None if dir.join("symbiont.toml").exists() => println!(
@@ -1553,6 +1576,26 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
         },
         Command::Approvals { action } => approvals(&config, action).await?,
+        Command::Google { action } => {
+            let symbiont = &config.brain.symbiont;
+            let mut reserved: Vec<u16> = [&symbiont.url, &symbiont.api_url]
+                .into_iter()
+                .filter_map(|url| runtime::port_of(url))
+                .collect();
+            // The web helper's port is taken too.
+            reserved.push(config.search.helper_port);
+            gog::command(&paths, &paths.symbiont(), &reserved, action)?
+        }
+        Command::Mcp { action } => {
+            let symbiont = &config.brain.symbiont;
+            let reserved = [
+                symbiont.url.clone(),
+                symbiont.api_url.clone(),
+                config.search.helper_origin(),
+            ];
+            mcp::command(&paths, &paths.symbiont(), &reserved, action)?
+        }
+        Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
             CharacterAction::Check { folder } => {
