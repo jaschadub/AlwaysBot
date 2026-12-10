@@ -11,11 +11,13 @@ mod hearbench;
 mod lookup;
 mod mcp;
 mod paths;
+mod remind;
 mod runtime;
 mod scaffold;
 mod search;
 mod server;
 mod setup;
+mod term;
 mod tools;
 mod voice;
 
@@ -1428,6 +1430,8 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
 }
 
 async fn run(cli: Cli) -> Result<ExitCode> {
+    // Only the desktop app rings reminders: the brain must not say it set one.
+    alwaysbot_core::reminders::set_can_set(false);
     let paths = Paths::discover()?;
     let (config, unknown) = Config::load_reporting(&paths.config())?;
     if !matches!(cli.command, Command::Doctor) {

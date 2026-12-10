@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 use crate::ask::{self, Asker};
 use crate::paths::Paths;
+use crate::term::clean;
 
 /// Who answers tool calls that ask first while a reply is on its way.
 pub struct Asking<'a, S> {
@@ -48,6 +49,10 @@ async fn say(
     asking: &mut Asking<'_, impl Stream<Item = String> + Unpin>,
 ) -> Result<()> {
     let name = &config.bot.name;
+    if let Some(line) = crate::remind::answer_here(text) {
+        println!("{name}: {line}");
+        return Ok(());
+    }
     let started = std::cell::Cell::new(false);
     let mut mood = None;
     let turn = take_turn(brain, memory, config, session, text, |event| match event {
@@ -60,13 +65,13 @@ async fn say(
                 }
                 started.set(true);
             }
-            print!("{sentence} ");
+            print!("{} ", clean(sentence));
             let _ = std::io::stdout().flush();
         }
         // Sources and links: printed on lines of their own.
         ReplyEvent::Shown(line) => {
             println!();
-            print!("  {line}");
+            print!("  {}", clean(line));
             let _ = std::io::stdout().flush();
             started.set(true);
         }
@@ -79,11 +84,11 @@ async fn say(
         | ReplyEvent::Note(_) => {}
         // The terminal has no sheet window: the sheet is printed as it is.
         ReplyEvent::Sheet(title) => {
-            println!("\n  [Info Sheet: {title}]");
+            println!("\n  [Info Sheet: {}]", clean(title));
             started.set(false);
         }
         ReplyEvent::SheetText(text) => {
-            print!("{text}");
+            print!("{}", clean(text));
             let _ = std::io::stdout().flush();
         }
     });
@@ -108,16 +113,20 @@ async fn say(
     }
     for event in &outcome.events {
         match event {
-            ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
+            ReplyEvent::Remember(fact) => println!("  (remembered: {})", clean(fact)),
             // What was really forgotten comes as a note once it is done.
             ReplyEvent::Forget(_) => {}
-            ReplyEvent::Note(text) => println!("  ({text})"),
+            ReplyEvent::Note(text) => println!("  ({})", clean(text)),
             ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
-            ReplyEvent::Card(card) => println!("  [{}]", card.line()),
+            ReplyEvent::Card(card) => println!("  [{}]", clean(&card.line())),
             ReplyEvent::Remind { when, what } => {
-                println!("  (reminders ring only in the desktop app; not set: {when} {what})")
+                println!(
+                    "  (reminders ring only in the desktop app; not set: {} {})",
+                    clean(when),
+                    clean(what)
+                )
             }
-            ReplyEvent::Move(what) => println!("  *{name} does a {what} (in pet mode)*"),
+            ReplyEvent::Move(what) => println!("  *{name} does a {} (in pet mode)*", clean(what)),
             ReplyEvent::Mood(_)
             | ReplyEvent::Sentence(_)
             | ReplyEvent::Shown(_)

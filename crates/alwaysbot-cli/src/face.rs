@@ -32,6 +32,8 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use uuid::Uuid;
 
 use crate::ask::{self, Asker, Found, Settled};
+use crate::term::clean;
+
 use crate::paths::Paths;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 
@@ -147,7 +149,7 @@ impl App {
         self.streaming = false;
         self.transcript.push(Entry {
             who: Who::Note,
-            text,
+            text: clean(&text).into_owned(),
         });
     }
 
@@ -269,13 +271,13 @@ impl App {
             ReplyEvent::Sentence(sentence) => match self.transcript.last_mut() {
                 Some(last) if self.streaming => {
                     last.text.push(' ');
-                    last.text.push_str(sentence);
+                    last.text.push_str(&clean(sentence));
                 }
                 _ => {
                     self.streaming = true;
                     self.transcript.push(Entry {
                         who: Who::Bot,
-                        text: sentence.clone(),
+                        text: clean(sentence).into_owned(),
                     });
                 }
             },
@@ -288,7 +290,7 @@ impl App {
                 self.streaming = false;
                 self.transcript.push(Entry {
                     who: Who::Bot,
-                    text: line.clone(),
+                    text: clean(line).into_owned(),
                 });
             }
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
@@ -308,7 +310,7 @@ impl App {
                 // The sheet is the last thing in a reply: it goes into the
                 // entry its title opened.
                 if let Some(last) = self.transcript.last_mut() {
-                    last.text.push_str(text);
+                    last.text.push_str(&clean(text));
                 }
             }
             ReplyEvent::Move(what) => self.note(format!("{} does a {what}", self.name)),
@@ -758,6 +760,12 @@ where
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
+            // Reminders ring only in the desktop app: asking for one is
+            // answered here.
+            if let Some(line) = crate::remind::answer_here(&text) {
+                let _ = sink.send(ReplyEvent::Sentence(line));
+                return Ok(None);
+            }
             // A vault connected or a model chosen while the face runs
             // counts from now on.
             let live = config.with_live_changes(&paths.config());

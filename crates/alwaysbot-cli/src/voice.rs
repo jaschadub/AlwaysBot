@@ -142,10 +142,21 @@ impl Session<'_> {
                 return self.core.event(Event::ReplyFailed);
             }
         };
-        println!("you: {text}");
+        println!("you: {}", crate::term::clean(&text));
 
         let name = &self.config.bot.name;
         let may_speak = self.voiced && self.core.machine().may_speak();
+        // Reminders ring only in the desktop app: asking for one is
+        // answered here.
+        if let Some(line) = crate::remind::answer_here(&text) {
+            println!("{name}: {line}");
+            if may_speak {
+                if let Some(words) = alwaysbot_core::reply::speakable(&line) {
+                    self.speech.say(&words);
+                }
+            }
+            return self.reply_started(may_speak);
+        }
         let speech = &self.speech;
         // A vault connected or a model chosen while listening counts from
         // now on.
@@ -159,26 +170,36 @@ impl Session<'_> {
             &text,
             |event| match event {
                 ReplyEvent::Sentence(sentence) => {
-                    println!("{name}: {sentence}");
+                    println!("{name}: {}", crate::term::clean(sentence));
                     if may_speak {
                         if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
                             speech.say(&words);
                         }
                     }
                 }
-                ReplyEvent::Shown(line) => println!("  {line}"),
+                ReplyEvent::Shown(line) => println!("  {}", crate::term::clean(line)),
                 ReplyEvent::Mood(mood) => println!("  ({mood})"),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
-                ReplyEvent::Move(what) => println!("  *{name} does a {what}*"),
-                ReplyEvent::Remember(fact) => println!("  (remembered: {fact})"),
-                ReplyEvent::Forget(_) => {}
-                ReplyEvent::Note(text) => println!("  ({text})"),
-                ReplyEvent::Card(card) => println!("  [{}]", card.line()),
-                ReplyEvent::Remind { when, what } => {
-                    println!("  (reminders ring only in the desktop app; not set: {when} {what})")
+                ReplyEvent::Move(what) => {
+                    println!("  *{name} does a {}*", crate::term::clean(what))
                 }
-                ReplyEvent::Sheet(title) => println!("  [Info Sheet: {title}]"),
-                ReplyEvent::SheetText(text) => print!("{text}"),
+                ReplyEvent::Remember(fact) => {
+                    println!("  (remembered: {})", crate::term::clean(fact))
+                }
+                ReplyEvent::Forget(_) => {}
+                ReplyEvent::Note(text) => println!("  ({})", crate::term::clean(text)),
+                ReplyEvent::Card(card) => println!("  [{}]", crate::term::clean(&card.line())),
+                ReplyEvent::Remind { when, what } => {
+                    println!(
+                        "  (reminders ring only in the desktop app; not set: {} {})",
+                        crate::term::clean(when),
+                        crate::term::clean(what)
+                    )
+                }
+                ReplyEvent::Sheet(title) => {
+                    println!("  [Info Sheet: {}]", crate::term::clean(title))
+                }
+                ReplyEvent::SheetText(text) => print!("{}", crate::term::clean(text)),
             },
         )
         .await;
@@ -188,15 +209,7 @@ impl Session<'_> {
                 if let Some(origin) = outcome.origin.filter(|o| o.worth_saying()) {
                     println!("  (answered by {})", origin.label());
                 }
-                let mut out = self.core.event(Event::ReplyStarted);
-                if may_speak {
-                    // `SpeechEvent::Idle` ends the reply once it was spoken.
-                    self.speech.finish_reply();
-                    self.core.set_playing(true);
-                } else {
-                    out.extend(self.core.event(Event::ReplyFinished));
-                }
-                out
+                self.reply_started(may_speak)
             }
             Err(e) => {
                 eprintln!("  {name} could not answer: {e}");
@@ -205,6 +218,19 @@ impl Session<'_> {
                 self.core.event(Event::ReplyFailed)
             }
         }
+    }
+
+    /// A reply was given: it ends once spoken, or right away when silent.
+    fn reply_started(&mut self, may_speak: bool) -> Vec<CoreOutput> {
+        let mut out = self.core.event(Event::ReplyStarted);
+        if may_speak {
+            // `SpeechEvent::Idle` ends the reply once it was spoken.
+            self.speech.finish_reply();
+            self.core.set_playing(true);
+        } else {
+            out.extend(self.core.event(Event::ReplyFinished));
+        }
+        out
     }
 
     fn step(&mut self, input: Input) -> Vec<CoreOutput> {
