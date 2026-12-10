@@ -471,6 +471,14 @@ fn mic_test(link: State<'_, Link>) {
     link.tell(Command::MicTest(true));
 }
 
+/// Asks the server typed in the settings window for its models, with the
+/// key variable already saved for the server, if any.
+#[tauri::command]
+async fn server_test(address: String) -> Result<settings::ServerFound, String> {
+    let (_, config) = load_config()?;
+    settings::test_server(&address, &config.brain.server.api_key_env).await
+}
+
 /// Ends the microphone test at once.
 #[tauri::command]
 fn mic_test_stop(link: State<'_, Link>) {
@@ -997,6 +1005,7 @@ fn main() {
             save_settings,
             mic_test,
             mic_test_stop,
+            server_test,
             open_settings,
             setup_scan,
             setup_download,
