@@ -4,6 +4,11 @@
 # starts and ends at rest. Turns are degrees, clockwise for the character
 # facing right. Versions of AlwaysBot from before moves ignore this file.
 
+# Crabs scuttle: a little quicker than the usual walk, and happy to show off.
+[traits]
+walk_speed = 1.25
+show_off = 1.2
+
 # Snip snip: the claws snap shut, again and again.
 [[moves]]
 name = "pinch"
@@ -63,7 +68,7 @@ parts.claw-right = { turn = -48 }
 [[moves]]
 name = "shuffle"
 seconds = 2.4
-moods = ["excited", "happy"]
+moods = ["excited"]
 
 [[moves.poses]]
 at = 0.08
@@ -136,3 +141,47 @@ parts.claw-left = { turn = -25, move = [0, -4] }
 parts.claw-right = { turn = 25, move = [0, -4] }
 parts.leg-left = { turn = 15 }
 parts.leg-right = { turn = -10 }
+
+# Waves hello: one claw goes up high and waves from side to side while the
+# shell leans the other way.
+[[moves]]
+name = "wave"
+seconds = 2.0
+moods = ["happy"]
+
+[[moves.poses]]
+at = 0.14
+ease = "out"
+parts.shell = { turn = -5 }
+parts.claw-right = { turn = 30, move = [0, -10] }
+parts.claw-left = { turn = -8 }
+
+[[moves.poses]]
+at = 0.28
+parts.shell = { turn = -5 }
+parts.claw-right = { turn = 0, move = [0, -10] }
+parts.claw-left = { turn = -8 }
+
+[[moves.poses]]
+at = 0.42
+parts.shell = { turn = -5 }
+parts.claw-right = { turn = 30, move = [0, -10] }
+parts.claw-left = { turn = -8 }
+
+[[moves.poses]]
+at = 0.56
+parts.shell = { turn = -5 }
+parts.claw-right = { turn = 0, move = [0, -10] }
+parts.claw-left = { turn = -8 }
+
+[[moves.poses]]
+at = 0.7
+parts.shell = { turn = -5 }
+parts.claw-right = { turn = 30, move = [0, -10] }
+parts.claw-left = { turn = -8 }
+
+[[moves.poses]]
+at = 0.82
+parts.shell = { turn = -5 }
+parts.claw-right = { turn = 10, move = [0, -6] }
+parts.claw-left = { turn = -8 }

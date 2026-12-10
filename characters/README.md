@@ -7,9 +7,9 @@ one in the settings window or with `alwaysbot character use <name>`.
 
 | Pack | What it is |
 |---|---|
-| `robot` | The original: a screen face on a small metal body. The default. Moves: `boot-up`, `wave`, `scan`. |
-| `ferris` | Ferris the crab, the Rust mascot. Walks sideways. Moves: `pinch`, `shuffle`. |
-| `cat` | A little black kitten with big green eyes. Twitches its ears and swishes its tail. Moves: `pounce`, `stretch`. |
+| `robot` | The original: a screen face on a small metal body. The default. Moves: `boot-up`, `wave`, `scan`, `beep`. |
+| `ferris` | Ferris the crab, the Rust mascot. Walks sideways. Moves: `pinch`, `shuffle`, `wave`. |
+| `cat` | A little black kitten with big green eyes. Twitches its ears and swishes its tail. Moves: `pounce`, `stretch`, `groom`, `tail-chase`. |
 
 ## What a pack is
 

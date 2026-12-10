@@ -4,6 +4,11 @@
 # starts and ends at rest. Turns are degrees, clockwise for the character
 # facing right. Versions of AlwaysBot from before moves ignore this file.
 
+# Walks at the usual pace and shows off a little more often than most.
+[traits]
+walk_speed = 1.0
+show_off = 1.2
+
 # Powers down for a blink, then boots up with a jolt and arms out.
 [[moves]]
 name = "boot-up"
@@ -114,3 +119,43 @@ at = 0.8
 ease = "linear"
 parts.head = { turn = 12, move = [2, 0] }
 parts.antenna = { turn = 4, move = [13, 1] }
+
+# Beep beep: the antenna springs up and twangs side to side, the head bobs
+# with each beep and the arms give a little lift.
+[[moves]]
+name = "beep"
+seconds = 1.3
+
+[[moves.poses]]
+at = 0.12
+ease = "out"
+body = { move = [0, -2] }
+parts.head = { move = [0, -2] }
+parts.antenna = { move = [0, -2], scale = [1, 1.3] }
+parts.arm-left = { turn = 25 }
+parts.arm-right = { turn = -25 }
+
+[[moves.poses]]
+at = 0.3
+parts.head = { move = [0, 1] }
+parts.antenna = { turn = 22, move = [0, 1] }
+parts.arm-left = { turn = 8 }
+parts.arm-right = { turn = -8 }
+
+[[moves.poses]]
+at = 0.48
+ease = "out"
+body = { move = [0, -2] }
+parts.head = { move = [0, -2] }
+parts.antenna = { turn = -22, move = [0, -2], scale = [1, 1.3] }
+parts.arm-left = { turn = 25 }
+parts.arm-right = { turn = -25 }
+
+[[moves.poses]]
+at = 0.66
+parts.head = { move = [0, 1] }
+parts.antenna = { turn = 14, move = [0, 1] }
+
+[[moves.poses]]
+at = 0.82
+parts.antenna = { turn = -6 }

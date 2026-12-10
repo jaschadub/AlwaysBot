@@ -1,89 +1,110 @@
 # How this character shows what the bot is doing. AlwaysBot also draws its
 # own signs beside every character (sound arcs while listening, dots while
-# working); these looks add the character's body language. Versions of
-# AlwaysBot from before state looks ignore this file.
+# working); these looks add the character's body language. Ferris's eyes
+# stay black, so the shape and the beat of each look tell them apart.
+# Versions of AlwaysBot from before state looks ignore this file.
 
+# Listening: the shell tilts in, one claw is raised high to the side of the
+# shell and held there, the other rests low. A slow, calm loop.
 [listening]
-seconds = 1.6
+seconds = 2.0
 
 [[listening.poses]]
 at = 0
-body = { turn = -3 }
-parts.shell = { turn = -8, move = [1, 0] }
-parts.claw-left = { turn = -14 }
-parts.claw-right = { turn = -10 }
+parts.shell = { turn = -10, move = [0, 1] }
+parts.claw-left = { turn = -14, move = [-2, -9] }
+parts.claw-right = { turn = 35, move = [-3, 6] }
 
 [[listening.poses]]
 at = 0.5
-body = { turn = -3 }
-parts.shell = { turn = -11, move = [1, 0] }
-parts.claw-left = { turn = -20 }
-parts.claw-right = { turn = -10 }
+parts.shell = { turn = -12, move = [0, 1] }
+parts.claw-left = { turn = -16, move = [-2, -10] }
+parts.claw-right = { turn = 35, move = [-3, 6] }
 
 [[listening.poses]]
 at = 1
-body = { turn = -3 }
-parts.shell = { turn = -8, move = [1, 0] }
-parts.claw-left = { turn = -14 }
-parts.claw-right = { turn = -10 }
+parts.shell = { turn = -10, move = [0, 1] }
+parts.claw-left = { turn = -14, move = [-2, -9] }
+parts.claw-right = { turn = 35, move = [-3, 6] }
 
+# Speaking: a quick beat. The claws snip open and shut one after the other
+# and the shell bobs with every snip.
 [speaking]
 seconds = 0.6
 
 [[speaking.poses]]
 at = 0
-parts.shell = { turn = 0, move = [0, 0] }
+parts.claw-left = { turn = -28, move = [0, -2] }
 parts.claw-right = { turn = 0 }
-parts.claw-left = { turn = 0 }
+
+[[speaking.poses]]
+at = 0.25
+ease = "out"
+body = { move = [0, -2] }
+parts.shell = { turn = 2, move = [0, -1] }
+parts.claw-left = { turn = 6 }
+parts.claw-right = { turn = 0 }
 
 [[speaking.poses]]
 at = 0.5
+parts.claw-left = { turn = 0 }
+parts.claw-right = { turn = 28, move = [0, -2] }
+
+[[speaking.poses]]
+at = 0.75
 ease = "out"
-body = { move = [0, -1] }
-parts.shell = { turn = 3, move = [0, -2] }
-parts.claw-right = { turn = 14 }
-parts.claw-left = { turn = -10 }
+body = { move = [0, -2] }
+parts.shell = { turn = -2, move = [0, -1] }
+parts.claw-left = { turn = 0 }
+parts.claw-right = { turn = -6 }
 
 [[speaking.poses]]
 at = 1
-parts.shell = { turn = 0, move = [0, 0] }
+parts.claw-left = { turn = -28, move = [0, -2] }
 parts.claw-right = { turn = 0 }
-parts.claw-left = { turn = 0 }
 
+# Working: fidgets while it thinks. The shell tilts the other way from
+# listening, the body rocks, the claws tap down and out to the sides one
+# after the other and the front legs tap along.
 [working]
-seconds = 1.2
+seconds = 1.0
 
 [[working.poses]]
 at = 0
-body = { turn = -1.5 }
-parts.shell = { turn = 7 }
+body = { turn = -2 }
+parts.shell = { turn = 6 }
+parts.claw-left = { turn = -38, move = [2, 5] }
 parts.claw-right = { turn = 0 }
-parts.claw-left = { turn = 20 }
+parts.leg-left = { turn = -14 }
 
 [[working.poses]]
 at = 0.25
 body = { turn = 0 }
-parts.shell = { turn = 8 }
-parts.claw-right = { turn = -20 }
-parts.claw-left = { turn = 0 }
+parts.shell = { turn = 7 }
+parts.claw-left = { turn = -10 }
+parts.claw-right = { turn = 10 }
+parts.leg-left = { turn = 0 }
 
 [[working.poses]]
 at = 0.5
-body = { turn = 1.5 }
-parts.shell = { turn = 9 }
-parts.claw-right = { turn = 0 }
-parts.claw-left = { turn = 20 }
+body = { turn = 2 }
+parts.shell = { turn = 8 }
+parts.claw-left = { turn = 0 }
+parts.claw-right = { turn = 38, move = [-2, 5] }
+parts.leg-right = { turn = 14 }
 
 [[working.poses]]
 at = 0.75
 body = { turn = 0 }
-parts.shell = { turn = 8 }
-parts.claw-right = { turn = -20 }
-parts.claw-left = { turn = 0 }
+parts.shell = { turn = 7 }
+parts.claw-left = { turn = -10 }
+parts.claw-right = { turn = 10 }
+parts.leg-right = { turn = 0 }
 
 [[working.poses]]
 at = 1
-body = { turn = -1.5 }
-parts.shell = { turn = 7 }
+body = { turn = -2 }
+parts.shell = { turn = 6 }
+parts.claw-left = { turn = -38, move = [2, 5] }
 parts.claw-right = { turn = 0 }
-parts.claw-left = { turn = 20 }
+parts.leg-left = { turn = -14 }
