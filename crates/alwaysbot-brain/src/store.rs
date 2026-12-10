@@ -185,6 +185,8 @@ fill = "#336699"
                 }],
                 preview: None,
                 added: None,
+                popularity: 0,
+                featured: None,
             }],
         }
     }
