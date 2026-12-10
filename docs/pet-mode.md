@@ -192,9 +192,12 @@ Two more are yours to set off, and they are separate from each other:
   into a side of the screen, it smacks into it flat, the way the rope swing
   ends, then slides down the side or peels off and drops, and looks dazed
   for a moment once it is down. A gentle throw just bounces off the side.
+  A much harder, sideways flick is a [touch command](#touch-commands)
+  instead: it hides at that side.
 - **Dizzy.** Shake the pet back and forth while you carry it and its eyes
   turn to spirals; once it is down it wobbles about on its feet for a few
-  seconds with little stars going round its head.
+  seconds with little stars going round its head. While the bot answers,
+  talks or listens, the same shake [stops it](#touch-commands) instead.
 - **Knock on the glass.** Once in a long while (at the middle activity
   setting, roughly once a quarter of an hour) it leans up to the
   screen from the inside and bonks the glass with its head, three times.
@@ -230,6 +233,39 @@ let go of drops straight down however fast the mouse moved. How often the
 parachute opens goes with the activity slider; the throw happens every time
 you throw. In do-not-disturb the pet never knocks on the glass and shows no
 sweating; over a full-screen window it keeps out of sight as always.
+
+## Touch commands
+
+You can tell the pet a few things with the mouse instead of words:
+
+| Gesture | What it does |
+| --- | --- |
+| Stroke it: move the pointer back and forth over it, no button down | It glows and sways, purring. Nothing is sent anywhere. |
+| Poke it: a quick click on its body | It opens its newest envelope. With none, it says in the chat what it is doing when it is busy, asleep or in do-not-disturb, and the chat opens as with any click. |
+| Shake it while carrying it, while it answers, talks or listens | Stop, like the stop button: the speech and the reply on its way are cut off. It flinches instead of getting dizzy. With nothing to stop, a shake still makes it dizzy. |
+| Flick it: let go while moving fast sideways (about 1600 pixels a second or more) | It zips to that side of the screen and hides there, peeking out, with do-not-disturb on. |
+| Tuck it in: set it down gently in a bottom corner of the screen | Do-not-disturb on; it curls up and sleeps there. |
+| Drop a file or text on it | It catches it and offers what it can do (see "Hand it things" above). |
+
+The thresholds are set so that ordinary handling does not trigger them: a
+pointer passing over the pet is no stroke (it takes four turns back and
+forth within a couple of seconds), a slow press is an ordinary click, a
+shake needs five quick swings, and an ordinary throw, even one that smacks
+into the side of the screen, is still a throw. Only a flick far faster than
+that hides it, and only a pet set down slowly with its feet in a bottom
+corner, within its own width of the side, is tucked in.
+
+A hidden or tucked-in pet comes out when you pick it up, open its chat,
+talk to it, or turn do-not-disturb off. Do-not-disturb goes off again with
+it, unless it was already on before you put the pet away.
+
+Turn the gestures off with **Touch commands** in Settings (the Pet tab) or
+`pet_gestures = false` under `[bot]`. Then clicks, shakes and throws do what
+they did before.
+
+Pointer input in pet mode is only tested on X11 so far; on Hyprland and
+other Wayland desktops strokes, flicks and corners are untested. Set
+`ALWAYSBOT_PET_DEBUG=1` to see on the terminal what the pet recognizes.
 
 ## Sweating when the computer works hard
 

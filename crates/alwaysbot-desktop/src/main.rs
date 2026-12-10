@@ -443,6 +443,7 @@ fn save_settings(
     let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
+    settings::apply_autostart(settings.autostart)?;
     let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     link.tell(Command::Reload);
@@ -460,6 +461,8 @@ fn save_settings(
         .tell(Input::Extras(pet_extras(&config)));
     app.state::<PetLink>()
         .tell(Input::Magic(config.bot.pet_puff));
+    app.state::<PetLink>()
+        .tell(Input::Gestures(config.bot.pet_gestures));
     Ok(switched)
 }
 
@@ -880,6 +883,8 @@ fn main() {
                 .tell(Input::Extras(pet_extras(&config)));
             app.state::<PetLink>()
                 .tell(Input::Magic(config.bot.pet_puff));
+            app.state::<PetLink>()
+                .tell(Input::Gestures(config.bot.pet_gestures));
 
             let handle = app.handle().clone();
             std::thread::spawn(move || {
@@ -1008,6 +1013,8 @@ fn main() {
             pet::pet_hold_small,
             pet::pet_log,
             pet::pet_carry,
+            pet::pet_hover,
+            pet::pet_poke,
             pet::pet_drop,
             pet::pet_panel,
             pet::pet_ready,

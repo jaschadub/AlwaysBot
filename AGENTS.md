@@ -335,7 +335,9 @@ Check current model listings before changing the default; they move fast.
   manifest (always on for tools that change something, on for all under
   `ask`). `approval.rs` words the question and reads the answer;
   `alwaysbot-brain/src/approvals.rs` talks to the runtime API; the desktop
-  engine polls it while a reply is on its way. Never speak model-chosen text
+  engine polls it while a reply is on its way, and so do the terminal face
+  and `alwaysbot chat` (`alwaysbot-cli/src/ask.rs`, `Asker`; the rules
+  themselves are `approval::first_step` and `approval::keep`). Never speak model-chosen text
   in the question, and never let a tool reach the runtime's own ports.
 - First start (`alwaysbot-brain/src/discover.rs`, desktop `setup.rs` and
   `ui/setup.*`, CLI `setup.rs`): with no configuration file the desktop
@@ -393,6 +395,12 @@ Check current model listings before changing the default; they move fast.
   --talk` and friends reach the running face, and a second start shows the
   first. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
+- Start at login (`alwaysbot-core/src/autostart.rs`): an opt-in XDG
+  autostart entry written and removed by the settings switch and
+  `alwaysbot autostart on|off|status`. It starts `$APPIMAGE` when set, the
+  bare program name when that is what `PATH` finds, else the full path; a
+  mark line keeps hand-made entries from being replaced or removed.
+  Hyprland and Sway ignore these entries (`exec-once`, documented).
 - Audio device probing runs with the process's error output switched off
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from
@@ -446,6 +454,16 @@ Check current model listings before changing the default; they move fast.
   while `bot.pet_sweat` is on and calls `Pet::set_strain`. Only totals,
   never process names; nothing is stored or sent. Shaking while carried is
   `roam::Shake`, fed the carried pointer's places in `pet.rs`.
+- Touch commands (`alwaysbot-core/src/touch.rs`, `bot.pet_gestures`): the
+  page only reports hover places (`pet_hover`) and click lengths
+  (`pet_poke`); `pet.rs` (`Roaming`) recognizes strokes, pokes, flicks
+  (`touch::flick`, far faster than an ordinary throw, which keeps its
+  splat) and corner tucks (`touch::tuck`), and turns a shake into
+  `Command::Cancel` while the bot is busy (dizzy otherwise). Putting the pet
+  away (`roam::Parked`, `Pet::flick`/`tuck`) sends `Command::Dnd(true)`,
+  and pulling it out `Dnd(false)` unless do-not-disturb was already on; a
+  poke is `Command::Poke` (newest envelope, else `touch::poke_note`).
+  Pointer input is untested on Wayland.
 - Characters: the pet's body comes from a character pack
   (`alwaysbot-core/src/character.rs` reads and checks it; `ui/character.js`
   builds it from plain data). Parts are boxes with a role class, and
@@ -504,9 +522,8 @@ a local speech server next to Piper, interrupting by wake word, button,
 hotkey and by talking over the bot with echo canceling, signed Linux
 packages, the clock in every prompt, weather and user-added web APIs as
 narrowly scoped Symbiont tools, permissions presets with "ask first"
-approval (desktop face and `alwaysbot approvals`), tools that change things
+approval (desktop face, terminal face, `alwaysbot chat` and `alwaysbot approvals`), tools that change things
 behind that approval, and the voice loop itself (all voice is little tested
 on real hardware).
 
-Next: coding agents as Symbiont managed agents, asking first in the terminal
-face, more tools for local services.
+Next: coding agents as Symbiont managed agents, more tools for local services.

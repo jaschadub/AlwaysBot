@@ -41,6 +41,15 @@
             Summaries and other long answers open on a page next to the bot while it says one line. Off,
             it says the whole answer and it stays in the chat.
           </p>
+
+          <label class="check"><input id="autostart" type="checkbox" /> Start at login</label>
+          <p class="hint">
+            Adds AlwaysBot to the programs your desktop starts when you log in (an entry in
+            <code>~/.config/autostart</code>), for GNOME, KDE Plasma, Xfce and most others.
+            Hyprland and Sway do not read it: add <code>exec-once = alwaysbot-desktop</code> to
+            <code>hyprland.conf</code> (Sway: <code>exec alwaysbot-desktop</code>), or use
+            <code>dex -a</code> or uwsm.
+          </p>
         </fieldset>
       </section>
 
@@ -121,6 +130,13 @@
           <p class="hint">Like a magician's act: it appears in a puff when it starts and vanishes in one when you quit. Off, or with reduced motion on in your desktop's settings, it simply shows and goes.</p>
           <label class="check"><input id="pet_sweat" type="checkbox" /> Sweat when the computer works hard</label>
           <p class="hint">After half a minute of a busy processor, nearly full memory or heavy swap use, it sweats, fans itself and walks slower; close to full, it sits down and pants, and it wipes its brow when the load is gone. Only the totals are read, on this computer, every few seconds. Nothing about your programs, and nothing is kept or sent anywhere.</p>
+          <label class="check"><input id="pet_gestures" type="checkbox" /> Touch commands</label>
+          <p class="hint">
+            Stroke it with the pointer and it purrs. A quick click opens its newest envelope. Shake it while it
+            answers, talks or listens and it stops. Flick it hard toward a side of the screen and it hides there;
+            set it down in a bottom corner and it curls up to sleep. Hiding and sleeping turn do-not-disturb on
+            until you pick it up or open its chat.
+          </p>
         </fieldset>
         <fieldset>
           <legend>Music and video</legend>

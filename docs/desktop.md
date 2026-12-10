@@ -102,6 +102,35 @@ scripts: `alwaysbot-desktop --talk`, `--toggle-mute`, `--toggle-dnd`,
 `--show`, `--chat`, `--toggle-pet`, `--toggle-text-only` (or
 `--text-only-on` and `--text-only-off`) and `--quit`. Starting it a second time shows the one that runs.
 
+### Start at login
+
+Starting at login is off until you turn it on: **Start at login** in
+Settings (the Bot tab), or from a terminal:
+
+```sh
+alwaysbot autostart on       # or off, or status
+```
+
+Either writes an XDG autostart entry, `~/.config/autostart/alwaysbot.desktop`
+(under `$XDG_CONFIG_HOME` when that is set), which GNOME, KDE Plasma, Xfce,
+Cinnamon, MATE, LXQt and most other desktops start when you log in. It starts
+`alwaysbot-desktop` when that is the installed program, the AppImage file
+itself when you run the AppImage (from Settings, since the AppImage has no
+`alwaysbot` command), and otherwise the program by its full path. Off removes
+the entry. A file of that name you wrote yourself is never replaced or
+removed.
+
+Hyprland and Sway do not read autostart entries. Add a line to your
+configuration instead:
+
+```ini
+# hyprland.conf
+exec-once = alwaysbot-desktop
+```
+
+On Sway, `exec alwaysbot-desktop` in its configuration. Under uwsm, or with
+`dex -a` run from `exec-once`, the autostart entry works too.
+
 On Wayland the desktop, not the app, decides whether the window stays on
 top and whether a global hotkey works; [Wayland](wayland.md) has the window
 rules and key binds. The face can also leave its window and roam the
@@ -159,6 +188,7 @@ face when the chat is closed.
 | Esc | stops a reply that is taking too long, or closes the chat |
 | PgUp / PgDn | scrolls the chat |
 | Ctrl+D | turns do-not-disturb on or off |
+| y, a, n, N | answer a tool that [asks first](permissions.md): yes, always, no, never |
 | Ctrl+C | quits |
 
 Once [voice](voice.md) is set up, the face hears and speaks too: say the wake

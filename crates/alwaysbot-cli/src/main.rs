@@ -1,5 +1,6 @@
 //! The `alwaysbot` command line.
 
+mod ask;
 mod character;
 mod chat;
 mod doctor;
@@ -178,6 +179,12 @@ enum Command {
     /// not spoken. Without on or off, says whether it is on
     TextOnly {
         #[arg(value_parser = ["on", "off"])]
+        state: Option<String>,
+    },
+    /// Start the desktop face at login (an XDG autostart entry). Without
+    /// on or off, says whether it does
+    Autostart {
+        #[arg(value_parser = ["on", "off", "status"])]
         state: Option<String>,
     },
     /// Do not disturb: no wake word, no talking
@@ -552,6 +559,72 @@ fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, 
 /// Turns text-only chat on or off, or says whether it is on. A desktop face
 /// that is running is told, so it closes or opens its microphone at once;
 /// it saves the choice itself.
+/// The desktop program to start at login: the one next to this program,
+/// else the one on `PATH`.
+fn desktop_program() -> Result<PathBuf> {
+    use alwaysbot_core::autostart::{self, DESKTOP_PROGRAM};
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(DESKTOP_PROGRAM)))
+        .filter(|path| path.is_file());
+    match beside.or_else(|| autostart::on_path(DESKTOP_PROGRAM)) {
+        Some(found) => Ok(autostart::program_for(&found)),
+        None => bail!(
+            "could not find {DESKTOP_PROGRAM}; install the desktop package, or turn this on \
+             in the desktop face's settings (Start at login), which also works for the AppImage"
+        ),
+    }
+}
+
+fn autostart(state: Option<&str>) -> Result<()> {
+    use alwaysbot_core::autostart::{self, Status, HYPRLAND_LINE};
+    let folder = autostart::folder()
+        .context("neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder")?;
+    let entry = folder.join(autostart::FILE_NAME);
+    match state {
+        Some("on") => {
+            let program = desktop_program()?;
+            autostart::enable(&folder, &program)?;
+            println!(
+                "AlwaysBot starts at login: {} runs {}.",
+                entry.display(),
+                program.display()
+            );
+        }
+        Some("off") => {
+            if autostart::disable(&folder)? {
+                println!(
+                    "AlwaysBot no longer starts at login (removed {}).",
+                    entry.display()
+                );
+            } else {
+                println!("AlwaysBot did not start at login; nothing to remove.");
+            }
+        }
+        _ => match autostart::status(&folder) {
+            Status::On { exec } => println!(
+                "AlwaysBot starts at login ({} runs {exec}). `alwaysbot autostart off` stops that.",
+                entry.display()
+            ),
+            Status::Off => println!(
+                "AlwaysBot does not start at login. `alwaysbot autostart on` turns that on."
+            ),
+            Status::Other => println!(
+                "{} exists but was not written by AlwaysBot, so it is left alone.",
+                entry.display()
+            ),
+        },
+    }
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+    if state != Some("off") && !autostart::desktop_reads_entries(&desktop) {
+        println!(
+            "{desktop} does not read autostart entries: add `{HYPRLAND_LINE}` to hyprland.conf \
+             (Sway: `exec alwaysbot-desktop`), or run them with `dex -a` or uwsm."
+        );
+    }
+    Ok(())
+}
+
 fn text_only(paths: &Paths, config: &Config, state: Option<&str>) -> Result<()> {
     let wanted = match state {
         Some("on") => Some(true),
@@ -1159,9 +1232,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
             if message.is_empty() {
-                chat::interactive(brain.as_ref(), &memory, &config, &paths.config()).await?;
+                chat::interactive(&paths, brain.as_ref(), &memory, &config, &paths.config())
+                    .await?;
             } else {
-                chat::once(brain.as_ref(), &memory, &config, &message.join(" ")).await?;
+                chat::once(&paths, brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
         }
         Command::Face { voice, no_voice } => {
@@ -1239,6 +1313,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Media { watch } => media(&config, watch),
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
+        Command::Autostart { state } => autostart(state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,

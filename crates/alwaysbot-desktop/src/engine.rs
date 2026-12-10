@@ -68,6 +68,12 @@ pub enum Command {
     /// Turn the microphone and the bot's voice off, or on again.
     ToggleMute,
     ToggleDnd,
+    /// Do-not-disturb on or off, as a touch command in pet mode put the
+    /// pet away or it was pulled out again.
+    Dnd(bool),
+    /// The pet was poked: open the newest envelope, or say what the bot is
+    /// doing.
+    Poke,
     /// Text-only chat on (`Some(true)`), off (`Some(false)`) or switched
     /// (`None`): no microphone and no spoken replies. Kept in the settings.
     TextOnly(Option<bool>),
@@ -1058,7 +1064,7 @@ impl MusicHush {
                 runtime.spawn(async move {
                     if let Ok(hushed) = hushing.await {
                         if !hushed.is_empty() {
-                            let _ = tokio::task::spawn_blocking(move || player::restore(hushed));
+                            drop(tokio::task::spawn_blocking(move || player::restore(hushed)));
                         }
                     }
                 });
@@ -2092,6 +2098,48 @@ pub async fn run(
                     presence.set_dnd(dnd.is_some());
                     if let Some(link) = voice.as_mut() {
                         link.set_dnd(dnd.is_some());
+                    }
+                }
+                Some(Command::Dnd(on)) => {
+                    let switch = if on {
+                        dnd::DndSwitch::on(None)
+                    } else {
+                        dnd::DndSwitch::off()
+                    };
+                    if let Err(e) = switch.save(&paths.dnd()) {
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: format!("do not disturb could not be changed: {e}"),
+                        }));
+                    }
+                    dnd = dnd_reason(paths, config);
+                    presence.set_dnd(dnd.is_some());
+                    if let Some(link) = voice.as_mut() {
+                        link.set_dnd(dnd.is_some());
+                    }
+                }
+                Some(Command::Poke) => {
+                    presence.touch();
+                    match carried.last().map(|envelope| envelope.id.clone()) {
+                        Some(id) if turn.is_none() => {
+                            open_envelope(
+                                &id,
+                                paths,
+                                &name,
+                                &mut store,
+                                &mut carried,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            );
+                        }
+                        _ => {
+                            let doing = presence.doing();
+                            if let Some(text) =
+                                alwaysbot_core::touch::poke_note(&name, doing, dnd.as_deref())
+                            {
+                                emit(Update::Chat(ChatEvent::Note { text }));
+                            }
+                        }
                     }
                 }
                 Some(Command::Media(playing)) => {
@@ -3824,6 +3872,39 @@ mod tests {
         );
         assert!(!faces(&updates).last().unwrap().busy);
         assert!(bench.memory.recent_turns(10).unwrap().is_empty());
+    }
+
+    /// The pet's touch commands: putting it away turns do-not-disturb on
+    /// and pulling it out turns it off; a poke says what the bot is doing
+    /// only when there is something to say.
+    #[tokio::test]
+    async fn touch_commands_set_do_not_disturb_and_a_poke_answers() {
+        let bench = bench();
+        let updates = play(&bench, &Stuck, |send| async move {
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Dnd(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Dnd(false)).unwrap();
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let notes: Vec<String> = chat(&updates)
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::Note { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("do not disturb is on"), "{notes:?}");
+        let faces = faces(&updates);
+        assert!(faces.iter().any(|f| f.dnd.is_some()));
+        assert!(faces.last().unwrap().dnd.is_none());
+        assert!(!dnd::DndSwitch::load(&bench.paths.dnd()).on);
     }
 
     #[tokio::test]
