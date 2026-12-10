@@ -141,8 +141,8 @@ pub fn apply(project: &Path, preset: Preset) -> Result<Vec<String>, PermissionsE
 /// Whether a manifest describes a tool that always asks first: a web call
 /// with any method but GET or HEAD (except the searches that are sent with
 /// POST but only read, `web::READ_ONLY_POSTS`), or a tool marked
-/// `risk_tier = "high"` or `"critical"` (mail search, a local program's
-/// tool that may send or delete), which Symbiont itself also holds for
+/// `risk_tier = "high"` or `"critical"` (such as a local program's tool
+/// that may send or delete), which Symbiont itself also holds for
 /// approval.
 pub fn changes_things(manifest: &DocumentMut) -> bool {
     let http = manifest.get("http");

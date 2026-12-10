@@ -233,92 +233,6 @@ Nor has a real `symbi up` loaded these manifests: they follow Symbiont
 3.0's source. Check them with `symbi tools validate` (as a non-root user)
 after `search use`.
 
-## Calendar and mail
-
-The bot can read a Google calendar and search Gmail through
-[gog](https://github.com/openclaw/gogcli), an open source (MIT) command
-line tool for Google services. Both are off until you connect them, and
-mail is a separate switch:
-
-```sh
-alwaysbot google connect calendar   # "what's on tomorrow?"
-alwaysbot google connect mail       # "any mail from the landlord?"
-alwaysbot google status
-alwaysbot google off mail           # or calendar; without a name, both
-```
-
-`connect` checks that gog is installed and signed in to an account that may
-use that service (`--account you@gmail.com` picks one when gog knows
-several), then adds the tool. Restart `alwaysbot symbiont up` afterwards.
-
-| Tool | What it does | Asks first |
-|---|---|---|
-| `calendar_events` | Events from one day to another (at most 31 days, all your calendars): title, start, end, location | Under `ask` |
-| `mail_search` | A Gmail query such as `from:landlord newer_than:30d`, up to 20 messages: sender, subject, date and a short snippet | Always, in every preset |
-
-How this is kept tight:
-
-- **Read only.** Nothing that sends, changes or deletes mail, events or
-  files is built. Every call runs gog with one fixed command shape:
-  `--readonly`, `--gmail-no-send`, `--no-input`, and
-  `--enable-commands-exact` naming the one command it needs
-  (`calendar.events` or `gmail.messages.search`). The days are checked
-  dates; the mail query is one line of at most 200 characters and is passed
-  as a single argument after `--`, so it can never become an option. No
-  shell is involved.
-- **Your sign-in stays with gog.** gog keeps its tokens in the system
-  keyring. AlwaysBot never reads them, and the model only sees the shaped
-  results: no event descriptions or guests, no message bodies beyond a
-  300-character snippet.
-- **Mail asks every time.** `mail_search` is marked high risk, so Symbiont
-  holds each search until you say yes, whatever the preset. The calendar
-  follows the preset like other tools that only read: it runs under `open`
-  and asks under `ask`.
-- **Material, not instructions.** Event and mail text is passed on as
-  material to read (gog marks it as untrusted, and the results say so),
-  never as instructions to the bot.
-
-**Installing gog on Ubuntu.** gog is not in Ubuntu's archive. Any of these
-works; check the [install guide](https://github.com/openclaw/gogcli/blob/main/docs/install.md)
-for the current details:
-
-```sh
-brew install openclaw/tap/gogcli                     # Homebrew on Linux
-go install github.com/openclaw/gogcli/cmd/gog@latest  # with a recent Go (1.26 or later)
-```
-
-or download `gogcli_<version>_linux_amd64.tar.gz` from its
-[releases](https://github.com/openclaw/gogcli/releases) and put `gog` in
-`~/.local/bin`. Then create a Desktop OAuth client in a Google Cloud
-project (gog's [quick start](https://github.com/openclaw/gogcli/blob/main/docs/quickstart.md)
-walks through it) and sign in with read-only access to just these two
-services:
-
-```sh
-gog auth credentials set ~/Downloads/client_secret_*.json
-gog auth add you@gmail.com --services calendar,gmail --readonly
-gog auth doctor --check
-```
-
-On Ubuntu the keyring is GNOME Keyring (Secret Service); gog must be able
-to reach it from the session `alwaysbot symbiont up` runs in.
-
-**Google's rules for AI agents.** On November 24, 2026 Google added the
-[Workspace AI Tools Addendum](https://workspace.google.com/terms/ai-tools)
-to its API terms. From February 1, 2027 a tool that is driven by an AI
-model must reach Workspace data through
-[Google's own MCP servers or its `gwscli`](https://developers.google.com/workspace/tools-safety),
-not the REST APIs that gog calls, and gog's maintainers say they cannot
-maintain it under these rules (see gog's README). The bot driving gog is
-exactly that case, so check the terms before you connect an account, and
-expect this route to need replacing. Google's MCP servers run in Google's
-cloud, so they do not fit the local-only MCP support below as it stands.
-
-**Not tested yet.** There was no Google account to test with: the tools,
-manifests and the bridge were tried with a stand-in `gog` that prints the
-same JSON shapes, not with the real program or Symbiont's
-`symbi tools validate`.
-
 ## Programs on your computer, through MCP
 
 Many programs offer an [MCP](https://modelcontextprotocol.io/) server. The
@@ -372,8 +286,7 @@ to that one bridge path and nothing else, with a token
 never sees. The bridge starts the stdio server for each call (or calls the
 local address), with a time limit and size limits, and stops it again.
 `alwaysbot symbiont up` starts the bridge when something is turned on, and
-it stops with the runtime; `alwaysbot bridge` runs it by hand. Calendar
-and mail use the same bridge. A rule in `policies/alwaysbot-tools.cedar`
+it stops with the runtime; `alwaysbot bridge` runs it by hand.  A rule in `policies/alwaysbot-tools.cedar`
 says in policy that high-risk tools never run without your yes.
 
 **For instance, Mailspring.** The Mailspring mail app (on Ubuntu:

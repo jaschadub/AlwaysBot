@@ -136,11 +136,13 @@ provider you chose.
 
 ## Calendar and mail
 
-**Built, read-only:** `alwaysbot google connect calendar|mail`, see
-[Calendar and mail](tools.md#calendar-and-mail). Nothing that sends,
-changes or deletes. Note Google's Workspace terms for AI tools, which take
-effect February 2027 and may rule out driving gog from a bot; the tools
-page says more. The plan as it was written: A later, opt-in ability to answer "what's on my
+**On hold.** Google's Workspace AI Tools Addendum requires, from
+February 1, 2027, that tools driven by an AI model reach Workspace data
+through Google's own MCP servers or its command line tool, and gog's
+maintainers say gog cannot be maintained under those rules. So gog is not
+used. A calendar or mail app on this computer that offers an MCP server
+can be used today through `alwaysbot mcp` (below). The plan as it was
+first written: A later, opt-in ability to answer "what's on my
 calendar tomorrow?" or "any mail from the landlord?" for a Google account,
 through [gog](https://github.com/openclaw/gogcli), an open source (MIT)
 command line tool for Gmail, Calendar, Drive and other Google services.
