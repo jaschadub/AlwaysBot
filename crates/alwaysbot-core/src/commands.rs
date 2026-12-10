@@ -26,6 +26,12 @@ pub enum Command {
     /// Do a move: one of the character's own, such as `/move kick`, or a
     /// trick everyone has, such as `/move dance`. Without a name, any.
     Move(Option<String>),
+    /// Show the activity log: what the bot did on the user's behalf. The
+    /// desktop opens its window; elsewhere the reply says how many things
+    /// and where to look.
+    Activity,
+    /// Show everything remembered about the user, with where it came from.
+    Known,
     /// A slash word the bot does not know, without its slash.
     Unknown(String),
 }
@@ -44,7 +50,7 @@ pub struct CommandInfo {
 /// Every chat command, in the order `/help` and the suggestion list show
 /// them. `parse`, `/help` and the chats' completion all read this list, so
 /// a new command only needs adding here (and a `Command` for it).
-pub const COMMANDS: [CommandInfo; 5] = [
+pub const COMMANDS: [CommandInfo; 7] = [
     CommandInfo {
         name: "/clear",
         aliases: &["/reset", "/new"],
@@ -66,6 +72,18 @@ pub const COMMANDS: [CommandInfo; 5] = [
         aliases: &["/trick"],
         what: "shows off one of my moves; add its name, like /move dance, or leave it \
                out and I pick",
+    },
+    CommandInfo {
+        name: "/activity",
+        aliases: &["/log", "/done"],
+        what: "shows what I did for you: searches, tools, files, messages that left this \
+               computer, and which permission allowed each",
+    },
+    CommandInfo {
+        name: "/known",
+        aliases: &["/aboutme", "/remembered"],
+        what: "shows everything I remember about you and where it came from, to change \
+               or delete",
     },
     CommandInfo {
         name: "/help",
@@ -130,8 +148,78 @@ pub fn parse(text: &str) -> Option<Command> {
         Some("/private") => Command::Private,
         Some("/text") => Command::TextOnly,
         Some("/move") => Command::Move(None),
+        Some("/activity") => Command::Activity,
+        Some("/known") => Command::Known,
         _ => Command::Unknown(word),
     })
+}
+
+/// Questions that open the activity log, said or typed in plain words.
+const ACTIVITY_ASKS: &[&str] = &[
+    "what have you done today",
+    "what did you do today",
+    "what have you done for me today",
+    "what did you do for me today",
+    "what have you been doing",
+    "what have you been doing today",
+    "show activity",
+    "show your activity",
+    "show me your activity",
+    "show me the activity",
+    "show the activity log",
+    "show me the activity log",
+    "show activity log",
+    "open the activity log",
+    "open activity log",
+    "activity log",
+];
+
+/// Questions that open "what I know about you".
+const KNOWN_ASKS: &[&str] = &[
+    "what do you know about me",
+    "what do you remember about me",
+    "what have you remembered about me",
+    "what have you learned about me",
+    "what did you learn about me",
+    "show what you know about me",
+    "show me what you know about me",
+    "show what you remember about me",
+    "show me what you remember about me",
+];
+
+/// Words that may come before such a question without changing it.
+const LEAD_INS: &[&str] = &["hey", "ok", "okay", "so", "please", "can", "you", "could"];
+
+/// Reads a plain question as [`Command::Activity`] or [`Command::Known`],
+/// such as "What have you done today?" or "what do you know about me".
+/// Only the question itself counts, with at most a greeting or the bot's
+/// name in front and "please" around it, so a longer message that merely
+/// contains the words still goes to the brain.
+pub fn asked_for(text: &str, bot_name: &str) -> Option<Command> {
+    let lower = text.to_lowercase();
+    let name = bot_name.to_lowercase();
+    let mut words: Vec<&str> = lower
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .collect();
+    while let Some(first) = words.first() {
+        if LEAD_INS.contains(first) || (!name.is_empty() && *first == name) {
+            words.remove(0);
+        } else {
+            break;
+        }
+    }
+    while words.last().is_some_and(|w| *w == "please" || *w == "now") {
+        words.pop();
+    }
+    let said = words.join(" ");
+    if ACTIVITY_ASKS.contains(&said.as_str()) {
+        Some(Command::Activity)
+    } else if KNOWN_ASKS.contains(&said.as_str()) {
+        Some(Command::Known)
+    } else {
+        None
+    }
 }
 
 /// The bot's own answer to a command, with a mood tag. `count` is how many
@@ -172,6 +260,22 @@ pub fn reply(command: &Command, count: usize) -> String {
             )
         }
         Command::Move(name) => move_reply(name.as_deref(), &[], 0),
+        Command::Activity if count == 0 => "[neutral] I haven't done anything on your \
+             behalf today. `alwaysbot activity` lists everything I recorded, and the desktop \
+             face opens it in a window."
+            .to_string(),
+        Command::Activity => format!(
+            "[neutral] I did {count} {} on your behalf today. `alwaysbot activity --today` \
+             lists them with the permission that allowed each, and the desktop face opens \
+             them in a window.",
+            if count == 1 { "thing" } else { "things" }
+        ),
+        Command::Known => format!(
+            "[neutral] I remember {count} {} about you. `alwaysbot memory show` lists each \
+             with where it came from; `alwaysbot memory edit` and `memory forget` change or \
+             delete them, and the desktop face opens them in a window.",
+            if count == 1 { "thing" } else { "things" }
+        ),
         Command::Unknown(word) => {
             format!("[confused] I don't know /{word}. Type /help to see the commands I understand.")
         }
@@ -260,6 +364,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn plain_questions_open_the_activity_log_and_what_is_known() {
+        for text in [
+            "What have you done today?",
+            "hey Pixel, what have you done today",
+            "show activity",
+            "Show me the activity log please",
+        ] {
+            assert_eq!(asked_for(text, "Pixel"), Some(Command::Activity), "{text}");
+        }
+        for text in [
+            "What do you know about me?",
+            "Pixel what do you remember about me",
+        ] {
+            assert_eq!(asked_for(text, "Pixel"), Some(Command::Known), "{text}");
+        }
+        for text in [
+            "what have you done today about the taxes I mentioned",
+            "tell me what you know about me and my dog",
+            "activity",
+            "",
+        ] {
+            assert_eq!(asked_for(text, "Pixel"), None, "{text}");
+        }
+        assert_eq!(parse("/activity"), Some(Command::Activity));
+        assert_eq!(parse("/log"), Some(Command::Activity));
+        assert_eq!(parse("/known"), Some(Command::Known));
+        assert_eq!(parse("/aboutme"), Some(Command::Known));
+    }
+
+    #[test]
     fn reads_slash_words() {
         assert_eq!(parse("/clear"), Some(Command::Clear));
         assert_eq!(parse("  /CLEAR \n"), Some(Command::Clear));
@@ -293,7 +427,15 @@ mod tests {
         let names = |typed: &str| -> Vec<&str> { suggest(typed).iter().map(|i| i.name).collect() };
         assert_eq!(
             names("/"),
-            ["/clear", "/private", "/text", "/move", "/help"]
+            [
+                "/clear",
+                "/private",
+                "/text",
+                "/move",
+                "/activity",
+                "/known",
+                "/help"
+            ]
         );
         assert_eq!(
             names("/c"),

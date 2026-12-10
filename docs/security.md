@@ -54,6 +54,10 @@ saved fact, past turns that mention it, sentences of the journal, and lines
 it wrote to your notes. `/private` turns saving off until you end it; the
 brain you chose still receives each message. A coding-agent brain keeps its own logs, which AlwaysBot cannot
 erase. See [Memory and notes](memory.md).
+A [backup](backup.md) leaves the Symbiont project's tokens and keys out
+unless you ask, is readable only by you, and is checked whole (no paths
+out of AlwaysBot's folder, no links, checksums) before a restore writes
+anything.
 
 ## Tools and permissions
 
@@ -70,6 +74,11 @@ Tools run only with the Symbiont brain, inside a local
 - Web APIs are added one at a time, each with its own address and method
   ([Time, weather and web APIs](tools.md)).
 - Every tool call is written to Symbiont's audit journal.
+- AlwaysBot keeps its own [activity log](activity.md) in plain words: each
+  tool that ran, each ask-first answer, each file handed to it, each
+  message that went to a brain off this computer, and which permission
+  allowed it. It keeps short labels only, never what was said, and only
+  the kind of thing in a private conversation.
 
 The `direct` and API brains get no tools at all. A coding-agent brain
 (Claude Code, Codex, Cursor) runs as its own program, signed in as you,

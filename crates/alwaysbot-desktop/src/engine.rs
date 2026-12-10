@@ -13,6 +13,7 @@ use alwaysbot_audio::media::{self, Media, MediaWatch};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::converse::{summarise_session, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, Gatekeeper, Origin};
+use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::approval::{self, Held, Said, Standing};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
@@ -240,6 +241,9 @@ pub enum Update {
     MicLevel(mictest::Level),
     /// How the microphone test ended.
     MicHeard(mictest::Outcome),
+    /// Open the window with the activity log or what the bot knows about
+    /// the user, as asked in the chat.
+    Show(crate::trust::View),
     /// The engine has saved what it had to and is gone.
     Stopped,
 }
@@ -572,6 +576,28 @@ fn about_reminders(
     true
 }
 
+/// "What have you done today?", "what do you know about me" and their
+/// commands open their window here, with a short line; no brain is asked.
+/// Returns whether `text` was one of them.
+fn about_views(
+    text: &str,
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    let Some(view) = crate::trust::wanted(text, name) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: text.to_string(),
+    }));
+    emit(Update::Show(view));
+    let line = ReplyEvent::Sentence(view.line().to_string());
+    local_reply(name, presence, voice, &[line], emit);
+    true
+}
+
 fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
@@ -613,6 +639,12 @@ fn set_reminder(
         )));
         return;
     }
+    activity::record(
+        paths,
+        Entry::new(activity::Kind::Reminder, format!("set a {}", kind.word()))
+            .target(text)
+            .allowed_by(AllowedBy::YouAsked),
+    );
     let when = reminders::when_said(due, now);
     let named = text != reminders::NO_TEXT;
     let sentence = match (kind, named) {
@@ -646,13 +678,24 @@ fn model_reminder(event: ReplyEvent, paths: &Paths, store: &mut Reminders) -> Ve
         Ok(reminder)
     });
     match outcome {
-        Ok(reminder) => vec![
-            ReplyEvent::Note(format!(
-                "reminder set {}",
-                reminders::when_said(reminder.due_local(), now)
-            )),
-            clock_card(reminder.due_local(), &reminder.text),
-        ],
+        Ok(reminder) => {
+            activity::record(
+                paths,
+                Entry::new(
+                    activity::Kind::Reminder,
+                    "set a reminder the brain asked for",
+                )
+                .target(reminder.text.clone())
+                .allowed_by(AllowedBy::YouAsked),
+            );
+            vec![
+                ReplyEvent::Note(format!(
+                    "reminder set {}",
+                    reminders::when_said(reminder.due_local(), now)
+                )),
+                clock_card(reminder.due_local(), &reminder.text),
+            ]
+        }
         Err(why) => vec![ReplyEvent::Sentence(format!(
             "I couldn't set that reminder: {why}."
         ))],
@@ -956,6 +999,7 @@ fn settle(paths: &Paths, held: &Held, said: Said, emit: &mut impl FnMut(Update))
     emit(Update::Chat(ChatEvent::Asked {
         id: held.id.clone(),
     }));
+    activity::permission(paths, &held.tool, said.allows(), activity::said_by(said));
     if !said.stands() {
         return;
     }
@@ -993,6 +1037,12 @@ fn catch(
     emit: &mut impl FnMut(Update),
 ) {
     let label = item.label();
+    activity::record(
+        paths,
+        Entry::new(activity::Kind::File, "you handed me something")
+            .target(label.clone())
+            .allowed_by(AllowedBy::YouAsked),
+    );
     emit(Update::Chat(ChatEvent::Caught {
         label: label.clone(),
         preview: item.preview(),
@@ -1078,8 +1128,18 @@ fn use_held(
             emit(Update::Chat(ChatEvent::You {
                 text: format!("Remember {}", item.label()),
             }));
-            match memory.remember(&fact) {
+            let from = alwaysbot_core::memory::Learned::File(item.label());
+            match memory.remember_as(&fact, None, &from) {
                 Ok(true) => {
+                    activity::record(
+                        paths,
+                        Entry::new(
+                            activity::Kind::Memory,
+                            "remembered something from what you handed me",
+                        )
+                        .target(item.label())
+                        .allowed_by(AllowedBy::YouAsked),
+                    );
                     emit(Update::Chat(ChatEvent::Card(alwaysbot_core::card::Card {
                         icon: alwaysbot_core::card::CardIcon::Star,
                         big: "Remembered".to_string(),
@@ -1274,6 +1334,13 @@ pub async fn run(
             }
             continue;
         }
+        // Facts learned in the reply now running say whether it was typed
+        // or said.
+        memory.set_learning(if spoken_turn {
+            alwaysbot_core::memory::Learned::Spoken
+        } else {
+            alwaysbot_core::memory::Learned::Typed
+        });
         if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
             emit(Update::Chat(ChatEvent::Note { text: trouble }));
         }
@@ -1347,6 +1414,7 @@ pub async fn run(
                     emit(Update::Chat(ChatEvent::Note {
                         text: format!("no answer, so {} was not used", held.tool),
                     }));
+                    activity::permission(paths, &held.tool, false, AllowedBy::NoAnswer);
                     deciding = Some(decide(held.id, false));
                 }
                 if now.is_multiple_of(TICKS_PER_SECOND) {
@@ -1414,6 +1482,8 @@ pub async fn run(
                                         )
                                     },
                                 }));
+                                let by = if allow { AllowedBy::StandingAlways } else { AllowedBy::StandingNever };
+                                activity::permission(paths, &held.tool, allow, by);
                                 deciding = Some(decide(held.id, allow));
                             } else if asks {
                                 emit(Update::Chat(ChatEvent::Ask {
@@ -1438,6 +1508,7 @@ pub async fn run(
                                         held.tool
                                     ),
                                 }));
+                                activity::permission(paths, &held.tool, false, AllowedBy::Preset("locked".to_string()));
                                 deciding = Some(decide(held.id, false));
                             }
                         }
@@ -1620,6 +1691,11 @@ pub async fn run(
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         listened_on = 0;
                         let text = text.trim().to_string();
+                        if holding.is_none()
+                            && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
+                        {
+                            continue;
+                        }
                         if holding.is_none()
                             && about_reminders(
                                 &text,
@@ -1884,6 +1960,7 @@ pub async fn run(
                     listened_on = 0;
                     if let Some(held) = asking.take().map(|a| a.held) {
                         emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
+                        activity::permission(paths, &held.tool, false, AllowedBy::YouSaidNo);
                         if deciding.is_none() {
                             deciding = Some(decide(held.id, false));
                         }
@@ -1965,6 +2042,11 @@ pub async fn run(
                     presence.asked();
                     if command == Some(commands::Command::Clear) {
                         emit(Update::Chat(ChatEvent::Clear));
+                    }
+                    if holding.is_none()
+                        && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
+                    {
+                        continue;
                     }
                     if command.is_none()
                         && holding.is_none()
@@ -2544,6 +2626,46 @@ mod tests {
         let kept = Reminders::load(&bench.paths.reminders());
         assert_eq!(kept.waiting.len(), 1);
         assert_eq!(kept.waiting[0].text, "stretch");
+    }
+
+    #[tokio::test]
+    async fn asking_what_was_done_opens_the_log_without_the_brain() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] The brain answered."]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send(
+                "Remind me in 20 minutes to stretch".to_string(),
+            ))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send("What have you done today?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send("/known".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let shown: Vec<_> = updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::Show(view) => Some(*view),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [crate::trust::View::Activity, crate::trust::View::Known]
+        );
+        assert!(!chat(&updates).contains(&ChatEvent::Bot {
+            text: "The brain answered.".to_string()
+        }));
+        // The reminder went into the log, by its words and with who allowed it.
+        let log = activity::recent(&bench.paths, 10);
+        assert_eq!(log.len(), 1, "{log:?}");
+        assert_eq!(log[0].entry.kind, activity::Kind::Reminder);
+        assert_eq!(log[0].entry.target.as_deref(), Some("stretch"));
+        assert_eq!(log[0].entry.allowed_by, AllowedBy::YouAsked);
     }
 
     #[tokio::test]

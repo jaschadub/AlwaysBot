@@ -365,6 +365,22 @@
             It goes to whichever model answers.
           </p>
         </fieldset>
+        <fieldset id="backup_box">
+          <legend>Backup</legend>
+          <p class="hint">
+            One file with your memory, journal, settings, reminders, standing answers and characters.
+            Tokens and keys stay out. It goes to your home folder.
+          </p>
+          <label class="check"><input id="backup_activity" type="checkbox" /> Include the activity log</label>
+          <button id="backup_now" type="button" class="secondary">Back up now</button>
+          <button id="restore_how" type="button" class="secondary">Restore…</button>
+          <p id="backup_said" class="hint" role="status" hidden></p>
+          <p id="restore_said" class="hint" hidden>
+            Restoring replaces memory and settings, so it runs from a terminal while the app is closed:
+            quit AlwaysBot from the tray, then run <code>alwaysbot restore ~/AlwaysBot-backup-&lt;date&gt;.zip</code>.
+            It checks the file, shows what it replaces, asks first and saves what is there now.
+          </p>
+        </fieldset>
         <fieldset>
           <legend>Do not disturb</legend>
           <label for="quiet_hours">Quiet hours, every day</label>

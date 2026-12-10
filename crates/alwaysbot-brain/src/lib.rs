@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use alwaysbot_core::config::{BrainConfig, BrainKind, CloudFallback};
 use alwaysbot_core::memory::{Role, Turn};
+use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
 use tokio::sync::mpsc::UnboundedSender;
@@ -347,19 +348,20 @@ fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
     let timeout = Duration::from_secs(config.timeout_seconds);
     match kind {
         // A tool call may wait for the user's answer on top of the reply.
-        BrainKind::Symbiont => Box::new(SymbiontBrain::new(
-            &config.symbiont,
-            timeout + Duration::from_secs(config.symbiont.ask_seconds),
-        )),
+        BrainKind::Symbiont => Box::new(
+            SymbiontBrain::new(
+                &config.symbiont,
+                timeout + Duration::from_secs(config.symbiont.ask_seconds),
+            )
+            .with_activity(Paths::discover().ok()),
+        ),
         BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout)),
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.cli_agent(kind).expect("cli brain kind");
-            Box::new(CliAgentBrain::new(
-                kind.as_str(),
-                agent,
-                config.model(kind),
-                timeout,
-            ))
+            Box::new(
+                CliAgentBrain::new(kind.as_str(), agent, config.model(kind), timeout)
+                    .with_activity(Paths::discover().ok()),
+            )
         }
     }
 }

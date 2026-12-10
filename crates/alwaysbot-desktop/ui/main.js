@@ -327,6 +327,7 @@
   });
   dndButton.addEventListener("click", () => call("toggle_dnd"));
   document.getElementById("settings").addEventListener("click", () => call("open_settings"));
+  document.getElementById("trust").addEventListener("click", () => call("open_trust", { view: "activity" }));
   stopButton.addEventListener("click", () => call("cancel"));
   talkButton.addEventListener("click", () => call("talk"));
   muteButton.addEventListener("click", () => call("toggle_mute"));

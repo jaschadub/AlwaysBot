@@ -55,16 +55,25 @@ pub fn overview(
         for fact in &facts {
             let _ = writeln!(out, "  {:>3}  {}", fact.id, fact.text);
             let when = fact.at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
-            let from = match fact.source {
-                None => "source not recorded".to_string(),
-                Some(id) => match memory.turn(id)? {
-                    Some(turn) if turn.role == Role::User => {
-                        format!("from you saying “{}”", quote(&turn.text))
+            let how = fact.learned.as_ref().map(|learned| learned.words());
+            let from = match (fact.source, how) {
+                (None, None) => "before sources were kept".to_string(),
+                (None, Some(how)) => how,
+                (Some(id), how) => {
+                    let how = how.unwrap_or_else(|| "from a conversation".to_string());
+                    match memory.turn(id)? {
+                        Some(turn) if turn.role == Role::User => {
+                            format!("{how}: “{}”", quote(&turn.text))
+                        }
+                        _ => format!("{how}, a message that is no longer saved"),
                     }
-                    _ => "from a message that is no longer saved".to_string(),
-                },
+                }
             };
             let _ = writeln!(out, "       saved {when}, {from}");
+            if let Some(edited) = fact.edited {
+                let edited = edited.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+                let _ = writeln!(out, "       changed by you {edited}");
+            }
             for vault in &writable {
                 if notes::mirror_has_fact(vault, &fact.text) {
                     let _ = writeln!(
@@ -100,7 +109,9 @@ pub fn overview(
             summaries.len()
         );
         for summary in &summaries {
-            let _ = writeln!(out, "  - {}", summary.text);
+            let when = summary.at.with_timezone(&Local).format("%Y-%m-%d");
+            let id = format!("j{}", summary.id);
+            let _ = writeln!(out, "  {id:>5}  {} ({when})", summary.text);
         }
     }
 
@@ -116,7 +127,8 @@ pub fn overview(
     let _ = writeln!(
         out,
         "\n`alwaysbot memory forget <number> --dry-run` shows every copy a fact has, \
-         `forget <number>` removes them all. /private stops saving, /clear drops the \
+         `forget <number>` removes them all (also j<number> for a journal entry); \
+         `memory edit <number> <new words>` changes one. /private stops saving, /clear drops the \
          conversation, `memory wipe --yes` erases everything in {memory_file}."
     );
     Ok(out)
@@ -152,13 +164,13 @@ mod tests {
         let text = overview(&memory, &config, "memory.db").unwrap();
         assert!(text.contains("Remembered facts (2;"), "{text}");
         assert!(
-            text.contains("from you saying “I take my coffee black”"),
+            text.contains("from a conversation: “I take my coffee black”"),
             "{text}"
         );
-        assert!(text.contains("source not recorded"), "{text}");
+        assert!(text.contains("before sources were kept"), "{text}");
         assert!(text.contains("AlwaysBot/Memory.md"), "{text}");
         assert!(text.contains("Conversation: 2 message(s) saved"), "{text}");
-        assert!(text.contains("  - We met."), "{text}");
+        assert!(text.contains("j1  We met. ("), "{text}");
         assert!(!text.contains("Private conversation is ON"));
 
         memory.set_private(true).unwrap();
