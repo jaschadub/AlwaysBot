@@ -90,7 +90,8 @@
   ];
   const BRAINS = {
     symbiont: "Symbiont (with your permissions)",
-    direct: "A model directly (local or API)",
+    direct: "A model on this computer",
+    api: "A model API with your key (OpenAI, Anthropic, OpenRouter)",
     "my-server": "My server (a home GPU)",
     openclaw: "OpenClaw (its own permissions; may use the cloud)",
     hermes: "Hermes Agent (its own permissions; may use the cloud)",
@@ -320,13 +321,43 @@
       "and set API_SERVER_KEY for AlwaysBot too. Agent: hermes-agent.",
   };
 
+  // What the model fields under the brain picker are for: a model on this
+  // computer, a paid API with a key, the model on this computer that stands
+  // in for the user's server, or the fallback (either of the first two).
+  function directMode() {
+    const brain = byId("brain").value;
+    if (brain === "direct") return "local";
+    if (brain === "api") return "api";
+    if (brain === "my-server") return "standin";
+    return byId("fallback").value === "direct" ? "fallback" : null;
+  }
+
   function showDirect() {
     const brain = byId("brain").value;
-    const uses = ["direct", "my-server"].includes(brain) || byId("fallback").value === "direct";
-    byId("direct").hidden = !uses;
+    const mode = directMode();
+    byId("direct").hidden = mode === null;
     byId("server_row").hidden = brain !== "my-server";
     byId("agent_row").hidden = !(brain in AGENT_HINTS);
     byId("agent_hint").textContent = AGENT_HINTS[brain] ?? "";
+    // A model on this computer and the stand-in never go to a paid API;
+    // a paid API never needs an address typed.
+    if ((mode === "local" || mode === "standin") && serviceOf(byId("direct_url").value)) {
+      byId("direct_url").value = LOCAL_URL;
+      byId("direct_model").value = "";
+    }
+    byId("standin_head").hidden = mode !== "standin";
+    byId("direct_service_row").hidden = mode !== "api" && mode !== "fallback";
+    byId("direct_service_label").textContent = mode === "api" ? "Service" : "Runs";
+    byId("direct_service").options[0].textContent =
+      mode === "api" ? "Pick a service…" : "On this computer or your own server";
+    byId("direct_url_row").hidden = mode === "api";
+    byId("direct_url_label").textContent = mode === "standin" ? "Its address on this computer" : "Model address";
+    byId("direct_model_label").textContent = {
+      api: "Model",
+      standin: "Model on this computer",
+      local: "Model",
+    }[mode] ?? "Model";
+    byId("find_models").hidden = mode === "standin";
     showService();
   }
 
@@ -357,6 +388,13 @@
   function showService() {
     const s = serviceOf(byId("direct_url").value);
     byId("direct_service").value = s ? s.id : "";
+    const suggestions = byId("direct_models");
+    suggestions.replaceChildren();
+    for (const model of s?.suggested ?? []) {
+      const element = document.createElement("option");
+      element.value = model;
+      suggestions.append(element);
+    }
     byId("direct_key_row").hidden = !s;
     byId("direct_notes").hidden = !s;
     if (!s) return;
@@ -364,7 +402,8 @@
     key.placeholder = s.has_key ? "saved; paste a new key to replace it" : `your ${s.name} key`;
     byId("direct_key_state").textContent = s.key_from_environment
       ? `Using the key in ${s.key_var} from the environment.`
-      : "Kept in AlwaysBot's folder, readable only by you. It is checked when the bot answers.";
+      : `Kept in AlwaysBot's folder, readable only by you, and never shown again here. ` +
+        `It is checked when the bot answers. Make one at ${s.key_page}.`;
   }
 
   function pickService() {
@@ -673,7 +712,10 @@
     fillAccents(page.choices.accents);
     fillServices(page);
     addOptions(byId("brain"), page.choices.main_brains ?? page.choices.brains, BRAINS);
-    addOptions(byId("fallback"), page.choices.brains, BRAINS);
+    addOptions(byId("fallback"), page.choices.brains, {
+      ...BRAINS,
+      direct: "A model directly (this computer or an API key)",
+    });
     addOptions(byId("voice_engine"), page.choices.voice_engines, ENGINES);
     addChoices(byId("voice_name"), page.choices.voices);
     addChoices(byId("piper_voice"), page.choices.piper_voices);
@@ -1088,6 +1130,10 @@
   byId("direct_service").addEventListener("change", pickService);
   byId("direct_url").addEventListener("input", showService);
   byId("server_test").addEventListener("click", testServer);
+  // Typing the address is enough: the server's models are asked for at once.
+  byId("server_url").addEventListener("change", () => {
+    if (byId("server_url").value.trim()) testServer();
+  });
   byId("find_models").addEventListener("click", () => {
     invoke("open_setup").catch((error) => say(String(error), true));
   });

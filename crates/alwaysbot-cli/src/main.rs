@@ -1332,6 +1332,20 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
                 );
             }
         }
+        alwaysbot_core::endpoints::DirectTarget::MyServer if direct_in_use => {
+            println!(
+                "Your server: {} answers with {}",
+                brain.server.base_url, brain.server.model
+            );
+            if brain.local_reach() == alwaysbot_core::reach::Reach::ThisComputer {
+                println!(
+                    "When it is away: {} on this computer stands in",
+                    brain.direct.model
+                );
+            } else {
+                println!("When it is away: nothing on this computer stands in");
+            }
+        }
         _ => {}
     }
     println!("{}", cloud_fallback_line(brain));

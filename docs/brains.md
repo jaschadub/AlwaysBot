@@ -68,7 +68,9 @@ With the systemd service: `sudo systemctl edit ollama`, add
 ## A cloud API
 
 The welcome window (tray menu, "Pick who answers…") and Settings, under Brain,
-set up OpenAI, Anthropic or OpenRouter with an API key: paste the key, press
+set up OpenAI, Anthropic or OpenRouter with an API key. In Settings, choose
+"A model API with your key" under "Who answers", pick the service, paste the
+key and type or pick a model; in the welcome window, paste the key, press
 Check key, and pick one of the models the service lists for it. A key that
 works is kept in `keys.env` in AlwaysBot's folder, readable only by you,
 never in `config.toml`; a variable of the same name in the environment
@@ -106,7 +108,10 @@ means Ollama's 11434. A server that wants a key gets the name of the
 variable that holds it with `--key-env`; the key is read from the
 environment or the Symbiont project's `.env` and never saved in the
 configuration. In the desktop settings, choose "My server (a home GPU)"
-under "Who answers", type the address, press Test and pick a model.
+under "Who answers" and type the address; the window asks the server for its
+models (Test asks again) and you pick one under "Model on your server".
+Below that, "Model on this computer" is the stand-in for when the server is
+away (see below), not a second model for the server.
 
 Answers are labeled "my server" when the address is a private one or a
 name only your network knows (see
