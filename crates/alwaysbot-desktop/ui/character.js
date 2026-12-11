@@ -139,7 +139,7 @@
     }
     pet.prepend(rig);
     // After the body is in place: the fan goes into a hand.
-    placeCues(pet, spec);
+    placeCues(pet, spec, holder);
     placeGear(spec, made);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
@@ -161,7 +161,7 @@
   // three dots by its head while it works on an answer (pet.css shows them
   // by mood). They sit just outside the pet's box, at the face's height,
   // so they never cover the drawing.
-  function placeCues(pet, spec) {
+  function placeCues(pet, spec, holder) {
     pet.querySelectorAll(".cue").forEach((cue) => cue.remove());
     // Where the face is in the pet's box: its part's place plus every
     // parent's.
@@ -192,7 +192,7 @@
     busy.setAttribute("aria-hidden", "true");
     for (let i = 0; i < 3; i++) busy.append(document.createElement("span"));
     pet.append(busy);
-    placeEggs(pet);
+    placeEggs(pet, spec, holder);
   }
 
   // The props AlwaysBot draws for the pet's surprises, the same for every
@@ -202,17 +202,27 @@
   // computer works hard, sweat drops, flushed cheeks, a paper fan and the
   // cloth it wipes its brow with afterward (pet.css shows them by act and
   // by strain-* class).
-  function placeEggs(pet) {
-    const add = (className, spans) => {
+  //
+  // Whatever sits on the face (stars, sweat, cheeks, cloth, a fan held up
+  // without a hand) goes inside the part that carries the face, so it
+  // moves with the head when the pet hops, walks, pants or plays a move.
+  // That part gets its own --face-* values, measured in its own box. The
+  // smudge stays outside: it is on the glass, not on the pet.
+  function placeEggs(pet, spec, holder) {
+    const add = (className, spans, into = holder) => {
       const element = document.createElement("div");
       element.className = `cue ${className}`;
       element.setAttribute("aria-hidden", "true");
       for (let i = 0; i < spans; i++) element.append(document.createElement("span"));
-      pet.append(element);
+      into.append(element);
       return element;
     };
+    const area = spec.face;
+    holder.style.setProperty("--face-top", px(area.y));
+    holder.style.setProperty("--face-left", px(area.x));
+    holder.style.setProperty("--face-mid", px(area.y + area.height / 2));
     add("stars", 3);
-    add("smudge", 2);
+    add("smudge", 2, pet);
     add("sweat left", 2);
     add("sweat right", 2);
     add("blush", 2);
