@@ -590,6 +590,12 @@ impl Roaming {
             }
             Input::PageReady { still } => {
                 self.still = still;
+                // Whatever was sent before the page listened is lost (a
+                // slow first load of a new version, or no puff to wait
+                // for). Sending it all again keeps a pet that stands
+                // still from staying unseen until pet mode is switched.
+                self.shown = None;
+                self.shape = None;
                 if matches!(self.magic, Some(Magic::Waiting(_))) {
                     self.magic = if still {
                         None
@@ -1914,6 +1920,21 @@ mod tests {
         shared.lock().unwrap()[0].workspace = Some(1);
         roaming.look();
         assert!(!show(&mut roaming).pet.hidden);
+    }
+
+    #[test]
+    fn a_page_that_loads_late_is_told_everything_again() {
+        let mut roaming = Roaming {
+            magic_on: false,
+            ..roaming_with_puffs()
+        };
+        start(&mut roaming, true);
+        // No puff to wait for: the pet is sent before the page listens.
+        show(&mut roaming);
+        assert!(roaming.shown.is_some());
+        roaming.hear(Input::PageReady { still: false });
+        assert!(roaming.shown.is_none(), "the next step sends it all again");
+        assert!(roaming.shape.is_none(), "and the window's click areas");
     }
 
     #[test]
