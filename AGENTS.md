@@ -472,7 +472,12 @@ Check current model listings before changing the default; they move fast.
   amber "left this computer" label is never tinted.
 - `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
   --talk` and friends reach the running face, and a second start shows the
-  first. On Wayland the app does not register the global hotkey (it would
+  first. Only one AlwaysBot runs at a time: the desktop app (before any
+  window), `alwaysbot face` and `alwaysbot listen` take an advisory lock on
+  `running.lock` (`alwaysbot-core/src/instance.rs`), which the system drops
+  when the process ends, crash or not. The socket's own "still answers"
+  check stays for AlwaysBots older than the lock. One-off commands such as
+  `chat` take no lock. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
 - Start at login (`alwaysbot-core/src/autostart.rs`): an opt-in XDG
   autostart entry written and removed by the settings switch and

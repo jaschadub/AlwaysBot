@@ -99,6 +99,42 @@ body.pet-page {
   }
 }
 
+/* Gear AlwaysBot puts on every character (character.js placeGear), so how
+   the bot is set shows at a glance whatever the pack: headphones while the
+   microphone is off (by the user or for a call), a sleep mask while
+   do-not-disturb is on. The mask covers the eyes only while the bot sleeps;
+   awake (walking, answering) it sits pushed up on the forehead, so a pet on
+   the move never looks like it sleepwalks. */
+:is(#pet, #visitor) .gear {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 5;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition:
+    opacity 0.25s ease,
+    visibility 0s linear 0.25s,
+    transform 0.35s ease;
+}
+:is(#pet, #visitor) .gear svg {
+  display: block;
+  overflow: visible;
+}
+#pet.gear-phones .gear.phones,
+#pet.gear-mask .gear.mask {
+  opacity: 1;
+  visibility: visible;
+  transition:
+    opacity 0.25s ease,
+    visibility 0s,
+    transform 0.35s ease;
+}
+#pet.gear-mask:not(.act-sleep, .mood-asleep) .gear.mask {
+  transform: translateY(var(--mask-up, -10px)) scale(0.92);
+}
+
 /* Signs AlwaysBot draws for every character (character.js placeCues), so
    what the bot is doing never depends on the pack. Listening: sound arcs
    come in toward the face from both sides. Working on an answer: three
@@ -271,7 +307,10 @@ body.pet-page {
 :is(#pet, #visitor) .head {
   transition: transform 0.3s ease;
 }
-:is(#pet, #visitor):not(.bare-face) .head {
+/* A screen face is cut to its screen. The face is cut rather than the part
+   that carries it, so the gear that part wears (headphones, sleep mask) can
+   reach past its edges. character.js rounds the cut like the screen. */
+:is(#pet, #visitor):not(.bare-face) :is(#face, #visitor-face) {
   overflow: hidden;
 }
 

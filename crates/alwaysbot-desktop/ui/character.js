@@ -55,6 +55,18 @@
     return element;
   }
 
+  // The corners a screen face is cut with (pet.css): those of the part it
+  // fills, less the margin around it, in the face's own unscaled units.
+  function screenCorners(spec, area) {
+    const holder = spec.parts.find((p) => p.name === area.part);
+    const match = /^(\d+(?:\.\d+)?)px$/.exec(holder?.radius ?? "");
+    if (!match) return /^\d+(?:\.\d+)?%$/.test(holder?.radius ?? "") ? holder.radius : "";
+    const radius = Math.max(0, Number(match[1]) - Math.min(area.x, area.y));
+    const across = (radius * FACE_WIDTH) / area.width;
+    const down = (radius * FACE_HEIGHT) / area.height;
+    return `${across.toFixed(2)}px / ${down.toFixed(2)}px`;
+  }
+
   // Puts the pack's body into `pet` (the #pet element), moving the existing
   // face element into the part that carries it.
   function build(pet, face, spec) {
@@ -105,6 +117,7 @@
     face.style.height = px(FACE_HEIGHT);
     face.style.transform = `scale(${area.width / FACE_WIDTH}, ${area.height / FACE_HEIGHT})`;
     holder.append(face);
+    face.style.borderRadius = area.screen ? screenCorners(spec, area) : "";
 
     pet.style.width = px(spec.width);
     pet.style.height = px(spec.height);
@@ -127,6 +140,7 @@
     pet.prepend(rig);
     // After the body is in place: the fan goes into a hand.
     placeCues(pet, spec);
+    placeGear(spec, made);
     // Classes for the pet element; the caller adds them to the ones it sets.
     const classes = [];
     if (!spec.mirror) classes.push("no-mirror");
@@ -219,6 +233,167 @@
       fan.classList.add("in-hand");
       arm.append(fan);
     }
+  }
+
+  // ---- Gear: what the character wears so that anyone glancing at it can
+  // tell how it is set. Headphones while the microphone is off (by the user
+  // or for a call), a sleep mask while do-not-disturb is on. AlwaysBot draws
+  // them for every pack, fitted to the part that carries the face, so a
+  // store character wears them without knowing about them. pet.css and
+  // style.css show them by the gear-phones and gear-mask classes.
+
+  // The face is laid out at FACE_WIDTH by FACE_HEIGHT (style.css): the two
+  // eyes, 40 by 56 with 34 between them, sit in a 64-high row above a 4-high
+  // mouth, 12 apart, the whole centered. The mask covers this box of it.
+  const MASK = { x: 30, y: 33, width: 148, height: 68 };
+  const EYES_MIDDLE = 67;
+  const SVG = "http://www.w3.org/2000/svg";
+
+  function svgElement(name, attributes) {
+    const element = document.createElementNS(SVG, name);
+    for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, String(value));
+    return element;
+  }
+
+  const round = (value) => Math.round(value * 100) / 100;
+  const clamp = (value, low, high) => Math.min(high, Math.max(low, value));
+
+  // A layer the size of its host, in the host's own units, that may draw
+  // past the host's edges.
+  function layer(className, width, height) {
+    const element = document.createElement("div");
+    element.className = `gear ${className}`;
+    element.setAttribute("aria-hidden", "true");
+    const svg = svgElement("svg", {
+      width: round(width),
+      height: round(height),
+      viewBox: `0 0 ${round(width)} ${round(height)}`,
+    });
+    element.append(svg);
+    return { element, svg };
+  }
+
+  // Headphones on a box `width` by `height`, with the ear cups level with
+  // `ears` (from the top), clamped to the box's middle half. The band peaks
+  // `peak` above the box (a tenth of its height unless given).
+  function headphones(width, height, ears, peak = Math.max(2, height * 0.1)) {
+    const { element, svg } = layer("phones", width, height);
+    const cupHeight = clamp(height * 0.46, 7, 70);
+    const cupWidth = cupHeight * 0.52;
+    const band = Math.max(1.6, height * 0.075);
+    const middle = clamp(ears, height * 0.36, height * 0.64);
+    const cupTop = middle - cupHeight / 2;
+    const left = cupWidth * 0.12;
+    const right = width - left;
+    // The band peaks a little above the top of the box. A cubic with both
+    // handles at the same height peaks a quarter of the way to them.
+    const handle = (-peak - 0.25 * cupTop) / 0.75;
+    const arc = `M${round(left)} ${round(cupTop + 1)} C${round(left)} ${round(handle)} ${round(right)} ${round(handle)} ${round(right)} ${round(cupTop + 1)}`;
+    svg.append(
+      svgElement("path", { d: arc, class: "band-edge", "stroke-width": round(band + 1.4) }),
+      svgElement("path", { d: arc, class: "band", "stroke-width": round(band) }),
+    );
+    for (const x of [left, right]) {
+      const cup = svgElement("rect", {
+        class: "cup",
+        x: round(x - cupWidth / 2),
+        y: round(cupTop),
+        width: round(cupWidth),
+        height: round(cupHeight),
+        rx: round(cupWidth * 0.45),
+      });
+      // The cushion on the side toward the head, in the accent color.
+      const inward = x < width / 2 ? 1 : -1;
+      const cushion = svgElement("rect", {
+        class: "cushion",
+        x: round(x - cupWidth * 0.18 + inward * cupWidth * 0.16),
+        y: round(cupTop + cupHeight * 0.14),
+        width: round(cupWidth * 0.36),
+        height: round(cupHeight * 0.72),
+        rx: round(cupWidth * 0.18),
+      });
+      // A red light: the microphone is off.
+      const light = svgElement("circle", {
+        class: "light-off",
+        cx: round(x - inward * cupWidth * 0.12),
+        cy: round(cupTop + cupHeight * 0.3),
+        r: round(Math.max(0.9, cupWidth * 0.13)),
+      });
+      svg.append(cup, cushion, light);
+    }
+    return element;
+  }
+
+  // A sleep mask over the eyes of a face drawn in `area` (x, y, width,
+  // height in the host's units), with a strap across the host, which is
+  // `width` wide. While the bot is awake the mask sits pushed up on its
+  // forehead (pet.css and style.css move it by --mask-up).
+  function sleepMask(width, height, area) {
+    const { element, svg } = layer("mask", width, height);
+    const sx = area.width / FACE_WIDTH;
+    const sy = area.height / FACE_HEIGHT;
+    const top = area.y + MASK.y * sy;
+    const tall = MASK.height * sy;
+    const strap = Math.max(1.4, tall * 0.2);
+    svg.append(
+      svgElement("rect", {
+        class: "strap",
+        x: round(Math.min(area.x, 0) - 1),
+        y: round(top + tall * 0.32 - strap / 2),
+        width: round(Math.max(area.x + area.width, width) - Math.min(area.x, 0) + 2),
+        height: round(strap),
+        rx: round(strap / 2),
+      }),
+    );
+    // The mask is drawn in a 148 by 68 box and fitted onto the face.
+    const fit = svgElement("g", {
+      transform: `translate(${round(area.x + MASK.x * sx)} ${round(top)}) scale(${round(sx)} ${round(sy)})`,
+    });
+    fit.append(
+      svgElement("path", {
+        class: "cover",
+        d: "M4 18 Q4 3 22 3 Q48 3 62 8 Q74 12 86 8 Q100 3 126 3 Q144 3 144 18 L144 44 Q144 65 118 65 Q94 65 82 53 Q74 46 66 53 Q54 65 30 65 Q4 65 4 44 Z",
+        "vector-effect": "non-scaling-stroke",
+      }),
+      svgElement("path", {
+        class: "lashes",
+        d: "M22 34 Q38 48 54 34 M94 34 Q110 48 126 34 M28 41 L24 47 M38 45 L38 51 M48 41 L52 47 M100 41 L96 47 M110 45 L110 51 M120 41 L124 47",
+        "vector-effect": "non-scaling-stroke",
+      }),
+    );
+    svg.append(fit);
+    // Pushed up, its lower edge sits just above where the eyes start.
+    element.style.setProperty("--mask-up", `${round(-(top + tall * 0.62 - area.y))}px`);
+    return element;
+  }
+
+  // Puts the gear on a face: the headphones on `phones` (a host element
+  // with its size, and optionally how far above it the band may reach), the
+  // mask on `mask`, whose face is drawn in `area`.
+  function wear(phones, mask, area) {
+    for (const host of [phones.element, mask.element]) {
+      host.querySelectorAll(":scope > .gear").forEach((gear) => gear.remove());
+    }
+    const ears = phones.areaTop + (area.y + EYES_MIDDLE * (area.height / FACE_HEIGHT));
+    phones.element.append(headphones(phones.width, phones.height, ears, phones.peak));
+    mask.element.append(sleepMask(mask.width, mask.height, area));
+  }
+
+  // The gear for a pack: the mask goes on the part with the face. The
+  // headphones go on that part too, unless it is a screen or visor set in
+  // a bigger part (the Orb's visor in its ball), which wears them instead.
+  function placeGear(spec, made) {
+    const part = (name) => spec.parts.find((p) => p.name === name);
+    const holder = part(spec.face.part);
+    if (!holder) return;
+    let wearer = holder;
+    if (holder.parent && holder.role !== "head") wearer = part(holder.parent) ?? holder;
+    const offset = wearer === holder ? 0 : holder.y;
+    wear(
+      { element: made.get(wearer.name), width: wearer.width, height: wearer.height, areaTop: offset },
+      { element: made.get(holder.name), width: holder.width, height: holder.height },
+      spec.face,
+    );
   }
 
   // Acts where the pet is up and moving about. A bot that has been left alone
@@ -388,5 +563,5 @@
     return animatePoses(pet, look.poses, 1, timing, "state");
   }
 
-  window.AlwaysBotCharacter = { build, moodFor, play, stop, stateFor, showState };
+  window.AlwaysBotCharacter = { build, moodFor, play, stop, stateFor, showState, wear };
 })();

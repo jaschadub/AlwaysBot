@@ -1299,3 +1299,80 @@ input:focus-visible {
 .timer-chip .more {
   opacity: 0.7;
 }
+
+/* The face window's gear sits on the head card, hidden until its class is
+   on. The window has no room above the card, so while the bot is awake the
+   mask shrinks into the strip above the eyes. */
+#head .gear {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity 0.25s ease,
+    transform 0.35s ease;
+}
+#head .gear svg {
+  display: block;
+  overflow: visible;
+}
+#head.gear-phones .gear.phones,
+#head.gear-mask .gear.mask {
+  opacity: 1;
+}
+#head.gear-mask:not(.gear-asleep) .gear.mask {
+  transform: translateY(-46px) scale(0.55);
+}
+
+/* Gear (character.js wear): headphones while the microphone is off, a
+   sleep mask while do-not-disturb is on. Shared by the face window and the
+   pet; each page places and shows it. */
+.gear .band,
+.gear .band-edge {
+  fill: none;
+  stroke-linecap: round;
+}
+.gear .band {
+  stroke: #2c303c;
+}
+.gear .band-edge,
+.gear .cup,
+.gear .cover,
+.gear .strap {
+  stroke: rgb(255 255 255 / 70%);
+}
+.gear .cup {
+  fill: #2c303c;
+  stroke-width: 0.8;
+}
+.gear .cushion {
+  fill: var(--glow);
+}
+.gear .light-off {
+  fill: #ff4d5e;
+}
+.gear .strap {
+  fill: #4a3f78;
+  stroke-width: 0.6;
+}
+.gear .cover {
+  fill: #4a3f78;
+  stroke-width: 1.2;
+}
+.gear .lashes {
+  fill: none;
+  stroke: #e9e4ff;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+:root[data-theme="light"] .gear .band-edge,
+:root[data-theme="light"] .gear .cup,
+:root[data-theme="light"] .gear .cover,
+:root[data-theme="light"] .gear .strap {
+  stroke: rgb(20 24 32 / 55%);
+}
+:root[data-theme="light"] .gear .cushion {
+  fill: var(--accent);
+}
