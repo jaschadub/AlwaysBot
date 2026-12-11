@@ -50,7 +50,16 @@ jobs:
           CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
         # Unsigned: macOS asks before opening it the first time (see
         # docs/macos.md).
-        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+        # The build number (CFBundleVersion) carries the commit, so two
+        # builds of one version can be told apart in Finder's Get Info.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../../Cargo.toml | head -n1)
+          build="${version}+$(git rev-parse --short=10 HEAD)"
+          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
+            -- --locked
+      - name: Show the build number
+        run: plutil -extract CFBundleVersion raw target/release/bundle/macos/AlwaysBot.app/Contents/Info.plist
       - uses: actions/upload-artifact@v4
         with:
           name: alwaysbot-macos-arm64
