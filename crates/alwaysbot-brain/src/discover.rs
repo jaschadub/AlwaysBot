@@ -99,7 +99,7 @@ pub const DOWNLOADS: [Download; 3] = [
         about: "about 5 GB",
     },
     Download {
-        model: "gemma4:e4b",
+        model: alwaysbot_core::config::DEFAULT_LOCAL_MODEL,
         label: "a good everyday choice",
         about: "about 7 GB",
     },
@@ -113,7 +113,9 @@ pub const DOWNLOADS: [Download; 3] = [
 const GIB: u64 = 1024 * 1024 * 1024;
 
 /// The download to suggest for a computer with this much memory. The
-/// quick small model when memory is short or unknown, else the everyday one.
+/// quick small model when memory is short or unknown, else the everyday one,
+/// which is also the model a new configuration names
+/// ([`DEFAULT_LOCAL_MODEL`](alwaysbot_core::config::DEFAULT_LOCAL_MODEL)).
 /// A bigger model is the user's choice, since only a graphics card makes it
 /// quick enough to talk with.
 pub fn recommended_download(memory: Option<u64>) -> Download {
@@ -201,7 +203,12 @@ pub(crate) fn openai_models(listing: &Value) -> Option<Vec<LocalModel>> {
 }
 
 /// Models in the order setup prefers them, best first.
-const PREFERRED: [&str; 4] = ["gemma4:e4b", "gemma4:12b", "gemma4:e2b", "gemma4"];
+const PREFERRED: [&str; 4] = [
+    alwaysbot_core::config::DEFAULT_LOCAL_MODEL,
+    "gemma4:12b",
+    "gemma4:e2b",
+    "gemma4",
+];
 
 /// The server and model to start with: the configured model where a server
 /// has it, else a preferred one, else the first chat model of the first
@@ -619,6 +626,12 @@ mod tests {
         assert_eq!(recommended_download(Some(8 * GIB)).model, "gemma4:e2b");
         assert_eq!(recommended_download(Some(16 * GIB)).model, "gemma4:e4b");
         assert_eq!(recommended_download(Some(64 * GIB)).model, "gemma4:e4b");
+        // A new configuration names the model recommended for most computers.
+        assert_eq!(
+            recommended_download(Some(16 * GIB)).model,
+            DirectConfig::default().model
+        );
+        assert_eq!(PREFERRED[0], DirectConfig::default().model);
         assert!(downloadable("gemma4:12b"));
         assert!(!downloadable("anything:else"));
     }

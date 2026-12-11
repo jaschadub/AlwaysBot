@@ -724,8 +724,10 @@ async fn init(
     let mut todo = Vec::new();
     if let Some(kind) = brain {
         set_brain(&mut config, kind, None, false);
-    } else if first_setup {
-        todo = setup::choose_local_model(&mut config, interactive).await?;
+    }
+    // With --brain it takes the best model rather than stop to ask.
+    if looks_for_model(first_setup, brain) {
+        todo = setup::choose_local_model(&mut config, interactive && brain.is_none()).await?;
     }
     config.save(&paths.config())?;
 
@@ -757,6 +759,13 @@ async fn init(
         }
     }
     Ok(())
+}
+
+/// Whether `init` looks for a local model: on a first setup of the `direct`
+/// brain, whether or not `--brain direct` named it, so both ways end with
+/// the same model and say which. Other brains are left alone.
+fn looks_for_model(first_setup: bool, brain: Option<BrainKind>) -> bool {
+    first_setup && brain.is_none_or(|kind| kind == BrainKind::Direct)
 }
 
 fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, none: bool) {
@@ -2141,6 +2150,16 @@ mod tests {
     fn cli_definition_is_consistent() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn init_looks_for_a_model_with_or_without_brain_direct() {
+        assert!(looks_for_model(true, None));
+        assert!(looks_for_model(true, Some(BrainKind::Direct)));
+        assert!(!looks_for_model(true, Some(BrainKind::ClaudeCode)));
+        assert!(!looks_for_model(true, Some(BrainKind::Symbiont)));
+        assert!(!looks_for_model(false, None));
+        assert!(!looks_for_model(false, Some(BrainKind::Direct)));
     }
 
     #[test]

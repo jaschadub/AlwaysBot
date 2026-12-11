@@ -27,7 +27,7 @@ its model, and the tool calls your [permissions](permissions.md) allow.
 
 1. A local model:
    ```sh
-   ollama pull gemma4:12b
+   ollama pull gemma4:e4b
    alwaysbot init --name Pixel --brain direct
    ```
    [Brains and models](brains.md#a-local-model-no-symbiont) has a model for
