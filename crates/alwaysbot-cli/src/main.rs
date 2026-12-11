@@ -46,7 +46,7 @@ use crate::scaffold::Preset;
 #[derive(Parser)]
 #[command(
     name = "alwaysbot",
-    version,
+    version = alwaysbot_core::build_info::LONG_VERSION,
     about = "A local, always-on desktop AI buddy"
 )]
 struct Cli {

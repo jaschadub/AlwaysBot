@@ -44,9 +44,14 @@ async fn look_if_due(app: &AppHandle) {
     };
     match fetch::check_if_due(&paths.home, &config.updates).await {
         Some(Ok(looked)) => {
+            let rebuilt = looked.rebuilt();
             if let (Some(release), true) = (looked.newer, looked.news) {
                 app.state::<Link>().tell(Command::UpdateOut {
-                    version: release.version.to_string(),
+                    version: if rebuilt {
+                        format!("{} (a newer build)", release.version)
+                    } else {
+                        release.version.to_string()
+                    },
                     page: release.page,
                 });
             }
