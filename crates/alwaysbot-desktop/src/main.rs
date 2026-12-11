@@ -27,6 +27,7 @@ mod trust;
 mod updates;
 mod voicepreview;
 
+use alwaysbot_core::instance;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
 use tauri::menu::{Menu, MenuItem};
@@ -1181,6 +1182,42 @@ fn tell_running_face(signal: Signal) -> Result<(), String> {
     })
 }
 
+/// Takes the one-AlwaysBot lock, or, when another one holds it, shows that
+/// one and returns `None` so this start ends quietly. A face that has
+/// just taken the lock may not answer on its socket yet (autostart and a
+/// click racing at login), so it is asked a few times.
+fn claim_or_hand_over() -> Option<instance::Running> {
+    let paths = match Paths::discover() {
+        Ok(paths) => paths,
+        // The setup below reports this properly.
+        Err(_) => return Some(instance::Running::none()),
+    };
+    let taken = match instance::claim(&paths, "the desktop app") {
+        Ok(running) => return Some(running),
+        Err(instance::Taken::Io(e)) => {
+            eprintln!("{e}; starting anyway.");
+            return Some(instance::Running::none());
+        }
+        Err(taken) => taken,
+    };
+    let socket = control::socket_path(&paths);
+    for _ in 0..HAND_OVER_TRIES {
+        if control::send(&socket, Signal::Show).is_ok() {
+            eprintln!("{taken}; showing that one.");
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    // Held by `alwaysbot face` or `alwaysbot listen`, which have no window
+    // to show, or by a face still starting up.
+    eprintln!("{taken}. Quit it first; only one AlwaysBot runs at a time.");
+    std::process::exit(1);
+}
+
+/// How often a second start asks the running face to show itself, a
+/// quarter second apart.
+const HAND_OVER_TRIES: u32 = 20;
+
 fn main() {
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
         Ok(Invocation::Run { voice }) => voice,
@@ -1199,6 +1236,13 @@ fn main() {
             eprintln!("{e}\n\n{}", control::USAGE);
             std::process::exit(2);
         }
+    };
+
+    // Only one AlwaysBot at a time, taken before any window exists so a
+    // second start never flashes one. Held until the process ends.
+    let _running = match claim_or_hand_over() {
+        Some(running) => running,
+        None => return,
     };
 
     let result = tauri::Builder::default()
