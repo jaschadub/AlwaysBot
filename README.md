@@ -26,7 +26,7 @@ anywhere.
   canceling, memory and notes always run on your machine. Add Kokoro or
   Piper and a local model through Ollama and nothing leaves it. Cloud
   models, coding agents and web tools are there if you choose them, and
-  off until you do. See [Running fully local](docs/local.md).
+  off until you do. See [Running fully local](https://docs.alwaysbot.org/local/).
 - **A face with moods**, in a small always-on-top window you can resize,
   or roaming your screen as a desktop pet that climbs windows, naps, dances
   to your music and pulls the odd stunt when you are away: the robot,
@@ -37,10 +37,10 @@ anywhere.
   Anthropic or OpenRouter key, any OpenAI-compatible API, a personal agent
   (OpenClaw, Hermes Agent), or a coding agent you already use (Claude Code,
   Codex, Cursor), which looks things up on the web with the permissions you
-  already gave it ([how](docs/brains.md#what-a-coding-agent-may-do)).
+  already gave it ([how](https://docs.alwaysbot.org/brains/#what-a-coding-agent-may-do)).
 - **Everyday jobs:** reminders and timers, notes by voice, answers from
   your notes with a link to the note, web search, and a
-  [morning brief](docs/brief.md) if you want one.
+  [morning brief](https://docs.alwaysbot.org/brief/) if you want one.
 - **You decide what it may touch.** It runs inside
   [Symbiont](https://symbiont.dev): tools follow your Cedar policy, anything
   that changes something asks you first (by button or out loud), and every
@@ -61,20 +61,20 @@ anywhere.
 <p align="center">
   <img src="docs/images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
 </p>
-<p align="center"><sub>The three characters that come with it, dancing. <a href="docs/pet-mode.md#characters">Pick one, or make your own</a>.</sub></p>
+<p align="center"><sub>The three characters that come with it, dancing. <a href="https://docs.alwaysbot.org/pet-mode/#characters">Pick one, or make your own</a>.</sub></p>
 
 > **Status: beta (0.4.0-beta.2), Linux, plus an experimental Mac test build.** Text chat, the brains,
 > memory, do-not-disturb, the desktop face and pet mode work today. Voice
 > and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
 > Some of what this page describes is newer than the latest release and
-> comes with the next one; the [roadmap](docs/roadmap.md) lists it.
+> comes with the next one; the [roadmap](https://docs.alwaysbot.org/roadmap/) lists it.
 
 ## Quick start
 
 Install the package for your distribution from the
 [latest release](https://github.com/jaschadub/AlwaysBot/releases) (signed;
-see [Install](docs/install.md) for .rpm, AppImage, checking signatures and
+see [Install](https://docs.alwaysbot.org/install/) for .rpm, AppImage, checking signatures and
 building from source). On Ubuntu, with a local model from
 [Ollama](https://ollama.com):
 
@@ -85,7 +85,7 @@ sudo apt install ./AlwaysBot_0.4.0-beta.2_amd64.deb
 Open AlwaysBot from your app launcher. On the first start it looks for
 models on your computer, offers to download one if there are none, says
 hello with the one you pick and opens the chat
-([First start](docs/install.md#first-start)).
+([First start](https://docs.alwaysbot.org/install/#first-start)).
 
 Then give it a voice, all of it local. In the app, Settings under Voice
 downloads speech recognition and a voice and teaches it its name, with no
@@ -109,37 +109,37 @@ alwaysbot doctor        # checks everything and says what is missing
 
 Restart AlwaysBot, say "hey" and its name, and talk. Cut in whenever you
 like. Each part works on its own: the Whisper model alone already gives you
-push-to-talk with written answers ([Voice](docs/voice.md#setting-up)).
+push-to-talk with written answers ([Voice](https://docs.alwaysbot.org/voice/#setting-up)).
 
 ## Documentation
 
 The full documentation is at **[docs.alwaysbot.org](https://docs.alwaysbot.org/)**,
-with search. The same pages are in [docs/](docs/README.md):
+with search (the same pages are in `docs/` in this repository):
 
 | | |
 |---|---|
-| [Install](docs/install.md) | Packages, signature checks, building from source |
-| [Running fully local](docs/local.md) | What runs where; a setup where nothing leaves your machine |
-| [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
-| [Brains and models](docs/brains.md) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex and Cursor |
-| [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
-| [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
-| [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |
+| [Install](https://docs.alwaysbot.org/install/) | Packages, signature checks, building from source |
+| [Running fully local](https://docs.alwaysbot.org/local/) | What runs where; a setup where nothing leaves your machine |
+| [Voice](https://docs.alwaysbot.org/voice/) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
+| [Brains and models](https://docs.alwaysbot.org/brains/) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex and Cursor |
+| [The face](https://docs.alwaysbot.org/desktop/) | Desktop window, chat, settings, light and dark, terminal face |
+| [Pet mode](https://docs.alwaysbot.org/pet-mode/) | The roaming pet and its characters: robot, Ferris, kitten, your own |
+| [Wayland and Hyprland](https://docs.alwaysbot.org/wayland/) | Window rules and key binds |
 | [macOS](docs/macos.md) | Mac support in progress: what works, trying the test build |
-| [Permissions](docs/permissions.md) | Open, ask and locked presets, approvals |
-| [Time, weather and web APIs](docs/tools.md) | Tools, web search, MCP servers on this computer, adding your own API safely |
-| [Security](docs/security.md) | What stays local, how tools are gated, reporting a vulnerability |
-| [Memory and notes](docs/memory.md) | What it remembers, "What I know about you", `/clear`, Obsidian vaults |
-| [Backup and restore](docs/backup.md) | Saving everything the bot keeps, and bringing it back |
-| [Activity log](docs/activity.md) | What the bot did and when |
-| [Clipboard, screen and notifications](docs/context.md) | Help with what you copied or see, noticing notifications |
-| [Morning brief](docs/brief.md) | One short line about your day, once a morning |
-| [Personality and do-not-disturb](docs/personality.md) | Personas, moods, easter eggs, quiet hours |
-| [Configuration](docs/configuration.md) | The configuration file |
-| [Troubleshooting](docs/troubleshooting.md) | When it is silent, slow or deaf |
-| [Development](docs/development.md) | Building, checks and crates |
-| [Contributing](docs/contributing.md) | Bug reports, pull requests, characters |
-| [Roadmap](docs/roadmap.md) | What is new since the last release, and what is planned |
+| [Permissions](https://docs.alwaysbot.org/permissions/) | Open, ask and locked presets, approvals |
+| [Time, weather and web APIs](https://docs.alwaysbot.org/tools/) | Tools, web search, MCP servers on this computer, adding your own API safely |
+| [Security](https://docs.alwaysbot.org/security/) | What stays local, how tools are gated, reporting a vulnerability |
+| [Memory and notes](https://docs.alwaysbot.org/memory/) | What it remembers, "What I know about you", `/clear`, Obsidian vaults |
+| [Backup and restore](https://docs.alwaysbot.org/backup/) | Saving everything the bot keeps, and bringing it back |
+| [Activity log](https://docs.alwaysbot.org/activity/) | What the bot did and when |
+| [Clipboard, screen and notifications](https://docs.alwaysbot.org/context/) | Help with what you copied or see, noticing notifications |
+| [Morning brief](https://docs.alwaysbot.org/brief/) | One short line about your day, once a morning |
+| [Personality and do-not-disturb](https://docs.alwaysbot.org/personality/) | Personas, moods, easter eggs, quiet hours |
+| [Configuration](https://docs.alwaysbot.org/configuration/) | The configuration file |
+| [Troubleshooting](https://docs.alwaysbot.org/troubleshooting/) | When it is silent, slow or deaf |
+| [Development](https://docs.alwaysbot.org/development/) | Building, checks and crates |
+| [Contributing](https://docs.alwaysbot.org/contributing/) | Bug reports, pull requests, characters |
+| [Roadmap](https://docs.alwaysbot.org/roadmap/) | What is new since the last release, and what is planned |
 
 ## How it fits together
 
@@ -158,8 +158,8 @@ AlwaysBot is the body; the brain is yours to pick.
 ## Contributing and security
 
 Issues, pull requests and new characters are welcome; see
-[CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems
-privately, as [SECURITY.md](SECURITY.md) describes.
+[Contributing](https://docs.alwaysbot.org/contributing/). Please report security problems
+privately, as the [security page](https://docs.alwaysbot.org/security/#reporting-a-vulnerability) describes.
 
 ## Credits
 
