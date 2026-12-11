@@ -440,22 +440,13 @@ async fn check_runtime_model(report: &mut Report, symbiont_dir: &Path) {
     };
     match alwaysbot_brain::model_status(&direct).await {
         ModelStatus::Missing { available } => {
-            let mut what = format!(
-                "Symbiont's model {} is not available at {}",
-                model.model, model.base_url
-            );
-            if is_ollama(&model.base_url) {
-                what.push_str(&format!("; download it with `ollama pull {}`", model.model));
-            }
-            if !available.is_empty() {
-                let shown: Vec<&str> = available.iter().take(6).map(String::as_str).collect();
-                what.push_str(&format!(
-                    ", or set {} in its .env to one it has: {}",
-                    model.provider.model,
-                    shown.join(", ")
-                ));
-            }
-            report.problem(&what);
+            report.problem(&missing_model(
+                &format!("Symbiont's model {}", model.model),
+                &model.model,
+                &model.base_url,
+                &available,
+                &format!("{} in its .env", model.provider.model),
+            ));
         }
         ModelStatus::Available | ModelStatus::Unknown(_) => {}
     }
@@ -623,26 +614,45 @@ fn check_model(report: &mut Report, status: ModelStatus, direct: &DirectConfig) 
     let model = &direct.model;
     match status {
         ModelStatus::Available => report.ok(&format!("model {model} is available")),
-        ModelStatus::Missing { available } => {
-            let mut what = format!("model {model} is not available at {}", direct.base_url);
-            if is_ollama(&direct.base_url) {
-                what.push_str(&format!("; download it with `ollama pull {model}`"));
-            }
-            if available.is_empty() {
-                what.push_str(" (the endpoint has no models yet)");
-            } else {
-                let shown: Vec<&str> = available.iter().take(6).map(String::as_str).collect();
-                what.push_str(&format!(
-                    ", or set brain.direct.model to one it has: {}",
-                    shown.join(", ")
-                ));
-            }
-            report.problem(&what);
-        }
+        ModelStatus::Missing { available } => report.problem(&missing_model(
+            &format!("model {model}"),
+            model,
+            &direct.base_url,
+            &available,
+            "brain.direct.model",
+        )),
         ModelStatus::Unknown(why) => report.note(&format!(
             "could not check that model {model} is available ({why})"
         )),
     }
+}
+
+/// Says that `model` is missing at `base_url`, how to get it, and, when the
+/// server has other models, which `setting` picks one of those instead.
+/// `what` names the model, such as "model gemma4:e4b".
+fn missing_model(
+    what: &str,
+    model: &str,
+    base_url: &str,
+    available: &[String],
+    setting: &str,
+) -> String {
+    let get = if is_ollama(base_url) {
+        format!("download it with `ollama pull {model}`")
+    } else {
+        "add it to that server".to_string()
+    };
+    let mut line = format!("{what} is not available at {base_url}; {get}");
+    if available.is_empty() {
+        line.push_str(" (it has no models yet)");
+    } else {
+        let shown: Vec<&str> = available.iter().take(6).map(String::as_str).collect();
+        line.push_str(&format!(
+            ", or set {setting} to one it has: {}",
+            shown.join(", ")
+        ));
+    }
+    line
 }
 
 /// Ollama's usual port; only used to word the advice.
@@ -987,6 +997,41 @@ mod tests {
         };
         check_model(&mut report, missing, &direct);
         assert_eq!(report.problems, 1);
+    }
+
+    #[test]
+    fn a_missing_model_says_how_to_get_it() {
+        let has = vec!["gemma4:e4b".to_string()];
+        let ollama = "http://127.0.0.1:11434/v1";
+        assert_eq!(
+            missing_model(
+                "model gemma4:12b",
+                "gemma4:12b",
+                ollama,
+                &has,
+                "brain.direct.model"
+            ),
+            "model gemma4:12b is not available at http://127.0.0.1:11434/v1; download it \
+             with `ollama pull gemma4:12b`, or set brain.direct.model to one it has: gemma4:e4b"
+        );
+        assert_eq!(
+            missing_model("model m", "m", ollama, &[], "brain.direct.model"),
+            "model m is not available at http://127.0.0.1:11434/v1; download it with \
+             `ollama pull m` (it has no models yet)"
+        );
+        // Not Ollama: no `ollama pull`, and still a whole sentence.
+        let other = missing_model(
+            "model m",
+            "m",
+            "http://127.0.0.1:1234/v1",
+            &has,
+            "brain.direct.model",
+        );
+        assert_eq!(
+            other,
+            "model m is not available at http://127.0.0.1:1234/v1; add it to that server, \
+             or set brain.direct.model to one it has: gemma4:e4b"
+        );
     }
 
     #[test]

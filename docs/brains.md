@@ -35,7 +35,7 @@ and `alwaysbot init` find the models already on your computer (Ollama,
 LM Studio, llama.cpp, vLLM, Jan) and point the bot at one. By hand:
 
 ```sh
-ollama pull gemma4:12b
+ollama pull gemma4:e4b
 alwaysbot init --name Pixel --brain direct
 alwaysbot chat
 ```
@@ -46,16 +46,19 @@ LM Studio, llama.cpp's server, LocalAI, vLLM or Jan. Point `base_url` under
 
 ### Suggested models
 
-The default local model is `gemma4:12b` (about 8 GB to download, supports
-tools). `alwaysbot doctor` tells you when the configured model has not been
-pulled yet. Pick one that fits your machine and set it under
+The default local model is `gemma4:e4b` (about 7 GB to download, supports
+tools). On a first setup, `alwaysbot init` (with or without `--brain direct`)
+and the desktop's welcome window use a model you already have, or else
+suggest `gemma4:e2b` for a computer under 12 GB of memory and `gemma4:e4b`
+otherwise, and say which they set. `alwaysbot doctor` tells you when the
+configured model has not been pulled yet. Pick one that fits your machine and set it under
 `[brain.direct]` in the configuration:
 
 | Your machine | Model |
 |---|---|
 | No GPU, or under 8 GB of memory to spare | `gemma4:e2b` |
-| 8 GB GPU or a 16 GB laptop | `gemma4:e4b` |
-| 12 GB GPU or more (default) | `gemma4:12b` |
+| 8 GB GPU or a 16 GB laptop (default) | `gemma4:e4b` |
+| 12 GB GPU or more | `gemma4:12b` |
 | 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
 
 Ollama unloads a model after five idle minutes, so the first reply after a
