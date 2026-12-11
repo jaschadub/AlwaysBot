@@ -62,9 +62,10 @@ fn main() {
 
 /// Which build this is: the commit it was built from and when, so that two
 /// builds published under one version can be told apart. A release build
-/// takes the commit from `GITHUB_SHA` and the time from
-/// `SOURCE_DATE_EPOCH` when they are set; otherwise git and the clock.
+/// takes the commit from `ALWAYSBOT_COMMIT` or `GITHUB_SHA` and the time
+/// from `SOURCE_DATE_EPOCH` when they are set; otherwise git and the clock.
 fn build_id() {
+    println!("cargo:rerun-if-env-changed=ALWAYSBOT_COMMIT");
     println!("cargo:rerun-if-env-changed=GITHUB_SHA");
     println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -78,9 +79,12 @@ fn build_id() {
             }
         }
     }
-    let commit = env::var("GITHUB_SHA")
-        .ok()
-        .filter(|sha| !sha.trim().is_empty())
+    // ALWAYSBOT_COMMIT wins: the release builds the Mac app from the Mac
+    // branch, whose commit is not the tag's GITHUB_SHA.
+    let commit = ["ALWAYSBOT_COMMIT", "GITHUB_SHA"]
+        .iter()
+        .filter_map(|name| env::var(name).ok())
+        .find(|sha| !sha.trim().is_empty())
         .or_else(|| {
             std::process::Command::new("git")
                 .args(["rev-parse", "HEAD"])

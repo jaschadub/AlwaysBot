@@ -111,6 +111,8 @@ jobs:
             exit 1
           fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          # The app's build id names the Mac branch's commit, not the tag's.
+          echo "ALWAYSBOT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -121,7 +123,13 @@ jobs:
           # Speech recognition built for every Apple silicon Mac, not just
           # this runner's chip.
           CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
-        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+        # The build number (CFBundleVersion) carries the commit too, so two
+        # builds of one version can be told apart in Finder's Get Info.
+        run: |
+          build="${VERSION}+${ALWAYSBOT_COMMIT:0:10}"
+          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
+            -- --locked
 
       - name: Collect the disk image
         run: |
