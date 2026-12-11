@@ -40,8 +40,16 @@
     look.disabled = true;
     report("Asking api.github.com…");
     try {
-      show(await invoke("update_check_now"));
-      report("");
+      const state = await invoke("update_check_now");
+      show(state);
+      // Always say what the look found, even when nothing changed, so the
+      // button never seems to do nothing.
+      const at = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      report(
+        state.waiting
+          ? `Looked at ${at}: version ${state.waiting} is out.`
+          : `Looked at ${at}: ${state.current} is the newest; nothing to update.`,
+      );
     } catch (error) {
       report(String(error), true);
     } finally {
@@ -76,9 +84,11 @@
 
   listen("update-step", (event) => report(String(event.payload)));
 
-  invoke("update_status").then(show).catch(() => {
-    status.textContent = "";
-  });
+  invoke("update_status")
+    .then(show)
+    .catch((error) => {
+      status.textContent = `Could not read what was seen before: ${error}`;
+    });
 
   // Monitors to offer for the pet, where the desktop says (Hyprland).
   const monitors = byId("pet_monitors");
