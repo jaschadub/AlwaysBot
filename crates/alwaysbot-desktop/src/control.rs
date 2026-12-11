@@ -300,6 +300,17 @@ mod tests {
         let socket = folder.path().join("desktop.sock");
         drop(UnixListener::bind(&socket).unwrap());
         assert!(socket.exists());
+        // Another test that starts a program at this moment can hold a copy
+        // of the listener until that program starts, so the socket may still
+        // answer for a moment. A face left behind by a crash has no such copy.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while UnixStream::connect(&socket).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "socket kept answering"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
         serve(&socket, |_| {}).unwrap();
         send(&socket, Signal::Show).unwrap();
     }
