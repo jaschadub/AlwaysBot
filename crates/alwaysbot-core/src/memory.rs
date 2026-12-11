@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 
+use crate::text::clean_controls;
+
 #[derive(Debug, thiserror::Error)]
 pub enum MemoryError {
     // Not a `source`: the text of the SQLite error is already in the
@@ -322,9 +324,10 @@ impl Memory {
         } else {
             "turns"
         };
+        let text = clean_controls(text);
         self.db.execute(
             &format!("INSERT INTO {table} (session, role, text, at) VALUES (?1, ?2, ?3, ?4)"),
-            params![session, role.as_str(), text, Utc::now().to_rfc3339()],
+            params![session, role.as_str(), &*text, Utc::now().to_rfc3339()],
         )?;
         Ok((table == "turns").then(|| self.db.last_insert_rowid()))
     }
@@ -426,6 +429,7 @@ impl Memory {
         source: Option<i64>,
         learned: Option<&Learned>,
     ) -> Result<bool, MemoryError> {
+        let fact = clean_controls(fact);
         let fact = fact.trim();
         if fact.is_empty() || self.private()? {
             return Ok(false);
@@ -453,7 +457,7 @@ impl Memory {
     pub fn edit_fact(&self, id: i64, text: &str) -> Result<bool, MemoryError> {
         Ok(self.db.execute(
             "UPDATE facts SET text = ?1, edited = ?2 WHERE id = ?3",
-            params![text.trim(), Utc::now().to_rfc3339(), id],
+            params![clean_controls(text).trim(), Utc::now().to_rfc3339(), id],
         )? > 0)
     }
 
@@ -463,7 +467,10 @@ impl Memory {
             .query_map([value], |row| {
                 Ok(Fact {
                     id: row.get(0)?,
-                    text: row.get(1)?,
+                    // Facts saved before they were cleaned on the way in
+                    // are cleaned on the way out, before they reach a
+                    // prompt or a screen.
+                    text: clean_controls(&row.get::<_, String>(1)?).into_owned(),
                     at: parse_at(row.get(2)?),
                     source: row.get(3)?,
                     learned: row
@@ -549,7 +556,7 @@ impl Memory {
         }
         self.db.execute(
             "INSERT INTO summaries (session, text, at) VALUES (?1, ?2, ?3)",
-            params![session, text, Utc::now().to_rfc3339()],
+            params![session, &*clean_controls(text), Utc::now().to_rfc3339()],
         )?;
         Ok(())
     }
@@ -600,7 +607,7 @@ impl Memory {
         match text {
             Some(text) => self.db.execute(
                 "UPDATE summaries SET text = ?1 WHERE id = ?2",
-                params![text, id],
+                params![&*clean_controls(text), id],
             )?,
             None => self
                 .db
@@ -695,6 +702,37 @@ mod tests {
         let text = error.to_string();
         assert_eq!(text.matches("not a").count(), 1, "{text}");
         assert!(text.contains("Move it aside"), "{text}");
+    }
+
+    #[test]
+    fn control_characters_are_not_saved() {
+        let memory = Memory::in_memory().unwrap();
+        let evil = "evil \x1b[31mRED\x1b[0m \x1b]0;t\x07 fact\u{202E}";
+        let source = memory.add_turn("s", Role::User, evil).unwrap();
+        assert!(memory.remember_from(evil, source).unwrap());
+        assert_eq!(memory.facts(1).unwrap()[0].text, "evil RED  fact");
+        assert_eq!(
+            memory.turn(source.unwrap()).unwrap().unwrap().text,
+            "evil RED  fact"
+        );
+        let id = memory.facts(1).unwrap()[0].id;
+        memory.edit_fact(id, "new \x1b[2J words").unwrap();
+        assert_eq!(memory.fact(id).unwrap().unwrap().text, "new  words");
+        memory.add_summary("s", "Learned: \x1b]0;t\x07ok").unwrap();
+        assert_eq!(
+            memory.summaries(1).unwrap(),
+            vec!["Learned: ok".to_string()]
+        );
+
+        // A fact saved raw by an older version is read back clean.
+        memory
+            .db
+            .execute(
+                "INSERT INTO facts (text, at) VALUES (?1, ?2)",
+                params!["old \x1b]0;t\x07fact", Utc::now().to_rfc3339()],
+            )
+            .unwrap();
+        assert_eq!(memory.facts(1).unwrap()[0].text, "old fact");
     }
 
     #[test]

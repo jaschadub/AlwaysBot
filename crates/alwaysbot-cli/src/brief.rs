@@ -32,7 +32,7 @@ pub async fn run(paths: &Paths, config: &Config, next: bool) -> Result<()> {
     for entry in brief::activity_entries(&gathered, true) {
         activity::record(paths, entry);
     }
-    println!("{}\n", made.spoken);
-    println!("{}", made.sheet.trim_end());
+    println!("{}\n", crate::term::clean(&made.spoken));
+    println!("{}", crate::term::clean(made.sheet.trim_end()));
     Ok(())
 }

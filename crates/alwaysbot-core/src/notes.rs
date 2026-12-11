@@ -618,8 +618,12 @@ pub fn is_sandbox_root(entry: &str) -> bool {
         .is_some_and(|dest| dest.starts_with(&format!("{SANDBOX_FOLDER}/")))
 }
 
+/// `text` on one line, without control characters or escape sequences.
 fn one_line(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    crate::text::clean_controls(text)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn append(path: &Path, header: &str, line: &str) -> std::io::Result<()> {

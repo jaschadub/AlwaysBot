@@ -48,7 +48,7 @@ pub fn activity(paths: &Paths, today: bool, all: bool, clear: bool, yes: bool) -
         );
         return Ok(());
     }
-    println!("{}", activity::render(&records));
+    println!("{}", crate::term::clean(&activity::render(&records)));
     if !today && !all && records.len() == RECENT {
         println!("\n(the newest {RECENT}; --all lists everything kept, --today only today)");
     }

@@ -955,26 +955,26 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
     let memory = Memory::open(&paths.memory())?;
     match action {
         MemoryAction::Show => {
-            print!(
-                "{}",
-                saved::overview(
-                    &memory,
-                    &config.memory,
-                    &paths.memory().display().to_string()
-                )?
-            );
-            print!("{}", trust::the_rest(&memory, paths, config)?);
+            // What is saved came from the user and the brain; no escape
+            // sequence in it reaches the terminal.
+            let overview = saved::overview(
+                &memory,
+                &config.memory,
+                &paths.memory().display().to_string(),
+            )?;
+            print!("{}", term::clean(&overview));
+            print!("{}", term::clean(&trust::the_rest(&memory, paths, config)?));
         }
         MemoryAction::Edit { id, text } => {
             let said = alwaysbot_core::known::edit(&memory, paths, config, &id, &text.join(" "))?;
-            println!("Changed: {said}.");
+            println!("Changed: {}.", term::clean(&said));
         }
         MemoryAction::Forget { id, dry_run } if id.parse::<i64>().is_err() => {
             if dry_run {
                 bail!("--dry-run works for facts only; `alwaysbot memory show` lists what {id} is");
             }
             let said = alwaysbot_core::known::delete(&memory, paths, config, &id)?;
-            println!("Removed: {said}.");
+            println!("Removed: {}.", term::clean(&said));
         }
         MemoryAction::Forget { id, dry_run } => {
             let id: i64 = id.parse()?;
@@ -990,7 +990,7 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
                 println!("Removed:");
             }
             for fact in &report.facts {
-                println!("  the fact “{}”", fact.text);
+                println!("  the fact “{}”", term::clean(&fact.text));
             }
             if report.messages > 0 {
                 println!(
@@ -1188,12 +1188,14 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                     Some(heading) => format!("{} › {heading}", excerpt.title),
                     None => excerpt.title.clone(),
                 };
-                println!(
+                // Notes are the user's files but may hold anything.
+                let found = format!(
                     "{title}  ({})\n  {}\n  {}\n",
                     excerpt.path.display(),
                     excerpt.text,
                     notes::sources::note_link(&excerpt)
                 );
+                println!("{}", term::clean(&found));
             }
         }
         NotesAction::Reindex => {
