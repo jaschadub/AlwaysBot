@@ -531,7 +531,9 @@ Check current model listings before changing the default; they move fast.
   props for the pet's surprises the same way (dizzy stars, the smudge of
   a knock on the glass, sweat drops, flushed cheeks, a fan and a cloth),
   shown by `act-*` and `strain-*` classes, so no pack needs anything for
-  them.
+  them. Those that sit on the face go inside the part that carries it,
+  with `--face-*` measured in that part's box, so they move with the head
+  in every act and move; only the glass smudge stays on the pet's box.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute) and a rare
   visit from another of the user's characters (`Pet::set_guests`, sent by

@@ -2369,6 +2369,10 @@ body.pet-page {
 :is(#pet, #visitor) .cue.blush span:nth-child(2) {
   right: 8%;
 }
+/* They sit on the face, so they hop with it when it is excited (style.css). */
+:is(#face, #visitor-face).mood-excited ~ .cue:is(.blush, .sweat) {
+  animation: hop 0.5s ease-in-out infinite;
+}
 /* Held up beside its face, clear of it even at the end of its swing: on
    a pack whose face sits inside a wider body (the Orb in its ring) it is
    in front of the body, by the face. */
