@@ -880,6 +880,24 @@ fn text_only(paths: &Paths, config: &Config, state: Option<&str>) -> Result<()> 
     Ok(())
 }
 
+/// Takes the one-AlwaysBot lock for a front end that runs the whole bot
+/// (microphone, wake word, spoken replies), so it never runs beside the
+/// desktop app or another such command. `alwaysbot chat` does not need it.
+fn only_one(paths: &Paths, who: &str) -> Result<alwaysbot_core::instance::Running> {
+    use alwaysbot_core::instance::{claim, Running, Taken};
+    match claim(paths, who) {
+        Ok(running) => Ok(running),
+        Err(Taken::Io(e)) => {
+            eprintln!("Could not check whether AlwaysBot already runs ({e}); starting anyway.");
+            Ok(Running::none())
+        }
+        Err(taken) => bail!(
+            "{taken}. Only one AlwaysBot runs at a time: quit that one first, \
+             or type to it alongside with `alwaysbot chat`."
+        ),
+    }
+}
+
 /// Hands a one-word request to the desktop face that is running, the way
 /// `alwaysbot-desktop --talk` does. False when no face answers.
 fn tell_desktop(paths: &Paths, word: &str) -> bool {
@@ -1630,6 +1648,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
         }
         Command::Face { voice, no_voice } => {
+            let _running = only_one(&paths, "alwaysbot face")?;
             let memory = Memory::open(&paths.memory())?;
             let brain = alwaysbot_brain::build(&config.brain);
             let mode = match (voice, no_voice) {
@@ -1650,6 +1669,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                      `alwaysbot text-only off` turns voice back on"
                 );
             }
+            let _running = only_one(&paths, "alwaysbot listen")?;
             let memory = Memory::open(&paths.memory())?;
             memory.set_learning(alwaysbot_core::memory::Learned::Spoken);
             let brain = alwaysbot_brain::build(&config.brain);

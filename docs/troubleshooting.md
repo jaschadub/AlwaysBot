@@ -163,6 +163,15 @@ The pet needs the layer-shell protocol on Wayland (Hyprland, Sway, KDE
 Plasma; not GNOME) and `libgtk-layer-shell0`; on X11 a compositor. Without
 them the face stays in its window and says why. See [Pet mode](pet-mode.md).
 
+## "AlwaysBot is already running"
+
+Only one AlwaysBot runs at a time, whichever copy of the program you start.
+The message names the one that runs, with its process number: quit it (tray
+menu, Quit, or `alwaysbot-desktop --quit` for the desktop app; Ctrl+C
+for `alwaysbot face` and `alwaysbot listen`) and start again. A copy that
+crashed never blocks the next start: the system lets go of its lock when it
+ends, and `running.lock` in AlwaysBot's folder can stay where it is.
+
 ## Messages at startup
 
 `Gtk-WARNING: gtk_window_set_titlebar() called on a realized window` and

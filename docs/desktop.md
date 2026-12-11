@@ -15,6 +15,13 @@ The same face as a small window that stays on top of your other windows:
 no frame, just the head. Drag it where you like. It shows the same moods and
 tricks, driven by the same behavior as the terminal face.
 
+Only one AlwaysBot runs at a time. Starting it again (from the menu, a
+second installed copy, or autostart racing a click at login) brings the
+running one forward instead of opening another, and `alwaysbot face` and
+`alwaysbot listen` refuse to start beside it, since both would hear the
+wake word and answer. `alwaysbot chat` and the other commands work
+alongside it.
+
 - Start typing, double-click the face or press the speech-bubble button and
   it opens into a chat. Esc closes it again, or stops a reply that is taking
   too long.

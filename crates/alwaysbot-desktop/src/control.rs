@@ -156,7 +156,9 @@ pub fn send(socket: &Path, signal: Signal) -> std::io::Result<()> {
 /// Starts listening for requests and calls `on_signal` for each, on a
 /// thread of its own. A socket left behind by a face that has gone is
 /// replaced; one that still answers is an error, since two faces would both
-/// listen to the microphone.
+/// listen to the microphone. Faces of this version are already kept to one
+/// by `alwaysbot_core::instance` before they get here; this check still
+/// catches an older AlwaysBot, which does not take that lock.
 pub fn serve(socket: &Path, on_signal: impl Fn(Signal) + Send + 'static) -> std::io::Result<()> {
     if UnixStream::connect(socket).is_ok() {
         return Err(std::io::Error::new(

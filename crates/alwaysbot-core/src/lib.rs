@@ -24,6 +24,7 @@ pub mod face;
 pub mod forgetting;
 pub mod handed;
 pub mod hearing;
+pub mod instance;
 pub mod journal;
 pub mod keys;
 pub mod known;
