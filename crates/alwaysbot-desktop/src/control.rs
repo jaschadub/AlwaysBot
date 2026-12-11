@@ -184,6 +184,40 @@ pub fn serve(socket: &Path, on_signal: impl Fn(Signal) + Send + 'static) -> std:
     Ok(())
 }
 
+/// Removes the socket when the face quits, so no stale file is left in
+/// AlwaysBot's folder. Only a socket is removed, never another kind of
+/// file that happens to have its name.
+pub fn remove(socket: &Path) {
+    use std::os::unix::fs::FileTypeExt;
+    let is_socket = std::fs::symlink_metadata(socket).is_ok_and(|m| m.file_type().is_socket());
+    if is_socket {
+        let _ = std::fs::remove_file(socket);
+    }
+}
+
+/// Quits the app the normal way when the system asks it to stop (SIGTERM,
+/// SIGINT, SIGHUP), so that what runs on exit, such as removing the
+/// socket, runs then too.
+pub fn quit_on_signals(app: tauri::AppHandle) {
+    use tokio::signal::unix::{signal, SignalKind};
+    tauri::async_runtime::spawn(async move {
+        let (Ok(mut term), Ok(mut interrupt), Ok(mut hangup)) = (
+            signal(SignalKind::terminate()),
+            signal(SignalKind::interrupt()),
+            signal(SignalKind::hangup()),
+        ) else {
+            eprintln!("Could not listen for quit requests from the system.");
+            return;
+        };
+        tokio::select! {
+            _ = term.recv() => {}
+            _ = interrupt.recv() => {}
+            _ = hangup.recv() => {}
+        }
+        app.exit(0);
+    });
+}
+
 /// Whether this is a Wayland session, where an app can neither register
 /// global hotkeys nor keep itself above other windows.
 pub fn on_wayland() -> bool {
@@ -204,6 +238,19 @@ mod tests {
 
     fn args(list: &[&str]) -> Result<Invocation, String> {
         parse_args(list.iter().map(|arg| arg.to_string()))
+    }
+
+    #[test]
+    fn only_a_socket_is_removed() {
+        let folder = tempfile::tempdir().unwrap();
+        let socket = folder.path().join("desktop.sock");
+        let _listener = UnixListener::bind(&socket).unwrap();
+        remove(&socket);
+        assert!(!socket.exists());
+        let file = folder.path().join("other");
+        std::fs::write(&file, "keep").unwrap();
+        remove(&file);
+        assert!(file.exists());
     }
 
     #[test]

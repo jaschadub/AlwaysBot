@@ -35,7 +35,8 @@ serde_json.workspace = true
 # nothing elsewhere.
 tauri = { version = "2", features = ["tray-icon", "macos-private-api"] }
 tauri-plugin-global-shortcut = "2"
-tokio.workspace = true
+# `signal`: quit cleanly when the system asks (SIGTERM and the like).
+tokio = { workspace = true, features = ["signal"] }
 uuid.workspace = true
 # Where other windows are on X11, and how long since the last mouse or key
 # press there (screen saver extension; no keys are read).
