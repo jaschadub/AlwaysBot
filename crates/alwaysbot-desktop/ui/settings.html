@@ -565,7 +565,8 @@
             "Explain what I copied", "translate this into Spanish", "summarize my clipboard". It asks
             before every read, unless you answer "always" (kept separately for a brain on this
             computer, on your own server and in the cloud). Only text, and only to answer that one
-            question. Needs <code>sudo apt install wl-clipboard</code>.
+            question. <span data-os="linux">Needs <code>sudo apt install wl-clipboard</code>.</span>
+            <span data-os="mac" hidden>Uses the Mac's own clipboard; nothing to install.</span>
           </p>
           <div id="clipboard_standing_row" hidden>
             <ul id="clipboard_standing" class="standing"></ul>
@@ -574,8 +575,11 @@
           <p class="hint">
             "What is this error?", "look at this", or "Ask about a screen region" in the tray. It asks
             every time and names the brain that will see the picture; you pick the part. The picture
-            is deleted right after. Needs <code>sudo apt install grim slurp</code>, and
-            <code>tesseract-ocr</code> for brains that cannot see pictures.
+            is deleted right after. <span data-os="linux">Needs <code>sudo apt install grim slurp</code>, and
+            <code>tesseract-ocr</code> for brains that cannot see pictures.</span>
+            <span data-os="mac" hidden>The first time, macOS asks you to allow AlwaysBot under System
+            Settings &gt; Privacy &amp; Security &gt; Screen Recording. For brains that cannot see
+            pictures, <code>brew install tesseract</code>.</span>
           </p>
           <label for="vision_model">Model for pictures</label>
           <input id="vision_model" type="text" maxlength="120" placeholder="the brain's own model" />
@@ -585,6 +589,7 @@
             The pet looks up when one comes; "what was that?" or "read my notifications" reads the
             latest. Held while you are busy and offered after as one envelope. Kept in memory only and
             forgotten after half an hour; a brain sees them only when you ask it about one.
+            <span data-os="mac" hidden>Not available on a Mac yet.</span>
           </p>
           <label for="notification_ignore">Never look at notifications from</label>
           <input id="notification_ignore" type="text" placeholder="Spotify, Steam" />
