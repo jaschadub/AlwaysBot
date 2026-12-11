@@ -430,17 +430,33 @@ fn files(folder: &Path) -> [PathBuf; 2] {
 }
 
 /// Every entry in the log in `folder`, oldest first. Lines that cannot be
-/// read are skipped.
+/// read are skipped; [`unreadable_in`] counts them.
 pub fn read_in(folder: &Path) -> Vec<Record> {
-    files(folder)
+    read_counting(folder).0
+}
+
+/// How many lines of the log in `folder` could not be read: not JSON, or
+/// written by a newer version in a shape this one does not know. Kinds and
+/// permissions it does not know still read, as "Other" and "not recorded".
+pub fn unreadable_in(folder: &Path) -> usize {
+    read_counting(folder).1
+}
+
+fn read_counting(folder: &Path) -> (Vec<Record>, usize) {
+    let mut records = Vec::new();
+    let mut unreadable = 0;
+    for text in files(folder)
         .iter()
         .filter_map(|path| std::fs::read_to_string(path).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter_map(|line| serde_json::from_str::<Record>(line).ok())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    {
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            match serde_json::from_str::<Record>(line) {
+                Ok(record) => records.push(record),
+                Err(_) => unreadable += 1,
+            }
+        }
+    }
+    (records, unreadable)
 }
 
 /// The newest `limit` entries, newest first.
@@ -727,6 +743,7 @@ mod tests {
         .unwrap();
         let all = read_in(dir.path());
         assert_eq!(all.len(), 1);
+        assert_eq!(unreadable_in(dir.path()), 1);
         assert_eq!(all[0].entry.kind, Kind::Other);
         assert_eq!(all[0].entry.allowed_by, AllowedBy::Unknown);
         assert_eq!(all[0].entry.reach, Reach::ThisComputer);
