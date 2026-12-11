@@ -28,7 +28,9 @@ gag = { version = "1", optional = true }
 # Comes from vendor/rustpotter (see the patch in the workspace Cargo.toml).
 rustpotter = { version = "3", optional = true, default-features = false }
 reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sonora = { version = "0.3", optional = true }
 thiserror.workspace = true
 tokio.workspace = true

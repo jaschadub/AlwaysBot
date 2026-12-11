@@ -52,7 +52,7 @@ Use a throwaway home so your own setup is untouched:
 
 1. **Text chat and personality** (needs [Ollama](https://ollama.com)):
    ```sh
-   ollama pull gemma4:12b
+   ollama pull gemma4:e4b
    cargo run --locked -- init --name Pixel --persona grumpy --brain direct
    cargo run --locked -- chat
    ```
@@ -96,14 +96,15 @@ Use a throwaway home so your own setup is untouched:
 
 ## Local models
 
-The default local model is `gemma4:12b` (`[brain.direct] model`). Guidance
+The default local model is `gemma4:e4b` (`DEFAULT_LOCAL_MODEL`,
+`[brain.direct] model`). Guidance
 for other machines, also in `docs/brains.md`:
 
 | Machine | Model |
 |---|---|
 | No GPU, or little memory | `gemma4:e2b` |
-| 8 GB GPU or 16 GB laptop | `gemma4:e4b` |
-| 12 GB GPU or more (default) | `gemma4:12b` |
+| 8 GB GPU or 16 GB laptop (default) | `gemma4:e4b` |
+| 12 GB GPU or more | `gemma4:12b` |
 | 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
 
 Check current model listings before changing the default; they move fast.
@@ -170,7 +171,14 @@ Check current model listings before changing the default; they move fast.
   In the desktop app the engine runs it (`Command::MicTest`) on the face's
   own `VoiceLink` stream (`start_mic_check`), never on a second capture
   stream, which ALSA under PipeWire can refuse (`snd_pcm_prepare` I/O
-  error); only without a voice link does it open its own.
+  error); only without a voice link does it open its own
+  (`miccheck::record_once`, which needs no Whisper model, so the meter
+  works first). Settings also downloads voice files
+  (`alwaysbot-audio/src/fetch.rs`: fixed URLs, sizes and SHA-256, through
+  a `.part` file; `voicesetup.rs`) and teaches the wake word
+  (`Command::WakeRecord`/`WakeFinish`: the same recordings as the test,
+  kept instead of recognized, then `wake::train` and a restart of the
+  engine).
 - Interrupting: the state machine goes back to listening on the wake word or
   push-to-talk even while thinking or speaking, and on `TalkOver` (the user
   talking while the bot's voice plays, decided in `VoiceCore`). A front end
@@ -479,6 +487,11 @@ Check current model listings before changing the default; they move fast.
   check stays for AlwaysBots older than the lock. One-off commands such as
   `chat` take no lock. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
+- Symbiont with the app (`alwaysbot-desktop/src/symbiont_run.rs`): while
+  Symbiont is the brain, the engine's outer loop starts `alwaysbot
+  symbiont up` as a child (output in `symbiont.log`) unless its ports are
+  taken, and stops it on quit or when another brain is picked. It never
+  runs `symbiont init`; a missing project or `symbi` becomes a chat note.
 - Start at login (`alwaysbot-core/src/autostart.rs`): an opt-in XDG
   autostart entry written and removed by the settings switch and
   `alwaysbot autostart on|off|status`. It starts `$APPIMAGE` when set, the
@@ -659,6 +672,5 @@ personal agent brains, the morning brief, the activity log, "What I know
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
-Next: see `docs/roadmap.md` (browser use, voice setup inside Settings,
-Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
 lives on branch `feat/macos`, not in main.

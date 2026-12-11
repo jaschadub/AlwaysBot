@@ -87,7 +87,9 @@ models on your computer, offers to download one if there are none, says
 hello with the one you pick and opens the chat
 ([First start](docs/install.md#first-start)).
 
-Then give it a voice, all of it local:
+Then give it a voice, all of it local. In the app, Settings under Voice
+downloads speech recognition and a voice and teaches it its name, with no
+terminal. By hand:
 
 ```sh
 # its voice: a Kokoro speech server on this computer only (needs Docker;

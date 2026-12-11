@@ -97,7 +97,7 @@ pub const VOICE_DOCS: &str = "https://docs.alwaysbot.org/voice/";
 /// Whether `program` can be started: a path to a file, or a name found on
 /// PATH. Piper is run by name, so a missing program would otherwise only
 /// show up as a reply that is never spoken.
-fn program_found(program: &str) -> bool {
+pub fn program_found(program: &str) -> bool {
     if program.contains('/') {
         return Path::new(program).is_file();
     }

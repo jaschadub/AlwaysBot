@@ -88,6 +88,10 @@ pub struct EntryExtras {
     /// A hand-picked rank (see [`Entry::featured`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub featured: Option<u32>,
+    /// Pack files that AlwaysBots from before them would refuse to find in
+    /// `index.json` (see [`Entry::more_files`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<FileRef>,
 }
 
 /// One pack in the store.
@@ -125,6 +129,13 @@ pub struct Entry {
     /// featured packs lead the "popular" order. In `extras.json` only.
     #[serde(default, skip_serializing)]
     pub featured: Option<u32>,
+    /// Pack files newer than the index format, such as the character's
+    /// own lines (`lines.toml`). An AlwaysBot from before them refuses an
+    /// index that lists a file it does not know, so they travel in
+    /// `extras.json` (signed like the index) and join `files` when this
+    /// AlwaysBot reads it. Never written into `index.json`.
+    #[serde(default, skip_serializing)]
+    pub more_files: Vec<FileRef>,
 }
 
 fn is_zero(number: &u64) -> bool {
@@ -237,6 +248,7 @@ fn file_name_ok(name: &str) -> bool {
     name == MANIFEST
         || name == crate::moves::MOVES
         || name == crate::states::STATES
+        || name == crate::lines::LINES
         || character::picture_name_ok(name)
 }
 
@@ -332,6 +344,17 @@ impl Index {
                 entry.popularity = more.popularity;
                 // A rank of 0 is not a rank.
                 entry.featured = more.featured.filter(|rank| *rank > 0);
+                // Only files this AlwaysBot expects there, checked like the
+                // index's own; anything else is left out.
+                for file in &more.files {
+                    let fits = file.name == crate::lines::LINES
+                        && file.bytes <= MAX_FILE_BYTES
+                        && sha_ok(&file.sha256)
+                        && !entry.files.iter().any(|known| known.name == file.name);
+                    if fits {
+                        entry.files.push(file.clone());
+                    }
+                }
             }
         }
     }
@@ -350,6 +373,7 @@ impl Index {
                             added: entry.added.clone(),
                             popularity: entry.popularity,
                             featured: entry.featured,
+                            files: entry.more_files.clone(),
                         },
                     )
                 })
@@ -611,10 +635,11 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
-            "files the manifest does not use: {} (only {}, {}, README, LICENSE and {PREVIEW} may sit beside it)",
+            "files the manifest does not use: {} (only {}, {}, {}, README, LICENSE and {PREVIEW} may sit beside it)",
             unused.join(", "),
             crate::moves::MOVES,
-            crate::states::STATES
+            crate::states::STATES,
+            crate::lines::LINES
         ));
     }
     // Only one preview name, so the store's list knows where to look.
@@ -632,8 +657,13 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let manifest_bytes =
         fs::read(folder.join(MANIFEST)).map_err(|error| vec![error.to_string()])?;
     let mut files = vec![file_ref(MANIFEST, &manifest_bytes)];
+    let mut more_files = Vec::new();
     for (name, bytes) in pack.pictures() {
-        files.push(file_ref(name, bytes));
+        if name == crate::lines::LINES {
+            more_files.push(file_ref(name, bytes));
+        } else {
+            files.push(file_ref(name, bytes));
+        }
     }
     let preview_path = folder.join(PREVIEW);
     let preview = match fs::symlink_metadata(&preview_path) {
@@ -661,12 +691,13 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
         author: manifest.author.clone(),
         license: manifest.license.clone(),
         source: manifest.source.clone(),
-        revision: revision(&files),
+        revision: revision(&[files.as_slice(), more_files.as_slice()].concat()),
         files,
         preview,
         added: None,
         popularity: 0,
         featured: None,
+        more_files,
     })
 }
 
@@ -868,7 +899,10 @@ mod tests {
         assert!(entry.preview.is_some());
         assert_eq!(entry.revision.len(), 12);
         let again = Index::parse(index.to_json().as_bytes()).expect("parse");
-        assert_eq!(again, index);
+        // The cat's lines travel in extras.json, not the index.
+        let mut published = index.clone();
+        published.packs[0].more_files.clear();
+        assert_eq!(again, published);
     }
 
     /// AlwaysBot 0.4.0-beta.2 and older read the index with
@@ -927,6 +961,46 @@ mod tests {
             r#"{"format": 1, "packs": {"kitten": {"added": "2026-12-01", "votes": 3}}, "x": 1}"#;
         again.apply_extras(newer.as_bytes());
         assert_eq!(again.packs[0].added.as_deref(), Some("2026-12-01"));
+    }
+
+    /// Released AlwaysBots refuse an index that lists a file name they do
+    /// not know, so a pack's lines travel in `extras.json`, and this
+    /// AlwaysBot downloads and checks them like any other file.
+    #[test]
+    fn lines_travel_in_extras_and_still_install() {
+        let store = store_with_kitten();
+        let kitten = store.path().join("kitten");
+        fs::write(
+            kitten.join(crate::lines::LINES),
+            "move = [\"Mrrp! My {move}.\"]\n",
+        )
+        .expect("lines");
+        let index = build_index(store.path()).expect("index");
+        let published = index.to_json();
+        assert!(!published.contains(crate::lines::LINES), "{published}");
+        assert!(index.extras_json().contains(crate::lines::LINES));
+
+        let mut read = Index::parse(published.as_bytes()).expect("parse");
+        let without = read.packs[0].revision.clone();
+        read.apply_extras(index.extras_json().as_bytes());
+        let entry = &read.packs[0];
+        assert_eq!(
+            entry.revision, without,
+            "the revision already counts the lines"
+        );
+        assert!(entry.files.iter().any(|f| f.name == crate::lines::LINES));
+        let pack = entry
+            .verify(&download(store.path(), entry))
+            .expect("verified");
+        assert_eq!(pack.move_lines(), ["Mrrp! My {move}."]);
+
+        // Only lines may come that way.
+        let sneaky = index
+            .extras_json()
+            .replace(crate::lines::LINES, "notes.toml");
+        let mut again = Index::parse(published.as_bytes()).expect("parse");
+        again.apply_extras(sneaky.as_bytes());
+        assert!(!again.packs[0].files.iter().any(|f| f.name == "notes.toml"));
     }
 
     #[test]
@@ -1011,6 +1085,7 @@ mod tests {
             added: added.map(str::to_owned),
             popularity: votes,
             featured,
+            more_files: Vec::new(),
         }
     }
 

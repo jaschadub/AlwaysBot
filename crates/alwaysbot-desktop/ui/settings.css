@@ -650,3 +650,41 @@ pre.command {
   word-break: break-all;
   user-select: text;
 }
+
+/* Setting voice up without a terminal: a button per missing part. */
+.voice-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0 10px;
+}
+
+.voice-setup .setup-step {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+
+.voice-setup .setup-step .hint {
+  margin: 0;
+}
+
+#download_progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#download_progress[hidden] {
+  display: none;
+}
+
+#download_bar {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.voice-setup [hidden] {
+  display: none;
+}

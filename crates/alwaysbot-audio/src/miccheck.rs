@@ -161,30 +161,32 @@ pub enum Heard {
     Nothing(String),
 }
 
-/// Runs the check with the configured microphone and speech recognition
-/// model: calls `on_level` with the meter position, the speech mark and
-/// whether the user is being heard for every frame, and returns what was
-/// heard. Once `stop` is set it ends, with what was said so far.
-#[cfg(all(feature = "devices", feature = "stt-whisper"))]
-pub fn listen_once(
-    paths: &alwaysbot_core::paths::Paths,
+/// How a recording with the real devices ended, before any recognition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Recorded {
+    /// What was said, as sound.
+    Speech(Vec<f32>),
+    /// Nobody spoke; the text says what to check.
+    Nothing(String),
+}
+
+/// Records one utterance with the configured microphone, without speech
+/// recognition, so the meter works before any model is there and the wake
+/// word can be taught from it. Calls `on_level` with the meter position,
+/// the speech mark and whether the user is being heard for every frame.
+/// Once `stop` is set it ends, with what was said so far.
+#[cfg(feature = "devices")]
+pub fn record_once(
     config: &alwaysbot_core::Config,
     wait_seconds: f32,
     stop: &std::sync::atomic::AtomicBool,
     mut on_level: impl FnMut(f32, f32, bool),
-) -> Result<Heard, crate::AudioError> {
+) -> Result<Recorded, crate::AudioError> {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use std::time::Duration;
 
-    use crate::Transcriber;
-
     let voice = &config.voice;
-    let readiness = crate::VoiceReadiness::from_parts(paths, config, Err(String::new()));
-    if let Err(missing) = readiness.hearing {
-        return Err(crate::AudioError::Missing(missing));
-    }
-    let mut transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
     let (frames_tx, frames_rx) = channel();
     let microphone =
         crate::devices::Microphone::open(voice.input_device.as_deref(), frames_tx, None)?;
@@ -194,7 +196,7 @@ pub fn listen_once(
             // Stop means "I am done": what was said so far is used.
             match check.finish() {
                 Ok(samples) => break samples,
-                Err(advice) => return Ok(Heard::Nothing(advice)),
+                Err(advice) => return Ok(Recorded::Nothing(advice)),
             }
         }
         let frame = match frames_rx.recv_timeout(Duration::from_millis(200)) {
@@ -211,14 +213,37 @@ pub fn listen_once(
         match status {
             MicCheckStatus::Going => {}
             MicCheckStatus::Heard(samples) => break samples,
-            MicCheckStatus::NothingHeard => return Ok(Heard::Nothing(check.advice())),
+            MicCheckStatus::NothingHeard => return Ok(Recorded::Nothing(check.advice())),
         }
     };
     drop(microphone);
     on_level(0.0, check.speech_mark(), false);
-    Ok(Heard::Text(
-        transcriber.transcribe(&samples)?.trim().to_string(),
-    ))
+    Ok(Recorded::Speech(samples))
+}
+
+/// Runs the check with the configured microphone and speech recognition
+/// model: [`record_once`], then what the bot understood.
+#[cfg(all(feature = "devices", feature = "stt-whisper"))]
+pub fn listen_once(
+    paths: &alwaysbot_core::paths::Paths,
+    config: &alwaysbot_core::Config,
+    wait_seconds: f32,
+    stop: &std::sync::atomic::AtomicBool,
+    on_level: impl FnMut(f32, f32, bool),
+) -> Result<Heard, crate::AudioError> {
+    use crate::Transcriber;
+
+    let readiness = crate::VoiceReadiness::from_parts(paths, config, Err(String::new()));
+    if let Err(missing) = readiness.hearing {
+        return Err(crate::AudioError::Missing(missing));
+    }
+    let mut transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
+    match record_once(config, wait_seconds, stop, on_level)? {
+        Recorded::Speech(samples) => Ok(Heard::Text(
+            transcriber.transcribe(&samples)?.trim().to_string(),
+        )),
+        Recorded::Nothing(advice) => Ok(Heard::Nothing(advice)),
+    }
 }
 
 #[cfg(test)]
