@@ -25,11 +25,20 @@ the ones after it:
 |---|---|---|
 | 1. Ears | Push-to-talk: press the talk key or button, speak, read the answer | A Whisper model |
 | 2. A voice | Spoken replies, also to what you type | A Kokoro speech server or Piper |
-| 3. A wake word | Hands-free: say "hey Pixel" instead of pressing a key | `alwaysbot wake train` |
+| 3. A wake word | Hands-free: say "hey Pixel" instead of pressing a key | Settings, Voice, or `alwaysbot wake train` |
 | | Talking over the bot | Spoken replies (step 2) |
 
 `alwaysbot doctor` and the Voice part of the desktop face's settings show
 which of these work and what each missing one needs.
+
+In the desktop app, Settings under Voice does the first and third steps
+for you: **Download speech recognition** fetches the Whisper model,
+**Download a voice** fetches Piper's Amy voice (each file is checked
+against its known size and checksum before it is used), and **Teach it
+"hey <name>"** records you three times and saves the wake word. Each takes
+effect at once. The microphone test's bar works before anything is
+downloaded. Piper itself is a program you install (below); the steps that
+follow are the same thing by hand.
 
 Spoken answers are kept as short as the question allows, usually one
 sentence. Sources, links and web addresses are never read out: they stay

@@ -103,7 +103,8 @@ impl VoiceReadiness {
             Ok(())
         } else {
             Err(format!(
-                "Needs your wake word: run `alwaysbot wake train` to record \"{}\".",
+                "Needs your wake word: teach it in Settings under Voice, or run \
+                 `alwaysbot wake train`, to record \"{}\".",
                 config.bot.wake_phrase()
             ))
         };

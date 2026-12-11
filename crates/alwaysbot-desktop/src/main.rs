@@ -22,10 +22,12 @@ mod settings;
 mod setup;
 mod sheet;
 mod store;
+mod symbiont_run;
 mod theme;
 mod trust;
 mod updates;
 mod voicepreview;
+mod voicesetup;
 
 use alwaysbot_core::instance;
 use alwaysbot_core::paths::Paths;
@@ -575,6 +577,87 @@ struct SettingsPage {
     notices: Notices,
     /// Which voice features work now, and what each missing one needs.
     voice_status: Vec<mictest::FeatureLine>,
+    /// What can be downloaded or taught from the Voice tab.
+    voice_setup: voicesetup::VoiceSetup,
+}
+
+/// The Voice tab's status after something was set up there.
+#[derive(serde::Serialize)]
+struct VoicePage {
+    voice_status: Vec<mictest::FeatureLine>,
+    voice_setup: voicesetup::VoiceSetup,
+}
+
+#[tauri::command]
+async fn voice_page() -> Result<VoicePage, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (paths, config) = load_config()?;
+        let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
+        Ok(VoicePage {
+            voice_status: mictest::feature_lines(&readiness),
+            voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Downloads speech recognition or a Piper voice, sending
+/// `voice-download` progress to the settings window, then starts the
+/// engine over so voice picks the new file up.
+#[tauri::command]
+async fn voice_download(
+    app: AppHandle,
+    downloading: State<'_, voicesetup::Downloading>,
+    part: alwaysbot_audio::fetch::Part,
+) -> Result<(), String> {
+    let stop = downloading
+        .start()
+        .ok_or("another download is still running")?;
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let (paths, config) = load_config()?;
+        let mut last = 0u64;
+        alwaysbot_audio::fetch::download(part, &paths, &config, &stop, |done, total| {
+            // About every megabyte, and the end.
+            if done >= last + 1_000_000 || done == total {
+                last = done;
+                let _ = handle.emit_to(
+                    "settings",
+                    "voice-download",
+                    voicesetup::Progress { part, done, total },
+                );
+            }
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|result| result);
+    downloading.finished();
+    if result.is_ok() {
+        app.state::<Link>().tell(Command::Reload);
+    }
+    result
+}
+
+#[tauri::command]
+fn voice_download_stop(downloading: State<'_, voicesetup::Downloading>) {
+    downloading.stop();
+}
+
+/// Records the wake phrase once (`first` starts a new set); the settings
+/// window gets `mic-level` and then `mic-heard` as in the microphone test.
+#[tauri::command]
+fn wake_record(link: State<'_, Link>, first: bool) {
+    link.tell(Command::WakeRecord { first });
+}
+
+/// Builds and saves the wake word from the recordings; `mic-heard` says
+/// how it went.
+#[tauri::command]
+fn wake_finish(link: State<'_, Link>) {
+    link.tell(Command::WakeFinish);
 }
 
 fn load_config() -> Result<(Paths, Config), String> {
@@ -594,6 +677,7 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
         let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
         Ok(SettingsPage {
             voice_status: mictest::feature_lines(&readiness),
+            voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
             settings: Settings::from_config(&config)
                 .matched_to(&choices)
                 .with_permissions(&paths),
@@ -1292,6 +1376,7 @@ fn main() {
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
+            app.manage(voicesetup::Downloading::default());
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
             let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
@@ -1441,6 +1526,11 @@ fn main() {
             save_settings,
             mic_test,
             mic_test_stop,
+            voice_page,
+            voice_download,
+            voice_download_stop,
+            wake_record,
+            wake_finish,
             preview_voice,
             server_test,
             open_settings,

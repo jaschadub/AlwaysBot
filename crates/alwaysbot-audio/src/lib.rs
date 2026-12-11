@@ -20,6 +20,7 @@ mod core;
 #[cfg(feature = "devices")]
 pub mod devices;
 pub mod echo;
+pub mod fetch;
 mod link;
 pub mod media;
 pub mod miccheck;
@@ -42,8 +43,8 @@ pub mod whisper;
 pub use crate::core::{CoreOutput, VoiceCore, QUICK_PAUSE_SECONDS};
 pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
-    open_synth, speech_engine, talk_over_allowed, NoVoice, NoWake, SpeechEngine, VoiceInput,
-    VoiceLink,
+    open_synth, program_found, speech_engine, talk_over_allowed, NoVoice, NoWake, SpeechEngine,
+    VoiceInput, VoiceLink,
 };
 pub use ready::{FeatureStatus, VoiceFeature, VoiceReadiness};
 pub use resample::Resampler;

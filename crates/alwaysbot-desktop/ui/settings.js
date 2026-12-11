@@ -226,7 +226,7 @@
 
   function showLevel({ level, mark, hearing }) {
     // Say whether the user is being heard, so Stop is pressed knowingly.
-    if (micRunning && Boolean(hearing) !== micHearing) {
+    if (micRunning && !wake.running && Boolean(hearing) !== micHearing) {
       micHearing = Boolean(hearing);
       micResultText(
         micHearing
@@ -253,6 +253,8 @@
   }
 
   micButton.addEventListener("click", async () => {
+    // Teaching the wake word uses the same microphone; it has its own Stop.
+    if (wake.running) return;
     if (micRunning) {
       invoke("mic_test_stop").catch(() => {});
       return;
@@ -269,11 +271,161 @@
 
   listen("mic-level", (event) => showLevel(event.payload));
   listen("mic-heard", (event) => {
-    micDone();
     const outcome = event.payload;
+    if (wake.running) {
+      wakeHeard(outcome);
+      return;
+    }
+    micDone();
     if (outcome.kind === "heard") micResultText(`I heard: “${outcome.text}”`, "heard");
+    else if (outcome.kind === "recorded") micResultText(outcome.advice, "heard");
     else if (outcome.kind === "nothing") micResultText(`Nothing heard. ${outcome.advice}`, "bad");
     else micResultText(`The test could not run: ${outcome.error}`, "bad");
+  });
+
+  // ---- Setting voice up here: downloads and the wake word. Rust does
+  // the work and says how far it got; this only shows it.
+  let voiceSetup = null;
+
+  function showVoiceSetup(setup) {
+    voiceSetup = setup;
+    if (!setup) return;
+    byId("get_hearing_row").hidden = setup.hearing_mb === 0;
+    byId("get_hearing").textContent = `Download speech recognition (${setup.hearing_mb} MB)`;
+    byId("get_voice_row").hidden = setup.voice_mb === 0;
+    byId("get_voice").textContent = `Download a voice (${setup.voice_mb} MB)`;
+    byId("piper_missing").hidden = setup.piper_found;
+    byId("piper_install").textContent = setup.piper_install;
+    byId("teach_wake_row").hidden = false;
+    byId("teach_wake").textContent = setup.wake_saved
+      ? `Teach “${setup.wake_phrase}” again`
+      : `Teach it “${setup.wake_phrase}”`;
+    byId("teach_wake_hint").textContent = setup.wake_saved
+      ? "A wake word is saved. Teach it again after renaming the bot or if it often misses you."
+      : `Say “${setup.wake_phrase}” three times, the way you normally would, and the bot ` +
+        "wakes to your voice without a button.";
+  }
+
+  async function refreshVoice() {
+    try {
+      const page = await invoke("voice_page");
+      showVoiceStatus(page.voice_status);
+      showVoiceSetup(page.voice_setup);
+    } catch (error) {
+      byId("download_result").textContent = String(error);
+    }
+  }
+
+  const mb = (bytes) => Math.round(bytes / 1e6);
+  let downloading = false;
+
+  async function download(part) {
+    if (downloading) return;
+    downloading = true;
+    byId("get_hearing").disabled = true;
+    byId("get_voice").disabled = true;
+    byId("download_progress").hidden = false;
+    byId("download_bar").removeAttribute("value");
+    const result = byId("download_result");
+    result.classList.remove("bad");
+    result.textContent = "Starting the download…";
+    try {
+      await invoke("voice_download", { part });
+      result.textContent =
+        part === "hearing"
+          ? "Speech recognition is in place. Try the microphone test below."
+          : "The voice is in place.";
+    } catch (error) {
+      result.textContent = `The download failed: ${error}`;
+      result.classList.add("bad");
+    }
+    downloading = false;
+    byId("get_hearing").disabled = false;
+    byId("get_voice").disabled = false;
+    byId("download_progress").hidden = true;
+    await refreshVoice();
+  }
+
+  listen("voice-download", (event) => {
+    const { done, total } = event.payload;
+    const bar = byId("download_bar");
+    bar.max = total;
+    bar.value = done;
+    byId("download_result").textContent = `${mb(done)} of ${mb(total)} MB`;
+  });
+
+  byId("get_hearing").addEventListener("click", () => download("hearing"));
+  byId("get_voice").addEventListener("click", () => download("voice"));
+  byId("download_stop").addEventListener("click", () => {
+    invoke("voice_download_stop").catch(() => {});
+  });
+
+  // Teaching the wake word: three recordings in a row on the microphone
+  // test's meter, then Rust builds it and the bot starts using it.
+  const wake = { running: false, taken: 0, needed: 3 };
+  const teach = byId("teach_wake");
+  const teachHint = byId("teach_wake_hint");
+
+  function wakeAsk() {
+    const phrase = voiceSetup ? voiceSetup.wake_phrase : "its name";
+    teachHint.textContent = `Say “${phrase}” now (${wake.taken + 1} of ${wake.needed}).`;
+  }
+
+  function wakeEnd(text, bad = false) {
+    wake.running = false;
+    micDone();
+    teach.textContent = voiceSetup ? `Teach “${voiceSetup.wake_phrase}” again` : "Teach it again";
+    teachHint.textContent = text;
+    teachHint.classList.toggle("bad", bad);
+  }
+
+  async function wakeRecord(first) {
+    try {
+      await invoke("wake_record", { first });
+      micRunning = true;
+      wakeAsk();
+    } catch (error) {
+      wakeEnd(`It could not record: ${error}`, true);
+    }
+  }
+
+  function wakeHeard(outcome) {
+    if (outcome.kind === "took") {
+      wake.taken = outcome.taken;
+      wake.needed = outcome.needed;
+      if (wake.taken >= wake.needed) {
+        teachHint.textContent = "Got them all. Building the wake word…";
+        invoke("wake_finish").catch((error) => wakeEnd(String(error), true));
+      } else {
+        // A short breath between recordings.
+        teachHint.textContent = `Got it (${wake.taken} of ${wake.needed}).`;
+        setTimeout(() => wake.running && wakeRecord(false), 900);
+      }
+    } else if (outcome.kind === "wake_saved") {
+      wake.running = false;
+      refreshVoice().then(() => wakeEnd(`Saved. Say “${outcome.phrase}” and the bot listens.`));
+    } else if (outcome.kind === "nothing") {
+      // Try the same recording again rather than give up.
+      teachHint.textContent = `Nothing heard. ${outcome.advice} Say it again…`;
+      setTimeout(() => wake.running && wakeRecord(false), 1500);
+    } else {
+      wakeEnd(`It could not record: ${outcome.error ?? outcome.advice ?? ""}`, true);
+    }
+  }
+
+  teach.addEventListener("click", () => {
+    if (wake.running) {
+      wake.running = false;
+      invoke("mic_test_stop").catch(() => {});
+      wakeEnd("Stopped. Nothing was saved.");
+      return;
+    }
+    if (micRunning) return;
+    wake.running = true;
+    wake.taken = 0;
+    teachHint.classList.remove("bad");
+    teach.textContent = "Stop";
+    wakeRecord(true);
   });
 
   // ---- Voice previews: a short line in the voice picked here, without
@@ -741,6 +893,7 @@
     deviceNotice.textContent = page.choices.device_notice ?? "";
     deviceNotice.hidden = !page.choices.device_notice;
     showVoiceStatus(page.voice_status);
+    showVoiceSetup(page.voice_setup);
     for (const choice of personas) {
       const option = document.createElement("option");
       option.value = choice.name;
@@ -858,7 +1011,7 @@
       const switched = await invoke("save_settings", { settings: read(), loaded });
       window.alwaysbotPreviewing = false;
       await refresh();
-      say(switched ? "Saved. Restart Symbiont (alwaysbot symbiont up) for the new permissions." : "Saved.");
+      say(switched ? "Saved. Restart AlwaysBot (or your own Symbiont) for the new permissions." : "Saved.");
     } catch (error) {
       say(`Not saved: ${error}`, true);
     } finally {

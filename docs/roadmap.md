@@ -100,12 +100,12 @@ release (0.4.0-beta.2) does not have them yet.
 Reminders, notes and "mute until 3" work without a model in the desktop
 app. Still to come: the same in `alwaysbot chat` and the terminal face.
 
-### Setting up voice inside the app
+### Setting up from the app
 
-Today the Whisper and Piper models are downloaded from a terminal, and
-the wake word is trained with `alwaysbot wake train`. The plan is to do
-both from Settings, and to start Symbiont from the app instead of with
-`alwaysbot symbiont up`. The first-start window does not offer your own
+Speech recognition and a Piper voice download from Settings, under Voice,
+which also teaches the wake word, and the desktop app starts Symbiont
+itself. Still from a terminal: installing the `piper` program and
+`alwaysbot symbiont init`. The first-start window does not offer your own
 server yet either.
 
 ### A browser, opt-in
