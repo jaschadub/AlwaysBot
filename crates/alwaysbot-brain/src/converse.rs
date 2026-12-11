@@ -191,9 +191,12 @@ pub async fn take_turn_full(
             Command::Help | Command::TextOnly | Command::Move(_) | Command::Unknown(_) => 0,
         };
         let reply = match &command {
-            Command::Move(name) => {
-                commands::move_reply(name.as_deref(), &config.bot.moves, eggs.entropy)
-            }
+            Command::Move(name) => commands::move_reply(
+                name.as_deref(),
+                &config.bot.moves,
+                &config.bot.move_lines,
+                eggs.entropy,
+            ),
             _ => commands::reply(&command, cleared),
         };
         for event in parser.push(&reply).into_iter().chain(parser.finish()) {

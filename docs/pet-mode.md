@@ -543,7 +543,8 @@ works. Put it in the folder `alwaysbot character folder` prints;
 Beside `character.toml`, a pack gives its character its own looks while
 the bot listens, speaks and works in `states.toml` (it can also let a
 character without legs hover), and its own moves and walking speed in
-`moves.toml`.
+`moves.toml`, and what it says as it starts one of those moves in
+`lines.toml` (without it, a neutral line).
 [characters/SKILL.md](https://github.com/jaschadub/AlwaysBot/blob/main/characters/SKILL.md) is the step-by-step guide (a
 coding agent can follow it to make a pack from a picture), and
 the [character store](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md) says how to share one. Packs

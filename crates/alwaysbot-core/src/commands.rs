@@ -259,7 +259,7 @@ pub fn reply(command: &Command, count: usize) -> String {
                 list.join("; ")
             )
         }
-        Command::Move(name) => move_reply(name.as_deref(), &[], 0),
+        Command::Move(name) => move_reply(name.as_deref(), &[], &[], 0),
         Command::Activity if count == 0 => "[neutral] I haven't done anything on your \
              behalf today. `alwaysbot activity` lists everything I recorded, and the desktop \
              face opens it in a window."
@@ -283,9 +283,10 @@ pub fn reply(command: &Command, count: usize) -> String {
 }
 
 /// The bot's answer to `/move`: the move's tag and a word, or why it
-/// cannot. `moves` are the character's own; `pick` chooses one when no name
-/// was given. Only the pet shows a character's own moves.
-pub fn move_reply(name: Option<&str>, moves: &[String], pick: u64) -> String {
+/// cannot. `moves` are the character's own and `lines` what it says as it
+/// starts one (neutral words without any); `pick` chooses the move when no
+/// name was given, and the line. Only the pet shows a character's own moves.
+pub fn move_reply(name: Option<&str>, moves: &[String], lines: &[String], pick: u64) -> String {
     let tricks: Vec<&str> = Trick::OFFERED.iter().map(|t| t.as_str()).collect();
     let mut all: Vec<&str> = moves.iter().map(String::as_str).collect();
     all.extend(&tricks);
@@ -311,7 +312,8 @@ pub fn move_reply(name: Option<&str>, moves: &[String], pick: u64) -> String {
         },
     };
     if moves.iter().any(|own| own == chosen) {
-        format!("[excited] [trick: {chosen}] Hi-yah! My {chosen}.")
+        let line = crate::lines::move_line(lines, chosen, pick);
+        format!("[excited] [trick: {chosen}] {line}")
     } else {
         format!("[happy] [trick: {chosen}] Watch this!")
     }
@@ -470,15 +472,18 @@ mod tests {
     fn move_answers_with_the_moves_tag() {
         let own = ["kick".to_string(), "flurry".to_string()];
         assert_eq!(
-            move_reply(Some("kick"), &own, 0),
+            move_reply(Some("kick"), &own, &["Hi-yah! My {move}.".into()], 0),
             "[excited] [trick: kick] Hi-yah! My kick."
         );
-        assert!(move_reply(Some("dance"), &own, 0).contains("[trick: dance]"));
-        assert!(move_reply(None, &own, 1).contains("[trick: flurry]"));
-        assert!(move_reply(None, &[], 7).contains("[trick: "));
-        let unknown = move_reply(Some("backflip"), &own, 0);
+        // Without lines of its own, the words fit any character.
+        let neutral = move_reply(Some("kick"), &own, &[], 0);
+        assert!(neutral.starts_with("[excited] [trick: kick] ") && !neutral.contains("Hi-yah"));
+        assert!(move_reply(Some("dance"), &own, &[], 0).contains("[trick: dance]"));
+        assert!(move_reply(None, &own, &[], 1).contains("[trick: flurry]"));
+        assert!(move_reply(None, &[], &[], 7).contains("[trick: "));
+        let unknown = move_reply(Some("backflip"), &own, &[], 0);
         assert!(unknown.starts_with("[confused]") && unknown.contains("kick, flurry, spin"));
-        assert!(!move_reply(Some("<b>"), &own, 0).contains("<b>"));
+        assert!(!move_reply(Some("<b>"), &own, &[], 0).contains("<b>"));
         assert!(reply(&Command::Move(Some("kick".into())), 0).contains("don't know"));
     }
 
