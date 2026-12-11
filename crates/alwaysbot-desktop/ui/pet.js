@@ -914,6 +914,17 @@
     placePanel();
   }
 
+  // What the pet wears for how the bot is set: headphones while the user
+  // turned the microphone off or a call muted it, a sleep mask while
+  // do-not-disturb is on. Text-only chat is a way of talking, not a mute,
+  // so it shows neither.
+  function gearClasses(now) {
+    let classes = "";
+    if (now?.call || now?.voice?.muted) classes += " gear-phones";
+    if (now?.dnd) classes += " gear-mask";
+    return classes;
+  }
+
   function drawFace() {
     // Falling, being carried or performing shows on the face, whatever the
     // mood. The body does the tricks; only a wink is the face's own.
@@ -936,8 +947,11 @@
       // A touch command it just felt, and where one put it away.
       const touched = view.touch ? ` touch-${view.touch}` : "";
       const parked = view.parked ? ` parked-${view.parked}` : "";
+      // Headphones while the microphone is off, a sleep mask during
+      // do-not-disturb (character.js placeGear).
+      const gear = gearClasses(bot);
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked}${gear} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.

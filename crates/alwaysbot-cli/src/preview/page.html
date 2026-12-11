@@ -30,6 +30,8 @@
       <label>Facing <select id="facing"><option>right</option><option>left</option></select></label>
       <label>Look <select id="theme"><option>dark</option><option>light</option></select></label>
       <label><input id="talking" type="checkbox" /> Talking</label>
+      <label><input id="muted" type="checkbox" /> Mic off</label>
+      <label><input id="dnd" type="checkbox" /> Do not disturb</label>
       <label><input id="box" type="checkbox" /> Show the box</label>
     </div>
     <div id="stage">
@@ -50,6 +52,9 @@
       are in the Trick list after the usual tricks (<code>?trick=kick&amp;at=400</code>).
       A pack's state looks (<code>states.toml</code>) show with mood listening,
       with talking ticked (speaking) and with mood thinking (working).
+      Mic off puts on the headphones AlwaysBot draws for every character, and
+      do not disturb the sleep mask (over the eyes with mood asleep or act
+      sleep, pushed up otherwise): <code>?muted=1&amp;dnd=1&amp;mood=asleep</code>.
     </p>
     <script>
 /*SCRIPT*/
@@ -87,6 +92,8 @@
         }
         byId("talking").checked = query.get("talking") === "1";
         byId("box").checked = query.get("box") === "1";
+        byId("muted").checked = query.get("muted") === "1";
+        byId("dnd").checked = query.get("dnd") === "1";
         const spec = window.SPEC;
         const packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
         const stage = byId("stage");
@@ -101,6 +108,8 @@
           const classes = [`act-${own ? "perform" : act}`, byId("facing").value, `mood-${mood}`];
           if (trick) classes.push(own ? "trick-move" : `trick-${trick}`);
           if (byId("box").checked) classes.push("outline");
+          if (byId("muted").checked) classes.push("gear-phones");
+          if (byId("dnd").checked) classes.push("gear-mask");
           pet.className = `${classes.join(" ")} ${packClasses}`.trim();
           face.className = `mood-${mood}${byId("talking").checked ? " talking" : ""}`;
           // The pack's look for listening (mood listening), speaking (talking)
@@ -118,7 +127,7 @@
             window.AlwaysBotCharacter.stop(pet);
           }
         }
-        for (const id of ["act", "mood", "trick", "facing", "theme", "talking", "box"]) {
+        for (const id of ["act", "mood", "trick", "facing", "theme", "talking", "box", "muted", "dnd"]) {
           byId(id).addEventListener("change", draw);
         }
         draw();

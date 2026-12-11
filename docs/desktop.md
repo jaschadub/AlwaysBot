@@ -35,6 +35,20 @@ tricks, driven by the same behavior as the terminal face.
   ([Clipboard, screen and notifications](context.md); also
   `alwaysbot-desktop --ask-screen`), gives the [morning brief](brief.md)
   and quits.
+- The tray icon also shows how the bot is set. With the microphone off (you
+  muted it, or it [muted itself for a call](voice.md)) the head glows red
+  and wears a red badge with a slash; with do-not-disturb on it glows violet
+  and wears a sleep mask with closed eyes; with both, the mask, the badge and
+  the red glow. Hovering over the icon says the same in words, and the menu
+  items say what they will do ("Turn the microphone back on").
+
+  <p align="center">
+    <img src="images/tray-states.png" width="640" alt="The tray icon on a dark and a light panel: normal, microphone off (red glow and a slashed red badge), do not disturb (violet glow and a sleep mask with closed eyes) and both, at full size and at tray sizes">
+  </p>
+
+- The face wears the same signs: headphones while the microphone is off and
+  a sleep mask while do-not-disturb is on, over its eyes while it sleeps and
+  pushed up while it is awake. So does every [pet character](pet-mode.md#characters).
 - Settings (tray menu, or the gear next to the message box) cover what people
   change most: name and personality, which brain answers and its fallback,
   the model, the voice, microphone and speakers (picked from lists with

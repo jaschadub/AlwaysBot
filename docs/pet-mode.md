@@ -275,6 +275,22 @@ parachute opens goes with the activity slider; the throw happens every time
 you throw. In do-not-disturb the pet never knocks on the glass and shows no
 sweating; over a full-screen window it keeps out of sight as always.
 
+## Headphones and sleep mask
+
+The pet shows at a glance when it cannot hear you or should not bother you:
+it wears headphones while the microphone is off (you muted it, or a call
+muted it) and a sleep mask while do-not-disturb is on. During
+do-not-disturb it usually naps with the mask over its eyes; when it wakes
+to answer you or walks about, the mask sits pushed up on its forehead, so
+it never looks like it is sleepwalking. AlwaysBot draws both for every
+character, fitted to the part that carries its face, so characters from the
+store wear them too. The tray icon shows the same
+([Desktop face](desktop.md)).
+
+<p align="center">
+  <img src="images/pet-gear.png" width="760" alt="Characters plain, with headphones while the microphone is off, with a sleep mask during do-not-disturb (over the eyes asleep, pushed up while walking), and with both">
+</p>
+
 ## Touch commands
 
 You can tell the pet a few things with the mouse instead of words:
