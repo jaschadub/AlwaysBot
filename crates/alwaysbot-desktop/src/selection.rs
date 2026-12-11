@@ -200,6 +200,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn wayland_reads_with_wl_paste_and_x11_with_xclip() {
         assert_eq!(readers(true)[0].program, "wl-paste");
         assert_eq!(readers(true)[0].args, ["--primary", "--no-newline"]);
@@ -244,6 +245,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn a_missing_program_tries_the_next_and_none_says_what_to_install() {
         let missing = Reader {
             program: "alwaysbot-no-such-program",
