@@ -27,19 +27,27 @@ anywhere.
   Piper and a local model through Ollama and nothing leaves it. Cloud
   models, coding agents and web tools are there if you choose them, and
   off until you do. See [Running fully local](docs/local.md).
-- **A face with moods**, in a small always-on-top window or roaming your
-  screen as a desktop pet: the robot, Ferris the crab, a black kitten, or a
-  [character you make](characters/SKILL.md).
-- **Your choice of brain:** a local model, any OpenAI-compatible API, or a
-  coding agent you already use (Claude Code, Codex, Cursor), which looks
-  things up on the web with the permissions you already gave it
-  ([how](docs/brains.md#what-a-coding-agent-may-do)).
+- **A face with moods**, in a small always-on-top window you can resize,
+  or roaming your screen as a desktop pet that climbs windows, naps, dances
+  to your music and pulls the odd stunt when you are away: the robot,
+  Ferris the crab, a black kitten, a character from the
+  [character store](https://characters.alwaysbot.org/), or
+  [one you make](characters/SKILL.md).
+- **Your choice of brain:** a local model, your own GPU server, an OpenAI,
+  Anthropic or OpenRouter key, any OpenAI-compatible API, a personal agent
+  (OpenClaw, Hermes Agent), or a coding agent you already use (Claude Code,
+  Codex, Cursor), which looks things up on the web with the permissions you
+  already gave it ([how](docs/brains.md#what-a-coding-agent-may-do)).
+- **Everyday jobs:** reminders and timers, notes by voice, answers from
+  your notes with a link to the note, web search, and a
+  [morning brief](docs/brief.md) if you want one.
 - **You decide what it may touch.** It runs inside
   [Symbiont](https://symbiont.dev): tools follow your Cedar policy, anything
   that changes something asks you first (by button or out loud), and every
   call is audited.
 - **It remembers you**, in a local SQLite file, and can read your Obsidian
-  or other notes folder.
+  or other notes folder. You can see and edit what it knows about you,
+  read a log of what it did, and back it all up.
 - **It knows when to be quiet**: do-not-disturb, quiet hours, and a
   personality of your choosing.
 
@@ -59,6 +67,8 @@ anywhere.
 > memory, do-not-disturb, the desktop face and pet mode work today. Voice
 > and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
+> Some of what this page describes is newer than the latest release and
+> comes with the next one; the [roadmap](docs/roadmap.md) lists it.
 
 ## Quick start
 
@@ -109,21 +119,25 @@ with search. The same pages are in [docs/](docs/README.md):
 | [Install](docs/install.md) | Packages, signature checks, building from source |
 | [Running fully local](docs/local.md) | What runs where; a setup where nothing leaves your machine |
 | [Voice](docs/voice.md) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
-| [Brains and models](docs/brains.md) | Ollama, cloud APIs, Symbiont, Claude Code, Codex and Cursor, and what a coding agent may do |
+| [Brains and models](docs/brains.md) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex and Cursor |
 | [The face](docs/desktop.md) | Desktop window, chat, settings, light and dark, terminal face |
 | [Pet mode](docs/pet-mode.md) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](docs/wayland.md) | Window rules and key binds |
 | [macOS](docs/macos.md) | Mac support in progress: what works, trying the test build |
 | [Permissions](docs/permissions.md) | Open, ask and locked presets, approvals |
-| [Time, weather and web APIs](docs/tools.md) | Tools and adding your own API safely |
+| [Time, weather and web APIs](docs/tools.md) | Tools, web search, MCP servers on this computer, adding your own API safely |
 | [Security](docs/security.md) | What stays local, how tools are gated, reporting a vulnerability |
-| [Memory and notes](docs/memory.md) | What it remembers, `/clear`, Obsidian vaults |
+| [Memory and notes](docs/memory.md) | What it remembers, "What I know about you", `/clear`, Obsidian vaults |
+| [Backup and restore](docs/backup.md) | Saving everything the bot keeps, and bringing it back |
+| [Activity log](docs/activity.md) | What the bot did and when |
+| [Clipboard, screen and notifications](docs/context.md) | Help with what you copied or see, noticing notifications |
+| [Morning brief](docs/brief.md) | One short line about your day, once a morning |
 | [Personality and do-not-disturb](docs/personality.md) | Personas, moods, easter eggs, quiet hours |
 | [Configuration](docs/configuration.md) | The configuration file |
 | [Troubleshooting](docs/troubleshooting.md) | When it is silent, slow or deaf |
 | [Development](docs/development.md) | Building, checks and crates |
 | [Contributing](docs/contributing.md) | Bug reports, pull requests, characters |
-| [Roadmap](docs/roadmap.md) | Where AlwaysBot is going next |
+| [Roadmap](docs/roadmap.md) | What is new since the last release, and what is planned |
 
 ## How it fits together
 

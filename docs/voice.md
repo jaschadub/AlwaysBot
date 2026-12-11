@@ -9,7 +9,7 @@ have to wait for it to finish: just talk over it and it stops and listens.
 All of the voice runs on your machine:
 [rustpotter](https://github.com/GiviMAD/rustpotter) for the wake word,
 [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for speech
-recognition (built in), the WebRTC echo canceller (built in), and for the
+recognition (built in), the WebRTC echo canceler (built in), and for the
 bot's own voice either [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)
 in a local speech server or [Piper](https://github.com/rhasspy/piper). The
 models are downloaded once; after that no sound and no text from the voice
@@ -128,7 +128,7 @@ Esc, or the stop button, just makes it quiet without listening.
 
 Talking over the bot works on speakers because AlwaysBot cancels its own
 echo: it knows what it plays and takes that sound out of what the microphone
-hears, with the echo canceller from WebRTC (AEC3) built in, so nothing needs
+hears, with the echo canceler from WebRTC (AEC3) built in, so nothing needs
 setting up. The wake word hears through it too. With a headset, or when your
 desktop already cancels echo, turn `voice.echo_cancel` off (also in the
 settings).
@@ -248,7 +248,6 @@ For now it works in the desktop app; `alwaysbot face` and `alwaysbot listen`
 recognize both languages but do not tell the brain which one you used.
 
 ## Text-only chat
-## Text-only chat
 
 Sometimes you just want to type. Text-only chat turns the audio off both
 ways: the microphone stays closed (no wake word, no push-to-talk, no
@@ -305,7 +304,7 @@ That is the same list your desktop's microphone indicator shows. No sound
 from other programs is read, the bot never opens the microphone to find
 out, and none of it goes to the brain or leaves your computer. Not counted:
 AlwaysBot itself, the sound system's own streams (a system-wide echo
-canceller, loopbacks), volume meters such as `pavucontrol`, effects such as
+canceler, loopbacks), volume meters such as `pavucontrol`, effects such as
 EasyEffects, and recordings of what the speakers play.
 
 This mute is separate from the microphone switch. It is never saved, and it
