@@ -405,7 +405,7 @@ pub fn record_in(folder: &Path, private: bool, entry: Entry) -> std::io::Result<
     };
     let mut line = serde_json::to_string(&record).map_err(std::io::Error::other)?;
     line.push('\n');
-    std::fs::create_dir_all(folder)?;
+    crate::private::create_folder(folder)?;
     let path = folder.join(FILE);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() + line.len() as u64 > MAX_BYTES) {
         std::fs::rename(&path, folder.join(OLD_FILE))?;
