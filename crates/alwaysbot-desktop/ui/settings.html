@@ -247,26 +247,6 @@
               says where it came from.
             </p>
           </div>
-          <div id="direct">
-            <label for="direct_service">Runs</label>
-            <select id="direct_service">
-              <option value="">On this computer or your own server</option>
-            </select>
-            <div id="direct_key_row" hidden>
-              <label for="direct_key">API key</label>
-              <input id="direct_key" type="password" spellcheck="false" autocomplete="off" />
-              <p id="direct_key_state" class="hint"></p>
-            </div>
-            <ul id="direct_notes" class="notes" hidden>
-              <li data-note="cloud_privacy"></li>
-              <li data-note="cloud_cost"></li>
-            </ul>
-            <label for="direct_url">Model address</label>
-            <input id="direct_url" type="url" />
-            <label for="direct_model">Model</label>
-            <input id="direct_model" type="text" />
-            <button id="find_models" type="button" class="secondary">Pick a model or service…</button>
-          </div>
           <div id="server_row" hidden>
             <label for="server_url">Your server's address</label>
             <input id="server_url" type="text" spellcheck="false" placeholder="192.168.1.20 or gpu-box:11434" />
@@ -278,8 +258,36 @@
               The microphone, speech recognition, the memory and the notes index stay on this
               computer. Each message sends your server the bot's character, what it remembers,
               the recent conversation and the note excerpts that match. When the server is away,
-              the chat says “Home GPU unavailable” and the model above, on this computer, answers.
+              the chat says “Home GPU unavailable” and the model below, on this computer, answers.
             </p>
+          </div>
+          <div id="direct">
+            <p id="standin_head" class="subhead" hidden>
+              When your server is away, a model on this computer answers instead:
+            </p>
+            <div id="direct_service_row">
+              <label for="direct_service" id="direct_service_label">Runs</label>
+              <select id="direct_service">
+                <option value="">On this computer or your own server</option>
+              </select>
+            </div>
+            <div id="direct_key_row" hidden>
+              <label for="direct_key">API key</label>
+              <input id="direct_key" type="password" spellcheck="false" autocomplete="off" />
+              <p id="direct_key_state" class="hint"></p>
+            </div>
+            <ul id="direct_notes" class="notes" hidden>
+              <li data-note="cloud_privacy"></li>
+              <li data-note="cloud_cost"></li>
+            </ul>
+            <div id="direct_url_row">
+              <label for="direct_url" id="direct_url_label">Model address</label>
+              <input id="direct_url" type="url" />
+            </div>
+            <label for="direct_model" id="direct_model_label">Model</label>
+            <input id="direct_model" type="text" list="direct_models" />
+            <datalist id="direct_models"></datalist>
+            <button id="find_models" type="button" class="secondary">Pick a model or service…</button>
           </div>
           <div id="agent_row" hidden>
             <label for="agent_model">Agent</label>

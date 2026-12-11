@@ -381,10 +381,21 @@ pub struct Choices {
 /// The brain picker's value for the user's own server.
 pub const MY_SERVER: &str = "my-server";
 
-/// What the brain picker offers.
+/// The brain picker's value for a paid model service (OpenAI, Anthropic,
+/// OpenRouter) with the user's API key: the `direct` brain at the
+/// service's address.
+pub const API: &str = "api";
+
+/// What the brain picker offers: a model on this computer, a paid API,
+/// the user's own server, then the other brains and the personal agents.
 fn main_brains() -> Vec<&'static str> {
-    let mut brains: Vec<&'static str> = BrainKind::ALL.iter().map(|kind| kind.as_str()).collect();
-    brains.push(MY_SERVER);
+    let mut brains: Vec<&'static str> = vec![BrainKind::Direct.as_str(), API, MY_SERVER];
+    brains.extend(
+        BrainKind::ALL
+            .iter()
+            .filter(|kind| **kind != BrainKind::Direct)
+            .map(|kind| kind.as_str()),
+    );
     brains.extend(AgentPreset::ALL.iter().map(|preset| preset.as_str()));
     brains
 }
@@ -974,6 +985,11 @@ impl Settings {
             brain: match (config.brain.kind, config.brain.direct_target()) {
                 (BrainKind::Direct, DirectTarget::MyServer) => MY_SERVER.to_string(),
                 (BrainKind::Direct, DirectTarget::Agent(preset)) => preset.as_str().to_string(),
+                (BrainKind::Direct, DirectTarget::Model)
+                    if CloudProvider::by_url(&config.brain.direct.base_url).is_some() =>
+                {
+                    API.to_string()
+                }
                 (kind, _) => kind.as_str().to_string(),
             },
             fallback: config
@@ -1296,6 +1312,15 @@ impl Settings {
             brain.server.model = model.to_string();
             return Ok(());
         }
+        if chosen == API {
+            if CloudProvider::by_url(&self.direct_url).is_none() {
+                return Err("pick OpenAI, Anthropic or OpenRouter under Service".to_string());
+            }
+            brain.kind = BrainKind::Direct;
+            brain.server.on = false;
+            brain.agent.on = false;
+            return Ok(());
+        }
         if let Ok(preset) = AgentPreset::from_str(chosen) {
             let same = brain.agent.preset == preset;
             brain.kind = BrainKind::Direct;
@@ -1447,6 +1472,33 @@ mod tests {
         assert!(!config.updates.check);
         settings.pet_workspace = "sometimes".to_string();
         assert!(settings.apply(&mut config).is_err());
+    }
+
+    #[test]
+    fn a_paid_api_is_its_own_choice_in_the_brain_picker() {
+        let brains = main_brains();
+        assert_eq!(&brains[..3], &["direct", API, MY_SERVER]);
+        assert_eq!(brains.iter().filter(|b| **b == "direct").count(), 1);
+
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.brain, "direct");
+        settings.brain = API.to_string();
+        assert!(
+            settings.apply(&mut config).is_err(),
+            "no service picked yet"
+        );
+        settings.direct_url = "https://openrouter.ai/api/v1".to_string();
+        settings.direct_model = "some/model".to_string();
+        let applied = settings.apply_brain(&mut config.brain);
+        assert!(applied.is_ok());
+        assert_eq!(config.brain.kind, BrainKind::Direct);
+        assert!(!config.brain.server.on && !config.brain.agent.on);
+
+        config.brain.direct.base_url = "https://openrouter.ai/api/v1".to_string();
+        assert_eq!(Settings::from_config(&config).brain, API);
+        config.brain.direct.base_url = "http://127.0.0.1:11434/v1".to_string();
+        assert_eq!(Settings::from_config(&config).brain, "direct");
     }
 
     #[test]
