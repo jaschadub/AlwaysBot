@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use alwaysbot_brain::ModelStatus;
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::config::{validate_model, BrainKind, Config};
-use alwaysbot_core::symbiont_env;
+use alwaysbot_core::{private, symbiont_env};
 use anyhow::{Context, Result};
 use chrono::Local;
 
@@ -139,23 +139,15 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
         );
     }
 
-    let symbiont_dir = paths.symbiont();
-    for (path, mode) in [
-        (paths.memory(), 0o600),
-        (symbiont_env::env_file(&symbiont_dir), 0o600),
-        (symbiont_dir.join(".symbiont"), 0o700),
-    ] {
-        if let Some(now) = open_mode(&path, mode) {
-            add(
-                &mut plan,
-                format!(
-                    "{} can be read by others (mode {now:o}); make it yours only ({mode:o})",
-                    path.display()
-                ),
-                Action::Restrict(path, mode),
-            );
-        }
+    for loose in loose_permissions(paths) {
+        add(
+            &mut plan,
+            format!("{}; make it yours only ({:o})", loose.what(), loose.wanted),
+            Action::Restrict(loose.path, loose.wanted),
+        );
     }
+
+    let symbiont_dir = paths.symbiont();
 
     let uses_symbiont = config.brain.kind == BrainKind::Symbiont
         || config.brain.fallback == Some(BrainKind::Symbiont);
@@ -253,6 +245,53 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
     plan
 }
 
+/// A file or folder of AlwaysBot's that others can reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loose {
+    pub path: PathBuf,
+    /// Its mode now.
+    pub mode: u32,
+    /// The mode it should have.
+    pub wanted: u32,
+}
+
+impl Loose {
+    /// What is wrong, in a few words.
+    pub fn what(&self) -> String {
+        format!(
+            "{} can be read by others (mode {:o})",
+            self.path.display(),
+            self.mode
+        )
+    }
+}
+
+/// AlwaysBot's folder and the files in it that hold the user's words,
+/// settings or secrets, where they let anyone but the owner in. Plain
+/// `doctor` lists these and `doctor --fix` narrows them.
+pub fn loose_permissions(paths: &Paths) -> Vec<Loose> {
+    let symbiont_dir = paths.symbiont();
+    let mut wanted = vec![
+        (paths.home.clone(), 0o700),
+        (paths.config(), 0o600),
+        (paths.dnd(), 0o600),
+        (paths.activity(), 0o600),
+    ];
+    for database in [paths.memory(), paths.notes_index()] {
+        for suffix in std::iter::once("").chain(private::SQLITE_SIDECARS) {
+            wanted.push((private::sidecar(&database, suffix), 0o600));
+        }
+    }
+    wanted.push((symbiont_env::env_file(&symbiont_dir), 0o600));
+    wanted.push((symbiont_dir.join(".symbiont"), 0o700));
+    wanted
+        .into_iter()
+        .filter_map(|(path, wanted)| {
+            open_mode(&path, wanted).map(|mode| Loose { path, mode, wanted })
+        })
+        .collect()
+}
+
 /// The file's mode when it allows more than `wanted`; `None` when it does
 /// not exist or is already as narrow.
 #[cfg(unix)]
@@ -271,7 +310,8 @@ fn open_mode(_path: &Path, _wanted: u32) -> Option<u32> {
 pub fn apply(fix: &Fix, paths: &Paths, config: &Config) -> Result<String> {
     match &fix.action {
         Action::CreateFolder(path) => {
-            std::fs::create_dir_all(path)
+            // AlwaysBot's own folders are created owner-only.
+            private::create_folder(path)
                 .with_context(|| format!("could not create {}", path.display()))?;
             Ok(format!("created {}", path.display()))
         }
@@ -574,9 +614,9 @@ mod tests {
     #[test]
     fn a_config_with_unknown_settings_is_kept_aside_and_written_again() {
         let (_dir, paths) = home();
-        std::fs::create_dir_all(paths.home.join("models")).unwrap();
+        private::create_folder(&paths.home.join("models")).unwrap();
         let text = "[bot]\nname = \"Pixel\"\nfrom_the_future = 3\n\n[brain]\nkind = \"direct\"\n";
-        std::fs::write(paths.config(), text).unwrap();
+        private::write(&paths.config(), text).unwrap();
         let (config, unknown) = Config::load_reporting(&paths.config()).unwrap();
         assert_eq!(unknown, ["bot.from_the_future"]);
         let plan = plan(&paths, &config, &unknown, &Facts::default());
@@ -604,7 +644,7 @@ mod tests {
     fn secret_files_open_to_others_are_narrowed_and_never_widened() {
         use std::os::unix::fs::PermissionsExt;
         let (_dir, paths) = home();
-        std::fs::create_dir_all(paths.home.join("models")).unwrap();
+        private::create_folder(&paths.home.join("models")).unwrap();
         std::fs::write(paths.memory(), b"").unwrap();
         std::fs::set_permissions(paths.memory(), std::fs::Permissions::from_mode(0o644)).unwrap();
         let plan = plan(&paths, &direct(), &[], &Facts::default());
@@ -630,10 +670,72 @@ mod tests {
         assert_eq!(mode, 0o400, "a narrower mode stays");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn the_folder_settings_and_both_databases_are_checked() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, paths) = home();
+        let open = |path: &Path, mode: u32| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        std::fs::create_dir_all(paths.home.join("models")).unwrap();
+        open(&paths.home, 0o755);
+        let index_wal = private::sidecar(&paths.notes_index(), "-wal");
+        for file in [
+            paths.config(),
+            paths.dnd(),
+            paths.memory(),
+            paths.notes_index(),
+            index_wal.clone(),
+        ] {
+            std::fs::write(&file, b"").unwrap();
+            open(&file, 0o644);
+        }
+        let found: Vec<_> = loose_permissions(&paths)
+            .into_iter()
+            .map(|l| (l.path, l.mode, l.wanted))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (paths.home.clone(), 0o755, 0o700),
+                (paths.config(), 0o644, 0o600),
+                (paths.dnd(), 0o644, 0o600),
+                (paths.memory(), 0o644, 0o600),
+                (paths.notes_index(), 0o644, 0o600),
+                (index_wal, 0o644, 0o600),
+            ]
+        );
+        let plan = plan(&paths, &direct(), &[], &Facts::default());
+        assert_eq!(plan.fixes.len(), found.len());
+        for fix in &plan.fixes {
+            apply(fix, &paths, &direct()).unwrap();
+        }
+        assert!(loose_permissions(&paths).is_empty());
+        assert!(super::plan(&paths, &direct(), &[], &Facts::default())
+            .fixes
+            .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_alwaysbot_creates_is_not_reported() {
+        let (_dir, paths) = home();
+        let mut config = direct();
+        config.bot.name = "Pixel".to_string();
+        config.save(&paths.config()).unwrap();
+        alwaysbot_core::dnd::DndSwitch::default()
+            .save(&paths.dnd())
+            .unwrap();
+        drop(alwaysbot_core::Memory::open(&paths.memory()).unwrap());
+        drop(alwaysbot_core::notes::index::NoteIndex::open(&paths.notes_index()).unwrap());
+        assert_eq!(loose_permissions(&paths), []);
+    }
+
     #[test]
     fn symbiont_gets_its_project_or_its_tokens() {
         let (_dir, paths) = home();
-        std::fs::create_dir_all(paths.home.join("models")).unwrap();
+        private::create_folder(&paths.home.join("models")).unwrap();
         let mut config = direct();
         config.brain.kind = BrainKind::Symbiont;
         let installed = Facts {
@@ -663,7 +765,7 @@ mod tests {
     #[test]
     fn a_missing_model_is_a_big_download_asked_about_and_a_stale_program_is_pointed_out() {
         let (_dir, paths) = home();
-        std::fs::create_dir_all(paths.home.join("models")).unwrap();
+        private::create_folder(&paths.home.join("models")).unwrap();
         let facts = Facts {
             ollama_installed: true,
             missing_ollama_model: Some("gemma4:12b".to_string()),

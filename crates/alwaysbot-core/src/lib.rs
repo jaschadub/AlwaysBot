@@ -43,6 +43,7 @@ pub mod persona;
 pub mod placement;
 pub mod playing;
 pub mod presence;
+pub mod private;
 pub mod prompt;
 pub mod reach;
 pub mod readable;

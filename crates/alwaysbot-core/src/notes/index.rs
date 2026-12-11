@@ -141,9 +141,8 @@ impl NoteIndex {
     /// Opens the index at `path`, creating it (and its folder) when needed.
     /// An index from another version is emptied and filled again.
     pub fn open(path: &Path) -> Result<Self, IndexError> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        // Owner-only, as the notes it holds may be.
+        crate::private::prepare_database(path)?;
         let db = Connection::open(path)?;
         // The desktop app and the command line may use it at the same time.
         db.busy_timeout(std::time::Duration::from_secs(3))?;

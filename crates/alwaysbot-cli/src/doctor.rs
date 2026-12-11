@@ -823,6 +823,13 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     for key in unknown {
         report.warn(&unknown_setting(key));
     }
+    for loose in crate::doctor_fix::loose_permissions(paths) {
+        report.note(&format!(
+            "{}; `alwaysbot doctor --fix` makes it yours only ({:o})",
+            loose.what(),
+            loose.wanted
+        ));
+    }
 
     let brain = &config.brain;
     println!(

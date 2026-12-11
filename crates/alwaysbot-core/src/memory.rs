@@ -254,12 +254,12 @@ pub fn private_at(path: &Path) -> bool {
 
 impl Memory {
     pub fn open(path: &Path) -> Result<Self, MemoryError> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|source| MemoryError::Io {
-                path: parent.display().to_string(),
-                source,
-            })?;
-        }
+        // Created owner-only before SQLite opens it, so its journal files
+        // (which SQLite gives the database's mode) are private too.
+        crate::private::prepare_database(path).map_err(|source| MemoryError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
         let mut memory = Connection::open(path)
             .map_err(MemoryError::from)
             .and_then(Self::init)

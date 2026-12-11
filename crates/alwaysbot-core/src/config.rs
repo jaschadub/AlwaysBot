@@ -1355,10 +1355,8 @@ impl Config {
             path: path.display().to_string(),
             source,
         };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(write)?;
-        }
-        fs::write(path, text).map_err(write)
+        // It holds the personality and the vaults' paths: owner-only.
+        crate::private::write(path, text).map_err(write)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {
