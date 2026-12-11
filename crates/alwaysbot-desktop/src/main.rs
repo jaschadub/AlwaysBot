@@ -1163,7 +1163,7 @@ fn main() {
             let socket = control::socket_path(&paths);
             let handle = app.handle().clone();
             match control::serve(&socket, move |signal| obey(&handle, signal)) {
-                Ok(()) => {}
+                Ok(()) => control::quit_on_signals(app.handle().clone()),
                 Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
                     let _ = control::send(&socket, Signal::Show);
                     eprintln!("{name} is already running; showing that one.");
@@ -1374,7 +1374,18 @@ fn main() {
             updates::update_check_now,
             updates::update_download
         ])
-        .run(tauri::generate_context!());
+        .build(tauri::generate_context!())
+        .map(|app| {
+            app.run(|_, event| {
+                // Quitting from the menu, `--quit` or a quit request from
+                // the system: the socket goes with the face.
+                if let tauri::RunEvent::Exit = event {
+                    if let Ok(paths) = Paths::discover() {
+                        control::remove(&control::socket_path(&paths));
+                    }
+                }
+            })
+        });
     if let Err(e) = result {
         eprintln!("AlwaysBot could not start its window: {e}");
         std::process::exit(1);
