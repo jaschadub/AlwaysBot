@@ -1369,8 +1369,12 @@
     },
   });
 
-  listen("character", (event) => useCharacter(event.payload));
-  listen("pet", (event) => place(event.payload));
+  // The pet says it is ready only once these listen, or what Rust sends
+  // first is lost.
+  const listening = Promise.all([
+    listen("character", (event) => useCharacter(event.payload)),
+    listen("pet", (event) => place(event.payload)),
+  ]).catch((error) => console.error("listen", error));
   // The window got to its new place and size: draw the pet for it.
   window.addEventListener("resize", () => {
     if (press?.moved && press.last) {
@@ -1396,8 +1400,9 @@
   invoke("character")
     .then(useCharacter)
     .catch((error) => console.error("character", error))
-    .finally(() => {
+    .finally(async () => {
       call("refresh");
+      await listening;
       // The pet may appear now, its look known.
       call("pet_ready", { still: stillMotion() });
     });
