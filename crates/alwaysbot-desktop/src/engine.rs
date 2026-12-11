@@ -110,6 +110,15 @@ pub enum Command {
     Refresh,
     /// Start the microphone test (`true`) or stop it (`false`).
     MicTest(bool),
+    /// Record the user saying the wake phrase once, for teaching the wake
+    /// word from the settings window; `first` starts a new set. Stopped
+    /// like the microphone test, with `MicTest(false)`.
+    WakeRecord {
+        first: bool,
+    },
+    /// Build the wake word from the recordings so far, save it and start
+    /// over with it.
+    WakeFinish,
     /// Play a voice sample from the settings window; answered with
     /// [`Update::VoicePreview`].
     PreviewVoice(alwaysbot_audio::Pcm),
@@ -359,6 +368,9 @@ type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioErro
 enum AloneCheck {
     Level(mictest::Level),
     Done(mictest::Outcome),
+    /// What was said, not recognized: the wake word is taught from it,
+    /// and without a speech recognition model the test ends with it.
+    Recorded(Vec<f32>),
 }
 
 /// Waits for the next report of a test with its own stream, or forever
@@ -371,33 +383,80 @@ async fn alone_report(alone: &mut Option<UnboundedReceiver<AloneCheck>>) -> Opti
 }
 
 /// Runs the microphone test with a stream of its own, on its own thread.
+/// With `recognize` (and a speech recognition model) it ends with what the
+/// bot understood; otherwise with the recording itself.
 fn check_alone(
     paths: &Paths,
     config: &Config,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    recognize: bool,
 ) -> UnboundedReceiver<AloneCheck> {
+    use alwaysbot_audio::miccheck::Recorded;
     let (tx, rx) = unbounded_channel();
     let (paths, config) = (paths.clone(), config.clone());
+    let recognize = recognize && paths.stt_model(&config).exists();
     std::thread::spawn(move || {
         let mut throttle = mictest::Throttle::new();
-        let result = alwaysbot_audio::miccheck::listen_once(
-            &paths,
-            &config,
-            mictest::WAIT_SECONDS,
-            &stop,
-            |level, mark, hearing| {
-                if throttle.due(std::time::Instant::now()) {
-                    let _ = tx.send(AloneCheck::Level(mictest::Level {
-                        level,
-                        mark,
-                        hearing,
-                    }));
+        let level_tx = tx.clone();
+        let on_level = move |level, mark, hearing| {
+            if throttle.due(std::time::Instant::now()) {
+                let _ = level_tx.send(AloneCheck::Level(mictest::Level {
+                    level,
+                    mark,
+                    hearing,
+                }));
+            }
+        };
+        let report = if recognize {
+            AloneCheck::Done(mictest::Outcome::from_result(
+                alwaysbot_audio::miccheck::listen_once(
+                    &paths,
+                    &config,
+                    mictest::WAIT_SECONDS,
+                    &stop,
+                    on_level,
+                ),
+            ))
+        } else {
+            match alwaysbot_audio::miccheck::record_once(
+                &config,
+                mictest::WAIT_SECONDS,
+                &stop,
+                on_level,
+            ) {
+                Ok(Recorded::Speech(samples)) => AloneCheck::Recorded(samples),
+                Ok(Recorded::Nothing(advice)) => {
+                    AloneCheck::Done(mictest::Outcome::Nothing { advice })
                 }
-            },
-        );
-        let _ = tx.send(AloneCheck::Done(mictest::Outcome::from_result(result)));
+                Err(e) => AloneCheck::Done(mictest::Outcome::Failed {
+                    error: e.to_string(),
+                }),
+            }
+        };
+        let _ = tx.send(report);
     });
     rx
+}
+
+/// Keeps one recording of the wake phrase and says how many there are.
+fn take_for_wake(takes: &mut Vec<Vec<f32>>, samples: Vec<f32>) -> mictest::Outcome {
+    takes.push(samples);
+    mictest::Outcome::Took {
+        taken: takes.len(),
+        needed: alwaysbot_audio::wake::MIN_RECORDINGS,
+    }
+}
+
+/// Builds the wake word from the recordings and saves it where the bot
+/// looks for it.
+fn train_wake(paths: &Paths, config: &Config, takes: &[Vec<f32>]) -> mictest::Outcome {
+    let phrase = config.bot.wake_phrase();
+    match alwaysbot_audio::wake::train(&phrase, takes, &paths.wake_model(config)) {
+        Ok(()) => mictest::Outcome::WakeSaved { phrase },
+        Err(e) => mictest::Outcome::Failed {
+            error: format!("the wake word could not be built: {e}"),
+        },
+    }
 }
 
 /// Waits for the next thing the voice side has to handle, or forever when
@@ -1610,6 +1669,10 @@ pub async fn run(
     let mut mic_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>> = None;
     let mut mic_throttle = mictest::Throttle::new();
     let mut mic_heard_talking = false;
+    // Whether the recording running now teaches the wake word, and the
+    // recordings of the wake phrase so far.
+    let mut mic_for_wake = false;
+    let mut wake_takes: Vec<Vec<f32>> = Vec::new();
     // What the user said before a pause, when it sounded unfinished, and
     // how often the bot has listened on for the rest.
     let mut said_so_far: Option<String> = None;
@@ -2169,7 +2232,11 @@ pub async fn run(
                         }
                         CheckEvent::Heard(samples) => {
                             emit(Update::MicLevel(mictest::Level::QUIET));
-                            mic_hearing = Some(link.transcribe(samples));
+                            if mic_for_wake {
+                                emit(Update::MicHeard(take_for_wake(&mut wake_takes, samples)));
+                            } else {
+                                mic_hearing = Some(link.transcribe(samples));
+                            }
                         }
                         CheckEvent::Nothing(advice) => {
                             emit(Update::MicLevel(mictest::Level::QUIET));
@@ -2387,6 +2454,17 @@ pub async fn run(
                     emit(Update::MicLevel(mictest::Level::QUIET));
                     emit(Update::MicHeard(outcome));
                 }
+                Some(AloneCheck::Recorded(samples)) => {
+                    mic_alone = None;
+                    mic_stop = None;
+                    emit(Update::MicLevel(mictest::Level::QUIET));
+                    let outcome = if mic_for_wake {
+                        take_for_wake(&mut wake_takes, samples)
+                    } else {
+                        mictest::Outcome::unrecognized(samples.len())
+                    };
+                    emit(Update::MicHeard(outcome));
+                }
                 None => {
                     mic_alone = None;
                     mic_stop = None;
@@ -2409,7 +2487,11 @@ pub async fn run(
                     };
                     emit(Update::VoicePreview(refused.map(str::to_string)));
                 }
-                Some(Command::MicTest(true)) => {
+                Some(command @ (Command::MicTest(true) | Command::WakeRecord { .. })) => {
+                    mic_for_wake = matches!(command, Command::WakeRecord { .. });
+                    if matches!(command, Command::WakeRecord { first: true }) {
+                        wake_takes.clear();
+                    }
                     // A test that still runs is replaced.
                     if let Some(stop) = mic_stop.take() {
                         stop.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -2430,7 +2512,8 @@ pub async fn run(
                         }
                         None => {
                             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-                            mic_alone = Some(check_alone(paths, config, stop.clone()));
+                            mic_alone =
+                                Some(check_alone(paths, config, stop.clone(), !mic_for_wake));
                             mic_stop = Some(stop);
                         }
                     }
@@ -2449,6 +2532,9 @@ pub async fn run(
                         continue;
                     }
                     match voice.as_mut().and_then(VoiceLink::stop_mic_check) {
+                        Some(Ok(samples)) if mic_for_wake => {
+                            emit(Update::MicHeard(take_for_wake(&mut wake_takes, samples)));
+                        }
                         Some(Ok(samples)) => {
                             if let Some(link) = voice.as_ref() {
                                 mic_hearing = Some(link.transcribe(samples));
@@ -2465,6 +2551,17 @@ pub async fn run(
                 Some(Command::Reload) => {
                     ended = Ended::Reload;
                     break;
+                }
+                Some(Command::WakeFinish) => {
+                    let outcome = train_wake(paths, config, &wake_takes);
+                    let saved = matches!(outcome, mictest::Outcome::WakeSaved { .. });
+                    emit(Update::MicHeard(outcome));
+                    if saved {
+                        // Start over so the new wake word listens at once.
+                        wake_takes.clear();
+                        ended = Ended::Reload;
+                        break;
+                    }
                 }
                 Some(Command::Brief { asked }) => {
                     if briefing.is_none() {
@@ -3014,7 +3111,13 @@ pub fn run_blocking(
     // repeats only the ones that changed, so saving many times in a row does
     // not stack the same lines in the chat.
     let mut shown_notes: Vec<String> = Vec::new();
+    // The Symbiont runtime, started here when it is the brain; it stops
+    // with the app.
+    let mut symbiont = crate::symbiont_run::Keeper::default();
     loop {
+        if let Some(text) = symbiont.follow(&paths, &config) {
+            emit(Update::Chat(ChatEvent::Note { text }));
+        }
         // The chosen character's own moves, so the bot knows it has them.
         config.bot.moves = alwaysbot_core::character::chosen(&paths, &config.bot.character)
             .repertoire()
@@ -4240,6 +4343,67 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn the_wake_word_is_taught_from_three_recordings() {
+        let bench = bench();
+        let (link, microphone, _synth) = link(&bench, "never recognized", Duration::ZERO);
+        let brain = Scripted(&["Never asked."]);
+        // Something like a voice: a tone that wavers, different each time.
+        let said = |take: usize| -> Vec<Vec<f32>> {
+            (0..8)
+                .map(|n| {
+                    (0..FRAME)
+                        .map(|i| {
+                            let t = (n * FRAME + i) as f32 / 16_000.0;
+                            let pitch = 220.0 + 40.0 * (t * 3.0).sin() + take as f32 * 5.0;
+                            0.3 * (t * pitch * std::f32::consts::TAU).sin()
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for take in 0..3 {
+                send.send(Command::WakeRecord { first: take == 0 }).unwrap();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                microphone
+                    .send(VoiceInput::Frame(vec![0.0; FRAME]))
+                    .ok()
+                    .unwrap();
+                for frame in said(take) {
+                    microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                send.send(Command::MicTest(false)).unwrap();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            send.send(Command::WakeFinish).unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let (_, outcomes) = mic_updates(&updates);
+        let took: Vec<_> = outcomes
+            .iter()
+            .filter_map(|o| match o {
+                mictest::Outcome::Took { taken, needed } => Some((*taken, *needed)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(took, [(1, 3), (2, 3), (3, 3)], "{outcomes:?}");
+        assert!(
+            matches!(outcomes.last(), Some(mictest::Outcome::WakeSaved { phrase }) if phrase.contains("hey")),
+            "{outcomes:?}"
+        );
+        assert!(bench.paths.wake_model(&bench.config).exists());
+        assert!(
+            chat(&updates)
+                .iter()
+                .all(|event| !matches!(event, ChatEvent::You { .. })),
+            "nothing went to the brain"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn stop_ends_the_microphone_test_with_what_was_said() {
         let bench = bench();
         let (link, microphone, _synth) = link(&bench, " what I said ", Duration::ZERO);
@@ -4297,7 +4461,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn without_a_voice_the_test_opens_its_own_stream_and_says_what_is_missing() {
+    async fn without_a_voice_the_test_opens_its_own_stream_even_without_whisper() {
         let bench = bench();
         let brain = Scripted(&["Never asked."]);
         let updates = play_with(&bench, &brain, None, |send| async move {
@@ -4307,9 +4471,14 @@ mod tests {
         })
         .await;
         let (_, outcomes) = mic_updates(&updates);
-        // There is no Whisper model in the test's home.
+        // There is no Whisper model in the test's home, and the meter
+        // still runs: the test records, or says what is wrong with the
+        // microphone (machines without one), but never asks for Whisper.
+        assert!(outcomes.len() <= 1, "{outcomes:?}");
         assert!(
-            matches!(&outcomes[..], [mictest::Outcome::Failed { error }] if error.contains("Whisper")),
+            !outcomes.iter().any(
+                |o| matches!(o, mictest::Outcome::Failed { error } if error.contains("Whisper"))
+            ),
             "{outcomes:?}"
         );
     }

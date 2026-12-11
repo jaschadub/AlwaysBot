@@ -371,10 +371,37 @@
           </p>
           <div id="voice_options">
           <p class="hint">
-            Each part works on its own. After you add a model, a voice or a wake word, press Save
-            (or restart AlwaysBot) so the bot picks it up.
+            Each part works on its own, and the bot starts using it as soon as it is set up here.
           </p>
           <ul id="voice_status" class="features"></ul>
+          <div id="voice_setup" class="voice-setup">
+            <div id="get_hearing_row" class="setup-step" hidden>
+              <button type="button" id="get_hearing" class="secondary">Download speech recognition</button>
+              <p class="hint">
+                Whisper, so the bot understands you. It runs on this computer; nothing you say
+                leaves it.
+              </p>
+            </div>
+            <div id="get_voice_row" class="setup-step" hidden>
+              <button type="button" id="get_voice" class="secondary">Download a voice</button>
+              <p class="hint" id="get_voice_hint">
+                Amy, a US English voice for Piper, so the bot answers out loud.
+              </p>
+            </div>
+            <p class="hint" id="piper_missing" hidden>
+              Piper, the program that speaks this voice, is not installed. In a terminal:
+              <code id="piper_install"></code>, then open the settings again.
+            </p>
+            <div id="download_progress" hidden>
+              <progress id="download_bar" max="1" value="0"></progress>
+              <button type="button" id="download_stop" class="secondary">Stop</button>
+            </div>
+            <p class="hint" id="download_result" role="status" aria-live="polite"></p>
+            <div id="teach_wake_row" class="setup-step" hidden>
+              <button type="button" id="teach_wake" class="secondary">Teach it its name</button>
+              <p class="hint" id="teach_wake_hint"></p>
+            </div>
+          </div>
           <label for="mic_test">Microphone test</label>
           <div class="mic-test">
             <div class="meter" id="mic_meter" role="meter" aria-label="Microphone level"
@@ -386,7 +413,8 @@
           </div>
           <p class="hint" id="mic_result" aria-live="polite">
             Press the button and say a few words: the bar shows what the microphone hears, and
-            then you see what the bot understood. It uses the saved microphone and language.
+            then you see what the bot understood. It uses the saved microphone and language, and
+            the bar works before speech recognition is downloaded.
           </p>
           <label for="voice_engine">Speaks with</label>
           <select id="voice_engine"></select>
@@ -554,8 +582,8 @@
               Only the Symbiont brain uses tools. With "Ask first" the bot asks
               in the chat, and out loud when it has a voice, before every tool
               call; answer with the buttons, by typing or by saying yes or no.
-              Tools that change something always ask. Restart Symbiont
-              (<code>alwaysbot symbiont up</code>) after a change.
+              Tools that change something always ask. Restart AlwaysBot after a change (or
+              Symbiont, if you run <code>alwaysbot symbiont up</code> yourself).
             </p>
             <div id="standing_row" hidden>
               <p class="hint">

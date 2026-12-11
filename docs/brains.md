@@ -193,6 +193,13 @@ alwaysbot symbiont init        # the project, with the bot's agent, tools, polic
 alwaysbot symbiont up          # runs `symbi up` there; leave it running
 ```
 
+The desktop app does the last step itself: while Symbiont is the brain it
+starts `alwaysbot symbiont up` when nothing runs on Symbiont's ports yet,
+writes its messages to `symbiont.log` in AlwaysBot's folder, and stops it
+when the app quits or another brain is picked. A runtime you started
+yourself is left alone. Restart AlwaysBot after changing permissions so
+the runtime picks them up.
+
 Then, in another terminal:
 
 ```sh
