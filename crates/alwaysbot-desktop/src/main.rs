@@ -1225,6 +1225,13 @@ fn main() {
             println!("{}", control::USAGE);
             return;
         }
+        Ok(Invocation::Version) => {
+            println!(
+                "alwaysbot-desktop {}",
+                alwaysbot_core::build_info::LONG_VERSION
+            );
+            return;
+        }
         Ok(Invocation::Tell(signal)) => {
             if let Err(e) = tell_running_face(signal) {
                 eprintln!("{e}");

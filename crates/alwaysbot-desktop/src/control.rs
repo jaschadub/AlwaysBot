@@ -86,12 +86,15 @@ pub enum Invocation {
     /// Tell the face that is already running to do something.
     Tell(Signal),
     Help,
+    /// Print the version and build.
+    Version,
 }
 
 pub const USAGE: &str = "\
 AlwaysBot's face as a small desktop window.
 
 Usage: alwaysbot-desktop [--no-voice]
+       alwaysbot-desktop --version
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
                          | --toggle-pet | --toggle-text-only | --text-only-on
                          | --text-only-off | --ask-screen | --ask-selection
@@ -125,6 +128,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Invocation,
         match arg.as_str() {
             "--no-voice" => voice = false,
             "--help" | "-h" => return Ok(Invocation::Help),
+            "--version" | "-V" => return Ok(Invocation::Version),
             other => {
                 let word = other.strip_prefix("--").and_then(Signal::from_word);
                 match (word, signal) {
@@ -265,6 +269,7 @@ mod tests {
             Ok(Invocation::Tell(Signal::ToggleDnd))
         );
         assert_eq!(args(&["-h"]), Ok(Invocation::Help));
+        assert_eq!(args(&["--version"]), Ok(Invocation::Version));
         assert!(args(&["--talk", "--chat"]).is_err());
         assert!(args(&["--sing"]).unwrap_err().contains("--sing"));
         for signal in Signal::ALL {

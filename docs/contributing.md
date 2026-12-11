@@ -8,7 +8,7 @@ and new characters are all welcome.
 Open an [issue](https://github.com/jaschadub/AlwaysBot/issues) and say:
 
 - your distribution, desktop and session (for example Ubuntu 24.04,
-  Hyprland on Wayland) and the AlwaysBot version (`alwaysbot --version`);
+  Hyprland on Wayland) and the AlwaysBot version and build (`alwaysbot --version`, which shows the commit and build date);
 - which brain and voice you use;
 - what you did, what you expected and what happened;
 - the output of `alwaysbot doctor`, after removing anything private such as

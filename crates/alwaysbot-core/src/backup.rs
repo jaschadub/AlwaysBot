@@ -109,6 +109,10 @@ pub struct Manifest {
     pub format: u32,
     /// The AlwaysBot version that made it.
     pub version: String,
+    /// Which build of that version: commit and build date (see
+    /// [`crate::build_info::ID`]). Empty in backups from before it was kept.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub build: String,
     /// When it was made (RFC 3339).
     pub created: String,
     pub secrets: bool,
@@ -329,6 +333,7 @@ pub fn create(paths: &Paths, out: &Path, options: Options) -> Result<Made, Backu
             app: APP.to_string(),
             format: FORMAT,
             version: env!("CARGO_PKG_VERSION").to_string(),
+            build: crate::build_info::ID.to_string(),
             created: chrono::Utc::now().to_rfc3339(),
             secrets: options.secrets,
             activity: options.activity,
@@ -762,6 +767,7 @@ mod tests {
             app: APP.into(),
             format: FORMAT,
             version: "test".into(),
+            build: String::new(),
             created: String::new(),
             secrets: false,
             activity: false,

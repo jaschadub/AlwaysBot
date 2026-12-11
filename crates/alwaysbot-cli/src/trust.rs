@@ -183,8 +183,12 @@ fn made_on(created: &str) -> String {
 /// `alwaysbot restore FILE`.
 pub fn restore(paths: &Paths, file: &std::path::Path, yes: bool) -> Result<()> {
     let plan = backup::inspect(paths, file)?;
+    let build = match plan.manifest.build.trim() {
+        "" => String::new(),
+        build => format!(" ({})", crate::term::clean(build)),
+    };
     println!(
-        "{} was made by AlwaysBot {} {}.",
+        "{} was made by AlwaysBot {}{build} {}.",
         file.display(),
         crate::term::clean(&plan.manifest.version),
         made_on(&plan.manifest.created)

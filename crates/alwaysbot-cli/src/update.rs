@@ -16,13 +16,22 @@ pub async fn check(paths: &Paths, config: &Config) -> Result<()> {
     let looked = fetch::check_now(&paths.home, &config.updates)
         .await
         .map_err(anyhow::Error::msg)?;
+    let rebuilt = looked.rebuilt();
     match looked.newer {
         Some(release) => {
-            println!(
-                "Version {} is out (you have {}).",
-                release.version,
-                update::CURRENT
-            );
+            if rebuilt {
+                println!(
+                    "A newer build of AlwaysBot {} is out (you have {}).",
+                    release.version,
+                    alwaysbot_core::build_info::LONG_VERSION
+                );
+            } else {
+                println!(
+                    "Version {} is out (you have {}).",
+                    release.version,
+                    update::CURRENT
+                );
+            }
             println!("Release notes: {}", release.page);
             println!("`alwaysbot update download` gets it and checks it; nothing is installed by itself.");
         }

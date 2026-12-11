@@ -232,6 +232,8 @@ pub struct Asset {
     pub name: String,
     pub url: String,
     pub size: u64,
+    /// When the file was last uploaded, if GitHub said.
+    pub updated: Option<DateTime<Utc>>,
 }
 
 /// A published release, as far as AlwaysBot needs it.
@@ -289,6 +291,10 @@ pub fn parse_releases(json: &serde_json::Value) -> Vec<Release> {
                         name: asset["name"].as_str()?.to_string(),
                         url: asset["browser_download_url"].as_str()?.to_string(),
                         size: asset["size"].as_u64().unwrap_or(0),
+                        updated: asset["updated_at"]
+                            .as_str()
+                            .and_then(|time| DateTime::parse_from_rfc3339(time).ok())
+                            .map(|time| time.with_timezone(&Utc)),
                     })
                 })
                 .collect();
@@ -314,6 +320,34 @@ pub fn newest<'a>(
         .filter(|release| channel == Channel::Beta || !release.is_prerelease())
         .filter(|release| release.version > *current)
         .max_by(|a, b| a.version.cmp(&b.version))
+}
+
+/// Files of a release uploaded this long after a build was made count as a
+/// newer build of the same version. A release's own files are built and
+/// uploaded within an hour or two of each other.
+pub const REBUILD_MARGIN_HOURS: i64 = 6;
+
+/// The release of `current` itself, when its files were uploaded well after
+/// this build was made (`built`): the same version published again as a
+/// newer build. A build made after the release, such as one from source,
+/// never counts it as newer.
+pub fn rebuilt<'a>(
+    releases: &'a [Release],
+    current: &Version,
+    built: Option<DateTime<Utc>>,
+) -> Option<&'a Release> {
+    let built = built?;
+    releases
+        .iter()
+        .filter(|release| release.version == *current)
+        .find(|release| {
+            release
+                .assets
+                .iter()
+                .filter_map(|asset| asset.updated)
+                .max()
+                .is_some_and(|newest| newest > built + Duration::hours(REBUILD_MARGIN_HOURS))
+        })
 }
 
 /// How the running AlwaysBot was installed, which decides the file to get.
@@ -666,6 +700,26 @@ mod tests {
     }
 
     #[test]
+    fn the_same_version_uploaded_well_after_this_build_is_a_newer_build() {
+        let mut json = release("v0.4.0-beta.2", true);
+        json["assets"][0]["updated_at"] = "2026-12-10T20:00:00Z".into();
+        json["assets"][1]["updated_at"] = "2026-12-10T22:30:00Z".into();
+        let releases = parse_releases(&json);
+        let current = v("0.4.0-beta.2");
+        let at = |text: &str| Some(text.parse::<DateTime<Utc>>().unwrap());
+        assert_eq!(releases[0].assets[1].updated, at("2026-12-10T22:30:00Z"));
+        // Built a day before the files went up: a newer build is out.
+        let found = rebuilt(&releases, &current, at("2026-12-09T18:00:00Z")).unwrap();
+        assert_eq!(found.version, current);
+        // This build is the one that was uploaded, or was made after it.
+        assert!(rebuilt(&releases, &current, at("2026-12-10T19:40:00Z")).is_none());
+        assert!(rebuilt(&releases, &current, at("2026-12-11T09:00:00Z")).is_none());
+        // Another version, or no build time: nothing.
+        assert!(rebuilt(&releases, &v("0.4.0-beta.1"), at("2026-12-01T00:00:00Z")).is_none());
+        assert!(rebuilt(&releases, &current, None).is_none());
+    }
+
+    #[test]
     fn a_release_page_outside_the_repository_is_not_trusted() {
         let mut json = release("v0.5.0", false);
         json["html_url"] = "https://evil.example/".into();
@@ -688,6 +742,7 @@ mod tests {
                     name: name.to_string(),
                     url: format!("https://example/{name}"),
                     size: 1,
+                    updated: None,
                 })
                 .collect(),
         }

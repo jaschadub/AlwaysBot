@@ -70,16 +70,31 @@ pub async fn releases() -> Result<Vec<Release>, String> {
 /// What a look found.
 #[derive(Debug, Clone)]
 pub struct Looked {
-    /// The newest release on the channel, when newer than this build.
+    /// The newest release on the channel, when newer than this build. It
+    /// can be this very version, published again as a newer build (see
+    /// [`Looked::rebuilt`]).
     pub newer: Option<Release>,
     /// That release had not been seen before: bring it to the user once.
     pub news: bool,
 }
 
+impl Looked {
+    /// What was found is a newer build of this same version, not a newer
+    /// version.
+    pub fn rebuilt(&self) -> bool {
+        self.newer
+            .as_ref()
+            .is_some_and(|release| release.version == Version::current())
+    }
+}
+
 /// Looks for a newer release now and notes the look in AlwaysBot's folder.
 pub async fn check_now(home: &Path, config: &UpdatesConfig) -> Result<Looked, String> {
     let list = releases().await?;
-    let newer = update::newest(&list, config.channel, &Version::current()).cloned();
+    let current = Version::current();
+    let newer = update::newest(&list, config.channel, &current)
+        .or_else(|| update::rebuilt(&list, &current, alwaysbot_core::build_info::built()))
+        .cloned();
     let mut state = UpdateState::load(home);
     let news = state.record(Utc::now(), newer.as_ref().map(|r| &r.version));
     if let Err(e) = state.save(home) {

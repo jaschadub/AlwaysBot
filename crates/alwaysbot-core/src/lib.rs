@@ -10,6 +10,7 @@ pub mod approval;
 pub mod autostart;
 pub mod backup;
 pub mod brief;
+pub mod build_info;
 pub mod card;
 pub mod character;
 pub mod chores;

@@ -798,7 +798,7 @@ pub fn unknown_setting(key: &str) -> String {
 
 /// Which `alwaysbot` is running, for telling an old copy on the PATH apart.
 fn this_program() -> String {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = alwaysbot_core::build_info::LONG_VERSION;
     match std::env::current_exe() {
         Ok(path) => format!("version {version} at {}", path.display()),
         Err(_) => format!("version {version}"),
@@ -808,6 +808,7 @@ fn this_program() -> String {
 pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     let mut report = Report::default();
 
+    println!("AlwaysBot {}", alwaysbot_core::build_info::LONG_VERSION);
     println!("Files in {}", paths.home.display());
     if !paths.config().exists() {
         report.note("no configuration yet (defaults are in use); start AlwaysBot to get the welcome window, \
