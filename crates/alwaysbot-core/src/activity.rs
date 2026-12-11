@@ -358,13 +358,16 @@ impl Record {
         }
         text.push_str(" · ");
         text.push_str(&entry.allowed_by.words());
-        text
+        // A log written by hand or by an older version may hold control
+        // characters; none reach whoever prints the line.
+        crate::text::clean_controls(&text).into_owned()
     }
 }
 
-/// Printable text on one line, cut to `max` characters.
+/// Printable text on one line, cut to `max` characters. Escape sequences
+/// go whole, other control characters become spaces.
 fn clip(text: &str, max: usize) -> String {
-    let flat: String = text
+    let flat: String = crate::text::clean_controls(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
@@ -630,6 +633,34 @@ mod tests {
         assert!(entry.what.chars().count() <= MAX_WHAT);
         assert!(!entry.what.contains('\n'));
         assert!(entry.target.as_ref().unwrap().chars().count() <= MAX_TARGET);
+    }
+
+    #[test]
+    fn escape_sequences_are_neither_kept_nor_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        record_in(
+            dir.path(),
+            false,
+            Entry::new(Kind::Tool, "ran \x1b[31mRED\x1b[0m \x1b]0;t\x07 tool").target("a\u{9b}2Jb"),
+        )
+        .unwrap();
+        let entry = &read_in(dir.path())[0].entry;
+        assert_eq!(entry.what, "ran RED tool");
+        assert_eq!(entry.target.as_deref(), Some("ab"));
+
+        // A line written by something else is cleaned when printed.
+        std::fs::write(
+            dir.path().join(FILE),
+            "{\"at\":\"2026-12-10T10:00:00Z\",\"kind\":\"tool\",\
+             \"what\":\"evil \\u001b[31mRED\\u001b]0;t\\u0007\",\
+             \"allowed_by\":{\"by\":\"local\"}}\n",
+        )
+        .unwrap();
+        let records = read_in(dir.path());
+        assert!(records[0].entry.what.contains('\x1b'));
+        let line = records[0].line();
+        assert!(line.contains("evil RED"), "{line}");
+        assert!(!line.chars().any(char::is_control), "{line}");
     }
 
     #[test]
