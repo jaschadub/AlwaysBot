@@ -33,7 +33,11 @@ pub struct VoiceSetup {
 
 /// How to get the Piper program. It is not downloaded by the app: it is a
 /// program with its own runtime, installed like any other.
+#[cfg(not(target_os = "macos"))]
 pub const PIPER_INSTALL: &str = "pipx install piper-tts";
+/// On a Mac, pipx itself comes from Homebrew.
+#[cfg(target_os = "macos")]
+pub const PIPER_INSTALL: &str = "brew install pipx && pipx install piper-tts";
 
 impl VoiceSetup {
     pub fn read(paths: &Paths, config: &Config) -> Self {

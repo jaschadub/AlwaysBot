@@ -28,6 +28,7 @@
 | Clipboard help | Reads the clipboard's text with macOS's own `pbpaste` |
 | Screenshot questions | You drag over a part of the screen with macOS's own screenshot tool. The first time, macOS asks to allow AlwaysBot under Privacy & Security > Screen Recording. Reading words in the picture needs `brew install tesseract` |
 | Start at login (`alwaysbot autostart on`) | A LaunchAgent in `~/Library/LaunchAgents` |
+| Voice setup in Settings (download hearing and voice, teach the wake word, mic test) | Same as on Linux. The Piper program that speaks is installed with `brew install pipx && pipx install piper-tts`; Settings shows that line when Piper is missing |
 | Morning brief | Same as on Linux |
 | Activity log, memory view, backup and restore, voice preview, update notice, `doctor --fix` | Same as on Linux |
 | Not on a Mac yet | Now-playing controls under the chat, noticing other apps' notifications, reading selected text, and moving the pet to another display; each says so when asked |
