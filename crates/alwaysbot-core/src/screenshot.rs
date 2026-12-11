@@ -313,6 +313,14 @@ pub fn likely_vision(model: &str) -> bool {
     SEEING.iter().any(|w| model.contains(w)) && !model.contains("embed")
 }
 
+/// What to do when no brain can see the picture and tesseract is missing.
+#[cfg(target_os = "macos")]
+const TESSERACT_ADVICE: &str = "install tesseract so I can read the words in it (brew install \
+     tesseract), or set a vision model under screenshot.vision_model";
+#[cfg(not(target_os = "macos"))]
+const TESSERACT_ADVICE: &str = "install tesseract so I can read the words in it (sudo apt \
+     install tesseract-ocr), or set a vision model under screenshot.vision_model";
+
 /// Decides how the picture reaches the brain. Only the `direct` brain can be
 /// handed a picture; `sees` is whether its model (or the vision model)
 /// takes pictures, as far as is known. Coding agents and Symbiont get the
@@ -330,8 +338,7 @@ pub fn route(kind: BrainKind, sees: Option<bool>, ocr: bool, tesseract: bool) ->
         "This brain cannot be handed a picture"
     };
     let what = if ocr {
-        "install tesseract so I can read the words in it (sudo apt install tesseract-ocr), \
-         or set a vision model under screenshot.vision_model"
+        TESSERACT_ADVICE
     } else {
         "set a vision model under screenshot.vision_model, or turn screenshot.ocr on"
     };
@@ -523,7 +530,7 @@ mod tests {
         let Route::Cannot(why) = route(BrainKind::Codex, None, true, false) else {
             panic!("no way to send it");
         };
-        assert!(why.contains("sudo apt install tesseract-ocr"));
+        assert!(why.contains("install tesseract"));
         let Route::Cannot(why) = route(BrainKind::Direct, Some(false), false, true) else {
             panic!("OCR is off");
         };

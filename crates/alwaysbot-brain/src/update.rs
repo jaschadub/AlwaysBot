@@ -181,6 +181,10 @@ pub struct Downloaded {
 }
 
 /// How to get cosign, for the message when it is missing.
+#[cfg(target_os = "macos")]
+pub const COSIGN_HINT: &str = "Install cosign to check signatures too: `brew install cosign`.";
+/// How to get cosign, for the message when it is missing.
+#[cfg(not(target_os = "macos"))]
 pub const COSIGN_HINT: &str = "Install cosign to check signatures too: see \
      https://docs.sigstore.dev/cosign/system_config/installation/ (on Ubuntu, the .deb from \
      https://github.com/sigstore/cosign/releases installs with `sudo apt install ./cosign_*_amd64.deb`).";
