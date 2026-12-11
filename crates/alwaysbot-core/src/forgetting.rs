@@ -43,6 +43,8 @@ pub struct Forgotten {
     pub files: Vec<(PathBuf, usize)>,
     /// Activity log entries whose words were taken out.
     pub activity: usize,
+    /// Copies kept by a tidy-up to put back, deleted for good.
+    pub tidied: usize,
 }
 
 impl Forgotten {
@@ -53,6 +55,7 @@ impl Forgotten {
             && self.summaries == 0
             && self.files.is_empty()
             && self.activity == 0
+            && self.tidied == 0
     }
 
     /// One plain line for the chat, such as "forgot “likes green tea”;
@@ -81,6 +84,13 @@ impl Forgotten {
                 self.activity,
                 "activity log entry",
                 "activity log entries",
+            ));
+        }
+        if self.tidied > 0 {
+            places.push(count(
+                self.tidied,
+                "copy kept by a tidy-up",
+                "copies kept by a tidy-up",
             ));
         }
         let places = join(&places);
@@ -114,7 +124,7 @@ fn join(items: &[String]) -> String {
 }
 
 /// Words that say nothing about what a fact is about.
-const FILLER: &[&str] = &[
+pub(crate) const FILLER: &[&str] = &[
     "the", "and", "for", "with", "that", "this", "these", "those", "from", "about", "user",
     "users", "they", "them", "their", "theirs", "she", "her", "hers", "him", "his", "you", "your",
     "yours", "has", "have", "had", "was", "were", "are", "is", "been", "being", "does", "did",
@@ -124,7 +134,7 @@ const FILLER: &[&str] = &[
     "some", "any", "all", "one", "can", "will", "would", "should", "into",
 ];
 
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|w| w.chars().count() >= 3)
         .map(str::to_lowercase)
@@ -133,7 +143,7 @@ fn words(text: &str) -> Vec<String> {
 
 /// Two words count as the same when they are equal, or one is the other
 /// plus a short ending ("take" and "takes", "coffee" and "coffees").
-fn same_word(a: &str, b: &str) -> bool {
+pub(crate) fn same_word(a: &str, b: &str) -> bool {
     let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
     short == long || (short.len() >= 4 && long.starts_with(short) && long.len() - short.len() <= 3)
 }
@@ -153,6 +163,14 @@ impl Mention {
         keywords.sort();
         keywords.dedup();
         Self { keywords }
+    }
+
+    /// Whether `text` shares any keyword with it.
+    pub fn shares_with(&self, text: &str) -> bool {
+        let found = words(text);
+        self.keywords
+            .iter()
+            .any(|k| found.iter().any(|w| same_word(k, w)))
     }
 
     /// Whether `text` mentions it. Something without keywords matches
@@ -300,6 +318,21 @@ pub fn forget(
         report.activity = crate::activity::redact_in(folder, apply, mentioned).unwrap_or(0);
     }
 
+    // Copies a tidy-up kept to put back go too.
+    for row in memory.tidied()? {
+        let hit = report
+            .facts
+            .iter()
+            .any(|f| f.text.eq_ignore_ascii_case(&row.fact.text))
+            || mentions.iter().any(|m| m.in_text(&row.fact.text));
+        if hit {
+            if apply {
+                memory.drop_tidied(|r| r.id == row.id)?;
+            }
+            report.tidied += 1;
+        }
+    }
+
     if apply {
         for fact in &report.facts {
             memory.forget(fact.id)?;
@@ -311,6 +344,21 @@ pub fn forget(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgetting_also_clears_what_a_tidy_up_kept() {
+        let memory = Memory::in_memory().unwrap();
+        memory.remember("likes green tea").unwrap();
+        memory.remember("has a cat").unwrap();
+        let tea = memory.facts(10).unwrap().remove(0);
+        memory
+            .tidy_away(&tea, "test", "2026-12-11T00:00:00Z")
+            .unwrap();
+        let report = forget(&memory, &[], Target::Described("green tea"), true).unwrap();
+        assert_eq!(report.tidied, 1);
+        assert!(memory.tidied().unwrap().is_empty());
+        assert!(report.describe().contains("tidy-up"));
+    }
     use crate::memory::Role;
     use chrono::NaiveDate;
     use std::fs;

@@ -15,6 +15,7 @@
     "brain",
     "fallback",
     "cloud_fallback",
+    "memory_tidy",
     "direct_url",
     "direct_model",
     "direct_key",

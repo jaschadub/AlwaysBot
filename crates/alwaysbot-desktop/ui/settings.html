@@ -567,6 +567,21 @@
           </div>
         </fieldset>
         <fieldset>
+          <legend>Memory</legend>
+          <label for="memory_tidy">Tidy my memory while I am away</label>
+          <select id="memory_tidy">
+            <option value="local">Only with a brain on this computer or my server</option>
+            <option value="always">With any brain, the cloud too</option>
+            <option value="off">Never on its own</option>
+          </select>
+          <p class="hint">
+            About once a day, after you have been away for a while, the bot looks over what it
+            remembers: it takes out repeats, facts your own words do not back up and facts a newer
+            one replaced. Facts you changed or pinned are never touched. What goes is kept 30 days
+            in "What I know about you" to put back.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend>What the bot may look at</legend>
           <label class="check"><input id="clipboard_help" type="checkbox" /> Help with what I copied</label>
           <p class="hint">

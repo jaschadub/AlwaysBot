@@ -39,6 +39,10 @@ pub struct Settings {
     /// `everything` or `never`.
     #[serde(default)]
     pub cloud_fallback: String,
+    /// When memory is tidied while the user is away: `local`, `always` or
+    /// `off`.
+    #[serde(default)]
+    pub memory_tidy: String,
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
@@ -998,6 +1002,7 @@ impl Settings {
                 .map(|kind| kind.as_str().to_string())
                 .unwrap_or_default(),
             cloud_fallback: config.brain.cloud_fallback.as_str().to_string(),
+            memory_tidy: config.memory.tidy.as_str().to_string(),
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
             direct_key: String::new(),
@@ -1110,6 +1115,11 @@ impl Settings {
         next.brain.cloud_fallback = match self.cloud_fallback.trim() {
             "" => CloudFallback::default(),
             choice => CloudFallback::from_str(choice).map_err(|e| e.to_string())?,
+        };
+        next.memory.tidy = match self.memory_tidy.trim() {
+            "" => alwaysbot_core::config::TidyMode::default(),
+            choice => alwaysbot_core::config::TidyMode::parse(choice)
+                .ok_or_else(|| format!("unknown memory tidy choice “{choice}”"))?,
         };
         let url = self.direct_url.trim();
         if !(url.starts_with("http://") || url.starts_with("https://")) {

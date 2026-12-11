@@ -222,6 +222,15 @@ ul.items {
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
+.item .text .pin {
+  margin-left: 8px;
+  padding: 1px 7px;
+  border: 1px solid var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  font-size: 11px;
+  vertical-align: 1px;
+}
 .item .actions {
   display: flex;
   gap: 6px;

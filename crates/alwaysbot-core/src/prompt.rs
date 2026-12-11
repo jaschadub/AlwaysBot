@@ -227,6 +227,7 @@ mod tests {
             source: None,
             learned: None,
             edited: None,
+            pinned: None,
         }];
         let prompt = system_prompt(
             &bot,

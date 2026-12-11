@@ -23,6 +23,7 @@ pub mod myserver;
 pub mod own_agent;
 pub mod store;
 mod symbiont;
+pub mod tidy;
 pub mod update;
 
 use std::time::Duration;

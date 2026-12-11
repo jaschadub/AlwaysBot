@@ -832,6 +832,39 @@ pub struct MemoryConfig {
     pub note_excerpts: usize,
     /// Longest note excerpt, in characters.
     pub note_excerpt_chars: usize,
+    /// When the bot tidies its memory while the user is away (see
+    /// `alwaysbot-core/src/tidy.rs`).
+    pub tidy: TidyMode,
+}
+
+/// When memory is tidied while the user is away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TidyMode {
+    /// Only when the brain runs on this computer or the user's own server,
+    /// so remembered facts never leave home for it.
+    #[default]
+    Local,
+    /// With any brain, the cloud included.
+    Always,
+    /// Never on its own; `alwaysbot memory tidy` still works.
+    Off,
+}
+
+impl TidyMode {
+    pub const ALL: [TidyMode; 3] = [TidyMode::Local, TidyMode::Always, TidyMode::Off];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TidyMode::Local => "local",
+            TidyMode::Always => "always",
+            TidyMode::Off => "off",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<TidyMode> {
+        Self::ALL.into_iter().find(|m| m.as_str() == text.trim())
+    }
 }
 
 impl Default for MemoryConfig {
@@ -842,6 +875,7 @@ impl Default for MemoryConfig {
             vaults: Vec::new(),
             note_excerpts: 3,
             note_excerpt_chars: 600,
+            tidy: TidyMode::Local,
         }
     }
 }

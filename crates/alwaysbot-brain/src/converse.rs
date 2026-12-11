@@ -8,6 +8,7 @@ use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
 use alwaysbot_core::forgetting::{self, Target};
 use alwaysbot_core::journal::{self, Kind, Recall};
+use alwaysbot_core::lookup;
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::{system_prompt, turn_context};
@@ -230,7 +231,14 @@ pub async fn take_turn_full(
         }
     } else {
         let history = stamped(memory.recent_turns(config.memory.history_turns)?, &now);
-        let facts = memory.facts(config.memory.max_facts)?;
+        // Every request carries the pinned and newest facts; once there
+        // are more than fit, the rest are looked up for this message.
+        let chosen = lookup::choose_facts(
+            &memory.facts(usize::MAX)?,
+            user_text,
+            config.memory.max_facts,
+        );
+        let facts = chosen.standing.clone();
         let entries = memory.latest_summaries(journal::LOOKBACK)?;
         let recall = journal::recall(&entries, now.to_utc());
         // The bot introduces itself only when it has truly never talked
@@ -311,13 +319,34 @@ pub async fn take_turn_full(
         // What changes every message (the clock, matching notes) goes with
         // the message, so everything before it stays the same and a model
         // server can reuse its work on it (`prompt::turn_context`).
-        let context = turn_context(&day, shelf, excerpts);
+        // A message that reaches back to an earlier conversation gets the
+        // best matching exchanges older than the history sent anyway.
+        let past = if lookup::reaches_back(user_text) {
+            let found = lookup::past_exchanges(
+                memory,
+                user_text,
+                config.memory.history_turns.saturating_mul(2),
+                lookup::PAST_EXCHANGES,
+            )?;
+            alwaysbot_core::timing::mark("earlier conversations searched");
+            found
+        } else {
+            Vec::new()
+        };
+        let mut context = turn_context(&day, shelf, excerpts);
+        context.push_str(&lookup::context(&chosen.related, &past));
         let sent = format!(
             "{CONTEXT_HEAD}{context}\n\n{MESSAGE_HEAD}\n{user}",
             context = context.trim_end()
         );
         let request = BrainRequest {
-            system: system_prompt(&config.bot, &facts, &recall, &[], None, &[]),
+            system: {
+                let mut system = system_prompt(&config.bot, &facts, &recall, &[], None, &[]);
+                if chosen.more {
+                    system.push_str(lookup::MORE_FACTS);
+                }
+                system
+            },
             history,
             user: sent,
             question_only: (!extras.only_this_brain)
@@ -619,6 +648,52 @@ mod tests {
             }
             Ok(self.chunks.concat())
         }
+    }
+
+    #[tokio::test]
+    async fn looked_up_facts_and_earlier_talk_go_with_the_message_only() {
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+        config.memory.max_facts = 12;
+        config.memory.history_turns = 2;
+        memory.remember("The user's name is Robin").unwrap();
+        memory.remember("The boiler was serviced in March").unwrap();
+        for i in 0..20 {
+            memory.remember(&format!("filler fact {i}")).unwrap();
+        }
+        memory
+            .add_turn("s0", Role::User, "the boiler is clicking again")
+            .unwrap();
+        memory
+            .add_turn("s0", Role::Bot, "Sounds like the igniter.")
+            .unwrap();
+        for i in 0..4 {
+            memory
+                .add_turn("s0", Role::User, &format!("hi {i}"))
+                .unwrap();
+            memory.add_turn("s0", Role::Bot, "hello").unwrap();
+        }
+        let brain = Scripted::new(&["[happy] In March."]);
+        take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "what did I tell you about the boiler?",
+            |_| {},
+        )
+        .await
+        .unwrap();
+        let seen = brain.seen.lock().unwrap();
+        let request = &seen[0];
+        assert!(request.system.contains("name is Robin"), "pinned core fact");
+        assert!(!request.system.contains("serviced in March"));
+        assert!(request.system.contains("You remember more"));
+        assert!(request.user.contains("serviced in March"), "looked up");
+        assert!(request.user.contains("igniter"), "earlier talk found");
+        let plain = request.question_only.as_ref().unwrap();
+        assert!(!plain.user.contains("igniter") && !plain.user.contains("serviced"));
+        assert!(!plain.system.contains("serviced") && !plain.system.contains("igniter"));
     }
 
     #[tokio::test]

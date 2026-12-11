@@ -150,12 +150,38 @@
     source.append(el("span", "", item.source));
     for (const copy of item.copies) source.append(el("span", "", `also in ${copy}`));
     const actions = el("div", "actions");
-    const editButton = el("button", "", item.edit_hint === "always-never" ? "Switch" : "Change");
-    editButton.type = "button";
     const deleteButton = el("button", "danger", "Delete");
     deleteButton.type = "button";
     deleteButton.title = "Delete it everywhere it is kept";
-    actions.append(editButton, deleteButton);
+    if (item.pinned === true) {
+      text.append(el("span", "pin", "pinned"));
+    }
+    if (item.edit_hint === "none") {
+      // Taken out by a tidy-up: it can only be put back or deleted for good.
+      const back = el("button", "", "Put back");
+      back.type = "button";
+      back.addEventListener("click", () => act("known_restore", { id: item.id }));
+      actions.append(back, deleteButton);
+      row.append(text, source, actions);
+      deleteButton.title = "Delete this kept copy for good";
+      deleteButton.addEventListener("click", () => act("known_delete", { id: item.id }));
+      return row;
+    }
+    const editButton = el("button", "", item.edit_hint === "always-never" ? "Switch" : "Change");
+    editButton.type = "button";
+    actions.append(editButton);
+    if (item.pinned !== null && item.pinned !== undefined) {
+      const pinButton = el("button", "quiet", item.pinned ? "Unpin" : "Pin");
+      pinButton.type = "button";
+      pinButton.title = item.pinned
+        ? "Look it up only when a message matches it"
+        : "Send it with every message";
+      pinButton.addEventListener("click", () =>
+        act("known_pin", { id: item.id, pinned: !item.pinned }),
+      );
+      actions.append(pinButton);
+    }
+    actions.append(deleteButton);
     row.append(text, source, actions);
 
     editButton.addEventListener("click", async () => {

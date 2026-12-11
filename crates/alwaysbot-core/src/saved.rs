@@ -46,14 +46,28 @@ pub fn overview(
     if facts.is_empty() {
         let _ = writeln!(out, "Remembered facts: none.");
     } else {
-        let _ = writeln!(
-            out,
-            "Remembered facts ({}; the newest {} go with every message to the brain):",
-            facts.len(),
-            config.max_facts.min(facts.len())
-        );
+        if facts.len() <= config.max_facts {
+            let _ = writeln!(
+                out,
+                "Remembered facts ({}; all go with every message to the brain):",
+                facts.len()
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "Remembered facts ({}; pinned ones and the newest {} go with every message, \
+                 the rest when a message matches them):",
+                facts.len(),
+                crate::lookup::RECENT_FACTS
+            );
+        }
         for fact in &facts {
-            let _ = writeln!(out, "  {:>3}  {}", fact.id, fact.text);
+            let pin = if crate::lookup::is_pinned(fact) {
+                "  [pinned]"
+            } else {
+                ""
+            };
+            let _ = writeln!(out, "  {:>3}  {}{pin}", fact.id, fact.text);
             let when = fact.at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
             let how = fact.learned.as_ref().map(|learned| learned.words());
             let from = match (fact.source, how) {
@@ -162,7 +176,7 @@ mod tests {
         };
 
         let text = overview(&memory, &config, "memory.db").unwrap();
-        assert!(text.contains("Remembered facts (2;"), "{text}");
+        assert!(text.contains("Remembered facts (2; all go"), "{text}");
         assert!(
             text.contains("from a conversation: “I take my coffee black”"),
             "{text}"

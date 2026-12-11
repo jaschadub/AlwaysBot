@@ -59,6 +59,12 @@ const MEDIA_LOOK_EVERY: Duration = Duration::from_secs(2);
 /// How long without a click or a key before a finished reply is carried
 /// as an envelope instead of only landing in the chat.
 const AWAY_TICKS: u64 = 60 * TICKS_PER_SECOND;
+/// How long the user must be away before memory is tidied.
+const TIDY_AWAY_TICKS: u64 = 15 * 60 * TICKS_PER_SECOND;
+
+/// A memory tidy-up on its way.
+type Tidying<'a> =
+    Pin<Box<dyn Future<Output = Result<alwaysbot_brain::tidy::Outcome, TurnError>> + 'a>>;
 
 /// Something the user did in the window or the tray.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1704,6 +1710,10 @@ pub async fn run(
     let mut briefing: Option<crate::brief::Briefing<'_>> = None;
     let mut brief_asked = false;
     let mut brief_brought = true;
+    // A memory tidy-up running while the user is away, and the tick before
+    // which none starts (after one could not reach the brain).
+    let mut tidying: Option<Tidying<'_>> = None;
+    let mut tidy_after = 0u64;
     let mut next_reply_envelope = 0u64;
     // When the user last clicked, typed or talked.
     let mut last_touch = 0u64;
@@ -1949,6 +1959,21 @@ pub async fn run(
                         carried.push(envelope);
                     }
                 }
+                // Memory is tidied once in a while when the user has been
+                // away for some time, nothing runs and no call is on.
+                if now.is_multiple_of(60 * TICKS_PER_SECOND)
+                    && now >= tidy_after
+                    && tidying.is_none()
+                    && turn.is_none()
+                    && call.is_none()
+                    && now.saturating_sub(last_touch) >= TIDY_AWAY_TICKS
+                    && alwaysbot_brain::tidy::allowed(config, false).is_ok()
+                    && alwaysbot_core::tidy::due(memory, chrono::Utc::now()).unwrap_or(false)
+                {
+                    tidying = Some(Box::pin(alwaysbot_brain::tidy::tidy_memory(
+                        brain, memory, config, false,
+                    )));
+                }
                 if presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     dnd = dnd_reason(paths, config);
                     presence.set_dnd(dnd.is_some());
@@ -1960,6 +1985,22 @@ pub async fn run(
             Some(event) = events.recv() => {
                 for event in model_reminder(event, paths, &mut store) {
                     deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                }
+            }
+            done = settled(&mut tidying) => {
+                tidying = None;
+                match done {
+                    Ok(out) if out.plan.too_much || !out.plan.removals.is_empty() => {
+                        // Said in the chat, never out loud: the user was away.
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: alwaysbot_core::tidy::describe(&out.plan),
+                        }));
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("Memory could not be tidied: {e}");
+                        tidy_after = presence.ticks() + 3600 * TICKS_PER_SECOND;
+                    }
                 }
             }
             ready = settled(&mut briefing) => {

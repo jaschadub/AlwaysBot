@@ -9,6 +9,11 @@ alwaysbot memory show                  # what is saved, where it came from, wher
 alwaysbot memory edit 3 takes coffee with oat milk
 alwaysbot memory forget 3 --dry-run    # every copy forgetting fact 3 would remove
 alwaysbot memory forget 3
+alwaysbot memory pin 3                 # send fact 3 with every message
+alwaysbot memory search boiler         # search earlier conversations
+alwaysbot memory tidy --dry-run        # what a tidy-up would take out
+alwaysbot memory tidied                # what tidy-ups took out, to put back
+alwaysbot memory restore t2
 alwaysbot memory private on            # same as /private in a chat
 alwaysbot memory wipe --yes
 ```
@@ -45,6 +50,10 @@ from. AlwaysBot answers that question itself; no brain is asked.
 Things saved by versions that did not keep sources yet say "before sources
 were kept".
 
+Remembered facts also have **Pin** or **Unpin** (see
+[Which facts go with each message](#which-facts-go-with-each-message)), and
+things a tidy-up took out are listed last with **Put back**.
+
 Each item has **Change** and **Delete**. Changing a fact also changes its
 line in your notes' `AlwaysBot/Memory.md`; changing a journal entry keeps its
 label (a lesson stays a lesson) and changes its line in
@@ -70,6 +79,69 @@ alwaysbot memory forget location
 
 To keep all of it in one file, or move it to another computer, see
 [Backup and restore](backup.md).
+
+## Which facts go with each message
+
+While the bot remembers no more than 50 facts (`[memory] max_facts`), all of
+them go with every message. Past that, every message carries:
+
+- **pinned facts**: those you pinned, and core facts such as your name, how
+  to address you, your birthday, allergies or language, unless you unpinned
+  them;
+- **the ten newest facts**;
+- **facts that match what you just said**, up to eight, looked up by its
+  words on this computer.
+
+So an old fact never silently drops out: it comes back when you talk about
+it. Pin or unpin a fact with **Pin** in "What I know about you" or
+`alwaysbot memory pin 12` / `unpin 12`. Pinned facts show a "pinned" mark.
+
+## Earlier conversations
+
+The saved conversation has a search index (SQLite full-text, in the same
+file). When a message reaches back, as in "what did I tell you last week
+about the boiler?", "do you remember…" or "you said…", the bot gets the
+three best matching exchanges older than the recent history, each with its
+day, together with that message only. `alwaysbot memory search <words>` shows
+what it would find.
+
+Private conversations are never in the index, and messages you made it
+forget, cleared with `/clear` or erased with `wipe` leave it with them.
+
+## Tidying memory
+
+About once a day, after you have been away from the computer for 15
+minutes, the desktop app lets the brain look over what it remembers. The
+brain only proposes; AlwaysBot checks each proposal and takes out:
+
+- **repeats**: the same fact saved twice (exact repeats go without asking
+  the brain);
+- **facts your own words do not back up**: only when the message the fact
+  was learned from is still saved, so the claim can be checked against what
+  you really said;
+- **facts a newer one replaced**, such as an old city after a move;
+- **lessons** in the journal that repeat another or are too vague to help.
+
+Facts you changed, pinned or set in the settings are never touched. If the
+brain proposes taking out more than a quarter of everything, nothing changes
+at all. The chat notes what went, and "What I know about you" lists it
+under **Tidied away** for 30 days with **Put back**; `alwaysbot memory
+tidied` and `alwaysbot memory restore t3` do the same from a terminal.
+Forgetting something also deletes these kept copies.
+
+A tidy-up sends your remembered facts and the words they came from to the
+brain, so by default it runs only when the brain is on this computer or
+your own server, and never through a fallback in the cloud. The setting is
+**Tidy my memory while I am away** under Privacy, or in the configuration:
+
+```toml
+[memory]
+tidy = "local"    # "always" allows a cloud brain too, "off" only by hand
+```
+
+`alwaysbot memory tidy` runs one now (`--dry-run` only shows what would go).
+With a small local model, expect it to find less; it errs on the side of
+keeping things.
 
 ## The journal
 

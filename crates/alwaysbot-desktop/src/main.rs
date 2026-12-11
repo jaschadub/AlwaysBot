@@ -1482,6 +1482,8 @@ fn main() {
             trust::known_list,
             trust::known_edit,
             trust::known_delete,
+            trust::known_pin,
+            trust::known_restore,
             trust::backup_now,
             updates::update_status,
             updates::update_check_now,
