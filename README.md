@@ -59,9 +59,9 @@ anywhere.
 <p align="center"><sub>Real desktops: Buddy on a terminal window, being told to tone down the flattery (it forgets on request), and Ferris telling the time.</sub></p>
 
 <p align="center">
-  <img src="docs/images/desktop-pet.gif" width="960" alt="The robot pet on a desktop with a terminal and a browser showing the AlwaysBot GitHub page: it drops in, climbs the windows, is asked in its chat to fire the cannon and flies across the screen, floats up on a balloon and drifts down under a parachute, swings on a rope, then vanishes">
+  <img src="docs/images/desktop-pet.gif" width="960" alt="A desktop with a terminal and a browser showing the AlwaysBot GitHub page. Left alone, the robot pet rides a zip line and fires itself out of a cannon, then vanishes; Ferris the crab floats up on a balloon and drifts down under a parachute, then rides a zip line; Gopher swings on a rope">
 </p>
-<p align="center"><sub>The real app on a desktop: asked for a cannon shot, a balloon ride and a rope swing.</sub></p>
+<p align="center"><sub>Left alone on a real desktop, the robot, Ferris and Gopher (from the <a href="https://characters.alwaysbot.org/">character store</a>) pull their own stunts.</sub></p>
 
 <p align="center">
   <img src="docs/images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
