@@ -85,11 +85,8 @@ impl DndSwitch {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        fs::write(path, text)
+        crate::private::write(path, text)
     }
 
     fn manual_active(&self, now: DateTime<Utc>) -> bool {

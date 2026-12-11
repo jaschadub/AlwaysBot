@@ -37,6 +37,7 @@ pub fn activity(paths: &Paths, today: bool, all: bool, clear: bool, yes: bool) -
     } else {
         activity::recent(paths, RECENT)
     };
+    let unreadable = activity::unreadable_in(&paths.home);
     if records.is_empty() {
         println!(
             "{}",
@@ -46,17 +47,35 @@ pub fn activity(paths: &Paths, today: bool, all: bool, clear: bool, yes: bool) -
                 "Nothing recorded yet."
             }
         );
+        if let Some(line) = unreadable_line(unreadable) {
+            println!("{line}");
+        }
         return Ok(());
     }
-    println!("{}", activity::render(&records));
+    println!("{}", crate::term::clean(&activity::render(&records)));
     if !today && !all && records.len() == RECENT {
         println!("\n(the newest {RECENT}; --all lists everything kept, --today only today)");
+    }
+    if let Some(line) = unreadable_line(unreadable) {
+        println!("\n{line}");
     }
     println!(
         "\nKept in {} on this computer only.",
         paths.activity().display()
     );
     Ok(())
+}
+
+/// Says that some of the log could not be read, rather than leaving it out
+/// without a word.
+fn unreadable_line(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 entry could not be read (maybe written by a newer AlwaysBot).".to_string()),
+        n => Some(format!(
+            "{n} entries could not be read (maybe written by a newer AlwaysBot)."
+        )),
+    }
 }
 
 /// Asks a yes/no question on the terminal; anything but yes is no.
@@ -149,14 +168,30 @@ pub fn backup(
     Ok(())
 }
 
+/// When a backup was made, from its manifest's RFC 3339 time, in local
+/// time like every other time AlwaysBot prints: "on 2026-12-11 at 09:30".
+fn made_on(created: &str) -> String {
+    match chrono::DateTime::parse_from_rfc3339(created) {
+        Ok(at) => at
+            .with_timezone(&chrono::Local)
+            .format("on %Y-%m-%d at %H:%M")
+            .to_string(),
+        Err(_) => "on an unknown day".to_string(),
+    }
+}
+
 /// `alwaysbot restore FILE`.
 pub fn restore(paths: &Paths, file: &std::path::Path, yes: bool) -> Result<()> {
     let plan = backup::inspect(paths, file)?;
+    let build = match plan.manifest.build.trim() {
+        "" => String::new(),
+        build => format!(" ({})", crate::term::clean(build)),
+    };
     println!(
-        "{} was made by AlwaysBot {} on {}.",
+        "{} was made by AlwaysBot {}{build} {}.",
         file.display(),
-        plan.manifest.version,
-        plan.manifest.created.get(..10).unwrap_or("an unknown day")
+        crate::term::clean(&plan.manifest.version),
+        made_on(&plan.manifest.created)
     );
     let (replace, add): (Vec<_>, Vec<_>) = plan.files.iter().partition(|f| f.replaces);
     if !replace.is_empty() {
@@ -203,4 +238,30 @@ pub fn restore(paths: &Paths, file: &std::path::Path, yes: bool) -> Result<()> {
             .allowed_by(activity::AllowedBy::YouAsked),
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{made_on, unreadable_line};
+
+    #[test]
+    fn unreadable_entries_are_counted_aloud() {
+        assert_eq!(unreadable_line(0), None);
+        assert_eq!(
+            unreadable_line(2).unwrap(),
+            "2 entries could not be read (maybe written by a newer AlwaysBot)."
+        );
+        assert!(unreadable_line(1).unwrap().starts_with("1 entry could"));
+    }
+
+    #[test]
+    fn a_backup_is_dated_in_local_time() {
+        let at = chrono::DateTime::parse_from_rfc3339("2026-12-11T23:30:00+00:00").unwrap();
+        let local = at.with_timezone(&chrono::Local);
+        assert_eq!(
+            made_on("2026-12-11T23:30:00+00:00"),
+            local.format("on %Y-%m-%d at %H:%M").to_string()
+        );
+        assert_eq!(made_on(""), "on an unknown day");
+    }
 }

@@ -623,6 +623,12 @@ fn tidy<S: serde::Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Er
     serializer.serialize_f64(shortest)
 }
 
+/// The local model a new configuration names: the everyday model that setup
+/// recommends for most computers. Setup (`alwaysbot init`, the desktop's
+/// first start) may pick another one that fits the computer or is already
+/// installed, and says which.
+pub const DEFAULT_LOCAL_MODEL: &str = "gemma4:e4b";
+
 /// An OpenAI-compatible chat completions endpoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -644,7 +650,7 @@ impl Default for DirectConfig {
     fn default() -> Self {
         Self {
             base_url: "http://127.0.0.1:11434/v1".to_string(),
-            model: "gemma4:12b".to_string(),
+            model: DEFAULT_LOCAL_MODEL.to_string(),
             api_key_env: String::new(),
             temperature: 0.7,
             reach: None,
@@ -1349,10 +1355,8 @@ impl Config {
             path: path.display().to_string(),
             source,
         };
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(write)?;
-        }
-        fs::write(path, text).map_err(write)
+        // It holds the personality and the vaults' paths: owner-only.
+        crate::private::write(path, text).map_err(write)
     }
 
     pub fn validate(&self) -> Result<(), ConfigError> {

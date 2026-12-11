@@ -197,8 +197,17 @@ impl ReplyParser {
             return out;
         }
         self.pending.push_str(chunk);
-        let input = std::mem::take(&mut self.pending);
-        let mut rest = input.as_str();
+        let mut input = std::mem::take(&mut self.pending);
+        // Escape sequences go before tags are read: `ESC ] 0 ; title BEL`
+        // holds a `]` that would close a tag early, and nothing in a reply
+        // needs them. One cut off at the end of this chunk waits for the
+        // next, so it goes whole.
+        let held = match crate::text::unfinished_escape(&input) {
+            Some(at) if input.len() - at <= MAX_TAG_LEN => input.split_off(at),
+            _ => String::new(),
+        };
+        let input = crate::text::clean_controls(&input);
+        let mut rest = input.as_ref();
 
         while let Some(open) = rest.find('[') {
             self.feed_text(&rest[..open], &mut out);
@@ -211,14 +220,14 @@ impl ReplyParser {
                     }
                     rest = &after[close + 1..];
                     if self.on_sheet.is_some() {
-                        let sheet = rest.to_string();
+                        let sheet = format!("{rest}{held}");
                         self.feed_sheet(&sheet, &mut out);
                         return out;
                     }
                 }
                 None if after.len() <= MAX_TAG_LEN => {
                     // The tag may still be closed by a later chunk.
-                    self.pending = rest[open..].to_string();
+                    self.pending = format!("{}{held}", &rest[open..]);
                     return out;
                 }
                 _ => {
@@ -228,6 +237,7 @@ impl ReplyParser {
             }
         }
         self.feed_text(rest, &mut out);
+        self.pending = held;
         out
     }
 
@@ -243,7 +253,9 @@ impl ReplyParser {
             self.feed_sheet(&pending, &mut out);
             return out;
         }
-        // A tag cut off by the end of the reply is neither shown nor said.
+        // A tag cut off by the end of the reply is neither shown nor said,
+        // and nor is an escape sequence that was never finished.
+        let pending = crate::text::clean_controls(&pending);
         if !unclosed_tag(&pending) {
             self.feed_text(&pending, &mut out);
         }
@@ -743,6 +755,42 @@ mod tests {
         events.extend(parser.push("ember: tea"));
         events.extend(parser.finish());
         assert_eq!(events, vec![s("Sure.")]);
+    }
+
+    #[test]
+    fn escape_sequences_are_taken_out_before_tags_are_read() {
+        let reply = "[happy] ok [remember: evil \x1b[31mRED\x1b[0m \x1b]0;t\x07 fact]";
+        assert_eq!(
+            parse_all(reply),
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                ReplyEvent::Remember("evil RED  fact".to_string()),
+                s("ok"),
+            ]
+        );
+        // The same, split in the middle of every sequence.
+        let mut parser = ReplyParser::new();
+        let mut events = Vec::new();
+        for chunk in [
+            "[happy] ok \x1b",
+            "[3",
+            "1mbright\x1b[0m. [remember: evil \x1b]0",
+            ";t",
+            "\x07 fact] done",
+            ".\x1b]2;never ended",
+        ] {
+            events.extend(parser.push(chunk));
+        }
+        events.extend(parser.finish());
+        assert_eq!(
+            events,
+            vec![
+                ReplyEvent::Mood(Mood::Happy),
+                s("ok bright."),
+                ReplyEvent::Remember("evil  fact".to_string()),
+                s("done."),
+            ]
+        );
     }
 
     #[test]

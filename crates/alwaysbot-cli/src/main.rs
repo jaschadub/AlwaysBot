@@ -46,7 +46,7 @@ use crate::scaffold::Preset;
 #[derive(Parser)]
 #[command(
     name = "alwaysbot",
-    version,
+    version = alwaysbot_core::build_info::LONG_VERSION,
     about = "A local, always-on desktop AI buddy"
 )]
 struct Cli {
@@ -200,8 +200,8 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
     },
-    /// Start the desktop face at login (an XDG autostart entry). Without
-    /// on or off, says whether it does
+    /// Start the desktop face when you log in. Without on or off, says
+    /// whether it does
     Autostart {
         #[arg(value_parser = ["on", "off", "status"])]
         state: Option<String>,
@@ -724,8 +724,10 @@ async fn init(
     let mut todo = Vec::new();
     if let Some(kind) = brain {
         set_brain(&mut config, kind, None, false);
-    } else if first_setup {
-        todo = setup::choose_local_model(&mut config, interactive).await?;
+    }
+    // With --brain it takes the best model rather than stop to ask.
+    if looks_for_model(first_setup, brain) {
+        todo = setup::choose_local_model(&mut config, interactive && brain.is_none()).await?;
     }
     config.save(&paths.config())?;
 
@@ -757,6 +759,13 @@ async fn init(
         }
     }
     Ok(())
+}
+
+/// Whether `init` looks for a local model: on a first setup of the `direct`
+/// brain, whether or not `--brain direct` named it, so both ways end with
+/// the same model and say which. Other brains are left alone.
+fn looks_for_model(first_setup: bool, brain: Option<BrainKind>) -> bool {
+    first_setup && brain.is_none_or(|kind| kind == BrainKind::Direct)
 }
 
 fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, none: bool) {
@@ -973,26 +982,26 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
     let memory = Memory::open(&paths.memory())?;
     match action {
         MemoryAction::Show => {
-            print!(
-                "{}",
-                saved::overview(
-                    &memory,
-                    &config.memory,
-                    &paths.memory().display().to_string()
-                )?
-            );
-            print!("{}", trust::the_rest(&memory, paths, config)?);
+            // What is saved came from the user and the brain; no escape
+            // sequence in it reaches the terminal.
+            let overview = saved::overview(
+                &memory,
+                &config.memory,
+                &paths.memory().display().to_string(),
+            )?;
+            print!("{}", term::clean(&overview));
+            print!("{}", term::clean(&trust::the_rest(&memory, paths, config)?));
         }
         MemoryAction::Edit { id, text } => {
             let said = alwaysbot_core::known::edit(&memory, paths, config, &id, &text.join(" "))?;
-            println!("Changed: {said}.");
+            println!("Changed: {}.", term::clean(&said));
         }
         MemoryAction::Forget { id, dry_run } if id.parse::<i64>().is_err() => {
             if dry_run {
                 bail!("--dry-run works for facts only; `alwaysbot memory show` lists what {id} is");
             }
             let said = alwaysbot_core::known::delete(&memory, paths, config, &id)?;
-            println!("Removed: {said}.");
+            println!("Removed: {}.", term::clean(&said));
         }
         MemoryAction::Forget { id, dry_run } => {
             let id: i64 = id.parse()?;
@@ -1008,7 +1017,7 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
                 println!("Removed:");
             }
             for fact in &report.facts {
-                println!("  the fact “{}”", fact.text);
+                println!("  the fact “{}”", term::clean(&fact.text));
             }
             if report.messages > 0 {
                 println!(
@@ -1206,12 +1215,14 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
                     Some(heading) => format!("{} › {heading}", excerpt.title),
                     None => excerpt.title.clone(),
                 };
-                println!(
+                // Notes are the user's files but may hold anything.
+                let found = format!(
                     "{title}  ({})\n  {}\n  {}\n",
                     excerpt.path.display(),
                     excerpt.text,
                     notes::sources::note_link(&excerpt)
                 );
+                println!("{}", term::clean(&found));
             }
         }
         NotesAction::Reindex => {
@@ -1995,10 +2006,29 @@ async fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) if pipe::is_broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            eprintln!("error: {}", error_text(&e));
             ExitCode::FAILURE
         }
     }
+}
+
+/// An error and its causes on one line, as `{:#}` gives them, but without
+/// a cause the message before it already ends with: many errors say their
+/// cause in their own words ("could not open x: No such file or
+/// directory"), and chained it would be said twice.
+fn error_text(error: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in error.chain() {
+        let part = cause.to_string();
+        if !part.is_empty() && text.ends_with(&part) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str(": ");
+        }
+        text.push_str(&part);
+    }
+    term::clean(&text).into_owned()
 }
 
 /// Says what call detection sees now, or keeps watching.
@@ -2113,9 +2143,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_cause_already_in_the_message_is_said_once() {
+        let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        let error =
+            anyhow::Error::new(missing()).context(format!("could not open x: {}", missing()));
+        assert_eq!(
+            error_text(&error),
+            format!("could not open x: {}", missing())
+        );
+        let error = anyhow::Error::new(missing()).context("could not open x");
+        assert_eq!(
+            error_text(&error),
+            format!("could not open x: {}", missing())
+        );
+    }
+
+    #[test]
     fn cli_definition_is_consistent() {
         use clap::CommandFactory;
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn init_looks_for_a_model_with_or_without_brain_direct() {
+        assert!(looks_for_model(true, None));
+        assert!(looks_for_model(true, Some(BrainKind::Direct)));
+        assert!(!looks_for_model(true, Some(BrainKind::ClaudeCode)));
+        assert!(!looks_for_model(true, Some(BrainKind::Symbiont)));
+        assert!(!looks_for_model(false, None));
+        assert!(!looks_for_model(false, Some(BrainKind::Direct)));
     }
 
     #[test]

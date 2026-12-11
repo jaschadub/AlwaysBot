@@ -14,7 +14,7 @@ cloud_fallback = "just-the-question"   # or "everything" or "never"; see below
 
 [brain.direct]
 base_url = "http://127.0.0.1:11434/v1"
-model = "gemma4:12b"
+model = "gemma4:e4b"
 api_key_env = ""        # name of the environment variable holding an API key
 
 [brain.server]          # your own server; `alwaysbot server use <address>` writes it

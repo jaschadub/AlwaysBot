@@ -358,13 +358,16 @@ impl Record {
         }
         text.push_str(" · ");
         text.push_str(&entry.allowed_by.words());
-        text
+        // A log written by hand or by an older version may hold control
+        // characters; none reach whoever prints the line.
+        crate::text::clean_controls(&text).into_owned()
     }
 }
 
-/// Printable text on one line, cut to `max` characters.
+/// Printable text on one line, cut to `max` characters. Escape sequences
+/// go whole, other control characters become spaces.
 fn clip(text: &str, max: usize) -> String {
-    let flat: String = text
+    let flat: String = crate::text::clean_controls(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
@@ -405,7 +408,7 @@ pub fn record_in(folder: &Path, private: bool, entry: Entry) -> std::io::Result<
     };
     let mut line = serde_json::to_string(&record).map_err(std::io::Error::other)?;
     line.push('\n');
-    std::fs::create_dir_all(folder)?;
+    crate::private::create_folder(folder)?;
     let path = folder.join(FILE);
     if std::fs::metadata(&path).is_ok_and(|m| m.len() + line.len() as u64 > MAX_BYTES) {
         std::fs::rename(&path, folder.join(OLD_FILE))?;
@@ -427,17 +430,33 @@ fn files(folder: &Path) -> [PathBuf; 2] {
 }
 
 /// Every entry in the log in `folder`, oldest first. Lines that cannot be
-/// read are skipped.
+/// read are skipped; [`unreadable_in`] counts them.
 pub fn read_in(folder: &Path) -> Vec<Record> {
-    files(folder)
+    read_counting(folder).0
+}
+
+/// How many lines of the log in `folder` could not be read: not JSON, or
+/// written by a newer version in a shape this one does not know. Kinds and
+/// permissions it does not know still read, as "Other" and "not recorded".
+pub fn unreadable_in(folder: &Path) -> usize {
+    read_counting(folder).1
+}
+
+fn read_counting(folder: &Path) -> (Vec<Record>, usize) {
+    let mut records = Vec::new();
+    let mut unreadable = 0;
+    for text in files(folder)
         .iter()
         .filter_map(|path| std::fs::read_to_string(path).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter_map(|line| serde_json::from_str::<Record>(line).ok())
-                .collect::<Vec<_>>()
-        })
-        .collect()
+    {
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            match serde_json::from_str::<Record>(line) {
+                Ok(record) => records.push(record),
+                Err(_) => unreadable += 1,
+            }
+        }
+    }
+    (records, unreadable)
 }
 
 /// The newest `limit` entries, newest first.
@@ -633,6 +652,34 @@ mod tests {
     }
 
     #[test]
+    fn escape_sequences_are_neither_kept_nor_printed() {
+        let dir = tempfile::tempdir().unwrap();
+        record_in(
+            dir.path(),
+            false,
+            Entry::new(Kind::Tool, "ran \x1b[31mRED\x1b[0m \x1b]0;t\x07 tool").target("a\u{9b}2Jb"),
+        )
+        .unwrap();
+        let entry = &read_in(dir.path())[0].entry;
+        assert_eq!(entry.what, "ran RED tool");
+        assert_eq!(entry.target.as_deref(), Some("ab"));
+
+        // A line written by something else is cleaned when printed.
+        std::fs::write(
+            dir.path().join(FILE),
+            "{\"at\":\"2026-12-10T10:00:00Z\",\"kind\":\"tool\",\
+             \"what\":\"evil \\u001b[31mRED\\u001b]0;t\\u0007\",\
+             \"allowed_by\":{\"by\":\"local\"}}\n",
+        )
+        .unwrap();
+        let records = read_in(dir.path());
+        assert!(records[0].entry.what.contains('\x1b'));
+        let line = records[0].line();
+        assert!(line.contains("evil RED"), "{line}");
+        assert!(!line.chars().any(char::is_control), "{line}");
+    }
+
+    #[test]
     fn a_private_conversation_keeps_only_the_kind() {
         let dir = tempfile::tempdir().unwrap();
         let memory = Memory::open(&dir.path().join("memory.db")).unwrap();
@@ -696,6 +743,7 @@ mod tests {
         .unwrap();
         let all = read_in(dir.path());
         assert_eq!(all.len(), 1);
+        assert_eq!(unreadable_in(dir.path()), 1);
         assert_eq!(all[0].entry.kind, Kind::Other);
         assert_eq!(all[0].entry.allowed_by, AllowedBy::Unknown);
         assert_eq!(all[0].entry.reach, Reach::ThisComputer);
