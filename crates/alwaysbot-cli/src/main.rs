@@ -200,8 +200,8 @@ enum Command {
         #[arg(value_parser = ["on", "off"])]
         state: Option<String>,
     },
-    /// Start the desktop face at login (an XDG autostart entry). Without
-    /// on or off, says whether it does
+    /// Start the desktop face when you log in. Without on or off, says
+    /// whether it does
     Autostart {
         #[arg(value_parser = ["on", "off", "status"])]
         state: Option<String>,
@@ -1985,10 +1985,29 @@ async fn main() -> ExitCode {
         Ok(code) => code,
         Err(e) if pipe::is_broken_pipe(&e) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {e:#}");
+            eprintln!("error: {}", error_text(&e));
             ExitCode::FAILURE
         }
     }
+}
+
+/// An error and its causes on one line, as `{:#}` gives them, but without
+/// a cause the message before it already ends with: many errors say their
+/// cause in their own words ("could not open x: No such file or
+/// directory"), and chained it would be said twice.
+fn error_text(error: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in error.chain() {
+        let part = cause.to_string();
+        if !part.is_empty() && text.ends_with(&part) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str(": ");
+        }
+        text.push_str(&part);
+    }
+    term::clean(&text).into_owned()
 }
 
 /// Says what call detection sees now, or keeps watching.
@@ -2101,6 +2120,22 @@ fn media(config: &Config, watch: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cause_already_in_the_message_is_said_once() {
+        let missing = || std::io::Error::from(std::io::ErrorKind::NotFound);
+        let error =
+            anyhow::Error::new(missing()).context(format!("could not open x: {}", missing()));
+        assert_eq!(
+            error_text(&error),
+            format!("could not open x: {}", missing())
+        );
+        let error = anyhow::Error::new(missing()).context("could not open x");
+        assert_eq!(
+            error_text(&error),
+            format!("could not open x: {}", missing())
+        );
+    }
 
     #[test]
     fn cli_definition_is_consistent() {
