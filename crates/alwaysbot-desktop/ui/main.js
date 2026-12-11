@@ -20,6 +20,17 @@
   // Envelopes it carries: reminders and replies that came while away.
   const envelopes = window.AlwaysBotEnvelope.attach(head, (id) => call("open_envelope", { id }));
   const timers = window.AlwaysBotTimer.attach(head);
+  // Headphones while the microphone is off, a sleep mask during
+  // do-not-disturb, drawn as on the pet (character.js) and shown by class.
+  {
+    const whole = { x: 0, y: 0, width: head.offsetWidth || 208, height: head.offsetHeight || 150 };
+    window.AlwaysBotCharacter.wear(
+      // The window leaves 8 pixels above the card.
+      { element: head, width: whole.width, height: whole.height, areaTop: 0, peak: 6 },
+      { element: head, width: whole.width, height: whole.height },
+      whole,
+    );
+  }
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");
@@ -73,6 +84,11 @@
     const wanted = classes.join(" ");
     // Leaving the classes alone keeps a running trick from starting over.
     if (face.className !== wanted) face.className = wanted;
+
+    // Text-only chat is a way of talking, not a mute: no headphones for it.
+    head.classList.toggle("gear-phones", Boolean(view.call || view.voice?.muted));
+    head.classList.toggle("gear-mask", Boolean(view.dnd));
+    head.classList.toggle("gear-asleep", view.mood === "asleep");
 
     extra.textContent = EXTRAS[view.mood] ?? "";
     nameLabel.textContent = view.name;

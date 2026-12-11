@@ -329,6 +329,17 @@ parts.ring = { scale = [1.2, 0.6] }
 In the preview page, mood `listening` shows the listening look, "talking"
 ticked shows speaking, and mood `thinking` shows working.
 
+AlwaysBot also puts gear on every character, with nothing in the pack:
+headphones while the microphone is off and a sleep mask while
+do-not-disturb is on. The headphones sit on the part with the face (on the
+part around it when the face is a screen or visor set in a bigger part, as
+the Orb's), with the ear cups level with the eyes; the mask covers the eyes
+in the face area and its strap crosses that part. A screen face is cut to
+its screen, not the part around it, so the gear can reach past the part's
+edges. Tick "Mic off" and "Do not disturb" in the preview page (or
+`?muted=1&dnd=1&mood=asleep`) and check that they sit well: a face area
+that matches where the eyes are drawn is all they need.
+
 ## 8. Check it
 
 ```sh

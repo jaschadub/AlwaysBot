@@ -914,20 +914,76 @@ fn open_chat(app: &AppHandle) {
 /// The tray icon's id, for changing its picture with the desktop's look.
 const TRAY: &str = "main";
 
-/// Draws the tray icon for a look.
+/// How the tray shows the bot is set (microphone off, do-not-disturb), and
+/// the menu items whose words follow it.
+struct TrayState {
+    status: std::sync::Mutex<icon::Status>,
+    mute: MenuItem<tauri::Wry>,
+    dnd: MenuItem<tauri::Wry>,
+}
+
+/// Draws the tray icon for a look, with the status it shows now.
 fn tray_icon(app: &tauri::AppHandle, theme: theme::Theme) {
+    let status = app
+        .try_state::<TrayState>()
+        .map(|state| *state.status.lock().unwrap_or_else(|e| e.into_inner()))
+        .unwrap_or_default();
     if let Some(tray) = app.tray_by_id(TRAY) {
-        if let Err(e) = tray.set_icon(Some(icon::image(theme))) {
+        if let Err(e) = tray.set_icon(Some(icon::image(theme, status))) {
             eprintln!("The tray icon could not be changed: {e}");
         }
+    }
+}
+
+/// Follows the face: when the microphone or do-not-disturb changed, the
+/// tray icon, its tooltip and the menu's words change with it.
+fn tray_follow(app: &AppHandle, view: &engine::FaceView) {
+    let Some(state) = app.try_state::<TrayState>() else {
+        return;
+    };
+    let user_muted = view.voice.as_ref().is_some_and(|voice| voice.muted);
+    let now = icon::Status {
+        muted: user_muted || view.call.is_some(),
+        dnd: view.dnd.is_some(),
+    };
+    let _ = state.mute.set_text(if user_muted {
+        "Turn the microphone back on"
+    } else {
+        "Turn the microphone off"
+    });
+    let _ = state.dnd.set_text(if now.dnd {
+        "Turn do not disturb off"
+    } else {
+        "Turn do not disturb on"
+    });
+    {
+        let mut status = state.status.lock().unwrap_or_else(|e| e.into_inner());
+        if *status == now {
+            return;
+        }
+        *status = now;
+    }
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.set_tooltip(Some(now.tooltip(&view.name)));
+    }
+    let theme = app.try_state::<CurrentLook>().map(|look| {
+        look.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .look()
+            .theme
+    });
+    if let Some(theme) = theme {
+        tray_icon(app, theme);
     }
 }
 
 fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Show or hide", true, None::<&str>)?;
     let chat = MenuItem::with_id(app, "chat", "Open chat", true, None::<&str>)?;
-    let dnd = MenuItem::with_id(app, "dnd", "Do not disturb on/off", true, None::<&str>)?;
-    let mute = MenuItem::with_id(app, "mute", "Microphone on/off", true, None::<&str>)?;
+    // Their words follow the bot's state (tray_follow).
+    let dnd = MenuItem::with_id(app, "dnd", "Turn do not disturb on", true, None::<&str>)?;
+    let mute = MenuItem::with_id(app, "mute", "Turn the microphone off", true, None::<&str>)?;
     let private = MenuItem::with_id(
         app,
         "private",
@@ -999,6 +1055,11 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         tray = tray.icon(icon.clone());
     }
     tray.build(app)?;
+    app.manage(TrayState {
+        status: std::sync::Mutex::new(icon::Status::default()),
+        mute,
+        dnd,
+    });
     Ok(())
 }
 
@@ -1214,6 +1275,7 @@ fn main() {
                                 video: view.watching_video,
                                 playing: view.media_playing,
                             });
+                            tray_follow(&handle, &view);
                             let _ = handle.emit("face", view);
                         }
                         Update::Move(name) => {
