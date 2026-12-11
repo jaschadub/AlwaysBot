@@ -30,6 +30,7 @@ pub mod journal;
 pub mod keys;
 pub mod known;
 pub mod languages;
+pub mod lines;
 pub mod links;
 pub mod look;
 pub mod memory;

@@ -1,0 +1,8 @@
+# What this character says as it starts one of its own moves; AlwaysBot
+# picks one at random and puts the move's name where {move} is. Versions
+# of AlwaysBot from before lines ignore this file.
+move = [
+  "Snip snip! My {move}.",
+  "Click-clack, my {move}!",
+  "Fearless {move}, coming up!",
+]

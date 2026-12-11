@@ -3016,9 +3016,9 @@ pub fn run_blocking(
     let mut shown_notes: Vec<String> = Vec::new();
     loop {
         // The chosen character's own moves, so the bot knows it has them.
-        config.bot.moves = alwaysbot_core::character::chosen(&paths, &config.bot.character)
-            .repertoire()
-            .names();
+        let character = alwaysbot_core::character::chosen(&paths, &config.bot.character);
+        config.bot.moves = character.repertoire().names();
+        config.bot.move_lines = character.move_lines();
         let brain = alwaysbot_brain::build(&config.brain);
         let gate = alwaysbot_brain::gatekeeper(&config.brain);
         // Voice joins in by itself once everything it needs is in place.

@@ -148,6 +148,11 @@ pub struct BotConfig {
     /// the character pack, so the bot can be told about them.
     #[serde(skip)]
     pub moves: Vec<String>,
+    /// The lines the chosen character announces its own moves with, from
+    /// its pack's `lines.toml`; empty for the neutral ones. Never in the
+    /// file, like `moves`.
+    #[serde(skip)]
+    pub move_lines: Vec<String>,
     /// Light or dark windows, or as the desktop is set. Left out of the
     /// file while it follows the desktop, so older builds can still read it.
     #[serde(skip_serializing_if = "is_system")]
@@ -208,6 +213,7 @@ impl Default for BotConfig {
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
+            move_lines: Vec::new(),
             theme: ThemeChoice::System,
             accent: crate::look::CHARACTER.to_string(),
         }
