@@ -5,6 +5,7 @@ mod bridge;
 mod brief;
 mod character;
 mod chat;
+mod chores;
 mod doctor;
 mod doctor_fix;
 mod echotest;
@@ -1506,6 +1507,18 @@ fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<
 async fn approvals(paths: &Paths, config: &Config, action: Option<ApprovalsAction>) -> Result<()> {
     use alwaysbot_brain::Gatekeeper as _;
     use alwaysbot_core::activity::{self, AllowedBy};
+    use alwaysbot_core::config::BrainKind;
+    let symbiont = config.brain.kind == BrainKind::Symbiont
+        || config.brain.fallback == Some(BrainKind::Symbiont);
+    if !symbiont {
+        println!(
+            "Approvals belong to the Symbiont brain. {} answers with the {} brain, so nothing \
+             waits for an answer. (`alwaysbot brain set symbiont` switches to it.)",
+            config.bot.name,
+            config.brain.kind.as_str()
+        );
+        return Ok(());
+    }
     let gate = alwaysbot_brain::SymbiontGate::new(&config.brain.symbiont);
     match action.unwrap_or(ApprovalsAction::List) {
         ApprovalsAction::List => {

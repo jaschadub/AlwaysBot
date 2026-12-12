@@ -21,11 +21,12 @@ pub fn built() -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc))
 }
 
-/// The build without the version: "commit 1a2b3c4d5e, built 2026-12-11".
+/// The build without the version: "commit 1a2b3c4d5e, built 2026-12-11
+/// 21:14 UTC".
 pub const ID: &str = env!("ALWAYSBOT_BUILD_ID");
 
 /// The version and the build: "0.4.0-beta.2 (commit 1a2b3c4d5e, built
-/// 2026-12-11)", for `--version`, bug reports and backups.
+/// 2026-12-11 21:14 UTC)", for `--version`, bug reports and backups.
 pub const LONG_VERSION: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (",
@@ -44,5 +45,6 @@ mod tests {
         assert!(LONG_VERSION.starts_with(VERSION));
         assert!(LONG_VERSION.contains("built 20"));
         assert!(LONG_VERSION.contains(ID));
+        assert!(ID.ends_with(" UTC"), "{ID}");
     }
 }

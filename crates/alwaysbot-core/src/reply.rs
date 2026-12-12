@@ -428,11 +428,23 @@ impl ReplyParser {
             out.push(if self.quiet || is_link_line(&sentence) {
                 ReplyEvent::Shown(sentence)
             } else {
-                ReplyEvent::Sentence(sentence)
+                // Each tag taken out leaves the spaces around it behind.
+                ReplyEvent::Sentence(single_spaced(&sentence))
             });
         }
         self.sentence.clear();
     }
+}
+
+/// `text` with each run of spaces made one space.
+fn single_spaced(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if !(c == ' ' && out.ends_with(' ')) {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// The text of a line without Markdown list or heading marks and emphasis.
@@ -621,6 +633,22 @@ pub fn spoken_text(events: &[ReplyEvent]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_taken_out_leave_one_space() {
+        let events = parse_all(
+            "[happy] hi [trick: explode] [trick: dance] [remember: likes tea] \
+             [remember: likes tea] done",
+        );
+        let said: Vec<_> = events
+            .iter()
+            .filter_map(|event| match event {
+                ReplyEvent::Sentence(s) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, ["hi done"]);
+    }
 
     fn s(text: &str) -> ReplyEvent {
         ReplyEvent::Sentence(text.to_string())
