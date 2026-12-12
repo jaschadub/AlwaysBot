@@ -32,6 +32,8 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sonora = { version = "0.3", optional = true }
+# A private file for the macOS system voice to write its audio to.
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
@@ -41,9 +43,6 @@ earshot = "2"
 # music on a Mac.
 [target.'cfg(target_os = "macos")'.dependencies]
 alwaysbot-layer = { path = "../alwaysbot-layer" }
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

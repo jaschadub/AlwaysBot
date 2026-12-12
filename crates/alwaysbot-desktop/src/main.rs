@@ -595,6 +595,10 @@ async fn voice_download(
     downloading: State<'_, voicesetup::Downloading>,
     part: alwaysbot_audio::fetch::Part,
 ) -> Result<(), String> {
+    let (_, config) = load_config()?;
+    if let Some(refused) = voicesetup::refusal(part, &config) {
+        return Err(refused);
+    }
     let stop = downloading
         .start()
         .ok_or("another download is still running")?;

@@ -24,7 +24,7 @@ the ones after it:
 | Step | Gives you | Needs |
 |---|---|---|
 | 1. Ears | Push-to-talk: press the talk key or button, speak, read the answer | A Whisper model |
-| 2. A voice | Spoken replies, also to what you type | A Kokoro speech server or Piper |
+| 2. A voice | Spoken replies, also to what you type | A Kokoro speech server or Piper; on a Mac the system voice speaks until then |
 | 3. A wake word | Hands-free: say "hey Pixel" instead of pressing a key | Settings, Voice, or `alwaysbot wake train` |
 | | Talking over the bot | Spoken replies (step 2) |
 
@@ -37,8 +37,25 @@ for you: **Download speech recognition** fetches the Whisper model,
 against its known size and checksum before it is used), and **Teach it
 "hey <name>"** records you three times and saves the wake word. Each takes
 effect at once. The microphone test's bar works before anything is
-downloaded. Piper itself is a program you install (below); the steps that
-follow are the same thing by hand.
+downloaded. Piper itself is a program you install (below), so **Download a
+voice** appears only once the `piper` program is found: until then Settings
+shows the command that installs it (`pipx install piper-tts`, on a Mac
+`brew install pipx && pipx install piper-tts`). The steps that follow are
+the same thing by hand.
+
+With no speech server and no Piper, the bot speaks with the voice your
+system brings, so it is never silent for lack of a download:
+
+- **On a Mac** that is the macOS system voice (the one `say` uses, picked in
+  System Settings under Accessibility, Spoken Content), always there.
+- **On Linux** that is [espeak-ng](https://github.com/espeak-ng/espeak-ng)
+  when it is installed (Ubuntu and Debian: `sudo apt install espeak-ng`).
+  It sounds plainly robotic; Piper is far nicer.
+
+The system voice goes through AlwaysBot's own speakers like any other, so
+the mouth moves, echo canceling works and you can talk over it. `doctor`
+and Settings say when it speaks and what to install for Piper. Set
+`system_voice = false` under `[voice]` to stay silent instead.
 
 Spoken answers are kept as short as the question allows, usually one
 sentence. Sources, links and web addresses are never read out: they stay
@@ -67,13 +84,18 @@ in the chat under the answer, and long answers go on the Info Sheet.
    `piper` program and get a voice (skip both when you only use Kokoro, but
    then the bot is silent whenever the speech server is not running):
    ```sh
-   pipx install piper-tts         # or: pip install piper-tts; Arch has piper-tts in the AUR
+   pipx install piper-tts         # Ubuntu and Debian: sudo apt install pipx first; Mac: brew install pipx
+                                  # or: pip install piper-tts; Arch has piper-tts in the AUR
    piper --help                   # the program must be on your PATH under this name
    cd ~/.config/alwaysbot/models
    curl -L -o voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
    curl -L -o voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json
    ```
    If your `piper` has another name or place, set `voice.piper` to it.
+   Ubuntu's and Debian's `piper` package is a different program (a gaming
+   mouse tool) of the same name; do not install that one. When only the
+   program is missing, `doctor` and the bot say so ("the Piper voice is in
+   place, but `piper` is not installed") with the command to install it.
 3. **A wake word.** The bot records you saying "hey <name>" a few times, so
    the wake word is your bot's own name in your own voice:
    ```sh
@@ -178,9 +200,12 @@ twice. `pactl unload-module module-echo-cancel` undoes it; a file in
 |---|---|---|
 | Kokoro | Natural, the best you can run at home today | A local speech server and a reasonably fast processor or any GPU |
 | Piper | Clear but plainly synthetic | Almost nothing; fine on old laptops and small boards |
+| System voice | macOS: fair; espeak-ng: robotic | Nothing on a Mac; `espeak-ng` on Linux |
 
-The bot uses Kokoro whenever a speech server answers and Piper otherwise
-(`voice.engine = "auto"`). Set `engine` to `"server"` or `"piper"` to pin one.
+The bot uses Kokoro whenever a speech server answers, Piper otherwise, and
+the system voice when neither can speak (`voice.engine = "auto"`). Set
+`engine` to `"server"` or `"piper"` to pin one; a pinned engine never falls
+back to the system voice.
 
 Kokoro runs in a speech server with an OpenAI-style `/v1/audio/speech`
 endpoint. [Kokoro-FastAPI](https://github.com/remsky/Kokoro-FastAPI) is one:

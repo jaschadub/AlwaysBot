@@ -55,7 +55,11 @@ pub fn read(mut from: impl Read) -> io::Result<(Vec<f32>, u32)> {
             let channels = u16::from_le_bytes([body[2], body[3]]);
             let rate = u32::from_le_bytes([body[4], body[5], body[6], body[7]]);
             let bits = u16::from_le_bytes([body[14], body[15]]);
-            if kind != 1 || bits != 16 || channels == 0 {
+            // WAVE_FORMAT_EXTENSIBLE, as some programs write even for plain
+            // PCM, names the real format in the first two bytes of its
+            // sub-format.
+            let pcm = kind == 1 || (kind == 0xFFFE && body.len() >= 26 && body[24..26] == [1, 0]);
+            if !pcm || bits != 16 || channels == 0 {
                 return Err(invalid("only 16-bit PCM WAV files are supported"));
             }
             format = Some((channels, rate));
@@ -87,6 +91,41 @@ mod tests {
         for (a, b) in samples.iter().zip(&read_back) {
             assert!((a - b).abs() < 1e-3);
         }
+    }
+
+    #[test]
+    fn reads_the_extensible_header_and_skips_other_chunks() {
+        let plain = encode(&[0.25, -0.25], 22_050);
+        let mut bytes = plain[..12].to_vec();
+        // A padding chunk before the format, as macOS writes.
+        bytes.extend_from_slice(b"FLLR");
+        bytes.extend_from_slice(&3u32.to_le_bytes());
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&40u32.to_le_bytes());
+        let mut format = plain[20..36].to_vec();
+        format[0..2].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        bytes.extend_from_slice(&format);
+        bytes.extend_from_slice(&22u16.to_le_bytes()); // extension size
+        bytes.extend_from_slice(&16u16.to_le_bytes()); // valid bits
+        bytes.extend_from_slice(&4u32.to_le_bytes()); // channel mask
+        bytes.extend_from_slice(&[
+            1, 0, 0, 0, 0, 0, 0x10, 0, 0x80, 0, 0, 0xAA, 0, 0x38, 0x9B, 0x71,
+        ]);
+        bytes.extend_from_slice(&plain[36..]);
+        let (samples, rate) = read(bytes.as_slice()).unwrap();
+        assert_eq!(rate, 22_050);
+        assert_eq!(samples.len(), 2);
+        assert!((samples[0] - 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn reads_a_stream_whose_sizes_are_unknown() {
+        // A program writing to a pipe cannot go back to fill in sizes.
+        let mut bytes = encode(&[0.5, 0.5, 0.5], 22_050);
+        bytes[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+        let (samples, _) = read(bytes.as_slice()).unwrap();
+        assert_eq!(samples.len(), 3);
     }
 
     #[test]

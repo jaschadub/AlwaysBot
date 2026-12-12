@@ -357,7 +357,12 @@ Check current model listings before changing the default; they move fast.
   of the main conversation only, a line break where a tool starts or a new
   message begins, the result's error and refused tools).
 - Speech engines implement `Synth`. The speech server client must not use a
-  proxy for a server on this machine.
+  proxy for a server on this machine. `auto` falls back from the speech
+  server to Piper to the system's own voice (`alwaysbot-audio/src/system.rs`:
+  `/usr/bin/say` on a Mac, `espeak-ng` on Linux; `voice.system_voice`),
+  which is asked for WAV audio and played through the bot's own speakers,
+  never left to play by itself, so echo canceling and talking over work.
+  A Piper voice is offered for download only once `piper` is installed.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
   and date never need a tool. Each user message sent to a brain, including
   those in the history, starts with when it was sent (`sent_mark`), so the
