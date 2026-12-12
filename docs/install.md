@@ -66,6 +66,14 @@ macOS refuses to open it at first:
    the microphone. If you said no, allow it later in System Settings >
    Privacy & Security > Microphone.
 
+4. After an update, the microphone may hear nothing: the test build is not
+   signed with an Apple Developer ID, so macOS does not recognize the new
+   build as the app you allowed. Reset the permission, then restart
+   AlwaysBot and allow the microphone again when macOS asks:
+   ```sh
+   tccutil reset Microphone dev.alwaysbot.desktop
+   ```
+
 The command line program is inside the app. To run it as `alwaysbot`:
 
 ```sh
@@ -119,7 +127,8 @@ and which model to download.
 A new install answers with a local model through the `direct` brain.
 Tools such as the weather and web APIs run inside Symbiont under your
 [permissions](permissions.md); switch to it when you want the bot to do
-things ([Brains](brains.md#symbiont)). A configuration file from an earlier
+things. That takes Linux and Symbiont's `symbi` program, installed first
+([Brains](brains.md#symbiont)). A configuration file from an earlier
 version that does not name a brain keeps Symbiont.
 
 ## Checking a download

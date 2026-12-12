@@ -32,18 +32,20 @@ pub const TOOLS: [(&str, &str); 5] = [
 
 pub use alwaysbot_core::permissions::Preset;
 use alwaysbot_core::permissions::{self, POLICY_FILE};
+use alwaysbot_core::symbiont_setup;
 
 /// Runs `symbi init` for a minimal Landlock project in `dir`. Symbiont writes
 /// its own configuration, default policy and master key. Landlock is a Linux
 /// kernel feature, so on other systems it stops before `symbi` runs.
 pub fn run_symbi_init(dir: &Path) -> Result<()> {
-    if !cfg!(target_os = "linux") {
+    if !symbiont_setup::supported() {
         bail!(
-            "Symbiont confines AlwaysBot's tools with Landlock, which only Linux has, so it is \
-             not set up on this system yet. Use a model on this computer (Ollama), an API key \
-             or a coding agent instead (`alwaysbot brain`)."
+            "{}, so it is not set up here. {}",
+            symbiont_setup::UNAVAILABLE,
+            symbiont_setup::INSTEAD
         );
     }
+    fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
     let status = Command::new("symbi")
         .args(["init", "--profile", "minimal", "--sandbox", "landlock"])
         .args(["--schemapin", "tofu", "--no-interact", "--dir"])
@@ -52,10 +54,14 @@ pub fn run_symbi_init(dir: &Path) -> Result<()> {
     match status {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => bail!("`symbi init` exited with {status}"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
-            "`symbi` is not installed. Install Symbiont 3.0 (for example `cargo install symbi`) \
-             and run this command again."
-        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Only removed while still empty.
+            let _ = fs::remove_dir(dir);
+            bail!(
+                "`symbi` is not installed. First {}, then run this command again.",
+                symbiont_setup::INSTALL
+            )
+        }
         Err(e) => Err(e).context("could not start `symbi`"),
     }
 }

@@ -386,7 +386,9 @@ fn offered_brains(config: &Config) -> Vec<&'static str> {
         [Some(config.brain.kind), config.brain.fallback].contains(&Some(BrainKind::Symbiont));
     BrainKind::ALL
         .iter()
-        .filter(|kind| **kind != BrainKind::Symbiont || cfg!(target_os = "linux") || in_use)
+        .filter(|kind| {
+            **kind != BrainKind::Symbiont || alwaysbot_core::symbiont_setup::supported() || in_use
+        })
         .map(|kind| kind.as_str())
         .collect()
 }
@@ -747,7 +749,8 @@ pub fn apply_permissions(paths: &Paths, chosen: &str) -> Result<bool, String> {
     let preset = Preset::from_str(chosen).map_err(|e| e.to_string())?;
     let project = paths.symbiont();
     if !project.join("symbiont.toml").exists() {
-        return Err("there is no Symbiont project yet; run `alwaysbot symbiont init`".to_string());
+        return Err(alwaysbot_core::symbiont_setup::Readiness::here()
+            .no_project("permissions belong to the Symbiont project"));
     }
     permissions::apply(&project, preset).map_err(|e| e.to_string())?;
     Ok(true)

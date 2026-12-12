@@ -251,6 +251,13 @@ alwaysbot mcp remove mail
 
 Restart `alwaysbot symbiont up` after turning tools on or off.
 
+Without a Symbiont project (on a Mac, where Symbiont is not available yet,
+or on Linux before `alwaysbot symbiont init`), `mcp enable` still turns the
+tool on for the [morning brief](brief.md#calendar-and-mail), which calls it
+itself; the bot cannot call it in chat. After `alwaysbot symbiont init`,
+which lists such tools, run `alwaysbot mcp enable` for each again to give
+it to the chat too.
+
 - **Only this computer.** A server is either a program AlwaysBot starts
   with the command and arguments you gave (no shell), or an address on this
   computer given by number (`127.0.0.1` or `::1`, with a port). Anything

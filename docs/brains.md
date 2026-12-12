@@ -184,8 +184,12 @@ December 2026, not against running agents.
 
 ## Symbiont
 
+Linux only for now: Symbiont confines tools with Landlock, a Linux kernel
+feature, so on a Mac AlwaysBot does not offer it ([macOS](macos.md)).
+
 Requires [`symbi`](https://github.com/ThirdKeyAI/symbiont) 3.0 and its Linux
-Landlock prerequisites (`symbi doctor` checks them).
+Landlock prerequisites (`symbi doctor` checks them). Install it first, for
+example with `cargo install symbi`; `alwaysbot symbiont init` needs it.
 
 ```sh
 alwaysbot init --name Pixel --brain symbiont

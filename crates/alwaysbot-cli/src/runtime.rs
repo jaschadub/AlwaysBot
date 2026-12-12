@@ -13,6 +13,7 @@ use std::time::Duration;
 use alwaysbot_core::config::{Config, SymbiontConfig};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env::{self, RuntimeModel};
+use alwaysbot_core::symbiont_setup::Readiness;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 
@@ -269,7 +270,10 @@ fn port_after(port: u16) -> u16 {
 /// ports and tokens AlwaysBot uses. Refuses to start when a port is taken.
 pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     if !dir.join("symbiont.toml").exists() {
-        bail!("no Symbiont project yet; run `alwaysbot symbiont init` first");
+        bail!(
+            "{}",
+            Readiness::here().no_project("`symbi up` runs in the Symbiont project")
+        );
     }
     let prepared = prepare(dir, config)?;
     for line in &prepared.lines {

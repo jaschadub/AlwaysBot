@@ -20,6 +20,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use alwaysbot_core::symbiont_setup::{self, Readiness};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -592,19 +593,24 @@ pub fn command(
             let tool_name = existing.unwrap_or_else(|| tool_name(&name, &tool, &taken));
             let args = plan_args(&info.input_schema);
             let risky = looks_risky(&info);
-            let manifest = manifest(&tool_name, &name, &info, &args, risky, settings.port);
-            bridge::prepare_project(project)?;
-            tools::install_local(
-                project,
-                &tools::LocalTool {
-                    name: tool_name.clone(),
-                    manifest: manifest.text,
-                    origin: format!("http://127.0.0.1:{}", settings.port),
-                    path_prefix: manifest.path,
-                    query_keys: manifest.query_keys,
-                    key_env: bridge::TOKEN_ENV.to_string(),
-                },
-            )?;
+            // The morning brief reads `bridge.json` and calls the tool
+            // itself; only the bot's chat needs it in the Symbiont project.
+            let for_chat = has_project(project);
+            if for_chat {
+                let manifest = manifest(&tool_name, &name, &info, &args, risky, settings.port);
+                bridge::prepare_project(project)?;
+                tools::install_local(
+                    project,
+                    &tools::LocalTool {
+                        name: tool_name.clone(),
+                        manifest: manifest.text,
+                        origin: format!("http://127.0.0.1:{}", settings.port),
+                        path_prefix: manifest.path,
+                        query_keys: manifest.query_keys,
+                        key_env: bridge::TOKEN_ENV.to_string(),
+                    },
+                )?;
+            }
             settings
                 .servers
                 .get_mut(&name)
@@ -632,7 +638,11 @@ pub fn command(
             if args == Args::Json {
                 println!("Its arguments are passed as one JSON object (its schema is not flat).");
             }
-            println!("{RESTART}");
+            if for_chat {
+                println!("{RESTART}");
+            } else {
+                println!("{}", brief_only_note(&tool_name, Readiness::here()));
+            }
         }
         McpAction::Disable { name, tool } => {
             let server = settings
@@ -649,7 +659,9 @@ pub fn command(
                 bail!("{tool} from {name} is not turned on");
             }
             for tool_name in names {
-                tools::remove(project, &tool_name)?;
+                if has_project(project) {
+                    tools::remove(project, &tool_name)?;
+                }
                 server.tools.remove(&tool_name);
                 println!("Turned off {tool_name}.");
             }
@@ -661,8 +673,10 @@ pub fn command(
                 .servers
                 .remove(&name)
                 .with_context(|| format!("there is no server called {name}"))?;
-            for tool_name in server.tools.keys() {
-                tools::remove(project, tool_name)?;
+            if has_project(project) {
+                for tool_name in server.tools.keys() {
+                    tools::remove(project, tool_name)?;
+                }
             }
             settings.save(paths)?;
             println!(
@@ -672,6 +686,49 @@ pub fn command(
         }
     }
     Ok(())
+}
+
+fn has_project(project: &Path) -> bool {
+    project.join("symbiont.toml").exists()
+}
+
+/// What `enable` says when there is no Symbiont project: the tool is on for
+/// the morning brief, and how the bot's chat could get it too.
+fn brief_only_note(tool_name: &str, readiness: Readiness) -> String {
+    let brief = format!(
+        "The morning brief can use it now: name {tool_name} as `calendar_tool` or `mail_tool` \
+         under [brief] in config.toml (or in Settings)."
+    );
+    match readiness.steps() {
+        None => format!(
+            "{brief} The bot cannot call it in chat: {}.",
+            symbiont_setup::UNAVAILABLE
+        ),
+        Some(steps) => format!(
+            "{brief} The bot calls tools in chat through Symbiont, and there is no Symbiont \
+             project yet. To use it there too, {steps}, then turn it on again with \
+             `alwaysbot mcp enable`."
+        ),
+    }
+}
+
+/// Tools turned on while there was no Symbiont project: the morning brief
+/// has them, the bot's chat does not.
+pub fn brief_only(paths: &Paths, project: &Path) -> Vec<(String, String)> {
+    let Ok(settings) = Settings::load(paths) else {
+        return Vec::new();
+    };
+    settings
+        .servers
+        .iter()
+        .flat_map(|(server, s)| {
+            s.tools
+                .iter()
+                .map(move |(name, enabled)| (server, name, enabled))
+        })
+        .filter(|(_, name, _)| !tools::manifest_path(project, name).exists())
+        .map(|(server, _, enabled)| (server.clone(), enabled.tool.clone()))
+        .collect()
 }
 
 fn find<'a>(settings: &'a Settings, name: &str) -> Result<&'a Server> {
@@ -1147,5 +1204,94 @@ mod tests {
             lines.recv().unwrap().unwrap_err(),
             "the server sent too much"
         );
+    }
+
+    /// A stand-in MCP server that offers one read-only tool.
+    #[cfg(unix)]
+    fn calendar_server(dir: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("cal-mcp");
+        let tools = json!({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+            "name": "today", "description": "Lists the events of the day.",
+            "inputSchema": {"type": "object", "properties": {"days": {"type": "integer"}}},
+        }]}});
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nread line\necho '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{}}}}}}'\nread line\nread line\necho '{tools}'\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tools_turn_on_for_the_brief_without_a_symbiont_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+        };
+        let project = dir.path().join("symbiont");
+        let script = calendar_server(dir.path());
+        let mut settings = Settings::default();
+        settings.servers.insert(
+            "cal".into(),
+            Server {
+                command: vec![script.to_string_lossy().into_owned()],
+                ..Server::default()
+            },
+        );
+        settings.save(&paths).unwrap();
+        let enable = || McpAction::Enable {
+            name: "cal".into(),
+            tool: "today".into(),
+        };
+
+        // Recorded where the brief reads it; no project is made.
+        command(&paths, &project, &[], enable()).unwrap();
+        let saved = Settings::load(&paths).unwrap();
+        assert!(saved.servers["cal"].tools.contains_key("mcp_cal_today"));
+        assert!(!project.exists());
+        assert_eq!(
+            brief_only(&paths, &project),
+            [("cal".to_string(), "today".to_string())]
+        );
+
+        // With a project, turning it on again gives it to the chat too,
+        // under the same name.
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("symbiont.toml"), "").unwrap();
+        command(&paths, &project, &[], enable()).unwrap();
+        assert!(tools::manifest_path(&project, "mcp_cal_today").exists());
+        assert!(brief_only(&paths, &project).is_empty());
+
+        // Turning it off works with or without the project.
+        std::fs::remove_dir_all(&project).unwrap();
+        command(
+            &paths,
+            &project,
+            &[],
+            McpAction::Disable {
+                name: "cal".into(),
+                tool: "today".into(),
+            },
+        )
+        .unwrap();
+        assert!(Settings::load(&paths).unwrap().servers["cal"]
+            .tools
+            .is_empty());
+    }
+
+    #[test]
+    fn the_brief_only_note_says_how_the_chat_gets_it() {
+        let mac = brief_only_note("mcp_cal_today", Readiness::Unavailable);
+        assert!(mac.contains("calendar_tool"), "{mac}");
+        assert!(mac.contains("not available on this system"), "{mac}");
+        assert!(!mac.contains("symbiont init"), "{mac}");
+        let linux = brief_only_note("mcp_cal_today", Readiness::NotInstalled);
+        assert!(linux.contains("cargo install symbi"), "{linux}");
+        assert!(linux.contains("alwaysbot symbiont init"), "{linux}");
     }
 }

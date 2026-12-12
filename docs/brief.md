@@ -96,6 +96,9 @@ alwaysbot mcp enable mailspring list_unread  # turned on as mcp_mailspring_list_
 alwaysbot mcp list                           # the names of the tools turned on
 ```
 
+This works without Symbiont, also on a Mac: the brief needs only what
+`mcp enable` records in `bridge.json`, not a Symbiont project.
+
 Then put the name in the settings window (**Bot** tab, **Calendar tool**
 and **Mail tool**) or in `calendar_tool` and `mail_tool` under `[brief]`.
 If the tool needs arguments, give them once as a JSON object in

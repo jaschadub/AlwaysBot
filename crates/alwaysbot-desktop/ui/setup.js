@@ -270,6 +270,8 @@
     if (!page.first_run) {
       byId("title").textContent = "Pick who answers";
     }
+    // Symbiont confines tools with Linux features; elsewhere it is not offered.
+    byId("symbiont_hint").hidden = !page.symbiont_offered;
     fillServices();
     // Open on what is already set up when nothing local is ready.
     if (!sourceChosen && page.step.step !== "use") {

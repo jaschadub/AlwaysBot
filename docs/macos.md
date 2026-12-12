@@ -32,8 +32,8 @@
 | Morning brief | Same as on Linux |
 | Activity log, memory view, backup and restore, voice preview, update notice, `doctor --fix` | Same as on Linux |
 | Not on a Mac yet | Now-playing controls under the chat, noticing other apps' notifications, reading selected text, and moving the pet to another display; each says so when asked |
-| Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings does not offer the Symbiont brain on a Mac and `alwaysbot symbiont init` says so instead of setting it up. Use a local model (Ollama), an API key or a coding agent |
-| Microphone access | macOS asks the first time AlwaysBot opens the microphone. If the mic test hears only silence, it says what macOS decided: if access is off, turn it on in System Settings > Privacy & Security > Microphone, then quit and restart AlwaysBot. Builds from before December 12, 2026 could not ask, so macOS denied the microphone without listing AlwaysBot there |
+| Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings and the welcome window do not offer the Symbiont brain on a Mac, and `alwaysbot brain set symbiont` and `alwaysbot symbiont init` say so instead of setting it up. Use a local model (Ollama), an API key or a coding agent. Web search, `alwaysbot tools` and approvals are Symbiont parts too. The morning brief's calendar and mail do not need Symbiont: `alwaysbot mcp add` and `alwaysbot mcp enable` work on a Mac |
+| Microphone access | macOS asks the first time AlwaysBot opens the microphone. If the mic test hears only silence, it says what macOS decided: if access is off, turn it on in System Settings > Privacy & Security > Microphone, then quit and restart AlwaysBot. Builds from before December 12, 2026 could not ask, so macOS denied the microphone without listing AlwaysBot there. After an update macOS may not recognize the new build and keep the microphone silent (see [After an update](#after-an-update-the-microphone-hears-nothing)) |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |
 
 ## Trying the test build
@@ -68,6 +68,19 @@ The command line program is inside the app:
 ln -s /Applications/AlwaysBot.app/Contents/MacOS/alwaysbot /usr/local/bin/alwaysbot
 ```
 
+### After an update the microphone hears nothing
+
+The test build is signed ad hoc, not with an Apple Developer ID, so each
+update looks like a different app to macOS. The microphone permission you
+gave the old build then no longer matches, and macOS hands the new one
+silence without asking again (Console shows tccd saying "Failed to match
+existing code requirement"). Reset the permission, then start AlwaysBot
+and allow the microphone when macOS asks:
+
+```sh
+tccutil reset Microphone dev.alwaysbot.desktop
+```
+
 ## Building from source
 
 ```sh
@@ -91,7 +104,9 @@ another folder). Elsewhere in these docs that folder is called
 ## Permissions macOS asks for
 
 - **Microphone**, the first time the bot listens. If you said no, turn it
-  on again in System Settings > Privacy & Security > Microphone.
+  on again in System Settings > Privacy & Security > Microphone. After an
+  update, `tccutil reset Microphone dev.alwaysbot.desktop` makes macOS ask
+  again ([why](#after-an-update-the-microphone-hears-nothing)).
 - Nothing else. The pet finds other windows from the system's window
   list, which tells where windows are and which app owns them; their
   titles and contents are not read, so no screen recording permission is
