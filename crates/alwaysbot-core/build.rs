@@ -79,8 +79,7 @@ fn build_id() {
             }
         }
     }
-    // ALWAYSBOT_COMMIT wins: the release builds the Mac app from the Mac
-    // branch, whose commit is not the tag's GITHUB_SHA.
+    // ALWAYSBOT_COMMIT wins over GITHUB_SHA when a build sets it.
     let commit = ["ALWAYSBOT_COMMIT", "GITHUB_SHA"]
         .iter()
         .filter_map(|name| env::var(name).ok())

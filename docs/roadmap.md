@@ -19,10 +19,10 @@ Hyprland:
 Every step of it is now built. What is left before the release is trying
 it end to end on real desktops, along with the rest of the list below.
 
-## Built since the last release
+## New in 0.4.0-beta.3
 
-These are in the main branch and come with the next release; the latest
-release (0.4.0-beta.2) does not have them yet.
+These come with 0.4.0-beta.3, the first release with the Mac app built
+from main.
 
 **Everyday jobs**
 

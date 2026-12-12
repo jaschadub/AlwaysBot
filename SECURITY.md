@@ -25,7 +25,7 @@ releases are not patched.
 
 | Version | Supported |
 |---|---|
-| Latest release (0.4.0-beta.2) | Yes |
+| Latest release (0.4.0-beta.3) | Yes |
 | `main` | Yes |
 | Anything older | No, please update |
 
