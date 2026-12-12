@@ -1084,8 +1084,6 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
-    let activity = MenuItem::with_id(app, "activity", "What I did…", true, None::<&str>)?;
-    let known = MenuItem::with_id(app, "known", "What I know about you…", true, None::<&str>)?;
     let screen = MenuItem::with_id(
         app,
         "ask_screen",
@@ -1100,8 +1098,8 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &activity,
-            &known, &settings, &setup, &quit,
+            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &settings,
+            &setup, &quit,
         ],
     )?;
 
@@ -1119,8 +1117,6 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
                 .state::<Link>()
                 .tell(Command::Send("/private".to_string())),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
-            "activity" => trust::open(app, trust::View::Activity),
-            "known" => trust::open(app, trust::View::Known),
             "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
             "brief" => app.state::<Link>().tell(Command::Brief { asked: true }),
             "settings" => {
@@ -1440,7 +1436,11 @@ fn main() {
                         Update::MicHeard(outcome) => {
                             let _ = handle.emit_to("settings", "mic-heard", outcome);
                         }
-                        Update::Show(view) => trust::open(&handle, view),
+                        Update::Show(view) => {
+                            if let Err(e) = trust::open(&handle, view) {
+                                eprintln!("{e}");
+                            }
+                        }
                         Update::VoicePreview(refused) => {
                             let _ = handle.emit_to("settings", "voice-preview", refused);
                         }

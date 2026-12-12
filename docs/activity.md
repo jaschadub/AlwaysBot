@@ -5,7 +5,7 @@ check it at any time: what it searched or read, which tool ran, which file
 you handed it, which reminder it set, what went to a brain that is not on
 this computer, and which permission allowed each of those.
 
-Open it from the tray (**What I did…**), from the 🛡 button next to the
+Open it from Settings (Privacy tab, **What I did…**), from the 🛡 button next to the
 settings button in the chat of the face or the pet, or just ask: "what have
 you done today?" or "show activity", typed or said. That question is
 answered by AlwaysBot itself, never sent to a brain. `/activity` (or `/log`)

@@ -1266,6 +1266,18 @@
   });
   storeSort.addEventListener("change", storeStartOver);
   byId("store_open").addEventListener("click", openStore);
+  for (const view of ["activity", "known"]) {
+    byId(`trust_${view}`).addEventListener("click", async () => {
+      const said = byId("trust_said");
+      said.hidden = true;
+      try {
+        await invoke("open_trust", { view });
+      } catch (error) {
+        said.textContent = String(error);
+        said.hidden = false;
+      }
+    });
+  }
   byId("backup_now").addEventListener("click", async () => {
     const said = byId("backup_said");
     try {
