@@ -508,14 +508,13 @@ async fn read_capped(mut response: reqwest::Response) -> Result<(Vec<u8>, bool),
 /// The answer for a page that was read.
 pub fn page_json(url: &url::Url, kind: Kind, body: &[u8], too_big: bool) -> Value {
     let text = String::from_utf8_lossy(body);
+    // Escape sequences go whole, so none is left half there for whatever
+    // shows the page later.
+    let text = alwaysbot_core::text::clean_controls(&text);
     let page = match kind {
         Kind::Html => readable::html_to_text(&text, MAX_TEXT_CHARS),
         Kind::Text => {
-            let clean: String = text
-                .chars()
-                .filter(|c| !c.is_control() || *c == '\n' || *c == '\t')
-                .collect();
-            let (text, cut) = readable::cut_to(&clean, MAX_TEXT_CHARS);
+            let (text, cut) = readable::cut_to(&text, MAX_TEXT_CHARS);
             readable::Page {
                 title: String::new(),
                 text,

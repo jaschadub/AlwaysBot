@@ -151,6 +151,25 @@ pub async fn standby(local: &alwaysbot_core::config::DirectConfig) -> Option<Str
     endpoints::pick_standby_model(&listed.models, &local.model)
 }
 
+/// The model on this computer that stands in right now: the model saved in
+/// `[brain.direct]`, when a server on this computer answers and has it.
+/// Unlike [`standby`] it picks nothing else, because nothing else would be
+/// asked until `alwaysbot server use` saves it.
+pub async fn standing_in(local: &alwaysbot_core::config::DirectConfig) -> Option<String> {
+    let reach = local
+        .reach
+        .unwrap_or_else(|| Reach::of_url(&local.base_url));
+    if reach != Reach::ThisComputer {
+        return None;
+    }
+    let listed = check(&local.base_url, &local.api_key_env).await.ok()?;
+    listed
+        .models
+        .iter()
+        .any(|m| endpoints::same_model(&m.name, &local.model))
+        .then(|| local.model.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

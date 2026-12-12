@@ -489,10 +489,19 @@ pub fn command(
                         ..Server::default()
                     }
                 }
-                (None, false) => Server {
-                    command,
-                    ..Server::default()
-                },
+                (None, false) => {
+                    let program = &command[0];
+                    if !program_found(program) {
+                        bail!(
+                            "there is no program {program}: it is not a file and not on PATH, so \
+                             nothing was added. Give the full path to the server's program."
+                        );
+                    }
+                    Server {
+                        command,
+                        ..Server::default()
+                    }
+                }
                 (Some(_), false) => bail!("give either --url or a command after --, not both"),
                 (None, true) => bail!(
                     "say how to reach the server: a command after -- \
@@ -522,7 +531,10 @@ pub fn command(
                     } else {
                         ""
                     };
-                    println!("  {} as the bot's tool {tool_name}{asks}", enabled.tool);
+                    println!(
+                        "  {} as the bot's tool {tool_name}{asks}",
+                        clean(&enabled.tool, 64)
+                    );
                 }
             }
         }
@@ -864,6 +876,32 @@ mod tests {
         assert!(parsed["tool"].get("human_approval").is_none());
         let description = parsed["tool"]["description"].as_str().unwrap();
         assert!(!description.contains('\n') && !description.contains('\u{7}'));
+    }
+
+    #[test]
+    fn programs_that_are_not_there_are_spotted() {
+        assert!(!program_found("/nonexistent/program"));
+        assert!(!program_found("no-such-program-alwaysbot-test"));
+        assert!(!program_found(""));
+        let exe = std::env::current_exe().unwrap();
+        assert!(program_found(exe.to_str().unwrap()));
+        #[cfg(unix)]
+        assert!(program_found("sh"));
+    }
+
+    #[test]
+    fn escape_sequences_leave_no_residue() {
+        assert_eq!(clean("\x1b[31mRED\x1b[0m tool", 100), "RED tool");
+        let info = tool(
+            "x",
+            "Reads \x1b[31mRED\x1b[0m mail.\x1b]0;title\x07",
+            json!({}),
+        );
+        let m = manifest("mcp_s_x", "s", &info, &Args::Typed(vec![]), false, 8097);
+        let parsed: toml_edit::DocumentMut = m.text.parse().unwrap();
+        let description = parsed["tool"]["description"].as_str().unwrap();
+        assert!(!description.contains("[31m") && !description.contains("[0m"));
+        assert!(description.contains("Reads RED mail."), "{description}");
     }
 
     fn q(pairs: &[(&str, &str)]) -> Vec<(String, String)> {

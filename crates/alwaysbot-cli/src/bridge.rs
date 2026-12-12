@@ -23,6 +23,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
+use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
@@ -226,28 +228,52 @@ fn refuse(status: u16, message: &str) -> (u16, Value) {
     (status, json!({"error": message}))
 }
 
-/// Answers one request: status and JSON body.
-pub fn answer(
+/// Answers one request, with the activity log's entry when a program on
+/// this computer was called. The bridge is where the program runs, so this
+/// is where the call is logged; the brief calls its tools itself and logs
+/// them there.
+pub fn answer_logged(
     request: &Request,
     token: &str,
     settings: &Settings,
     backend: &dyn Backend,
-) -> (u16, Value) {
+) -> (u16, Value, Option<Entry>) {
     let expected = format!("Bearer {token}");
     let allowed = request
         .authorization
         .as_deref()
         .is_some_and(|given| same(given.as_bytes(), expected.as_bytes()));
+    let unlogged = |(status, body): (u16, Value)| (status, body, None);
     if token.is_empty() || !allowed {
-        return refuse(401, "not allowed");
+        return unlogged(refuse(401, "not allowed"));
     }
     if request.method != "GET" {
-        return refuse(405, "only GET");
+        return unlogged(refuse(405, "only GET"));
     }
     match request.path.strip_prefix("/mcp/") {
         Some(name) => call_mcp(name, request, settings, backend),
-        None => refuse(404, "no such tool"),
+        None => unlogged(refuse(404, "no such tool")),
     }
+}
+
+/// The activity log's entry for a call to `name`, a tool of the MCP server
+/// `server_name`. What it was asked and what it answered are never part of
+/// it.
+fn call_entry(server_name: &str, server: &mcp::Server, name: &str) -> Entry {
+    let how = if server.url.is_some() {
+        "listening on this computer"
+    } else {
+        "started on this computer"
+    };
+    Entry::new(
+        Kind::Tool,
+        format!("ran {name} through a program on this computer ({how})"),
+    )
+    .target(server_name.to_string())
+    .allowed_by(AllowedBy::Setting(format!(
+        "{name} turned on with mcp enable"
+    )))
+    .reach(Reach::ThisComputer)
 }
 
 /// Calls the MCP tool turned on as `name`.
@@ -256,7 +282,7 @@ fn call_mcp(
     request: &Request,
     settings: &Settings,
     backend: &dyn Backend,
-) -> (u16, Value) {
+) -> (u16, Value, Option<Entry>) {
     let found = settings.servers.iter().find_map(|(server_name, server)| {
         server
             .tools
@@ -264,16 +290,22 @@ fn call_mcp(
             .map(|enabled| (server_name, server, enabled))
     });
     let Some((server_name, server, enabled)) = found else {
-        return refuse(404, "that tool is not turned on");
+        let (status, body) = refuse(404, "that tool is not turned on");
+        return (status, body, None);
     };
     let arguments = match mcp::arguments(&enabled.args, &request.query) {
         Ok(arguments) => arguments,
-        Err(e) => return refuse(400, &e),
+        Err(e) => {
+            let (status, body) = refuse(400, &e);
+            return (status, body, None);
+        }
     };
-    match backend.mcp(server, &enabled.tool, arguments) {
+    let entry = call_entry(server_name, server, name);
+    let (status, body) = match backend.mcp(server, &enabled.tool, arguments) {
         Ok(result) => (200, mcp::shape_result(server_name, &result)),
         Err(e) => refuse(502, &mcp::clean(&e, 400)),
-    }
+    };
+    (status, body, Some(entry))
 }
 
 fn read_head(stream: &mut TcpStream) -> Option<String> {
@@ -321,7 +353,13 @@ fn handle(mut stream: TcpStream, paths: &Paths, token: &str) {
     // Read the settings for every request, so turning something off takes
     // effect at once.
     let (status, body) = match Settings::load(paths) {
-        Ok(settings) => answer(&request, token, &settings, &Live),
+        Ok(settings) => {
+            let (status, body, entry) = answer_logged(&request, token, &settings, &Live);
+            if let Some(entry) = entry {
+                activity::record(paths, entry);
+            }
+            (status, body)
+        }
         Err(e) => refuse(503, &format!("{e:#}")),
     };
     reply(&mut stream, status, &body);
@@ -423,6 +461,17 @@ mod tests {
         }
     }
 
+    /// Status and body only.
+    fn answer(
+        request: &Request,
+        token: &str,
+        settings: &Settings,
+        backend: &dyn Backend,
+    ) -> (u16, Value) {
+        let (status, body, _) = answer_logged(request, token, settings, backend);
+        (status, body)
+    }
+
     fn get(path: &str, token: &str) -> Request {
         parse_head(&format!(
             "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:8098\r\nAuthorization: Bearer {token}"
@@ -496,6 +545,28 @@ mod tests {
             1,
             "refused requests run nothing"
         );
+    }
+
+    #[test]
+    fn calls_that_run_a_program_are_logged() {
+        let stand = Stand::default();
+        let s = settings();
+        let (status, _, entry) =
+            answer_logged(&get("/mcp/mcp_mail_search?q=rent", "k"), "k", &s, &stand);
+        assert_eq!(status, 200);
+        let entry = entry.expect("a call that ran is logged");
+        assert_eq!(entry.kind, Kind::Tool);
+        assert!(entry.what.contains("mcp_mail_search"));
+        assert!(entry.what.contains("through a program on this computer"));
+        assert!(!entry.what.contains("rent"), "what was asked stays out");
+        assert_eq!(entry.target.as_deref(), Some("mail"));
+        for refused in [
+            answer_logged(&get("/mcp/mcp_mail_search?q=rent", "x"), "k", &s, &stand),
+            answer_logged(&get("/mcp/mcp_mail_other", "k"), "k", &s, &stand),
+            answer_logged(&get("/mcp/mcp_mail_search?x=1", "k"), "k", &s, &stand),
+        ] {
+            assert!(refused.2.is_none(), "nothing ran, nothing logged");
+        }
     }
 
     #[test]

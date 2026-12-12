@@ -436,6 +436,11 @@ pub async fn take_turn_full(
             | ReplyEvent::Note(_) => {}
         }
     }
+    if private {
+        // Nothing was kept, so nothing is handed back as remembered either:
+        // the note above says so instead.
+        events.retain(|event| !matches!(event, ReplyEvent::Remember(_)));
+    }
     for text in notes_after {
         let event = ReplyEvent::Note(text);
         on_event(&event);
@@ -1064,6 +1069,10 @@ mod tests {
         .unwrap()
         .events;
         assert!(!shown.iter().any(|e| matches!(e, ReplyEvent::Remember(_))));
+        assert!(
+            !events.iter().any(|e| matches!(e, ReplyEvent::Remember(_))),
+            "a private reply hands back nothing as remembered"
+        );
         assert_eq!(
             events.last(),
             Some(&ReplyEvent::Note(
