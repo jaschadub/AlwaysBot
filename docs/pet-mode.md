@@ -84,6 +84,11 @@ When the bot wants to use a tool that asks first, it holds up a card with
 a key on it, the tool's name and where it reaches, and four answers: **Yes,
 once**, **Always**, **No**, **Never**. Always and never are kept for that
 tool, so it is not asked about again; see [Permissions](permissions.md).
+While any question like this waits (a tool, the clipboard, a screenshot),
+the pet stays where it is so the card is easy to reach: it stops walking and
+climbing, a dance or move stops, a stunt under way is cut short, and nothing
+new starts until you answer or the question times out. You can still pick it
+up and carry it.
 
 **Envelopes and reminders.** Ask for a reminder, alarm or timer the way you
 would ask a person: "remind me in 20 minutes to stretch", "set an alarm for
