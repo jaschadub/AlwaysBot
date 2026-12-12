@@ -43,11 +43,10 @@ not on a package server yet, so updates come from the releases page (see
 ### Experimental Mac test build
 
 Releases may also carry `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg`
-for Apple silicon Macs (M1 and later) with macOS 12 or newer. It is built
-from the Mac branch, which is not finished: expect rough edges, and see the
-status of each part in the [Mac notes on that branch](https://github.com/jaschadub/AlwaysBot/blob/feat/macos/docs/macos.md).
-The Symbiont brain is not set up for the Mac yet; use the `direct` brain
-with Ollama.
+for Apple silicon Macs (M1 and later) with macOS 12 or newer. Mac support
+is not finished: expect rough edges, and see the status of each part in the
+[Mac notes](macos.md). The Symbiont brain is not set up for the Mac yet; use
+a model on this computer (Ollama), an API key or a coding agent.
 
 The app is signed with cosign like every other file, but not by Apple, so
 macOS refuses to open it at first:

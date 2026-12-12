@@ -1,8 +1,8 @@
 # macOS
 
-> **Status: experimental.** Mac support is built on the `feat/macos`
-> branch. It builds and its tests run on GitHub's Apple silicon Macs, and
-> first tries on a real Mac have started; expect rough edges.
+> **Status: experimental.** Mac support is part of main and every release
+> carries a Mac app. It builds and its tests run on GitHub's Apple silicon
+> Macs, and first tries on a real Mac have started; expect rough edges.
 
 ## What to expect
 
@@ -42,7 +42,7 @@ The build is for Apple silicon Macs (M1 and later) with macOS 12 or newer.
 
 1. Download `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg` from the
    newest [release](https://github.com/jaschadub/AlwaysBot/releases). For
-   something newer than the last release, open the [macOS workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/macos.yml?query=branch%3Afeat%2Fmacos),
+   something newer than the last release, open the [macOS workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/macos.yml?query=branch%3Amain),
    pick the newest green run and download `alwaysbot-macos-arm64` at the
    bottom of its page (you need to be signed in to GitHub); unzip it to get
    the `.dmg`.

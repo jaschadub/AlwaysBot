@@ -675,4 +675,7 @@ about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
 Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
-lives on branch `feat/macos`, not in main.
+support (experimental, Apple silicon, unsigned) is in main: Mac-only code
+sits behind `cfg(target_os = "macos")`, native calls live in
+`alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the
+`macOS` workflow checks it on every push (see `docs/macos.md`).

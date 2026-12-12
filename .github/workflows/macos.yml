@@ -1,12 +1,11 @@
 name: macOS
 
 # Builds and tests AlwaysBot on a Mac (Apple silicon), and builds an
-# unsigned app for trying it out. Mac support is in progress on the
-# feat/macos branch.
+# unsigned app for trying it out.
 
 on:
   push:
-    branches: [main, feat/macos]
+    branches: [main]
   pull_request:
   workflow_dispatch:
 

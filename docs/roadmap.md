@@ -193,8 +193,8 @@ The pet already dances to music and settles down for a video
 - Voice polish: in-process speech output.
 - Votes for the store's Popular order: the sorting is built, and counting
   starts once each character has its vote issue.
-- Windows, later. macOS exists only as an experimental, unsigned test
-  build from a separate branch ([Install](install.md#experimental-mac-test-build)).
+- Windows, later. macOS has an experimental, unsigned build with every
+  release ([Mac notes](macos.md)).
 
 ## On hold
 
