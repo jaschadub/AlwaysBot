@@ -59,6 +59,11 @@ anywhere.
 <p align="center"><sub>Real desktops: Buddy on a terminal window, being told to tone down the flattery (it forgets on request), and Ferris telling the time.</sub></p>
 
 <p align="center">
+  <img src="docs/images/desktop-pet.gif" width="960" alt="A desktop with a terminal and a browser showing the AlwaysBot GitHub page. Left alone, the robot pet rides a zip line and fires itself out of a cannon, then vanishes; Ferris the crab floats up on a balloon and drifts down under a parachute, then rides a zip line; Gopher swings on a rope">
+</p>
+<p align="center"><sub>Left alone on a real desktop, the robot, Ferris and Gopher (from the <a href="https://characters.alwaysbot.org/">character store</a>) pull their own stunts.</sub></p>
+
+<p align="center">
   <img src="docs/images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
 </p>
 <p align="center"><sub>The three characters that come with it, dancing. <a href="https://docs.alwaysbot.org/pet-mode/#characters">Pick one, or make your own</a>.</sub></p>
