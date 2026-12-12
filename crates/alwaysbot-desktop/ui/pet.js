@@ -175,6 +175,12 @@
 
   let told = null;
 
+  // Acts in which the pet flies, swings or rides away from where it stood.
+  const TRAVELS = new Set([
+    "shoot", "reel", "swing", "thrown", "slide", "parachute",
+    "hop", "roll", "load", "loaded", "fired", "rig", "zip", "inflate", "rise", "pop",
+  ]);
+
   function place(next) {
     told = next;
     noteFrame(next.frame);
@@ -205,6 +211,10 @@
       })),
       visitor: next.visitor && { ...next.visitor, x: next.visitor.x + dx, y: next.visitor.y + dy },
     };
+    // A stunt that takes the pet across the screen folds the chat away, as
+    // carrying it does, so the chat does not ride along; a click on the pet
+    // opens it again with what was typed still there.
+    if (chatOpen && TRAVELS.has(next.act) && !TRAVELS.has(view?.act)) closeChat();
     view = next;
     pet.hidden = next.hidden || gone;
     drawFace();
