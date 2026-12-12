@@ -255,7 +255,9 @@ Restart `alwaysbot symbiont up` after turning tools on or off.
   with the command and arguments you gave (no shell), or an address on this
   computer given by number (`127.0.0.1` or `::1`, with a port). Anything
   else, including names such as `localhost`, is refused. Every server is
-  labeled "this computer".
+  labeled "this computer". A program that is not a file and not on `PATH`
+  is refused when you add it (a relative path counts from your home folder,
+  where servers are started).
 - **Everything starts off.** Adding a server turns nothing on; each tool is
   turned on by name.
 - **Every call goes through Symbiont**, so the permissions preset, asking

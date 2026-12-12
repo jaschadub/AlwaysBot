@@ -107,11 +107,13 @@ fn build_id() {
         });
     println!("cargo:rustc-env=ALWAYSBOT_COMMIT={commit}");
     let built = rfc3339(seconds);
-    let day = &built[..10];
+    // UTC, said so: a build made in the evening west of Greenwich would
+    // otherwise seem to come from tomorrow.
+    let when = format!("{} {} UTC", &built[..10], &built[11..16]);
     let id = if commit.is_empty() {
-        format!("built {day}")
+        format!("built {when}")
     } else {
-        format!("commit {commit}, built {day}")
+        format!("commit {commit}, built {when}")
     };
     println!("cargo:rustc-env=ALWAYSBOT_BUILT={built}");
     println!("cargo:rustc-env=ALWAYSBOT_BUILD_ID={id}");

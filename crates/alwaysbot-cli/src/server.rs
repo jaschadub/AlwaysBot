@@ -124,21 +124,26 @@ pub async fn use_server(paths: &Paths, mut config: Config, options: UseServer) -
              machine, add --reach my-server."
         );
     }
-    match standby {
-        Some(standby) => println!(
-            "When the server is away the chat says \"{SERVER_AWAY}\" and {standby} on this \
-             computer answers."
-        ),
-        None => println!(
-            "No model on this computer can stand in, so when the server is away the bot says \
-             it cannot answer. `alwaysbot init` finds or downloads a small one."
-        ),
-    }
+    println!("{}", away_line(standby.as_deref()));
     println!("{WHAT_GOES}");
     if options.model.is_none() && check.models.len() > 1 {
         println!("Pick another with `alwaysbot server use --model <name>`.");
     }
     Ok(())
+}
+
+/// What happens while the user's own server is away, given the model on this
+/// computer that stands in. `server use` and `brain show` both say this.
+pub fn away_line(standby: Option<&str>) -> String {
+    match standby {
+        Some(standby) => format!(
+            "When the server is away the chat says \"{SERVER_AWAY}\" and {standby} on this \
+             computer answers."
+        ),
+        None => "No model on this computer can stand in, so when the server is away the bot \
+                 says it cannot answer. `alwaysbot init` finds or downloads a small one."
+            .to_string(),
+    }
 }
 
 /// Asks the saved server, or the one at `address`, for its models without
