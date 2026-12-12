@@ -573,6 +573,16 @@
       </section>
 
       <section class="tab-panel" id="tab_privacy" role="tabpanel" aria-labelledby="tab_button_privacy" tabindex="0" hidden>
+        <fieldset id="trust_box">
+          <legend>What the bot did and knows</legend>
+          <p class="hint">
+            Everything AlwaysBot did on your behalf, and everything it remembers about you. You can also ask
+            "what have you done today?" or "what do you know about me?".
+          </p>
+          <button id="trust_activity" type="button" class="secondary">What I did…</button>
+          <button id="trust_known" type="button" class="secondary">What I know about you…</button>
+          <p id="trust_said" class="hint" role="status" hidden></p>
+        </fieldset>
         <fieldset id="tools_box">
           <legend>Tools</legend>
           <div id="permissions_row">
