@@ -68,7 +68,7 @@ anywhere.
 </p>
 <p align="center"><sub>The three characters that come with it, dancing. <a href="https://docs.alwaysbot.org/pet-mode/#characters">Pick one, or make your own</a>.</sub></p>
 
-> **Status: beta (0.4.0-beta.3), Linux, plus an experimental Mac test build.** Text chat, the brains,
+> **Status: beta (0.4.0-beta.3), for Linux and Mac (the Mac app is experimental).** Text chat, the brains,
 > memory, do-not-disturb, the desktop face and pet mode work today. Voice
 > and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
