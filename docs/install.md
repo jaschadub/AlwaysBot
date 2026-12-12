@@ -1,7 +1,63 @@
 # Install
 
-AlwaysBot runs on Linux (64-bit x86) for now. Install a ready-built package,
+AlwaysBot runs on Linux (64-bit x86) for now. Run the
+[install script](#install-script), install a ready-built package yourself,
 or build it from source.
+
+## Install script
+
+`install.sh` does the steps on this page for you. It finds the newest
+release (betas included), picks the right file (the .deb on Debian and
+Ubuntu, the .rpm on Fedora and openSUSE, the AppImage on other
+distributions, the experimental .dmg on an Apple silicon Mac), checks it
+against the release's `SHA256SUMS` and, when
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
+installed, the signature on `SHA256SUMS` (see
+[Checking a download](#checking-a-download)). A mismatch stops it before
+anything is installed. Then it asks, one question each, about the optional
+parts: gtk-layer-shell for [pet mode](pet-mode.md) on Wayland, the speech
+recognition model, Piper and its voice, and Ollama with a model picked by
+your computer's memory. It ends with `alwaysbot doctor`.
+
+It says what each `sudo` is for before asking for your password, and it
+explains every step in comments. Read it before you run it:
+
+```sh
+curl -fsSLO https://alwaysbot.org/install.sh
+less install.sh
+bash install.sh
+```
+
+When you already trust it, the same in one line:
+
+```sh
+curl -fsSL https://alwaysbot.org/install.sh | bash
+```
+
+Options go after `bash install.sh`, or after `bash -s --` in the
+one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-run`):
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Shows every step and command, changes nothing. |
+| `--yes` | Asks nothing: installs the app and every optional part not turned off below. |
+| `--no-ollama` | Skips Ollama and the model. |
+| `--no-voice` | Skips the speech recognition model and Piper. |
+| `--no-layer-shell` | Skips gtk-layer-shell. |
+| `--release TAG` | Installs that release (such as `v0.4.0-beta.3`) instead of the newest. |
+| `--format FORMAT` | `deb`, `rpm`, `appimage` or `tarball` instead of the automatic pick (Linux). |
+| `--require-signature` | Stops when cosign is not installed, instead of going on the checksum alone. |
+
+With no terminal to ask on (the one-line form inside another script),
+every optional part counts as a no unless `--yes` is given. Ollama's own
+installer comes from ollama.com and uses `sudo` itself; the script says
+so before running it. Installing Piper runs `pipx ensurepath`, which puts
+`~/.local/bin` on your `PATH`.
+
+The script is written for bash, including the bash 3.2 that comes with
+macOS, and needs `curl` and `sha256sum` (or `shasum`). The same file is
+in the repository as
+[`install.sh`](https://github.com/jaschadub/AlwaysBot/blob/main/install.sh).
 
 ## Packages
 

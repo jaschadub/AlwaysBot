@@ -76,7 +76,19 @@ anywhere.
 
 ## Quick start
 
-Install the package for your distribution from the
+The install script picks the right package for your system, checks its
+checksum and signature, asks before each optional part (a local model,
+a voice, pet mode on Wayland) and ends with `alwaysbot doctor`. Read it
+first, then run it:
+
+```sh
+curl -fsSLO https://alwaysbot.org/install.sh
+less install.sh
+bash install.sh             # --dry-run shows what it would do
+```
+
+See [the install script](https://docs.alwaysbot.org/install/#install-script)
+for its options and the one-line form. Or install the package for your distribution yourself from the
 [latest release](https://github.com/jaschadub/AlwaysBot/releases) (signed;
 see [Install](https://docs.alwaysbot.org/install/) for .rpm, AppImage, checking signatures and
 building from source). On Ubuntu, with a local model from
@@ -122,7 +134,7 @@ with search (the same pages are in `docs/` in this repository):
 
 | | |
 |---|---|
-| [Install](https://docs.alwaysbot.org/install/) | Packages, signature checks, building from source |
+| [Install](https://docs.alwaysbot.org/install/) | Install script, packages, signature checks, building from source |
 | [Running fully local](https://docs.alwaysbot.org/local/) | What runs where; a setup where nothing leaves your machine |
 | [Voice](https://docs.alwaysbot.org/voice/) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](https://docs.alwaysbot.org/brains/) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex and Cursor |
