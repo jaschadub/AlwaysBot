@@ -229,7 +229,8 @@ pub fn check_loopback(address: &str) -> Result<Url> {
 /// Text from another program, made safe to show and to put in a manifest:
 /// control characters dropped, white space folded, length capped.
 pub fn clean(text: &str, max: usize) -> String {
-    let folded = text
+    // Escape sequences go whole first, so no `[31m` is left behind.
+    let folded = alwaysbot_core::text::clean_controls(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect::<String>()
@@ -533,6 +534,36 @@ impl<W: Write> Transport for LineTransport<W> {
     fn notify(&mut self, message: &Value) -> Result<()> {
         self.write(message)
     }
+}
+
+/// Whether `program`, the first word of a server's command, can be started:
+/// a file at that path (a relative one counts from the home folder, where
+/// servers are started), or a program found on `PATH`.
+pub fn program_found(program: &str) -> bool {
+    let path = std::path::Path::new(program);
+    if program.is_empty() {
+        return false;
+    }
+    if path.components().count() > 1 || path.is_absolute() {
+        if path.is_absolute() {
+            return path.is_file();
+        }
+        return std::env::var_os("HOME")
+            .map(std::path::PathBuf::from)
+            .is_some_and(|home| home.join(path).is_file());
+    }
+    let suffixes: &[&str] = if cfg!(windows) {
+        &["", ".exe", ".cmd", ".bat", ".com"]
+    } else {
+        &[""]
+    };
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| {
+            suffixes
+                .iter()
+                .any(|suffix| dir.join(format!("{program}{suffix}")).is_file())
+        })
+    })
 }
 
 /// A server AlwaysBot starts, talking over its standard input and output.

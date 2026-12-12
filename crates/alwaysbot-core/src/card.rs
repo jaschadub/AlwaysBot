@@ -186,7 +186,7 @@ impl Card {
 
 /// Printable text on one line, cut to `max` characters.
 pub fn plain(text: &str, max: usize) -> String {
-    let flat: String = text
+    let flat: String = crate::text::clean_controls(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();

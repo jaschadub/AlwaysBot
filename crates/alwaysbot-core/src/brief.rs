@@ -1184,6 +1184,7 @@ pub fn tool_text(text: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
     let mut total = 0;
     let mut cut = false;
+    let text = crate::text::clean_controls(text);
     for line in text.lines() {
         let line: String = line
             .chars()
@@ -1216,19 +1217,53 @@ pub fn tool_text(text: &str) -> String {
 enum Point {
     At(NaiveDateTime),
     Day(NaiveDate),
+    /// A time with no date, such as "09:30" or "3 PM": today.
+    Time(NaiveTime),
 }
 
 impl Point {
-    fn date(self) -> NaiveDate {
+    /// The point on `day` when it has no date of its own.
+    fn on(self, day: NaiveDate) -> Point {
         match self {
-            Point::At(at) => at.date(),
-            Point::Day(day) => day,
+            Point::Time(time) => Point::At(day.and_time(time)),
+            other => other,
+        }
+    }
+
+    fn date(self) -> Option<NaiveDate> {
+        match self {
+            Point::At(at) => Some(at.date()),
+            Point::Day(day) => Some(day),
+            Point::Time(_) => None,
         }
     }
 }
 
-/// "2026-12-10T09:30:00+01:00", "2026-12-10T09:30", "2026-12-10" or
-/// `{"dateTime": ...}` / `{"date": ...}`, on the clock of `zone`.
+/// A time of day as people write it: "09:30", "9:30:00", "9:30 AM",
+/// "3pm".
+fn time_of_day(text: &str) -> Option<NaiveTime> {
+    let text = text.trim();
+    for format in ["%H:%M", "%H:%M:%S"] {
+        if let Ok(time) = NaiveTime::parse_from_str(text, format) {
+            return Some(time);
+        }
+    }
+    let upper = text.to_ascii_uppercase().replace('.', "");
+    let half = ["AM", "PM"]
+        .into_iter()
+        .find(|half| upper.ends_with(half))?;
+    let number = upper[..upper.len() - half.len()].trim();
+    let number = if number.contains(':') {
+        number.to_string()
+    } else {
+        format!("{number}:00")
+    };
+    NaiveTime::parse_from_str(&format!("{number} {half}"), "%I:%M %p").ok()
+}
+
+/// "2026-12-10T09:30:00+01:00", "2026-12-10T09:30", "2026-12-10", a time
+/// of day alone ("09:30", "3 PM") or `{"dateTime": ...}` / `{"date": ...}`,
+/// on the clock of `zone`.
 fn point<Tz: TimeZone>(value: Option<&Value>, zone: &Tz) -> Option<Point> {
     let value = value?;
     if value.is_object() {
@@ -1252,13 +1287,23 @@ fn point<Tz: TimeZone>(value: Option<&Value>, zone: &Tz) -> Option<Point> {
             return Some(Point::At(at));
         }
     }
-    NaiveDate::parse_from_str(text, "%Y-%m-%d")
-        .ok()
-        .map(Point::Day)
+    if let Ok(day) = NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+        return Some(Point::Day(day));
+    }
+    time_of_day(text).map(Point::Time)
 }
 
-const START_KEYS: [&str; 5] = ["start", "startTime", "start_time", "starts", "begin"];
-const END_KEYS: [&str; 4] = ["end", "endTime", "end_time", "ends"];
+const START_KEYS: [&str; 8] = [
+    "start",
+    "startTime",
+    "start_time",
+    "starts",
+    "begin",
+    "time",
+    "when",
+    "at",
+];
+const END_KEYS: [&str; 5] = ["end", "endTime", "end_time", "ends", "until"];
 
 /// Today's events in a calendar tool's JSON, if it has a list of events
 /// with start times. Events on other days are left out; one that started
@@ -1276,8 +1321,8 @@ fn events_in<Tz: TimeZone>(answer: &Value, day: NaiveDate, zone: &Tz) -> Option<
         if status.is_some_and(|s| s.eq_ignore_ascii_case("cancelled")) {
             continue;
         }
-        let end = point(first_of(event, &END_KEYS), zone);
-        let (start, end) = match start {
+        let end = point(first_of(event, &END_KEYS), zone).map(|end| end.on(day));
+        let (start, end) = match start.on(day) {
             Point::At(at) if at.date() == day => (
                 Some(at.time()),
                 match end {
@@ -1287,7 +1332,7 @@ fn events_in<Tz: TimeZone>(answer: &Value, day: NaiveDate, zone: &Tz) -> Option<
             ),
             Point::Day(d) if d == day => (None, None),
             // Started on an earlier day: all day if it is still going.
-            earlier if earlier.date() < day => match end {
+            earlier if earlier.date().is_some_and(|d| d < day) => match end {
                 Some(Point::Day(end)) if end > day => (None, None),
                 Some(Point::At(end)) if end.date() >= day => (None, None),
                 _ => continue,
@@ -1846,6 +1891,56 @@ mod tests {
         );
         let empty = calendar_answer(&text_result(r#"{"events": []}"#), day, &zone).unwrap();
         assert_eq!(empty, Found::Known(vec![]));
+    }
+
+    #[test]
+    fn calendar_events_with_bare_times_become_lines() {
+        let zone = FixedOffset::east_opt(0).unwrap();
+        let day = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let said =
+            r#"[{"title": "Stand-up", "start": "09:30"}, {"title": "Dentist", "start": "15:00"}]"#;
+        let found = calendar_answer(&text_result(said), day, &zone).unwrap();
+        let Found::Known(events) = &found else {
+            panic!("recognized: {found:?}");
+        };
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].start, NaiveTime::from_hms_opt(9, 30, 0));
+        assert_eq!(events[1].start, NaiveTime::from_hms_opt(15, 0, 0));
+
+        let mut gathered = Gathered::nothing();
+        gathered.calendar = Got::Read(found);
+        let brief = compose(&gathered, at("2026-12-10", "08:00"));
+        assert!(!brief.sheet.contains("```"), "{}", brief.sheet);
+        assert!(!brief.sheet.contains("\"title\""), "{}", brief.sheet);
+        assert!(brief.sheet.contains("Stand-up"), "{}", brief.sheet);
+        assert!(brief.sheet.contains("Dentist"), "{}", brief.sheet);
+        assert!(!brief.spoken.contains("on the sheet"), "{}", brief.spoken);
+        assert!(brief.spoken.contains("Two meetings"), "{}", brief.spoken);
+
+        // Other ways to write the time, and Google's nested start.
+        let said = r#"{"items": [
+            {"summary": "Lunch", "time": "12:15 PM", "end": "1pm"},
+            {"subject": "Call", "when": "4:05pm"},
+            {"name": "Review", "start": {"dateTime": "2026-12-10T10:00:00Z"}},
+            {"title": "Gym", "begin": "07:00:00"}
+        ]}"#;
+        let Found::Known(events) = calendar_answer(&text_result(said), day, &zone).unwrap() else {
+            panic!("recognized");
+        };
+        let lines: Vec<(&str, Option<NaiveTime>)> =
+            events.iter().map(|e| (e.title.as_str(), e.start)).collect();
+        assert_eq!(
+            lines,
+            [
+                ("Gym", NaiveTime::from_hms_opt(7, 0, 0)),
+                ("Review", NaiveTime::from_hms_opt(10, 0, 0)),
+                ("Lunch", NaiveTime::from_hms_opt(12, 15, 0)),
+                ("Call", NaiveTime::from_hms_opt(16, 5, 0)),
+            ]
+        );
+        assert_eq!(events[2].end, NaiveTime::from_hms_opt(13, 0, 0));
+        assert_eq!(time_of_day("noon"), None);
+        assert_eq!(time_of_day("25:00"), None);
     }
 
     #[test]

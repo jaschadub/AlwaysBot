@@ -1257,7 +1257,7 @@ fn notes_command(paths: &Paths, mut config: Config, action: NotesAction) -> Resu
     Ok(())
 }
 
-fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
+async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
     let mut changed_model = None;
     match action {
         BrainAction::Show => {}
@@ -1367,14 +1367,8 @@ fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result<()> {
                 "Your server: {} answers with {}",
                 brain.server.base_url, brain.server.model
             );
-            if brain.local_reach() == alwaysbot_core::reach::Reach::ThisComputer {
-                println!(
-                    "When it is away: {} on this computer stands in",
-                    brain.direct.model
-                );
-            } else {
-                println!("When it is away: nothing on this computer stands in");
-            }
+            let standby = alwaysbot_brain::myserver::standing_in(&brain.direct).await;
+            println!("{}", server::away_line(standby.as_deref()));
         }
         _ => {}
     }
@@ -1435,9 +1429,12 @@ fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<
             }
             for tool in tools {
                 let asks = if tool.asks { "\n  asks you first" } else { "" };
+                // A manifest may hold text from another program.
                 println!(
                     "{}\n  {}\n  reaches: {}{asks}",
-                    tool.name, tool.description, tool.reach
+                    term::clean(&tool.name),
+                    term::clean(&tool.description),
+                    term::clean(&tool.reach)
                 );
             }
             println!(
@@ -1767,7 +1764,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
-        Command::Brain { action } => brain(&paths, config, action)?,
+        Command::Brain { action } => brain(&paths, config, action).await?,
         Command::Server { action } => match action {
             ServerAction::Use {
                 address,

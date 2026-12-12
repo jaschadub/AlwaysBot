@@ -123,7 +123,28 @@ How a tool is called for the brief:
 recognizes (a list of events with a title or summary and a start time; a
 list of messages with a sender or subject, or an unread count), it counts
 and lists them as above: "Three meetings, first at 9:30", "5 unread
-emails, one from Dana". Messages marked as read are left out. Otherwise
+emails, one from Dana". Messages marked as read are left out.
+
+For the calendar, the list is the answer itself or the one under
+`events`, `items`, `value`, `data` or `results`, and each event is read
+from these fields:
+
+| What | Fields, the first one found |
+|---|---|
+| Title | `title`, `summary`, `subject`, `name` |
+| Start | `start`, `startTime`, `start_time`, `starts`, `begin`, `time`, `when`, `at` |
+| End (optional) | `end`, `endTime`, `end_time`, `ends`, `until` |
+| Place (optional) | `location` (text, or an object with `displayName` or `name`) |
+
+A start or end can be a date and time (`2026-12-10T09:30:00+01:00`,
+`2026-12-10 09:30`), a date alone for an all-day event (`2026-12-10`), a
+time alone, meaning today (`09:30`, `9:30 AM`, `3pm`), or an object
+holding one under `dateTime` or `date`, as Google Calendar and Microsoft
+Graph write it. Events on other days and ones whose `status` is
+`cancelled` are left out. So
+`[{"title": "Stand-up", "start": "09:30"}, {"title": "Dentist", "start": "15:00"}]`
+is listed as two lines, "9:30 AM Stand-up" and "3:00 PM Dentist", and
+said as "Two meetings, first at 9:30." Otherwise
 the tool's text goes on the Info Sheet under **Calendar** or **Mail**,
 trimmed to 40 lines and 3,000 characters, as plain text: it cannot make
 headings, emphasis or links of its own, and the spoken line only says
