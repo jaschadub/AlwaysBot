@@ -4,7 +4,7 @@ These are plans, not promises: the order may change, and some ideas may
 change shape once they meet real desktops. Ideas and reports are welcome as
 [issues](https://github.com/jaschadub/AlwaysBot/issues).
 
-## The goal for the next release
+## The everyday workflow
 
 One everyday workflow, start to finish, on a fresh Ubuntu install with
 Hyprland:
@@ -16,8 +16,8 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it is now built. What is left before the release is trying
-it end to end on real desktops, along with the rest of the list below.
+Every step of it comes with 0.4.0-beta.3. What is left is trying it end
+to end on more real desktops, and the rest of the list below.
 
 ## New in 0.4.0-beta.3
 
@@ -30,7 +30,8 @@ from main.
   and reminders that wait while a full-screen window is up
   ([Pet mode](pet-mode.md)).
 - "Take a note: ...", "save this as a note" and "mute until 3", understood
-  without a model in the desktop app ([Pet mode](pet-mode.md)).
+  without a model in the desktop app, and "take a note" and "mute until 3"
+  in the terminal too ([Pet mode](pet-mode.md)).
 - A [morning brief](brief.md), off until you turn it on.
 - Web search and a page reader for the `symbiont` brain, with SearXNG,
   Brave, Tavily, Ollama web search or Claude Code as the provider
@@ -108,8 +109,9 @@ from main.
 
 ### Jobs that work without a model, everywhere
 
-Reminders, notes and "mute until 3" work without a model in the desktop
-app. Still to come: the same in `alwaysbot chat` and the terminal face.
+Notes and "mute until 3" work without a model in the desktop app and the
+terminal. Still to come: reminders in `alwaysbot chat` and the terminal
+face, which today say they cannot set one there.
 
 ### The rest of the setup in the app
 
@@ -120,8 +122,8 @@ server yet either.
 ### A browser, opt-in
 
 Web search and the page reader are built for the `symbiont` brain. Some
-pages need JavaScript, though, and some jobs mean doing things on a site rather than reading it. For those, a headless
-browser could run inside the sandbox with its own empty profile, read-only
+pages need JavaScript, though, and some jobs mean doing things on a site
+rather than reading it. For those, a headless browser could run inside the sandbox with its own empty profile, read-only
 at first, and asking first before each use. It is not the default
 because it is slow, small local models are unreliable at driving it, and
 page text can try to steer the bot. It would never use your own browser
