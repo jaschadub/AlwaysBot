@@ -120,6 +120,12 @@ jobs:
             --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
             -- --locked
 
+      # Without this entitlement macOS denies the microphone without asking.
+      - name: Check that the app may ask for the microphone
+        run: |
+          codesign -d --entitlements - --xml target/release/bundle/macos/AlwaysBot.app > entitlements.xml
+          grep -q com.apple.security.device.audio-input entitlements.xml
+
       - name: Collect the disk image
         run: |
           mkdir macdist
