@@ -13,6 +13,9 @@
 //! (`pw-dump`, as for calls), counted only when the program is a known
 //! player or the stream says it carries music or a film.
 //!
+//! On a Mac (macOS 14 or newer) Core Audio says which programs play sound;
+//! only known players count, by their bundle id (see [`MAC_PLAYERS`]).
+//!
 //! Telling music from video is a guess: see [`kind_of`]. [`MediaWatch`]
 //! turns looks into music and video that start and stop, so a short sound
 //! or the gap between two songs changes nothing.
@@ -506,13 +509,154 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::*;
+
+    pub fn probe(ignore: &Ignore) -> Probe {
+        match alwaysbot_layer::macos::audio_processes() {
+            Ok(found) => {
+                let own = i32::try_from(std::process::id()).unwrap_or(-1);
+                let bundles = found
+                    .into_iter()
+                    .filter(|p| p.playing && p.pid != own)
+                    .filter_map(|p| p.bundle);
+                Probe::Seen(from_mac_bundles(bundles, ignore))
+            }
+            Err(e) => Probe::Unavailable(e),
+        }
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::*;
 
     pub fn probe(_ignore: &Ignore) -> Probe {
-        Probe::Unavailable("music and video are only noticed on Linux so far".to_string())
+        Probe::Unavailable("music and video are only noticed on Linux and macOS so far".to_string())
     }
+}
+
+/// Mac apps that play, by the start of their bundle id: the program's
+/// short name and what it mostly plays. A browser cannot say which page
+/// plays on a Mac, so it counts as video, as a browser tab that is not a
+/// music site does elsewhere. Safari plays through WebKit's own process.
+const MAC_PLAYERS: &[(&str, &str, Kind, &str)] = &[
+    (
+        "com.spotify.client",
+        "spotify",
+        Kind::Music,
+        "a music player",
+    ),
+    ("com.apple.music", "music", Kind::Music, "a music player"),
+    (
+        "com.apple.podcasts",
+        "podcasts",
+        Kind::Music,
+        "a music player",
+    ),
+    ("com.tidal.desktop", "tidal", Kind::Music, "a music player"),
+    ("com.deezer", "deezer", Kind::Music, "a music player"),
+    (
+        "com.amazon.music",
+        "amazon music",
+        Kind::Music,
+        "a music player",
+    ),
+    ("com.apple.tv", "tv", Kind::Video, "a video player"),
+    (
+        "com.apple.quicktimeplayerx",
+        "quicktime",
+        Kind::Video,
+        "a video player",
+    ),
+    ("org.videolan.vlc", "vlc", Kind::Video, "a video player"),
+    ("io.mpv", "mpv", Kind::Video, "a video player"),
+    ("com.colliderli.iina", "iina", Kind::Video, "a video player"),
+    ("tv.plex", "plex", Kind::Video, "a video player"),
+    ("org.xbmc.kodi", "kodi", Kind::Video, "a video player"),
+    (
+        "com.google.chrome",
+        "chrome",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "org.mozilla.firefox",
+        "firefox",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "com.brave.browser",
+        "brave",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "com.microsoft.edgemac",
+        "edge",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "company.thebrowser.browser",
+        "arc",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "com.vivaldi.vivaldi",
+        "vivaldi",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "com.operasoftware.opera",
+        "opera",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "com.apple.safari",
+        "safari",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+    (
+        "com.apple.webkit",
+        "safari",
+        Kind::Video,
+        "a browser, which cannot say what plays",
+    ),
+];
+
+/// What plays, from the bundle ids of the Mac programs that play sound.
+/// Programs that are not known players are left out, as on Linux.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn from_mac_bundles(bundles: impl IntoIterator<Item = String>, ignore: &Ignore) -> Vec<Playing> {
+    let mut found: Vec<Playing> = Vec::new();
+    for bundle in bundles {
+        let lower = bundle.to_lowercase();
+        let Some(&(_, program, kind, because)) = MAC_PLAYERS
+            .iter()
+            .find(|(prefix, ..)| lower.starts_with(prefix))
+        else {
+            continue;
+        };
+        if ignore.skips(program) || ignore.skips(&lower) {
+            continue;
+        }
+        let playing = Playing {
+            program: program.to_string(),
+            kind,
+            because,
+        };
+        if !found.contains(&playing) {
+            found.push(playing);
+        }
+    }
+    found
 }
 
 /// Music and video playing, as the bot acts on them.
@@ -630,6 +774,30 @@ pub fn describe(found: &[Playing]) -> String {
         .map(|p| format!("{} ({}: {})", p.program, p.kind.as_str(), p.because))
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+#[cfg(test)]
+mod mac_tests {
+    use super::*;
+
+    #[test]
+    fn mac_players_by_bundle_id() {
+        let found = from_mac_bundles(
+            [
+                "com.spotify.client".to_string(),
+                "com.google.Chrome.helper".to_string(),
+                "com.apple.WebKit.GPU".to_string(),
+                "com.example.chat".to_string(),
+                "com.spotify.client".to_string(),
+            ],
+            &Ignore::new(&["chrome".to_string()]),
+        );
+        let names: Vec<(&str, Kind)> = found.iter().map(|p| (p.program.as_str(), p.kind)).collect();
+        assert_eq!(
+            names,
+            vec![("spotify", Kind::Music), ("safari", Kind::Video)]
+        );
+    }
 }
 
 #[cfg(test)]

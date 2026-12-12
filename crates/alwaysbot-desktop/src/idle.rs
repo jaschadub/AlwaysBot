@@ -2,7 +2,8 @@
 //! its big stunts for a desktop nobody is using. The desktop says so in
 //! its own way: on Wayland the compositor sends idle notices
 //! (ext-idle-notify), on X11 the screen saver extension counts the time
-//! since the last input. Neither hands over a single key or pointer
+//! since the last input, and on a Mac the window server does the same.
+//! None hands over a single key or pointer
 //! position: only "idle" or "active". Where neither is there, nothing is
 //! known and the pet carries on as it always did.
 
@@ -51,6 +52,7 @@ impl Watch {
             .store(if idle { IDLE } else { ACTIVE }, Ordering::Relaxed);
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn forget(&self) {
         self.0.store(UNKNOWN, Ordering::Relaxed);
     }
@@ -69,7 +71,17 @@ fn listen(on_wayland: bool, watch: &Watch) {
     watch.forget();
 }
 
-#[cfg(not(target_os = "linux"))]
+/// On a Mac the window server tells how long ago the last input came.
+#[cfg(target_os = "macos")]
+fn listen(_on_wayland: bool, watch: &Watch) {
+    loop {
+        let away = alwaysbot_layer::macos::seconds_since_input();
+        watch.set(away >= IDLE_AFTER.as_secs_f64());
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn listen(_on_wayland: bool, _watch: &Watch) {}
 
 #[cfg(target_os = "linux")]

@@ -7,6 +7,10 @@
 //! (Sway) to their configuration, or runs a helper such as `dex -a` or
 //! uwsm's autostart.
 //!
+//! On a Mac the entry is a LaunchAgent instead
+//! (`~/Library/LaunchAgents/org.alwaysbot.desktop.plist`), which launchd
+//! starts at login.
+//!
 //! The entry carries a mark of its own, so only a file AlwaysBot wrote is
 //! ever replaced or removed; a file the user made by hand is left alone.
 
@@ -15,7 +19,10 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 /// The entry's file name inside the autostart folder.
+#[cfg(not(target_os = "macos"))]
 pub const FILE_NAME: &str = "alwaysbot.desktop";
+#[cfg(target_os = "macos")]
+pub const FILE_NAME: &str = "org.alwaysbot.desktop.plist";
 /// The desktop program's name as installed by the packages.
 pub const DESKTOP_PROGRAM: &str = "alwaysbot-desktop";
 /// The line that marks an entry AlwaysBot wrote.
@@ -52,10 +59,10 @@ pub fn folder_from(config_home: Option<&str>, home: Option<&Path>) -> Option<Pat
 }
 
 /// Why start at login is not offered on this system, when it is not.
-/// Only Linux desktops read XDG autostart entries; a Mac needs a
-/// LaunchAgent instead (not built yet).
+/// Linux desktops read XDG autostart entries and a Mac LaunchAgents.
 pub fn unsupported() -> Option<&'static str> {
-    (!cfg!(target_os = "linux")).then_some("start at login works on Linux only for now")
+    (!cfg!(any(target_os = "linux", target_os = "macos")))
+        .then_some("start at login works on Linux and macOS only for now")
 }
 
 /// The autostart folder for this user, from the environment. `None` on
@@ -64,10 +71,13 @@ pub fn folder() -> Option<PathBuf> {
     if unsupported().is_some() {
         return None;
     }
-    let config_home = std::env::var("XDG_CONFIG_HOME").ok();
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .filter(|home| home.is_absolute());
+    if cfg!(target_os = "macos") {
+        return home.map(|home| home.join("Library").join("LaunchAgents"));
+    }
+    let config_home = std::env::var("XDG_CONFIG_HOME").ok();
     folder_from(config_home.as_deref(), home.as_deref())
 }
 
@@ -114,6 +124,7 @@ pub fn program_for(exe: &Path) -> PathBuf {
 
 /// One argument of an `Exec` line, quoted as the desktop entry
 /// specification asks, with the string escape for backslashes applied.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn exec_argument(arg: &str) -> Result<String, String> {
     if arg.is_empty() || arg.chars().any(char::is_control) {
         return Err(format!(
@@ -141,7 +152,50 @@ fn exec_argument(arg: &str) -> Result<String, String> {
     Ok(quoted)
 }
 
+/// The entry's text for starting `program`: a LaunchAgent on a Mac.
+#[cfg(target_os = "macos")]
+pub fn entry(program: &Path) -> Result<String, String> {
+    launch_agent(program)
+}
+
+/// A LaunchAgent that starts `program` at login. Its mark and the program
+/// are also kept in comments, so [`status`] reads it like a desktop entry.
+pub fn launch_agent(program: &Path) -> Result<String, String> {
+    let path = program.to_string_lossy();
+    if path.is_empty() || path.chars().any(char::is_control) || path.contains("--") {
+        return Err(format!(
+            "the program's path {path:?} cannot go in a LaunchAgent"
+        ));
+    }
+    let xml = path
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    Ok(format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <!-- {MARK} -->\n\
+         <!-- Exec={path} -->\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n\
+         <key>Label</key>\n\
+         <string>org.alwaysbot.desktop</string>\n\
+         <key>ProgramArguments</key>\n\
+         <array>\n\
+         <string>{xml}</string>\n\
+         </array>\n\
+         <key>RunAtLoad</key>\n\
+         <true/>\n\
+         <key>ProcessType</key>\n\
+         <string>Interactive</string>\n\
+         </dict>\n\
+         </plist>\n"
+    ))
+}
+
 /// The entry's text for starting `program`.
+#[cfg(not(target_os = "macos"))]
 pub fn entry(program: &Path) -> Result<String, String> {
     let exec = exec_argument(&program.to_string_lossy())?;
     Ok(format!(
@@ -161,7 +215,16 @@ pub fn status(folder: &Path) -> Status {
     let Ok(text) = fs::read_to_string(folder.join(FILE_NAME)) else {
         return Status::Off;
     };
-    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    // A LaunchAgent keeps its mark and program in comments.
+    let lines: Vec<&str> = text
+        .lines()
+        .map(|line| {
+            let line = line.trim();
+            line.strip_prefix("<!-- ")
+                .and_then(|l| l.strip_suffix(" -->"))
+                .unwrap_or(line)
+        })
+        .collect();
     let hidden = lines.contains(&"Hidden=true");
     if !lines.contains(&MARK) || hidden {
         return Status::Other;
@@ -220,6 +283,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_launch_agent_is_read_back_as_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = Path::new("/Applications/AlwaysBot.app/Contents/MacOS/alwaysbot-desktop");
+        let text = launch_agent(program).unwrap();
+        assert!(text.contains("<key>RunAtLoad</key>"));
+        fs::write(dir.path().join(FILE_NAME), text).unwrap();
+        assert_eq!(
+            status(dir.path()),
+            Status::On {
+                exec: program.to_string_lossy().into_owned()
+            }
+        );
+        assert!(launch_agent(Path::new("/a--b")).is_err());
+        assert!(launch_agent(Path::new("/a/b&c"))
+            .unwrap()
+            .contains("/a/b&amp;c"));
+    }
+
+    #[test]
     fn the_folder_follows_xdg_config_home() {
         let home = Path::new("/home/pat");
         assert_eq!(
@@ -250,6 +332,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "macos"))]
     fn the_entry_quotes_paths_as_the_specification_asks() {
         let text = entry(Path::new("alwaysbot-desktop")).unwrap();
         assert!(text.starts_with("[Desktop Entry]\nType=Application\n"));

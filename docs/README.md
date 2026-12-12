@@ -19,6 +19,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Pet mode](pet-mode.md) | The face roaming your screen, characters, making your own |
 | [Character store](https://characters.alwaysbot.org/) | More characters, made by other people, to browse and watch move |
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |
+| [macOS](macos.md) | Mac support in progress: what works so far, trying the test build, building from source |
 | [Permissions](permissions.md) | The open, ask and locked presets, asking first, approvals |
 | [Clipboard, screen and notifications](context.md) | Help with what you copied, questions about your screen, noticing notifications |
 | [Morning brief](brief.md) | One short spoken line about your day, with the details on a card |

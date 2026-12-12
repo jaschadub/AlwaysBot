@@ -110,6 +110,7 @@ name = "alwaysbot-audio"
 version = "0.4.0-beta.2"
 dependencies = [
  "alwaysbot-core",
+ "alwaysbot-layer",
  "cpal",
  "earshot",
  "gag",
@@ -199,6 +200,9 @@ version = "0.4.0-beta.2"
 dependencies = [
  "gtk",
  "libloading 0.8.9",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]

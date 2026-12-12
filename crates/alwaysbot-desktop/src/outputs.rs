@@ -16,7 +16,6 @@
 
 use std::path::PathBuf;
 use std::sync::mpsc::Sender;
-use std::time::Duration;
 
 use alwaysbot_core::placement::{MonitorChoice, WorkspaceChoice};
 use serde_json::Value;
@@ -145,7 +144,7 @@ pub fn listen<T: Send + 'static>(socket: PathBuf, sender: Sender<T>, wrap: fn(Ev
                 }
             }
         }
-        std::thread::sleep(Duration::from_secs(2));
+        std::thread::sleep(std::time::Duration::from_secs(2));
     });
 }
 

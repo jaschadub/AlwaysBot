@@ -11,6 +11,7 @@ mod face_size;
 mod icon;
 mod idle;
 mod mictest;
+mod native;
 mod notices;
 mod outputs;
 mod peek;
@@ -449,34 +450,17 @@ fn set_click_areas(
 /// Lets clicks reach the window only in these rectangles (x, y, width,
 /// height in window pixels); none means everywhere.
 fn shape_input(window: &WebviewWindow, areas: Vec<[f64; 4]>) -> Result<(), String> {
-    use gtk::cairo::{RectangleInt, Region};
-    use gtk::prelude::WidgetExt;
-
-    let target = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let Ok(gtk_window) = target.gtk_window() else {
-                return;
-            };
-            if areas.is_empty() {
-                gtk_window.input_shape_combine_region(None);
-                return;
-            }
-            let rectangles: Vec<RectangleInt> = areas
-                .iter()
-                .map(|&[x, y, width, height]| {
-                    RectangleInt::new(
-                        x.floor() as i32,
-                        y.floor() as i32,
-                        width.ceil() as i32 + 1,
-                        height.ceil() as i32 + 1,
-                    )
-                })
-                .collect();
-            let region = Region::create_rectangles(&rectangles);
-            gtk_window.input_shape_combine_region(Some(&region));
+    let areas: Vec<Area> = areas
+        .into_iter()
+        .map(|[x, y, width, height]| Area {
+            x,
+            y,
+            width,
+            height,
         })
-        .map_err(|e| e.to_string())
+        .collect();
+    let areas = (!areas.is_empty()).then_some(areas);
+    native::set_click_areas(window, areas).map_err(|e| e.to_string())
 }
 
 /// Light or dark and the accent's tints, as the desktop and the user's
@@ -1299,6 +1283,7 @@ fn claim_or_hand_over() -> Option<instance::Running> {
 const HAND_OVER_TRIES: u32 = 20;
 
 fn main() {
+    native::adopt_login_path();
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
         Ok(Invocation::Run { voice }) => voice,
         Ok(Invocation::Help) => {
@@ -1334,6 +1319,7 @@ fn main() {
 
     let result = tauri::Builder::default()
         .setup(move |app| {
+            native::prepare_app(app);
             let paths = Paths::discover()?;
             let face_home = paths.home.clone();
             let first_run = Config::is_first_run(&paths.config());
@@ -1473,7 +1459,7 @@ fn main() {
             }
             app.manage(notices);
             let handle = app.handle().clone();
-            let desktop = theme::watch(move |theme| {
+            let desktop = theme::watch(app.handle(), move |theme| {
                 change_look(&handle, |look| look.desktop = theme);
             });
             let (choice, palette) = configured;

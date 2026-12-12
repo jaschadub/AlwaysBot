@@ -26,7 +26,6 @@ use alwaysbot_core::roam::{
 };
 use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
 use alwaysbot_core::touch::{self, Stroke};
-use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -933,14 +932,8 @@ impl Roaming {
             return;
         }
         let now = Instant::now();
-        let cpu = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|text| strain::parse_cpu(&text));
-        let memory = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|text| strain::parse_memory(&text));
-        let (Some(cpu), Some((memory, swap))) = (cpu, memory) else {
-            // Nothing to read here (not Linux): it never sweats.
+        let (Some(cpu), Some((memory, swap))) = (cpu_ticks(), memory_use()) else {
+            // Nothing to read here: it never sweats.
             return;
         };
         let before = self.cpu_before.replace((cpu, now));
@@ -1370,6 +1363,30 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
     }
 }
 
+/// The processor's busy and total time so far, from `/proc/stat` on Linux
+/// and the kernel's counters on a Mac.
+fn cpu_ticks() -> Option<(u64, u64)> {
+    #[cfg(target_os = "macos")]
+    let ticks = alwaysbot_layer::macos::cpu_ticks();
+    #[cfg(not(target_os = "macos"))]
+    let ticks = std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|text| strain::parse_cpu(&text));
+    ticks
+}
+
+/// The shares of memory and swap in use, from `/proc/meminfo` on Linux and
+/// the kernel's memory pressure figure on a Mac.
+fn memory_use() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    let used = alwaysbot_layer::macos::memory();
+    #[cfg(not(target_os = "macos"))]
+    let used = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| strain::parse_memory(&text));
+    used
+}
+
 /// Puts the pet's layer window on the GTK monitor that matches `output`,
 /// found by its place in the layout, else by its model; the desktop
 /// decides when none matches. The window is shown again there.
@@ -1393,7 +1410,7 @@ fn move_to_output(window: &WebviewWindow, output: &Output) {
     let target = window.clone();
     let output = output.clone();
     let _ = window.run_on_main_thread(move || {
-        use gtk::prelude::{MonitorExt, WidgetExt};
+        use gtk::prelude::{Cast, MonitorExt, WidgetExt};
         let Ok(gtk_window) = target.gtk_window() else {
             return;
         };
@@ -1435,61 +1452,37 @@ fn tell_app(app: &AppHandle, requests: Vec<Command>) {
 /// Moves and sizes the pet's window.
 fn place(window: &WebviewWindow, last: Option<Frame>, frame: Frame) {
     let resized = last.is_none_or(|last| (last.width, last.height) != (frame.width, frame.height));
-    if !crate::control::on_wayland() {
-        if resized {
-            let _ = crate::fix_size(window, (f64::from(frame.width), f64::from(frame.height)));
-        }
-        let _ = window.set_position(LogicalPosition::new(
-            f64::from(frame.left),
-            f64::from(frame.top),
-        ));
+    #[cfg(target_os = "linux")]
+    if crate::control::on_wayland() {
+        crate::native::place_on_layer(window, resized, frame);
         return;
     }
-    // A layer window takes the size GTK asks for, and its place from its
-    // margins.
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        use gtk::prelude::{GtkWindowExt, WidgetExt};
-        let Ok(gtk_window) = target.gtk_window() else {
-            return;
-        };
-        if resized {
-            gtk_window.set_size_request(frame.width, frame.height);
-            gtk_window.resize(frame.width, frame.height);
-        }
-        let _ = alwaysbot_layer::move_to(gtk_window.upcast_ref(), frame.left, frame.top);
-    });
+    if resized {
+        let _ = crate::fix_size(window, (f64::from(frame.width), f64::from(frame.height)));
+    }
+    let _ = window.set_position(LogicalPosition::new(
+        f64::from(frame.left),
+        f64::from(frame.top),
+    ));
 }
 
 /// Lets clicks through everywhere except where the pet and its chat are.
 fn set_shape(window: &WebviewWindow, shape: Shape) {
-    use gtk::cairo::{RectangleInt, Region};
-    use gtk::prelude::WidgetExt;
-
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        let Ok(gtk_window) = target.gtk_window() else {
-            return;
-        };
-        match shape {
-            Shape::Everything => gtk_window.input_shape_combine_region(None),
-            Shape::Only(areas) => {
-                let rectangles: Vec<RectangleInt> = areas
-                    .iter()
-                    .map(|area| {
-                        RectangleInt::new(
-                            area.x.floor() as i32,
-                            area.y.floor() as i32,
-                            area.width.ceil() as i32 + 1,
-                            area.height.ceil() as i32 + 1,
-                        )
-                    })
-                    .collect();
-                let region = Region::create_rectangles(&rectangles);
-                gtk_window.input_shape_combine_region(Some(&region));
-            }
-        }
-    });
+    let areas = match shape {
+        Shape::Everything => None,
+        Shape::Only(areas) => Some(
+            areas
+                .iter()
+                .map(|area| Area {
+                    x: area.x,
+                    y: area.y,
+                    width: area.width,
+                    height: area.height,
+                })
+                .collect(),
+        ),
+    };
+    let _ = crate::native::set_click_areas(window, areas);
 }
 
 /// The size of the screen the pet starts on, in logical pixels, and on X11
@@ -1510,10 +1503,17 @@ fn screen_of(app: &AppHandle, wayland: bool) -> Result<((f64, f64), Option<X11Sc
         f64::from(size.width) / scale,
         f64::from(size.height) / scale,
     );
+    // Room the desktop keeps at the bottom, such as a Mac's Dock: the
+    // difference between the screen and the part apps may use.
+    let work = monitor.work_area();
+    let floor_margin = (f64::from(position.y) + f64::from(size.height)
+        - (f64::from(work.position.y) + f64::from(work.size.height)))
+        / scale;
     let x11 = (!wayland).then_some(X11Screen {
         x: f64::from(position.x),
         y: f64::from(position.y),
         scale,
+        floor_margin: floor_margin.max(0.0),
     });
     Ok((logical, x11))
 }
@@ -1570,10 +1570,7 @@ pub fn open(
     window
         .run_on_main_thread(move || {
             let shown = (|| {
-                if wayland {
-                    let gtk_window = target.gtk_window().map_err(|e| e.to_string())?;
-                    alwaysbot_layer::make_layer(gtk_window.upcast_ref(), "alwaysbot-pet")?;
-                }
+                crate::native::make_overlay(&target, wayland)?;
                 target.show().map_err(|e| e.to_string())
             })();
             match shown {

@@ -1972,9 +1972,21 @@ fn every_device_name(out: &mut String) {
     }
 }
 
+/// On a Mac the lists above already hold every device Core Audio offers,
+/// by the names people know; asking Core Audio a second time right away
+/// could come back empty.
+#[cfg(target_os = "macos")]
+fn every_device_name(out: &mut String) {
+    use std::fmt::Write as _;
+    let _ = writeln!(
+        out,
+        "\nOn a Mac the lists above already show every microphone and speaker."
+    );
+}
+
 /// What `devices --all` adds elsewhere: every device name the system's
 /// sound layer offers.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn every_device_name(out: &mut String) {
     use std::fmt::Write as _;
     for (heading, names) in [
