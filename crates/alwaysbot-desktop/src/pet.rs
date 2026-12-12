@@ -356,6 +356,8 @@ pub enum Input {
         /// Anything plays at all, whatever the pet is set to do about it:
         /// no big stunts then.
         playing: bool,
+        /// The bot waits for the user's yes or no: the pet stays put.
+        asking: bool,
     },
 }
 
@@ -468,6 +470,8 @@ struct Roaming {
     resizing: bool,
     asleep: bool,
     busy: bool,
+    /// The bot asks the user's permission and waits for the answer.
+    asking: bool,
     trick: Option<&'static str>,
     /// Music and a video playing, as the pet should act on them.
     media: (bool, bool),
@@ -533,7 +537,7 @@ struct Roaming {
 
 impl Roaming {
     fn mind(&self) -> Mind {
-        if self.chat || self.busy || self.catching {
+        if self.chat || self.busy || self.catching || self.asking {
             Mind::Attending
         } else if self.asleep && !self.media.0 {
             // Music wakes the pet up to dance, though the bot dozes on.
@@ -814,8 +818,15 @@ impl Roaming {
                 music,
                 video,
                 playing,
+                asking,
             } => {
                 self.playing = playing;
+                if asking != self.asking {
+                    self.asking = asking;
+                    if let Some(pet) = &mut self.pet {
+                        pet.set_asking(asking);
+                    }
+                }
                 if (music, video) != self.media {
                     self.media = (music, video);
                     if let Some(pet) = &mut self.pet {
@@ -988,6 +999,7 @@ impl Roaming {
         let idle = self.idle.as_ref().and_then(idle::Watch::idle);
         let playing = self.playing;
         let (quiet, strain) = (self.quiet, self.load.strain());
+        let asking = self.asking;
         let repertoire = &self.repertoire;
         let guests = &self.guests;
         let scale = self.scale.unwrap_or(1.0);
@@ -1002,6 +1014,7 @@ impl Roaming {
             pet.set_media(music, video);
             pet.set_quiet(quiet);
             pet.set_strain(strain);
+            pet.set_asking(asking);
             pet
         });
         pet.set_desktop(idle, playing);
@@ -2148,7 +2161,22 @@ mod tests {
             music: false,
             video: false,
             playing: false,
+            asking: false,
         }
+    }
+
+    #[test]
+    fn while_the_bot_asks_permission_the_pet_stays_put() {
+        let mut roaming = Roaming::default();
+        assert_eq!(roaming.mind(), Mind::Free);
+        let mut asking = bot(false, false);
+        if let Input::Bot { asking, .. } = &mut asking {
+            *asking = true;
+        }
+        roaming.hear(asking);
+        assert_eq!(roaming.mind(), Mind::Attending);
+        roaming.hear(bot(false, false));
+        assert_eq!(roaming.mind(), Mind::Free);
     }
 
     fn grab(roaming: &mut Roaming, x: f64, y: f64) {

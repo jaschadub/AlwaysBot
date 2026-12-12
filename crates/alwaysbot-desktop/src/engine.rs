@@ -181,6 +181,9 @@ pub struct FaceView {
     /// Anything plays at all, whatever the settings say about it: the pet
     /// keeps its big stunts for a quiet desktop.
     pub media_playing: bool,
+    /// The bot waits for the user's yes or no, such as to use a tool or
+    /// read the clipboard: the pet stays where it is until it is answered.
+    pub asking: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -1875,6 +1878,7 @@ pub async fn run(
             dance_to_music: media.music && config.bot.pet_music,
             watching_video: media.video && config.bot.pet_video,
             media_playing: media.any(),
+            asking: asking.is_some() || peeks.pending.is_some(),
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
@@ -3543,6 +3547,11 @@ mod tests {
             id: "peek-1".to_string()
         }));
         assert_eq!(said_by_bot(&chat), ["Okay, no screenshot."]);
+        // The pet is told to stay put while the question waits, and free
+        // again once it is answered.
+        let faces = faces(&updates);
+        assert!(faces.iter().any(|f| f.asking));
+        assert!(!faces.last().unwrap().asking);
         assert!(Standing::load(&bench.paths.standing_answers())
             .tools
             .is_empty());
