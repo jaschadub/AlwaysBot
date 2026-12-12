@@ -34,8 +34,16 @@ pub use alwaysbot_core::permissions::Preset;
 use alwaysbot_core::permissions::{self, POLICY_FILE};
 
 /// Runs `symbi init` for a minimal Landlock project in `dir`. Symbiont writes
-/// its own configuration, default policy and master key.
+/// its own configuration, default policy and master key. Landlock is a Linux
+/// kernel feature, so on other systems it stops before `symbi` runs.
 pub fn run_symbi_init(dir: &Path) -> Result<()> {
+    if !cfg!(target_os = "linux") {
+        bail!(
+            "Symbiont confines AlwaysBot's tools with Landlock, which only Linux has, so it is \
+             not set up on this system yet. Use a model on this computer (Ollama), an API key \
+             or a coding agent instead (`alwaysbot brain`)."
+        );
+    }
     let status = Command::new("symbi")
         .args(["init", "--profile", "minimal", "--sandbox", "landlock"])
         .args(["--schemapin", "tofu", "--no-interact", "--dir"])

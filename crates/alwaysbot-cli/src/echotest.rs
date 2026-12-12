@@ -140,7 +140,7 @@ pub fn explain(findings: &Findings, level: f32, stats: EchoStats) -> String {
     if !findings.mic_works {
         line(format!(
             "The microphone delivered only silence. {}",
-            alwaysbot_audio::miccheck::SILENCE_HINT
+            alwaysbot_audio::miccheck::silence_hint()
         ));
         return out;
     }

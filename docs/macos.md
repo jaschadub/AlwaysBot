@@ -32,8 +32,8 @@
 | Morning brief | Same as on Linux |
 | Activity log, memory view, backup and restore, voice preview, update notice, `doctor --fix` | Same as on Linux |
 | Not on a Mac yet | Now-playing controls under the chat, noticing other apps' notifications, reading selected text, and moving the pet to another display; each says so when asked |
-| Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings does not offer the Symbiont brain on a Mac. Use a local model (Ollama), an API key or a coding agent |
-| Microphone access | If the mic test hears only silence, allow AlwaysBot in System Settings > Privacy & Security > Microphone, then quit and restart it |
+| Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings does not offer the Symbiont brain on a Mac and `alwaysbot symbiont init` says so instead of setting it up. Use a local model (Ollama), an API key or a coding agent |
+| Microphone access | macOS asks the first time AlwaysBot opens the microphone. If the mic test hears only silence, it says what macOS decided: if access is off, turn it on in System Settings > Privacy & Security > Microphone, then quit and restart AlwaysBot. Builds from before December 12, 2026 could not ask, so macOS denied the microphone without listing AlwaysBot there |
 | Signed, notarized download | Not yet. The test build is unsigned (see below) |
 
 ## Trying the test build

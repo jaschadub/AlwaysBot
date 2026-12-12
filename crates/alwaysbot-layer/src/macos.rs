@@ -443,3 +443,44 @@ pub fn seconds_since_input() -> f64 {
         ANY_INPUT,
     )
 }
+
+/// What macOS has decided about this app and the microphone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MicAccess {
+    /// macOS has not asked yet. It asks the first time the microphone is
+    /// opened, but only if the app was built with permission to ask.
+    NotAsked,
+    /// Turned off by a device policy (parental controls, management).
+    Restricted,
+    /// The user said no, or turned it off in System Settings.
+    Denied,
+    Allowed,
+}
+
+#[link(name = "AVFoundation", kind = "framework")]
+extern "C" {
+    static AVMediaTypeAudio: *const objc2::runtime::AnyObject;
+}
+
+/// Whether this app may use the microphone, from AVFoundation. Asking does
+/// not show macOS's prompt. `None` when AVFoundation cannot say.
+pub fn microphone_access() -> Option<MicAccess> {
+    let class = objc2::runtime::AnyClass::get(c"AVCaptureDevice")?;
+    // SAFETY: AVMediaTypeAudio is a constant NSString exported by
+    // AVFoundation, and authorizationStatusForMediaType: takes such a
+    // string and returns an NSInteger.
+    let status: isize = unsafe {
+        let media = AVMediaTypeAudio;
+        if media.is_null() {
+            return None;
+        }
+        objc2::msg_send![class, authorizationStatusForMediaType: media]
+    };
+    match status {
+        0 => Some(MicAccess::NotAsked),
+        1 => Some(MicAccess::Restricted),
+        2 => Some(MicAccess::Denied),
+        3 => Some(MicAccess::Allowed),
+        _ => None,
+    }
+}

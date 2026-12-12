@@ -60,6 +60,12 @@ jobs:
             -- --locked
       - name: Show the build number
         run: plutil -extract CFBundleVersion raw target/release/bundle/macos/AlwaysBot.app/Contents/Info.plist
+      # Without this entitlement macOS denies the microphone without asking.
+      - name: Check that the app may ask for the microphone
+        run: |
+          codesign -d --entitlements - --xml target/release/bundle/macos/AlwaysBot.app > entitlements.xml
+          cat entitlements.xml; echo
+          grep -q com.apple.security.device.audio-input entitlements.xml
       - uses: actions/upload-artifact@v4
         with:
           name: alwaysbot-macos-arm64
