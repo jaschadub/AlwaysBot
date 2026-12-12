@@ -770,6 +770,8 @@ pub struct Pet {
     rope: Option<Rope>,
     /// Asked to do the rope stunt; it starts at the next chance.
     wants_rope: bool,
+    /// The bot waits for the user's yes or no (see [`Pet::set_asking`]).
+    asking: bool,
     extras: Extras,
     /// The character's own moves and traits.
     repertoire: Repertoire,
@@ -899,6 +901,7 @@ impl Pet {
             quiet: false,
             wanted: None,
             asked: false,
+            asking: false,
             approach: None,
             hop: None,
             stairs: Vec::new(),
@@ -950,6 +953,27 @@ impl Pet {
     /// disturbed.
     pub fn set_strain(&mut self, strain: Strain) {
         self.strain = strain;
+    }
+
+    /// The bot asks the user's permission for something, or no longer
+    /// does. Until the answer the pet stays where it is, so the question
+    /// is easy to answer: a stunt under way is cut short (it drops to its
+    /// feet if up in the air), a dance, move or trick stops, and none
+    /// starts again until the question is settled. Step it with
+    /// [`Mind::Attending`] meanwhile, so it neither walks nor climbs.
+    pub fn set_asking(&mut self, asking: bool) {
+        if asking && !self.asking {
+            self.wants_rope = false;
+            self.end_big_stunts();
+            if self.act.on_the_rope() {
+                self.start_falling();
+            }
+            if matches!(self.act, Act::Perform | Act::Knock | Act::Phew | Act::Run) {
+                self.grooving = false;
+                self.stand();
+            }
+        }
+        self.asking = asking;
     }
 
     /// Do not disturb is on or off: while on, it does not knock on the
@@ -1203,7 +1227,7 @@ impl Pet {
     /// Starts the character's own move called `name`, when it has one and
     /// its feet are on something. Returns whether it started.
     pub fn perform_move(&mut self, name: &str) -> bool {
-        if !self.act.grounded() || self.parked.is_some() {
+        if self.asking || !self.act.grounded() || self.parked.is_some() {
             return false;
         }
         let Some(signature) = self.repertoire.get(name) else {
@@ -1407,7 +1431,7 @@ impl Pet {
     /// something; in the air it has other worries. A dance lasts a while,
     /// other tricks a moment.
     pub fn perform(&mut self, trick: &'static str) {
-        if !self.act.grounded() || self.parked.is_some() {
+        if self.asking || !self.act.grounded() || self.parked.is_some() {
             return;
         }
         if trick == "swing" {
@@ -3795,5 +3819,50 @@ mod tests {
         let views = until_down(&mut pet, &scene);
         assert!(views.iter().all(|v| v.act != "thrown"));
         pet.let_go(f64::NAN, f64::INFINITY);
+    }
+
+    #[test]
+    fn asking_permission_it_stays_put_until_answered() {
+        let scene = screen(vec![window(1, 200.0, 500.0, 700.0, 500.0)]);
+        let mut pet = Pet::new(&scene, 7);
+        pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
+        pet.set_media(true, false);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.perform("dance");
+        assert_eq!(pet.step(&scene, Mind::Free).act, "perform");
+
+        pet.set_asking(true);
+        let first = pet.step(&scene, Mind::Attending);
+        assert_eq!((first.act, first.trick), ("attend", None));
+        for _ in 0..60 * STEPS_PER_SECOND {
+            // Moods change and moves are asked for; it waits all the same.
+            pet.mood_changed(crate::Mood::Happy);
+            assert!(!pet.perform_move("anything"));
+            let view = pet.step(&scene, Mind::Attending);
+            assert_eq!((view.x, view.y, view.act), (first.x, first.y, "attend"));
+        }
+
+        // Answered: about its business again.
+        pet.set_asking(false);
+        let moved = (0..120 * STEPS_PER_SECOND)
+            .map(|_| pet.step(&scene, Mind::Free))
+            .any(|view| view.x != first.x || view.act != "attend");
+        assert!(moved);
+    }
+
+    #[test]
+    fn asking_permission_it_can_still_be_carried() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 7);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        pet.set_asking(true);
+        pet.grab(500.0, 500.0);
+        pet.carry(800.0, 400.0);
+        assert_eq!(pet.step(&scene, Mind::Attending).act, "held");
+        pet.let_go(0.0, 0.0);
+        let down = run(&mut pet, &scene, Mind::Attending, 3 * STEPS_PER_SECOND);
+        assert_eq!((down.act, down.y), ("attend", 1080));
+        let later = run(&mut pet, &scene, Mind::Attending, 10 * STEPS_PER_SECOND);
+        assert_eq!((later.x, later.act), (down.x, "attend"));
     }
 }

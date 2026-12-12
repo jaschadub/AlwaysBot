@@ -1410,6 +1410,7 @@ fn main() {
                                 music: view.dance_to_music,
                                 video: view.watching_video,
                                 playing: view.media_playing,
+                                asking: view.asking,
                             });
                             tray_follow(&handle, &view);
                             let _ = handle.emit("face", view);

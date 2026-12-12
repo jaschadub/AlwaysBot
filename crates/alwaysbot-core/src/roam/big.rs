@@ -1884,4 +1884,39 @@ mod tests {
         assert_eq!(view.act, "fall");
         assert!(view.props.is_empty());
     }
+
+    #[test]
+    fn asking_permission_cuts_a_balloon_ride_short_and_holds_it_still() {
+        let scene = screen(vec![window(1, 900.0, 200.0, 500.0, 300.0)]);
+        let mut pet = landed(&scene, 400.0, 13, 1.0);
+        pet.perform("balloon");
+        let mut rising = false;
+        for _ in 0..10 * STEPS_PER_SECOND {
+            if pet.step(&scene, Mind::Free).act == "rise" {
+                rising = true;
+                break;
+            }
+        }
+        assert!(rising, "the ride started");
+        pet.set_asking(true);
+        let views: Vec<PetView> = (0..10 * STEPS_PER_SECOND)
+            .map(|_| pet.step(&scene, Mind::Attending))
+            .collect();
+        assert!(views
+            .iter()
+            .all(|v| !v.act.starts_with("ri") && v.act != "parachute"));
+        let last = views.last().unwrap();
+        assert_eq!(
+            (last.act, f64::from(last.y)),
+            ("attend", scene.floor(pet.size))
+        );
+        assert!(last.props.is_empty(), "no balloon left: {:?}", last.props);
+        // Asked for another stunt meanwhile: it waits for the answer.
+        pet.perform("cannon");
+        let later = (0..5 * STEPS_PER_SECOND)
+            .map(|_| pet.step(&scene, Mind::Attending))
+            .last()
+            .unwrap();
+        assert_eq!((later.act, later.x), ("attend", last.x));
+    }
 }
