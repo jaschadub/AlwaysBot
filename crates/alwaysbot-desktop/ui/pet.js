@@ -122,8 +122,9 @@
       call("music_button", { button: button.dataset.button }).catch(() => {});
     });
   }
-  // Source lines link to the user's notes; only those links open here.
-  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
+  // Source lines link to the user's notes, which open in their program;
+  // web addresses open in the default browser.
+  const openNote = window.AlwaysBotMarkdown.linkOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
@@ -716,6 +717,11 @@
     return button;
   }
 
+  // A note in brackets, its web addresses (a setup guide) as links.
+  function noteText(text) {
+    return window.AlwaysBotMarkdown.linkify(document.createElement("span"), `(${text})`, openNote);
+  }
+
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
@@ -808,7 +814,7 @@
       }
       case "note":
         streaming = null;
-        addLine("note", `(${event.text})`);
+        addLine("note", noteText(event.text));
         break;
       case "sheet":
         // A long answer went onto the Info Sheet: the bot holds up a page,

@@ -57,8 +57,9 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
-  // Source lines link to the user's notes; only those links open here.
-  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
+  // Source lines link to the user's notes, which open in their program;
+  // web addresses open in the default browser.
+  const openNote = window.AlwaysBotMarkdown.linkOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
@@ -136,6 +137,11 @@
     button.title = "Open the Info Sheet";
     button.addEventListener("click", () => call("show_sheet"));
     return button;
+  }
+
+  // A note in brackets, its web addresses (a setup guide) as links.
+  function noteText(text) {
+    return window.AlwaysBotMarkdown.linkify(document.createElement("span"), `(${text})`, openNote);
   }
 
   function addLine(kind, text) {
@@ -233,7 +239,7 @@
       }
       case "note":
         streaming = null;
-        addLine("note", `(${event.text})`);
+        addLine("note", noteText(event.text));
         break;
       case "ask":
         // The face holds up the question: what it wants to use and where
@@ -432,7 +438,7 @@
   // Things this desktop does not let the app do, said once in the chat.
   invoke("startup_notes")
     .then((notes) => {
-      for (const note of notes) addLine("note", `(${note})`);
+      for (const note of notes) addLine("note", noteText(note));
     })
     .catch((error) => console.error("startup_notes", error));
 
