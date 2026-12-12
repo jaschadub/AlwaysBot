@@ -26,6 +26,7 @@ use std::time::Duration;
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
+use alwaysbot_core::symbiont_setup::Readiness;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
@@ -142,7 +143,10 @@ impl Settings {
 /// and the high-risk rule in its policies.
 pub fn prepare_project(project: &Path) -> Result<()> {
     if !project.join("symbiont.toml").exists() {
-        bail!("no Symbiont project yet; run `alwaysbot symbiont init` first");
+        bail!(
+            "{}",
+            Readiness::here().no_project("the bridge serves the bot's Symbiont tools")
+        );
     }
     symbiont_env::add_missing(project, &[(TOKEN_ENV, secret()?)]).with_context(|| {
         format!(
@@ -368,6 +372,13 @@ fn handle(mut stream: TcpStream, paths: &Paths, token: &str) {
 /// Runs the bridge until it is stopped, or until the process `parent`
 /// (the runtime it was started beside) is gone.
 pub fn serve(paths: &Paths, project: &Path, parent: Option<u32>) -> Result<()> {
+    if !project.join("symbiont.toml").exists() {
+        let said = Readiness::here().no_project("the bridge serves the bot's Symbiont tools");
+        bail!(
+            "{}. The morning brief calls its tools itself and does not need the bridge.",
+            said.trim_end_matches('.')
+        );
+    }
     let settings = Settings::load(paths)?;
     let token = symbiont_env::lookup_in(project, TOKEN_ENV, TOKEN_ENV).with_context(|| {
         format!(

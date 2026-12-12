@@ -221,9 +221,19 @@ pub(crate) fn listening(url: &str) -> bool {
 
 async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symbiont_dir: &Path) {
     match kind {
+        BrainKind::Symbiont if !alwaysbot_core::symbiont_setup::supported() => {
+            report.problem(&format!(
+                "{}, so the bot cannot answer with it. {}",
+                alwaysbot_core::symbiont_setup::UNAVAILABLE,
+                alwaysbot_core::symbiont_setup::INSTEAD
+            ));
+        }
         BrainKind::Symbiont => {
             if !installed("symbi") {
-                report.problem("`symbi` is not installed (try `cargo install symbi`)");
+                report.problem(&format!(
+                    "`symbi` is not installed: {}",
+                    alwaysbot_core::symbiont_setup::INSTALL
+                ));
             } else {
                 report.ok("`symbi` is installed");
             }

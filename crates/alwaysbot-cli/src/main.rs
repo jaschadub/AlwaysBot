@@ -35,6 +35,7 @@ use alwaysbot_core::config::{validate_name, BrainKind, CloudFallback, Config};
 use alwaysbot_core::dnd::{active_reason, DndReason, DndSwitch};
 use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::persona::Persona;
+use alwaysbot_core::symbiont_setup::{self, Readiness};
 use alwaysbot_core::Memory;
 use alwaysbot_core::{forgetting, saved};
 use anyhow::{bail, Context, Result};
@@ -724,6 +725,7 @@ async fn init(
     }
     let mut todo = Vec::new();
     if let Some(kind) = brain {
+        symbiont_allowed(symbiont_setup::supported(), [Some(kind)])?;
         set_brain(&mut config, kind, None, false);
     }
     // With --brain it takes the best model rather than stop to ask.
@@ -741,7 +743,14 @@ async fn init(
     println!("Settings are in {}", paths.config().display());
     if config.brain.kind == BrainKind::Symbiont && !paths.symbiont().join("symbiont.toml").exists()
     {
-        println!("Next: `alwaysbot symbiont init`, then `alwaysbot doctor`.");
+        match Readiness::here().steps() {
+            Some(steps) => println!("Next: {steps}, then `alwaysbot doctor`."),
+            None => println!(
+                "{}. {}",
+                symbiont_setup::UNAVAILABLE,
+                symbiont_setup::INSTEAD
+            ),
+        }
     } else {
         for line in &todo {
             println!("{line}");
@@ -753,10 +762,9 @@ async fn init(
         };
         println!("{then}: `alwaysbot chat`.");
         if config.brain.kind == BrainKind::Direct && first_setup {
-            println!(
-                "For tools such as the weather, under permissions you control: \
-                 `alwaysbot brain set symbiont`, then `alwaysbot symbiont init`."
-            );
+            if let Some(switch) = Readiness::here().switch() {
+                println!("For tools such as the weather, under permissions you control: {switch}.");
+            }
         }
     }
     Ok(())
@@ -767,6 +775,19 @@ async fn init(
 /// the same model and say which. Other brains are left alone.
 fn looks_for_model(first_setup: bool, brain: Option<BrainKind>) -> bool {
     first_setup && brain.is_none_or(|kind| kind == BrainKind::Direct)
+}
+
+/// Refuses the Symbiont brain, as the main brain or the fallback, where
+/// Symbiont is not available: the bot could not answer with it.
+fn symbiont_allowed<const N: usize>(supported: bool, kinds: [Option<BrainKind>; N]) -> Result<()> {
+    if !supported && kinds.contains(&Some(BrainKind::Symbiont)) {
+        bail!(
+            "{}, so the bot could not answer with it. {}",
+            symbiont_setup::UNAVAILABLE,
+            symbiont_setup::INSTEAD
+        );
+    }
+    Ok(())
 }
 
 fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, none: bool) {
@@ -1274,6 +1295,7 @@ async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result
                     if agent.is_some() || url.is_some() || key_env.is_some() {
                         bail!("--agent, --url and --key-env are for openclaw and hermes");
                     }
+                    symbiont_allowed(symbiont_setup::supported(), [Some(kind), fallback])?;
                     if kind == BrainKind::Direct {
                         if config.brain.server.on {
                             println!(
@@ -1287,6 +1309,7 @@ async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result
                     set_brain(&mut config, kind, fallback, no_fallback);
                 }
                 BrainChoice::Agent(preset) => {
+                    symbiont_allowed(symbiont_setup::supported(), [fallback])?;
                     server::set_agent(
                         &mut config,
                         server::SetAgent {
@@ -1509,10 +1532,12 @@ async fn approvals(paths: &Paths, config: &Config, action: Option<ApprovalsActio
         || config.brain.fallback == Some(BrainKind::Symbiont);
     if !symbiont {
         println!(
-            "Approvals belong to the Symbiont brain. {} answers with the {} brain, so nothing \
-             waits for an answer. (`alwaysbot brain set symbiont` switches to it.)",
-            config.bot.name,
-            config.brain.kind.as_str()
+            "{}",
+            approvals_elsewhere(
+                &config.bot.name,
+                config.brain.kind.as_str(),
+                Readiness::here()
+            )
         );
         return Ok(());
     }
@@ -1547,6 +1572,18 @@ async fn approvals(paths: &Paths, config: &Config, action: Option<ApprovalsActio
     Ok(())
 }
 
+/// What `approvals` says when another brain answers.
+fn approvals_elsewhere(bot: &str, brain: &str, readiness: Readiness) -> String {
+    let said = format!(
+        "Approvals belong to the Symbiont brain. {bot} answers with the {brain} brain, so \
+         nothing waits for an answer."
+    );
+    match readiness.switch() {
+        Some(switch) => format!("{said} To switch to it, {switch}."),
+        None => format!("{said} {}.", symbiont_setup::UNAVAILABLE),
+    }
+}
+
 /// The tool a held call is for, for the activity log; "a tool" when it
 /// cannot be found.
 async fn held_tool(gate: &alwaysbot_brain::SymbiontGate, id: &str) -> String {
@@ -1563,8 +1600,6 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
     match action {
         SymbiontAction::Init { permissions } => {
             if !dir.join("symbiont.toml").exists() {
-                std::fs::create_dir_all(&dir)
-                    .with_context(|| format!("could not create {}", dir.display()))?;
                 scaffold::run_symbi_init(&dir)?;
                 // Symbiont's own next steps end above; set the two apart.
                 println!("\n\u{2500}\u{2500} AlwaysBot \u{2500}\u{2500}");
@@ -1611,6 +1646,16 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                     alwaysbot_core::symbiont_env::env_file(&dir).display()
                 ),
             }
+            let waiting = mcp::brief_only(paths, &dir);
+            if !waiting.is_empty() {
+                println!(
+                    "Turned on for the morning brief while there was no Symbiont project, so \
+                     not yet for the bot's chat:"
+                );
+                for (server, tool) in waiting {
+                    println!("  `alwaysbot mcp enable {server} {tool}` adds {tool} from {server}");
+                }
+            }
             println!("{}", runtime::start_hint(&dir, &config.brain.symbiont));
             println!(
                 "Skip Symbiont's own \"Configure provider credentials\" step: the tokens and \
@@ -1618,7 +1663,10 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
             );
         }
         SymbiontAction::Up => {
-            bridge::start_beside_runtime(paths)?;
+            // Without a project `runtime::up` says what to do; no bridge then.
+            if dir.join("symbiont.toml").exists() {
+                bridge::start_beside_runtime(paths)?;
+            }
             runtime::up(&dir, config).await?
         }
         SymbiontAction::Permissions { preset: None } => match scaffold::current_preset(&dir) {
@@ -1627,13 +1675,19 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 "Permissions: your own policy (policies/alwaysbot.cedar was edited). \
                  Choose open, ask or locked to replace it."
             ),
-            None => bail!("no Symbiont project yet; run `alwaysbot symbiont init` first"),
+            None => bail!(
+                "{}",
+                Readiness::here().no_project("permissions belong to the Symbiont project")
+            ),
         },
         SymbiontAction::Permissions {
             preset: Some(preset),
         } => {
             if !dir.join("symbiont.toml").exists() {
-                bail!("no Symbiont project yet; run `alwaysbot symbiont init` first");
+                bail!(
+                    "{}",
+                    Readiness::here().no_project("permissions belong to the Symbiont project")
+                );
             }
             scaffold::set_preset(&dir, preset)?;
             println!(
@@ -2151,6 +2205,28 @@ fn media(config: &Config, watch: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn symbiont_is_refused_where_it_cannot_run() {
+        let symbiont = Some(BrainKind::Symbiont);
+        assert!(symbiont_allowed(true, [symbiont, None]).is_ok());
+        let error = symbiont_allowed(false, [symbiont]).unwrap_err().to_string();
+        assert!(error.contains("not available on this system"), "{error}");
+        assert!(symbiont_allowed(false, [Some(BrainKind::Direct), symbiont]).is_err());
+        assert!(symbiont_allowed(false, [Some(BrainKind::Direct), None]).is_ok());
+    }
+
+    #[test]
+    fn approvals_point_the_way_to_symbiont_only_where_it_runs() {
+        let mac = approvals_elsewhere("Pixel", "direct", Readiness::Unavailable);
+        assert!(!mac.contains("brain set symbiont"), "{mac}");
+        assert!(mac.contains("not available on this system"), "{mac}");
+        let linux = approvals_elsewhere("Pixel", "direct", Readiness::NotInstalled);
+        assert!(linux.contains("cargo install symbi"), "{linux}");
+        assert!(linux.contains("brain set symbiont"), "{linux}");
+        let ready = approvals_elsewhere("Pixel", "direct", Readiness::Installed);
+        assert!(!ready.contains("cargo install"), "{ready}");
+    }
 
     #[test]
     fn a_cause_already_in_the_message_is_said_once() {

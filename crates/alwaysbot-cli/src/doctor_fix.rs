@@ -68,6 +68,8 @@ pub struct Plan {
 /// What was found out about this computer, apart from AlwaysBot's files.
 #[derive(Debug, Default, Clone)]
 pub struct Facts {
+    /// Symbiont does not run on this system.
+    pub symbiont_unavailable: bool,
     pub symbi_installed: bool,
     pub ollama_installed: bool,
     /// The direct brain's Ollama has no such model.
@@ -154,7 +156,13 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
 
     let uses_symbiont = config.brain.kind == BrainKind::Symbiont
         || config.brain.fallback == Some(BrainKind::Symbiont);
-    if uses_symbiont {
+    if uses_symbiont && facts.symbiont_unavailable {
+        plan.needs_you.push(format!(
+            "{}, so the bot cannot answer with it. {}",
+            alwaysbot_core::symbiont_setup::UNAVAILABLE,
+            alwaysbot_core::symbiont_setup::INSTEAD
+        ));
+    } else if uses_symbiont {
         let symbiont = &config.brain.symbiont;
         if !symbiont_dir.join("symbiont.toml").exists() {
             if facts.symbi_installed {
@@ -164,11 +172,10 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
                     Action::SymbiontInit,
                 );
             } else {
-                plan.needs_you.push(
-                    "install Symbiont (`cargo install symbi`), then run `alwaysbot doctor --fix` \
-                     again to set up its project"
-                        .to_string(),
-                );
+                plan.needs_you.push(format!(
+                    "{}, then run `alwaysbot doctor --fix` again to set up its project",
+                    alwaysbot_core::symbiont_setup::INSTALL
+                ));
             }
         } else {
             let file = symbiont_env::read(&symbiont_env::env_file(&symbiont_dir));
@@ -434,6 +441,7 @@ pub async fn gather(config: &Config) -> Facts {
         None
     };
     Facts {
+        symbiont_unavailable: !alwaysbot_core::symbiont_setup::supported(),
         symbi_installed: doctor::installed("symbi"),
         ollama_installed: doctor::installed("ollama"),
         missing_ollama_model,
@@ -773,6 +781,19 @@ mod tests {
         assert!(super::plan(&paths, &config, &[], &installed)
             .fixes
             .is_empty());
+
+        // Where Symbiont does not run, nothing is set up and another brain
+        // is suggested.
+        let elsewhere = Facts {
+            symbiont_unavailable: true,
+            symbi_installed: true,
+            ..Facts::default()
+        };
+        std::fs::remove_file(paths.symbiont().join("symbiont.toml")).unwrap();
+        let plan = super::plan(&paths, &config, &[], &elsewhere);
+        assert!(plan.fixes.is_empty());
+        assert!(plan.needs_you[0].contains("not available on this system"));
+        assert!(!plan.needs_you[0].contains("symbiont init"));
     }
 
     #[test]

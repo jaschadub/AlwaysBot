@@ -45,7 +45,13 @@ pub enum CheckEvent {
     Nothing(String),
 }
 
-/// One run of the microphone check.
+/// For a Mac where AlwaysBot was updated: test builds are not signed with a
+/// Developer ID, so macOS may not recognize the new build as the app it
+/// gave the microphone to, and keeps it silent without asking again.
+pub const MAC_MIC_RESET: &str = "If you updated AlwaysBot, macOS may not recognize the new \
+     build (test builds are not signed with a Developer ID): run `tccutil reset Microphone \
+     dev.alwaysbot.desktop` in Terminal, then restart AlwaysBot so macOS asks again.";
+
 /// What to check when a microphone sends only silence. macOS hands an app
 /// silence, not an error, while its microphone access is off, so on a Mac
 /// the advice follows what macOS has decided for this app.
@@ -55,23 +61,25 @@ pub fn silence_hint() -> String {
     const SOUND: &str = "Check that the microphone is not muted and that it is the input in \
          System Settings > Sound.";
     match microphone_access() {
-        Some(MicAccess::Denied) => "macOS has microphone access turned off for AlwaysBot. \
-             Turn it on in System Settings > Privacy & Security > Microphone, then quit and \
-             restart AlwaysBot."
-            .to_string(),
+        Some(MicAccess::Denied) => format!(
+            "macOS has microphone access turned off for AlwaysBot. Turn it on in System \
+             Settings > Privacy & Security > Microphone, then quit and restart AlwaysBot. \
+             {MAC_MIC_RESET}"
+        ),
         Some(MicAccess::Restricted) => "Microphone access is blocked on this Mac by a device \
              policy, such as Screen Time or a management profile."
             .to_string(),
-        Some(MicAccess::NotAsked) => "macOS has not asked yet whether AlwaysBot may use the \
-             microphone. Quit AlwaysBot and start it again; macOS asks when the microphone \
-             opens. If it still does not ask, and AlwaysBot is not listed under System \
-             Settings > Privacy & Security > Microphone, this build cannot ask for the \
-             microphone: install a newer one."
-            .to_string(),
+        Some(MicAccess::NotAsked) => format!(
+            "macOS has not asked yet whether AlwaysBot may use the microphone. Quit AlwaysBot \
+             and start it again; macOS asks when the microphone opens. If it still does not \
+             ask, and AlwaysBot is not listed under System Settings > Privacy & Security > \
+             Microphone, this build cannot ask for the microphone: install a newer one. \
+             {MAC_MIC_RESET}"
+        ),
         Some(MicAccess::Allowed) => format!("AlwaysBot may use the microphone. {SOUND}"),
         None => format!(
             "Check that AlwaysBot is allowed in System Settings > Privacy & Security > \
-             Microphone (quit and restart it after allowing). {SOUND}"
+             Microphone (quit and restart it after allowing). {SOUND} {MAC_MIC_RESET}"
         ),
     }
 }
@@ -274,6 +282,13 @@ pub fn listen_once(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mac_reset_names_the_apps_own_identifier() {
+        let conf = include_str!("../../alwaysbot-desktop/tauri.conf.json");
+        assert!(conf.contains("\"identifier\": \"dev.alwaysbot.desktop\""));
+        assert!(MAC_MIC_RESET.contains("`tccutil reset Microphone dev.alwaysbot.desktop`"));
+    }
 
     const FRAME: usize = 1600;
 
