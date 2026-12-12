@@ -100,7 +100,7 @@
     cursor: "Cursor",
   };
   const ENGINES = {
-    auto: "Kokoro when its server runs, otherwise Piper",
+    auto: "Kokoro when its server runs, otherwise Piper, otherwise the system voice",
     server: "Kokoro (speech server)",
     piper: "Piper",
   };
@@ -292,10 +292,19 @@
     if (!setup) return;
     byId("get_hearing_row").hidden = setup.hearing_mb === 0;
     byId("get_hearing").textContent = `Download speech recognition (${setup.hearing_mb} MB)`;
-    byId("get_voice_row").hidden = setup.voice_mb === 0;
+    // A Piper voice is no use without the program that speaks it, so it
+    // is offered only once Piper is installed.
+    byId("get_voice_row").hidden = setup.voice_mb === 0 || !setup.piper_found;
     byId("get_voice").textContent = `Download a voice (${setup.voice_mb} MB)`;
     byId("piper_missing").hidden = setup.piper_found;
+    byId("piper_missing_lead").textContent = setup.voice_mb === 0
+      ? "The Piper voice is downloaded, but Piper, the program that speaks it, is not " +
+        "installed. In a terminal:"
+      : "For a natural voice, install Piper, the program that speaks Piper voices; a voice " +
+        "to download is offered here once it is installed. In a terminal:";
     byId("piper_install").textContent = setup.piper_install;
+    byId("piper_missing_tail").textContent = ", then open the settings again." +
+      (setup.system_voice ? ` Until then the bot speaks with ${setup.system_voice}.` : "");
     byId("teach_wake_row").hidden = false;
     byId("teach_wake").textContent = setup.wake_saved
       ? `Teach “${setup.wake_phrase}” again`

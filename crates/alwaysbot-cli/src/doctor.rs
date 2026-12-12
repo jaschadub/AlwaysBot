@@ -663,6 +663,16 @@ pub(crate) fn is_ollama(base_url: &str) -> bool {
 /// Checks whatever speaks, and says plainly when nothing can.
 /// Says whether replies can be spoken. Returns whether they can.
 fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
+    check_speech_with(report, paths, config, alwaysbot_audio::SystemVoice::find)
+}
+
+/// [`check_speech`] with the search for the system's own voice given.
+fn check_speech_with(
+    report: &mut Report,
+    paths: &Paths,
+    config: &Config,
+    system_voice: impl FnOnce() -> Option<alwaysbot_audio::SystemVoice>,
+) -> bool {
     let voice = &config.voice;
     let server = &voice.server;
     let server_answers =
@@ -701,16 +711,45 @@ fn check_speech(report: &mut Report, paths: &Paths, config: &Config) -> bool {
         report.ok(&format!("spoken replies: Piper (`{}`)", voice.piper));
         return true;
     }
-    let mut lacking = Vec::new();
-    if !program_ok {
-        lacking.push(format!("`{}` is not installed", voice.piper));
+    let install = alwaysbot_audio::piper_install();
+    let lacking = match (program_ok, model_ok) {
+        (false, true) => format!(
+            "the Piper voice at {} is in place, but `{}` is not installed; install it with `{install}`",
+            model.display(),
+            voice.piper
+        ),
+        (false, false) => format!(
+            "`{}` is not installed and there is no Piper voice at {}; install Piper with \
+             `{install}`, then download a voice in Settings under Voice",
+            voice.piper,
+            model.display()
+        ),
+        _ => format!(
+            "there is no Piper voice at {}; download one in Settings under Voice",
+            model.display()
+        ),
+    };
+    let system = (voice.engine == VoiceEngine::Auto && voice.system_voice)
+        .then(system_voice)
+        .flatten();
+    if let Some(system) = system {
+        report.ok(&format!(
+            "spoken replies: {} (install Piper for a more natural voice)",
+            system.name()
+        ));
+        report.note(&format!("for Piper: {lacking}"));
+        return true;
     }
-    if !model_ok {
-        lacking.push(format!("there is no Piper voice at {}", model.display()));
-    }
+    let espeak = if voice.engine == VoiceEngine::Auto
+        && voice.system_voice
+        && !cfg!(target_os = "macos")
+    {
+        "; or, for a plain voice, install espeak-ng (Ubuntu and Debian: `sudo apt install espeak-ng`)"
+    } else {
+        ""
+    };
     report.gap(&format!(
-        "spoken replies: {} (see https://docs.alwaysbot.org/voice/); replies are shown as text",
-        lacking.join(" and ")
+        "spoken replies: {lacking}{espeak} (see https://docs.alwaysbot.org/voice/); replies are shown as text"
     ));
     false
 }
@@ -1079,6 +1118,30 @@ mod tests {
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
         let mut report = Report::default();
         assert!(!check_speech(&mut report, &paths, &config));
+        assert_eq!(report.voice_gaps, 1);
+    }
+
+    #[test]
+    fn the_system_voice_speaks_when_piper_is_missing() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        config.voice.piper = "alwaysbot-no-such-piper".to_string();
+        std::fs::create_dir_all(home.path().join("models")).unwrap();
+        std::fs::write(paths.voice_model(&config), b"x").unwrap();
+
+        let mac = || Some(alwaysbot_audio::SystemVoice::MacSay);
+        let mut report = Report::default();
+        assert!(check_speech_with(&mut report, &paths, &config, mac));
+        assert_eq!(report.voice_gaps, 0);
+
+        // Without one, the gap says the voice file is there and how to get
+        // the program.
+        let mut report = Report::default();
+        assert!(!check_speech_with(&mut report, &paths, &config, || None));
         assert_eq!(report.voice_gaps, 1);
     }
 

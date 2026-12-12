@@ -25,19 +25,14 @@ pub struct VoiceSetup {
     pub piper_found: bool,
     /// How to install Piper on this system.
     pub piper_install: &'static str,
+    /// What speaks while Piper cannot, such as "the macOS system voice";
+    /// `None` when nothing does.
+    pub system_voice: Option<&'static str>,
     /// What the user says to wake the bot.
     pub wake_phrase: String,
     /// Whether a wake word is saved.
     pub wake_saved: bool,
 }
-
-/// How to get the Piper program. It is not downloaded by the app: it is a
-/// program with its own runtime, installed like any other.
-#[cfg(not(target_os = "macos"))]
-pub const PIPER_INSTALL: &str = "pipx install piper-tts";
-/// On a Mac, pipx itself comes from Homebrew.
-#[cfg(target_os = "macos")]
-pub const PIPER_INSTALL: &str = "brew install pipx && pipx install piper-tts";
 
 impl VoiceSetup {
     pub fn read(paths: &Paths, config: &Config) -> Self {
@@ -45,11 +40,29 @@ impl VoiceSetup {
             hearing_mb: fetch::megabytes(Part::Hearing.missing_bytes(paths, config)),
             voice_mb: fetch::megabytes(Part::Voice.missing_bytes(paths, config)),
             piper_found: alwaysbot_audio::program_found(&config.voice.piper),
-            piper_install: PIPER_INSTALL,
+            piper_install: alwaysbot_audio::piper_install(),
+            system_voice: (config.voice.system_voice
+                && config.voice.engine == alwaysbot_core::config::VoiceEngine::Auto)
+                .then(alwaysbot_audio::SystemVoice::find)
+                .flatten()
+                .map(alwaysbot_audio::SystemVoice::name),
             wake_phrase: config.bot.wake_phrase(),
             wake_saved: paths.wake_model(config).exists(),
         }
     }
+}
+
+/// Why a download is not started: a Piper voice is no use without the
+/// `piper` program that speaks it, so it is offered only once that is
+/// installed.
+pub fn refusal(part: Part, config: &Config) -> Option<String> {
+    (part == Part::Voice && !alwaysbot_audio::program_found(&config.voice.piper)).then(|| {
+        format!(
+            "Install Piper first, the program that speaks this voice: `{}`. Then open the \
+             settings again.",
+            alwaysbot_audio::piper_install()
+        )
+    })
 }
 
 /// One step of a download, for the `voice-download` event.
@@ -105,6 +118,18 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("models")).unwrap();
         std::fs::write(paths.stt_model(&config), b"x").unwrap();
         assert_eq!(VoiceSetup::read(&paths, &config).hearing_mb, 0);
+    }
+
+    #[test]
+    fn a_piper_voice_is_offered_only_with_the_program_to_speak_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.voice.piper = dir.path().join("piper").display().to_string();
+        let refused = refusal(Part::Voice, &config).unwrap();
+        assert!(refused.contains("pipx install piper-tts"), "{refused}");
+        assert_eq!(refusal(Part::Hearing, &config), None);
+        std::fs::write(dir.path().join("piper"), b"").unwrap();
+        assert_eq!(refusal(Part::Voice, &config), None);
     }
 
     #[test]

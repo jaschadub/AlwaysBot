@@ -78,6 +78,9 @@ pub struct Facts {
     /// A Wayland session without the gtk-layer-shell library.
     pub layer_shell_missing: bool,
     pub piper_installed: bool,
+    /// The system's own voice speaks when Piper cannot (`say` on a Mac,
+    /// `espeak-ng` on Linux).
+    pub system_voice: bool,
 }
 
 fn add(plan: &mut Plan, what: String, action: Action) {
@@ -234,12 +237,19 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
             plan.needs_you
                 .push("hands-free voice needs a wake word: `alwaysbot wake train`".to_string());
         }
-        if !facts.piper_installed && !paths.voice_model(config).exists() {
-            plan.needs_you.push(
+        let voice_file = paths.voice_model(config).exists();
+        if !facts.piper_installed && !facts.system_voice {
+            plan.needs_you.push(if voice_file {
+                format!(
+                    "spoken replies: the Piper voice is downloaded, but the `piper` program \
+                     that speaks it is not installed: `{}`",
+                    alwaysbot_audio::piper_install()
+                )
+            } else {
                 "spoken replies need a voice: Piper and a voice, or Kokoro on a speech server \
                  (see https://docs.alwaysbot.org/voice/)"
-                    .to_string(),
-            );
+                    .to_string()
+            });
         }
     }
     plan
@@ -430,6 +440,9 @@ pub async fn gather(config: &Config) -> Facts {
         earlier_on_path: earlier_on_path(),
         layer_shell_missing: layer_shell_missing(),
         piper_installed: doctor::installed(&config.voice.piper),
+        system_voice: config.voice.system_voice
+            && config.voice.engine == alwaysbot_core::config::VoiceEngine::Auto
+            && alwaysbot_audio::SystemVoice::find().is_some(),
     }
 }
 
@@ -790,6 +803,31 @@ mod tests {
             .needs_you
             .iter()
             .any(|l| l.contains("sudo apt install libgtk-layer-shell0")));
+    }
+
+    #[test]
+    fn a_piper_voice_without_the_program_says_how_to_install_it() {
+        let (_dir, paths) = home();
+        private::create_folder(&paths.home.join("models")).unwrap();
+        let mut config = direct();
+        config.voice.text_only = false;
+        std::fs::write(paths.stt_model(&config), b"x").unwrap();
+        std::fs::write(paths.voice_model(&config), b"x").unwrap();
+        let plan = plan(&paths, &config, &[], &Facts::default());
+        assert!(
+            plan.needs_you
+                .iter()
+                .any(|l| l.contains("downloaded") && l.contains("pipx install piper-tts")),
+            "{:?}",
+            plan.needs_you
+        );
+        // The system's own voice already speaks: nothing to do.
+        let facts = Facts {
+            system_voice: true,
+            ..Facts::default()
+        };
+        let plan = super::plan(&paths, &config, &[], &facts);
+        assert!(!plan.needs_you.iter().any(|l| l.contains("spoken replies")));
     }
 
     #[test]

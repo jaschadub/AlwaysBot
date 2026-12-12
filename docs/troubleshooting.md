@@ -115,8 +115,11 @@ What the lines usually point to:
 ## The bot is silent
 
 - `doctor` says which voice will speak. With `voice.engine = "auto"` the bot
-  uses Kokoro when the speech server answers and Piper otherwise, so with
-  neither it stays silent. See [Voice](voice.md#which-voice).
+  uses Kokoro when the speech server answers, Piper otherwise, and then the
+  system voice (always there on a Mac, `espeak-ng` on Linux when
+  installed), so with none of them it stays silent. A downloaded Piper
+  voice needs the `piper` program too; `doctor` says which one is missing
+  and how to install it. See [Voice](voice.md#which-voice).
 - Do-not-disturb turns the voice off. The moon button, `Ctrl+D` or
   `alwaysbot dnd off` turns it back on; check quiet hours in the
   configuration.
