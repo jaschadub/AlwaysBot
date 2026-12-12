@@ -69,6 +69,9 @@ release (0.4.0-beta.2) does not have them yet.
   [`alwaysbot doctor --fix`](troubleshooting.md#let-doctor-fix-what-it-can).
 - Asking first from the terminal face and `alwaysbot chat`, not only the
   desktop face.
+- AlwaysBot's folder and files readable only by you, and every build
+  naming its commit and build date (`alwaysbot --version`, `alwaysbot
+  doctor`).
 
 **Voice and the face**
 
@@ -78,6 +81,12 @@ release (0.4.0-beta.2) does not have them yet.
   [second language](voice.md#a-second-language).
 - A resizable face window ([The face](desktop.md)), and start at login
   ([Start at login](desktop.md#start-at-login)).
+- Voice set up from the app: Settings, under Voice, downloads speech
+  recognition and a Piper voice and teaches the wake word, and the
+  desktop app starts Symbiont by itself ([Voice](voice.md#setting-up)).
+- Headphones while the microphone is off and a sleep mask during
+  do-not-disturb, on the tray icon, the face and every character
+  ([The face](desktop.md)).
 
 **The pet**
 
@@ -89,6 +98,8 @@ release (0.4.0-beta.2) does not have them yet.
   settings, and a choice of [monitor and workspace](pet-mode.md#monitors-and-workspaces).
   Moving between desktops and workspaces stays seamless, with no
   animation on the way.
+- Characters announce their own moves in their own words, and the pet's
+  chat folds away while a stunt carries it across the screen.
 - Refreshed built-in characters and more in the
   [character store](https://characters.alwaysbot.org/), which can sort by
   popularity.
@@ -100,11 +111,9 @@ release (0.4.0-beta.2) does not have them yet.
 Reminders, notes and "mute until 3" work without a model in the desktop
 app. Still to come: the same in `alwaysbot chat` and the terminal face.
 
-### Setting up from the app
+### The rest of the setup in the app
 
-Speech recognition and a Piper voice download from Settings, under Voice,
-which also teaches the wake word, and the desktop app starts Symbiont
-itself. Still from a terminal: installing the `piper` program and
+Still done from a terminal: installing the `piper` program and
 `alwaysbot symbiont init`. The first-start window does not offer your own
 server yet either.
 
