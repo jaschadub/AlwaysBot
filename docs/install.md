@@ -14,10 +14,17 @@ against the release's `SHA256SUMS` and, when
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
 installed, the signature on `SHA256SUMS` (see
 [Checking a download](#checking-a-download)). A mismatch stops it before
-anything is installed. Then it asks, one question each, about the optional
-parts: gtk-layer-shell for [pet mode](pet-mode.md) on Wayland, the speech
-recognition model, Piper and its voice, and Ollama with a model picked by
-your computer's memory. It ends with `alwaysbot doctor`.
+anything is installed.
+
+By default it installs only AlwaysBot. Then it lists the optional parts
+it found and the ones missing (gtk-layer-shell for
+[pet mode](pet-mode.md) on Wayland, the speech recognition model, Piper
+and its voice, Ollama with a model) and asks one question, "Set up the
+optional parts now?", which defaults to no. A yes walks through the
+missing parts and asks before each one. A no is fine: the
+[welcome window](#first-start) finds or offers a model on first start,
+and Settings under Voice downloads the voice parts. It ends with
+`alwaysbot doctor`.
 
 It says what each `sudo` is for before asking for your password, and it
 explains every step in comments. Read it before you run it:
@@ -40,16 +47,19 @@ one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-r
 | Option | What it does |
 |---|---|
 | `--dry-run` | Shows every step and command, changes nothing. |
-| `--yes` | Asks nothing: installs the app and every optional part not turned off below. |
-| `--no-ollama` | Skips Ollama and the model. |
-| `--no-voice` | Skips the speech recognition model and Piper. |
-| `--no-layer-shell` | Skips gtk-layer-shell. |
+| `--yes` | Does not ask about installing AlwaysBot itself. Installs no optional parts on its own. |
+| `--with-extras` | Installs every missing optional part without asking. |
+| `--with-ollama` | Installs Ollama and a model picked by your computer's memory, without asking. |
+| `--with-voice` | Installs the speech recognition model and Piper with its voice, without asking. |
+| `--with-layer-shell` | Installs gtk-layer-shell without asking. |
+| `--no-ollama`, `--no-voice`, `--no-layer-shell` | Leaves that part out of the walk-through. |
 | `--release TAG` | Installs that release (such as `v0.4.0-beta.3`) instead of the newest. |
 | `--format FORMAT` | `deb`, `rpm`, `appimage` or `tarball` instead of the automatic pick (Linux). |
 | `--require-signature` | Stops when cosign is not installed, instead of going on the checksum alone. |
 
 With no terminal to ask on (the one-line form inside another script),
-every optional part counts as a no unless `--yes` is given. Ollama's own
+every question counts as a no, and no optional part is installed unless a
+`--with-...` option names it. Ollama's own
 installer comes from ollama.com and uses `sudo` itself; the script says
 so before running it. Installing Piper runs `pipx ensurepath`, which puts
 `~/.local/bin` on your `PATH`.

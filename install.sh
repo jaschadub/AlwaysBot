@@ -28,13 +28,16 @@
 #      Any mismatch stops the script, and nothing is installed.
 #   4. Installs the file. This is the one step that needs administrator
 #      rights (sudo) for a package; the script says so before it asks.
-#   5. Offers the optional parts, one question each, so you only get what
-#      you say yes to:
+#   5. Looks at the optional parts and lists what is found and missing:
 #        - gtk-layer-shell, which lets pet mode walk on Wayland desktops;
 #        - a speech recognition model, so the bot can hear you;
 #        - Piper and its voice, so the bot can speak its replies;
 #        - Ollama and a model, so the bot can think on this computer
 #          without sending anything to the cloud.
+#      It installs none of them unless you say so: one question, "Set up
+#      the optional parts now?", defaults to no, and a yes walks through
+#      the missing ones, asking before each. AlwaysBot's welcome window
+#      and Settings can set them all up later instead.
 #   6. Runs `alwaysbot doctor`, which says what is in place and what is
 #      still missing.
 #
@@ -65,11 +68,15 @@
 #   Options (with the quick way, pass them as `| bash -s -- --dry-run`):
 #
 #       --dry-run         Show every step and command, change nothing.
-#       --yes             Do not ask: install the app and every optional
-#                         part not turned off below. For scripts and CI.
-#       --no-ollama       Skip Ollama and the model.
-#       --no-voice        Skip the voice parts (speech recognition, Piper).
-#       --no-layer-shell  Skip gtk-layer-shell.
+#       --yes             Do not ask about installing AlwaysBot itself.
+#                         Installs no optional parts; add --with-... for
+#                         those. For scripts and CI.
+#       --with-extras     Install every missing optional part, unasked.
+#       --with-ollama     Install Ollama and a model, unasked.
+#       --with-voice      Install the speech model and Piper, unasked.
+#       --with-layer-shell  Install gtk-layer-shell, unasked.
+#       --no-ollama, --no-voice, --no-layer-shell
+#                         Leave that part out of the walk-through.
 #       --release TAG     Install this release (for example v0.4.0-beta.3)
 #                         instead of the newest one.
 #       --format FORMAT   deb, rpm, appimage or tarball (Linux only), to
@@ -119,6 +126,9 @@ ASSUME_YES=0
 WANT_OLLAMA=1
 WANT_VOICE=1
 WANT_LAYER_SHELL=1
+WITH_OLLAMA=0
+WITH_VOICE=0
+WITH_LAYER_SHELL=0
 REQUIRE_SIGNATURE=0
 RELEASE=""
 FORMAT=""
@@ -137,6 +147,10 @@ while [ $# -gt 0 ]; do
         --no-ollama) WANT_OLLAMA=0 ;;
         --no-voice | --no-piper) WANT_VOICE=0 ;;
         --no-layer-shell) WANT_LAYER_SHELL=0 ;;
+        --with-extras) WITH_OLLAMA=1 WITH_VOICE=1 WITH_LAYER_SHELL=1 ;;
+        --with-ollama) WITH_OLLAMA=1 ;;
+        --with-voice) WITH_VOICE=1 ;;
+        --with-layer-shell) WITH_LAYER_SHELL=1 ;;
         --require-signature) REQUIRE_SIGNATURE=1 ;;
         --release)
             [ $# -ge 2 ] || { echo "--release needs a tag, such as v0.4.0-beta.3" >&2; exit 2; }
@@ -211,7 +225,7 @@ ask() {
         return 0
     fi
     if ! { : </dev/tty; } 2>/dev/null; then
-        info "${question} no (no terminal to ask on; --yes says yes to all)"
+        info "${question} no (no terminal to ask on)"
         return 1
     fi
     printf '    %s%s [y/N] %s' "$BOLD" "$question" "$RESET"
@@ -498,10 +512,17 @@ if [ "$DRY_RUN" = 1 ]; then ok "would install AlwaysBot ${VERSION}"; else ok "Al
 # 5. Optional parts
 # ---------------------------------------------------------------------------
 #
-# Each part is asked about separately and is skipped when it is already
-# in place. Saying no to all of them still leaves a working text chat with
-# any brain you pick on first start (a local model, an API key or a coding
-# agent).
+# By default the script installs AlwaysBot and nothing else. It then looks
+# at what this computer already has, prints a short found / missing list,
+# and asks one question, with No as the answer if you just press Enter:
+# "Set up the optional parts now?". Only a yes walks through the missing
+# parts, asking before each one. Saying no is fine: AlwaysBot's welcome
+# window on first start finds or offers a model, and Settings > Voice
+# downloads the voice parts, so nothing here is required.
+#
+# --yes and runs without a terminal never install extras on their own;
+# only --with-extras (all of them) or --with-ollama, --with-voice and
+# --with-layer-shell (one each) do.
 
 # Where AlwaysBot keeps its files: ALWAYSBOT_HOME if set, otherwise the
 # system's usual config folder.
@@ -513,16 +534,76 @@ else
     BOT_HOME="${XDG_CONFIG_HOME:-${HOME}/.config}/alwaysbot"
 fi
 
+# --- What is here already? -------------------------------------------------
+# Each check only looks; nothing is installed or started.
+
+has_layer_shell() { ldconfig -p 2>/dev/null | grep -q 'libgtk-layer-shell\.so'; }
+has_hearing() { [ -f "${BOT_HOME}/models/ggml-base.en.bin" ]; }
+has_piper() { have piper && [ -f "${BOT_HOME}/models/voice.onnx" ]; }
+has_ollama_model() { have ollama && ollama list 2>/dev/null | awk 'NR > 1 { print $1 }' | grep -q .; }
+
+step "Optional parts"
+missing=0
+report() {   # report <label> <check> <what it is for>
+    if "$2"; then
+        ok "found    $1"
+    else
+        info "  missing  $1 ($3)"
+        missing=$((missing + 1))
+    fi
+}
+# gtk-layer-shell matters only on Linux, and the script can only install it
+# where it knows the package manager.
+if [ "$OS" = Linux ] && [ "$PKG" != none ]; then
+    report "gtk-layer-shell" has_layer_shell "lets the pet walk on Wayland"
+fi
+report "speech recognition model" has_hearing "lets the bot hear you"
+report "Piper and its voice" has_piper "lets the bot speak; it uses the system voice until then"
+report "Ollama with a model" has_ollama_model "a brain on this computer; an API key or coding agent works too"
+
+# The part functions below ask through part_ask: a part named with a
+# --with-... flag counts as yes without asking, otherwise the question is
+# asked (only in the walk-through, which itself needs your yes).
+part_ask() {   # part_ask <forced 0|1> <question>
+    if [ "$1" = 1 ]; then
+        info "$2 yes (--with-...)"
+        return 0
+    fi
+    ask "$2"
+}
+
+WALK=0   # 1 when you said yes to the walk-through
+if [ "$missing" = 0 ]; then
+    ok "everything optional is already in place"
+elif [ "$WITH_OLLAMA$WITH_VOICE$WITH_LAYER_SHELL" != 000 ]; then
+    info "Setting up the parts named with --with-..."
+else
+    info "AlwaysBot's welcome window and Settings > Voice can set these up later."
+    # This one question ignores --yes on purpose: extras need --with-...
+    if [ "$ASSUME_YES" = 1 ]; then
+        info "Set up the optional parts now? no (--yes installs only AlwaysBot; add --with-extras for these)"
+    elif ask "Set up the optional parts now?"; then
+        WALK=1
+    fi
+fi
+
+# A part runs when it is missing and either named with --with-... or you
+# are walking through. --no-... flags turn a part off in the walk-through.
+wanted() {   # wanted <forced> <allowed> <check>
+    "$3" && return 1
+    [ "$1" = 1 ] && return 0
+    [ "$WALK" = 1 ] && [ "$2" = 1 ]
+}
+
 # --- gtk-layer-shell (Linux) ----------------------------------------------
 # Pet mode on Wayland (Hyprland, Sway, GNOME, KDE) needs this library to
 # let the pet sit on top of other windows and walk across the screen. The
 # .deb recommends it, so apt usually installs it already.
 
-if [ "$OS" = Linux ] && [ "$WANT_LAYER_SHELL" = 1 ] && [ "$PKG" != none ]; then
+if [ "$OS" = Linux ] && [ "$PKG" != none ] &&
+    wanted "$WITH_LAYER_SHELL" "$WANT_LAYER_SHELL" has_layer_shell; then
     step "Pet mode on Wayland (gtk-layer-shell)"
-    if ldconfig -p 2>/dev/null | grep -q 'libgtk-layer-shell\.so'; then
-        ok "already installed"
-    elif ask "Install gtk-layer-shell so the pet can walk on Wayland?"; then
+    if part_ask "$WITH_LAYER_SHELL" "Install gtk-layer-shell so the pet can walk on Wayland?"; then
         case "$PKG" in
             apt) as_root "install libgtk-layer-shell0 with apt" apt-get install -y libgtk-layer-shell0 ;;
             dnf) as_root "install gtk-layer-shell with dnf" dnf install -y gtk-layer-shell ;;
@@ -537,11 +618,9 @@ fi
 # below) and the wake word build on it. Recognition runs on this computer;
 # no audio leaves it.
 
-if [ "$WANT_VOICE" = 1 ]; then
+if wanted "$WITH_VOICE" "$WANT_VOICE" has_hearing; then
     step "Hearing you (speech recognition)"
-    if [ -f "${BOT_HOME}/models/ggml-base.en.bin" ]; then
-        ok "the speech recognition model is already in place"
-    elif ask "Download the Whisper speech recognition model (about 150 MB)?"; then
+    if part_ask "$WITH_VOICE" "Download the Whisper speech recognition model (about 150 MB)?"; then
         run mkdir -p "${BOT_HOME}/models"
         fetch_checked "$WHISPER_URL" "$WHISPER_SHA" "${BOT_HOME}/models/ggml-base.en.bin"
         ok "model in ${BOT_HOME}/models"
@@ -552,16 +631,15 @@ fi
 # Piper turns the bot's replies into speech, on this computer. It is two
 # halves: the `piper` program (installed with pipx, from Python's package
 # index as piper-tts) and a voice file. A voice without the program leaves
-# the bot silent, so this step always installs the program first.
+# the bot on the plainer system voice, so this step installs the program
+# first.
 #
 # Careful on Debian and Ubuntu: their `piper` package is an unrelated
 # gaming mouse tool with the same name. The pipx one is the right one.
 
-if [ "$WANT_VOICE" = 1 ]; then
+if wanted "$WITH_VOICE" "$WANT_VOICE" has_piper; then
     step "A voice for spoken replies (Piper)"
-    if have piper && [ -f "${BOT_HOME}/models/voice.onnx" ]; then
-        ok "Piper and its voice are already in place"
-    elif ask "Install Piper and the Amy voice (about 60 MB) so the bot can talk?"; then
+    if part_ask "$WITH_VOICE" "Install Piper and the Amy voice (about 60 MB) so the bot can talk?"; then
         if ! have piper; then
             if ! have pipx; then
                 case "$PKG" in
@@ -598,7 +676,7 @@ fi
 # does: gemma4:e2b (about 7 GB) under 12 GB of RAM, otherwise gemma4:e4b
 # (about 10 GB). These are big downloads, and the question says so.
 
-if [ "$WANT_OLLAMA" = 1 ]; then
+if wanted "$WITH_OLLAMA" "$WANT_OLLAMA" has_ollama_model; then
     step "A local model (Ollama)"
     if [ "$OS" = Darwin ]; then
         mem_kb=$(($(sysctl -n hw.memsize) / 1024))
@@ -613,7 +691,7 @@ if [ "$WANT_OLLAMA" = 1 ]; then
     have ollama && ollama_ready=1
     if [ "$ollama_ready" = 0 ]; then
         if [ "$OS" = Darwin ]; then
-            if have brew && ask "Install Ollama with Homebrew?"; then
+            if have brew && part_ask "$WITH_OLLAMA" "Install Ollama with Homebrew?"; then
                 run brew install ollama
                 run brew services start ollama
                 ollama_ready=1
@@ -625,7 +703,7 @@ if [ "$WANT_OLLAMA" = 1 ]; then
             # ollama.com that uses sudo itself to put Ollama in /usr/local
             # and add a system service; read it first if you like:
             # https://ollama.com/install.sh
-            if ask "Install Ollama with its official installer from ollama.com (uses sudo)?"; then
+            if part_ask "$WITH_OLLAMA" "Install Ollama with its official installer from ollama.com (uses sudo)?"; then
                 if [ "$DRY_RUN" = 1 ]; then
                     info "[dry run] curl -fsSL https://ollama.com/install.sh | sh"
                 else
@@ -638,12 +716,9 @@ if [ "$WANT_OLLAMA" = 1 ]; then
         fi
     fi
 
-    if [ "$ollama_ready" = 1 ]; then
-        if have ollama && ollama list 2>/dev/null | awk 'NR > 1 { print $1 }' | grep -q .; then
-            ok "Ollama already has a model; first start will offer it"
-        elif ask "Download the model ${MODEL} (several GB)?"; then
-            run ollama pull "$MODEL"
-        fi
+    if [ "$ollama_ready" = 1 ] &&
+        part_ask "$WITH_OLLAMA" "Download the model ${MODEL} (several GB)?"; then
+        run ollama pull "$MODEL"
     fi
 fi
 

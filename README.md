@@ -77,8 +77,10 @@ anywhere.
 ## Quick start
 
 The install script picks the right package for your system, checks its
-checksum and signature, asks before each optional part (a local model,
-a voice, pet mode on Wayland) and ends with `alwaysbot doctor`. Read it
+checksum and signature, installs it, lists which optional parts (a local
+model, a voice, pet mode on Wayland) you already have, offers to set up
+the rest (no by default; the app's welcome window can do it too) and ends
+with `alwaysbot doctor`. Read it
 first, then run it:
 
 ```sh
