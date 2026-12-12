@@ -14,7 +14,7 @@
 | Light and dark | Follows System Settings > Appearance |
 | Menu bar icon | The tray menu sits in the menu bar; the app has no Dock icon |
 | Hotkey (`voice.hotkey`, default `ctrl+alt+space`, which is Control-Option-Space) | Works without any extra permission |
-| Microphone, wake word, Whisper, echo cancelling | Built in; macOS asks for the microphone the first time |
+| Microphone, wake word, Whisper, echo canceling | Built in; macOS asks for the microphone the first time |
 | Muting during calls (`voice.mute_during_calls`) | Notices a call when another program records from the microphone (macOS 14 or newer) or any camera is on. macOS does not say which program has the camera, so the note says "a camera" |
 | Noticing music and video (dancing to music, keeping quiet over a film) | Known players are noticed when they play sound, on macOS 14 or newer: Spotify, Music, Podcasts, TIDAL, TV, QuickTime, VLC, IINA, mpv and others. A browser cannot say which page plays on a Mac, so any browser playing sound counts as video; a song on YouTube Music in a browser makes the bot keep quiet rather than dance |
 | Sweating under load | Same as on Linux, from the processor's counters, memory pressure and swap |

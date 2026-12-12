@@ -134,7 +134,9 @@ the `AlwaysBot/Notes` folder of the first notes folder that allows writing
 quiet for an hour" switch do-not-disturb on until then (24 hours at most);
 "mute" or "do not disturb" alone keep it on until you say "unmute" or "you
 can talk again". This is the same do-not-disturb as `alwaysbot dnd` and the
-moon button; it does not close the microphone.
+moon button; it does not close the microphone. The same sentences work in `alwaysbot chat`, the
+terminal face and `alwaysbot listen`; reminders are only set by the desktop
+app.
 
 It keeps the face it has in the window, so its moods show while it roams:
 surprised while it falls, excited while you hold it, happy when it lands a

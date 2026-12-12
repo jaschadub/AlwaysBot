@@ -72,8 +72,7 @@ anywhere.
 > memory, do-not-disturb, the desktop face and pet mode work today. Voice
 > and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
-> Some of what this page describes is newer than the latest release and
-> comes with the next one; the [roadmap](https://docs.alwaysbot.org/roadmap/) lists it.
+> What 0.4.0-beta.3 brought is listed in the [roadmap](https://docs.alwaysbot.org/roadmap/#new-in-040-beta3).
 
 ## Quick start
 
@@ -144,7 +143,7 @@ with search (the same pages are in `docs/` in this repository):
 | [Troubleshooting](https://docs.alwaysbot.org/troubleshooting/) | When it is silent, slow or deaf |
 | [Development](https://docs.alwaysbot.org/development/) | Building, checks and crates |
 | [Contributing](https://docs.alwaysbot.org/contributing/) | Bug reports, pull requests, characters |
-| [Roadmap](https://docs.alwaysbot.org/roadmap/) | What is new since the last release, and what is planned |
+| [Roadmap](https://docs.alwaysbot.org/roadmap/) | What is new in 0.4.0-beta.3, and what is planned |
 
 ## How it fits together
 
