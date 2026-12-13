@@ -342,8 +342,14 @@ mod tests {
         send(&socket, Signal::Talk).unwrap();
         send(&socket, Signal::Chat).unwrap();
         let wait = Duration::from_secs(5);
-        assert_eq!(signals.recv_timeout(wait), Ok(Signal::Talk));
-        assert_eq!(signals.recv_timeout(wait), Ok(Signal::Chat));
+        // On Windows each caller is read on a thread of its own, so two
+        // requests sent at once may arrive in either order.
+        let mut got = [
+            signals.recv_timeout(wait).unwrap(),
+            signals.recv_timeout(wait).unwrap(),
+        ];
+        got.sort_by_key(|signal| signal.word());
+        assert_eq!(got, [Signal::Chat, Signal::Talk]);
 
         // A second face is turned away while the first one answers.
         let error = serve(&socket, |_| {}).unwrap_err();

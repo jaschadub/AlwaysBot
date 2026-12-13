@@ -168,7 +168,8 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("before sources were kept"), "{text}");
-        assert!(text.contains("AlwaysBot/Memory.md"), "{text}");
+        let memory_file = std::path::Path::new("AlwaysBot").join("Memory.md");
+        assert!(text.contains(&*memory_file.to_string_lossy()), "{text}");
         assert!(text.contains("Conversation: 2 message(s) saved"), "{text}");
         assert!(text.contains("j1  We met. ("), "{text}");
         assert!(!text.contains("Private conversation is ON"));

@@ -117,6 +117,7 @@ mod tests {
         assert!(PiperSynth::new("piper", Path::new("/no/such/voice.onnx")).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn decodes_the_program_output_as_pcm() {
         // `cat` stands in for Piper: it echoes the text bytes, which decode

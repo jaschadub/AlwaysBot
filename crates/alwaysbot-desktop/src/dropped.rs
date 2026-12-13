@@ -377,11 +377,14 @@ pub fn path_of(uri: &str) -> Result<PathBuf, String> {
         use std::os::unix::ffi::OsStringExt;
         Ok(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
     }
+    // Windows writes a drive as `file:///C:/Users/...`.
     #[cfg(not(unix))]
     {
-        String::from_utf8(bytes)
-            .map(PathBuf::from)
-            .map_err(|_| "the file name could not be read".to_string())
+        let text =
+            String::from_utf8(bytes).map_err(|_| "the file name could not be read".to_string())?;
+        let b = text.as_bytes();
+        let drive = b.len() >= 3 && b[1].is_ascii_alphabetic() && b[2] == b':';
+        Ok(PathBuf::from(if drive { &text[1..] } else { &text[..] }))
     }
 }
 
@@ -559,16 +562,24 @@ mod tests {
         assert!(text_of("a.out", &program).is_err());
     }
 
+    /// A `file://` address as file managers write it, `file:///C:/...` on
+    /// Windows.
+    fn file_uri(path: &std::path::Path) -> String {
+        let text = path.display().to_string().replace('\\', "/");
+        let slash = if text.starts_with('/') { "" } else { "/" };
+        format!("file://{slash}{text}").replace(' ', "%20")
+    }
+
     #[test]
     fn a_file_address_is_read_once_and_only_as_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("my notes.pdf");
         std::fs::write(&file, tiny_pdf()).unwrap();
-        let uri = format!("file://{}", file.display()).replace(' ', "%20");
+        let uri = file_uri(&file);
         let (name, text) = read_uri(&format!("# comment\n{uri}\n")).unwrap();
         assert_eq!(name, "my notes.pdf");
         assert!(text.contains("Hello PDF"));
-        let folder = format!("file://{}", dir.path().display());
+        let folder = file_uri(dir.path());
         assert!(read_uri(&folder).unwrap_err().contains("not a file"));
         assert!(read_uri("https://example.com/a.pdf").is_err());
         assert!(read_uri("file://server/share/a.pdf").is_err());

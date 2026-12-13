@@ -443,6 +443,7 @@ mod tests {
         assert!(error.to_string().contains("Not logged in"), "{error}");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_agent_starts_in_its_folder() {
         let folder = tempfile::tempdir().unwrap();

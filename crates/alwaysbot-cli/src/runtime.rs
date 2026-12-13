@@ -555,6 +555,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn prepares_tokens_model_and_private_state_once() {
         let dir = tempfile::tempdir().unwrap();

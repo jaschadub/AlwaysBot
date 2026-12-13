@@ -306,6 +306,7 @@ mod tests {
             .contains("/a/b&amp;c"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_folder_follows_xdg_config_home() {
         let home = Path::new("/home/pat");
@@ -322,6 +323,7 @@ mod tests {
         assert_eq!(folder_from(None, None), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_program_is_the_appimage_the_name_on_path_or_the_full_path() {
         let exe = Path::new("/usr/bin/alwaysbot-desktop");

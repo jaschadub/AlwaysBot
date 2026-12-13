@@ -213,7 +213,7 @@ mod tests {
         // these tests are about files.
         config.voice.system_voice = false;
         // A stand-in for the Piper program, there whenever its voice is.
-        let program = dir.path().join("piper");
+        let program = dir.path().join(PIPER_PROGRAM);
         if files.contains(&PIPER) {
             std::fs::write(&program, b"").unwrap();
         }
@@ -224,6 +224,8 @@ mod tests {
     const WHISPER: &str = "models/ggml-base.en.bin";
     const PIPER: &str = "models/voice.onnx";
     const WAKE: &str = "wake.rpw";
+    /// Windows only finds a program by one of its endings.
+    const PIPER_PROGRAM: &str = if cfg!(windows) { "piper.exe" } else { "piper" };
 
     fn ready(readiness: &VoiceReadiness) -> Vec<VoiceFeature> {
         readiness
@@ -280,7 +282,7 @@ mod tests {
     #[test]
     fn a_piper_voice_without_the_program_does_not_speak() {
         let (dir, paths, config) = setup(&[WHISPER, PIPER]);
-        std::fs::remove_file(dir.path().join("piper")).unwrap();
+        std::fs::remove_file(dir.path().join(PIPER_PROGRAM)).unwrap();
         let readiness = VoiceReadiness::check(&paths, &config);
         assert_eq!(ready(&readiness), vec![VoiceFeature::PushToTalk]);
         let spoken = readiness.feature(VoiceFeature::SpokenReplies);

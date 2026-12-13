@@ -166,6 +166,7 @@ pub fn unread(path: &Path, top: usize) -> Result<Mail, String> {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn message(dir: &Path, sub: &str, name: &str, from: &str, subject: &str) {
         std::fs::write(
             dir.join(sub).join(name),
@@ -174,6 +175,7 @@ mod tests {
         .unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn counts_unread_and_lists_the_newest() {
         let dir = tempfile::tempdir().unwrap();

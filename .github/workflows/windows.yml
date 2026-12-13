@@ -40,7 +40,9 @@ jobs:
       - name: Let whisper-rs make bindings for Windows
         run: rm .cargo/config.toml
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked --workspace --no-fail-fast
+      - run: cargo test --locked --workspace --exclude alwaysbot-desktop --no-fail-fast
+      # One at a time, so a crash names the test that caused it.
+      - run: cargo test --locked -p alwaysbot-desktop -- --test-threads=1
 
   app:
     name: Build the installer (unsigned)

@@ -359,12 +359,14 @@ pub fn on_path(program: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn maildir(path: &Path) {
         for sub in ["cur", "new", "tmp"] {
             std::fs::create_dir_all(path.join(sub)).unwrap();
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_mail_and_calendars_where_the_usual_programs_keep_them() {
         let dir = tempfile::tempdir().unwrap();
