@@ -191,8 +191,10 @@ async fn say(
     asking: &mut Asking<'_, impl Stream<Item = String> + Unpin>,
 ) -> Result<()> {
     let name = &config.bot.name;
+    let meant = crate::chores::meant(text);
+    let words = meant.as_deref().unwrap_or(text);
     if let Some(line) =
-        crate::remind::answer_here(text).or_else(|| crate::chores::answer_here(text, memory))
+        crate::remind::answer_here(words).or_else(|| crate::chores::answer_here(words, memory))
     {
         println!("{name}: {line}");
         return Ok(());

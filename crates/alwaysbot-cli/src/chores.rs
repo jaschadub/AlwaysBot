@@ -10,6 +10,18 @@ use alwaysbot_core::paths::Paths;
 use alwaysbot_core::{Config, Memory};
 use chrono::{DateTime, Local};
 
+/// What `/dnd` and `/reminders` ask for, put in words ("/dnd 30m" is
+/// "dnd for 30 minutes"), so they are answered as asking in words is.
+/// `None` for anything else.
+pub fn meant(text: &str) -> Option<String> {
+    let command = alwaysbot_core::commands::parse(text)?;
+    let dnd_on = Paths::discover().ok().is_some_and(|paths| {
+        let config = Config::load(&paths.config()).unwrap_or_default();
+        alwaysbot_core::dnd::reason_now(&paths.dnd(), &config.dnd.quiet_hours).is_some()
+    });
+    alwaysbot_core::commands::as_words(&command, dnd_on)
+}
+
 /// The answer to `text` when it asks for one of these jobs, after doing
 /// it; `None` when it is not one.
 pub fn answer_here(text: &str, memory: &Memory) -> Option<String> {

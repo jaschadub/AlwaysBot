@@ -50,7 +50,7 @@ window.attachSlashCommands = ({ input, form, list, invoke }) => {
         item.setAttribute("aria-selected", String(i === picked));
         const name = document.createElement("span");
         name.className = "name";
-        name.textContent = command.name;
+        name.textContent = command.takes ? `${command.name} ${command.takes}` : command.name;
         const what = document.createElement("span");
         what.className = "what";
         what.textContent = command.what;
@@ -81,8 +81,9 @@ window.attachSlashCommands = ({ input, form, list, invoke }) => {
   }
 
   // Puts the picked command in the box, the way typing it would.
+  // A command that takes words after it gets a space to type them after.
   function fill(i) {
-    input.value = shown[i].name;
+    input.value = shown[i].takes ? `${shown[i].name} ` : shown[i].name;
     input.dispatchEvent(new Event("input"));
     input.focus();
   }

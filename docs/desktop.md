@@ -121,18 +121,31 @@ Wayland, bind keys to these; see [Wayland and Hyprland](wayland.md).
 
 ## Chat commands
 
-A single word with a slash is a command for AlwaysBot itself, answered at
-once and never sent to the brain. They work in every chat.
+A word with a slash is a command for AlwaysBot itself, answered at once
+and never sent to the brain. A few take words after them.
 
 | Command | Also | What it does |
 |---|---|---|
 | `/clear` | `/reset`, `/new` | Start the conversation fresh; saved facts stay ([Memory](memory.md)) |
 | `/private` | `/incognito` | A [private conversation](memory.md#private-conversation): nothing is saved |
 | `/text` | `/textonly`, `/typing` | [Text-only chat](voice.md#text-only-chat) on or off |
-| `/move` | `/trick` | Show off a move: `/move dance`, `/move kick`, or any |
-| `/activity` | `/log`, `/done` | The [activity log](activity.md) |
+| `/mute` | `/unmute`, `/mic` | Microphone off, or back on |
+| `/dnd` | `/quiet`, `/donotdisturb` | Do not disturb: `/dnd` switches it, `/dnd 30m`, `/dnd until 3pm`, `/dnd off` |
+| `/forget` | | Forget something everywhere it was saved: `/forget my address` |
 | `/known` | `/aboutme`, `/remembered` | What the bot [knows about you](memory.md#what-i-know-about-you) |
+| `/activity` | `/log`, `/done` | The [activity log](activity.md) |
+| `/reminders` | `/remind`, `/alarms`, `/timers` | List reminders; `/reminders clear` cancels them; `/remind 5pm call Sam` sets one |
+| `/brief` | `/morning` | The morning brief, now |
+| `/screen` | `/screenshot` | Ask about a part of the screen you pick |
+| `/move` | `/trick` | Show off a move: `/move dance`, `/move kick`, or any |
+| `/character` | `/char`, `/look` | List the characters, or switch: `/character tux` |
+| `/pet` | `/roam` | Switch between the pet and the face in its window |
+| `/settings` | `/preferences`, `/prefs` | Open the settings window |
 | `/help` | `/commands` | List the commands |
+
+Most work in every chat. `/pet`, `/brief`, `/screen` and `/settings` need
+the desktop app; elsewhere the bot says so. `/mute` needs a microphone, so
+`alwaysbot chat` has none.
 
 Type `/` and a list of commands opens; Tab or a click fills one in.
 

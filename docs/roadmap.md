@@ -113,6 +113,21 @@ Notes and "mute until 3" work without a model in the desktop app and the
 terminal. Still to come: reminders in `alwaysbot chat` and the terminal
 face, which today say they cannot set one there.
 
+### More chat commands
+
+Planned, not built:
+
+- `/brain` (or `/model`): say who is answering and switch brain or model
+  from the chat.
+- `/doctor`: run the checks and show what is missing, short enough for a
+  chat bubble.
+- The same commands in every chat: `/quit` listed in `/help` and the "/"
+  list, "/" completion in `alwaysbot chat`, and a character's own moves for
+  `/move` in the face as well as the pet.
+- `/retry` to answer the last message again, `/copy` for the last answer,
+  `/stop` to cut off a spoken reply, `/remember` to save a fact, `/search`
+  to look something up on the web, `/name` to rename the bot and `/version`.
+
 ### The rest of the setup in the app
 
 Still done from a terminal: installing the `piper` program and

@@ -334,6 +334,12 @@ pub enum Update {
     Show(crate::trust::View),
     /// A voice sample played (`None`), or why it could not.
     VoicePreview(Option<String>),
+    /// Switch between the face and the pet, as `/pet` asked.
+    PetMode,
+    /// Open the settings window, as `/settings` asked.
+    Settings,
+    /// `/character` chose this character and saved it: show it.
+    Character(String),
     /// The engine has saved what it had to and is gone.
     Stopped,
 }
@@ -648,6 +654,7 @@ impl Envelope {
 #[allow(clippy::too_many_arguments)]
 fn about_reminders(
     text: &str,
+    shown: &str,
     paths: &Paths,
     name: &str,
     store: &mut Reminders,
@@ -668,7 +675,7 @@ fn about_reminders(
         return false;
     }
     emit(Update::Chat(ChatEvent::You {
-        text: text.to_string(),
+        text: shown.to_string(),
     }));
     let mut events = Vec::new();
     match (asked, answered) {
@@ -812,6 +819,7 @@ fn about_views(
 #[allow(clippy::too_many_arguments)]
 fn about_chores(
     text: &str,
+    shown: &str,
     paths: &Paths,
     config: &Config,
     memory: &Memory,
@@ -827,7 +835,7 @@ fn about_chores(
         return false;
     };
     emit(Update::Chat(ChatEvent::You {
-        text: text.to_string(),
+        text: shown.to_string(),
     }));
     let mut events = Vec::new();
     let switch = |on: alwaysbot_core::dnd::DndSwitch, events: &mut Vec<ReplyEvent>| match on
@@ -919,6 +927,20 @@ fn about_chores(
         link.set_dnd(dnd.is_some());
     }
     true
+}
+
+/// A screen question asked from the tray, the pet's menu or `/screen`:
+/// the usual question, or why screenshot questions cannot be asked.
+fn screen_asked(config: &Config) -> Understood {
+    if config.screenshot.enabled {
+        Understood::Wanted(Wanted::Screen(
+            alwaysbot_core::screenshot::DEFAULT_QUESTION.to_string(),
+        ))
+    } else {
+        Understood::Off(
+            "Screenshot questions are off. Turn them on under Privacy in the settings.".to_string(),
+        )
+    }
 }
 
 fn capitalized(text: &str) -> String {
@@ -2389,6 +2411,7 @@ pub async fn run(
                         if holding.is_none()
                             && (about_reminders(
                                 &text,
+                                &text,
                                 paths,
                                 &name,
                                 &mut store,
@@ -2397,6 +2420,7 @@ pub async fn run(
                                 &mut voice,
                                 &mut emit,
                             ) || about_chores(
+                                &text,
                                 &text,
                                 paths,
                                 config,
@@ -2912,6 +2936,59 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::Done));
                         continue;
                     }
+                    match &command {
+                        Some(commands::Command::Mute) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let note = match voice.as_mut() {
+                                Some(link) => {
+                                    let muted = link.toggle_mute();
+                                    match (muted, call.is_some()) {
+                                        (true, _) => "microphone off; /mute turns it back on",
+                                        (false, true) => {
+                                            "still muted while you're on a call; I'll listen \
+                                             again when it ends"
+                                        }
+                                        (false, false) => "microphone on",
+                                    }
+                                }
+                                None => no_voice(text_only),
+                            };
+                            emit(Update::Chat(ChatEvent::Note {
+                                text: note.to_string(),
+                            }));
+                            emit(Update::Chat(ChatEvent::Done));
+                            continue;
+                        }
+                        Some(commands::Command::Pet | commands::Command::Settings) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            emit(if command == Some(commands::Command::Pet) {
+                                Update::PetMode
+                            } else {
+                                Update::Settings
+                            });
+                            emit(Update::Chat(ChatEvent::Done));
+                            continue;
+                        }
+                        Some(commands::Command::Character(wanted)) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let (line, chosen) = commands::character(paths, wanted.as_deref());
+                            let mut parser = alwaysbot_core::reply::ReplyParser::new();
+                            let events: Vec<ReplyEvent> =
+                                parser.push(&line).into_iter().chain(parser.finish()).collect();
+                            presence.asked();
+                            local_reply(&name, &mut presence, &mut voice, &events, &mut emit);
+                            if let Some(id) = chosen {
+                                emit(Update::Character(id));
+                            }
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    // `/dnd` and `/reminders` are answered as the same
+                    // request in words is.
+                    let meant = command
+                        .as_ref()
+                        .and_then(|command| commands::as_words(command, dnd.is_some()));
                     presence.asked();
                     if command == Some(commands::Command::Clear) {
                         emit(Update::Chat(ChatEvent::Clear));
@@ -2921,7 +2998,10 @@ pub async fn run(
                     {
                         continue;
                     }
-                    if command.is_none() && holding.is_none() && crate::brief::wanted(&text, &name) {
+                    if holding.is_none()
+                        && (command == Some(commands::Command::Brief)
+                            || (command.is_none() && crate::brief::wanted(&text, &name)))
+                    {
                         emit(Update::Chat(ChatEvent::You { text: text.clone() }));
                         if briefing.is_none() {
                             briefing = Some(crate::brief::start(paths, config, true));
@@ -2930,9 +3010,11 @@ pub async fn run(
                         }
                         continue;
                     }
-                    if command.is_none()
+                    let words = meant.as_deref().unwrap_or(&text);
+                    if (command.is_none() || meant.is_some())
                         && holding.is_none()
                         && (about_reminders(
+                            words,
                             &text,
                             paths,
                             &name,
@@ -2942,6 +3024,7 @@ pub async fn run(
                             &mut voice,
                             &mut emit,
                         ) || about_chores(
+                            words,
                             &text,
                             paths,
                             config,
@@ -2955,9 +3038,15 @@ pub async fn run(
                     {
                         continue;
                     }
-                    let peeked = (command.is_none() && holding.is_none())
-                        .then(|| peek::understand(&text, config, &peeks.board, std::time::Instant::now()))
-                        .flatten();
+                    let peeked = if command == Some(commands::Command::Screen) {
+                        Some(screen_asked(config))
+                    } else {
+                        (command.is_none() && holding.is_none())
+                            .then(|| {
+                                peek::understand(&text, config, &peeks.board, std::time::Instant::now())
+                            })
+                            .flatten()
+                    };
                     if let Some(understood) = peeked {
                         emit(Update::Chat(ChatEvent::You { text: text.clone() }));
                         let until = presence.ticks() + ask_ticks;
@@ -3028,17 +3117,7 @@ pub async fn run(
                         continue;
                     }
                     presence.touch();
-                    let understood = if config.screenshot.enabled {
-                        Understood::Wanted(Wanted::Screen(
-                            alwaysbot_core::screenshot::DEFAULT_QUESTION.to_string(),
-                        ))
-                    } else {
-                        Understood::Off(
-                            "Screenshot questions are off. Turn them on under Privacy in the \
-                             settings."
-                                .to_string(),
-                        )
-                    };
+                    let understood = screen_asked(config);
                     let until = presence.ticks() + ask_ticks;
                     if let Some(job) = peek_start(
                         understood, false, &mut peeks, until, &name, paths, config,
@@ -3801,6 +3880,69 @@ mod tests {
         assert_eq!(log[0].entry.kind, activity::Kind::Reminder);
         assert_eq!(log[0].entry.target.as_deref(), Some("stretch"));
         assert_eq!(log[0].entry.allowed_by, AllowedBy::YouAsked);
+    }
+
+    #[tokio::test]
+    async fn new_slash_commands_are_answered_here_without_the_brain() {
+        let bench = bench();
+        let brain = Scripted(&["[happy] The brain answered."]);
+        let updates = play(&bench, &brain, |send| async move {
+            for text in [
+                "/remind in 20 minutes to stretch",
+                "/reminders",
+                "/dnd 30m",
+                "/dnd off",
+                "/pet",
+                "/settings",
+                "/mute",
+                "/character ferris",
+            ] {
+                send.send(Command::Send(text.to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(!chat.contains(&ChatEvent::Bot {
+            text: "The brain answered.".to_string()
+        }));
+        // The chat shows what was typed, not the words it stands for.
+        for typed in ["/reminders", "/dnd 30m", "/dnd off", "/pet"] {
+            assert!(
+                chat.contains(&ChatEvent::You {
+                    text: typed.to_string()
+                }),
+                "{typed}: {chat:?}"
+            );
+        }
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+                if text.starts_with("One reminder: stretch"))),
+            "{chat:?}"
+        );
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+                if text.starts_with("Okay, quiet until "))),
+            "{chat:?}"
+        );
+        assert!(chat.contains(&ChatEvent::Bot {
+            text: "I'm back.".to_string()
+        }));
+        assert!(!alwaysbot_core::dnd::DndSwitch::load(&bench.paths.dnd()).on);
+        assert!(updates.iter().any(|u| matches!(u, Update::PetMode)));
+        assert!(updates.iter().any(|u| matches!(u, Update::Settings)));
+        // No voice here, so /mute says why.
+        assert!(chat.contains(&ChatEvent::Note {
+            text: no_voice(false).to_string()
+        }));
+        assert!(updates
+            .iter()
+            .any(|u| matches!(u, Update::Character(id) if id == "ferris")));
+        assert_eq!(
+            Config::load(&bench.paths.config()).unwrap().bot.character,
+            "ferris"
+        );
     }
 
     #[tokio::test]
