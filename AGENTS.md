@@ -513,7 +513,10 @@ Check current model listings before changing the default; they move fast.
   times the CPU when drawn without a GPU). On Wayland that window is a
   layer-shell surface placed by its margins; on X11 an ordinary window that
   is moved. `desk.rs` reads window positions from Hyprland's socket, Sway's
-  IPC or X11 properties. Clicks pass through everything but the pet and its
+  IPC or X11 properties. Our own ordinary windows (Info Sheet, settings,
+  welcome, activity; `SOLID_TITLES` in `desk.rs`, matched by title) count
+  like anyone's, so they hide the window tops beneath them; the pet's own
+  window and the face are always left out. Clicks pass through everything but the pet and its
   chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
