@@ -86,6 +86,11 @@
 #                         going ahead on the checksum alone.
 #       --help            Show this help.
 #
+# ENVIRONMENT
+#
+#   GITHUB_TOKEN or GH_TOKEN, if set, is sent to api.github.com only, to
+#   avoid its hourly limit for anonymous requests (useful in CI).
+#
 # REQUIREMENTS
 #
 #   bash (3.2 or newer, so the Mac's own bash works), curl, and sha256sum
@@ -342,14 +347,38 @@ esac
 
 step "Finding the release"
 
+# Ask GitHub's API for the list of releases. Without a token GitHub allows
+# 60 such requests an hour per network address, which shared networks and
+# CI runners can use up; when GITHUB_TOKEN or GH_TOKEN is set in your
+# environment, it is sent to api.github.com (and nowhere else) to lift
+# that limit. No token is needed for normal use.
+list_releases() {
+    local token="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+    if [ -n "$token" ]; then
+        curl -fsSL --proto '=https' -H "Authorization: Bearer ${token}" "${API}/releases?per_page=5"
+    else
+        curl -fsSL --proto '=https' "${API}/releases?per_page=5"
+    fi
+}
+
 if [ -z "$RELEASE" ]; then
     # Fetch first, then read: piping curl straight into grep would cut the
     # download short as soon as grep has its line.
-    releases="$(curl -fsSL --proto '=https' "${API}/releases?per_page=5")" ||
-        die "could not reach api.github.com to find the newest release."
-    RELEASE="$(printf '%s\n' "$releases" | grep '"tag_name"' | head -n1 |
-        sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')"
-    [ -n "$RELEASE" ] || die "GitHub listed no releases."
+    if releases="$(list_releases 2>/dev/null)"; then
+        RELEASE="$(printf '%s\n' "$releases" | grep '"tag_name"' | head -n1 |
+            sed 's/.*"tag_name": *"\([^"]*\)".*/\1/')"
+    else
+        # The API refused (most often its hourly limit) or could not be
+        # reached. github.com's "latest release" link still answers: it
+        # redirects to the newest release's page, whose address ends in the
+        # tag. It skips releases marked as pre-releases, so say so.
+        warn "api.github.com did not answer (perhaps its hourly limit); using github.com's latest-release link instead."
+        warn "That link skips pre-releases; --release TAG picks one by name."
+        RELEASE="$(curl -fsSI --proto '=https' "https://github.com/${REPO}/releases/latest" 2>/dev/null |
+            tr -d '\r' | sed -n 's#^[Ll]ocation: .*/releases/tag/##p' | head -n1)" ||
+            die "could not reach GitHub to find the newest release."
+    fi
+    [ -n "$RELEASE" ] || die "could not find the newest release on GitHub; try --release TAG."
 fi
 VERSION="${RELEASE#v}"
 

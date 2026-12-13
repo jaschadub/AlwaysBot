@@ -36,4 +36,7 @@ jobs:
       - name: Lint install.sh
         run: shellcheck install.sh
       - name: Dry run of install.sh against the newest release
+        env:
+          # Shared runners often hit GitHub's anonymous API limit.
+          GITHUB_TOKEN: ${{ github.token }}
         run: bash install.sh --dry-run
