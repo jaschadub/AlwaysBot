@@ -23,6 +23,9 @@ fn quietly<T>(work: impl FnOnce() -> T) -> T {
     if std::env::var_os("ALWAYSBOT_AUDIO_DEBUG").is_some_and(|v| !v.is_empty()) {
         return work();
     }
+    // Only ALSA writes its complaints to stderr. Windows gains nothing from
+    // swapping the stderr handle under a running program.
+    #[cfg(not(windows))]
     let _silence = gag::Gag::stderr().ok();
     work()
 }
@@ -169,15 +172,15 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 /// entry: the server holds the cards, and which one is used is chosen in
 /// the desktop's sound settings.
 pub fn list() -> Devices {
-    #[cfg(target_os = "macos")]
-    let devices = core_audio_list();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", windows))]
+    let devices = named_list();
+    #[cfg(not(any(target_os = "macos", windows)))]
     let devices = alsa_list();
     devices
 }
 
 /// The devices as ALSA and the sound server see them.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn alsa_list() -> Devices {
     let sound_server = sound_server();
     let default_only = |found: Vec<AudioDevice>| -> Vec<AudioDevice> {
@@ -206,10 +209,11 @@ fn alsa_list() -> Devices {
     }
 }
 
-/// On a Mac every program can share every device, and Core Audio already
-/// names them the way people know them, so each one is offered as it is.
-#[cfg(target_os = "macos")]
-fn core_audio_list() -> Devices {
+/// On a Mac and on Windows every program can share every device, and Core
+/// Audio and WASAPI already name them the way people know them, so each one
+/// is offered as it is.
+#[cfg(any(target_os = "macos", windows))]
+fn named_list() -> Devices {
     let with_default = |names: Vec<String>| -> Vec<AudioDevice> {
         if names.is_empty() {
             return Vec::new();
