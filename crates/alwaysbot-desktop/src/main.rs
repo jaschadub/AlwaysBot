@@ -308,13 +308,21 @@ fn apply_face_window(window: &WebviewWindow, state: &FaceWindow) -> Result<(), S
 }
 
 /// The height apps may use on the window's monitor, in logical pixels.
+/// Wayland does not tell apps about panels, so the work area comes back as
+/// the whole monitor; on GNOME its top bar is taken off.
 fn work_height(window: &WebviewWindow) -> Option<f64> {
     let monitor = window
         .current_monitor()
         .ok()
         .flatten()
         .or_else(|| window.primary_monitor().ok().flatten())?;
-    Some(f64::from(monitor.work_area().size.height) / monitor.scale_factor())
+    let work = monitor.work_area().size;
+    let whole = work == *monitor.size();
+    let gnome = alwaysbot_core::screenshot::Desktop::from_env().gnome();
+    Some(face_size::without_panels(
+        f64::from(work.height) / monitor.scale_factor(),
+        whole && gnome,
+    ))
 }
 
 /// The click areas in window pixels. While the size is dragged the whole
@@ -1604,6 +1612,14 @@ fn main() {
             if let Some(window) = main_window(app.handle()) {
                 let _ = window.set_title(&name);
                 let _ = apply_face_window(&window, &app.state::<FaceWindow>());
+                // The window is first shown here, at its fixed size. Shown
+                // earlier, GTK maps it with invisible resize borders, GNOME
+                // centers that smaller window, and the face then sits too
+                // low for the chat to fit below it. Starting as a pet, the
+                // face stays hidden unless the pet cannot appear.
+                if !start_as_pet {
+                    let _ = window.show();
+                }
             }
             tray(app, &name)?;
             let wayland = control::on_wayland();
