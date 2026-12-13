@@ -84,6 +84,12 @@ pub struct BotConfig {
     /// The bot is told with every request, so "what's the weather" needs no
     /// place. Empty tells it nothing.
     pub location: String,
+    /// Which measurement units the bot answers in: `auto` (from the country
+    /// in `location`, else this computer's region and time zone), `metric`,
+    /// `imperial` (US) or `uk`. Left out of the file while automatic; a
+    /// choice from a newer build counts as automatic.
+    #[serde(skip_serializing_if = "is_auto", deserialize_with = "any_units")]
+    pub units: crate::units::UnitsChoice,
     /// What the pet looks like when it roams the screen: the folder name of
     /// a character pack (see `alwaysbot character list`).
     pub character: String,
@@ -180,6 +186,17 @@ fn any_pet_size<'de, D: serde::Deserializer<'de>>(
     Ok(crate::roam::PetSize::parse(&text).unwrap_or_default())
 }
 
+fn any_units<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<crate::units::UnitsChoice, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Ok(crate::units::UnitsChoice::parse(&text).unwrap_or_default())
+}
+
+fn is_auto(value: &crate::units::UnitsChoice) -> bool {
+    *value == crate::units::UnitsChoice::Auto
+}
+
 fn is_medium(value: &crate::roam::PetSize) -> bool {
     *value == crate::roam::PetSize::Medium
 }
@@ -200,6 +217,7 @@ impl Default for BotConfig {
             born: None,
             easter_eggs: true,
             location: String::new(),
+            units: crate::units::UnitsChoice::Auto,
             character: crate::character::DEFAULT.to_string(),
             pet_activity: 3,
             pet_surprises: true,
@@ -1809,6 +1827,25 @@ mod tests {
 
         let newer: Config = toml::from_str("[bot]\npet_size = \"enormous\"\n").unwrap();
         assert_eq!(newer.bot.pet_size, PetSize::Medium);
+    }
+
+    #[test]
+    fn units_are_automatic_and_left_out_of_the_file_until_chosen() {
+        use crate::units::UnitsChoice;
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert_eq!(config.bot.units, UnitsChoice::Auto);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("units"), "{text}");
+
+        let mut config = config;
+        config.bot.units = UnitsChoice::Imperial;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("units = \"imperial\""), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.bot.units, UnitsChoice::Imperial);
+
+        let newer: Config = toml::from_str("[bot]\nunits = \"nautical\"\n").unwrap();
+        assert_eq!(newer.bot.units, UnitsChoice::Auto);
     }
 
     #[test]

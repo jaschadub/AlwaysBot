@@ -695,6 +695,7 @@ pub async fn gather(
     let wanted = settings.sources;
     let today = now.date_naive();
     let place = settings.place(&config.bot.location).to_string();
+    let units = alwaysbot_core::units::for_config(config);
     let mut called = Vec::new();
     let mut called_mail = Vec::new();
     let calendar = async {
@@ -713,7 +714,10 @@ pub async fn gather(
     };
     let weather = async {
         if wanted.weather {
-            sources.weather(&place).await
+            match sources.weather(&place).await {
+                Got::Read(weather) => Got::Read(weather.in_units(units)),
+                other => other,
+            }
         } else {
             Got::Off
         }
@@ -776,6 +780,7 @@ mod tests {
                 now: 12.0,
                 high: None,
                 low: None,
+                fahrenheit: false,
                 code_now: 0,
                 code_day: None,
                 rain_chance: None,

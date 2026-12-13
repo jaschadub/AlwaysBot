@@ -197,7 +197,8 @@ account or key: the place is looked up at `geocoding-api.open-meteo.com`
 forecast comes from `api.open-meteo.com`, the same two addresses as the
 bot's weather tool. Only the place name (or coordinates) and the fields
 asked for are sent. Write coordinates (`location = "38.72, -9.14"`) to
-skip the lookup. Temperatures are in degrees Celsius. To keep the brief
+skip the lookup. Temperatures are in degrees Fahrenheit or Celsius, by
+your [measurement units](configuration.md#measurement-units). To keep the brief
 entirely on this computer, untick **Weather** in the settings or set
 `weather = false` under `[brief.sources]`.
 

@@ -4,6 +4,8 @@
 every brain. Set "Where you are" in Settings (`location` under `[bot]`) and
 the bot also knows your place, so "what's the weather?" needs no city. The
 location goes to whichever model answers; leave it empty if you prefer.
+Answers come in your [measurement units](configuration.md#measurement-units),
+worked out from that place or your computer's region, or chosen in Settings.
 
 **Tools** let the bot reach beyond the conversation. They exist only for
 the `symbiont` brain, because Symbiont keeps them in bounds.

@@ -249,6 +249,9 @@ pub async fn take_turn_full(
         // The clock comes first: every brain knows the time without a tool.
         let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
         day.extend(clock::place_note(&config.bot.location));
+        day.push(alwaysbot_core::units::note(
+            alwaysbot_core::units::for_config(config),
+        ));
         // While the history does not reach back past a clear, the brain is
         // told about it, so "was it cleared?" gets a true answer.
         let full = config.memory.history_turns.saturating_mul(2);
@@ -518,7 +521,11 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
         location: String::new(),
         ..config.bot.clone()
     };
-    let day = [clock::now_note(now, clock::zone_name().as_deref())];
+    // The units, but not the place they were worked out from.
+    let day = [
+        clock::now_note(now, clock::zone_name().as_deref()),
+        alwaysbot_core::units::note(alwaysbot_core::units::for_config(config)),
+    ];
     let mut system = system_prompt(&bot, &[], &Recall::default(), &day, None, &[]);
     system.push_str("\n\n");
     system.push_str(QUESTION_ONLY_NOTE);
@@ -1519,6 +1526,8 @@ mod tests {
         assert!(sent.system.contains("You are Pixel"));
         assert!(sent.system.contains("Right now:\n- It is "));
         assert!(sent.system.contains("given only the question"));
+        // The units Lisbon uses, without the place itself.
+        assert!(sent.system.contains("Give measurements in metric units"));
         drop(seen);
 
         // The exchange is still kept on this computer.

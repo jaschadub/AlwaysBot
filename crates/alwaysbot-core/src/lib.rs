@@ -68,6 +68,7 @@ pub mod text;
 pub mod timing;
 pub mod touch;
 pub mod unfinished;
+pub mod units;
 pub mod update;
 pub mod user_path;
 pub mod web;

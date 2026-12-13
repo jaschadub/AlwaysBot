@@ -18,6 +18,7 @@ use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::persona::Persona;
 use alwaysbot_core::roam::PetSize;
+use alwaysbot_core::units::{self, UnitsChoice};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -27,6 +28,9 @@ pub struct Settings {
     pub easter_eggs: bool,
     /// Where the user is, for the weather and other local questions.
     pub location: String,
+    /// Measurement units: `auto`, `metric`, `imperial` or `uk`.
+    #[serde(default = "auto_units")]
+    pub units: String,
     /// Keep listening after a reply.
     pub follow_up: bool,
     /// How long it listens after a spoken reply, in seconds; 0 for not at
@@ -270,6 +274,17 @@ fn brief_days() -> String {
 
 fn system() -> String {
     look::ThemeChoice::System.as_str().to_string()
+}
+
+fn auto_units() -> String {
+    UnitsChoice::Auto.as_str().to_string()
+}
+
+/// What "Automatic" means here, for the settings window: such as "US
+/// (miles, inches, °F), from where you are".
+pub fn automatic_units(location: &str) -> String {
+    let (system, why) = units::resolve(UnitsChoice::Auto, location, &units::Hints::from_system());
+    format!("{}, {why}", system.label())
 }
 
 fn medium() -> String {
@@ -1030,6 +1045,7 @@ impl Settings {
             personality: config.bot.personality.clone(),
             easter_eggs: config.bot.easter_eggs,
             location: config.bot.location.clone(),
+            units: config.bot.units.as_str().to_string(),
             follow_up: config.bot.follow_up,
             follow_up_seconds: config.voice.follow_up_seconds,
             brain: match (config.brain.kind, config.brain.direct_target()) {
@@ -1163,6 +1179,12 @@ impl Settings {
         next.bot.personality = personality.to_string();
         next.bot.easter_eggs = self.easter_eggs;
         next.bot.location = self.location.trim().to_string();
+        next.bot.units = UnitsChoice::parse(&self.units).ok_or_else(|| {
+            format!(
+                "'{}' is not auto, metric, imperial or uk",
+                self.units.trim()
+            )
+        })?;
         next.bot.follow_up = self.follow_up;
 
         self.apply_brain(&mut next.brain)?;
@@ -1809,6 +1831,7 @@ mod tests {
         settings.name = " Pixel ".to_string();
         settings.personality = "You are terse.".to_string();
         settings.location = " Lisbon, Portugal ".to_string();
+        settings.units = "imperial".to_string();
         settings.brain = "direct".to_string();
         settings.fallback = "claude-code".to_string();
         settings.cloud_fallback = "never".to_string();
@@ -1833,6 +1856,7 @@ mod tests {
         assert_eq!(config.bot.name, "Pixel");
         assert_eq!(config.bot.personality, "You are terse.");
         assert_eq!(config.bot.location, "Lisbon, Portugal");
+        assert_eq!(config.bot.units, UnitsChoice::Imperial);
         assert_eq!(config.brain.kind, BrainKind::Direct);
         assert_eq!(config.brain.fallback, Some(BrainKind::ClaudeCode));
         assert_eq!(config.brain.cloud_fallback, CloudFallback::Never);
@@ -1949,6 +1973,10 @@ mod tests {
         reject(|s| s.voice_engine = "opera".to_string(), "voice engine");
         reject(|s| s.wake_threshold = 1.5, "wake_threshold");
         reject(|s| s.pause_seconds = 9.0, "pause before answering");
+        reject(
+            |s| s.units = "furlongs".to_string(),
+            "metric, imperial or uk",
+        );
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
         reject(
