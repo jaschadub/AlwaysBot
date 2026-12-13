@@ -212,7 +212,7 @@ pub fn restore(paths: &Paths, file: &std::path::Path, yes: bool) -> Result<()> {
         println!("It holds secrets: the Symbiont project's .env is replaced too.");
     }
     println!("Files that are not in the backup stay as they are.");
-    if std::os::unix::net::UnixStream::connect(paths.home.join("desktop.sock")).is_ok() {
+    if alwaysbot_core::control_channel::answers(&paths.home.join("desktop.sock")) {
         println!(
             "The desktop app is running and keeps memory open; quit it first (tray, Quit), \
              then start it again after the restore."

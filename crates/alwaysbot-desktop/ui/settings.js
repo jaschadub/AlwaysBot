@@ -1520,9 +1520,13 @@
   showTab(lastTab ?? "bot");
 
   // Install hints differ by system: show the ones for this one.
-  const onMac = /Mac/.test(navigator.userAgent);
+  const os = /Windows/.test(navigator.userAgent)
+    ? "windows"
+    : /Mac/.test(navigator.userAgent)
+      ? "mac"
+      : "linux";
   for (const hint of document.querySelectorAll("[data-os]")) {
-    hint.hidden = (hint.dataset.os === "mac") !== onMac;
+    hint.hidden = hint.dataset.os !== os;
   }
 
   invoke("get_settings")

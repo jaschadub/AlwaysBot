@@ -4,13 +4,50 @@
 //! edges and floor. A Mac lists its windows through Core Graphics.
 
 // The Linux desktops' code is built everywhere, so its tests run on a Mac
-// too, but only Linux uses it.
-#![cfg_attr(target_os = "macos", allow(dead_code))]
+// and on Windows too, but only Linux uses it.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::time::Duration;
+
+/// Windows has neither Hyprland nor Sway, nor Unix sockets in the standard
+/// library: a stand-in that never connects keeps their code building, and
+/// its parsing tested, there too.
+#[cfg(not(unix))]
+struct UnixStream;
+
+#[cfg(not(unix))]
+impl UnixStream {
+    fn connect(_path: &std::path::Path) -> std::io::Result<Self> {
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
+    fn set_read_timeout(&self, _wait: Option<Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_write_timeout(&self, _wait: Option<Duration>) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[cfg(not(unix))]
+impl Read for UnixStream {
+    fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+        Ok(0)
+    }
+}
+
+#[cfg(not(unix))]
+impl Write for UnixStream {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 use alwaysbot_core::roam::{Rect, Window};
 use serde_json::Value;
@@ -977,6 +1014,7 @@ mod tests {
         assert!(!sighting.fullscreen);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_hyprland_socket_that_answers() {
         use std::os::unix::net::UnixListener;

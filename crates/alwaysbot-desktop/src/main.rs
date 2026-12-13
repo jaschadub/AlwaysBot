@@ -1,6 +1,10 @@
 //! AlwaysBot's face as a small window that floats on the desktop and opens
 //! into a chat.
 
+// No console window behind the app on Windows, except in debug builds
+// started from a terminal.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod brief;
 mod clipboard;
 mod control;

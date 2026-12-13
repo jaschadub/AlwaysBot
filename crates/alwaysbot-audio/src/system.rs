@@ -1,11 +1,13 @@
 //! Speech with the voice the system brings, for when neither a speech
-//! server nor Piper can speak: `say` on a Mac, which every Mac has, and
-//! `espeak-ng` on Linux when it is installed.
+//! server nor Piper can speak: `say` on a Mac, which every Mac has,
+//! Windows' own speech voices, which every Windows has, and `espeak-ng` on
+//! Linux when it is installed.
 //!
-//! Both are asked for audio instead of playing it themselves, so the voice
+//! All are asked for audio instead of playing it themselves, so the voice
 //! goes through AlwaysBot's own playback like any other: the face's mouth
 //! moves, echo canceling knows what plays and the user can talk over it.
-//! `say` writes a WAV file; `espeak-ng` writes WAV to standard output.
+//! `say` and Windows write a WAV file; `espeak-ng` writes WAV to standard
+//! output. The text always goes in on standard input, never as an argument.
 
 use std::io::Write;
 use std::process::{Command, Stdio};
@@ -16,8 +18,32 @@ use crate::AudioError;
 /// Where every Mac has its speech program.
 const SAY: &str = "/usr/bin/say";
 
-/// Sample rate asked of `say`, the same as most Piper voices.
+/// Sample rate asked of `say` and Windows, the same as most Piper voices.
 const SAY_SAMPLE_RATE: u32 = 22_050;
+
+/// Windows PowerShell, which every Windows 10 and 11 has, under the
+/// Windows folder.
+const POWERSHELL: &str = r"System32\WindowsPowerShell\v1.0\powershell.exe";
+
+/// The fixed script that has Windows' speech synthesizer write the text
+/// from standard input to the WAV file named in `ALWAYSBOT_WAV`, with a
+/// voice for the language in `ALWAYSBOT_LANG` when one is installed.
+/// Nothing from the text or the user ever becomes part of the script.
+const WINDOWS_SCRIPT: &str = "\
+$ErrorActionPreference = 'Stop'; \
+[Console]::InputEncoding = [Text.Encoding]::UTF8; \
+Add-Type -AssemblyName System.Speech; \
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; \
+$v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and \
+  $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq $env:ALWAYSBOT_LANG } | \
+  Select-Object -First 1; \
+if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }; \
+$f = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(\
+  [int]$env:ALWAYSBOT_RATE, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, \
+  [System.Speech.AudioFormat.AudioChannel]::Mono); \
+$s.SetOutputToWaveFile($env:ALWAYSBOT_WAV, $f); \
+$s.Speak([Console]::In.ReadToEnd()); \
+$s.Dispose()";
 
 /// A voice the system brings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,31 +52,41 @@ pub enum SystemVoice {
     MacSay,
     /// The `espeak-ng` program, on Linux.
     Espeak,
+    /// Windows' own speech synthesizer, through Windows PowerShell.
+    Windows,
 }
 
 impl SystemVoice {
     /// The system voice this computer has, if any.
     pub fn find() -> Option<SystemVoice> {
-        Self::find_with(cfg!(target_os = "macos"), &|program| {
+        Self::find_with(std::env::consts::OS, &|program| {
             crate::link::program_found(program)
         })
     }
 
-    /// [`SystemVoice::find`] with the system and the programs given, for
-    /// tests.
-    fn find_with(mac: bool, found: &dyn Fn(&str) -> bool) -> Option<SystemVoice> {
-        if mac {
-            found(SAY).then_some(SystemVoice::MacSay)
-        } else {
-            found(SystemVoice::Espeak.program()).then_some(SystemVoice::Espeak)
-        }
+    /// [`SystemVoice::find`] with the system (as `std::env::consts::OS`
+    /// names it) and the programs given, for tests.
+    fn find_with(system: &str, found: &dyn Fn(&str) -> bool) -> Option<SystemVoice> {
+        let voice = match system {
+            "macos" => SystemVoice::MacSay,
+            "windows" => SystemVoice::Windows,
+            _ => SystemVoice::Espeak,
+        };
+        found(&voice.program()).then_some(voice)
     }
 
     /// The program that speaks.
-    pub fn program(self) -> &'static str {
+    pub fn program(self) -> String {
         match self {
-            SystemVoice::MacSay => SAY,
-            SystemVoice::Espeak => "espeak-ng",
+            SystemVoice::MacSay => SAY.to_string(),
+            SystemVoice::Espeak => "espeak-ng".to_string(),
+            SystemVoice::Windows => {
+                let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+                std::path::Path::new(&windows)
+                    .join(POWERSHELL)
+                    .display()
+                    .to_string()
+            }
         }
     }
 
@@ -59,6 +95,7 @@ impl SystemVoice {
         match self {
             SystemVoice::MacSay => "the macOS system voice",
             SystemVoice::Espeak => "espeak-ng",
+            SystemVoice::Windows => "the Windows system voice",
         }
     }
 }
@@ -73,7 +110,7 @@ impl SystemSynth {
     /// Speaks with `voice`, in `language` (a two-letter code) where the
     /// program picks voices by language.
     pub fn new(voice: SystemVoice, language: &str) -> Self {
-        Self::with_program(voice, voice.program(), language)
+        Self::with_program(voice, &voice.program(), language)
     }
 
     /// Like [`SystemSynth::new`] with another program in place of the
@@ -128,6 +165,27 @@ impl SystemSynth {
         Ok(std::fs::read(file.path())?)
     }
 
+    fn windows(&self, text: &str) -> Result<Vec<u8>, AudioError> {
+        // Like `say`, Windows writes to a private file removed on return.
+        let file = tempfile::Builder::new()
+            .prefix("alwaysbot-say-")
+            .suffix(".wav")
+            .tempfile()?;
+        let mut command = Command::new(&self.program);
+        command
+            .args(["-NoLogo", "-NoProfile", "-NonInteractive"])
+            .args(["-ExecutionPolicy", "Bypass", "-Command", WINDOWS_SCRIPT])
+            .env("ALWAYSBOT_WAV", file.path())
+            .env("ALWAYSBOT_RATE", SAY_SAMPLE_RATE.to_string())
+            .env(
+                "ALWAYSBOT_LANG",
+                espeak_language(&self.language).unwrap_or("en"),
+            );
+        no_window(&mut command);
+        self.run(&mut command, text)?;
+        Ok(std::fs::read(file.path())?)
+    }
+
     fn espeak(&self, text: &str) -> Result<Vec<u8>, AudioError> {
         let mut command = Command::new(&self.program);
         command.arg("--stdout");
@@ -138,6 +196,17 @@ impl SystemSynth {
         self.run(&mut command, text)
     }
 }
+
+/// Keeps a console window from flashing up for the program on Windows.
+#[cfg(windows)]
+fn no_window(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn no_window(_command: &mut Command) {}
 
 /// The language as `espeak-ng` names its voices, when it is a plain
 /// language code.
@@ -154,6 +223,7 @@ impl Synth for SystemSynth {
         let wav = match self.voice {
             SystemVoice::MacSay => self.say(&line)?,
             SystemVoice::Espeak => self.espeak(&line)?,
+            SystemVoice::Windows => self.windows(&line)?,
         };
         let (samples, sample_rate) = crate::wav::read(wav.as_slice()).map_err(|e| {
             AudioError::Speak(format!(
@@ -174,25 +244,42 @@ impl Synth for SystemSynth {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::path::Path;
 
     #[test]
-    fn a_mac_speaks_with_say_and_linux_with_espeak_ng() {
+    fn each_system_speaks_with_its_own_voice() {
         let all = |_: &str| true;
         let none = |_: &str| false;
         assert_eq!(
-            SystemVoice::find_with(true, &all),
+            SystemVoice::find_with("macos", &all),
             Some(SystemVoice::MacSay)
         );
         assert_eq!(
-            SystemVoice::find_with(false, &all),
+            SystemVoice::find_with("linux", &all),
             Some(SystemVoice::Espeak)
         );
-        assert_eq!(SystemVoice::find_with(true, &none), None);
-        assert_eq!(SystemVoice::find_with(false, &none), None);
-        // espeak-ng on a Mac is not used: `say` sounds better.
+        assert_eq!(
+            SystemVoice::find_with("windows", &all),
+            Some(SystemVoice::Windows)
+        );
+        for system in ["macos", "linux", "windows"] {
+            assert_eq!(SystemVoice::find_with(system, &none), None);
+        }
+        // espeak-ng on a Mac or Windows is not used: theirs sound better.
         let only_espeak = |program: &str| program == "espeak-ng";
-        assert_eq!(SystemVoice::find_with(true, &only_espeak), None);
+        assert_eq!(SystemVoice::find_with("macos", &only_espeak), None);
+        assert_eq!(SystemVoice::find_with("windows", &only_espeak), None);
+    }
+
+    #[test]
+    fn windows_speaks_through_its_own_powershell() {
+        let program = SystemVoice::Windows.program();
+        assert!(program.ends_with("powershell.exe"), "{program}");
+        // The script reads the text from standard input and takes nothing
+        // else from outside but the file, rate and language variables.
+        assert!(WINDOWS_SCRIPT.contains("[Console]::In.ReadToEnd()"));
+        assert!(WINDOWS_SCRIPT.contains("$env:ALWAYSBOT_WAV"));
     }
 
     #[test]

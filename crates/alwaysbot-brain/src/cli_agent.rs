@@ -133,7 +133,17 @@ impl CliAgentBrain {
             .ok_or_else(|| BrainError::failed(&self.name, "the command is empty"))?;
 
         timing::mark(&format!("starting {program}"));
-        let mut command = Command::new(program);
+        // Windows runs `codex.cmd` only by its full name; the standard
+        // library adds only `.exe` by itself.
+        let resolved = if cfg!(windows) {
+            alwaysbot_core::program::find(program)
+        } else {
+            None
+        };
+        let mut command = match &resolved {
+            Some(path) => Command::new(path),
+            None => Command::new(program),
+        };
         if let Some(folder) = &self.folder {
             if !folder.is_dir() {
                 return Err(BrainError::unavailable(

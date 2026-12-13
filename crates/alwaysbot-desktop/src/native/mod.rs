@@ -4,7 +4,8 @@
 //! On Linux the window toolkit is GTK, so clicks are shaped with GTK input
 //! regions and the pet uses Wayland's overlay layer where there is one. On
 //! a Mac there is no input region: the window is told to let every click
-//! through whenever the pointer is outside the areas that take them.
+//! through whenever the pointer is outside the areas that take them, and
+//! Windows does the same.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -16,11 +17,19 @@ mod macos;
 #[cfg(target_os = "macos")]
 pub use macos::*;
 
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub use windows::*;
+
+#[cfg(any(target_os = "macos", windows))]
+mod watched;
+
 use crate::Area;
 
 /// Whether the point `x`, `y`, in the page's own units, is in one of the
 /// areas. `None` stands for the whole window. Linux leaves this to GTK.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 pub fn takes_click(areas: Option<&[Area]>, x: f64, y: f64) -> bool {
     match areas {
         None => true,

@@ -4,7 +4,6 @@
 //! servers listen on, so nothing leaves the machine. Each server is asked
 //! for its models with one short GET; nothing is sent to a model.
 
-use std::path::Path;
 use std::time::Duration;
 
 use alwaysbot_core::config::DirectConfig;
@@ -155,11 +154,7 @@ pub fn total_memory() -> Option<u64> {
 
 /// Whether a program can be found on `PATH`.
 pub fn on_path(program: &str) -> bool {
-    if program.contains('/') {
-        return Path::new(program).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    alwaysbot_core::program::found(program)
 }
 
 /// Whether a model is for chatting. Servers also list models that only turn
@@ -339,6 +334,10 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
         places.push(home.join(".local/bin/ollama"));
         places.push(home.join("Applications/Ollama.app/Contents/Resources/ollama"));
     }
+    // Where Ollama's Windows installer puts it for one user.
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        places.push(std::path::PathBuf::from(local).join(r"Programs\Ollama\ollama.exe"));
+    }
     places
 }
 
@@ -356,13 +355,8 @@ fn ollama_app() -> Option<std::path::PathBuf> {
 
 /// The `ollama` program, from `PATH` or the usual places.
 fn ollama_program() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os("PATH") {
-        if let Some(found) = std::env::split_paths(&path)
-            .map(|dir| dir.join("ollama"))
-            .find(|p| p.is_file())
-        {
-            return Some(found);
-        }
+    if let Some(found) = alwaysbot_core::program::find("ollama") {
+        return Some(found);
     }
     ollama_programs().into_iter().find(|p| p.is_file())
 }

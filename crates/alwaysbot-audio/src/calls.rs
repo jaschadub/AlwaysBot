@@ -262,6 +262,7 @@ pub fn from_pactl(json: &str, clients: &str, ignore: &Ignore) -> Result<Vec<Call
 }
 
 /// Adds each caller once per program and signal.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 fn merge(into: &mut Vec<Caller>, more: Vec<Caller>) {
     for caller in more {
         if !into.contains(&caller) {

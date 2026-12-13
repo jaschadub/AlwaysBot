@@ -145,6 +145,7 @@ with search (the same pages are in `docs/` in this repository):
 | [Pet mode](https://docs.alwaysbot.org/pet-mode/) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](https://docs.alwaysbot.org/wayland/) | Window rules and key binds |
 | [macOS](docs/macos.md) | Mac support in progress: what works, trying the test build |
+| [Windows](docs/windows.md) | Windows support in progress, not released yet |
 | [Permissions](https://docs.alwaysbot.org/permissions/) | Open, ask and locked presets, approvals |
 | [Time, weather and web APIs](https://docs.alwaysbot.org/tools/) | Tools, web search, MCP servers on this computer, adding your own API safely |
 | [Security](https://docs.alwaysbot.org/security/) | What stays local, how tools are gated, reporting a vulnerability |

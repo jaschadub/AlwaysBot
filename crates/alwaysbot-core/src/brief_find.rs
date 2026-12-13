@@ -331,9 +331,7 @@ fn calendars(home: &Path, found: &mut Vec<Suggestion>) {
 
 /// Whether `program` is in a folder of `PATH`.
 pub fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
-    })
+    crate::program::found(program)
 }
 
 #[cfg(test)]
