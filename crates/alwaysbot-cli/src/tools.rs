@@ -1085,6 +1085,8 @@ mod tests {
         assert!(text.contains("human_approval = true"));
     }
 
+    // Symbiont runs on Linux only; its source roots are Unix paths.
+    #[cfg(unix)]
     #[test]
     fn shares_vaults_with_the_file_tools_and_keeps_other_roots() {
         let dir = tempfile::tempdir().unwrap();
@@ -1132,6 +1134,8 @@ mod tests {
         );
     }
 
+    // Symbiont runs on Linux only; its source roots are Unix paths.
+    #[cfg(unix)]
     #[test]
     fn adds_a_roots_section_to_a_fresh_project() {
         let dir = tempfile::tempdir().unwrap();

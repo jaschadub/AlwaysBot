@@ -1,0 +1,8 @@
+# Text files keep Unix line endings on every system, so files the program
+# carries (tool manifests, characters) match their checksums and tests on
+# Windows too.
+* text=auto eol=lf
+*.ico binary
+*.png binary
+*.gif binary
+*.woff2 binary

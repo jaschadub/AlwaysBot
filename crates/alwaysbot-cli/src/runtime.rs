@@ -5,7 +5,6 @@
 //! does not set them, so nothing has to be exported or typed twice.
 
 use std::fs;
-use std::io::Read;
 use std::net::TcpListener;
 use std::path::Path;
 use std::time::Duration;
@@ -269,9 +268,8 @@ pub fn is_open_to_others(_path: &Path) -> bool {
 /// 24 random bytes as hex, like `openssl rand -hex 24`.
 pub(crate) fn secret() -> Result<String> {
     let mut bytes = [0u8; 24];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .context("could not read random bytes for a token")?;
+    getrandom::fill(&mut bytes)
+        .map_err(|e| anyhow::anyhow!("could not read random bytes for a token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
