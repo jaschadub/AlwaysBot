@@ -304,6 +304,9 @@ enum Command {
         /// Only say when the next brief comes by itself
         #[arg(long)]
         next: bool,
+        /// List calendars and mail folders found on this computer
+        #[arg(long, conflicts_with = "next")]
+        find: bool,
     },
     /// Put back what a backup holds, after checking it and saving what is
     /// here now
@@ -1858,7 +1861,8 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             include_secrets,
         } => trust::backup(&paths, file, activity, include_secrets)?,
         Command::Restore { file, yes } => trust::restore(&paths, &file, yes)?,
-        Command::Brief { next } => brief::run(&paths, &config, next).await?,
+        Command::Brief { find: true, .. } => brief::find(),
+        Command::Brief { next, .. } => brief::run(&paths, &config, next).await?,
         Command::Search { action } => match action {
             SearchAction::Use {
                 provider,

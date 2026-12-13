@@ -10,6 +10,50 @@ use chrono::Local;
 
 use crate::paths::Paths;
 
+/// `alwaysbot brief --find`: what the settings window would offer.
+pub fn find() {
+    use alwaysbot_core::brief_find::{on_path, suggestions};
+    let Some(home) = alwaysbot_core::agent_access::home_folder() else {
+        println!("No home folder to look in.");
+        return;
+    };
+    let found = suggestions(
+        &home,
+        &|var| std::env::var(var).ok().filter(|v| !v.is_empty()),
+        &on_path,
+    );
+    if found.is_empty() {
+        println!(
+            "No calendar files or mail folders found in the usual places. A private calendar \
+             link or a mail server (IMAP) can be set in the settings (Bot tab, Morning brief)."
+        );
+        return;
+    }
+    for item in found {
+        let key = match item.from {
+            "files" => format!(
+                "calendar_from = \"files\", calendar_files = \"{}\"",
+                item.value
+            ),
+            "folder" => format!("mail_from = \"folder\", mail_folder = \"{}\"", item.value),
+            "notmuch" => "mail_from = \"notmuch\"".to_string(),
+            _ => format!(
+                "mail_from = \"imap\", imap_server = \"{}\", imap_user = \"{}\"",
+                item.value, item.user
+            ),
+        };
+        println!(
+            "{}: {}\n    [brief] {key}",
+            if item.part == "calendar" {
+                "Calendar"
+            } else {
+                "Mail"
+            },
+            crate::term::clean(&item.label)
+        );
+    }
+}
+
 pub async fn run(paths: &Paths, config: &Config, next: bool) -> Result<()> {
     if next {
         let state = BriefState::load(&paths.home);

@@ -18,6 +18,7 @@ pub mod converse;
 pub(crate) mod direct;
 pub mod discover;
 mod fallback;
+pub mod imap;
 pub mod mcp;
 pub mod myserver;
 pub mod own_agent;

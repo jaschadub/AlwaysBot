@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use alwaysbot_core::brief::{BriefConfig, CalendarFrom, MailFrom};
 use alwaysbot_core::character;
 use alwaysbot_core::config::{
     validate_model, BrainConfig, BrainKind, CloudFallback, Config, DirectConfig, VoiceEngine,
@@ -212,6 +213,37 @@ pub struct Settings {
     pub brief_calendar_tool: String,
     #[serde(default)]
     pub brief_mail_tool: String,
+    /// Where calendar and mail come from (`calendar_from`, `mail_from`):
+    /// empty for "the one set up", or files/link/tool and
+    /// folder/notmuch/imap/tool.
+    #[serde(default)]
+    pub brief_calendar_from: String,
+    #[serde(default)]
+    pub brief_calendar_files: String,
+    #[serde(default)]
+    pub brief_mail_from: String,
+    #[serde(default)]
+    pub brief_mail_folder: String,
+    #[serde(default)]
+    pub brief_notmuch_query: String,
+    #[serde(default)]
+    pub brief_imap_server: String,
+    #[serde(default)]
+    pub brief_imap_user: String,
+    #[serde(default)]
+    pub brief_imap_folder: String,
+    /// A newly typed private calendar link and IMAP password: saved to
+    /// `keys.env`, never to the configuration, and never sent back to the
+    /// window.
+    #[serde(default)]
+    pub brief_calendar_link: String,
+    #[serde(default)]
+    pub brief_imap_password: String,
+    /// Whether a link and a password are saved already (shown, not edited).
+    #[serde(default)]
+    pub brief_link_saved: bool,
+    #[serde(default)]
+    pub brief_password_saved: bool,
     /// The permissions preset of the Symbiont project: a preset's name,
     /// `custom` for a policy edited by hand, or empty when there is no
     /// project yet. Not part of the configuration file.
@@ -1089,6 +1121,18 @@ impl Settings {
             brief_location: config.brief.location.clone(),
             brief_calendar_tool: config.brief.calendar_tool.clone(),
             brief_mail_tool: config.brief.mail_tool.clone(),
+            brief_calendar_from: config.brief.calendar_from.as_str().to_string(),
+            brief_calendar_files: config.brief.calendar_files.clone(),
+            brief_mail_from: config.brief.mail_from.as_str().to_string(),
+            brief_mail_folder: config.brief.mail_folder.clone(),
+            brief_notmuch_query: config.brief.notmuch_query.clone(),
+            brief_imap_server: config.brief.imap_server.clone(),
+            brief_imap_user: config.brief.imap_user.clone(),
+            brief_imap_folder: config.brief.imap_folder.clone(),
+            brief_calendar_link: String::new(),
+            brief_imap_password: String::new(),
+            brief_link_saved: false,
+            brief_password_saved: false,
             permissions: String::new(),
             autostart: false,
         }
@@ -1297,6 +1341,7 @@ impl Settings {
         next.brief.location = self.brief_location.trim().to_string();
         next.brief.calendar_tool = self.brief_calendar_tool.trim().to_string();
         next.brief.mail_tool = self.brief_mail_tool.trim().to_string();
+        self.apply_brief_sources(&mut next.brief)?;
 
         next.validate().map_err(|e| e.to_string())?;
         *config = next;
@@ -1305,6 +1350,53 @@ impl Settings {
 }
 
 impl Settings {
+    /// Where the brief's calendar and mail come from.
+    fn apply_brief_sources(&self, brief: &mut BriefConfig) -> Result<(), String> {
+        brief.calendar_from = CalendarFrom::parse(&self.brief_calendar_from)
+            .ok_or_else(|| format!("'{}' is not a calendar source", self.brief_calendar_from))?;
+        brief.mail_from = MailFrom::parse(&self.brief_mail_from)
+            .ok_or_else(|| format!("'{}' is not a mail source", self.brief_mail_from))?;
+        brief.calendar_files = self.brief_calendar_files.trim().to_string();
+        brief.mail_folder = self.brief_mail_folder.trim().to_string();
+        brief.notmuch_query = self.brief_notmuch_query.trim().to_string();
+        brief.imap_server = self.brief_imap_server.trim().to_string();
+        brief.imap_user = self.brief_imap_user.trim().to_string();
+        brief.imap_folder = self.brief_imap_folder.trim().to_string();
+        if !self.brief_calendar_link.trim().is_empty() {
+            alwaysbot_core::brief::calendar_link(&self.brief_calendar_link)
+                .map_err(|e| format!("Private calendar link: {e}"))?;
+        }
+        if self.brief_imap_password.chars().any(char::is_control) {
+            return Err("The mail password must be one line".to_string());
+        }
+        Ok(())
+    }
+
+    /// Marks which of the brief's secrets are saved in `home`.
+    pub fn with_brief_secrets(mut self, home: &Path) -> Self {
+        use alwaysbot_core::brief::{CALENDAR_LINK_VAR, IMAP_PASSWORD_VAR};
+        self.brief_link_saved = keys::lookup_in(home, CALENDAR_LINK_VAR).is_some();
+        self.brief_password_saved = keys::lookup_in(home, IMAP_PASSWORD_VAR).is_some();
+        self
+    }
+
+    /// Saves a newly typed private link and mail password to `keys.env` in
+    /// `home`. Call after [`Settings::apply`] accepted the settings.
+    pub fn save_brief_secrets(&self, home: &Path) -> Result<(), String> {
+        use alwaysbot_core::brief::{CALENDAR_LINK_VAR, IMAP_PASSWORD_VAR};
+        let link = self.brief_calendar_link.trim();
+        if !link.is_empty() {
+            keys::save_secret(home, CALENDAR_LINK_VAR, link)
+                .map_err(|e| format!("The private link could not be saved: {e}"))?;
+        }
+        let password = self.brief_imap_password.trim();
+        if !password.is_empty() {
+            keys::save_secret(home, IMAP_PASSWORD_VAR, password)
+                .map_err(|e| format!("The mail password could not be saved: {e}"))?;
+        }
+        Ok(())
+    }
+
     /// The brain picker: a brain, the user's own server or a personal
     /// agent. The last two are the `direct` brain answering elsewhere.
     fn apply_brain(&self, brain: &mut BrainConfig) -> Result<(), String> {
@@ -1605,6 +1697,41 @@ mod tests {
         settings.brief_time = "7 am".to_string();
         assert!(settings.apply(&mut config).is_err());
         assert_eq!(config.brief.time, "07:15", "a bad value changes nothing");
+    }
+
+    #[test]
+    fn calendar_and_mail_sources_are_set_here_and_secrets_kept_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        settings.brief_calendar_from = "link".into();
+        settings.brief_calendar_link = "webcal://cal.example.com/private/x.ics".into();
+        settings.brief_mail_from = "imap".into();
+        settings.brief_imap_server = " imap.example.com ".into();
+        settings.brief_imap_user = "me@example.com".into();
+        settings.brief_imap_password = "abcd efgh".into();
+        settings.apply(&mut config).unwrap();
+        settings.save_brief_secrets(dir.path()).unwrap();
+        assert_eq!(config.brief.calendar_from, CalendarFrom::Link);
+        assert_eq!(config.brief.mail_from, MailFrom::Imap);
+        assert_eq!(config.brief.imap_server, "imap.example.com");
+        let text = serde_json::to_string(&config).unwrap();
+        assert!(
+            !text.contains("private/x") && !text.contains("abcd"),
+            "{text}"
+        );
+        let back = Settings::from_config(&config).with_brief_secrets(dir.path());
+        assert!(back.brief_link_saved && back.brief_password_saved);
+        assert!(back.brief_calendar_link.is_empty() && back.brief_imap_password.is_empty());
+        assert_eq!(
+            keys::lookup_in(dir.path(), alwaysbot_core::brief::IMAP_PASSWORD_VAR).as_deref(),
+            Some("abcd efgh")
+        );
+        settings.brief_calendar_link = "http://example.com/x.ics".into();
+        assert!(settings.apply(&mut config).is_err(), "https only");
+        settings.brief_calendar_link.clear();
+        settings.brief_mail_from = "pigeon".into();
+        assert!(settings.apply(&mut config).is_err());
     }
 
     #[test]

@@ -33,7 +33,7 @@ pub const STATE_FILE: &str = "brief.json";
 /// Most events and messages listed on the sheet.
 const MAX_LISTED: usize = 10;
 /// Senders and subjects shown under mail.
-const TOP_MAIL: usize = 3;
+pub const TOP_MAIL: usize = 3;
 /// The Info Sheet's title.
 pub const SHEET_TITLE: &str = "Your day";
 /// Most of a tool's free text shown on the sheet, in characters and lines.
@@ -83,6 +83,170 @@ pub struct BriefConfig {
     pub mail_tool: String,
     /// Fixed arguments for `mail_tool`: one JSON object, or empty.
     pub mail_arguments: String,
+    /// Where today's events come from. Empty: the first one set up of
+    /// `calendar_tool`, `calendar_files` and a saved private link.
+    pub calendar_from: CalendarFrom,
+    /// An .ics file, or a folder of them (vdirsyncer, khal), on this
+    /// computer. `~` is the home folder.
+    pub calendar_files: String,
+    /// Where unread mail comes from. Empty: the first one set up of
+    /// `mail_tool`, `mail_folder` and `imap_server`.
+    pub mail_from: MailFrom,
+    /// A Maildir on this computer (as mbsync or offlineimap keep it), or
+    /// the folder holding its INBOX.
+    pub mail_folder: String,
+    /// What notmuch counts as unread. Empty: [`NOTMUCH_QUERY`].
+    pub notmuch_query: String,
+    /// The mail server for IMAP, read only: a name, with `:port` when not
+    /// 993. The password is kept in `keys.env` as [`IMAP_PASSWORD_VAR`].
+    pub imap_server: String,
+    /// The account name on that server, usually the email address.
+    pub imap_user: String,
+    /// The folder to count. Empty: INBOX.
+    pub imap_folder: String,
+}
+
+/// The variable in `keys.env` (or the environment) that holds a
+/// calendar's private link: it works as a password, so it is never in
+/// `config.toml`.
+pub const CALENDAR_LINK_VAR: &str = "ALWAYSBOT_CALENDAR_LINK";
+/// The variable that holds the IMAP password (an app password).
+pub const IMAP_PASSWORD_VAR: &str = "ALWAYSBOT_IMAP_PASSWORD";
+/// Unread mail for notmuch when no query is set.
+pub const NOTMUCH_QUERY: &str = "tag:inbox and tag:unread";
+/// What the sheet says for a part that is not set up.
+pub const SETUP_HINT: &str = "pick where it comes from in the settings (Bot tab, Morning brief).";
+
+/// `calendar_from`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CalendarFrom {
+    #[default]
+    #[serde(rename = "")]
+    Auto,
+    /// `calendar_files`.
+    Files,
+    /// The private link in [`CALENDAR_LINK_VAR`].
+    Link,
+    /// `calendar_tool`, through MCP.
+    Tool,
+}
+
+/// `mail_from`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MailFrom {
+    #[default]
+    #[serde(rename = "")]
+    Auto,
+    /// `mail_folder`.
+    Folder,
+    /// The `notmuch` program, with `notmuch_query`.
+    Notmuch,
+    /// `imap_server`, read only.
+    Imap,
+    /// `mail_tool`, through MCP.
+    Tool,
+}
+
+impl CalendarFrom {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            CalendarFrom::Auto => "",
+            CalendarFrom::Files => "files",
+            CalendarFrom::Link => "link",
+            CalendarFrom::Tool => "tool",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text.trim() {
+            "" | "auto" => CalendarFrom::Auto,
+            "files" => CalendarFrom::Files,
+            "link" => CalendarFrom::Link,
+            "tool" => CalendarFrom::Tool,
+            _ => return None,
+        })
+    }
+}
+
+impl MailFrom {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            MailFrom::Auto => "",
+            MailFrom::Folder => "folder",
+            MailFrom::Notmuch => "notmuch",
+            MailFrom::Imap => "imap",
+            MailFrom::Tool => "tool",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Some(match text.trim() {
+            "" | "auto" => MailFrom::Auto,
+            "folder" => MailFrom::Folder,
+            "notmuch" => MailFrom::Notmuch,
+            "imap" => MailFrom::Imap,
+            "tool" => MailFrom::Tool,
+            _ => return None,
+        })
+    }
+}
+
+/// A calendar's private link, checked: https, or webcal (the same over
+/// https), with a host. Returned as the https address to fetch.
+pub fn calendar_link(text: &str) -> Result<url::Url, String> {
+    let text = text.trim();
+    let text = match text.get(..9) {
+        Some(head) if head.eq_ignore_ascii_case("webcal://") => format!("https://{}", &text[9..]),
+        _ => text.to_string(),
+    };
+    if text.len() > 2000 || text.chars().any(char::is_whitespace) {
+        return Err("the link must be one web address without spaces".to_string());
+    }
+    let url = url::Url::parse(&text).map_err(|_| "that is not a web address".to_string())?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+        return Err("the link must start with https:// or webcal://".to_string());
+    }
+    if url.host_str().is_none_or(str::is_empty) || !url.username().is_empty() {
+        return Err("the link needs a server name and no user name in it".to_string());
+    }
+    Ok(url)
+}
+
+/// `host` or `host:port`, checked, with 993 when no port is given.
+pub fn imap_address(text: &str) -> Result<(String, u16), String> {
+    let text = text.trim();
+    let (host, port) = match text.rsplit_once(':') {
+        Some((host, port)) if !host.contains(':') => (
+            host,
+            port.parse::<u16>()
+                .ok()
+                .filter(|p| *p > 0)
+                .ok_or("the port after : must be a number")?,
+        ),
+        _ => (text, 993),
+    };
+    let fine = !host.is_empty()
+        && host.len() <= 253
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && !host.starts_with(['-', '.']);
+    if !fine {
+        return Err(format!(
+            "'{}' is not a mail server name, such as imap.fastmail.com",
+            card::plain(host, 60)
+        ));
+    }
+    Ok((host.to_ascii_lowercase(), port))
+}
+
+/// Whether `host` is this computer, where IMAP without TLS is allowed (a
+/// mail bridge such as Proton Mail Bridge).
+pub fn loopback_host(host: &str) -> bool {
+    matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
 /// `[brief.sources]`: each part can be turned off.
@@ -124,6 +288,14 @@ impl Default for BriefConfig {
             calendar_arguments: String::new(),
             mail_tool: String::new(),
             mail_arguments: String::new(),
+            calendar_from: CalendarFrom::Auto,
+            calendar_files: String::new(),
+            mail_from: MailFrom::Auto,
+            mail_folder: String::new(),
+            notmuch_query: String::new(),
+            imap_server: String::new(),
+            imap_user: String::new(),
+            imap_folder: String::new(),
         }
     }
 }
@@ -181,7 +353,62 @@ impl BriefConfig {
         ] {
             fixed_arguments(arguments).map_err(|e| format!("brief.{key}: {e}"))?;
         }
+        for (key, value, max) in [
+            ("calendar_files", &self.calendar_files, 1000),
+            ("mail_folder", &self.mail_folder, 1000),
+            ("notmuch_query", &self.notmuch_query, 300),
+            ("imap_user", &self.imap_user, 200),
+            ("imap_folder", &self.imap_folder, 100),
+        ] {
+            if value.chars().count() > max || value.chars().any(char::is_control) {
+                return Err(format!(
+                    "brief.{key} must be one line of at most {max} characters"
+                ));
+            }
+        }
+        if self.notmuch_query.trim_start().starts_with('-') {
+            return Err("brief.notmuch_query must not start with -".to_string());
+        }
+        if self.imap_folder.contains('"') || self.imap_folder.contains('\\') {
+            return Err("brief.imap_folder must not hold \" or \\".to_string());
+        }
+        if !self.imap_server.trim().is_empty() {
+            imap_address(&self.imap_server).map_err(|e| format!("brief.imap_server: {e}"))?;
+        }
         Ok(())
+    }
+
+    /// Where today's events come from, once `Auto` is worked out.
+    /// `link_saved`: a private link is kept in [`CALENDAR_LINK_VAR`].
+    pub fn calendar_source(&self, link_saved: bool) -> Option<CalendarFrom> {
+        match self.calendar_from {
+            CalendarFrom::Auto if !self.calendar_tool.trim().is_empty() => Some(CalendarFrom::Tool),
+            CalendarFrom::Auto if !self.calendar_files.trim().is_empty() => {
+                Some(CalendarFrom::Files)
+            }
+            CalendarFrom::Auto if link_saved => Some(CalendarFrom::Link),
+            CalendarFrom::Auto => None,
+            other => Some(other),
+        }
+    }
+
+    /// Where unread mail comes from, once `Auto` is worked out.
+    pub fn mail_source(&self) -> Option<MailFrom> {
+        match self.mail_from {
+            MailFrom::Auto if !self.mail_tool.trim().is_empty() => Some(MailFrom::Tool),
+            MailFrom::Auto if !self.mail_folder.trim().is_empty() => Some(MailFrom::Folder),
+            MailFrom::Auto if !self.imap_server.trim().is_empty() => Some(MailFrom::Imap),
+            MailFrom::Auto => None,
+            other => Some(other),
+        }
+    }
+
+    /// The notmuch query in use.
+    pub fn notmuch(&self) -> &str {
+        match self.notmuch_query.trim() {
+            "" => NOTMUCH_QUERY,
+            query => query,
+        }
     }
 
     /// The place for the weather: this section's, else the bot's.
@@ -480,16 +707,42 @@ pub enum Found<T> {
     Text(String),
 }
 
-/// A tool on this computer the brief called, for the activity log and the
-/// sheet.
+/// A source the brief read calendar or mail from, for the activity log and
+/// the sheet: a tool on this computer, a file or folder, notmuch, a private
+/// link or an IMAP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Called {
     /// "calendar" or "mail".
     pub part: &'static str,
-    /// Its name, as in `[brief]`.
+    /// The tool's name, as in `[brief]`; empty for the built-in sources.
     pub tool: String,
-    /// How it was reached, such as "started on this computer".
+    /// How it was reached, such as "started on this computer", or for a
+    /// built-in source where from, such as "the mail folder ~/Mail/INBOX".
     pub how: String,
+    /// Where the request went.
+    pub reach: Reach,
+}
+
+impl Called {
+    /// A tool on this computer.
+    pub fn tool(part: &'static str, tool: &str, how: &str) -> Self {
+        Self {
+            part,
+            tool: tool.to_string(),
+            how: how.to_string(),
+            reach: Reach::ThisComputer,
+        }
+    }
+
+    /// A built-in source, described by `from`.
+    pub fn source(part: &'static str, from: impl Into<String>, reach: Reach) -> Self {
+        Self {
+            part,
+            tool: String::new(),
+            how: from.into(),
+            reach,
+        }
+    }
 }
 
 /// Everything read for one brief.
@@ -552,13 +805,16 @@ impl Gathered {
             ("mail", failed(&self.mail)),
         ] {
             if let Some(why) = got {
+                let through_tool = self.tool_for(name).is_some_and(|c| !c.tool.is_empty());
+                let check = if through_tool {
+                    "Check that its program runs and the tool is still turned on \
+                     (`alwaysbot mcp list`)."
+                } else {
+                    "Check it with the Test button in the settings (Bot tab, Morning brief)."
+                };
                 hints.push((
                     format!("{name} unreachable"),
-                    format!(
-                        "the {name} tool could not be read ({why}). Check that its program is \
-                         installed and runs, and that the tool is still turned on \
-                         (`alwaysbot mcp list`); {TOOLS_GUIDE}."
-                    ),
+                    format!("your {name} could not be read ({why}). {check}"),
                 ));
             }
         }
@@ -604,7 +860,12 @@ pub fn activity_entries(gathered: &Gathered, asked: bool) -> Vec<Entry> {
         .allowed_by(allowed())
         .reach(Reach::ThisComputer)];
     for called in &gathered.called {
-        entries.push(
+        let entry = if called.tool.is_empty() {
+            Entry::new(
+                Kind::Brief,
+                format!("read your {} from {}", called.part, called.how),
+            )
+        } else {
             Entry::new(
                 Kind::Brief,
                 format!(
@@ -613,9 +874,8 @@ pub fn activity_entries(gathered: &Gathered, asked: bool) -> Vec<Entry> {
                 ),
             )
             .target(called.tool.clone())
-            .allowed_by(allowed())
-            .reach(Reach::ThisComputer),
-        );
+        };
+        entries.push(entry.allowed_by(allowed()).reach(called.reach));
     }
     if gathered.weather.tried() && !matches!(gathered.weather, Got::Missing(_)) {
         // The place went to Open-Meteo, whether or not it answered.
@@ -902,6 +1162,46 @@ pub fn compose(gathered: &Gathered, now: NaiveDateTime) -> Brief {
     }
 }
 
+/// What the settings window's Test button shows for calendar and mail.
+pub fn test_lines(calendar: &Got<Found<Vec<Event>>>, mail: &Got<Found<Mail>>) -> Vec<String> {
+    let calendar = match calendar {
+        Got::Off => "Calendar: turned off above.".to_string(),
+        Got::Missing(hint) => format!("Calendar: not set up ({})", hint.trim_end_matches('.')),
+        Got::Failed(why) => format!("Calendar: could not be read: {why}."),
+        Got::Read(Found::Text(_)) => {
+            "Calendar: the tool answered; its text goes on the sheet.".to_string()
+        }
+        Got::Read(Found::Known(events)) => {
+            let first = events.iter().find_map(|e| e.start);
+            match (events.len(), first) {
+                (0, _) => "Calendar: works, nothing on it today.".to_string(),
+                (n, Some(at)) => format!(
+                    "Calendar: works, {n} today, the first at {}.",
+                    written_time(at)
+                ),
+                (n, None) => format!("Calendar: works, {n} all-day today."),
+            }
+        }
+    };
+    let mail = match mail {
+        Got::Off => "Mail: turned off above.".to_string(),
+        Got::Missing(hint) => format!("Mail: not set up ({})", hint.trim_end_matches('.')),
+        Got::Failed(why) => format!("Mail: could not be read: {why}."),
+        Got::Read(Found::Text(_)) => {
+            "Mail: the tool answered; its text goes on the sheet.".to_string()
+        }
+        Got::Read(Found::Known(mail)) => match mail.top.first() {
+            Some((from, _)) if mail.unread > 0 => format!(
+                "Mail: works, {} unread, the newest from {}.",
+                mail.unread,
+                sender_name(from)
+            ),
+            _ => format!("Mail: works, {} unread.", mail.unread),
+        },
+    };
+    vec![calendar, mail]
+}
+
 /// A line for a source that was not read.
 fn trouble<T>(got: &Got<T>) -> Option<String> {
     match got {
@@ -928,6 +1228,14 @@ fn safe(text: &str, max: usize) -> String {
 /// Which tool a part was read through, under its heading.
 fn read_through(gathered: &Gathered, part: &str) -> String {
     match gathered.tool_for(part) {
+        Some(called) if called.tool.is_empty() => {
+            // Paths keep their underscores, which mid-word make no emphasis.
+            let from: String = card::plain(&called.how, 200)
+                .chars()
+                .filter(|c| !"[]<>`*|#\\".contains(*c))
+                .collect();
+            format!("\nRead from {from}.\n")
+        }
         Some(called) => {
             let tool: String = called
                 .tool
@@ -1726,11 +2034,11 @@ mod tests {
                     ),
                 ],
             })),
-            called: vec![Called {
-                part: "mail",
-                tool: "mcp_mail_list_unread".into(),
-                how: "started on this computer".into(),
-            }],
+            called: vec![Called::tool(
+                "mail",
+                "mcp_mail_list_unread",
+                "started on this computer",
+            )],
         }
     }
 
@@ -1832,12 +2140,116 @@ mod tests {
             )
         );
         assert_eq!(hints[1].0, "mail unreachable");
-        assert!(
-            hints[1].1.contains("docs.alwaysbot.org/tools/"),
-            "{}",
-            hints[1].1
-        );
+        assert!(hints[1].1.contains("alwaysbot mcp list"), "{}", hints[1].1);
+        // A built-in source points to the Test button instead.
+        gathered.called[0].tool.clear();
+        assert!(gathered.hints()[1].1.contains("Test button"));
         assert!(hints[1].1.contains("it took longer than 20 s"));
+    }
+
+    #[test]
+    fn calendar_and_mail_sources_are_picked_and_checked() {
+        let mut config = BriefConfig::default();
+        assert_eq!(config.calendar_source(false), None);
+        assert_eq!(config.calendar_source(true), Some(CalendarFrom::Link));
+        config.calendar_files = "~/.calendars".into();
+        assert_eq!(config.calendar_source(true), Some(CalendarFrom::Files));
+        config.calendar_tool = "mcp_cal_today".into();
+        assert_eq!(
+            config.calendar_source(true),
+            Some(CalendarFrom::Tool),
+            "older setups"
+        );
+        config.calendar_from = CalendarFrom::Link;
+        assert_eq!(config.calendar_source(false), Some(CalendarFrom::Link));
+        assert_eq!(config.mail_source(), None);
+        config.imap_server = "imap.example.com".into();
+        assert_eq!(config.mail_source(), Some(MailFrom::Imap));
+        config.mail_folder = "~/Mail".into();
+        assert_eq!(config.mail_source(), Some(MailFrom::Folder));
+        assert_eq!(config.notmuch(), NOTMUCH_QUERY);
+        assert!(config.validate().is_ok());
+
+        let text = toml::to_string(&config).unwrap();
+        assert!(text.contains("calendar_from = \"link\""), "{text}");
+        assert!(toml::to_string(&BriefConfig::default())
+            .unwrap()
+            .contains("calendar_from = \"\""));
+        let back: BriefConfig = toml::from_str(&text).unwrap();
+        assert_eq!(back, config);
+
+        config.notmuch_query = "--config=/x".into();
+        assert!(config.validate().is_err(), "never an option");
+        config.notmuch_query.clear();
+        config.imap_server = "imap.example.com:99999".into();
+        assert!(config.validate().is_err());
+        config.imap_server = "bad host".into();
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
+    fn private_links_and_mail_servers_are_checked() {
+        assert_eq!(
+            calendar_link("webcal://p01-caldav.icloud.com/published/2/abc")
+                .unwrap()
+                .as_str(),
+            "https://p01-caldav.icloud.com/published/2/abc"
+        );
+        assert!(
+            calendar_link("https://calendar.google.com/calendar/ical/x/private-y/basic.ics")
+                .is_ok()
+        );
+        assert!(
+            calendar_link("http://calendar.example.com/x.ics").is_err(),
+            "not https"
+        );
+        assert!(
+            calendar_link("http://127.0.0.1:8080/x.ics").is_ok(),
+            "this computer"
+        );
+        assert!(calendar_link("https://user:pw@example.com/x.ics").is_err());
+        assert!(calendar_link("file:///etc/passwd").is_err());
+        assert_eq!(
+            imap_address("IMAP.Fastmail.com"),
+            Ok(("imap.fastmail.com".to_string(), 993))
+        );
+        assert_eq!(
+            imap_address("127.0.0.1:1143"),
+            Ok(("127.0.0.1".to_string(), 1143))
+        );
+        assert!(imap_address("imap.example.com:x").is_err());
+        assert!(imap_address("-oProxy").is_err());
+        assert!(loopback_host("127.0.0.1") && !loopback_host("imap.example.com"));
+    }
+
+    #[test]
+    fn the_test_button_says_what_it_found() {
+        let lines = test_lines(
+            &Got::Read(Found::Known(vec![Event {
+                title: "Standup".into(),
+                start: NaiveTime::from_hms_opt(9, 30, 0),
+                end: None,
+                location: None,
+            }])),
+            &Got::Failed("imap.example.com could not be found".into()),
+        );
+        assert_eq!(
+            lines,
+            [
+                "Calendar: works, 1 today, the first at 9:30 AM.",
+                "Mail: could not be read: imap.example.com could not be found.",
+            ]
+        );
+        let lines = test_lines(
+            &Got::Missing(SETUP_HINT.into()),
+            &Got::Read(Found::Known(Mail {
+                unread: 2,
+                more: false,
+                top: vec![("Dana Smith <d@example.com>".into(), "Hi".into())],
+            })),
+        );
+        assert!(lines[0].starts_with("Calendar: not set up (pick where"));
+        assert_eq!(lines[1], "Mail: works, 2 unread, the newest from Dana.");
     }
 
     #[test]
