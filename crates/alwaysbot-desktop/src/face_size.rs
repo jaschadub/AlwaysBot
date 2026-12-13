@@ -102,6 +102,34 @@ pub fn clamp_chat(wanted: Size, screen: Option<Size>) -> Size {
     size.rounded()
 }
 
+/// The chat's size where the app cannot see or set where its window is
+/// (Wayland). The desktop places a new window in the middle of the
+/// screen, such as GNOME does, and a window that grows keeps its top left
+/// corner, so a chat taller than the room below the face's top runs off
+/// the bottom with its input box. `work_height` is the height apps may use
+/// on the monitor, `face_height` the face window's.
+pub fn fit_below_centered(chat: Size, work_height: f64, face_height: f64) -> Size {
+    if !work_height.is_finite() || work_height <= 0.0 {
+        return chat;
+    }
+    let room = (work_height + face_height) / 2.0;
+    Size::new(chat.width, chat.height.min(room.max(CHAT_MIN.height))).rounded()
+}
+
+/// GNOME's top bar, in logical pixels, with a little room to spare.
+const GNOME_TOP_BAR: f64 = 40.0;
+
+/// The work area's height without the desktop's panels, where the desktop
+/// gave the whole monitor (`gnome_whole`: GNOME on Wayland, which keeps its
+/// top bar to itself).
+pub fn without_panels(height: f64, gnome_whole: bool) -> f64 {
+    if gnome_whole {
+        (height - GNOME_TOP_BAR).max(0.0)
+    } else {
+        height
+    }
+}
+
 impl FaceSize {
     /// The window's size with only the face.
     pub fn face_window(&self) -> Size {
@@ -142,7 +170,7 @@ impl FaceSize {
                 other => other,
             };
         }
-        std::fs::write(file, self.text())
+        alwaysbot_core::private::write(&file, self.text())
     }
 
     fn text(&self) -> String {
@@ -227,10 +255,28 @@ mod tests {
             Size::new(1280.0, 400.0)
         );
         assert_eq!(clamp_chat(Size::new(10.0, 10.0), None), CHAT_MIN);
+        // GNOME at 1280x800 with its top bar: 768 to use, a 250 face in
+        // the middle leaves 509 below its top.
+        assert_eq!(
+            fit_below_centered(CHAT, 768.0, 250.0),
+            Size::new(360.0, 509.0)
+        );
+        // A large screen keeps the chosen size.
+        assert_eq!(fit_below_centered(CHAT, 1400.0, 250.0), CHAT);
+        assert_eq!(
+            fit_below_centered(CHAT, 300.0, 250.0).height,
+            CHAT_MIN.height
+        );
         assert_eq!(
             clamp_chat(Size::new(f64::NAN, 500.4), None),
             Size::new(360.0, 500.0)
         );
+        // Wayland reports GNOME's whole 800 monitor: the top bar comes off,
+        // so the chat ends above the bottom (a face centered at 291 ends at
+        // 796).
+        let work = without_panels(800.0, true);
+        assert_eq!(fit_below_centered(CHAT, work, 250.0).height, 505.0);
+        assert_eq!(without_panels(800.0, false), 800.0);
     }
 
     #[test]

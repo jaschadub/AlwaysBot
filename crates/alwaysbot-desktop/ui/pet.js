@@ -122,8 +122,9 @@
       call("music_button", { button: button.dataset.button }).catch(() => {});
     });
   }
-  // Source lines link to the user's notes; only those links open here.
-  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
+  // Source lines link to the user's notes, which open in their program;
+  // web addresses open in the default browser.
+  const openNote = window.AlwaysBotMarkdown.linkOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
@@ -716,6 +717,11 @@
     return button;
   }
 
+  // A note in brackets, its web addresses (a setup guide) as links.
+  function noteText(text) {
+    return window.AlwaysBotMarkdown.linkify(document.createElement("span"), `(${text})`, openNote);
+  }
+
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
@@ -770,7 +776,11 @@
   new ResizeObserver(markSay).observe(say);
   say.title = "Open the chat to read the whole answer";
   cardView.title = "Open the chat";
-  cardView.addEventListener("click", openChat);
+  cardView.addEventListener("click", (event) => {
+    // A press on an answer that slipped off its button does not open it.
+    if (event.target.closest?.(".answers")) return;
+    openChat();
+  });
   say.addEventListener("click", () => {
     // Selecting text is not a click to open.
     if (String(window.getSelection())) return;
@@ -808,7 +818,7 @@
       }
       case "note":
         streaming = null;
-        addLine("note", `(${event.text})`);
+        addLine("note", noteText(event.text));
         break;
       case "sheet":
         // A long answer went onto the Info Sheet: the bot holds up a page,
@@ -1019,11 +1029,18 @@
     document.title = next.name;
     const muted = Boolean(next.voice?.muted);
     doing.textContent = next.dnd
-      ? `· do not disturb (${next.dnd})`
-      : `· ${next.doing}${next.call ? " · muted for a call" : muted ? " · mic off" : ""}${next.text_only ? " · text only" : ""}`;
+      ? `· do not disturb (${next.dnd})${next.private ? " · private" : ""}`
+      : `· ${next.doing}${next.call ? " · muted for a call" : muted ? " · mic off" : ""}${next.text_only ? " · text only" : ""}${next.private ? " · private" : ""}`;
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));
+    // A call mutes too, without touching this switch: the headphones show,
+    // so the button says why.
+    muteButton.title = muted
+      ? "Microphone on"
+      : next.call
+        ? `Off for a call (${next.call}); click to keep it off afterward`
+        : "Microphone off";
     if (next.voice) {
       talkButton.title = next.voice.wake_phrase
         ? `Talk now (or say "${next.voice.wake_phrase}")`
@@ -1327,10 +1344,14 @@
   });
 
   window.attachSlashCommands({ input, form, list: document.getElementById("suggest"), invoke });
+  // After the "/" list, so it sees Enter first.
+  window.attachGrowingInput({ input, form });
 
   let wasComposing = false;
   input.addEventListener("input", () => {
-    const composing = input.value.length > 0;
+    // Writing to the bot makes it look up and listen; a chat command being
+    // typed ("/" and the start of one) is not a message to it, so it does not.
+    const composing = input.value.trim() !== "" && !input.value.startsWith("/");
     if (composing !== wasComposing) {
       wasComposing = composing;
       call("composing", { on: composing });

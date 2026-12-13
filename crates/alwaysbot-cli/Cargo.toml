@@ -24,7 +24,7 @@ crossterm.workspace = true
 futures-util.workspace = true
 ratatui.workspace = true
 reqwest.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["signal"] }
 toml_edit.workspace = true
 unicode-width.workspace = true
 url.workspace = true

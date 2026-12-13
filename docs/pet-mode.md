@@ -12,6 +12,10 @@ Voice works just as with the window.
 
 ## Turning it on
 
+- The paw button (🐾) in the row under the face, which shows when the
+  pointer is over the face. Where the desktop cannot show the pet, the face
+  stays and its chat opens with the reason; on GNOME it also offers
+  **Restart as a pet**.
 - The tray menu: **Pet mode on/off**
 - Settings, **Pet** tab
 - The window button in the pet's chat
@@ -34,7 +38,7 @@ What it shows while you talk:
 | Gestures, moving mouth | It is speaking |
 | Three bouncing dots, a tap on its chin | It is working on an answer |
 | A card over its head | A short answer: the weather, a time, a date, a coin flip. Click it to open the chat. |
-| The **Info Sheet**, a page unrolling beside it | A long answer, formatted. Pin it on top 📌, copy it, or save it to your notes; ✕ or Esc rolls it up. Turn it off with "Info Sheet for long answers" in Settings (`info_sheet = false`). |
+| The **Info Sheet**, a page unrolling beside it | A long answer, formatted, with code in colors and a Copy button on each code block. It opens as tall as the answer needs; drag its corner to resize it. Pin it in front 📌 (see [Wayland](wayland.md) for what pinning does there), copy it, or save it to your notes; ✕ or Esc rolls it up. Turn it off with "Info Sheet for long answers" in Settings (`info_sheet = false`). |
 | A card with a key: **Yes, once**, **Always**, **No**, **Never** | A tool wants to run and asks first ([Permissions](permissions.md)). The pet stays put until you answer. |
 | An envelope | A reminder, or a reply you have not seen yet. Click it, or press the talk key, to open it. |
 | Headphones | The microphone is off |
@@ -222,7 +226,10 @@ bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
 
 On Wayland, pet mode needs the layer-shell protocol (Hyprland, Sway, KDE
 Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
-them the face stays in its window and says why. On Hyprland the pet is a
+them the face stays in its window and says why. On GNOME the pet roams
+through XWayland: the face's chat offers **Restart as a pet**, which starts
+AlwaysBot again that way (or start `alwaysbot-desktop --x11` yourself); later
+starts keep doing that while pet mode is on. On Hyprland the pet is a
 layer surface named `alwaysbot-pet`, so `layerrule`s match it, not window
 rules. On X11 it needs a compositor. It finds windows to stand on under
 Hyprland, Sway and X11; elsewhere it keeps to the floor and the screen's

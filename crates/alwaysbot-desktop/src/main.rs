@@ -16,6 +16,7 @@ mod notices;
 mod outputs;
 mod peek;
 mod pet;
+mod restart;
 mod screen;
 mod selection;
 mod services;
@@ -286,13 +287,42 @@ fn screen_of(window: &WebviewWindow) -> Option<face_size::Size> {
 
 /// Gives the window the zoom, size and click areas the state asks for.
 fn apply_face_window(window: &WebviewWindow, state: &FaceWindow) -> Result<(), String> {
-    let (zoom, size, areas) = state.with(|now| {
+    let (zoom, mut size, areas, expanded, face) = state.with(|now| {
         let zoom = now.size.zoom(now.expanded);
-        (zoom, now.size.window(now.expanded), click_region(now, zoom))
+        (
+            zoom,
+            now.size.window(now.expanded),
+            click_region(now, zoom),
+            now.expanded,
+            now.size.face_window(),
+        )
     });
+    if expanded && control::on_wayland() {
+        if let Some(work) = work_height(window) {
+            size = face_size::fit_below_centered(size, work, face.height);
+        }
+    }
     window.set_zoom(zoom).map_err(|e| e.to_string())?;
     fix_size(window, (size.width, size.height)).map_err(|e| e.to_string())?;
     shape_input(window, areas)
+}
+
+/// The height apps may use on the window's monitor, in logical pixels.
+/// Wayland does not tell apps about panels, so the work area comes back as
+/// the whole monitor; on GNOME its top bar is taken off.
+fn work_height(window: &WebviewWindow) -> Option<f64> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    let work = monitor.work_area().size;
+    let whole = work == *monitor.size();
+    let gnome = alwaysbot_core::screenshot::Desktop::from_env().gnome();
+    Some(face_size::without_panels(
+        f64::from(work.height) / monitor.scale_factor(),
+        whole && gnome,
+    ))
 }
 
 /// The click areas in window pixels. While the size is dragged the whole
@@ -845,12 +875,49 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         window.show()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-        .title("AlwaysBot settings")
-        .inner_size(480.0, 700.0)
-        .min_inner_size(380.0, 420.0)
-        .build()?;
+    let window =
+        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+            .title("AlwaysBot settings")
+            .inner_size(480.0, 700.0)
+            .min_inner_size(380.0, 420.0)
+            .build()?;
+    // Closing with changes not saved asks first, in the window, instead of
+    // dropping them without a word.
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let unsaved = handle.state::<SettingsUnsaved>();
+            if unsaved.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                api.prevent_close();
+                let _ = handle.emit_to("settings", "close-asked", ());
+            }
+        }
+    });
     Ok(())
+}
+
+/// The settings window has changes that are not saved. Asked about once:
+/// a second close goes through.
+#[derive(Default)]
+struct SettingsUnsaved(std::sync::atomic::AtomicBool);
+
+/// The settings window tells whether it holds unsaved changes.
+#[tauri::command]
+fn settings_unsaved(unsaved: State<'_, SettingsUnsaved>, changed: bool) {
+    unsaved
+        .0
+        .store(changed, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Closes the settings window, unsaved changes and all.
+#[tauri::command]
+fn close_settings(app: AppHandle) {
+    app.state::<SettingsUnsaved>()
+        .0
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.close();
+    }
 }
 
 /// Whether the welcome window was opened because this is the first start.
@@ -979,6 +1046,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
             let _ = window.show();
         }
         remember(false);
+        tray_pet_label(app, false);
         let _ = app.emit("pet-mode", false);
         return;
     }
@@ -986,6 +1054,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         .map(|(_, config)| config.bot.name)
         .unwrap_or_else(|_| "AlwaysBot".to_string());
     let handle = app.clone();
+    let forget = remember.clone();
     let failed = move |reason: String| {
         *handle
             .state::<PetMode>()
@@ -995,25 +1064,75 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.show();
         }
+        // A pet that cannot appear must not hide the face on the next
+        // start either.
+        forget(false);
+        tray_pet_label(&handle, false);
         let _ = handle.emit("pet-mode", false);
-        let text = format!("pet mode is not available here: {reason}");
+        let text = pet_unavailable_note(&reason);
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
+        if can_restart_as_pet() {
+            let _ = handle.emit_to("main", "pet-restart-offer", ());
+        }
+    };
+    // The face is hidden and pet mode remembered only once the pet is
+    // really on screen. Where the desktop refuses the pet, `failed` may run
+    // before `pet::open` returns, so nothing after it may hide the face.
+    let handle = app.clone();
+    let shown = move || {
+        if let Some(window) = main_window(&handle) {
+            let _ = window.hide();
+        }
+        remember(true);
+        tray_pet_label(&handle, true);
+        let _ = handle.emit("pet-mode", true);
     };
     *app.state::<PetMode>()
         .0
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = true;
-    match pet::open(app, &title, failed.clone()) {
-        Ok(()) => {
-            if let Some(window) = main_window(app) {
-                let _ = window.hide();
-            }
-            remember(true);
-            let _ = app.emit("pet-mode", true);
-        }
-        Err(reason) => failed(reason),
+    if let Err(reason) = pet::open(app, &title, shown, failed.clone()) {
+        failed(reason);
     }
+}
+
+/// What the face says when the pet cannot appear. On a Wayland desktop
+/// without the layer-shell protocol, such as GNOME, it says how to get
+/// the pet through XWayland instead.
+fn pet_unavailable_note(reason: &str) -> String {
+    let mut text = format!("pet mode is not available here: {reason}.");
+    if can_restart_as_pet() {
+        text.push_str(
+            " This desktop does let the pet roam through XWayland: press \
+             Restart as a pet, or start `alwaysbot-desktop --x11` yourself.",
+        );
+    }
+    text
+}
+
+/// Whether the pet would roam if AlwaysBot ran on XWayland instead: a
+/// Wayland session with an X display.
+fn can_restart_as_pet() -> bool {
+    cfg!(target_os = "linux") && control::on_wayland() && control::xwayland_available()
+}
+
+/// Starts AlwaysBot again on XWayland as a pet and quits this copy (the
+/// face's Restart as a pet, offered where pet mode cannot start).
+#[tauri::command]
+fn restart_as_pet(app: AppHandle) -> Result<(), String> {
+    if !can_restart_as_pet() {
+        return Err("restarting as a pet only helps on a Wayland desktop with XWayland".into());
+    }
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    pet::remember_pet_on_xwayland(&paths.home)
+        .map_err(|e| format!("could not remember pet mode: {e}"))?;
+    if let Err(e) = restart::spawn_as_pet() {
+        pet::remember(&paths.home, false);
+        return Err(e);
+    }
+    quit_app(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1056,6 +1175,20 @@ struct TrayState {
     status: std::sync::Mutex<icon::Status>,
     mute: MenuItem<tauri::Wry>,
     dnd: MenuItem<tauri::Wry>,
+    private: MenuItem<tauri::Wry>,
+    text_only: MenuItem<tauri::Wry>,
+    pet: MenuItem<tauri::Wry>,
+}
+
+/// The tray's pet item says which way it switches now.
+fn tray_pet_label(app: &AppHandle, pet_on: bool) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        let _ = state.pet.set_text(if pet_on {
+            "Switch back to the face"
+        } else {
+            "Switch to pet mode"
+        });
+    }
 }
 
 /// Draws the tray icon for a look, with the status it shows now.
@@ -1081,6 +1214,7 @@ fn tray_follow(app: &AppHandle, view: &engine::FaceView) {
     let now = icon::Status {
         muted: user_muted || view.call.is_some(),
         dnd: view.dnd.is_some(),
+        call: view.call.is_some() && !user_muted,
     };
     let _ = state.mute.set_text(if user_muted {
         "Turn the microphone back on"
@@ -1091,6 +1225,16 @@ fn tray_follow(app: &AppHandle, view: &engine::FaceView) {
         "Turn do not disturb off"
     } else {
         "Turn do not disturb on"
+    });
+    let _ = state.private.set_text(if view.private {
+        "End the private conversation"
+    } else {
+        "Start a private conversation"
+    });
+    let _ = state.text_only.set_text(if view.text_only {
+        "Turn text-only chat off"
+    } else {
+        "Turn text-only chat on"
     });
     {
         let mut status = state.status.lock().unwrap_or_else(|e| e.into_inner());
@@ -1123,18 +1267,18 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let private = MenuItem::with_id(
         app,
         "private",
-        "Private conversation on/off",
+        "Start a private conversation",
         true,
         None::<&str>,
     )?;
     let text_only = MenuItem::with_id(
         app,
         "text_only",
-        "Text-only chat on/off",
+        "Turn text-only chat on",
         true,
         None::<&str>,
     )?;
-    let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
+    let pet = MenuItem::with_id(app, "pet", "Switch to pet mode", true, None::<&str>)?;
     let screen = MenuItem::with_id(
         app,
         "ask_screen",
@@ -1191,6 +1335,9 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         status: std::sync::Mutex::new(icon::Status::default()),
         mute,
         dnd,
+        private,
+        text_only,
+        pet,
     });
     Ok(())
 }
@@ -1350,9 +1497,22 @@ fn claim_or_hand_over() -> Option<instance::Running> {
 const HAND_OVER_TRIES: u32 = 20;
 
 fn main() {
+    restart::wait_for_previous();
     native::adopt_login_path();
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
-        Ok(Invocation::Run { voice }) => voice,
+        Ok(Invocation::Run { voice, x11 }) => {
+            // Pet mode on a Wayland desktop without layer-shell (GNOME)
+            // works through XWayland; a pet that roamed that way last time
+            // starts that way again.
+            let x11 = x11
+                || Paths::discover()
+                    .ok()
+                    .is_some_and(|paths| pet::remembered_on_xwayland(&paths.home));
+            if x11 && control::on_wayland() && control::xwayland_available() {
+                control::use_xwayland();
+            }
+            voice
+        }
         Ok(Invocation::Help) => {
             println!("{}", control::USAGE);
             return;
@@ -1425,6 +1585,7 @@ fn main() {
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
+            app.manage(SettingsUnsaved::default());
             app.manage(voicesetup::Downloading::default());
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
@@ -1514,6 +1675,14 @@ fn main() {
             if let Some(window) = main_window(app.handle()) {
                 let _ = window.set_title(&name);
                 let _ = apply_face_window(&window, &app.state::<FaceWindow>());
+                // The window is first shown here, at its fixed size. Shown
+                // earlier, GTK maps it with invisible resize borders, GNOME
+                // centers that smaller window, and the face then sits too
+                // low for the chat to fit below it. Starting as a pet, the
+                // face stays hidden unless the pet cannot appear.
+                if !start_as_pet {
+                    let _ = window.show();
+                }
             }
             tray(app, &name)?;
             let wayland = control::on_wayland();
@@ -1543,6 +1712,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             send,
+            settings_unsaved,
+            close_settings,
             standing_answers,
             forget_standing,
             caught,
@@ -1556,6 +1727,10 @@ fn main() {
             sheet::show_sheet,
             sheet::sheet_close,
             sheet::sheet_pin,
+            sheet::sheet_pin_kind,
+            sheet::sheet_fit,
+            sheet::sheet_resize,
+            clipboard::copy_text,
             sheet::sheet_save,
             sheet::sheet_open_link,
             sheet::open_note_link,
@@ -1600,6 +1775,7 @@ fn main() {
             setup_finish,
             open_setup,
             set_pet,
+            restart_as_pet,
             pet_mode,
             pet::pet_grab,
             pet::pet_hold_small,

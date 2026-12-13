@@ -29,13 +29,79 @@ pub fn port_of(url: &str) -> Option<u16> {
     url::Url::parse(url).ok()?.port_or_known_default()
 }
 
+/// How `symbi up` is handed the token for its HTTP input.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenArg {
+    /// `env:NAME`: symbi reads the token from its environment (or the
+    /// project's `.env`), so it never shows in the process list. Needs a
+    /// symbi newer than 3.0.0.
+    Env,
+    /// The token itself. symbi 3.0.0 takes `--http.token` literally, so
+    /// `env:NAME` would become the token and every message would be
+    /// refused. The value shows in the process list while symbi runs.
+    Value(String),
+}
+
+/// The first symbi release that reads `--http.token env:NAME`. 3.0.0 does
+/// not, whatever its help text says.
+const ENV_TOKEN_SINCE: (u64, u64, u64) = (3, 0, 1);
+
+/// The version in `symbi --version` output, such as "symbi 3.0.0".
+pub fn parse_symbi_version(output: &str) -> Option<(u64, u64, u64)> {
+    output.split_whitespace().find_map(|word| {
+        let word = word.trim_start_matches('v');
+        let core = word.split(['-', '+']).next()?;
+        let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
+        let version = (
+            parts.next()??,
+            parts.next()??,
+            parts.next().flatten().unwrap_or(0),
+        );
+        Some(version)
+    })
+}
+
+/// The installed symbi's version, if it says.
+pub fn symbi_version() -> Option<(u64, u64, u64)> {
+    let output = std::process::Command::new("symbi")
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    parse_symbi_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Whether a symbi of this version reads `env:NAME` for its token. An
+/// unknown version is handed the value, which every version accepts.
+pub fn reads_env_token(version: Option<(u64, u64, u64)>) -> bool {
+    version.is_some_and(|v| v >= ENV_TOKEN_SINCE)
+}
+
+/// How to hand the token to the installed symbi: by name where it can read
+/// one, otherwise the value from the environment or the project's `.env`.
+/// Falls back to the name when no value is found, so symbi's own error
+/// shows rather than a made-up token.
+pub fn token_arg(
+    dir: &Path,
+    config: &SymbiontConfig,
+    version: Option<(u64, u64, u64)>,
+) -> TokenArg {
+    if reads_env_token(version) {
+        return TokenArg::Env;
+    }
+    match symbiont_env::lookup_in(dir, &config.token_env, &config.token_env) {
+        Some(value) => TokenArg::Value(value),
+        None => TokenArg::Env,
+    }
+}
+
 /// The arguments for `symbi up`, with the ports AlwaysBot is set to use.
-pub fn up_args(config: &SymbiontConfig) -> Vec<String> {
-    let mut args = vec![
-        "up".to_string(),
-        "--http.token".to_string(),
-        format!("env:{}", config.token_env),
-    ];
+pub fn up_args(config: &SymbiontConfig, token: &TokenArg) -> Vec<String> {
+    let token = match token {
+        TokenArg::Env => format!("env:{}", config.token_env),
+        TokenArg::Value(value) => value.clone(),
+    };
+    let mut args = vec!["up".to_string(), "--http.token".to_string(), token];
     if let Some(port) = port_of(&config.api_url).filter(|p| *p != DEFAULT_API_PORT) {
         args.extend(["--port".to_string(), port.to_string()]);
     }
@@ -43,6 +109,15 @@ pub fn up_args(config: &SymbiontConfig) -> Vec<String> {
         args.extend(["--http-port".to_string(), port.to_string()]);
     }
     args
+}
+
+/// [`up_args`] as shown to the user: a token value is never printed.
+pub fn shown_args(config: &SymbiontConfig, token: &TokenArg) -> String {
+    let mut args = up_args(config, token);
+    if matches!(token, TokenArg::Value(_)) {
+        args[2] = format!("<{} from .env>", config.token_env);
+    }
+    args.join(" ")
 }
 
 /// What was done to get the project ready, one line each.
@@ -226,6 +301,27 @@ pub async fn port_use(url: &str) -> PortUse {
     }
 }
 
+/// Whether the HTTP input at `url` accepts `token`: one request with an
+/// empty body, which symbi turns down as a bad request once the token
+/// passed, and as unauthorized when it did not. Nothing runs for it.
+/// `None` when nothing answered.
+pub async fn token_accepted(url: &str, token: Option<&str>) -> Option<bool> {
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .ok()?;
+    let mut request = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .body("");
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let status = request.send().await.ok()?.status();
+    Some(status != reqwest::StatusCode::UNAUTHORIZED && status != reqwest::StatusCode::FORBIDDEN)
+}
+
 /// Whether a Symbiont runtime API answers its health check on `port`.
 async fn is_symbiont(port: u16) -> bool {
     let Ok(client) = reqwest::Client::builder()
@@ -314,10 +410,25 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     if config.search.needs_helper() {
         start_lookup_helper(config.search.helper_port);
     }
-    let args = up_args(symbiont);
-    println!("Starting `symbi {}` in {}", args.join(" "), dir.display());
+    let token = token_arg(dir, symbiont, symbi_version());
+    if matches!(token, TokenArg::Value(_)) {
+        println!(
+            "  this symbi reads its token only as a value (versions up to 3.0.0), so the \
+             token shows in the process list while it runs; a newer symbi reads it from .env"
+        );
+    }
+    let args = up_args(symbiont, &token);
+    println!(
+        "Starting `symbi {}` in {}",
+        shown_args(symbiont, &token),
+        dir.display()
+    );
     let mut command = std::process::Command::new("symbi");
     command.args(&args).current_dir(dir);
+    let file_level = symbiont_env::read(&symbiont_env::env_file(dir)).remove("RUST_LOG");
+    if let Some(filter) = quiet_log_filter(std::env::var("RUST_LOG").ok(), file_level) {
+        command.env("RUST_LOG", filter);
+    }
     // A token exported for AlwaysBot is the one symbi must use too.
     if let Some(token) = std::env::var(&symbiont.api_token_env)
         .ok()
@@ -329,6 +440,23 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     }
     run_in_place(command)
 }
+
+/// The log filter for `symbi up`. symbi 3.0.0 logs a warning about its
+/// "legacy" token on every request AlwaysBot makes, and `symbi up` offers
+/// no other way to sign in, so that one module only logs errors. `None`
+/// when the user set `RUST_LOG` themselves: theirs is kept as it is.
+fn quiet_log_filter(env: Option<String>, file: Option<String>) -> Option<String> {
+    if env.is_some_and(|v| !v.trim().is_empty()) {
+        return None;
+    }
+    let base = file
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "info".to_string());
+    Some(format!("{base},{QUIET_MODULE}=error"))
+}
+
+/// Where symbi logs the legacy-token warning.
+const QUIET_MODULE: &str = "symbi_runtime::api::middleware";
 
 /// Starts `alwaysbot search serve` beside `symbi up`, for the page reader
 /// and the agent search provider. It stops when `symbi up` does: Ctrl+C
@@ -368,10 +496,11 @@ fn run_in_place(mut command: std::process::Command) -> Result<()> {
 
 /// The start command shown after `symbiont init`.
 pub fn start_hint(dir: &Path, config: &SymbiontConfig) -> String {
+    let token = token_arg(dir, config, symbi_version());
     format!(
         "Start the runtime with:\n  alwaysbot symbiont up\n\
          which runs `symbi {}` in {}.",
-        up_args(config).join(" "),
+        shown_args(config, &token),
         dir.display()
     )
 }
@@ -381,10 +510,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn symbi_3_0_0_gets_the_token_value_and_newer_gets_its_name() {
+        assert_eq!(parse_symbi_version("symbi 3.0.0\n"), Some((3, 0, 0)));
+        assert_eq!(parse_symbi_version("symbi 3.1.0-dev"), Some((3, 1, 0)));
+        assert_eq!(parse_symbi_version("nonsense"), None);
+        assert!(!reads_env_token(Some((3, 0, 0))));
+        assert!(!reads_env_token(None));
+        assert!(reads_env_token(Some((3, 0, 1))));
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = SymbiontConfig {
+            token_env: "ALWAYSBOT_TEST_TOKEN_NOT_SET".into(),
+            ..SymbiontConfig::default()
+        };
+        fs::write(
+            dir.path().join(".env"),
+            "ALWAYSBOT_TEST_TOKEN_NOT_SET=s3cret\n",
+        )
+        .unwrap();
+        let old = token_arg(dir.path(), &config, Some((3, 0, 0)));
+        assert_eq!(old, TokenArg::Value("s3cret".into()));
+        assert_eq!(up_args(&config, &old)[2], "s3cret");
+        assert!(!shown_args(&config, &old).contains("s3cret"));
+        assert_eq!(
+            token_arg(dir.path(), &config, Some((3, 2, 0))),
+            TokenArg::Env
+        );
+    }
+
+    #[test]
     fn passes_ports_only_when_moved() {
         let config = SymbiontConfig::default();
         assert_eq!(
-            up_args(&config),
+            up_args(&config, &TokenArg::Env),
             vec!["up", "--http.token", "env:ALWAYSBOT_SYMBIONT_TOKEN"]
         );
         let moved = SymbiontConfig {
@@ -393,7 +551,7 @@ mod tests {
             ..SymbiontConfig::default()
         };
         assert_eq!(
-            up_args(&moved)[3..],
+            up_args(&moved, &TokenArg::Env)[3..],
             ["--port", "8090", "--http-port", "8091"]
         );
     }
@@ -480,5 +638,18 @@ mod tests {
             port_use(&format!("http://127.0.0.1:{port}")).await,
             PortUse::Free
         );
+    }
+
+    #[test]
+    fn quiets_the_token_warning_unless_the_user_chose_a_level() {
+        assert_eq!(
+            quiet_log_filter(None, None).as_deref(),
+            Some("info,symbi_runtime::api::middleware=error")
+        );
+        assert_eq!(
+            quiet_log_filter(None, Some("debug".into())).as_deref(),
+            Some("debug,symbi_runtime::api::middleware=error")
+        );
+        assert_eq!(quiet_log_filter(Some("trace".into()), None), None);
     }
 }

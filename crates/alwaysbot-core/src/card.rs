@@ -16,6 +16,42 @@ pub const MAX_BIG: usize = 16;
 /// The line under it is cut to this many characters.
 pub const MAX_SMALL: usize = 60;
 
+/// Words that make a card a weather report, whatever its picture.
+const WEATHER_WORDS: &[&str] = &[
+    "weather",
+    "sunny",
+    "cloudy",
+    "overcast",
+    "rain",
+    "rainy",
+    "raining",
+    "showers",
+    "drizzle",
+    "snow",
+    "snowy",
+    "snowing",
+    "storm",
+    "stormy",
+    "thunder",
+    "thunderstorm",
+    "fog",
+    "foggy",
+    "mist",
+    "misty",
+    "windy",
+    "humid",
+    "humidity",
+    "forecast",
+];
+
+/// The line on a card whose value no tool looked up.
+pub const NOT_AVAILABLE: &str = "not available: no tool looked it up";
+
+/// AlwaysBot's own tools that cannot give a value such as the weather:
+/// files and places. Any other tool that ran (the weather, a web lookup, a
+/// tool the user added) may have.
+const NO_VALUE_TOOLS: &[&str] = &["list_files", "read_file", "grep_files", "find_place"];
+
 /// The picture on a card. Only these exist, so a model cannot put anything
 /// else on the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -72,6 +108,22 @@ impl CardIcon {
             CardIcon::Check => "check",
             CardIcon::Info => "info",
         }
+    }
+
+    /// Pictures that stand for a value from outside, such as the weather,
+    /// which a model can only know from a tool that ran.
+    pub fn needs_a_lookup(self) -> bool {
+        matches!(
+            self,
+            CardIcon::Sun
+                | CardIcon::Partly
+                | CardIcon::Cloud
+                | CardIcon::Rain
+                | CardIcon::Snow
+                | CardIcon::Storm
+                | CardIcon::Fog
+                | CardIcon::Wind
+        )
     }
 
     /// The picture as one character, for the terminal.
@@ -174,6 +226,45 @@ impl Card {
         })
     }
 
+    /// The card that stands in for a value no tool looked up: the model's
+    /// guess is not shown at all.
+    pub fn not_available(icon: CardIcon) -> Card {
+        Card {
+            icon,
+            big: "n/a".to_string(),
+            small: NOT_AVAILABLE.to_string(),
+        }
+    }
+
+    /// Whether the card holds a value from outside that only a lookup can
+    /// give: a weather picture, or the weather in words or degrees under
+    /// any picture ("15°C · Cloudy" on an info card).
+    pub fn needs_a_lookup(&self) -> bool {
+        if self.icon.needs_a_lookup() {
+            return true;
+        }
+        let text = format!("{} {}", self.big, self.small).to_lowercase();
+        text.contains('°')
+            || text
+                .split(|c: char| !c.is_alphabetic())
+                .any(|word| WEATHER_WORDS.contains(&word))
+    }
+
+    /// Whether a card of this kind may be shown as it is, given the tools
+    /// that really ran for the reply (`None`: the brain does not say). A
+    /// weather value needs a tool that could have looked it up.
+    pub fn backed_by(&self, tools_ran: Option<&[String]>) -> bool {
+        if !self.needs_a_lookup() {
+            return true;
+        }
+        match tools_ran {
+            None => true,
+            Some(tools) => tools
+                .iter()
+                .any(|tool| !NO_VALUE_TOOLS.contains(&tool.as_str())),
+        }
+    }
+
     /// The card on one line, for the terminal and the chat log.
     pub fn line(&self) -> String {
         if self.small.is_empty() {
@@ -203,6 +294,29 @@ pub fn plain(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_weather_value_needs_a_tool_that_could_look_it_up() {
+        let card = Card::parse("sun | 18° | Clear in Lisbon").unwrap();
+        let tools = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert!(card.backed_by(None));
+        assert!(!card.backed_by(Some(&[])));
+        assert!(!card.backed_by(Some(&tools(&["find_place"]))));
+        assert!(card.backed_by(Some(&tools(&["find_place", "weather"]))));
+        assert!(card.backed_by(Some(&tools(&["my_api"]))));
+        let clock = Card::parse("clock | 3:40 | in Lisbon").unwrap();
+        assert!(clock.backed_by(Some(&[])));
+        let info = Card::parse("15°C | Cloudy").unwrap();
+        assert_eq!(info.icon, CardIcon::Info);
+        assert!(!info.backed_by(Some(&[])));
+        let words = Card::parse("info | Light rain | until four").unwrap();
+        assert!(!words.backed_by(Some(&[])));
+        let answer = Card::parse("info | 42 | the answer").unwrap();
+        assert!(answer.backed_by(Some(&[])));
+        let stand_in = Card::not_available(card.icon);
+        assert_eq!(stand_in.big, "n/a");
+        assert!(!stand_in.line().contains("18"));
+    }
 
     fn card(icon: CardIcon, big: &str, small: &str) -> Option<Card> {
         Some(Card {

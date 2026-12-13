@@ -40,10 +40,12 @@ cargo test --locked --workspace
 Run all three before every commit; CI runs the same commands. Build with
 `--locked` so the versions in `Cargo.lock` are the ones tested.
 
-rustpotter (the wake word engine) is built from `vendor/rustpotter`, not
-crates.io: its neural network models, which pull in candle 0.2 and with it
-old, vulnerable `zip` and `memmap2` releases, are behind a feature that is
-off. See `vendor/rustpotter/ALWAYSBOT.md` before changing it.
+The wake word engine is rustpotter-ng
+(github.com/jaschadub/rustpotter-ng), a maintained continuation of
+rustpotter without its neural network models. `crates/alwaysbot-audio`
+depends on it by git, pinned to a commit: to change the engine, push to
+that repository and move the `rev`. `alwaysbot wake bench` (with a set from
+`alwaysbot wake record`) compares wake word results before and after.
 
 ## Testing by hand
 
@@ -178,7 +180,17 @@ Check current model listings before changing the default; they move fast.
   a `.part` file; `voicesetup.rs`) and teaches the wake word
   (`Command::WakeRecord`/`WakeFinish`: the same recordings as the test,
   kept instead of recognized, then `wake::train` and a restart of the
-  engine).
+  engine). `wake::train` trims silence off the takes and calibrates the
+  threshold (rustpotter-ng `calibrate`), which is saved to `wake_threshold`.
+- The wake word (`wake.rs`) is compared only while earshot hears speech
+  (rustpotter-ng `set_voice_gate`). A hit goes to `VoiceCore` as
+  `CoreOutput::CheckWake`: the link transcribes the word on a thread and
+  `wakecheck::hears_wake_word` looks for the bot's name; `wake_checked`
+  wakes or drops it, and after `WAKE_CHECK_SECONDS` it wakes anyway.
+  Audio after the wake word (`WakeHeard::after`) seeds the recording
+  (`Recorder::begin_with_speech`) so the first word of the request is kept;
+  the chime guard is skipped once speech started. `check_wake_word = false`
+  turns the check off.
 - Interrupting: the state machine goes back to listening on the wake word or
   push-to-talk even while thinking or speaking, and on `TalkOver` (the user
   talking while the bot's voice plays, decided in `VoiceCore`). A front end
@@ -233,7 +245,7 @@ Check current model listings before changing the default; they move fast.
   AEC3 through the pure Rust `sonora` crate, feature `echo-cancel`) runs on
   its own thread. Without a canceler, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
-  Rust 1.91 for it.
+  Rust 1.95 (`rust-version` in `Cargo.toml`).
 - Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
@@ -299,7 +311,7 @@ Check current model listings before changing the default; they move fast.
   change or delete; deleting a fact goes through `forgetting`. It is the
   second tab of the `trust` window and `memory show`/`edit`/`forget`.
 - Backup and restore (`alwaysbot-core/src/backup.rs`, a zip with
-  `manifest.json`): secrets (`symbiont/.env`) only on request; restore
+  `manifest.json`): secrets (`symbiont/.env`, `keys.env`) only on request; restore
   checks every name, link, size and checksum before writing, saves a
   safety backup first, and writes beside each file then renames. A new
   file AlwaysBot keeps about the user belongs in its `FILES` or `FOLDERS`.
@@ -447,6 +459,12 @@ Check current model listings before changing the default; they move fast.
   unless `send_memory`; its answers carry "its own permissions" in
   `Origin::asides`. Keys are only ever named (`api_key_env`), read from the
   environment or the Symbiont project's `.env`.
+- Local MCP servers (`alwaysbot-brain/src/mcp.rs`, `bridge.json`): a
+  server that needs a key names it, never holds it: `--env NAME=FROM` for a
+  started server, `${NAME}` in its arguments or in a `--header` for a
+  listening one. `Server::resolve` fills keys in per session from the
+  environment, `keys.env` (`alwaysbot mcp key`) or the Symbiont `.env`, and
+  `withhold` takes the values out of descriptions, answers and errors.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -518,7 +536,10 @@ Check current model listings before changing the default; they move fast.
   times the CPU when drawn without a GPU). On Wayland that window is a
   layer-shell surface placed by its margins; on X11 an ordinary window that
   is moved. `desk.rs` reads window positions from Hyprland's socket, Sway's
-  IPC or X11 properties. Clicks pass through everything but the pet and its
+  IPC or X11 properties. Our own ordinary windows (Info Sheet, settings,
+  welcome, activity; `SOLID_TITLES` in `desk.rs`, matched by title) count
+  like anyone's, so they hide the window tops beneath them; the pet's own
+  window and the face are always left out. Clicks pass through everything but the pet and its
   chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
@@ -662,6 +683,13 @@ the system-specific part as small as it can be, in one place.
 - whisper.cpp tunes itself to the build machine by default. Release builds
   set `CMAKE_PROJECT_INCLUDE_BEFORE` to `packaging/portable-cpu.cmake`, which
   turns that off (AVX2 baseline). Keep it for any build that is handed out.
+- `install.sh` at the top of the repository is the one-line installer
+  served at alwaysbot.org/install.sh (a copy in the jaschadub/alwaysbot.org
+  repository; copy it there again after every change). It builds the
+  release file names itself, so a change to the names in `release.yml`
+  needs the same change there. Keep it bash 3.2 compatible (macOS),
+  shellcheck clean (CI runs it and a `--dry-run`), with every change to the
+  system going through `run` or `as_root` so `--dry-run` stays honest.
 - Try a package build locally from `crates/alwaysbot-desktop` with
   `npx @tauri-apps/cli@2 build --ci -- --locked` (also needs `patchelf`,
   `libfuse2` and `rpm`); files land in `target/release/bundle/`.

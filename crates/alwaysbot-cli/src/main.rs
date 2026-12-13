@@ -26,6 +26,7 @@ mod tools;
 mod trust;
 mod update;
 mod voice;
+mod wakebench;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -205,6 +206,13 @@ enum Command {
     /// Start the desktop face when you log in. Without on or off, says
     /// whether it does
     Autostart {
+        #[arg(value_parser = ["on", "off", "status"])]
+        state: Option<String>,
+    },
+    /// Put AlwaysBot in the desktop's app menu, for a copy no package
+    /// installed (a release tarball or your own build). Without on or off,
+    /// says whether it is there
+    Launcher {
         #[arg(value_parser = ["on", "off", "status"])]
         state: Option<String>,
     },
@@ -399,6 +407,26 @@ enum WakeAction {
         /// How many recordings to take
         #[arg(long, default_value_t = 5)]
         recordings: usize,
+    },
+    /// Record a wake word test set with your voice, room and microphone
+    Record {
+        /// Folder for the set; `wake-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// Minutes of room sound without the wake phrase
+        #[arg(long, default_value_t = 10.0)]
+        minutes: f32,
+    },
+    /// Compare the wake word as AlwaysBot used rustpotter before with
+    /// rustpotter-ng now, on a test set: wakes, false wakes, first words, CPU
+    Bench {
+        /// Folder of the test set; `wake-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// Also write the results as a Markdown table to this file
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// List every false wake and what was heard for each request
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -746,6 +774,10 @@ async fn init(
     println!("Settings are in {}", paths.config().display());
     if config.brain.kind == BrainKind::Symbiont && !paths.symbiont().join("symbiont.toml").exists()
     {
+        // A model still to download comes first: the runtime answers with it.
+        for line in &todo {
+            println!("{line}");
+        }
         match Readiness::here().steps() {
             Some(steps) => println!("Next: {steps}, then `alwaysbot doctor`."),
             None => println!(
@@ -775,9 +807,11 @@ async fn init(
 
 /// Whether `init` looks for a local model: on a first setup of the `direct`
 /// brain, whether or not `--brain direct` named it, so both ways end with
-/// the same model and say which. Other brains are left alone.
+/// the same model and say which. The Symbiont brain too: `symbiont init`
+/// hands that model to the runtime, so it must be one that is installed.
+/// Other brains are left alone.
 fn looks_for_model(first_setup: bool, brain: Option<BrainKind>) -> bool {
-    first_setup && brain.is_none_or(|kind| kind == BrainKind::Direct)
+    first_setup && brain.is_none_or(|kind| matches!(kind, BrainKind::Direct | BrainKind::Symbiont))
 }
 
 /// Refuses the Symbiont brain, as the main brain or the fallback, where
@@ -824,6 +858,69 @@ fn desktop_program() -> Result<PathBuf> {
              in the desktop face's settings (Start at login), which also works for the AppImage"
         ),
     }
+}
+
+/// The icon the app menu shows for AlwaysBot.
+const MENU_ICON: &[u8] = include_bytes!("../../alwaysbot-desktop/icons/128x128.png");
+
+fn launcher(state: Option<&str>) -> Result<()> {
+    use alwaysbot_core::launcher;
+    if !cfg!(target_os = "linux") {
+        bail!("the app menu entry is for Linux; on a Mac, AlwaysBot.app is in Applications");
+    }
+    let data_home = launcher::data_home()
+        .context("neither XDG_DATA_HOME nor HOME is set, so there is no app menu folder")?;
+    let entry = launcher::entry_path(&data_home);
+    let package = launcher::installed_by_package(&launcher::system_folders());
+    match state {
+        Some("on") => {
+            if let Some(found) = &package {
+                println!(
+                    "AlwaysBot is already in the app menu from its package ({}); nothing to add.",
+                    found.display()
+                );
+                return Ok(());
+            }
+            // By its full path: the desktop's own PATH may not have the
+            // folder it is in (such as ~/.local/bin before the next login).
+            let program = desktop_program()?;
+            let program =
+                alwaysbot_core::autostart::on_path(&program.to_string_lossy()).unwrap_or(program);
+            let program = program.canonicalize().unwrap_or(program);
+            launcher::enable(&data_home, &program, MENU_ICON)?;
+            println!(
+                "AlwaysBot is in the app menu: {} starts {}. It can take a moment, or a new \
+                 login, before the menu shows it.",
+                entry.display(),
+                program.display()
+            );
+        }
+        Some("off") => {
+            if launcher::disable(&data_home)? {
+                println!("Removed AlwaysBot from the app menu ({}).", entry.display());
+            } else {
+                println!("AlwaysBot had no app menu entry of its own; nothing to remove.");
+            }
+        }
+        _ => match (launcher::ours(&entry), &package) {
+            (Some(true), _) => println!(
+                "AlwaysBot is in the app menu ({}). `alwaysbot launcher off` removes it.",
+                entry.display()
+            ),
+            (Some(false), _) => println!(
+                "{} exists but was not written by AlwaysBot, so it is left alone.",
+                entry.display()
+            ),
+            (None, Some(found)) => println!(
+                "AlwaysBot is in the app menu from its package ({}).",
+                found.display()
+            ),
+            (None, None) => {
+                println!("AlwaysBot is not in the app menu. `alwaysbot launcher on` adds it.")
+            }
+        },
+    }
+    Ok(())
 }
 
 fn autostart(state: Option<&str>) -> Result<()> {
@@ -1050,6 +1147,20 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
                     report.messages,
                     alwaysbot_core::memory::REDACTED
                 );
+                if dry_run {
+                    for text in &report.message_texts {
+                        println!("    “{}”", term::clean(&shorten(text, 100)));
+                    }
+                }
+            }
+            if dry_run {
+                for fact in &report.sources_lost {
+                    println!(
+                        "  Note: the fact you keep, “{}”, came from one of these messages; \
+                         its source would show the removal note",
+                        term::clean(&fact.text)
+                    );
+                }
             }
             if report.summaries > 0 {
                 println!(
@@ -1767,9 +1878,27 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let brain = alwaysbot_brain::build(&config.brain);
             voice::listen(&paths, &config, brain.as_ref(), &memory).await?;
         }
-        Command::Wake {
-            action: WakeAction::Train { recordings },
-        } => voice::train_wake_word(&paths, &config, recordings)?,
+        Command::Wake { action } => match action {
+            WakeAction::Train { recordings } => {
+                voice::train_wake_word(&paths, &config, recordings)?
+            }
+            WakeAction::Record { dir, minutes } => wakebench::record(
+                &config,
+                &dir.unwrap_or_else(|| paths.home.join("wake-bench")),
+                minutes,
+            )?,
+            WakeAction::Bench {
+                dir,
+                report,
+                verbose,
+            } => wakebench::run(
+                &paths,
+                &config,
+                &dir.unwrap_or_else(|| paths.home.join("wake-bench")),
+                report.as_deref(),
+                verbose,
+            )?,
+        },
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
         Command::HearingBench { action } => match action {
@@ -1818,6 +1947,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
         Command::Autostart { state } => autostart(state.as_deref())?,
+        Command::Launcher { state } => launcher(state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
@@ -2067,9 +2197,22 @@ fn every_device_name(out: &mut String) {
     }
 }
 
+/// `text` on one line, cut to `most` characters with an ellipsis.
+fn shorten(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= most {
+        return line;
+    }
+    let cut: String = line.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     pipe::exit_quietly_on_broken_pipe();
+    // Piper from pipx and symbi from cargo are found before the next login.
+    #[cfg(target_os = "linux")]
+    alwaysbot_core::user_path::adopt();
     match run(Cli::parse()).await {
         Ok(code) => code,
         Err(e) if pipe::is_broken_pipe(&e) => ExitCode::SUCCESS,
@@ -2259,7 +2402,7 @@ mod tests {
         assert!(looks_for_model(true, None));
         assert!(looks_for_model(true, Some(BrainKind::Direct)));
         assert!(!looks_for_model(true, Some(BrainKind::ClaudeCode)));
-        assert!(!looks_for_model(true, Some(BrainKind::Symbiont)));
+        assert!(looks_for_model(true, Some(BrainKind::Symbiont)));
         assert!(!looks_for_model(false, None));
         assert!(!looks_for_model(false, Some(BrainKind::Direct)));
     }

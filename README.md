@@ -76,7 +76,21 @@ anywhere.
 
 ## Quick start
 
-Install the package for your distribution from the
+The install script picks the right package for your system, checks its
+checksum and signature, installs it, lists which optional parts (a local
+model, a voice, pet mode on Wayland) you already have, offers to set up
+the rest (no by default; the app's welcome window can do it too) and ends
+with `alwaysbot doctor`. Read it
+first, then run it:
+
+```sh
+curl -fsSLO https://alwaysbot.org/install.sh
+less install.sh
+bash install.sh             # --dry-run shows what it would do
+```
+
+See [the install script](https://docs.alwaysbot.org/install/#install-script)
+for its options and the one-line form. Or install the package for your distribution yourself from the
 [latest release](https://github.com/jaschadub/AlwaysBot/releases) (signed;
 see [Install](https://docs.alwaysbot.org/install/) for .rpm, AppImage, checking signatures and
 building from source). On Ubuntu, with a local model from
@@ -92,8 +106,9 @@ hello with the one you pick and opens the chat
 ([First start](https://docs.alwaysbot.org/install/#first-start)).
 
 Then give it a voice, all of it local. In the app, Settings under Voice
-downloads speech recognition and a voice and teaches it its name, with no
-terminal. By hand:
+downloads speech recognition and a voice and teaches it its name; the Piper
+program that speaks is installed once in a terminal (`pipx install
+piper-tts`, as Settings says). By hand:
 
 ```sh
 # its voice: a Kokoro speech server on this computer only (needs Docker;
@@ -122,7 +137,7 @@ with search (the same pages are in `docs/` in this repository):
 
 | | |
 |---|---|
-| [Install](https://docs.alwaysbot.org/install/) | Packages, signature checks, building from source |
+| [Install](https://docs.alwaysbot.org/install/) | Install script, packages, signature checks, building from source |
 | [Running fully local](https://docs.alwaysbot.org/local/) | What runs where; a setup where nothing leaves your machine |
 | [Voice](https://docs.alwaysbot.org/voice/) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](https://docs.alwaysbot.org/brains/) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex and Cursor |

@@ -65,5 +65,9 @@ pub fn place_on_layer(window: &WebviewWindow, resized: bool, frame: Frame) {
 /// Nothing to set up for the app as a whole.
 pub fn prepare_app(_app: &mut tauri::App) {}
 
-/// A Linux desktop hands apps the user's `PATH`; nothing to do.
-pub fn adopt_login_path() {}
+/// Adds the user's own program folders to `PATH` when the desktop left
+/// them out (see [`alwaysbot_core::user_path`]). Call it first thing,
+/// before any other thread starts.
+pub fn adopt_login_path() {
+    alwaysbot_core::user_path::adopt();
+}

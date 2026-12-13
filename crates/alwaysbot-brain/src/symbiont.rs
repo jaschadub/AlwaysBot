@@ -58,16 +58,28 @@ impl SymbiontBrain {
         self
     }
 
-    /// Notes each tool the runtime says it ran in the activity log.
+    /// Notes each tool call of the reply in the activity log: the ones that
+    /// ran, with where their data went, and the ones that were turned down.
     fn record_tools(&self, body: &Value) {
         let Some(paths) = &self.activity else { return };
         let project = paths.symbiont();
-        for tool in tool_runs(body) {
+        for run in tool_runs(body) {
+            let entry = match run {
+                ToolRun::Ran(tool) => activity::tool_entry(
+                    &project,
+                    activity::Kind::Tool,
+                    format!("ran {tool}"),
+                    &tool,
+                ),
+                // Nothing reached the tool, so nothing left this computer.
+                ToolRun::Refused(tool) => {
+                    activity::Entry::new(activity::Kind::Tool, format!("did not run {tool}"))
+                        .target(tool)
+                }
+            };
             activity::record(
                 paths,
-                activity::tool_entry(&project, activity::Kind::Tool, format!("ran {tool}"), &tool)
-                    .allowed_by(activity::preset_of(&project))
-                    .brain(NAME),
+                entry.allowed_by(activity::preset_of(&project)).brain(NAME),
             );
         }
     }
@@ -88,7 +100,7 @@ impl SymbiontBrain {
         }
     }
 
-    async fn call(&self, request: &BrainRequest) -> Result<(String, bool), BrainError> {
+    async fn call(&self, request: &BrainRequest) -> Result<Called, BrainError> {
         let token = match &self.project {
             Some(dir) => symbiont_env::lookup_in(dir, &self.token_env, &self.token_env),
             None => std::env::var(&self.token_env)
@@ -139,19 +151,17 @@ impl SymbiontBrain {
             return Err(BrainError::failed(NAME, format!("{status}: {hint}")));
         }
         if !status.is_success() {
-            let detail = ["error", "message", "status"]
-                .iter()
-                .find_map(|key| body[key].as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| text.chars().take(300).collect());
+            let detail = failure_detail(&body, &text);
             return Err(BrainError::failed(NAME, format!("{status}: {detail}")));
         }
 
         self.record_tools(&body);
         match body["response"].as_str() {
-            Some(reply) if !reply.trim().is_empty() => {
-                Ok((reply.to_string(), looked_up(&body["tool_runs"])))
-            }
+            Some(reply) if !reply.trim().is_empty() => Ok(Called {
+                text: reply.to_string(),
+                looked_up: looked_up(&body["tool_runs"]),
+                ran: ran_tools(&body),
+            }),
             _ => Err(BrainError::failed(
                 NAME,
                 "the runtime returned no response text",
@@ -160,9 +170,108 @@ impl SymbiontBrain {
     }
 }
 
+/// Why the runtime did not answer, in words: its own error, else why its
+/// reasoning stopped, with what to do where that is known. A bare "failed"
+/// tells the user nothing.
+fn failure_detail(body: &Value, text: &str) -> String {
+    let said = ["error", "message"]
+        .iter()
+        .find_map(|key| body[key].as_str())
+        .map(str::to_string);
+    let stopped = &body["termination_reason"];
+    let why = said.or_else(|| match stopped {
+        Value::String(reason) => Some(
+            match reason.as_str() {
+                "MaxIterations" => "it took too many steps and gave up",
+                "MaxTokens" => "it ran out of its token budget",
+                "Timeout" => "the model took too long to answer",
+                "UnconfirmedEffects" => "a tool's outcome could not be confirmed",
+                other => other,
+            }
+            .to_string(),
+        ),
+        Value::Object(_) => stopped["Error"]["message"]
+            .as_str()
+            .or_else(|| stopped["PolicyDenial"]["reason"].as_str())
+            .map(str::to_string),
+        _ => None,
+    });
+    let Some(why) = why.filter(|w| !w.trim().is_empty()) else {
+        let start: String = text.chars().take(300).collect();
+        return if start.trim().is_empty() || body["status"].as_str() == Some("failed") {
+            "the runtime could not answer; `alwaysbot doctor` checks its model and \
+             symbiont.log in AlwaysBot's folder shows why"
+                .to_string()
+        } else {
+            start
+        };
+    };
+    let model = body["model"].as_str().unwrap_or_default();
+    let lower = why.to_lowercase();
+    if lower.contains("not found") && (lower.contains("model") || !model.is_empty()) {
+        let which = if model.is_empty() {
+            "Symbiont's model".to_string()
+        } else {
+            format!("Symbiont's model {model}")
+        };
+        return format!(
+            "{which} is not installed ({why}); `alwaysbot doctor` says how to get it or \
+             pick another"
+        );
+    }
+    why
+}
+
+/// What the runtime answered: the reply, whether it looked something up on
+/// the web, and the tools that really ran.
+struct Called {
+    text: String,
+    looked_up: bool,
+    ran: Vec<String>,
+}
+
+/// The tools that really ran for a reply (refused calls left out).
+fn ran_tools(body: &Value) -> Vec<String> {
+    tool_runs(body)
+        .into_iter()
+        .filter_map(|run| match run {
+            ToolRun::Ran(tool) => Some(tool),
+            ToolRun::Refused(_) => None,
+        })
+        .collect()
+}
+
+/// One entry of a reply's `tool_runs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ToolRun {
+    /// The call reached the tool. Symbiont names it by the executor that
+    /// ran it, such as `toolclad:weather`; the name here has that part off.
+    Ran(String),
+    /// The call was turned down (by a policy or a "no") or rejected before
+    /// it reached any tool; Symbiont keeps the bare name for those.
+    Refused(String),
+}
+
+impl ToolRun {
+    fn of(name: &str) -> ToolRun {
+        match name.split_once(':') {
+            Some((_, tool)) if !tool.is_empty() => ToolRun::Ran(tool.to_string()),
+            _ => ToolRun::Refused(name.to_string()),
+        }
+    }
+}
+
+/// The tool calls in a reply's `tool_runs`, ran or refused.
+fn tool_runs(body: &Value) -> Vec<ToolRun> {
+    tool_run_names(body)
+        .iter()
+        .map(|name| ToolRun::of(name))
+        .collect()
+}
+
 /// The names of the tools in a reply's `tool_runs`, however each run is
 /// written: a name, or an object with `tool`, `name` or `tool_name`.
-fn tool_runs(body: &Value) -> Vec<String> {
+fn tool_run_names(body: &Value) -> Vec<String> {
     body["tool_runs"]
         .as_array()
         .map(|runs| {
@@ -193,7 +302,7 @@ fn looked_up(tool_runs: &Value) -> bool {
 }
 
 impl SymbiontBrain {
-    async fn timed(&self, request: &BrainRequest) -> Result<(String, bool), BrainError> {
+    async fn timed(&self, request: &BrainRequest) -> Result<Called, BrainError> {
         tokio::time::timeout(self.timeout, self.call(request))
             .await
             .map_err(|_| BrainError::Timeout {
@@ -214,7 +323,7 @@ impl Brain for SymbiontBrain {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<String, BrainError> {
-        let (reply, _) = self.timed(request).await?;
+        let reply = self.timed(request).await?.text;
         let _ = sink.send(reply.clone());
         Ok(reply)
     }
@@ -224,7 +333,11 @@ impl Brain for SymbiontBrain {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<Answer, BrainError> {
-        let (text, looked_up) = self.timed(request).await?;
+        let Called {
+            text,
+            looked_up,
+            ran,
+        } = self.timed(request).await?;
         let _ = sink.send(text.clone());
         Ok(Answer {
             text,
@@ -234,6 +347,7 @@ impl Brain for SymbiontBrain {
                 question_only: false,
                 looked_up,
                 asides: Vec::new(),
+                tools_ran: Some(ran),
             },
         })
     }
@@ -269,7 +383,7 @@ mod tests {
         let body = json!({"tool_runs": ["weather", {"tool": "find_place"}, {"name": "read_file"},
             {"tool_name": "grep_files"}, {"tool": {"name": "list_files"}}, 3]});
         assert_eq!(
-            tool_runs(&body),
+            tool_run_names(&body),
             [
                 "weather",
                 "find_place",
@@ -278,7 +392,7 @@ mod tests {
                 "list_files"
             ]
         );
-        assert!(tool_runs(&json!({})).is_empty());
+        assert!(tool_run_names(&json!({})).is_empty());
     }
 
     #[tokio::test]
@@ -291,7 +405,7 @@ mod tests {
         Mock::given(method("POST"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "response": "[happy] Sunny.",
-                "tool_runs": [{"tool": "weather", "arguments": {"place": "Lisbon"}}],
+                "tool_runs": [{"tool": "toolclad:weather", "input": {"place": "Lisbon"}}],
             })))
             .mount(&server)
             .await;
@@ -307,6 +421,65 @@ mod tests {
         assert_eq!(log[0].entry.what, "ran weather");
         // The arguments the model chose are not kept.
         assert!(!log[0].line().contains("Lisbon"));
+    }
+
+    #[test]
+    fn refused_calls_keep_the_bare_name_and_ran_calls_the_executor() {
+        let body = json!({"tool_runs": [
+            {"tool": "find_place", "output_preview": "Policy denied"},
+            {"tool": "toolclad:find_place"},
+        ]});
+        assert_eq!(
+            tool_runs(&body),
+            [
+                ToolRun::Refused("find_place".into()),
+                ToolRun::Ran("find_place".into())
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_refused_call_is_not_logged_as_ran_and_a_real_one_shows_its_reach() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let tools = paths.symbiont().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(
+            tools.join("find_place.clad.toml"),
+            "[tool]\nname = \"find_place\"\n\n[http]\nmethod = \"GET\"\n\
+             url = \"https://geocoding-api.open-meteo.com/v1/search\"\n",
+        )
+        .unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "response": "[happy] Found it.",
+                "tool_runs": [{"tool": "find_place"}, {"tool": "toolclad:find_place"}],
+            })))
+            .mount(&server)
+            .await;
+        let brain = brain(
+            format!("{}/webhook", server.uri()),
+            "ALWAYSBOT_TEST_TOKEN_NONE",
+        )
+        .with_activity(Some(paths.clone()));
+        let (tx, _rx) = unbounded_channel();
+        brain.reply(&request(), &tx).await.unwrap();
+        let mut log = activity::recent(&paths, 5);
+        log.sort_by_key(|item| item.entry.what.clone());
+        let what: Vec<_> = log.iter().map(|item| item.entry.what.as_str()).collect();
+        assert_eq!(what, ["did not run find_place", "ran find_place"]);
+        assert_eq!(
+            log[0].entry.reach,
+            alwaysbot_core::reach::Reach::ThisComputer
+        );
+        assert_ne!(
+            log[1].entry.reach,
+            alwaysbot_core::reach::Reach::ThisComputer
+        );
+        assert!(!log.iter().any(|item| item.line().contains("toolclad")));
     }
 
     #[tokio::test]
@@ -408,6 +581,24 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("policy denied"));
+    }
+
+    #[test]
+    fn says_why_the_runtime_failed() {
+        let missing = json!({
+            "status": "failed",
+            "model": "gemma4:e4b",
+            "termination_reason": {"Error": {"message": "model 'gemma4:e4b' not found"}},
+        });
+        let said = failure_detail(&missing, &missing.to_string());
+        assert!(said.contains("gemma4:e4b is not installed"), "{said}");
+        assert!(said.contains("alwaysbot doctor"));
+        let slow = json!({"status": "failed", "termination_reason": "Timeout"});
+        assert!(failure_detail(&slow, "").contains("too long"));
+        let bare = json!({"status": "failed"});
+        let said = failure_detail(&bare, &bare.to_string());
+        assert!(said.contains("alwaysbot doctor"), "{said}");
+        assert!(!said.starts_with("failed"));
     }
 
     #[tokio::test]

@@ -230,7 +230,8 @@ impl Desktop {
         }
     }
 
-    fn gnome(&self) -> bool {
+    /// Whether this is GNOME (or Ubuntu's GNOME).
+    pub fn gnome(&self) -> bool {
         self.current
             .split(':')
             .any(|part| part.eq_ignore_ascii_case("gnome"))

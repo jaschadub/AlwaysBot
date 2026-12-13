@@ -70,16 +70,19 @@ pub fn claim(paths: &Paths, who: &str) -> Result<Running, Taken> {
 
 fn claim_at(lock: &Path, who: &str) -> Result<Running, Taken> {
     if let Some(folder) = lock.parent() {
-        std::fs::create_dir_all(folder).map_err(Taken::Io)?;
+        // Often the first thing either program writes, so this makes
+        // AlwaysBot's own folder: private, like everything in it.
+        crate::private::create_folder(folder).map_err(Taken::Io)?;
     }
     // Not truncated on open: the one holding the lock wrote who it is.
-    let mut file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock)
-        .map_err(Taken::Io)?;
+    let mut open = OpenOptions::new();
+    open.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let mut file = open.open(lock).map_err(Taken::Io)?;
     match file.try_lock() {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Err(Taken::ByOther(holder(&mut file))),
@@ -139,5 +142,13 @@ mod tests {
         let lock = folder.path().join("new").join(FILE_NAME);
         claim_at(&lock, "alwaysbot face").unwrap();
         assert!(lock.exists());
+        // The desktop app often starts first: its lock makes the folder.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode(lock.parent().unwrap()), 0o700);
+            assert_eq!(mode(&lock), 0o600);
+        }
     }
 }

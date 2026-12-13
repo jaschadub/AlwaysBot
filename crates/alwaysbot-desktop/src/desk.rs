@@ -33,6 +33,24 @@ pub struct Sighting {
     pub screen: Option<(f64, f64)>,
 }
 
+/// Our own windows that are ordinary windows: the Info Sheet, settings,
+/// the welcome window and the activity window. They cover what is below
+/// them and the pet may stand on their tops, as on anyone else's. Our
+/// other windows, the pet's own and the face, float over everything and
+/// are never part of the scene.
+const SOLID_TITLES: &[&str] = &[
+    "Info Sheet",
+    "AlwaysBot settings",
+    "Welcome to AlwaysBot",
+    "What AlwaysBot did and knows",
+];
+
+/// Whether a window is left out of the scene: one of ours that is not an
+/// ordinary window.
+fn skip_own(pid: Option<i64>, own_pid: i64, title: Option<&str>) -> bool {
+    pid == Some(own_pid) && !title.is_some_and(|t| SOLID_TITLES.contains(&t))
+}
+
 pub trait Desk: Send {
     /// What is on the screen now; `None` when it could not be found out.
     fn look(&mut self) -> Option<Sighting>;
@@ -251,7 +269,7 @@ fn hyprland_sighting(monitor: &Value, clients: &Value, own_pid: i64) -> Sighting
         if !(on == workspace || on_special)
             || client["mapped"].as_bool() == Some(false)
             || client["hidden"].as_bool() == Some(true)
-            || client["pid"].as_i64() == Some(own_pid)
+            || skip_own(client["pid"].as_i64(), own_pid, client["title"].as_str())
         {
             continue;
         }
@@ -304,6 +322,7 @@ pub struct Sway {
 
 const I3_MAGIC: &[u8] = b"i3-ipc";
 const I3_GET_TREE: u32 = 4;
+const I3_RUN_COMMAND: u32 = 0;
 
 impl Sway {
     pub fn find() -> Option<Self> {
@@ -316,11 +335,16 @@ impl Sway {
     }
 
     fn tree(&self) -> std::io::Result<Value> {
+        self.send(I3_GET_TREE, "")
+    }
+
+    fn send(&self, kind: u32, payload: &str) -> std::io::Result<Value> {
         let mut stream = UnixStream::connect(&self.socket)?;
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
         let mut request = I3_MAGIC.to_vec();
-        request.extend_from_slice(&0u32.to_ne_bytes());
-        request.extend_from_slice(&I3_GET_TREE.to_ne_bytes());
+        request.extend_from_slice(&(payload.len() as u32).to_ne_bytes());
+        request.extend_from_slice(&kind.to_ne_bytes());
+        request.extend_from_slice(payload.as_bytes());
         stream.write_all(&request)?;
         let mut header = [0u8; 14];
         stream.read_exact(&mut header)?;
@@ -407,7 +431,9 @@ fn collect_views(
 ) {
     let is_view = node["pid"].is_i64() && node["nodes"].as_array().is_none_or(Vec::is_empty);
     if is_view {
-        if node["visible"].as_bool() != Some(true) || node["pid"].as_i64() == Some(own_pid) {
+        if node["visible"].as_bool() != Some(true)
+            || skip_own(node["pid"].as_i64(), own_pid, node["name"].as_str())
+        {
             return;
         }
         if node["fullscreen_mode"].as_i64().unwrap_or(0) > 0 {
@@ -447,6 +473,112 @@ fn collect_views(
     }
 }
 
+// ---------------------------------------------------------------- Pinning
+
+/// How one of our windows can be kept in front of the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pinning {
+    /// The toolkit's own "keep above" works (X11, Mac).
+    OnTop,
+    /// Hyprland pins it through its socket: in front, on every workspace.
+    Hyprland,
+    /// Sway makes it sticky through its socket: the same.
+    Sway,
+    /// Other Wayland desktops: an app cannot ask to stay in front.
+    Unavailable,
+}
+
+/// How pinning works on this desktop.
+pub fn pinning(on_wayland: bool) -> Pinning {
+    if !on_wayland {
+        return Pinning::OnTop;
+    }
+    if Hyprland::find().is_some() {
+        Pinning::Hyprland
+    } else if Sway::find().is_some() {
+        Pinning::Sway
+    } else {
+        Pinning::Unavailable
+    }
+}
+
+/// Pins (or unpins) our own window with this title on Hyprland or Sway.
+pub fn pin_own_window(kind: Pinning, title: &str, on: bool) -> Result<(), String> {
+    let own_pid = i64::from(std::process::id());
+    match kind {
+        Pinning::Hyprland => {
+            let hyprland = Hyprland::find().ok_or("Hyprland did not answer.")?;
+            let clients: Value = hyprland
+                .ask("j/clients")
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .ok_or("Hyprland did not list its windows.")?;
+            let Some(requests) = hyprland_pin_requests(&clients, own_pid, title, on) else {
+                return Err("Hyprland does not list the Info Sheet yet.".to_string());
+            };
+            for request in requests {
+                let answer = hyprland.ask(&request).map_err(|e| e.to_string())?;
+                if answer.trim() != "ok" {
+                    return Err(format!("Hyprland said: {}", answer.trim()));
+                }
+            }
+            Ok(())
+        }
+        Pinning::Sway => {
+            let sway = Sway::find().ok_or("Sway did not answer.")?;
+            let answer = sway
+                .send(I3_RUN_COMMAND, &sway_pin_command(own_pid, title, on))
+                .map_err(|e| e.to_string())?;
+            if answer[0]["success"].as_bool() == Some(true) {
+                Ok(())
+            } else {
+                Err("Sway did not pin the sheet.".to_string())
+            }
+        }
+        Pinning::OnTop | Pinning::Unavailable => Ok(()),
+    }
+}
+
+/// What to ask Hyprland so our window with this title ends up pinned or
+/// not: nothing when it already is, `None` when it is not listed. Its
+/// `pin` toggles and works only on floating windows.
+fn hyprland_pin_requests(
+    clients: &Value,
+    own_pid: i64,
+    title: &str,
+    on: bool,
+) -> Option<Vec<String>> {
+    let client = clients.as_array()?.iter().find(|client| {
+        client["pid"].as_i64() == Some(own_pid) && client["title"].as_str() == Some(title)
+    })?;
+    let address = client["address"].as_str()?;
+    // Only an address as Hyprland writes it goes into a request.
+    if !address.starts_with("0x") || !address[2..].chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut requests = Vec::new();
+    if client["pinned"].as_bool().unwrap_or(false) == on {
+        return Some(requests);
+    }
+    if on && !client["floating"].as_bool().unwrap_or(false) {
+        requests.push(format!("dispatch setfloating address:{address}"));
+    }
+    requests.push(format!("dispatch pin address:{address}"));
+    Some(requests)
+}
+
+/// The Sway command that makes our window with this title sticky or not.
+/// Sway keeps floating windows above tiled ones; sticky keeps it on every
+/// workspace.
+fn sway_pin_command(own_pid: i64, title: &str, on: bool) -> String {
+    let title: String = title
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect();
+    let state = if on { "enable" } else { "disable" };
+    format!("[pid={own_pid} title=\"^{title}$\"] floating enable, sticky {state}")
+}
+
 // --------------------------------------------------------------------- X11
 
 /// The part of the X screen the pet covers, in X's (physical) pixels, and
@@ -480,6 +612,8 @@ x11rb::atom_manager! {
         _NET_WM_STATE_FULLSCREEN,
         _NET_FRAME_EXTENTS,
         _NET_WM_PID,
+        _NET_WM_NAME,
+        UTF8_STRING,
     }
 }
 
@@ -506,6 +640,25 @@ impl X11 {
             .and_then(|cookie| cookie.reply().ok())
             .and_then(|reply| reply.value32().map(Iterator::collect))
             .unwrap_or_default()
+    }
+
+    /// The window's title, as the program set it.
+    fn title(&self, window: u32) -> Option<String> {
+        use x11rb::protocol::xproto::ConnectionExt;
+        let reply = self
+            .connection
+            .get_property(
+                false,
+                window,
+                self.atoms._NET_WM_NAME,
+                self.atoms.UTF8_STRING,
+                0,
+                1024,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        String::from_utf8(reply.value).ok()
     }
 
     fn frame(&self, window: u32) -> Option<Rect> {
@@ -548,8 +701,19 @@ impl Desk for X11 {
             .copied();
         let mut sighting = Sighting::default();
         for window in stack {
-            if self.numbers(window, self.atoms._NET_WM_PID).first() == Some(&self.own_pid) {
-                continue;
+            let pid = self
+                .numbers(window, self.atoms._NET_WM_PID)
+                .first()
+                .copied();
+            if pid == Some(self.own_pid) {
+                let title = self.title(window);
+                if skip_own(
+                    Some(i64::from(self.own_pid)),
+                    i64::from(self.own_pid),
+                    title.as_deref(),
+                ) {
+                    continue;
+                }
             }
             let on = self
                 .numbers(window, self.atoms._NET_WM_DESKTOP)
@@ -606,7 +770,6 @@ pub struct Mac {
     top: f64,
     /// The Dock's room at the bottom.
     floor_margin: f64,
-    own_pid: i64,
 }
 
 #[cfg(target_os = "macos")]
@@ -616,7 +779,6 @@ impl Mac {
             left: screen.x / screen.scale,
             top: screen.y / screen.scale,
             floor_margin: screen.floor_margin,
-            own_pid: i64::from(std::process::id()),
         }
     }
 }
@@ -628,13 +790,12 @@ impl Desk for Mac {
             .into_iter()
             .map(|w| MacWindow {
                 id: w.id,
-                pid: w.pid,
                 layer: w.layer,
                 alpha: w.alpha,
                 rect: Rect::new(w.x, w.y, w.width, w.height),
             })
             .collect::<Vec<_>>();
-        let mut sighting = mac_sighting(&found, self.left, self.top, self.own_pid);
+        let mut sighting = mac_sighting(&found, self.left, self.top);
         sighting.floor_margin = self.floor_margin;
         Some(sighting)
     }
@@ -654,20 +815,21 @@ impl Desk for Mac {
 #[derive(Debug, Clone, PartialEq)]
 struct MacWindow {
     id: u64,
-    pid: i64,
     layer: i64,
     alpha: f64,
     rect: Rect,
 }
 
-/// The ordinary windows (layer 0, visible, not our own) moved to the pet's
-/// screen and ordered from the bottom of the stack to the top. The window
-/// list comes frontmost first.
+/// The ordinary windows (layer 0, visible) moved to the pet's screen and
+/// ordered from the bottom of the stack to the top. The window list comes
+/// frontmost first. Our own ordinary windows, such as the Info Sheet, count
+/// like anyone's; the pet and the face float above layer 0, so they are
+/// never in it.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn mac_sighting(found: &[MacWindow], left: f64, top: f64, own_pid: i64) -> Sighting {
+fn mac_sighting(found: &[MacWindow], left: f64, top: f64) -> Sighting {
     let mut sighting = Sighting::default();
     for window in found.iter().rev() {
-        if window.layer != 0 || window.alpha <= 0.0 || window.pid == own_pid {
+        if window.layer != 0 || window.alpha <= 0.0 {
             continue;
         }
         if window.rect.width < 2.0 || window.rect.height < 2.0 {
@@ -718,25 +880,25 @@ mod tests {
     ]"#;
 
     #[test]
-    fn mac_windows_from_the_bottom_up_without_panels_or_our_own() {
-        let window = |id, pid, layer, alpha, x| MacWindow {
+    fn mac_windows_from_the_bottom_up_without_panels_or_the_pet() {
+        let window = |id, layer, alpha, x| MacWindow {
             id,
-            pid,
             layer,
             alpha,
             rect: Rect::new(x, 100.0, 400.0, 300.0),
         };
         // Frontmost first, as Core Graphics lists them.
         let found = [
-            window(1, 50, 25, 1.0, 0.0),   // the menu bar
-            window(2, 7, 0, 1.0, 1500.0),  // ours
-            window(3, 60, 0, 1.0, 1600.0), // a terminal
-            window(4, 61, 0, 0.0, 10.0),   // invisible
-            window(5, 62, 0, 1.0, 1700.0), // an editor, behind the terminal
+            window(1, 25, 1.0, 0.0),   // the pet, above the Dock
+            window(2, 24, 1.0, 0.0),   // the menu bar
+            window(6, 0, 1.0, 1550.0), // our Info Sheet
+            window(3, 0, 1.0, 1600.0), // a terminal
+            window(4, 0, 0.0, 10.0),   // invisible
+            window(5, 0, 1.0, 1700.0), // an editor, behind the terminal
         ];
-        let sighting = mac_sighting(&found, 1440.0, 0.0, 7);
+        let sighting = mac_sighting(&found, 1440.0, 0.0);
         let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
-        assert_eq!(ids, vec![5, 3]);
+        assert_eq!(ids, vec![5, 3, 6]);
         assert_eq!(
             sighting.windows[1].rect,
             Rect::new(160.0, 100.0, 400.0, 300.0)
@@ -851,5 +1013,141 @@ mod tests {
             .any(|o| o.name == "HDMI-A-1" && o.focused));
         let origin = desk.origin.unwrap();
         assert_eq!(desk.pointer(), Some((2500.0 - origin.0, 300.0 - origin.1)));
+    }
+
+    #[test]
+    fn our_info_sheet_covers_the_terminal_below_it() {
+        // A terminal split in two (its lower pane's top is a window top
+        // halfway down), our Info Sheet floating over its left part, and
+        // the pet's own window, which never counts.
+        let clients: Value = serde_json::json!([
+          {"address":"0x1","mapped":true,"hidden":false,"at":[2560,500],"size":[1920,580],
+           "workspace":{"id":4},"floating":false,"pid":100,"fullscreen":0,
+           "focusHistoryID":1,"title":"terminal"},
+          {"address":"0x2","mapped":true,"hidden":false,"at":[2560,0],"size":[600,1080],
+           "workspace":{"id":4},"floating":true,"pid":4242,"fullscreen":0,
+           "focusHistoryID":0,"title":"Info Sheet"},
+          {"address":"0x3","mapped":true,"hidden":false,"at":[2700,600],"size":[320,200],
+           "workspace":{"id":4},"floating":true,"pid":4242,"fullscreen":0,
+           "focusHistoryID":2,"title":"Gopher"}
+        ]);
+        let monitors: Value = serde_json::from_str(MONITORS).unwrap();
+        let monitor = pick_monitor(&monitors, None).unwrap();
+        let sighting = hyprland_sighting(monitor, &clients, 4242);
+        let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![0x1, 0x2]);
+
+        let scene = alwaysbot_core::roam::Scene {
+            width: 1920.0,
+            height: 1080.0,
+            floor_margin: 40.0,
+            windows: sighting.windows,
+            fullscreen: false,
+            sees_windows: true,
+        };
+        let pet = alwaysbot_core::roam::Size {
+            width: 80.0,
+            height: 100.0,
+        };
+        let terminal: Vec<_> = scene
+            .ledges(pet)
+            .into_iter()
+            .filter(|ledge| ledge.window == Some(0x1))
+            .collect();
+        // Only the part of the terminal's top that the sheet leaves bare.
+        assert_eq!(terminal.len(), 1);
+        assert_eq!((terminal[0].from, terminal[0].to), (600.0, 1920.0));
+    }
+
+    #[test]
+    fn sway_counts_our_ordinary_windows_but_not_the_pet() {
+        let view = |id: u64, pid: i64, name: &str| {
+            serde_json::json!({"id": id, "pid": pid, "visible": true, "nodes": [],
+                "fullscreen_mode": 0, "name": name,
+                "rect": {"x": 0, "y": 100, "width": 400, "height": 300},
+                "deco_rect": {"height": 0}})
+        };
+        let output: Value = serde_json::json!({
+            "rect": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+            "nodes": [{"nodes": [view(1, 5, "foot")], "floating_nodes": [
+                view(2, 99, "AlwaysBot settings"),
+                view(3, 99, "Gopher"),
+                view(4, 99, "What AlwaysBot did and knows"),
+            ]}]
+        });
+        let ids: Vec<u64> = sway_sighting(&output, 99)
+            .windows
+            .iter()
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(ids, vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn solid_titles_match_the_windows_we_open() {
+        // The titles are set where each window is built; a renamed window
+        // would quietly stop covering what is below it.
+        let sources = [
+            include_str!("sheet.rs"),
+            include_str!("main.rs"),
+            include_str!("trust.rs"),
+        ]
+        .concat();
+        for title in SOLID_TITLES {
+            assert!(
+                sources.contains(&format!(".title(\"{title}\")")),
+                "no window is opened with the title {title:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn hyprland_pins_our_sheet_once() {
+        let clients: Value = serde_json::from_str(
+            r#"[
+                {"pid": 7, "title": "Info Sheet", "address": "0x5a1", "floating": true, "pinned": false},
+                {"pid": 9, "title": "Info Sheet", "address": "0x77", "floating": true, "pinned": false}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hyprland_pin_requests(&clients, 7, "Info Sheet", true),
+            Some(vec!["dispatch pin address:0x5a1".to_string()])
+        );
+        // Already unpinned: nothing to toggle.
+        assert_eq!(
+            hyprland_pin_requests(&clients, 7, "Info Sheet", false),
+            Some(vec![])
+        );
+        // Somebody else's window of the same name is never touched.
+        assert_eq!(hyprland_pin_requests(&clients, 8, "Info Sheet", true), None);
+        let tiled: Value = serde_json::from_str(
+            r#"[{"pid": 7, "title": "Info Sheet", "address": "0xab", "floating": false, "pinned": false}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hyprland_pin_requests(&tiled, 7, "Info Sheet", true),
+            Some(vec![
+                "dispatch setfloating address:0xab".to_string(),
+                "dispatch pin address:0xab".to_string()
+            ])
+        );
+        let odd: Value = serde_json::from_str(
+            r#"[{"pid": 7, "title": "Info Sheet", "address": "0x1;dispatch exit", "pinned": false}]"#,
+        )
+        .unwrap();
+        assert_eq!(hyprland_pin_requests(&odd, 7, "Info Sheet", true), None);
+    }
+
+    #[test]
+    fn sway_makes_our_sheet_sticky() {
+        assert_eq!(
+            sway_pin_command(7, "Info Sheet", true),
+            r#"[pid=7 title="^Info Sheet$"] floating enable, sticky enable"#
+        );
+        assert_eq!(
+            sway_pin_command(7, "Info\"] exit; [Sheet", false),
+            r#"[pid=7 title="^Info exit Sheet$"] floating enable, sticky disable"#
+        );
     }
 }

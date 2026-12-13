@@ -40,6 +40,9 @@ pub struct DirectBrain {
     api_key: Option<String>,
     temperature: f32,
     timeout: Duration,
+    /// Whether whatever answers may have tools of its own: unknown for an
+    /// agent or a server, none for a plain model.
+    may_use_tools: bool,
 }
 
 impl DirectBrain {
@@ -52,7 +55,16 @@ impl DirectBrain {
             api_key: api_key(&config.api_key_env),
             temperature: config.temperature,
             timeout,
+            may_use_tools: true,
         }
+    }
+
+    /// A plain model that AlwaysBot hands no tools, so it looks nothing up
+    /// and every value in its answer comes from what it was told or from
+    /// its training.
+    pub fn plain_model(mut self) -> Self {
+        self.may_use_tools = false;
+        self
     }
 
     /// The same brain under another name, for errors and answer labels,
@@ -131,7 +143,17 @@ impl DirectBrain {
         let mut buffer: Vec<u8> = Vec::new();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|e| BrainError::failed(&self.name, e))?;
+            let chunk = chunk.map_err(|e| {
+                // The model's server went away in the middle of the answer,
+                // as when the system ends it for want of memory.
+                BrainError::failed(
+                    &self.name,
+                    format!(
+                        "the model stopped answering partway ({e}); it may have run out of \
+                         memory, so try a smaller model"
+                    ),
+                )
+            })?;
             buffer.extend_from_slice(&chunk);
             while let Some(newline) = buffer.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buffer.drain(..=newline).collect();
@@ -268,6 +290,10 @@ fn delta_text(line: &str) -> Option<String> {
 impl Brain for DirectBrain {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn may_use_tools(&self) -> bool {
+        self.may_use_tools
     }
 
     async fn reply(

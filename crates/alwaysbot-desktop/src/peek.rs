@@ -622,6 +622,14 @@ pub fn peek_start(
         }
         Understood::Wanted(wanted) => wanted,
     };
+    // No point asking to look when nothing here can take the picture:
+    // say what to install first.
+    if matches!(wanted, Wanted::Screen(_)) {
+        if let Err(why) = crate::screen::ready() {
+            local_reply(name, presence, voice, &[ReplyEvent::Sentence(why)], emit);
+            return None;
+        }
+    }
     peeks.asked += 1;
     let id = format!("peek-{}", peeks.asked);
     let begun = begin(wanted.clone(), &id, name, paths, config, &peeks.board);
@@ -668,12 +676,26 @@ fn peek_go(
             if let Some(text) = note {
                 emit(Update::Chat(ChatEvent::Note { text }));
             }
+            if matches!(job.what, Wanted::Screen(_)) {
+                // The picker is up now: the bot shows what to do with it
+                // rather than looking busy.
+                emit(Update::Chat(ChatEvent::Card(picking_card())));
+            }
             Some(job)
         }
         Begin::Say(text) => {
             local_reply(name, presence, voice, &[ReplyEvent::Sentence(text)], emit);
             None
         }
+    }
+}
+
+/// The card held up while the user picks a part of the screen.
+fn picking_card() -> Card {
+    Card {
+        icon: CardIcon::Info,
+        big: "Screen".to_string(),
+        small: "Drag over the part you mean (Esc cancels)".to_string(),
     }
 }
 

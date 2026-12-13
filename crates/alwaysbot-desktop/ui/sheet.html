@@ -12,7 +12,7 @@
       <header id="bar" data-tauri-drag-region>
         <h1 id="title" data-tauri-drag-region>Info Sheet</h1>
         <div id="actions">
-          <button id="pin" type="button" title="Keep on top" aria-pressed="false">
+          <button id="pin" type="button" title="Keep this sheet in front of your other windows" aria-pressed="false">
             <span aria-hidden="true">📌</span>
           </button>
           <button id="copy" type="button" title="Copy the text">Copy</button>
@@ -22,10 +22,11 @@
           </button>
         </div>
       </header>
-      <div id="page" tabindex="0" aria-live="polite"></div>
+      <div id="page" tabindex="0" aria-live="polite"><div id="content"></div></div>
+      <div id="grip" title="Drag to resize. Double-click for the usual size." aria-hidden="true"></div>
       <p id="status" role="status" hidden></p>
       <div id="ask" hidden>
-        <p>Open this link in your browser?</p>
+        <p>Open this link in your default browser?</p>
         <p id="ask-url"></p>
         <div class="choices">
           <button id="ask-yes" type="button">Open</button>
@@ -35,6 +36,7 @@
       <div class="roll bottom" aria-hidden="true"></div>
     </article>
     <script src="theme.js"></script>
+    <script src="codecolor.js"></script>
     <script src="markdown.js"></script>
     <script src="sheet.js"></script>
   </body>

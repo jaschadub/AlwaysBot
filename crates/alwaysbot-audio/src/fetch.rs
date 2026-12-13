@@ -136,11 +136,18 @@ fn fetch_into(
     mut progress: impl FnMut(u64),
 ) -> Result<(), AudioError> {
     if let Some(folder) = path.parent() {
-        std::fs::create_dir_all(folder)?;
+        alwaysbot_core::private::create_folder(folder)?;
     }
     let part = PathBuf::from(format!("{}.part", path.display()));
     let result = (|| {
-        let mut file = std::fs::File::create(&part)?;
+        let mut open = std::fs::OpenOptions::new();
+        open.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        let mut file = open.open(&part)?;
         let mut hash = Sha256::new();
         let mut got: u64 = 0;
         let mut buffer = vec![0u8; 64 * 1024];

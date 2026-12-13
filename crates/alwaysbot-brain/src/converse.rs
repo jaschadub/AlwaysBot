@@ -341,6 +341,9 @@ pub async fn take_turn_full(
             drop(sink);
             result
         };
+        // A weather card waits for the end of the reply: only then is it
+        // known whether a tool looked the value up.
+        let mut held_cards = Vec::new();
         let consume = async {
             let mut first = true;
             while let Some(chunk) = chunks.recv().await {
@@ -351,6 +354,10 @@ pub async fn take_turn_full(
                     if matches!(event, ReplyEvent::Sentence(_)) {
                         alwaysbot_core::timing::first_sentence();
                     }
+                    if matches!(&event, ReplyEvent::Card(card) if card.needs_a_lookup()) {
+                        held_cards.push(event);
+                        continue;
+                    }
                     on_event(&event);
                     events.push(event);
                 }
@@ -359,13 +366,20 @@ pub async fn take_turn_full(
         let (result, ()) = tokio::join!(reply, consume);
         alwaysbot_core::timing::mark("the brain finished its reply");
         let answered = result?.origin;
+        for event in held_cards {
+            let event = checked_card(event, answered.tools_ran.as_deref());
+            on_event(&event);
+            events.push(event);
+        }
         if answered.left_this_computer() {
             record_sent(memory, &answered);
         }
         origin = Some(answered);
     }
 
+    let tools_ran = origin.as_ref().and_then(|origin| origin.tools_ran.clone());
     for event in parser.finish() {
+        let event = checked_card(event, tools_ran.as_deref());
         on_event(&event);
         events.push(event);
     }
@@ -447,6 +461,18 @@ pub async fn take_turn_full(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// A card as it may be shown: a weather value that no tool looked up this
+/// turn is replaced by a "not available" card, so a model's guess never
+/// passes for a lookup. Other events pass as they are.
+fn checked_card(event: ReplyEvent, tools_ran: Option<&[String]>) -> ReplyEvent {
+    match event {
+        ReplyEvent::Card(card) if !card.backed_by(tools_ran) => {
+            ReplyEvent::Card(alwaysbot_core::card::Card::not_available(card.icon))
+        }
+        other => other,
+    }
 }
 
 /// Notes in the activity log that a message went to a brain off this
@@ -564,13 +590,22 @@ pub async fn summarise_session(
     }
     let today = now.date_naive();
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
+    let mut known: Vec<String> = memory
+        .facts(usize::MAX)?
+        .into_iter()
+        .map(|fact| fact.text)
+        .collect();
     for item in &items {
         let line = item.line();
         memory.add_summary(session, &line)?;
         // A fact the conversation missed with [remember] joins the facts,
         // which every request carries.
         let journal = alwaysbot_core::memory::Learned::Journal;
-        if item.kind == Kind::Learned && memory.remember_as(&item.text, None, &journal)? {
+        if item.kind == Kind::Learned
+            && !journal::repeats(&item.text, &known)
+            && memory.remember_as(&item.text, None, &journal)?
+        {
+            known.push(item.text.clone());
             for vault in writable() {
                 let _ = notes::write_fact(vault, &item.text, today);
             }
@@ -661,6 +696,64 @@ mod tests {
         .events;
         assert!(stored_text(&events).contains("1 thing"), "{events:?}");
         assert!(brain.seen.lock().unwrap().is_empty());
+    }
+
+    /// A plain model: no tools, so it looks nothing up.
+    struct NoTools(Scripted);
+
+    #[async_trait]
+    impl Brain for NoTools {
+        fn name(&self) -> &str {
+            "plain"
+        }
+
+        fn may_use_tools(&self) -> bool {
+            false
+        }
+
+        async fn reply(
+            &self,
+            request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            self.0.reply(request, sink).await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_weather_card_no_tool_looked_up_is_not_available() {
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let reply = &[
+            "[happy] It is lovely. [card: sun | 18° | Clear in ",
+            "Lisbon]",
+        ];
+        let cards = |events: &[ReplyEvent]| -> Vec<alwaysbot_core::card::Card> {
+            events
+                .iter()
+                .filter_map(|event| match event {
+                    ReplyEvent::Card(card) => Some(card.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let plain = NoTools(Scripted::new(reply));
+        let events = take_turn(&plain, &memory, &config, "s1", "weather?", |_| {})
+            .await
+            .unwrap()
+            .events;
+        let shown = cards(&events);
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].big, "n/a");
+        assert!(!format!("{events:?}").contains("18°"));
+
+        // A brain that does not say which tools it ran keeps its card.
+        let unknown = Scripted::new(reply);
+        let events = take_turn(&unknown, &memory, &config, "s2", "weather?", |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert_eq!(cards(&events)[0].big, "18°");
     }
 
     #[tokio::test]

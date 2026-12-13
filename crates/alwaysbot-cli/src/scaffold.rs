@@ -45,7 +45,8 @@ pub fn run_symbi_init(dir: &Path) -> Result<()> {
             symbiont_setup::INSTEAD
         );
     }
-    fs::create_dir_all(dir).with_context(|| format!("could not create {}", dir.display()))?;
+    alwaysbot_core::private::create_folder(dir)
+        .with_context(|| format!("could not create {}", dir.display()))?;
     let status = Command::new("symbi")
         .args(["init", "--profile", "minimal", "--sandbox", "landlock"])
         .args(["--schemapin", "tofu", "--no-interact", "--dir"])

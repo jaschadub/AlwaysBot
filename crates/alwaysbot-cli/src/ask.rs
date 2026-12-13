@@ -22,8 +22,9 @@ use futures_util::{Stream, StreamExt};
 
 use crate::paths::Paths;
 
-/// How often held calls are looked for while a reply is on its way.
-pub const POLL: Duration = Duration::from_secs(1);
+/// How often held calls are looked for while a reply is on its way. Every
+/// look is a request symbi 3.0.0 logs, so not more often than this.
+pub const POLL: Duration = Duration::from_secs(2);
 
 /// What the rules need to know, read once when the front end starts.
 #[derive(Debug, Clone)]
@@ -177,7 +178,7 @@ pub async fn decide(gate: &dyn Gatekeeper, settled: &Settled) -> String {
     match (settled.allow, gate.decide(&settled.id, settled.allow).await) {
         (true, Ok(())) => "allowed".to_string(),
         (false, Ok(())) => "turned down".to_string(),
-        (_, Err(e)) => format!("the answer did not reach the runtime: {e}"),
+        (_, Err(e)) => alwaysbot_brain::approvals::late_answer(&e),
     }
 }
 

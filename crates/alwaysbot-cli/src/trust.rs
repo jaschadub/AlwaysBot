@@ -128,9 +128,11 @@ pub fn backup(
     let out = file.unwrap_or_else(|| backup::free_name(&home_folder(), today));
     if secrets {
         eprintln!(
-            "Warning: this backup holds secrets (the Symbiont project's tokens and keys in {}). \
-             Anyone with the file can use them; keep it somewhere safe.",
-            backup::SECRETS
+            "Warning: this backup holds secrets (the Symbiont project's tokens and keys in {}, \
+             and AlwaysBot's own keys in {}). Anyone with the file can use them; keep it \
+             somewhere safe.",
+            backup::SECRETS,
+            backup::KEYS
         );
     }
     let made = backup::create(

@@ -757,7 +757,7 @@ pub fn install(
         ));
     }
     let folder = character::user_folder(paths);
-    fs::create_dir_all(&folder)?;
+    crate::private::create_folder(&folder)?;
     let target = folder.join(id);
     let mut record = installed(paths);
     let exists = fs::symlink_metadata(&target).is_ok();

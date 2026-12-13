@@ -15,6 +15,8 @@
 #[cfg(feature = "stt-whisper")]
 pub mod bench;
 pub mod bilingual;
+#[cfg(target_os = "linux")]
+mod briefly;
 pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
@@ -37,6 +39,9 @@ pub mod testing;
 mod vad;
 #[cfg(feature = "wake-rustpotter")]
 pub mod wake;
+#[cfg(all(feature = "wake-rustpotter", feature = "stt-whisper"))]
+pub mod wakebench;
+pub mod wakecheck;
 pub mod wav;
 #[cfg(feature = "stt-whisper")]
 pub mod whisper;
@@ -82,6 +87,25 @@ pub trait WakeDetector: Send {
     /// music plays, so sung or spoken words do not wake the bot; `None`
     /// goes back to the threshold. Detectors that cannot do this ignore it.
     fn set_bar(&mut self, _bar: Option<f32>) {}
+
+    /// After [`Self::process`] returned `true`: the audio of the wake word
+    /// and of what came after it, if the detector keeps it. The detector
+    /// reports a moment after the word ends, so `after` can already hold
+    /// the start of the request.
+    fn take_heard(&mut self) -> Option<WakeHeard> {
+        None
+    }
+}
+
+/// What a detector heard when it reported the wake word.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WakeHeard {
+    /// The wake word, with a little audio before it.
+    pub word: Vec<f32>,
+    /// Everything after the wake word up to now.
+    pub after: Vec<f32>,
+    /// How sure the detector was, 0 to 1.
+    pub score: f32,
 }
 
 /// Turns a recorded utterance into text.

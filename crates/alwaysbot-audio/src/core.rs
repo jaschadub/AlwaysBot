@@ -19,6 +19,24 @@ pub enum CoreOutput {
     /// while the pause goes on, and the recorder's speech count to hand to
     /// [`VoiceCore::finish_early`].
     Paused(Vec<f32>, u64),
+    /// The wake word detector heard the wake word: here is its audio, to
+    /// check with speech recognition. Answer with
+    /// [`VoiceCore::wake_checked`] and this number.
+    CheckWake(Vec<f32>, u64),
+}
+
+/// How long a wake word check may take before the bot wakes anyway, so a
+/// busy or slow speech recognition never makes it deaf.
+pub const WAKE_CHECK_SECONDS: f32 = 2.5;
+
+/// The most audio from after the wake word handed to the recording.
+const AFTER_WAKE_SECONDS: f32 = 4.0;
+
+/// A wake word waiting for its check, and the audio since it.
+struct PendingWake {
+    id: u64,
+    after: Vec<f32>,
+    waited: usize,
 }
 
 pub struct VoiceCore {
@@ -48,6 +66,10 @@ pub struct VoiceCore {
     /// The loudness speech has to reach to start the next recording, once,
     /// when that is above the usual `speech_level`.
     next_level: Option<f32>,
+    /// Check each wake word with speech recognition before waking.
+    wake_check: bool,
+    pending: Option<PendingWake>,
+    checks: u64,
 }
 
 /// The short pause after which a clearly whole request is recognized
@@ -78,6 +100,93 @@ impl VoiceCore {
             quick_pause: None,
             last_mark: None,
             next_level: None,
+            wake_check: false,
+            pending: None,
+            checks: 0,
+        }
+    }
+
+    /// Checks each wake word with speech recognition before waking (see
+    /// [`CoreOutput::CheckWake`]).
+    pub fn set_wake_check(&mut self, on: bool) {
+        self.wake_check = on;
+        if !on {
+            self.pending = None;
+        }
+    }
+
+    /// Whether a wake word is waiting for its check.
+    pub fn checking_wake(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// The answer to [`CoreOutput::CheckWake`] number `id`: wakes with what
+    /// was said since, or goes back to listening for the wake word.
+    pub fn wake_checked(&mut self, id: u64, confirmed: bool) -> Vec<CoreOutput> {
+        if self.pending.as_ref().is_none_or(|p| p.id != id) {
+            return Vec::new();
+        }
+        let pending = self.pending.take().unwrap_or_else(|| unreachable!());
+        if self.debug {
+            eprintln!(
+                "wake word check: {}",
+                if confirmed {
+                    "heard the name"
+                } else {
+                    "not the name, ignored"
+                }
+            );
+        }
+        if confirmed {
+            self.wake(&pending.after)
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Whether the recording that is running already holds speech, such
+    /// as words said right after the wake word.
+    pub fn speech_started(&self) -> bool {
+        self.recorder.as_ref().is_some_and(Recorder::heard_speech)
+    }
+
+    /// Wakes, and hands what was said after the wake word to the recording.
+    fn wake(&mut self, after: &[f32]) -> Vec<CoreOutput> {
+        let out = self.event(Event::WakeWord);
+        let keep = (AFTER_WAKE_SECONDS * SAMPLE_RATE as f32) as usize;
+        let after = &after[after.len().saturating_sub(keep)..];
+        let talking = self.talking(after);
+        if let Some(recorder) = self.recorder.as_mut() {
+            if talking {
+                recorder.begin_with_speech(after);
+            } else {
+                for chunk in after.chunks(1600) {
+                    recorder.push(chunk);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether `audio` holds the user talking: a voice to the voice
+    /// detector, or loud enough when recordings go by loudness alone.
+    fn talking(&self, audio: &[f32]) -> bool {
+        if audio.len() < 1600 {
+            return false;
+        }
+        if self.voice_detector {
+            let mut detector = crate::vad::VoiceDetector::default();
+            let voiced = audio
+                .chunks(256)
+                .filter(|chunk| detector.push(chunk) >= 0.5)
+                .count();
+            // A tenth of a second of voice, past the detector's first
+            // guesses.
+            voiced >= 6
+        } else {
+            audio
+                .chunks(1600)
+                .any(|chunk| crate::vad::rms(chunk) >= self.settings.speech_level)
         }
     }
 
@@ -224,9 +333,34 @@ impl VoiceCore {
             // through and interrupts; while it talks, so does the user
             // talking over it.
             State::Idle | State::Sleeping | State::Thinking | State::Speaking => {
+                if let Some(pending) = self.pending.as_mut() {
+                    pending.after.extend_from_slice(frame);
+                    pending.waited += frame.len();
+                    if pending.waited as f32 >= WAKE_CHECK_SECONDS * SAMPLE_RATE as f32 {
+                        if self.debug {
+                            eprintln!("wake word check: too slow, waking anyway");
+                        }
+                        let id = pending.id;
+                        return self.wake_checked(id, true);
+                    }
+                    return Vec::new();
+                }
                 let heard = self.wake.process(frame);
                 if heard {
-                    return self.event(Event::WakeWord);
+                    let heard = self.wake.take_heard();
+                    return match heard {
+                        Some(heard) if self.wake_check && !heard.word.is_empty() => {
+                            self.checks += 1;
+                            self.pending = Some(PendingWake {
+                                id: self.checks,
+                                after: heard.after,
+                                waited: 0,
+                            });
+                            vec![CoreOutput::CheckWake(heard.word, self.checks)]
+                        }
+                        Some(heard) => self.wake(&heard.after),
+                        None => self.event(Event::WakeWord),
+                    };
                 }
                 if self.listens_for_talk_over() {
                     if let Some(out) = self.hear_talk_over(frame) {
@@ -250,6 +384,9 @@ impl VoiceCore {
     /// Applies an event from outside the microphone: push-to-talk, the brain
     /// starting or finishing its reply, a cancel.
     pub fn event(&mut self, event: Event) -> Vec<CoreOutput> {
+        // Anything else that happens settles a wake word waiting for its
+        // check: push-to-talk listens anyway, a cancel means no.
+        self.pending = None;
         let effects = self.machine.on(event);
         self.idle_samples = 0;
         // After the bot's own reply the user gets a shorter window to go on.
@@ -290,6 +427,7 @@ impl VoiceCore {
     }
 
     pub fn set_dnd(&mut self, on: bool) -> Vec<CoreOutput> {
+        self.pending = None;
         if self.machine.dnd() == on {
             return Vec::new();
         }
@@ -298,6 +436,7 @@ impl VoiceCore {
     }
 
     pub fn set_mic_off(&mut self, off: bool) -> Vec<CoreOutput> {
+        self.pending = None;
         let effects = self.machine.set_mic_off(off);
         self.apply(effects, false)
     }
@@ -402,6 +541,140 @@ mod tests {
             Some(CoreOutput::Utterance(samples)) => samples,
             other => panic!("expected an utterance, got {other:?}"),
         }
+    }
+
+    /// Like [`MarkerWake`], and keeps what it heard: the marked frame as
+    /// the word and loud speech as what came after it.
+    struct KeepingWake {
+        heard: Option<crate::WakeHeard>,
+    }
+
+    impl WakeDetector for KeepingWake {
+        fn process(&mut self, samples: &[f32]) -> bool {
+            let found = samples.first() == Some(&9.0);
+            if found {
+                self.heard = Some(crate::WakeHeard {
+                    word: samples.to_vec(),
+                    after: [loud(), loud(), loud()].concat(),
+                    score: 0.7,
+                });
+            }
+            found
+        }
+
+        fn take_heard(&mut self) -> Option<crate::WakeHeard> {
+            self.heard.take()
+        }
+    }
+
+    fn keeping_core(check: bool) -> VoiceCore {
+        let settings = VoiceConfig {
+            silence_seconds: 0.3,
+            wait_seconds: 1.0,
+            ..VoiceConfig::default()
+        };
+        let mut core = VoiceCore::new(Box::new(KeepingWake { heard: None }), settings, false);
+        core.set_wake_check(check);
+        core
+    }
+
+    #[test]
+    fn words_said_right_after_the_wake_word_start_the_recording() {
+        let mut core = keeping_core(false);
+        assert_eq!(
+            core.feed(&wake_word()),
+            [
+                CoreOutput::Effect(Effect::Chime),
+                CoreOutput::Effect(Effect::StartCapture)
+            ]
+        );
+        assert!(core.speech_started());
+        for _ in 0..2 {
+            assert!(core.feed(&loud()).is_empty());
+        }
+        let mut out = Vec::new();
+        for _ in 0..4 {
+            out = core.feed(&quiet());
+            if !out.is_empty() {
+                break;
+            }
+        }
+        match out.pop() {
+            // Three frames from before the chime plus two after.
+            Some(CoreOutput::Utterance(samples)) => assert!(samples.len() >= 5 * FRAME),
+            other => panic!("expected an utterance, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_checked_wake_word_wakes_with_what_was_said_meanwhile() {
+        let mut core = keeping_core(true);
+        let out = core.feed(&wake_word());
+        let id = match out.as_slice() {
+            [CoreOutput::CheckWake(word, id)] => {
+                assert_eq!(word[0], 9.0);
+                *id
+            }
+            other => panic!("expected a check, got {other:?}"),
+        };
+        assert!(core.checking_wake());
+        assert_eq!(core.machine().state(), State::Idle);
+        // The user goes on talking while the check runs.
+        assert!(core.feed(&loud()).is_empty());
+        assert_eq!(
+            core.wake_checked(id, true),
+            [
+                CoreOutput::Effect(Effect::Chime),
+                CoreOutput::Effect(Effect::StartCapture)
+            ]
+        );
+        assert_eq!(core.machine().state(), State::Listening);
+        assert!(core.speech_started());
+    }
+
+    #[test]
+    fn a_wake_word_that_fails_its_check_is_ignored() {
+        let mut core = keeping_core(true);
+        let id = match core.feed(&wake_word()).as_slice() {
+            [CoreOutput::CheckWake(_, id)] => *id,
+            other => panic!("expected a check, got {other:?}"),
+        };
+        assert!(core.wake_checked(id, false).is_empty());
+        assert!(!core.checking_wake());
+        assert_eq!(core.machine().state(), State::Idle);
+        // A late answer for an old check changes nothing.
+        assert!(core.wake_checked(id, true).is_empty());
+        // And the wake word works again.
+        assert!(matches!(
+            core.feed(&wake_word()).as_slice(),
+            [CoreOutput::CheckWake(..)]
+        ));
+    }
+
+    #[test]
+    fn a_slow_check_wakes_anyway() {
+        let mut core = keeping_core(true);
+        core.feed(&wake_word());
+        let frames = (WAKE_CHECK_SECONDS * SAMPLE_RATE as f32) as usize / FRAME;
+        for _ in 0..frames - 1 {
+            assert!(core.feed(&quiet()).is_empty());
+        }
+        assert_eq!(
+            core.feed(&quiet()),
+            [
+                CoreOutput::Effect(Effect::Chime),
+                CoreOutput::Effect(Effect::StartCapture)
+            ]
+        );
+    }
+
+    #[test]
+    fn push_to_talk_during_a_check_just_listens() {
+        let mut core = keeping_core(true);
+        core.feed(&wake_word());
+        core.event(Event::PushToTalk);
+        assert!(!core.checking_wake());
+        assert_eq!(core.machine().state(), State::Listening);
     }
 
     #[test]

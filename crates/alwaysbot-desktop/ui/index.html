@@ -27,7 +27,7 @@
           <span aria-hidden="true">🎤</span>
         </button>
         <button id="mute" type="button" title="Microphone off" aria-pressed="false" hidden>
-          <span aria-hidden="true">🔇</span>
+          <svg class="mic-icon" aria-hidden="true" viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="mic-slash" d="M4 4l16 16"/></svg>
         </button>
         <button id="dnd" type="button" title="Do not disturb" aria-pressed="false">
           <span aria-hidden="true">☾</span>
@@ -35,7 +35,10 @@
         <button id="toggle" type="button" title="Open chat" aria-expanded="false">
           <span aria-hidden="true">💬</span>
         </button>
-        <button id="hide" type="button" title="Hide (bring back from the tray)">
+        <button id="pet" type="button" title="Pet mode: let me roam the screen">
+          <span aria-hidden="true">🐾</span>
+        </button>
+        <button id="hide" type="button" title="Hide (start AlwaysBot again to bring it back)">
           <span aria-hidden="true">–</span>
         </button>
       </div>
@@ -53,7 +56,7 @@
           <button id="trust" type="button" title="What I did and what I know about you">
             <span aria-hidden="true">🛡</span>
           </button>
-          <input id="input" type="text" placeholder="Say something" aria-label="Message" />
+          <textarea id="input" rows="1" placeholder="Say something" aria-label="Message" title="Enter sends. Shift+Enter starts a new line."></textarea>
           <button id="send" type="submit">Send</button>
         </form>
         <div class="resize" id="chat-grip" title="Drag to resize. Double-click for the usual size."></div>
@@ -67,6 +70,7 @@
     <script src="timer.js"></script>
     <script src="follow.js"></script>
     <script src="slash.js"></script>
+    <script src="grow.js"></script>
     <script src="resize.js"></script>
     <script src="character.js"></script>
     <script src="main.js"></script>

@@ -32,6 +32,7 @@ pub mod journal;
 pub mod keys;
 pub mod known;
 pub mod languages;
+pub mod launcher;
 pub mod lines;
 pub mod links;
 pub mod look;
@@ -68,6 +69,7 @@ pub mod timing;
 pub mod touch;
 pub mod unfinished;
 pub mod update;
+pub mod user_path;
 pub mod web;
 
 pub use config::Config;

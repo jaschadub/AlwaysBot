@@ -1518,11 +1518,15 @@ fn screen_of(app: &AppHandle, wayland: bool) -> Result<((f64, f64), Option<X11Sc
     Ok((logical, x11))
 }
 
-/// Opens the pet's window, or shows it again. `failed` is called with the
-/// reason when this desktop cannot have it.
+/// Opens the pet's window, or shows it again. Exactly one of `shown` and
+/// `failed` is called: `shown` once the pet's window is really on screen,
+/// `failed` with the reason when this desktop cannot have it. Either may
+/// run before this returns (when called on the GTK thread) or after it.
+/// An `Err` means neither was called.
 pub fn open(
     app: &AppHandle,
     title: &str,
+    shown: impl FnOnce() + Send + 'static,
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<(), String> {
     let wayland = crate::control::on_wayland();
@@ -1535,6 +1539,7 @@ pub fn open(
             x11,
             fresh: false,
         });
+        shown();
         return Ok(());
     }
     let size = LogicalSize::new(BOX_WIDTH, ROAMING_HEIGHT);
@@ -1569,16 +1574,19 @@ pub fn open(
     let target = window.clone();
     window
         .run_on_main_thread(move || {
-            let shown = (|| {
+            let result = (|| {
                 crate::native::make_overlay(&target, wayland)?;
                 target.show().map_err(|e| e.to_string())
             })();
-            match shown {
-                Ok(()) => app.state::<PetLink>().tell(Input::Start {
-                    screen,
-                    x11,
-                    fresh: true,
-                }),
+            match result {
+                Ok(()) => {
+                    app.state::<PetLink>().tell(Input::Start {
+                        screen,
+                        x11,
+                        fresh: true,
+                    });
+                    shown();
+                }
                 Err(reason) => {
                     let _ = target.destroy();
                     failed(reason);
@@ -1805,13 +1813,41 @@ fn remembered_chat_height(home: &std::path::Path) -> Option<i32> {
 
 /// Remembers whether the bot starts as a pet. Kept in a file of its own so
 /// the configuration file stays readable by builds without pet mode.
+/// A pet that roams through XWayland in a Wayland session is remembered as
+/// `pet-x11`, so the next start goes on XWayland by itself.
 pub fn remember(home: &std::path::Path, on: bool) {
-    let file = home.join("desktop-mode");
-    let _ = std::fs::write(file, if on { "pet\n" } else { "face\n" });
+    let mode = mode_word(on, crate::control::on_xwayland());
+    let _ = alwaysbot_core::private::write(&home.join("desktop-mode"), format!("{mode}\n"));
+}
+
+/// Remembers pet mode on XWayland, for a restart that goes there (see
+/// `restart.rs`) from a copy that runs on Wayland itself.
+pub fn remember_pet_on_xwayland(home: &std::path::Path) -> std::io::Result<()> {
+    let mode = mode_word(true, true);
+    alwaysbot_core::private::write(&home.join("desktop-mode"), format!("{mode}\n"))
+}
+
+fn mode_word(pet: bool, xwayland: bool) -> &'static str {
+    match (pet, xwayland) {
+        (false, _) => "face",
+        (true, false) => "pet",
+        (true, true) => "pet-x11",
+    }
+}
+
+fn read_mode(home: &std::path::Path) -> String {
+    std::fs::read_to_string(home.join("desktop-mode"))
+        .map(|mode| mode.trim().to_string())
+        .unwrap_or_default()
 }
 
 pub fn remembered(home: &std::path::Path) -> bool {
-    std::fs::read_to_string(home.join("desktop-mode")).is_ok_and(|mode| mode.trim() == "pet")
+    matches!(read_mode(home).as_str(), "pet" | "pet-x11")
+}
+
+/// Whether the pet last roamed through XWayland, so this start should too.
+pub fn remembered_on_xwayland(home: &std::path::Path) -> bool {
+    read_mode(home) == "pet-x11"
 }
 
 #[cfg(test)]

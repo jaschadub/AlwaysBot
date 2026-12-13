@@ -44,8 +44,9 @@ const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
 /// How often do-not-disturb is read again, so a change made elsewhere shows.
 const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
 /// How often, while a reply is on its way, the engine looks for tool calls
-/// that wait for the user's answer.
-const HELD_POLL_TICKS: u64 = TICKS_PER_SECOND;
+/// that wait for the user's answer. Every look is a request symbi 3.0.0
+/// logs, so not more often than this.
+const HELD_POLL_TICKS: u64 = 2 * TICKS_PER_SECOND;
 
 /// How often the call watcher looks, and how long something has to look
 /// like a call before the bot mutes (a browser checking the microphone for
@@ -170,6 +171,8 @@ pub struct FaceView {
     pub voice: Option<VoiceFace>,
     /// The user chose text-only chat: no microphone, no spoken replies.
     pub text_only: bool,
+    /// The conversation is private: nothing new is saved.
+    pub private: bool,
     /// The user is on a call and the bot muted itself; names the program,
     /// such as "zoom".
     pub call: Option<String>,
@@ -446,16 +449,31 @@ fn take_for_wake(takes: &mut Vec<Vec<f32>>, samples: Vec<f32>) -> mictest::Outco
     takes.push(samples);
     mictest::Outcome::Took {
         taken: takes.len(),
-        needed: alwaysbot_audio::wake::MIN_RECORDINGS,
+        needed: alwaysbot_audio::wake::SUGGESTED_RECORDINGS,
     }
 }
 
-/// Builds the wake word from the recordings and saves it where the bot
-/// looks for it.
+/// Builds the wake word from the recordings, saves it where the bot looks
+/// for it, and saves the strictness picked from the recordings.
 fn train_wake(paths: &Paths, config: &Config, takes: &[Vec<f32>]) -> mictest::Outcome {
     let phrase = config.bot.wake_phrase();
     match alwaysbot_audio::wake::train(&phrase, takes, &paths.wake_model(config)) {
-        Ok(()) => mictest::Outcome::WakeSaved { phrase },
+        Ok(calibration) => {
+            // The settings slider moves in steps of 0.05.
+            let threshold = (calibration.threshold * 20.0).round() / 20.0;
+            let saved = Config::load(&paths.config()).and_then(|mut next| {
+                next.voice.wake_threshold = threshold;
+                next.save(&paths.config())
+            });
+            if let Err(e) = saved {
+                eprintln!("The wake word strictness could not be saved: {e}");
+            }
+            mictest::Outcome::WakeSaved {
+                phrase,
+                threshold,
+                clear: calibration.separated,
+            }
+        }
         Err(e) => mictest::Outcome::Failed {
             error: format!("the wake word could not be built: {e}"),
         },
@@ -1874,6 +1892,7 @@ pub async fn run(
                 voiced,
             }),
             text_only,
+            private: memory.private().unwrap_or(false),
             call: call.clone(),
             dance_to_music: media.music && config.bot.pet_music,
             watching_video: media.video && config.bot.pet_video,
@@ -2157,7 +2176,7 @@ pub async fn run(
                 let text = match (allow, result) {
                     (true, Ok(())) => "allowed".to_string(),
                     (false, Ok(())) => "turned down".to_string(),
-                    (_, Err(e)) => format!("the answer did not reach the runtime: {e}"),
+                    (_, Err(e)) => alwaysbot_brain::approvals::late_answer(&e),
                 };
                 let _ = id;
                 emit(Update::Chat(ChatEvent::Note { text }));
@@ -3508,6 +3527,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_screenshot_without_a_taker_says_so_before_asking() {
+        crate::screen::TAKER_MISSING.with(|missing| missing.set(true));
+        let bench = bench();
+        let brain = Scripted(&["[sad] The brain should not be asked. "]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what is this error?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        crate::screen::TAKER_MISSING.with(|missing| missing.set(false));
+        let chat = chat(&updates);
+        assert!(!chat.iter().any(|e| matches!(e, ChatEvent::Ask { .. })));
+        assert!(format!("{chat:?}").contains("gnome-screenshot"), "{chat:?}");
+    }
+
+    #[tokio::test]
     async fn a_screenshot_asks_first_and_no_means_nothing_is_taken() {
         let bench = bench();
         let brain = Scripted(&["[sad] The brain should not be asked. "]);
@@ -4352,7 +4389,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_wake_word_is_taught_from_three_recordings() {
+    async fn the_wake_word_can_be_taught_from_three_of_five_recordings() {
         let bench = bench();
         let (link, microphone, _synth) = link(&bench, "never recognized", Duration::ZERO);
         let brain = Scripted(&["Never asked."]);
@@ -4398,9 +4435,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(took, [(1, 3), (2, 3), (3, 3)], "{outcomes:?}");
+        // Five are asked for; three is enough to finish early.
+        assert_eq!(took, [(1, 5), (2, 5), (3, 5)], "{outcomes:?}");
         assert!(
-            matches!(outcomes.last(), Some(mictest::Outcome::WakeSaved { phrase }) if phrase.contains("hey")),
+            matches!(outcomes.last(), Some(mictest::Outcome::WakeSaved { phrase, .. }) if phrase.contains("hey")),
             "{outcomes:?}"
         );
         assert!(bench.paths.wake_model(&bench.config).exists());

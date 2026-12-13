@@ -57,8 +57,9 @@
 
   const call = (command, args) =>
     invoke(command, args).catch((error) => console.error(command, error));
-  // Source lines link to the user's notes; only those links open here.
-  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
+  // Source lines link to the user's notes, which open in their program;
+  // web addresses open in the default browser.
+  const openNote = window.AlwaysBotMarkdown.linkOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // Only the parts that can be seen take clicks; the see-through rest of the
   // window lets them through to whatever is underneath. With the chat open
@@ -95,14 +96,20 @@
     document.title = view.name;
     const muted = Boolean(view.voice?.muted);
     doing.textContent = view.dnd
-      ? `· do not disturb (${view.dnd})`
-      : `· ${view.doing}${view.call ? " · muted for a call" : muted ? " · mic off" : ""}${view.text_only ? " · text only" : ""}`;
+      ? `· do not disturb (${view.dnd})${view.private ? " · private" : ""}`
+      : `· ${view.doing}${view.call ? " · muted for a call" : muted ? " · mic off" : ""}${view.text_only ? " · text only" : ""}${view.private ? " · private" : ""}`;
 
     // Voice controls only make sense when the bot can hear and speak.
     talkButton.hidden = !view.voice;
     muteButton.hidden = !view.voice;
     muteButton.setAttribute("aria-pressed", String(muted));
-    muteButton.title = muted ? "Microphone on" : "Microphone off";
+    // A call mutes too, without touching this switch: the headphones show,
+    // so the button says why.
+    muteButton.title = muted
+      ? "Microphone on"
+      : view.call
+        ? `Off for a call (${view.call}); click to keep it off afterward`
+        : "Microphone off";
     if (view.voice) {
       talkButton.title = view.voice.wake_phrase
         ? `Talk now (or say "${view.voice.wake_phrase}")`
@@ -136,6 +143,11 @@
     button.title = "Open the Info Sheet";
     button.addEventListener("click", () => call("show_sheet"));
     return button;
+  }
+
+  // A note in brackets, its web addresses (a setup guide) as links.
+  function noteText(text) {
+    return window.AlwaysBotMarkdown.linkify(document.createElement("span"), `(${text})`, openNote);
   }
 
   function addLine(kind, text) {
@@ -233,7 +245,7 @@
       }
       case "note":
         streaming = null;
-        addLine("note", `(${event.text})`);
+        addLine("note", noteText(event.text));
         break;
       case "ask":
         // The face holds up the question: what it wants to use and where
@@ -292,7 +304,10 @@
   new ResizeObserver(markBubble).observe(bubble);
   bubble.title = "Open the chat to read the whole answer";
   cardView.title = "Open the chat";
-  cardView.addEventListener("click", () => {
+  cardView.addEventListener("click", (event) => {
+    // A press on an answer that slipped off its button is not a click to
+    // open the chat.
+    if (event.target.closest?.(".answers")) return;
     call("touch");
     setExpanded(true);
   });
@@ -359,6 +374,39 @@
   talkButton.addEventListener("click", () => call("talk"));
   muteButton.addEventListener("click", () => call("toggle_mute"));
   hideButton.addEventListener("click", () => call("hide"));
+  // Pet mode from the face, for desktops with no tray menu (stock GNOME).
+  // The face hides only once the pet is on screen. If the desktop refuses
+  // the pet, the face stays and the reason goes to the chat, so the chat
+  // opens to show it.
+  let petAsked = false;
+  document.getElementById("pet").addEventListener("click", () => {
+    petAsked = true;
+    call("set_pet", { on: true });
+  });
+  listen("pet-mode", (event) => {
+    if (petAsked && event.payload === false) setExpanded(true);
+    petAsked = false;
+  });
+  // Where the pet can only roam through XWayland (stock GNOME), the face
+  // offers to start again that way, so nobody needs a terminal.
+  listen("pet-restart-offer", () => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "restart-pet";
+    button.textContent = "Restart as a pet";
+    button.title = "Quit and start again through XWayland, as a pet";
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      button.textContent = "Restarting…";
+      invoke("restart_as_pet").catch((error) => {
+        button.disabled = false;
+        button.textContent = "Restart as a pet";
+        addLine("note", `(${error})`);
+      });
+    });
+    addLine("note", button);
+    setExpanded(true);
+  });
   face.addEventListener("mousedown", () => call("touch"));
   face.addEventListener("dblclick", () => setExpanded(!expanded));
 
@@ -377,10 +425,14 @@
   });
 
   window.attachSlashCommands({ input, form, list: document.getElementById("suggest"), invoke });
+  // After the "/" list, so it sees Enter first.
+  window.attachGrowingInput({ input, form });
 
   let wasComposing = false;
   input.addEventListener("input", () => {
-    const composing = input.value.length > 0;
+    // Writing to the bot makes it look up and listen; a chat command being
+    // typed ("/" and the start of one) is not a message to it, so it does not.
+    const composing = input.value.trim() !== "" && !input.value.startsWith("/");
     if (composing !== wasComposing) {
       wasComposing = composing;
       call("composing", { on: composing });
@@ -432,7 +484,7 @@
   // Things this desktop does not let the app do, said once in the chat.
   invoke("startup_notes")
     .then((notes) => {
-      for (const note of notes) addLine("note", `(${note})`);
+      for (const note of notes) addLine("note", noteText(note));
     })
     .catch((error) => console.error("startup_notes", error));
 
