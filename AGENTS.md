@@ -233,7 +233,7 @@ Check current model listings before changing the default; they move fast.
   AEC3 through the pure Rust `sonora` crate, feature `echo-cancel`) runs on
   its own thread. Without a canceler, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
-  Rust 1.91 for it.
+  Rust 1.95 (`rust-version` in `Cargo.toml`).
 - Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the

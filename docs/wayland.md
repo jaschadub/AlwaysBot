@@ -65,14 +65,30 @@ own. Add `exec-once = alwaysbot-desktop` to `hyprland.conf` (or let uwsm or
 
 **Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
 realized window` and `libayatana-appindicator is deprecated` come from the
-window and tray libraries, on every start, and mean nothing is wrong. Audio
+window and tray libraries, on every start, and mean nothing is wrong. On
+GNOME, `Gtk-CRITICAL: gtk_widget_get_scale_factor: assertion
+'GTK_IS_WIDGET (widget)' failed` shows twice at start; it comes from the same
+libraries and is harmless too. Audio
 libraries no longer print their own device probing; set
 `ALWAYSBOT_AUDIO_DEBUG=1` to see it when you are chasing a sound problem.
 
 **Pet mode.** On Wayland the roaming pet needs the layer-shell protocol
 (Hyprland, Sway, KDE Plasma; not GNOME) and `libgtk-layer-shell0`. On
 Hyprland it is a layer surface with the namespace `alwaysbot-pet`, so
-`layerrule`s match it and window rules do not. See [Pet mode](pet-mode.md).
+`layerrule`s match it and window rules do not. On GNOME, start
+`alwaysbot-desktop --x11` to run through XWayland, where the pet roams; once
+pet mode is on that way, later starts use XWayland by themselves until you
+switch back to the face. See [Pet mode](pet-mode.md).
+
+**GNOME: the tray and the chat.** Stock GNOME shows no tray icons, and some
+actions live only in the tray menu (Pick who answers…, Quit, the pet switch).
+Install and turn on the AppIndicator extension (`sudo apt install
+gnome-shell-extension-appindicator`, then enable it in Extensions and log in
+again). Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit`
+do the same from a terminal or a keyboard shortcut. GNOME opens the face in
+the middle of the screen and the app cannot move it, so the open chat is kept
+short enough to fit below; move the window with Super+drag to give it more
+room.
 
 **The pet on several monitors.** A layer surface belongs to a monitor, not
 a workspace, so Hyprland draws the pet over every workspace of its monitor.

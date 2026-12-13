@@ -222,7 +222,9 @@ bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
 
 On Wayland, pet mode needs the layer-shell protocol (Hyprland, Sway, KDE
 Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
-them the face stays in its window and says why. On Hyprland the pet is a
+them the face stays in its window and says why. On GNOME, start
+`alwaysbot-desktop --x11` to run through XWayland, where the pet roams; later
+starts keep doing that while pet mode is on. On Hyprland the pet is a
 layer surface named `alwaysbot-pet`, so `layerrule`s match it, not window
 rules. On X11 it needs a compositor. It finds windows to stand on under
 Hyprland, Sway and X11; elsewhere it keeps to the floor and the screen's

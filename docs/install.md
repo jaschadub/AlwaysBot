@@ -208,7 +208,7 @@ alwaysbot update download    # download, check and show the install command
 ## From source
 
 To build from source instead of [installing a package](#packages), you need
-Rust 1.91 or newer for the command line program and the terminal face; the [desktop face](#building-the-desktop-face) needs Rust 1.92. Linux is the
+Rust 1.95 or newer (the workspace's `rust-version`), for the command line program, the terminal face and the [desktop face](#building-the-desktop-face). Linux is the
 supported platform for now. The build needs ALSA headers, CMake and Clang:
 
 ```sh
@@ -236,7 +236,7 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
 cargo run --release -p alwaysbot-desktop
 ```
 
-The desktop face needs Rust 1.92 or newer and the WebKitGTK libraries above
+The desktop face needs Rust 1.95 or newer and the WebKitGTK libraries above
 (Debian/Ubuntu names). For [pet mode](pet-mode.md) on Wayland also install
 `libgtk-layer-shell0`.
 

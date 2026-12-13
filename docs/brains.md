@@ -188,8 +188,16 @@ Linux only for now: Symbiont confines tools with Landlock, a Linux kernel
 feature, so on a Mac AlwaysBot does not offer it ([macOS](macos.md)).
 
 Requires [`symbi`](https://github.com/ThirdKeyAI/symbiont) 3.0 and its Linux
-Landlock prerequisites (`symbi doctor` checks them). Install it first, for
-example with `cargo install symbi`; `alwaysbot symbiont init` needs it.
+Landlock prerequisites (`symbi doctor` checks them). Install it first;
+`alwaysbot symbiont init` needs it. The prebuilt release from
+[Symbiont's releases](https://github.com/ThirdKeyAI/symbiont/releases) is the
+quickest. `cargo install symbi` also works, but it compiles for a while and
+needs the Protocol Buffers compiler first (`sudo apt install protobuf-compiler`),
+or it stops with "Could not find `protoc`".
+
+Run `symbi doctor` from a terminal in your desktop session. From a shell
+outside it (`su`, `runuser`, some SSH setups) it reports "Landlock
+supervision: Permission denied" even when everything is fine.
 
 ```sh
 alwaysbot init --name Pixel --brain symbiont
@@ -225,7 +233,7 @@ already there:
 | Variable | What it is |
 |---|---|
 | `SYMBIONT_API_TOKEN` | The runtime API's token. AlwaysBot needs it to answer tool calls that wait for your approval ([Permissions](permissions.md)). |
-| `ALWAYSBOT_SYMBIONT_TOKEN` | The token for the bot's agent. `alwaysbot symbiont up` passes it as `--http.token env:ALWAYSBOT_SYMBIONT_TOKEN`. |
+| `ALWAYSBOT_SYMBIONT_TOKEN` | The token for the bot's agent. `alwaysbot symbiont up` hands it to `symbi up` as `--http.token`: by name (`env:ALWAYSBOT_SYMBIONT_TOKEN`) to a symbi newer than 3.0.0, and as the value to 3.0.0, which takes the flag literally. The value then shows in the process list while symbi runs. |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL` | The model Symbiont answers with. Written only when the `direct` brain's model runs on this computer, such as the Ollama model first start found. |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_API_BASE_URL` | Where Symbiont turns text into embeddings for its own search. Written whenever its model is on this computer: Symbiont reads `OPENAI_API_KEY` for embeddings too, but not `OPENAI_BASE_URL`, so without these it would send that text to OpenAI's service. AlwaysBot does not use Symbiont's search; `ollama pull nomic-embed-text` makes it work, and nothing breaks without it. |
 
@@ -272,11 +280,13 @@ From the project folder:
 
 ```sh
 cd "$(alwaysbot symbiont path)"
-symbi up --http.token env:ALWAYSBOT_SYMBIONT_TOKEN
+symbi up --http.token "$(grep '^ALWAYSBOT_SYMBIONT_TOKEN=' .env | cut -d= -f2-)"
 ```
 
-`env:NAME` needs a `symbi` from December 2026 or later; an older one takes
-it as the token itself. With an older one, pass the value from `.env`.
+symbi 3.0.0 takes `--http.token` literally, so pass the value as above. A
+symbi newer than 3.0.0 also reads `--http.token env:ALWAYSBOT_SYMBIONT_TOKEN`,
+which keeps the token out of the process list. `alwaysbot doctor` says when
+the running symbi refuses the token.
 
 ## A coding agent
 

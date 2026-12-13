@@ -87,7 +87,7 @@ last.
 Tips for writing the bot's personality are in
 [Personality](personality.md#writing-a-good-personality).
 
-Building it yourself needs Rust 1.92 and the WebKitGTK libraries, see
+Building it yourself needs Rust 1.95 and the WebKitGTK libraries, see
 [Install](install.md#building-the-desktop-face). Once [voice](voice.md) is set up the window hears and speaks like the terminal
 face: three more buttons appear for talking right now, switching the
 microphone off and stopping, and the tray gains a microphone switch. Start it
