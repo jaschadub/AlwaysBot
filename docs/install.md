@@ -64,6 +64,12 @@ installer comes from ollama.com and uses `sudo` itself; the script says
 so before running it. Installing Piper runs `pipx ensurepath`, which puts
 `~/.local/bin` on your `PATH`.
 
+To find the newest release it asks api.github.com, which allows 60
+anonymous requests an hour per network address. When that is used up it
+falls back to github.com's latest-release link, which skips releases
+marked as pre-releases. Set `GITHUB_TOKEN` (or `GH_TOKEN`) to lift the
+limit; the script sends it to api.github.com only.
+
 The script is written for bash, including the bash 3.2 that comes with
 macOS, and needs `curl` and `sha256sum` (or `shasum`). The same file is
 in the repository as
