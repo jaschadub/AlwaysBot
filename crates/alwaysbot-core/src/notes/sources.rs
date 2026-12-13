@@ -371,7 +371,7 @@ mod tests {
         let link = note_link(&found);
         assert!(link.starts_with("file:///"));
         let opened = open_target(&link, &vaults).unwrap();
-        assert!(opened.ends_with("Sub/A b.md"));
+        assert!(Path::new(&opened).ends_with(Path::new("Sub").join("A b.md")));
         let outside = format!("file://{}", dir.path().join("outside.md").display());
         assert!(open_target(&outside, &vaults).is_err());
         let escape = format!("file://{}/../outside.md", root.display());
