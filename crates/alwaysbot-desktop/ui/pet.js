@@ -1024,6 +1024,13 @@
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));
+    // A call mutes too, without touching this switch: the headphones show,
+    // so the button says why.
+    muteButton.title = muted
+      ? "Microphone on"
+      : next.call
+        ? `Off for a call (${next.call}); click to keep it off afterward`
+        : "Microphone off";
     if (next.voice) {
       talkButton.title = next.voice.wake_phrase
         ? `Talk now (or say "${next.voice.wake_phrase}")`

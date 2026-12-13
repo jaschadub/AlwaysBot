@@ -15,6 +15,8 @@
 #[cfg(feature = "stt-whisper")]
 pub mod bench;
 pub mod bilingual;
+#[cfg(target_os = "linux")]
+mod briefly;
 pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
