@@ -89,13 +89,15 @@ libraries no longer print their own device probing; set
 **Pet mode.** On Wayland the roaming pet needs the layer-shell protocol
 (Hyprland, Sway, KDE Plasma; not GNOME) and `libgtk-layer-shell0`. On
 Hyprland it is a layer surface with the namespace `alwaysbot-pet`, so
-`layerrule`s match it and window rules do not. On GNOME, start
-`alwaysbot-desktop --x11` to run through XWayland, where the pet roams; once
+`layerrule`s match it and window rules do not. On GNOME the pet roams
+through XWayland: press the paw button under the face, then **Restart as a
+pet** in its chat (or start `alwaysbot-desktop --x11` yourself); once
 pet mode is on that way, later starts use XWayland by themselves until you
 switch back to the face. See [Pet mode](pet-mode.md).
 
 **GNOME: the tray and the chat.** Stock GNOME shows no tray icons, and some
-actions live only in the tray menu (Pick who answers…, Quit, the pet switch).
+actions live only in the tray menu (Pick who answers…, Quit). The pet switch
+is also the paw button under the face.
 Install the AppIndicator extension, log in again, then turn it on (steps,
 including Debian's extra package, in
 [Troubleshooting](troubleshooting.md#no-tray-icon-on-gnome)). Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit`

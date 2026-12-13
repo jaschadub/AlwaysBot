@@ -354,7 +354,7 @@ pub fn sheet_open_link(url: String) -> Result<(), String> {
 /// What an AppImage sets for its own libraries. Handed down to the
 /// opener, they load the AppImage's libraries into the user's browser,
 /// which then fails to start; the opener gets the desktop's own.
-const APPIMAGE_ONLY: &[&str] = &[
+pub(crate) const APPIMAGE_ONLY: &[&str] = &[
     "LD_LIBRARY_PATH",
     "LD_PRELOAD",
     "GTK_PATH",

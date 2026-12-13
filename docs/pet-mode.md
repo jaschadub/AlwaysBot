@@ -12,6 +12,10 @@ Voice works just as with the window.
 
 ## Turning it on
 
+- The paw button (🐾) in the row under the face, which shows when the
+  pointer is over the face. Where the desktop cannot show the pet, the face
+  stays and its chat opens with the reason; on GNOME it also offers
+  **Restart as a pet**.
 - The tray menu: **Pet mode on/off**
 - Settings, **Pet** tab
 - The window button in the pet's chat
@@ -222,8 +226,9 @@ bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
 
 On Wayland, pet mode needs the layer-shell protocol (Hyprland, Sway, KDE
 Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
-them the face stays in its window and says why. On GNOME, start
-`alwaysbot-desktop --x11` to run through XWayland, where the pet roams; later
+them the face stays in its window and says why. On GNOME the pet roams
+through XWayland: the face's chat offers **Restart as a pet**, which starts
+AlwaysBot again that way (or start `alwaysbot-desktop --x11` yourself); later
 starts keep doing that while pet mode is on. On Hyprland the pet is a
 layer surface named `alwaysbot-pet`, so `layerrule`s match it, not window
 rules. On X11 it needs a compositor. It finds windows to stand on under
