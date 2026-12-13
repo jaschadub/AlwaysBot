@@ -1054,7 +1054,9 @@ body.pet-page {
 }
 #panel #log {
   flex: none;
-  max-height: 200px;
+  /* A taller message box (grow.js) takes its room from the log, so the
+     chat, and the window around it, stays the same height. */
+  max-height: max(60px, calc(200px - var(--input-extra, 0px)));
 }
 #panel #log:empty {
   display: none;
