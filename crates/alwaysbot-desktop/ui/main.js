@@ -384,6 +384,26 @@
     if (petAsked && event.payload === false) setExpanded(true);
     petAsked = false;
   });
+  // Where the pet can only roam through XWayland (stock GNOME), the face
+  // offers to start again that way, so nobody needs a terminal.
+  listen("pet-restart-offer", () => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "restart-pet";
+    button.textContent = "Restart as a pet";
+    button.title = "Quit and start again through XWayland, as a pet";
+    button.addEventListener("click", () => {
+      button.disabled = true;
+      button.textContent = "Restarting…";
+      invoke("restart_as_pet").catch((error) => {
+        button.disabled = false;
+        button.textContent = "Restart as a pet";
+        addLine("note", `(${error})`);
+      });
+    });
+    addLine("note", button);
+    setExpanded(true);
+  });
   face.addEventListener("mousedown", () => call("touch"));
   face.addEventListener("dblclick", () => setExpanded(!expanded));
 

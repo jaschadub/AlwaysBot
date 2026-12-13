@@ -16,6 +16,7 @@ mod notices;
 mod outputs;
 mod peek;
 mod pet;
+mod restart;
 mod screen;
 mod selection;
 mod services;
@@ -961,6 +962,9 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         let text = pet_unavailable_note(&reason);
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
+        if can_restart_as_pet() {
+            let _ = handle.emit_to("main", "pet-restart-offer", ());
+        }
     };
     // The face is hidden and pet mode remembered only once the pet is
     // really on screen. Where the desktop refuses the pet, `failed` may run
@@ -987,13 +991,37 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
 /// the pet through XWayland instead.
 fn pet_unavailable_note(reason: &str) -> String {
     let mut text = format!("pet mode is not available here: {reason}.");
-    if control::on_wayland() && control::xwayland_available() {
+    if can_restart_as_pet() {
         text.push_str(
-            " This desktop does let the pet roam through XWayland: quit and start \
-             `alwaysbot-desktop --x11`, then turn pet mode on.",
+            " This desktop does let the pet roam through XWayland: press \
+             Restart as a pet, or start `alwaysbot-desktop --x11` yourself.",
         );
     }
     text
+}
+
+/// Whether the pet would roam if AlwaysBot ran on XWayland instead: a
+/// Wayland session with an X display.
+fn can_restart_as_pet() -> bool {
+    cfg!(target_os = "linux") && control::on_wayland() && control::xwayland_available()
+}
+
+/// Starts AlwaysBot again on XWayland as a pet and quits this copy (the
+/// face's Restart as a pet, offered where pet mode cannot start).
+#[tauri::command]
+fn restart_as_pet(app: AppHandle) -> Result<(), String> {
+    if !can_restart_as_pet() {
+        return Err("restarting as a pet only helps on a Wayland desktop with XWayland".into());
+    }
+    let paths = Paths::discover().map_err(|e| e.to_string())?;
+    pet::remember_pet_on_xwayland(&paths.home)
+        .map_err(|e| format!("could not remember pet mode: {e}"))?;
+    if let Err(e) = restart::spawn_as_pet() {
+        pet::remember(&paths.home, false);
+        return Err(e);
+    }
+    quit_app(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1331,6 +1359,7 @@ fn claim_or_hand_over() -> Option<instance::Running> {
 const HAND_OVER_TRIES: u32 = 20;
 
 fn main() {
+    restart::wait_for_previous();
     native::adopt_login_path();
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
         Ok(Invocation::Run { voice, x11 }) => {
@@ -1590,6 +1619,7 @@ fn main() {
             setup_finish,
             open_setup,
             set_pet,
+            restart_as_pet,
             pet_mode,
             pet::pet_grab,
             pet::pet_hold_small,

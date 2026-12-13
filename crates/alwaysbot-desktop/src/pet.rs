@@ -1820,6 +1820,13 @@ pub fn remember(home: &std::path::Path, on: bool) {
     let _ = alwaysbot_core::private::write(&home.join("desktop-mode"), format!("{mode}\n"));
 }
 
+/// Remembers pet mode on XWayland, for a restart that goes there (see
+/// `restart.rs`) from a copy that runs on Wayland itself.
+pub fn remember_pet_on_xwayland(home: &std::path::Path) -> std::io::Result<()> {
+    let mode = mode_word(true, true);
+    alwaysbot_core::private::write(&home.join("desktop-mode"), format!("{mode}\n"))
+}
+
 fn mode_word(pet: bool, xwayland: bool) -> &'static str {
     match (pet, xwayland) {
         (false, _) => "face",
