@@ -359,6 +359,19 @@
   talkButton.addEventListener("click", () => call("talk"));
   muteButton.addEventListener("click", () => call("toggle_mute"));
   hideButton.addEventListener("click", () => call("hide"));
+  // Pet mode from the face, for desktops with no tray menu (stock GNOME).
+  // The face hides only once the pet is on screen. If the desktop refuses
+  // the pet, the face stays and the reason goes to the chat, so the chat
+  // opens to show it.
+  let petAsked = false;
+  document.getElementById("pet").addEventListener("click", () => {
+    petAsked = true;
+    call("set_pet", { on: true });
+  });
+  listen("pet-mode", (event) => {
+    if (petAsked && event.payload === false) setExpanded(true);
+    petAsked = false;
+  });
   face.addEventListener("mousedown", () => call("touch"));
   face.addEventListener("dblclick", () => setExpanded(!expanded));
 

@@ -81,7 +81,8 @@ pet mode is on that way, later starts use XWayland by themselves until you
 switch back to the face. See [Pet mode](pet-mode.md).
 
 **GNOME: the tray and the chat.** Stock GNOME shows no tray icons, and some
-actions live only in the tray menu (Pick who answers…, Quit, the pet switch).
+actions live only in the tray menu (Pick who answers…, Quit). The pet switch
+is also the paw button under the face.
 Install and turn on the AppIndicator extension (`sudo apt install
 gnome-shell-extension-appindicator`, then enable it in Extensions and log in
 again). Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit`

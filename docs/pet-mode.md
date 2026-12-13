@@ -12,6 +12,9 @@ Voice works just as with the window.
 
 ## Turning it on
 
+- The paw button (🐾) in the row under the face, which shows when the
+  pointer is over the face. Where the desktop cannot show the pet, the face
+  stays and its chat opens with the reason.
 - The tray menu: **Pet mode on/off**
 - Settings, **Pet** tab
 - The window button in the pet's chat
