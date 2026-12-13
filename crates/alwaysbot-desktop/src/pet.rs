@@ -1266,6 +1266,9 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
     let mut next_step = Instant::now();
     let mut next_look = Instant::now();
     let mut next_load = Instant::now();
+    // On X11, where the window last went after a change of size, and when
+    // to send it there once more (see `settle_after_resize`).
+    let mut settle: Option<(Instant, Frame)> = None;
     loop {
         // Asleep until the pet window opens; then a step every 50 ms. A step
         // is a little arithmetic; the window only hears of it when the pet
@@ -1311,6 +1314,17 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
                 next_load = now + LOAD_EVERY;
             }
             roaming.follow_pointer();
+            if let Some((due, frame)) = settle {
+                if now >= due {
+                    settle = None;
+                    let current = roaming.shown.as_ref().map(|shown| shown.frame);
+                    if current == Some(frame) {
+                        if let Some(window) = app.get_webview_window(LABEL) {
+                            move_window(&window, frame);
+                        }
+                    }
+                }
+            }
             if let Some(output) = roaming.due_move(now) {
                 if let Some(window) = app.get_webview_window(LABEL) {
                     move_to_output(&window, &output);
@@ -1350,6 +1364,9 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
                 );
             }
             place(&window, last_frame, shown.frame);
+            if settle_after_resize(last_frame, shown.frame) {
+                settle = Some((Instant::now() + SETTLE, shown.frame));
+            }
         }
         if roaming.shown.as_ref() != Some(&shown) {
             let _ = app.emit_to(LABEL, "pet", &shown);
@@ -1449,6 +1466,32 @@ fn tell_app(app: &AppHandle, requests: Vec<Command>) {
     }
 }
 
+/// How long after a change of size the X11 window is moved once more.
+const SETTLE: Duration = Duration::from_millis(150);
+
+/// Whether the window must be moved again a moment after this change. On
+/// X11 a window that shrinks and moves down in one go (the chat closing)
+/// can keep its old top: the window manager (GNOME's, at least) handles
+/// the move while the window still has its old height, which would reach
+/// below the screen, and holds it up there. Sent again once the new size
+/// has taken, the move lands. Layer windows on Wayland are placed another
+/// way and are left alone.
+fn settle_after_resize(last: Option<Frame>, frame: Frame) -> bool {
+    let Some(last) = last else {
+        return false;
+    };
+    let resized = (last.width, last.height) != (frame.width, frame.height);
+    resized && !crate::control::on_wayland() && cfg!(target_os = "linux")
+}
+
+/// Moves the window without changing its size.
+fn move_window(window: &WebviewWindow, frame: Frame) {
+    let _ = window.set_position(LogicalPosition::new(
+        f64::from(frame.left),
+        f64::from(frame.top),
+    ));
+}
+
 /// Moves and sizes the pet's window.
 fn place(window: &WebviewWindow, last: Option<Frame>, frame: Frame) {
     let resized = last.is_none_or(|last| (last.width, last.height) != (frame.width, frame.height));
@@ -1460,10 +1503,7 @@ fn place(window: &WebviewWindow, last: Option<Frame>, frame: Frame) {
     if resized {
         let _ = crate::fix_size(window, (f64::from(frame.width), f64::from(frame.height)));
     }
-    let _ = window.set_position(LogicalPosition::new(
-        f64::from(frame.left),
-        f64::from(frame.top),
-    ));
+    move_window(window, frame);
 }
 
 /// Lets clicks through everywhere except where the pet and its chat are.
