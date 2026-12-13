@@ -41,6 +41,11 @@ const NEVER_A_CALL: &[&str] = &[
     "plasmashell",
     "kmix",
     "speech-dispatcher",
+    // Scripts that record are dictation tools, voice assistants and wake
+    // word listeners, which keep the microphone open for hours; a call app
+    // is a program of its own. One left open after the screen slept kept
+    // the bot muted "for a call" that never was.
+    "python",
 ];
 
 /// How a call showed itself.
@@ -615,6 +620,14 @@ mod tests {
         assert_eq!(describe(&found), "Discord, pw-cat");
         let without = from_pactl(json, "", &ignore()).unwrap();
         assert_eq!(describe(&without), "Discord");
+    }
+
+    #[test]
+    fn a_python_script_recording_is_not_a_call() {
+        let ignore = ignore();
+        assert!(ignore.skips(Some(4242), &["python3.14", ""]));
+        assert!(ignore.skips(Some(4242), &["", "Python"]));
+        assert!(!ignore.skips(Some(4242), &["zoom", "Zoom Meetings"]));
     }
 
     #[test]
