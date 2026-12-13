@@ -294,7 +294,7 @@ Check current model listings before changing the default; they move fast.
   change or delete; deleting a fact goes through `forgetting`. It is the
   second tab of the `trust` window and `memory show`/`edit`/`forget`.
 - Backup and restore (`alwaysbot-core/src/backup.rs`, a zip with
-  `manifest.json`): secrets (`symbiont/.env`) only on request; restore
+  `manifest.json`): secrets (`symbiont/.env`, `keys.env`) only on request; restore
   checks every name, link, size and checksum before writing, saves a
   safety backup first, and writes beside each file then renames. A new
   file AlwaysBot keeps about the user belongs in its `FILES` or `FOLDERS`.
@@ -442,6 +442,12 @@ Check current model listings before changing the default; they move fast.
   unless `send_memory`; its answers carry "its own permissions" in
   `Origin::asides`. Keys are only ever named (`api_key_env`), read from the
   environment or the Symbiont project's `.env`.
+- Local MCP servers (`alwaysbot-brain/src/mcp.rs`, `bridge.json`): a
+  server that needs a key names it, never holds it: `--env NAME=FROM` for a
+  started server, `${NAME}` in its arguments or in a `--header` for a
+  listening one. `Server::resolve` fills keys in per session from the
+  environment, `keys.env` (`alwaysbot mcp key`) or the Symbiont `.env`, and
+  `withhold` takes the values out of descriptions, answers and errors.
 - Do not copy code from other projects without checking the license.
 
 ## Git

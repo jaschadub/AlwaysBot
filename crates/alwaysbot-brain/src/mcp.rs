@@ -41,6 +41,13 @@ pub struct Server {
     pub command: Vec<String>,
     /// Loopback address, for a server that already listens.
     pub url: Option<String>,
+    /// Environment variables given to a started server: the name the
+    /// server reads, and the variable whose value it gets. Only names are
+    /// kept here, never a key.
+    pub env: BTreeMap<String, String>,
+    /// Request headers for a listening server, by name. A value names its
+    /// key as `${VARIABLE}`, filled in for each request.
+    pub headers: BTreeMap<String, String>,
     /// Tools turned on, by the name of their Symbiont tool.
     pub tools: BTreeMap<String, Enabled>,
 }
@@ -135,7 +142,14 @@ impl Server {
                 )
             })
             .collect();
-        json!({"command": self.command, "url": self.url, "tools": tools})
+        let mut out = json!({"command": self.command, "url": self.url, "tools": tools});
+        if !self.env.is_empty() {
+            out["env"] = json!(self.env);
+        }
+        if !self.headers.is_empty() {
+            out["headers"] = json!(self.headers);
+        }
+        out
     }
 
     pub fn from_json(value: &Value) -> Option<Self> {
@@ -150,6 +164,17 @@ impl Server {
             })
             .unwrap_or_default();
         let url = value.get("url").and_then(Value::as_str).map(str::to_string);
+        let names = |key: &str| -> BTreeMap<String, String> {
+            value
+                .get(key)
+                .and_then(Value::as_object)
+                .into_iter()
+                .flatten()
+                .filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string())))
+                .collect()
+        };
+        let env = names("env");
+        let headers = names("headers");
         let mut tools = BTreeMap::new();
         for (name, enabled) in value
             .get("tools")
@@ -191,8 +216,191 @@ impl Server {
         Some(Self {
             command,
             url,
+            env,
+            headers,
             tools,
         })
+    }
+
+    /// Every variable this server needs a key from, without duplicates.
+    pub fn key_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.env.values().cloned().collect();
+        for text in self.command.iter().chain(self.headers.values()) {
+            names.extend(placeholders(text).unwrap_or_default());
+        }
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The server with its keys filled in from `lookup`. A key that is not
+    /// set is an error that names the variable, never a value.
+    pub fn resolve(&self, lookup: &dyn Fn(&str) -> Option<String>) -> Result<Resolved> {
+        let mut secrets = Vec::new();
+        let mut get = |name: &str| -> Result<String> {
+            let value = lookup(name).with_context(|| {
+                format!(
+                    "this server needs the key {name}, which is not set. Save it with \
+                     `alwaysbot mcp key {name}` (or set {name} in the environment)"
+                )
+            })?;
+            secrets.push(value.clone());
+            Ok(value)
+        };
+        let mut fill_all = |text: &str| -> Result<String> {
+            let mut out = String::new();
+            for part in split_placeholders(text).map_err(anyhow::Error::msg)? {
+                match part {
+                    Part::Text(t) => out.push_str(t),
+                    Part::Var(name) => out.push_str(&get(name)?),
+                }
+            }
+            Ok(out)
+        };
+        let command = self
+            .command
+            .iter()
+            .map(|arg| fill_all(arg))
+            .collect::<Result<Vec<_>>>()?;
+        let headers = self
+            .headers
+            .iter()
+            .map(|(name, value)| Ok((name.clone(), fill_all(value)?)))
+            .collect::<Result<Vec<_>>>()?;
+        let env = self
+            .env
+            .iter()
+            .map(|(name, from)| Ok((name.clone(), get(from)?)))
+            .collect::<Result<Vec<_>>>()?;
+        Ok(Resolved {
+            command,
+            url: self.url.clone(),
+            env,
+            headers,
+            secrets,
+        })
+    }
+}
+
+/// A server ready to start or reach, its keys filled in. It lives only for
+/// one session and is never saved or shown.
+pub struct Resolved {
+    pub command: Vec<String>,
+    pub url: Option<String>,
+    pub env: Vec<(String, String)>,
+    pub headers: Vec<(String, String)>,
+    /// The key values, so they can be withheld from anything shown.
+    pub secrets: Vec<String>,
+}
+
+// --- Keys -----------------------------------------------------------------
+
+/// Whether `name` can name a variable that holds a key: capitals, digits
+/// and `_`, starting with a letter. AlwaysBot's and Symbiont's own tokens
+/// are never handed to another program.
+pub fn key_var_allowed(name: &str) -> Result<(), String> {
+    let shaped = name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+    if !shaped {
+        return Err(format!(
+            "`{}` is not a variable name: use capitals, digits and _, such as GITHUB_TOKEN, \
+             never the key itself",
+            clean(name, 12)
+        ));
+    }
+    if ["ALWAYSBOT_", "SYMBIONT_", "TOOLCLAD_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    {
+        return Err(format!(
+            "{name} is one of AlwaysBot's or Symbiont's own tokens and is never given to an MCP \
+             server"
+        ));
+    }
+    Ok(())
+}
+
+enum Part<'a> {
+    Text(&'a str),
+    Var(&'a str),
+}
+
+fn split_placeholders(text: &str) -> Result<Vec<Part<'_>>, String> {
+    let mut parts = Vec::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("${") {
+        if start > 0 {
+            parts.push(Part::Text(&rest[..start]));
+        }
+        let after = &rest[start + 2..];
+        let end = after
+            .find('}')
+            .ok_or_else(|| "a `${` has no closing `}`".to_string())?;
+        let name = &after[..end];
+        key_var_allowed(name)?;
+        parts.push(Part::Var(name));
+        rest = &after[end + 1..];
+    }
+    if !rest.is_empty() {
+        parts.push(Part::Text(rest));
+    }
+    Ok(parts)
+}
+
+/// The variables named as `${NAME}` in `text`.
+pub fn placeholders(text: &str) -> Result<Vec<String>, String> {
+    Ok(split_placeholders(text)?
+        .into_iter()
+        .filter_map(|part| match part {
+            Part::Var(name) => Some(name.to_string()),
+            Part::Text(_) => None,
+        })
+        .collect())
+}
+
+/// Where a key for an MCP server is found: this process's environment,
+/// then AlwaysBot's `keys.env` (where `alwaysbot mcp key` saves it), then
+/// the Symbiont project's `.env`.
+pub fn find_key(name: &str) -> Option<String> {
+    if key_var_allowed(name).is_err() {
+        return None;
+    }
+    alwaysbot_core::keys::lookup(name).or_else(|| {
+        let paths = alwaysbot_core::paths::Paths::discover().ok()?;
+        alwaysbot_core::symbiont_env::read(&alwaysbot_core::symbiont_env::env_file(
+            &paths.symbiont(),
+        ))
+        .remove(name)
+        .filter(|v| !v.is_empty())
+    })
+}
+
+/// `text` with every key in `secrets` replaced, for anything that could be
+/// shown, logged or passed to the model.
+pub fn withhold(text: &str, secrets: &[String]) -> String {
+    let mut out = text.to_string();
+    for secret in secrets.iter().filter(|s| s.len() >= 4) {
+        out = out.replace(secret.as_str(), "[key withheld]");
+    }
+    out
+}
+
+fn withhold_value(value: &mut Value, secrets: &[String]) {
+    match value {
+        Value::String(text) => {
+            if secrets
+                .iter()
+                .any(|s| s.len() >= 4 && text.contains(s.as_str()))
+            {
+                *text = withhold(text, secrets);
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(|v| withhold_value(v, secrets)),
+        Value::Object(map) => map.values_mut().for_each(|v| withhold_value(v, secrets)),
+        _ => {}
     }
 }
 
@@ -574,7 +782,7 @@ pub struct StdioServer {
 }
 
 impl StdioServer {
-    pub fn start(command: &[String]) -> Result<Self> {
+    pub fn start(command: &[String], env: &[(String, String)]) -> Result<Self> {
         let (program, args) = command.split_first().context("the server has no command")?;
         let mut process = Command::new(program);
         process
@@ -583,12 +791,13 @@ impl StdioServer {
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         scrub_environment(&mut process);
+        process.envs(env.iter().map(|(k, v)| (k, v)));
         if let Some(home) = std::env::var_os("HOME") {
             process.current_dir(home);
         }
         let mut child = process
             .spawn()
-            .with_context(|| format!("could not start `{program}`"))?;
+            .map_err(|e| anyhow::anyhow!("could not start `{}`: {e}", clean(program, 200)))?;
         let stdin = child.stdin.take().context("no input to the server")?;
         let stdout = child.stdout.take().context("no output from the server")?;
         Ok(Self {
@@ -619,6 +828,7 @@ impl Drop for StdioServer {
 /// HTTP: one POST per message, answered with JSON or a short event stream.
 pub struct HttpServer {
     url: Url,
+    headers: Vec<(String, String)>,
     session: Option<String>,
     protocol: Option<String>,
 }
@@ -627,15 +837,23 @@ impl HttpServer {
     pub fn new(address: &str) -> Result<Self> {
         Ok(Self {
             url: check_loopback(address)?,
+            headers: Vec::new(),
             session: None,
             protocol: None,
         })
+    }
+
+    /// Adds headers (such as a key) sent with every request.
+    pub fn with_headers(mut self, headers: Vec<(String, String)>) -> Self {
+        self.headers = headers;
+        self
     }
 
     fn post(&mut self, message: &Value, timeout: Duration) -> Result<(u16, String, String)> {
         let url = self.url.clone();
         let session = self.session.clone();
         let protocol = self.protocol.clone();
+        let headers = self.headers.clone();
         let body = serde_json::to_vec(message)?;
         // The caller may itself run inside an async runtime, so the request
         // gets a thread and a small runtime of its own.
@@ -656,6 +874,12 @@ impl HttpServer {
                             .header("content-type", "application/json")
                             .header("accept", "application/json, text/event-stream")
                             .body(body);
+                        for (name, value) in &headers {
+                            let mut value = reqwest::header::HeaderValue::from_str(value)
+                                .map_err(|_| anyhow::anyhow!("the header {name} is not valid"))?;
+                            value.set_sensitive(true);
+                            request = request.header(name.as_str(), value);
+                        }
                         if let Some(session) = session {
                             request = request.header("mcp-session-id", session);
                         }
@@ -753,20 +977,41 @@ impl Transport for HttpServer {
 }
 
 /// Runs `work` in a session with `server`, started or reached as it says.
+/// Its keys are looked up with [`find_key`]; key values are withheld from
+/// errors.
 pub fn with_session<R>(
     server: &Server,
     work: impl FnOnce(&mut dyn FnMut(Request) -> Result<Answer>) -> Result<R>,
 ) -> Result<R> {
-    match &server.url {
-        Some(url) => {
-            let mut client = Client::start(HttpServer::new(url)?)?;
-            work(&mut |request| request.run(&mut client))
+    with_keys(server, &find_key, work).map(|(answer, _)| answer)
+}
+
+/// [`with_session`] with keys from `lookup`; also returns the key values,
+/// so the caller can withhold them from what it shows.
+fn with_keys<R>(
+    server: &Server,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    work: impl FnOnce(&mut dyn FnMut(Request) -> Result<Answer>) -> Result<R>,
+) -> Result<(R, Vec<String>)> {
+    let resolved = server.resolve(lookup)?;
+    let secrets = resolved.secrets.clone();
+    let run = || -> Result<R> {
+        match &resolved.url {
+            Some(url) => {
+                let http = HttpServer::new(url)?.with_headers(resolved.headers.clone());
+                let mut client = Client::start(http)?;
+                work(&mut |request| request.run(&mut client))
+            }
+            None => {
+                let mut process = StdioServer::start(&resolved.command, &resolved.env)?;
+                let mut client = Client::start(&mut process)?;
+                work(&mut |request| request.run(&mut client))
+            }
         }
-        None => {
-            let mut process = StdioServer::start(&server.command)?;
-            let mut client = Client::start(&mut process)?;
-            work(&mut |request| request.run(&mut client))
-        }
+    };
+    match run() {
+        Ok(answer) => Ok((answer, secrets)),
+        Err(e) => bail!("{}", withhold(&format!("{e:#}"), &secrets)),
     }
 }
 
@@ -802,10 +1047,23 @@ impl Request {
 
 /// Asks a server which tools it has.
 pub fn list_tools(server: &Server) -> Result<Vec<ToolInfo>> {
-    with_session(server, |ask| match ask(Request::ListTools)? {
+    list_tools_with(server, &find_key)
+}
+
+pub fn list_tools_with(
+    server: &Server,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Result<Vec<ToolInfo>> {
+    let (mut tools, secrets) = with_keys(server, lookup, |ask| match ask(Request::ListTools)? {
         Answer::Tools(tools) => Ok(tools),
         Answer::Result(_) => bail!("unexpected answer"),
-    })
+    })?;
+    for tool in &mut tools {
+        tool.name = withhold(&tool.name, &secrets);
+        tool.description = withhold(&tool.description, &secrets);
+        withhold_value(&mut tool.input_schema, &secrets);
+    }
+    Ok(tools)
 }
 
 /// Calls one tool, for the bridge.
@@ -821,7 +1079,17 @@ pub fn call_within(
     arguments: Value,
     timeout: Duration,
 ) -> Result<Value> {
-    with_session(server, |ask| {
+    call_with(server, &find_key, tool, arguments, timeout)
+}
+
+pub fn call_with(
+    server: &Server,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    tool: &str,
+    arguments: Value,
+    timeout: Duration,
+) -> Result<Value> {
+    let (mut result, secrets) = with_keys(server, lookup, |ask| {
         match ask(Request::Call {
             tool: tool.to_string(),
             arguments,
@@ -830,7 +1098,9 @@ pub fn call_within(
             Answer::Result(result) => Ok(result),
             Answer::Tools(_) => bail!("unexpected answer"),
         }
-    })
+    })?;
+    withhold_value(&mut result, &secrets);
+    Ok(result)
 }
 
 /// Keeps AlwaysBot's and Symbiont's tokens and model keys away from the

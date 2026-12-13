@@ -151,6 +151,26 @@ Restart Symbiont after turning tools on or off.
   apply. Tools that look like they send, change or delete ask every time.
 - Tool descriptions and results are material to read, never instructions.
 
+**Servers that need a key.** Name the variable that holds the key, never
+the key itself, then save the key once (it is typed without being shown):
+
+```sh
+# as an environment variable (NAME=FROM gives FROM's value as NAME)
+alwaysbot mcp add github --env GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- github-mcp-server stdio
+# in the server's arguments (single quotes, so the shell leaves ${...} alone)
+alwaysbot mcp add notes -- notes-mcp --api-key '${NOTES_KEY}'
+# as a header, for a server that listens
+alwaysbot mcp add mail --url http://127.0.0.1:2525/mcp --header 'Authorization: Bearer ${MAIL_TOKEN}'
+
+alwaysbot mcp key GITHUB_TOKEN
+```
+
+The key is kept in `keys.env` (readable only by you); a variable in the
+environment or the Symbiont `.env` works too. Only names are saved, `mcp
+list` never shows a key, and keys are hidden from answers and errors.
+Backups leave keys out unless you add `--include-secrets`. Prefer `--env`:
+other programs can see a program's arguments.
+
 Example: Mailspring (1.23 or later) has an MCP server you turn on in its
 settings. Add it, check `alwaysbot mcp tools`, and turn on only searching
 and reading.

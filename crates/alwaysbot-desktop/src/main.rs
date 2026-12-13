@@ -1061,6 +1061,7 @@ fn tray_follow(app: &AppHandle, view: &engine::FaceView) {
     let now = icon::Status {
         muted: user_muted || view.call.is_some(),
         dnd: view.dnd.is_some(),
+        call: view.call.is_some() && !user_muted,
     };
     let _ = state.mute.set_text(if user_muted {
         "Turn the microphone back on"
