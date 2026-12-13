@@ -12,6 +12,7 @@
     "name",
     "personality",
     "location",
+    "units",
     "brain",
     "fallback",
     "cloud_fallback",
@@ -979,6 +980,24 @@
   let loaded = null;
   let choices = null;
 
+  // Under the units: what "Automatic" picks for the place typed so far.
+  const UNITS_HINT = byId("units_hint").textContent.trim();
+  let unitsAsked = 0;
+  async function showUnits() {
+    const hint = byId("units_hint");
+    if (byId("units").value !== "auto") {
+      hint.textContent = UNITS_HINT;
+      return;
+    }
+    const asked = ++unitsAsked;
+    try {
+      const now = await invoke("automatic_units", { location: byId("location").value });
+      if (asked === unitsAsked) hint.textContent = `Automatic: ${now}. ${UNITS_HINT}`;
+    } catch {
+      hint.textContent = UNITS_HINT;
+    }
+  }
+
   function showValues(settings) {
     fillServerModels([], settings.server_model);
     for (const id of TEXT) byId(id).value = settings[id];
@@ -1001,6 +1020,7 @@
     showActivity();
     showCharacter();
     showTextOnly();
+    showUnits();
     showAccent(settings.accent);
     showSize(settings.pet_size);
     showBriefDays();
@@ -1169,6 +1189,8 @@
     previewLook();
   });
   byId("theme").addEventListener("change", previewLook);
+  byId("units").addEventListener("change", showUnits);
+  byId("location").addEventListener("input", showUnits);
   byId("accents").addEventListener("change", previewLook);
   byId("text_only").addEventListener("change", showTextOnly);
   for (const id of ["brain", "fallback"]) {

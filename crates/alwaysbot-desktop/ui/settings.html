@@ -712,6 +712,17 @@
             Optional. The bot is told with every request, so "what's the weather?" needs no place.
             It goes to whichever model answers.
           </p>
+          <label for="units">Measurement units</label>
+          <select id="units">
+            <option value="auto">Automatic</option>
+            <option value="metric">Metric (km, cm, °C)</option>
+            <option value="imperial">US (miles, inches, °F)</option>
+            <option value="uk">UK (miles, mph, °C)</option>
+          </select>
+          <p class="hint" id="units_hint">
+            Automatic goes by the country in "Where you are", else this computer's region and time
+            zone. Nothing is looked up online.
+          </p>
         </fieldset>
         <fieldset id="backup_box">
           <legend>Backup</legend>

@@ -556,7 +556,8 @@ pub fn stored_text(events: &[ReplyEvent]) -> String {
 }
 
 /// A sentence as it should be said: Markdown marks taken off (a heading's
-/// #, a list's bullet, bold and code marks, a link's address), and `None`
+/// #, a list's bullet, bold and code marks, a link's address; unit marks
+/// such as °F said in words), and `None`
 /// for a line with nothing to say, such as a rule or a code fence.
 pub fn speakable(sentence: &str) -> Option<String> {
     let mut text = sentence.trim();
@@ -613,7 +614,7 @@ pub fn speakable(sentence: &str) -> Option<String> {
         .replace('`', "")
         .replace(" *", " ")
         .replace("* ", " ");
-    let out = out.trim_matches('*').trim().to_string();
+    let out = crate::units::spoken(out.trim_matches('*').trim());
     (!out.is_empty()).then_some(out)
 }
 
@@ -960,6 +961,14 @@ mod tests {
     #[test]
     fn newlines_end_sentences() {
         assert_eq!(parse_all("one\ntwo\n\n"), vec![s("one"), s("two")]);
+    }
+
+    #[test]
+    fn units_are_said_in_words() {
+        assert_eq!(
+            speakable("- **72°F** today, wind 8 mph").as_deref(),
+            Some("72 degrees Fahrenheit today, wind 8 miles per hour")
+        );
     }
 
     #[test]

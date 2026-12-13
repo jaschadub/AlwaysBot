@@ -668,15 +668,39 @@ pub struct Event {
 pub struct Weather {
     /// Where, as Open-Meteo named it.
     pub place: String,
-    /// Degrees Celsius.
+    /// Degrees Celsius, or Fahrenheit when `fahrenheit`.
     pub now: f64,
     pub high: Option<f64>,
     pub low: Option<f64>,
+    /// The temperatures are in Fahrenheit (see [`Weather::in_units`]).
+    pub fahrenheit: bool,
     /// WMO codes, now and for the whole day.
     pub code_now: u32,
     pub code_day: Option<u32>,
     /// Highest chance of rain or snow today, in percent.
     pub rain_chance: Option<u32>,
+}
+
+impl Weather {
+    /// The same weather with its temperatures in the units the user uses.
+    pub fn in_units(mut self, system: crate::units::System) -> Self {
+        if system.fahrenheit() && !self.fahrenheit {
+            let f = crate::units::to_fahrenheit;
+            self.now = f(self.now);
+            self.high = self.high.map(f);
+            self.low = self.low.map(f);
+            self.fahrenheit = true;
+        }
+        self
+    }
+
+    fn scale(&self) -> &'static str {
+        if self.fahrenheit {
+            "°F"
+        } else {
+            "°C"
+        }
+    }
 }
 
 /// Unread mail.
@@ -1329,15 +1353,16 @@ fn sheet(gathered: &Gathered, now: NaiveDateTime) -> String {
     if gathered.weather.tried() {
         out.push_str("\n### Weather\n\n");
         if let Some(weather) = gathered.weather.read() {
+            let scale = weather.scale();
             out.push_str(&format!(
-                "{}: {}°C now, {}",
+                "{}: {}{scale} now, {}",
                 safe(&weather.place, 80),
                 weather.now.round() as i64,
                 sky(weather.code_now)
             ));
             if let (Some(high), Some(low)) = (weather.high, weather.low) {
                 out.push_str(&format!(
-                    "; high {}°C, low {}°C",
+                    "; high {}{scale}, low {}{scale}",
                     high.round() as i64,
                     low.round() as i64
                 ));
@@ -1788,6 +1813,7 @@ pub fn parse_weather(answer: &Value, place: &str) -> Result<Weather, String> {
         now,
         high: first("temperature_2m_max").as_f64(),
         low: first("temperature_2m_min").as_f64(),
+        fahrenheit: false,
         code_now: current["weather_code"].as_u64().unwrap_or(0) as u32,
         code_day: first("weather_code").as_u64().map(|c| c as u32),
         rain_chance: first("precipitation_probability_max")
@@ -2007,6 +2033,7 @@ mod tests {
                 now: 11.6,
                 high: Some(14.2),
                 low: Some(8.0),
+                fahrenheit: false,
                 code_now: 3,
                 code_day: Some(61),
                 rain_chance: Some(80),
@@ -2040,6 +2067,35 @@ mod tests {
                 "started on this computer",
             )],
         }
+    }
+
+    #[test]
+    fn the_weather_is_in_the_users_units() {
+        let mut gathered = sample();
+        let celsius = compose(&gathered, at("2026-12-10", "08:00"));
+        assert!(celsius.sheet.contains("12°C now"), "{}", celsius.sheet);
+        assert!(celsius.sheet.contains("high 14°C, low 8°C"));
+
+        if let Got::Read(weather) = gathered.weather.clone() {
+            let us = weather.in_units(crate::units::System::Imperial);
+            // Converting twice changes nothing.
+            gathered.weather = Got::Read(us.in_units(crate::units::System::Imperial));
+        }
+        let brief = compose(&gathered, at("2026-12-10", "08:00"));
+        assert!(brief.sheet.contains("53°F now"), "{}", brief.sheet);
+        assert!(
+            brief.sheet.contains("high 58°F, low 46°F"),
+            "{}",
+            brief.sheet
+        );
+        assert!(brief.spoken.contains("53 degrees"), "{}", brief.spoken);
+        assert!(brief.card.small.contains("53°"));
+
+        let uk = Weather {
+            fahrenheit: false,
+            ..gathered.weather.read().unwrap().clone()
+        };
+        assert_eq!(uk.clone().in_units(crate::units::System::Uk), uk);
     }
 
     #[test]
@@ -2096,6 +2152,7 @@ mod tests {
             now: -3.4,
             high: None,
             low: None,
+            fahrenheit: false,
             code_now: 0,
             code_day: Some(0),
             rain_chance: Some(0),

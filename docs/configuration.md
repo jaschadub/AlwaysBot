@@ -6,6 +6,8 @@ Everything lives in one folder: `~/.config/alwaysbot`, or `$ALWAYSBOT_HOME`.
 [bot]
 name = "Pixel"
 personality = "You are curious, warm and a little playful."   # tips: personality.md
+location = "Austin, TX" # optional; goes with every request
+units = "auto"          # or "metric", "imperial" (US) or "uk"; see below
 
 [brain]
 kind = "direct"         # the default for a new install; "symbiont" adds tools
@@ -66,6 +68,35 @@ cloud model:
 [brain.symbiont]
 reach = "cloud"
 ```
+
+## Measurement units
+
+The bot answers in the units you use: metric, US (miles, feet and inches,
+pounds, °F) or UK (miles and miles per hour, °C, otherwise metric). That
+covers written and spoken answers, cards, the morning brief's weather, and
+numbers from tools such as the weather, which answer in metric and are
+converted by the bot. Spoken answers say unit marks in words ("72 degrees
+Fahrenheit", "20 kilometers per hour").
+
+With `units = "auto"`, the default, AlwaysBot works it out on your computer,
+without looking anything up online, in this order:
+
+1. The country in "Where you are" (`location`): a US state or its two-letter
+   code ("Austin, TX"), the US, Liberia or Myanmar give US units; England,
+   Scotland, Wales, Northern Ireland or the UK give UK units; any other
+   place written with a country or region ("Lisbon, Portugal") gives metric.
+   A city alone ("Seattle") says nothing, and the next step decides.
+2. `LC_MEASUREMENT` or `LC_ALL`, when set (your desktop's region setting).
+3. The time zone: a US zone such as `America/Chicago` gives US units,
+   `Europe/London` UK units, other zones metric.
+4. `LANG`, such as `en_US.UTF-8`, which is often left at a default wherever
+   one lives, so it counts last.
+5. Otherwise metric.
+
+Settings shows what "Automatic" picked and why, under **Privacy**, "What the
+bot is told". Pick Metric, US or UK there, or set `units` under `[bot]`, to
+choose yourself. The choice is told to whichever brain answers, also a
+cloud fallback that gets just the question; your location is not.
 
 Voice settings live under `[voice]`; most of them are in the settings
 window and explained on the [voice](voice.md) page:

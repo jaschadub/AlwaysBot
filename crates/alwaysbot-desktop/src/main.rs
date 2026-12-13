@@ -519,6 +519,13 @@ fn preview_look(
     Ok(theme::LookState::new(desktop, choice, palette).look())
 }
 
+/// What "Automatic" units would be for `location`, for the settings
+/// window's hint. Read on this computer only.
+#[tauri::command]
+fn automatic_units(location: String) -> String {
+    settings::automatic_units(&location)
+}
+
 /// Changes the look and tells every page and the tray when it changed.
 fn change_look(app: &AppHandle, change: impl FnOnce(&mut theme::LookState)) {
     let look = {
@@ -1832,6 +1839,7 @@ fn main() {
             store::store_remove,
             current_look,
             preview_look,
+            automatic_units,
             trust::open_trust,
             trust::activity_list,
             trust::activity_clear,
