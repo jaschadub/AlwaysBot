@@ -657,6 +657,13 @@ the system-specific part as small as it can be, in one place.
 - whisper.cpp tunes itself to the build machine by default. Release builds
   set `CMAKE_PROJECT_INCLUDE_BEFORE` to `packaging/portable-cpu.cmake`, which
   turns that off (AVX2 baseline). Keep it for any build that is handed out.
+- `install.sh` at the top of the repository is the one-line installer
+  served at alwaysbot.org/install.sh (a copy in the jaschadub/alwaysbot.org
+  repository; copy it there again after every change). It builds the
+  release file names itself, so a change to the names in `release.yml`
+  needs the same change there. Keep it bash 3.2 compatible (macOS),
+  shellcheck clean (CI runs it and a `--dry-run`), with every change to the
+  system going through `run` or `as_root` so `--dry-run` stays honest.
 - Try a package build locally from `crates/alwaysbot-desktop` with
   `npx @tauri-apps/cli@2 build --ci -- --locked` (also needs `patchelf`,
   `libfuse2` and `rpm`); files land in `target/release/bundle/`.
