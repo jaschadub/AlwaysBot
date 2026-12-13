@@ -219,6 +219,58 @@ fn empty_line(kind: Kind, text: &str) -> bool {
         || (kind == Kind::Learned && holds(text, NOT_LEARNED))
 }
 
+/// Words a fact can carry without saying anything about what it is about.
+/// Negations are not among them: "does not like tea" is news next to
+/// "likes tea".
+const FACT_FILLER: &[&str] = &[
+    "the", "user", "users", "their", "they", "them", "his", "her", "and", "name", "named",
+    "called", "are", "was", "were", "has", "have",
+];
+
+/// The words that matter in a fact, each once.
+fn fact_words(text: &str) -> Vec<String> {
+    let mut words = all_fact_words(text);
+    words.sort();
+    words.dedup();
+    words
+}
+
+fn all_fact_words(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .map(|word| word.trim_end_matches("'s").trim_matches('\'').to_string())
+        .filter(|word| word.chars().count() >= 3 && !FACT_FILLER.contains(&word.as_str()))
+        .collect()
+}
+
+/// Two words count as the same when equal, or one is the other plus a
+/// short ending ("take" and "takes").
+fn same_word(a: &str, b: &str) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    short == long || (short.len() >= 4 && long.starts_with(short) && long.len() - short.len() <= 3)
+}
+
+/// Whether a Learned line adds nothing to the facts already `known`: it
+/// says a thing is itself ("Sam's name is Sam"), or every word that
+/// matters in it is already in one known fact ("Sam's name is Sam" next
+/// to "the user's name is Sam"). Facts are capped and sent with every
+/// request, so repeats would crowd out real ones.
+pub fn repeats(fact: &str, known: &[String]) -> bool {
+    let words = fact_words(fact);
+    let said_twice = all_fact_words(fact).len() > words.len();
+    if words.is_empty() || (words.len() == 1 && said_twice) {
+        // Nothing, or one word said of itself: "Sam's name is Sam".
+        return true;
+    }
+    known.iter().any(|existing| {
+        let have = fact_words(existing);
+        words
+            .iter()
+            .all(|word| have.iter().any(|known| same_word(word, known)))
+    })
+}
+
 /// Reads the journal writer's reply. `open` is the numbered list of open
 /// items it was shown, so `Done: 2` closes the second. Lines without a
 /// label are dropped: a retelling is not what the journal is for.
@@ -505,6 +557,23 @@ mod tests {
         let items = parse(reply, &[]);
         assert_eq!(items.len(), 2, "{items:?}");
         assert!(items.iter().all(|item| item.kind == Kind::Lesson));
+    }
+
+    #[test]
+    fn repeated_and_self_evident_facts_are_caught() {
+        let known = vec!["the user's name is Sam".to_string()];
+        assert!(repeats("Sam's name is Sam.", &known));
+        assert!(repeats("Sam's name is Sam.", &[]));
+        assert!(repeats("The user is called Sam", &known));
+        assert!(!repeats("the user's dog is called Rex", &known));
+        assert!(!repeats("the user is vegetarian", &known));
+        let tea = vec!["the user likes tea".to_string()];
+        assert!(!repeats("the user does not like tea", &tea));
+        assert!(!repeats("the user likes green tea", &tea));
+        assert!(repeats(
+            "likes tea",
+            &["the user likes green tea".to_string()]
+        ));
     }
 
     #[test]

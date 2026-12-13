@@ -564,13 +564,22 @@ pub async fn summarise_session(
     }
     let today = now.date_naive();
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
+    let mut known: Vec<String> = memory
+        .facts(usize::MAX)?
+        .into_iter()
+        .map(|fact| fact.text)
+        .collect();
     for item in &items {
         let line = item.line();
         memory.add_summary(session, &line)?;
         // A fact the conversation missed with [remember] joins the facts,
         // which every request carries.
         let journal = alwaysbot_core::memory::Learned::Journal;
-        if item.kind == Kind::Learned && memory.remember_as(&item.text, None, &journal)? {
+        if item.kind == Kind::Learned
+            && !journal::repeats(&item.text, &known)
+            && memory.remember_as(&item.text, None, &journal)?
+        {
+            known.push(item.text.clone());
             for vault in writable() {
                 let _ = notes::write_fact(vault, &item.text, today);
             }
