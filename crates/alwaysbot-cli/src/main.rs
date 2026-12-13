@@ -1047,6 +1047,20 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
                     report.messages,
                     alwaysbot_core::memory::REDACTED
                 );
+                if dry_run {
+                    for text in &report.message_texts {
+                        println!("    “{}”", term::clean(&shorten(text, 100)));
+                    }
+                }
+            }
+            if dry_run {
+                for fact in &report.sources_lost {
+                    println!(
+                        "  Note: the fact you keep, “{}”, came from one of these messages; \
+                         its source would show the removal note",
+                        term::clean(&fact.text)
+                    );
+                }
             }
             if report.summaries > 0 {
                 println!(
@@ -2061,6 +2075,16 @@ fn every_device_name(out: &mut String) {
             let _ = writeln!(out, "  {name}");
         }
     }
+}
+
+/// `text` on one line, cut to `most` characters with an ellipsis.
+fn shorten(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= most {
+        return line;
+    }
+    let cut: String = line.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
 }
 
 #[tokio::main]

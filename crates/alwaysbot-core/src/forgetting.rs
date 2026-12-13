@@ -36,6 +36,11 @@ pub struct Forgotten {
     pub facts: Vec<Fact>,
     /// Saved messages whose words were replaced with a removal note.
     pub messages: usize,
+    /// Those messages' words as they were, for a look before forgetting.
+    pub message_texts: Vec<String>,
+    /// Facts that are kept but came from one of those messages, which then
+    /// shows the removal note as where they came from.
+    pub sources_lost: Vec<Fact>,
     /// Session summaries rewritten or deleted.
     pub summaries: usize,
     /// Files in a note vault's `AlwaysBot` folder that changed, with how
@@ -251,6 +256,12 @@ pub fn forget(
     }
 
     let sources: Vec<i64> = report.facts.iter().filter_map(|f| f.source).collect();
+    let forgotten: Vec<i64> = report.facts.iter().map(|f| f.id).collect();
+    let kept: Vec<Fact> = memory
+        .facts(usize::MAX)?
+        .into_iter()
+        .filter(|fact| !forgotten.contains(&fact.id))
+        .collect();
     let turns = memory.stored_turns()?;
     for (i, stored) in turns.iter().enumerate() {
         if stored.turn.text == REDACTED {
@@ -266,6 +277,12 @@ pub fn forget(
                 memory.redact_turn(stored.id)?;
             }
             report.messages += 1;
+            report.message_texts.push(stored.turn.text.clone());
+            report.sources_lost.extend(
+                kept.iter()
+                    .filter(|fact| fact.source == Some(stored.id))
+                    .cloned(),
+            );
         }
     }
 
@@ -459,6 +476,33 @@ mod tests {
         assert!(forget(&memory, &[vault], Target::Fact(id), true)
             .unwrap()
             .is_empty());
+    }
+
+    #[test]
+    fn a_look_lists_the_messages_and_kept_facts_that_lose_their_source() {
+        let memory = Memory::in_memory().unwrap();
+        let source = said(
+            &memory,
+            "My name is Sam and my favorite color is green.",
+            "Nice to meet you, Sam!",
+        );
+        assert!(memory
+            .remember_from("the user's name is Sam", source)
+            .unwrap());
+        memory.remember("Sam's name is Sam.").unwrap();
+        let repeat = memory
+            .facts(10)
+            .unwrap()
+            .into_iter()
+            .find(|fact| fact.text == "Sam's name is Sam.")
+            .unwrap();
+        let look = forget(&memory, &[], Target::Fact(repeat.id), false).unwrap();
+        assert!(look
+            .message_texts
+            .iter()
+            .any(|text| text.contains("favorite color")));
+        let lost: Vec<_> = look.sources_lost.iter().map(|f| f.text.as_str()).collect();
+        assert_eq!(lost, ["the user's name is Sam"]);
     }
 
     #[test]
