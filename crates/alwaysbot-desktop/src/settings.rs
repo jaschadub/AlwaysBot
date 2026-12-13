@@ -2092,37 +2092,6 @@ mod tests {
         assert!(card_notice("PipeWire", &Default::default()).is_none());
     }
 
-    /// Temporary: names the step of `Choices::gather` that crashes on Windows.
-    #[cfg(windows)]
-    #[test]
-    fn choice_pieces_one_by_one() {
-        let home = tempfile::tempdir().unwrap();
-        let paths = Paths {
-            home: home.path().to_path_buf(),
-        };
-        let mut config = Config::default();
-        config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
-        eprintln!("step: voices");
-        let _ = alwaysbot_audio::server::voices(&config.voice.server);
-        eprintln!("step: devices");
-        let _ = alwaysbot_audio::devices::list();
-        eprintln!("step: characters");
-        let _ = character_choices(&paths, &config.bot.character);
-        eprintln!("step: brains");
-        let _ = (main_brains(&config), offered_brains(&config));
-        eprintln!("step: models");
-        let _ = model_choices(BrainKind::ClaudeCode);
-        eprintln!("step: permissions");
-        let _ = permission_choices(&paths.symbiont());
-        eprintln!("step: services");
-        let _ = (crate::services::all(), crate::services::notes());
-        eprintln!("step: accents and languages");
-        let _ = (accent_choices(), language_choices(""));
-        eprintln!("step: whole");
-        let _ = Choices::gather(&paths, &config);
-        eprintln!("step: done");
-    }
-
     #[test]
     fn choices_cover_every_brain_engine_and_persona() {
         let home = tempfile::tempdir().unwrap();

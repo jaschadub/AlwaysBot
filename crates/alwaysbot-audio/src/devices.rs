@@ -23,11 +23,37 @@ fn quietly<T>(work: impl FnOnce() -> T) -> T {
     if std::env::var_os("ALWAYSBOT_AUDIO_DEBUG").is_some_and(|v| !v.is_empty()) {
         return work();
     }
+    #[cfg(windows)]
+    keep_device_list_alive();
     // Only ALSA writes its complaints to stderr. Windows gains nothing from
     // swapping the stderr handle under a running program.
     #[cfg(not(windows))]
     let _silence = gag::Gag::stderr().ok();
     work()
+}
+
+/// The sound library keeps one Windows device enumerator for the whole
+/// program, made on whichever thread asks first. Windows takes it away when
+/// that thread ends, and the next caller then crashes. So a thread that
+/// never ends makes it, before anyone else asks.
+#[cfg(windows)]
+fn keep_device_list_alive() {
+    static MADE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let (made, wait) = std::sync::mpsc::channel();
+        let keeper = std::thread::Builder::new()
+            .name("sound-devices".to_string())
+            .spawn(move || {
+                let _ = cpal::default_host().devices().map(Iterator::count);
+                let _ = made.send(());
+                loop {
+                    std::thread::park();
+                }
+            });
+        if keeper.is_ok() {
+            let _ = wait.recv();
+        }
+    });
 }
 
 /// A microphone or a set of speakers the user can pick.
@@ -172,12 +198,8 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 /// entry: the server holds the cards, and which one is used is chosen in
 /// the desktop's sound settings.
 pub fn list() -> Devices {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     let devices = named_list();
-    // WASAPI asks COM, whose state belongs to the calling thread. A thread
-    // of its own starts it fresh, whatever the caller's thread did before.
-    #[cfg(windows)]
-    let devices = std::thread::spawn(named_list).join().unwrap_or_default();
     #[cfg(not(any(target_os = "macos", windows)))]
     let devices = alsa_list();
     devices
@@ -629,9 +651,13 @@ mod tests {
     /// Asks the real sound system, whatever this machine has.
     #[test]
     fn listing_the_devices_on_this_machine_works() {
-        let found = list();
-        for device in found.inputs.iter().chain(&found.outputs) {
-            assert!(!device.label.is_empty());
+        // From threads that end, one after the other, as tests and the
+        // settings window ask.
+        for _ in 0..3 {
+            let found = std::thread::spawn(list).join().unwrap();
+            for device in found.inputs.iter().chain(&found.outputs) {
+                assert!(!device.label.is_empty());
+            }
         }
     }
 
