@@ -425,6 +425,10 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     );
     let mut command = std::process::Command::new("symbi");
     command.args(&args).current_dir(dir);
+    let file_level = symbiont_env::read(&symbiont_env::env_file(dir)).remove("RUST_LOG");
+    if let Some(filter) = quiet_log_filter(std::env::var("RUST_LOG").ok(), file_level) {
+        command.env("RUST_LOG", filter);
+    }
     // A token exported for AlwaysBot is the one symbi must use too.
     if let Some(token) = std::env::var(&symbiont.api_token_env)
         .ok()
@@ -436,6 +440,23 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     }
     run_in_place(command)
 }
+
+/// The log filter for `symbi up`. symbi 3.0.0 logs a warning about its
+/// "legacy" token on every request AlwaysBot makes, and `symbi up` offers
+/// no other way to sign in, so that one module only logs errors. `None`
+/// when the user set `RUST_LOG` themselves: theirs is kept as it is.
+fn quiet_log_filter(env: Option<String>, file: Option<String>) -> Option<String> {
+    if env.is_some_and(|v| !v.trim().is_empty()) {
+        return None;
+    }
+    let base = file
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "info".to_string());
+    Some(format!("{base},{QUIET_MODULE}=error"))
+}
+
+/// Where symbi logs the legacy-token warning.
+const QUIET_MODULE: &str = "symbi_runtime::api::middleware";
 
 /// Starts `alwaysbot search serve` beside `symbi up`, for the page reader
 /// and the agent search provider. It stops when `symbi up` does: Ctrl+C
@@ -617,5 +638,18 @@ mod tests {
             port_use(&format!("http://127.0.0.1:{port}")).await,
             PortUse::Free
         );
+    }
+
+    #[test]
+    fn quiets_the_token_warning_unless_the_user_chose_a_level() {
+        assert_eq!(
+            quiet_log_filter(None, None).as_deref(),
+            Some("info,symbi_runtime::api::middleware=error")
+        );
+        assert_eq!(
+            quiet_log_filter(None, Some("debug".into())).as_deref(),
+            Some("debug,symbi_runtime::api::middleware=error")
+        );
+        assert_eq!(quiet_log_filter(Some("trace".into()), None), None);
     }
 }

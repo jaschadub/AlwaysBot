@@ -82,9 +82,9 @@ switch back to the face. See [Pet mode](pet-mode.md).
 
 **GNOME: the tray and the chat.** Stock GNOME shows no tray icons, and some
 actions live only in the tray menu (Pick who answers…, Quit, the pet switch).
-Install and turn on the AppIndicator extension (`sudo apt install
-gnome-shell-extension-appindicator`, then enable it in Extensions and log in
-again). Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit`
+Install the AppIndicator extension, log in again, then turn it on (steps,
+including Debian's extra package, in
+[Troubleshooting](troubleshooting.md#no-tray-icon-on-gnome)). Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit`
 do the same from a terminal or a keyboard shortcut. GNOME opens the face in
 the middle of the screen and the app cannot move it, so the open chat is kept
 short enough to fit below; move the window with Super+drag to give it more

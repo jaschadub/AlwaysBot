@@ -292,9 +292,19 @@
   }
 
   // A line of plain text (a note in the chat) with its web addresses as
-  // links; nothing else in it is read as Markdown.
+  // links and `commands` in backticks shown as code; nothing else in it is
+  // read as Markdown.
   function linkify(parent, text, onLink) {
-    plain(parent, text, onLink);
+    const CODE = /`([^`\n]+)`/g;
+    let at = 0;
+    for (const m of text.matchAll(CODE)) {
+      if (m.index > at) plain(parent, text.slice(at, m.index), onLink);
+      const node = el("code");
+      node.textContent = m[1];
+      parent.append(node);
+      at = m.index + m[0].length;
+    }
+    if (at < text.length) plain(parent, text.slice(at), onLink);
     return parent;
   }
 

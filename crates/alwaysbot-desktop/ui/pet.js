@@ -776,7 +776,11 @@
   new ResizeObserver(markSay).observe(say);
   say.title = "Open the chat to read the whole answer";
   cardView.title = "Open the chat";
-  cardView.addEventListener("click", openChat);
+  cardView.addEventListener("click", (event) => {
+    // A press on an answer that slipped off its button does not open it.
+    if (event.target.closest?.(".answers")) return;
+    openChat();
+  });
   say.addEventListener("click", () => {
     // Selecting text is not a click to open.
     if (String(window.getSelection())) return;
@@ -1025,8 +1029,8 @@
     document.title = next.name;
     const muted = Boolean(next.voice?.muted);
     doing.textContent = next.dnd
-      ? `· do not disturb (${next.dnd})`
-      : `· ${next.doing}${next.call ? " · muted for a call" : muted ? " · mic off" : ""}${next.text_only ? " · text only" : ""}`;
+      ? `· do not disturb (${next.dnd})${next.private ? " · private" : ""}`
+      : `· ${next.doing}${next.call ? " · muted for a call" : muted ? " · mic off" : ""}${next.text_only ? " · text only" : ""}${next.private ? " · private" : ""}`;
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));

@@ -118,8 +118,7 @@
           <legend>Pet mode</legend>
           <label class="check"><input id="pet_mode" type="checkbox" /> Let the bot roam the desktop as a pet</label>
           <p class="hint">
-            Switches right away, without Save. The tray menu has the same switch, and the pet's
-            window button brings the face back.
+            Switches right away, without Save. The pet's window button brings the face back.
           </p>
         </fieldset>
         <fieldset>
@@ -367,7 +366,7 @@
           </label>
           <p class="hint">
             The microphone stays closed and nothing is said out loud, also after a restart.
-            <code>/text</code> in the chat or the tray menu switches it too.
+            <code>/text</code> in the chat switches it too.
           </p>
           <div id="voice_options">
           <p class="hint">
@@ -619,9 +618,10 @@
           </div>
           <label class="check"><input id="screen_questions" type="checkbox" /> Questions about my screen</label>
           <p class="hint">
-            "What is this error?", "look at this", or "Ask about a screen region" in the tray. It asks
+            "What is this error?" or "look at this" in the chat. It asks
             every time and names the brain that will see the picture; you pick the part. The picture
-            is deleted right after. <span data-os="linux">Needs <code>sudo apt install grim slurp</code>, and
+            is deleted right after. <span data-os="linux">Needs <code>sudo apt install grim slurp</code>
+            (<code>gnome-screenshot</code> on GNOME, <code>maim</code> on X11), and
             <code>tesseract-ocr</code> for brains that cannot see pictures.</span>
             <span data-os="mac" hidden>The first time, macOS asks you to allow AlwaysBot under System
             Settings &gt; Privacy &amp; Security &gt; Screen Recording. For brains that cannot see
@@ -661,7 +661,7 @@
           <p id="backup_said" class="hint" role="status" hidden></p>
           <p id="restore_said" class="hint" hidden>
             Restoring replaces memory and settings, so it runs from a terminal while the app is closed:
-            quit AlwaysBot from the tray, then run <code>alwaysbot restore ~/AlwaysBot-backup-&lt;date&gt;.zip</code>.
+            quit AlwaysBot (<code>alwaysbot-desktop --quit</code>), then run <code>alwaysbot restore ~/AlwaysBot-backup-&lt;date&gt;.zip</code>.
             It checks the file, shows what it replaces, asks first and saves what is there now.
           </p>
         </fieldset>
@@ -695,6 +695,12 @@
       </section>
 
       <footer>
+        <div id="unsaved" class="unsaved" role="alert" hidden>
+          <p>You have changes that are not saved.</p>
+          <button id="unsaved_save" type="submit">Save and close</button>
+          <button id="unsaved_discard" type="button" class="secondary">Close without saving</button>
+          <button id="unsaved_keep" type="button" class="secondary">Keep editing</button>
+        </div>
         <p id="status" role="status" aria-live="polite"></p>
         <button id="save" type="submit">Save</button>
       </footer>

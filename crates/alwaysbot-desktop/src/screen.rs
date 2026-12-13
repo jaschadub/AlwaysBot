@@ -44,6 +44,36 @@ impl Drop for Shot {
     }
 }
 
+/// Whether a picture can be taken here at all; `Err` says what to
+/// install, ready to be said. Checked before the bot asks to look.
+pub fn ready() -> Result<(), String> {
+    #[cfg(test)]
+    {
+        TAKER_MISSING.with(|missing| match missing.get() {
+            true => Err("I need gnome-screenshot (test)".to_string()),
+            false => Ok(()),
+        })
+    }
+    #[cfg(all(not(test), target_os = "linux"))]
+    {
+        screenshot::pick_taker(&Desktop::from_env(), on_path).map(|_| ())
+    }
+    #[cfg(all(not(test), target_os = "macos"))]
+    {
+        Ok(())
+    }
+    #[cfg(all(not(test), not(any(target_os = "linux", target_os = "macos"))))]
+    {
+        Err("Screenshots are not available on this system yet.".to_string())
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests: whether [`ready`] finds no screenshot program.
+    pub static TAKER_MISSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// A folder for the picture that only this user can open: under
 /// `XDG_RUNTIME_DIR` (memory, gone at logout) when there is one.
 #[cfg(target_os = "linux")]

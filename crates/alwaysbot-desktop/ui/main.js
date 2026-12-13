@@ -96,8 +96,8 @@
     document.title = view.name;
     const muted = Boolean(view.voice?.muted);
     doing.textContent = view.dnd
-      ? `· do not disturb (${view.dnd})`
-      : `· ${view.doing}${view.call ? " · muted for a call" : muted ? " · mic off" : ""}${view.text_only ? " · text only" : ""}`;
+      ? `· do not disturb (${view.dnd})${view.private ? " · private" : ""}`
+      : `· ${view.doing}${view.call ? " · muted for a call" : muted ? " · mic off" : ""}${view.text_only ? " · text only" : ""}${view.private ? " · private" : ""}`;
 
     // Voice controls only make sense when the bot can hear and speak.
     talkButton.hidden = !view.voice;
@@ -304,7 +304,10 @@
   new ResizeObserver(markBubble).observe(bubble);
   bubble.title = "Open the chat to read the whole answer";
   cardView.title = "Open the chat";
-  cardView.addEventListener("click", () => {
+  cardView.addEventListener("click", (event) => {
+    // A press on an answer that slipped off its button is not a click to
+    // open the chat.
+    if (event.target.closest?.(".answers")) return;
     call("touch");
     setExpanded(true);
   });

@@ -2894,3 +2894,16 @@ body.pet-page {
   fill: rgb(205 210 218 / 90%);
   stroke: rgb(0 0 0 / 30%);
 }
+
+/* The microphone button: a microphone, struck through while it is off. */
+.mic-icon {
+  vertical-align: -0.125em;
+}
+
+.mic-slash {
+  display: none;
+}
+
+#mute[aria-pressed="true"] .mic-slash {
+  display: inline;
+}
