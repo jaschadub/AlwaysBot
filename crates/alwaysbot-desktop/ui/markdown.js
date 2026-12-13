@@ -135,8 +135,45 @@
     }
   }
 
-  // Draws `text` into `root`, replacing what was there.
-  function render(root, text, onLink) {
+  // A fenced code block. Plain where `options.code` is not set (the chats);
+  // on the Info Sheet colored by codecolor.js, with the language's name and
+  // a Copy button that hands exactly the code to `options.code.copy`.
+  function codeBlock(code, info, closed, options) {
+    const pre = el("pre");
+    const node = el("code");
+    pre.append(node);
+    const tools = options && options.code;
+    const colors = window.AlwaysBotCode;
+    if (!tools || !colors) {
+      node.textContent = code;
+      return pre;
+    }
+    const lang = colors.langOf(info);
+    const used = colors.highlight(node, code, lang);
+    if (used) node.dataset.lang = used;
+    const box = el("div", "code-block");
+    const head = el("div", "code-head");
+    const name = el("span", "code-lang");
+    name.textContent = colors.nameOf(lang || used) || "Code";
+    const copy = el("button", "code-copy");
+    copy.type = "button";
+    copy.textContent = "Copy";
+    copy.title = "Copy this code";
+    copy.setAttribute("aria-label", name.textContent ? `Copy the ${name.textContent} code` : "Copy the code");
+    // The block may still be streaming in; the button copies what is there.
+    if (!closed) box.classList.add("open");
+    copy.addEventListener("click", (event) => {
+      event.stopPropagation();
+      tools.copy(code, copy);
+    });
+    head.append(name, copy);
+    box.append(head, pre);
+    return box;
+  }
+
+  // Draws `text` into `root`, replacing what was there. `options.code`
+  // turns on colored code blocks with Copy buttons (see `codeBlock`).
+  function render(root, text, onLink, options = null) {
     root.replaceChildren();
     const lines = text.replace(/\r\n?/g, "\n").split("\n");
     let i = 0;
@@ -158,21 +195,24 @@
       const line = lines[i];
       const trimmed = line.trim();
 
-      if (trimmed.startsWith("```")) {
+      const fence = /^(\s*)(`{3,}|~{3,})\s*([^`]*)$/.exec(line);
+      if (fence) {
         endParagraph();
         endList();
+        const [, indent, mark, info] = fence;
+        const closing = new RegExp(`^\\s*${mark[0] === "`" ? "`" : "~"}{${mark.length},}\\s*$`);
         const code = [];
         i += 1;
-        while (i < lines.length && !lines[i].trim().startsWith("```")) {
-          code.push(lines[i]);
+        while (i < lines.length && !closing.test(lines[i])) {
+          // Lines are indented as far as the fence was (inside a list).
+          let piece = lines[i];
+          for (let n = 0; n < indent.length && piece[0] === " "; n += 1) piece = piece.slice(1);
+          code.push(piece);
           i += 1;
         }
+        const closed = i < lines.length;
         i += 1;
-        const pre = el("pre");
-        const node = el("code");
-        node.textContent = code.join("\n");
-        pre.append(node);
-        root.append(pre);
+        root.append(codeBlock(code.join("\n"), info, closed, options));
         continue;
       }
       if (!trimmed) {

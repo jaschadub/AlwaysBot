@@ -12,6 +12,8 @@
   const sheet = document.getElementById("sheet");
   const title = document.getElementById("title");
   const page = document.getElementById("page");
+  const content = document.getElementById("content");
+  const grip = document.getElementById("grip");
   const status = document.getElementById("status");
   const pinButton = document.getElementById("pin");
   const copyButton = document.getElementById("copy");
@@ -43,11 +45,102 @@
       drawing = 0;
       // Follow the end while the reader is there.
       const atEnd = page.scrollHeight - page.scrollTop - page.clientHeight < 24;
-      window.AlwaysBotMarkdown.render(page, doc.text, askToOpen);
-      if (atEnd && !doc.done) page.scrollTop = page.scrollHeight;
+      window.AlwaysBotMarkdown.render(content, doc.text, askToOpen, { code: { copy: copyCode } });
       sheet.classList.toggle("writing", !doc.done);
+      fit();
+      if (atEnd && !doc.done) page.scrollTop = page.scrollHeight;
     });
   }
+
+  // The window is as tall as the text needs, up to the size the user chose
+  // (Rust keeps the bounds and the screen in mind). One request at a time;
+  // the newest height wins.
+  let fitting = false;
+  let fitNext = 0;
+  let fitted = 0;
+  function fit() {
+    const style = getComputedStyle(page);
+    const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+    const around = window.innerHeight - page.clientHeight;
+    const wanted = Math.ceil(around + content.offsetHeight + padding + 2);
+    if (Math.abs(wanted - fitted) < 2) return;
+    if (fitting) {
+      fitNext = wanted;
+      return;
+    }
+    fitting = true;
+    fitted = wanted;
+    call("sheet_fit", { height: wanted })
+      .catch((error) => console.error("sheet_fit", error))
+      .finally(() => {
+        fitting = false;
+        if (fitNext) {
+          const next = fitNext;
+          fitNext = 0;
+          if (Math.abs(next - fitted) >= 2) {
+            fitted = 0;
+            fit();
+          }
+        }
+      });
+  }
+
+  // The corner handle: the window's top left corner stays put while it is
+  // resized, so the pointer's place in the page is the new size. Rust
+  // clamps it, and remembers it once the button is let go.
+  let resizing = null;
+  grip.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    resizing = {
+      dx: window.innerWidth - event.clientX,
+      dy: window.innerHeight - event.clientY,
+      busy: false,
+      next: null,
+    };
+  });
+  function sendSize(width, height, done) {
+    const now = resizing;
+    if (!now) return;
+    if (now.busy && !done) {
+      now.next = [width, height];
+      return;
+    }
+    now.busy = true;
+    call("sheet_resize", { width, height, done })
+      .catch((error) => console.error("sheet_resize", error))
+      .finally(() => {
+        now.busy = false;
+        if (now.next && resizing === now) {
+          const [w, h] = now.next;
+          now.next = null;
+          sendSize(w, h, false);
+        }
+      });
+  }
+  grip.addEventListener("pointermove", (event) => {
+    if (!resizing) return;
+    sendSize(Math.round(event.clientX + resizing.dx), Math.round(event.clientY + resizing.dy), false);
+  });
+  const endResize = (event) => {
+    if (!resizing) return;
+    const width = Math.round(event.clientX + resizing.dx);
+    const height = Math.round(event.clientY + resizing.dy);
+    resizing.next = null;
+    sendSize(width, height, true);
+    resizing = null;
+  };
+  grip.addEventListener("pointerup", endResize);
+  grip.addEventListener("pointercancel", endResize);
+  grip.addEventListener("dblclick", () => {
+    call("sheet_resize", { width: null, height: null, done: true })
+      .then(() => {
+        fitted = 0;
+        fit();
+      })
+      .catch((error) => console.error("sheet_resize", error));
+  });
 
   let unrolled = 0;
   function unroll() {
@@ -69,7 +162,10 @@
     doc = { ...next };
     title.textContent = doc.title;
     document.title = `Info Sheet: ${doc.title}`;
-    if (fresh) page.scrollTop = 0;
+    if (fresh) {
+      page.scrollTop = 0;
+      fitted = 0;
+    }
     if (doc.number > 0 && (fresh || sheet.classList.contains("rolled"))) unroll();
     draw();
   }
@@ -115,19 +211,55 @@
     ask.hidden = true;
   });
 
+  // What pinning does depends on the desktop: in front of other windows
+  // (X11, Mac), in front and on every workspace (Hyprland, Sway), or
+  // nothing at all (other Wayland desktops, where an app cannot ask to
+  // stay in front), in which case the button is not shown.
+  const PIN_WORDS = {
+    top: ["Keep this sheet in front of your other windows", "Stop keeping this sheet in front"],
+    workspaces: [
+      "Keep this sheet in front and on every workspace",
+      "Stop keeping this sheet in front and on every workspace",
+    ],
+  };
+  let pinKind = "top";
+  const pinTitle = () => (PIN_WORDS[pinKind] || PIN_WORDS.top)[pinned ? 1 : 0];
+  call("sheet_pin_kind")
+    .then((kind) => {
+      pinKind = kind;
+      pinButton.hidden = kind === "none";
+      pinButton.title = pinTitle();
+    })
+    .catch((error) => console.error("sheet_pin_kind", error));
   pinButton.addEventListener("click", () => {
-    pinned = !pinned;
-    pinButton.setAttribute("aria-pressed", String(pinned));
-    pinButton.title = pinned ? "Stop keeping on top" : "Keep on top";
-    call("sheet_pin", { on: pinned }).catch((error) => console.error("sheet_pin", error));
+    const want = !pinned;
+    call("sheet_pin", { on: want })
+      .then(() => {
+        pinned = want;
+        pinButton.setAttribute("aria-pressed", String(pinned));
+        pinButton.title = pinTitle();
+        say(pinned ? (pinKind === "workspaces" ? "Pinned: in front, on every workspace." : "Pinned: in front.") : "Unpinned.");
+      })
+      .catch((error) => say(String(error), true));
   });
 
+  // The web view's clipboard first; where it is kept from pages (some
+  // WebKitGTK builds on Wayland), the system's own clipboard program
+  // through Rust; last the old way of copying a selection.
   async function copy(text) {
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      // Some web views keep the clipboard API to themselves.
+      // Not allowed here.
+    }
+    try {
+      await call("copy_text", { text });
+      return true;
+    } catch (error) {
+      console.error("copy_text", error);
+    }
+    try {
       const area = document.createElement("textarea");
       area.value = text;
       area.setAttribute("readonly", "");
@@ -138,7 +270,22 @@
       const done = document.execCommand("copy");
       area.remove();
       return done;
+    } catch {
+      return false;
     }
+  }
+
+  // A code block's Copy button: exactly the code, and a word on the button.
+  async function copyCode(code, button) {
+    const ok = await copy(code);
+    button.textContent = ok ? "Copied" : "Could not copy";
+    button.classList.toggle("copied", ok);
+    button.classList.toggle("failed", !ok);
+    if (!ok) say("Could not copy here; select the code instead.", true);
+    setTimeout(() => {
+      button.textContent = "Copy";
+      button.classList.remove("copied", "failed");
+    }, 1600);
   }
   copyButton.addEventListener("click", async () => {
     const text = `# ${doc.title}\n\n${doc.text.trim()}\n`;

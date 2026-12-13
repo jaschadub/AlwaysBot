@@ -150,7 +150,7 @@ button:focus-visible {
   font-size: 14px;
   color: var(--faint);
 }
-#page > :first-child {
+#content > :first-child {
   margin-top: 0.3em;
 }
 #page p {
@@ -177,23 +177,184 @@ button:focus-visible {
   border-left: 3px solid var(--rule);
   color: var(--faint);
 }
+/* Code. Inline code is a tinted chip on the paper; a block is a card with
+   the language's name and a Copy button above it, light on the light look
+   and dark on the dark one, with the accent on its edge. Long lines scroll
+   sideways instead of wrapping, so what is shown is what is copied. */
+:root {
+  --code-bg: #f1ecdd;
+  --code-head: #e8e1cd;
+  --code-ink: #23262e;
+  --code-faint: #5f6675;
+  --code-edge: #d9d1ba;
+  --tok-comment: #6a7181;
+  --tok-string: #2d6a1f;
+  --tok-number: #9a4a00;
+  --tok-keyword: #8a2ba3;
+  --tok-type: #1c5c9e;
+  --tok-func: #0f6577;
+  --tok-literal: #a8322b;
+  --tok-meta: #7f5b00;
+  --tok-key: #1c5c9e;
+  --tok-tag: #a12f68;
+  --tok-attr: #7f5b00;
+  --tok-var: #0f6577;
+  --tok-add-bg: #dcefd6;
+  --tok-del-bg: #f6dcd8;
+}
+:root[data-theme="dark"] {
+  --code-bg: #1f232c;
+  --code-head: #282d38;
+  --code-ink: #e3e6ec;
+  --code-faint: #a3abba;
+  --code-edge: #11141a;
+  --tok-comment: #8d95a6;
+  --tok-string: #a9d78c;
+  --tok-number: #f3b77f;
+  --tok-keyword: #d6a6f5;
+  --tok-type: #8fc6ff;
+  --tok-func: #7fd8e3;
+  --tok-literal: #f59a90;
+  --tok-meta: #ebcb7a;
+  --tok-key: #8fc6ff;
+  --tok-tag: #f5a6c9;
+  --tok-attr: #ebcb7a;
+  --tok-var: #7fd8e3;
+  --tok-add-bg: #24402a;
+  --tok-del-bg: #4a2629;
+}
 #page code {
-  padding: 0 0.3em;
+  padding: 0.05em 0.35em;
+  border: 1px solid #e3dcc6;
   border-radius: 4px;
-  background: #efe9d8;
-  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
-  font-size: 0.92em;
+  background: #f1ecdd;
+  font-family: "JetBrains Mono", "Ubuntu Mono", "SF Mono", Menlo, ui-monospace, monospace;
+  font-size: 0.88em;
+  font-variant-ligatures: none;
+  overflow-wrap: anywhere;
 }
 #page pre {
   margin: 0.6em 0;
   padding: 8px 10px;
   border-radius: 6px;
-  background: #efe9d8;
+  background: var(--code-bg);
+  color: var(--code-ink);
   overflow-x: auto;
 }
 #page pre code {
   padding: 0;
+  border: 0;
   background: none;
+  color: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+#page .code-block {
+  margin: 0.7em 0;
+  border: 1px solid var(--code-edge);
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  background: var(--code-bg);
+  overflow: hidden;
+}
+#page .code-block pre {
+  margin: 0;
+  padding: 9px 12px 11px;
+  border-radius: 0;
+  scrollbar-width: thin;
+}
+#page .code-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 26px;
+  padding: 2px 4px 2px 12px;
+  background: var(--code-head);
+  color: var(--code-faint);
+  font-size: 11.5px;
+  user-select: none;
+}
+#page .code-lang {
+  flex: 1;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+#page .code-copy {
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: none;
+  color: var(--code-faint);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+#page .code-copy:hover {
+  border-color: var(--code-edge);
+  color: var(--code-ink);
+}
+#page .code-copy.copied {
+  color: var(--accent);
+}
+:root[data-theme="dark"] #page .code-copy.copied {
+  color: var(--tok-func);
+}
+#page .code-copy.failed {
+  color: var(--tok-literal);
+}
+#page .tok-comment {
+  color: var(--tok-comment);
+  font-style: italic;
+}
+#page .tok-string {
+  color: var(--tok-string);
+}
+#page .tok-number {
+  color: var(--tok-number);
+}
+#page .tok-keyword {
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+#page .tok-type {
+  color: var(--tok-type);
+}
+#page .tok-func {
+  color: var(--tok-func);
+}
+#page .tok-literal {
+  color: var(--tok-literal);
+}
+#page .tok-meta,
+#page .tok-attr {
+  color: var(--tok-meta);
+}
+#page .tok-key {
+  color: var(--tok-key);
+}
+#page .tok-tag {
+  color: var(--tok-tag);
+}
+#page .tok-var {
+  color: var(--tok-var);
+}
+#page .tok-section {
+  color: var(--tok-keyword);
+  font-weight: 600;
+}
+#page .tok-add,
+#page .tok-del {
+  display: inline-block;
+  min-width: 100%;
+}
+#page .tok-add {
+  background: var(--tok-add-bg);
+}
+#page .tok-del {
+  background: var(--tok-del-bg);
 }
 #page hr {
   border: 0;
@@ -217,7 +378,7 @@ button:focus-visible {
   font-size: 0.9em;
 }
 /* Still being written: a pen mark at the end. */
-#sheet.writing #page::after {
+#sheet.writing #content::after {
   content: "✎";
   display: inline-block;
   margin-left: 4px;
@@ -283,11 +444,32 @@ button:focus-visible {
   #sheet {
     transition: none;
   }
-  #sheet.writing #page::after {
+  #sheet.writing #content::after {
     animation: none;
   }
 }
 #page .link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+/* The corner handle that resizes the sheet. */
+#grip {
+  position: absolute;
+  right: 4px;
+  bottom: 10px;
+  width: 16px;
+  height: 16px;
+  cursor: nwse-resize;
+  background:
+    linear-gradient(135deg, transparent 0 55%, var(--roll-edge) 55% 62%, transparent 62% 72%, var(--roll-edge) 72% 79%, transparent 79%);
+  opacity: 0.8;
+  touch-action: none;
+}
+#grip:hover {
+  opacity: 1;
+}
+#sheet.rolled #grip,
+#sheet.rolling-up #grip {
+  display: none;
 }
