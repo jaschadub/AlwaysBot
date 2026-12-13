@@ -9,7 +9,7 @@ of them is used unless you choose it.
 
 | Part | Runs | Cloud option |
 |---|---|---|
-| Wake word (rustpotter) | On your machine, always | None |
+| Wake word (rustpotter-ng) | On your machine, always | None |
 | Speech recognition (whisper.cpp) | On your machine, built in | None |
 | Echo canceling for talking over the bot (WebRTC AEC3) | On your machine, built in | None |
 | The bot's voice | Kokoro in a local speech server, or Piper | Any OpenAI-style speech server you point it at |

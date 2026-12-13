@@ -256,6 +256,36 @@ impl Recorder {
         }
     }
 
+    /// Starts the recording with speech already under way: what the user
+    /// said right after the wake word, before this recorder existed. It
+    /// counts as speech from the start, and sets the user's level, so the
+    /// recording neither waits for speech to start nor mistakes the
+    /// talking for the room's noise.
+    pub fn begin_with_speech(&mut self, samples: &[f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        if let Some(voice) = self.voice.as_mut() {
+            voice.push(samples);
+        }
+        self.seen += samples.len();
+        self.samples.extend_from_slice(samples);
+        self.heard_speech = true;
+        self.speech_frames += 1;
+        self.since_voice = 0;
+        // The user's level from the loud part of what they said.
+        let mut levels: Vec<f32> = samples.chunks(1600).map(rms).collect();
+        levels.sort_by(f32::total_cmp);
+        let loud = levels[levels.len() * 3 / 4];
+        self.follow_speech(loud, samples.len());
+        // Quiet at its end still counts toward the pause.
+        self.quiet = samples
+            .rchunks(1600)
+            .take_while(|chunk| rms(chunk) < loud * PAUSE_UNDER_SPEECH * 2.0)
+            .map(<[f32]>::len)
+            .sum();
+    }
+
     /// Whether speech has started.
     pub fn heard_speech(&self) -> bool {
         self.heard_speech

@@ -89,9 +89,16 @@ impl Session<'_> {
                 CoreOutput::Effect(Effect::Chime) => {
                     if self.core.machine().may_speak() {
                         self.speech.play(chime());
-                        self.guard_samples = (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
+                        // Words said right after the wake word are kept.
+                        if !self.core.speech_started() {
+                            self.guard_samples =
+                                (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
+                        }
                     }
                 }
+                // The wake word check is the desktop face's; here the
+                // detector alone decides.
+                CoreOutput::CheckWake(_, id) => queue.extend(self.core.wake_checked(id, true)),
                 CoreOutput::Effect(Effect::StopSpeaking) => {
                     // The flush lets later audio, such as the chime, through.
                     self.speech.stop();
@@ -497,12 +504,24 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
     }
 
     let path = paths.wake_model(config);
-    wake::train(&phrase, &taken, &path)?;
+    let calibration = wake::train(&phrase, &taken, &path)?;
+    // Matches the settings slider, which moves in steps of 0.05.
+    let threshold = (calibration.threshold * 20.0).round() / 20.0;
+    let mut saved = Config::load(&paths.config())?;
+    saved.voice.wake_threshold = threshold;
+    saved.save(&paths.config())?;
     println!(
-        "Wake word saved to {}. Restart AlwaysBot, or press Save in its settings, to \
-         use it; `alwaysbot listen` tries it here.",
+        "Wake word saved to {}, with strictness {threshold:.2} picked from your \
+         recordings (voice.wake_threshold). Restart AlwaysBot, or press Save in its \
+         settings, to use it; `alwaysbot listen` tries it here.",
         path.display()
     );
+    if !calibration.separated {
+        println!(
+            "Your recordings sounded close to other sounds, so it may wake by accident. \
+             Recording again in a quieter spot usually helps."
+        );
+    }
     Ok(())
 }
 

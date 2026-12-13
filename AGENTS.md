@@ -40,10 +40,12 @@ cargo test --locked --workspace
 Run all three before every commit; CI runs the same commands. Build with
 `--locked` so the versions in `Cargo.lock` are the ones tested.
 
-rustpotter (the wake word engine) is built from `vendor/rustpotter`, not
-crates.io: its neural network models, which pull in candle 0.2 and with it
-old, vulnerable `zip` and `memmap2` releases, are behind a feature that is
-off. See `vendor/rustpotter/ALWAYSBOT.md` before changing it.
+The wake word engine is rustpotter-ng
+(github.com/jaschadub/rustpotter-ng), a maintained continuation of
+rustpotter without its neural network models. `crates/alwaysbot-audio`
+depends on it by git, pinned to a commit: to change the engine, push to
+that repository and move the `rev`. `alwaysbot wake bench` (with a set from
+`alwaysbot wake record`) compares wake word results before and after.
 
 ## Testing by hand
 
@@ -178,7 +180,17 @@ Check current model listings before changing the default; they move fast.
   a `.part` file; `voicesetup.rs`) and teaches the wake word
   (`Command::WakeRecord`/`WakeFinish`: the same recordings as the test,
   kept instead of recognized, then `wake::train` and a restart of the
-  engine).
+  engine). `wake::train` trims silence off the takes and calibrates the
+  threshold (rustpotter-ng `calibrate`), which is saved to `wake_threshold`.
+- The wake word (`wake.rs`) is compared only while earshot hears speech
+  (rustpotter-ng `set_voice_gate`). A hit goes to `VoiceCore` as
+  `CoreOutput::CheckWake`: the link transcribes the word on a thread and
+  `wakecheck::hears_wake_word` looks for the bot's name; `wake_checked`
+  wakes or drops it, and after `WAKE_CHECK_SECONDS` it wakes anyway.
+  Audio after the wake word (`WakeHeard::after`) seeds the recording
+  (`Recorder::begin_with_speech`) so the first word of the request is kept;
+  the chime guard is skipped once speech started. `check_wake_word = false`
+  turns the check off.
 - Interrupting: the state machine goes back to listening on the wake word or
   push-to-talk even while thinking or speaking, and on `TalkOver` (the user
   talking while the bot's voice plays, decided in `VoiceCore`). A front end

@@ -62,7 +62,7 @@ impl Level {
 }
 
 /// How a test ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Outcome {
     /// What the bot understood.
@@ -76,8 +76,13 @@ pub enum Outcome {
     Recorded { advice: String },
     /// One recording of the wake phrase was kept.
     Took { taken: usize, needed: usize },
-    /// The wake word was built and saved.
-    WakeSaved { phrase: String },
+    /// The wake word was built and saved, with the strictness picked for
+    /// it and whether the takes stood clearly apart from other sound.
+    WakeSaved {
+        phrase: String,
+        threshold: f32,
+        clear: bool,
+    },
 }
 
 impl Outcome {

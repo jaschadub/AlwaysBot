@@ -21,7 +21,7 @@ use crate::{
 
 /// Microphone audio ignored after the chime, so the bot does not record its
 /// own "I'm listening" sound.
-const CHIME_GUARD_SECONDS: f32 = 0.35;
+pub(crate) const CHIME_GUARD_SECONDS: f32 = 0.35;
 
 /// Microphone audio ignored when a follow-up window opens, so the last
 /// moment of the bot's own voice in the room does not start a recording.
@@ -215,6 +215,12 @@ pub enum VoiceInput {
     /// Audio from the microphone.
     Frame(Vec<f32>),
     Speech(SpeechEvent),
+    /// Speech recognition's verdict on a wake word (see
+    /// [`CoreOutput::CheckWake`]).
+    WakeChecked {
+        id: u64,
+        heard: bool,
+    },
 }
 
 /// An open microphone: dropping it closes the device.
@@ -289,6 +295,9 @@ pub struct VoiceLink {
     heard_language: Arc<Mutex<Option<String>>>,
     /// The language the voice speaks in now; `None` for the usual one.
     speaking_language: Option<String>,
+    /// The wake phrase and the bot's name, for checking a wake word.
+    wake_phrase: String,
+    bot_name: String,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -416,6 +425,8 @@ impl VoiceLink {
         );
         link.set_abilities(hands_free, voiced);
         link.core.set_voice_detector(true);
+        link.core
+            .set_wake_check(hands_free && voice.check_wake_word);
         link.set_recognize_ahead(true, voice.quick_finish);
 
         drop(inputs);
@@ -502,6 +513,8 @@ impl VoiceLink {
             recognized: Arc::new(Mutex::new(None)),
             heard_language: Arc::new(Mutex::new(None)),
             speaking_language: None,
+            wake_phrase: config.bot.wake_phrase(),
+            bot_name: config.bot.name.clone(),
         };
         (link, inputs_tx)
     }
@@ -687,9 +700,16 @@ impl VoiceLink {
                     self.cut_off();
                     if self.chimes() {
                         self.speech.play(chime());
-                        self.guard_samples = (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
+                        // The chime is not recorded, unless the user is
+                        // already talking: right after the wake word, the
+                        // first words would be lost.
+                        if !self.core.speech_started() {
+                            self.guard_samples =
+                                (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
+                        }
                     }
                 }
+                CoreOutput::CheckWake(word, id) => self.check_wake(word, id),
                 CoreOutput::Effect(Effect::StopSpeaking) => self.cut_off(),
                 CoreOutput::Effect(Effect::StartCapture | Effect::StopCapture) => {}
                 CoreOutput::Paused(samples, mark) => self.recognize_ahead(samples, mark),
@@ -744,6 +764,7 @@ impl VoiceLink {
                 outputs
             }
             VoiceInput::Speech(SpeechEvent::Failed(_)) => Vec::new(),
+            VoiceInput::WakeChecked { id, heard } => self.core.wake_checked(id, heard),
         };
         self.apply(outputs)
     }
@@ -833,6 +854,27 @@ impl VoiceLink {
         self.core
             .set_quick_pause(on.then_some(crate::core::QUICK_PAUSE_SECONDS));
         self.quick_finish = on && quick_finish;
+    }
+
+    /// Recognizes the wake word's audio on its own thread and tells the
+    /// core whether the bot's name is in it.
+    fn check_wake(&mut self, word: Vec<f32>, id: u64) {
+        let transcriber = Arc::clone(&self.transcriber);
+        let answer = self.inputs_tx.clone();
+        let (phrase, name) = (self.wake_phrase.clone(), self.bot_name.clone());
+        std::thread::spawn(move || {
+            let text = lock(&transcriber).transcribe(&crate::wakecheck::prepare(&word));
+            let heard = match &text {
+                Ok(text) => crate::wakecheck::hears_wake_word(text, &phrase, &name),
+                // Speech recognition failing must not make the bot deaf.
+                Err(_) => true,
+            };
+            if std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
+            {
+                eprintln!("wake word check heard {text:?}");
+            }
+            let _ = answer.send(VoiceInput::WakeChecked { id, heard });
+        });
     }
 
     /// Recognizes what was said up to a short pause, on its own thread, so

@@ -449,16 +449,31 @@ fn take_for_wake(takes: &mut Vec<Vec<f32>>, samples: Vec<f32>) -> mictest::Outco
     takes.push(samples);
     mictest::Outcome::Took {
         taken: takes.len(),
-        needed: alwaysbot_audio::wake::MIN_RECORDINGS,
+        needed: alwaysbot_audio::wake::SUGGESTED_RECORDINGS,
     }
 }
 
-/// Builds the wake word from the recordings and saves it where the bot
-/// looks for it.
+/// Builds the wake word from the recordings, saves it where the bot looks
+/// for it, and saves the strictness picked from the recordings.
 fn train_wake(paths: &Paths, config: &Config, takes: &[Vec<f32>]) -> mictest::Outcome {
     let phrase = config.bot.wake_phrase();
     match alwaysbot_audio::wake::train(&phrase, takes, &paths.wake_model(config)) {
-        Ok(()) => mictest::Outcome::WakeSaved { phrase },
+        Ok(calibration) => {
+            // The settings slider moves in steps of 0.05.
+            let threshold = (calibration.threshold * 20.0).round() / 20.0;
+            let saved = Config::load(&paths.config()).and_then(|mut next| {
+                next.voice.wake_threshold = threshold;
+                next.save(&paths.config())
+            });
+            if let Err(e) = saved {
+                eprintln!("The wake word strictness could not be saved: {e}");
+            }
+            mictest::Outcome::WakeSaved {
+                phrase,
+                threshold,
+                clear: calibration.separated,
+            }
+        }
         Err(e) => mictest::Outcome::Failed {
             error: format!("the wake word could not be built: {e}"),
         },
@@ -4374,7 +4389,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn the_wake_word_is_taught_from_three_recordings() {
+    async fn the_wake_word_can_be_taught_from_three_of_five_recordings() {
         let bench = bench();
         let (link, microphone, _synth) = link(&bench, "never recognized", Duration::ZERO);
         let brain = Scripted(&["Never asked."]);
@@ -4420,9 +4435,10 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(took, [(1, 3), (2, 3), (3, 3)], "{outcomes:?}");
+        // Five are asked for; three is enough to finish early.
+        assert_eq!(took, [(1, 5), (2, 5), (3, 5)], "{outcomes:?}");
         assert!(
-            matches!(outcomes.last(), Some(mictest::Outcome::WakeSaved { phrase }) if phrase.contains("hey")),
+            matches!(outcomes.last(), Some(mictest::Outcome::WakeSaved { phrase, .. }) if phrase.contains("hey")),
             "{outcomes:?}"
         );
         assert!(bench.paths.wake_model(&bench.config).exists());

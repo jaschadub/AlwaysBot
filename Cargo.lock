@@ -115,7 +115,7 @@ dependencies = [
  "earshot",
  "gag",
  "reqwest 0.12.28",
- "rustpotter",
+ "rustpotter-ng",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -4500,8 +4500,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "rustpotter"
-version = "3.0.2"
+name = "rustpotter-ng"
+version = "3.1.0"
+source = "git+https://github.com/jaschadub/rustpotter-ng?rev=d6f7dc98e7bd34cf84996d48e0e3cb26fc9f24c1#d6f7dc98e7bd34cf84996d48e0e3cb26fc9f24c1"
 dependencies = [
  "ciborium",
  "hound",
