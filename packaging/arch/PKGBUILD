@@ -20,14 +20,16 @@ depends=(
   'alsa-lib'
   'cairo'
   'dbus'
-  'gcc-libs'
   'gdk-pixbuf2'
   'glib2'
   'glibc'
   'gtk3'
+  'hicolor-icon-theme'
   # Loaded at run time for the tray icon.
   'libayatana-appindicator'
+  'libgcc'
   'libsoup3'
+  'libstdc++'
   'webkit2gtk-4.1'
 )
 makedepends=('cargo' 'clang' 'cmake' 'git')
