@@ -131,7 +131,17 @@ impl DirectBrain {
         let mut buffer: Vec<u8> = Vec::new();
         let mut bytes = response.bytes_stream();
         while let Some(chunk) = bytes.next().await {
-            let chunk = chunk.map_err(|e| BrainError::failed(&self.name, e))?;
+            let chunk = chunk.map_err(|e| {
+                // The model's server went away in the middle of the answer,
+                // as when the system ends it for want of memory.
+                BrainError::failed(
+                    &self.name,
+                    format!(
+                        "the model stopped answering partway ({e}); it may have run out of \
+                         memory, so try a smaller model"
+                    ),
+                )
+            })?;
             buffer.extend_from_slice(&chunk);
             while let Some(newline) = buffer.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = buffer.drain(..=newline).collect();

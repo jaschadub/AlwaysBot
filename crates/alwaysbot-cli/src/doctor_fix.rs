@@ -787,7 +787,7 @@ mod tests {
         assert!(without.fixes.is_empty());
         assert!(without.needs_you[0].contains("cargo install symbi"));
 
-        std::fs::create_dir_all(paths.symbiont()).unwrap();
+        private::create_folder(&paths.symbiont()).unwrap();
         std::fs::write(paths.symbiont().join("symbiont.toml"), "").unwrap();
         let plan = plan(&paths, &config, &[], &installed);
         assert_eq!(actions(&plan), [&Action::SymbiontTokens]);

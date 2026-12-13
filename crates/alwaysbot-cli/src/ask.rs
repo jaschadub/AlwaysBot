@@ -177,7 +177,7 @@ pub async fn decide(gate: &dyn Gatekeeper, settled: &Settled) -> String {
     match (settled.allow, gate.decide(&settled.id, settled.allow).await) {
         (true, Ok(())) => "allowed".to_string(),
         (false, Ok(())) => "turned down".to_string(),
-        (_, Err(e)) => format!("the answer did not reach the runtime: {e}"),
+        (_, Err(e)) => alwaysbot_brain::approvals::late_answer(&e),
     }
 }
 

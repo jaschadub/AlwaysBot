@@ -51,6 +51,17 @@ where
     .fuse()
 }
 
+/// Everything remembered about the user, as `alwaysbot memory show` lists it.
+fn known_list(paths: &Paths, memory: &Memory, config: &Config) -> Result<String> {
+    let mut list = alwaysbot_core::saved::overview(
+        memory,
+        &config.memory,
+        &paths.memory().display().to_string(),
+    )?;
+    list.push_str(&crate::trust::the_rest(memory, paths, config)?);
+    Ok(list)
+}
+
 /// Prints a reply in the terminal as it streams in, and what came with it
 /// once it is done. Write errors are ignored: there is nowhere to report
 /// them.
@@ -278,6 +289,14 @@ pub async fn interactive(
         if matches!(text, "/quit" | "/exit" | "/q") {
             break;
         }
+        if alwaysbot_core::commands::parse(text) == Some(alwaysbot_core::commands::Command::Known) {
+            // The terminal shows the list itself, as `memory show` does.
+            match known_list(paths, memory, config) {
+                Ok(list) => print!("{}", clean(&list)),
+                Err(e) => eprintln!("could not read what is remembered: {e}"),
+            }
+            continue;
+        }
         let current = config.with_live_changes(config_file);
         let brain = alwaysbot_brain::for_turn(brain, &config.brain, &current.brain);
         match say(brain.get(), memory, &current, &session, text, &mut asking).await {
@@ -288,8 +307,18 @@ pub async fn interactive(
     }
 
     let current = config.with_live_changes(config_file);
-    if let Err(e) = summarise_session(brain, memory, &current, &session, exchanges).await {
-        eprintln!("The session summary could not be saved: {e}");
+    if exchanges > 0 {
+        // A slow local model can take a while; say why the chat has not
+        // ended yet, and let Ctrl+C skip it.
+        println!("Saving a short summary of this chat… (Ctrl+C skips it)");
+    }
+    tokio::select! {
+        summary = summarise_session(brain, memory, &current, &session, exchanges) => {
+            if let Err(e) = summary {
+                eprintln!("The session summary could not be saved: {e}");
+            }
+        }
+        _ = tokio::signal::ctrl_c() => println!("Skipped the summary."),
     }
     Ok(())
 }
