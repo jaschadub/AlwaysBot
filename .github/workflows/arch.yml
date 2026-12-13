@@ -9,7 +9,7 @@ name: Arch Linux
 
 on:
   push:
-    branches: [main, ci/arch-linux]
+    branches: [main]
   pull_request:
   schedule:
     - cron: "23 7 * * 1"
