@@ -116,6 +116,20 @@ pub fn fit_below_centered(chat: Size, work_height: f64, face_height: f64) -> Siz
     Size::new(chat.width, chat.height.min(room.max(CHAT_MIN.height))).rounded()
 }
 
+/// GNOME's top bar, in logical pixels, with a little room to spare.
+const GNOME_TOP_BAR: f64 = 40.0;
+
+/// The work area's height without the desktop's panels, where the desktop
+/// gave the whole monitor (`gnome_whole`: GNOME on Wayland, which keeps its
+/// top bar to itself).
+pub fn without_panels(height: f64, gnome_whole: bool) -> f64 {
+    if gnome_whole {
+        (height - GNOME_TOP_BAR).max(0.0)
+    } else {
+        height
+    }
+}
+
 impl FaceSize {
     /// The window's size with only the face.
     pub fn face_window(&self) -> Size {
@@ -257,6 +271,12 @@ mod tests {
             clamp_chat(Size::new(f64::NAN, 500.4), None),
             Size::new(360.0, 500.0)
         );
+        // Wayland reports GNOME's whole 800 monitor: the top bar comes off,
+        // so the chat ends above the bottom (a face centered at 291 ends at
+        // 796).
+        let work = without_panels(800.0, true);
+        assert_eq!(fit_below_centered(CHAT, work, 250.0).height, 505.0);
+        assert_eq!(without_panels(800.0, false), 800.0);
     }
 
     #[test]
