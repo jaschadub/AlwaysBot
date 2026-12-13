@@ -92,7 +92,7 @@ bash install.sh             # --dry-run shows what it would do
 See [the install script](https://docs.alwaysbot.org/install/#install-script)
 for its options and the one-line form. Or install the package for your distribution yourself from the
 [latest release](https://github.com/jaschadub/AlwaysBot/releases) (signed;
-see [Install](https://docs.alwaysbot.org/install/) for .rpm, AppImage, checking signatures and
+see [Install](https://docs.alwaysbot.org/install/) for .rpm, Arch Linux, AppImage, checking signatures and
 building from source). On Ubuntu, with a local model from
 [Ollama](https://ollama.com):
 

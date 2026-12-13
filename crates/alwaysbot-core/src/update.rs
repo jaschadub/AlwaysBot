@@ -359,6 +359,8 @@ pub enum Install {
     Deb,
     /// From the .rpm package.
     Rpm,
+    /// From the Arch Linux package.
+    Pacman,
     /// Built from source, from the tarball, or not known.
     Other,
 }
@@ -369,6 +371,7 @@ impl Install {
             Install::AppImage(_) => "an AppImage",
             Install::Deb => "the .deb package",
             Install::Rpm => "the .rpm package",
+            Install::Pacman => "the Arch Linux package",
             Install::Other => "something other than a package",
         }
     }
@@ -395,6 +398,7 @@ pub fn choose_asset<'a>(release: &'a Release, install: &Install, arch: &str) -> 
             }
             Install::Deb => lower.ends_with(&format!("_{deb_arch}.deb")),
             Install::Rpm => lower.ends_with(&format!(".{rpm_arch}.rpm")),
+            Install::Pacman => lower.ends_with(&format!("-{rpm_arch}.pkg.tar.zst")),
             Install::Other => false,
         }
     };
@@ -427,6 +431,7 @@ pub fn install_command(install: &Install, file: &Path) -> Option<String> {
     match install {
         Install::Deb => Some(format!("sudo apt install {}", shell_quote(&local))),
         Install::Rpm => Some(format!("sudo dnf install {}", shell_quote(&local))),
+        Install::Pacman => Some(format!("sudo pacman -U {}", shell_quote(&local))),
         Install::AppImage(running) => Some(format!(
             "chmod +x {new} && mv {new} {old}",
             new = shell_quote(&path),
@@ -757,6 +762,8 @@ mod tests {
             "AlwaysBot_0.5.0-beta.1_amd64.AppImage",
             "AlwaysBot_0.5.0-beta.1_aarch64_EXPERIMENTAL-unsigned.dmg",
             "alwaysbot-0.5.0-beta.1-linux-x86_64.tar.gz",
+            "alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst.sigstore.json",
+            "alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst",
             "SHA256SUMS",
             "SHA256SUMS.sigstore.json",
         ]);
@@ -770,6 +777,10 @@ mod tests {
         assert_eq!(
             name(Install::Rpm).as_deref(),
             Some("AlwaysBot-0.5.0~beta.1-1.x86_64.rpm")
+        );
+        assert_eq!(
+            name(Install::Pacman).as_deref(),
+            Some("alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst")
         );
         assert_eq!(
             name(Install::AppImage("/opt/AlwaysBot.AppImage".into())).as_deref(),
@@ -793,6 +804,10 @@ mod tests {
         assert_eq!(
             install_command(&Install::Rpm, Path::new("x.rpm")).unwrap(),
             "sudo dnf install ./x.rpm"
+        );
+        assert_eq!(
+            install_command(&Install::Pacman, Path::new("x.pkg.tar.zst")).unwrap(),
+            "sudo pacman -U ./x.pkg.tar.zst"
         );
         let appimage = Install::AppImage("/home/sam/My Apps/AlwaysBot.AppImage".into());
         assert_eq!(

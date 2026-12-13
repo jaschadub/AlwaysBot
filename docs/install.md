@@ -8,8 +8,8 @@ or build it from source.
 
 `install.sh` does the steps on this page for you. It finds the newest
 release (betas included), picks the right file (the .deb on Debian and
-Ubuntu, the .rpm on Fedora and openSUSE, the AppImage on other
-distributions, the experimental .dmg on an Apple silicon Mac), checks it
+Ubuntu, the .rpm on Fedora and openSUSE, the Arch Linux package on Arch
+and its relatives, the AppImage on other distributions, the experimental .dmg on an Apple silicon Mac), checks it
 against the release's `SHA256SUMS` and, when
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
 installed, the signature on `SHA256SUMS` (see
@@ -54,7 +54,7 @@ one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-r
 | `--with-layer-shell` | Installs gtk-layer-shell without asking. |
 | `--no-ollama`, `--no-voice`, `--no-layer-shell` | Leaves that part out of the walk-through. |
 | `--release TAG` | Installs that release (such as `v0.4.0-beta.3`) instead of the newest. |
-| `--format FORMAT` | `deb`, `rpm`, `appimage` or `tarball` instead of the automatic pick (Linux). |
+| `--format FORMAT` | `deb`, `rpm`, `arch`, `appimage` or `tarball` instead of the automatic pick (Linux). |
 | `--require-signature` | Stops when cosign is not installed, instead of going on the checksum alone. |
 
 With no terminal to ask on (the one-line form inside another script),
@@ -84,6 +84,7 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 |---|---|
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
+| `alwaysbot-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its relatives (EndeavourOS, Manjaro). The same two programs, built on Arch. The version has no hyphen here (`0.4.0beta.3`). See [Arch Linux](#arch-linux). |
 | `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
 | `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). Run `alwaysbot launcher on` once to put AlwaysBot in the app menu. |
 
@@ -104,6 +105,37 @@ away again). It pulls in what the window and sound need, and recommends
 `libgtk-layer-shell0` for [pet mode](pet-mode.md) on Wayland.
 The desktop face is in your app launcher as AlwaysBot. Voice still needs
 its models, see [Voice](voice.md).
+
+### Arch Linux
+
+Releases after 0.4.0-beta.3 carry an Arch Linux package, built on Arch
+against its own libraries. Install it with pacman, which pulls in the
+libraries it needs:
+
+```sh
+sudo pacman -U ./alwaysbot-<version>-1-x86_64.pkg.tar.zst
+```
+
+The package is called `alwaysbot` (`sudo pacman -R alwaysbot` takes it
+away again). For [pet mode](pet-mode.md) on Wayland also install
+`gtk-layer-shell`; `pacman -Qi alwaysbot` lists the other optional
+helpers (Ollama, PipeWire, clipboard and screenshot tools, cosign). Update
+the system (`sudo pacman -Syu`) before installing if pacman cannot find a
+library. Arch's own `cosign` package checks the signature, as in
+[Checking a download](#checking-a-download).
+
+It is not in the AUR yet. To build the package yourself from a checkout
+of the repository (the same script the release uses):
+
+```sh
+sudo pacman -S --needed base-devel git rust clang cmake alsa-lib gtk3 webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
+packaging/arch/build-package.sh            # the package lands in target/arch/
+sudo pacman -U target/arch/alwaysbot-*.pkg.tar.zst
+```
+
+It builds from the last commit (uncommitted changes are left out) and runs
+the tests first; `packaging/arch/build-package.sh target/arch --nocheck`
+skips them.
 
 The speech recognition built into the packages needs a processor with AVX2
 (Intel since 2013, AMD since 2015). On an older one, build from source.
@@ -248,7 +280,8 @@ and no window. Open it for the version and a link to its release notes
 with **Look now** and **Download and verify**:
 
 1. It works out how AlwaysBot was installed: from an AppImage, the .deb
-   package (`dpkg -S`) or the .rpm package (`rpm -qf`). Built from source or
+   package (`dpkg -S`), the .rpm package (`rpm -qf`) or the Arch Linux
+   package (`pacman -Qo`). Built from source or
    from the tarball, it only shows the release page.
 2. It downloads the matching file into `~/Downloads`, with its
    `.sigstore.json` signature.
@@ -267,7 +300,8 @@ with **Look now** and **Download and verify**:
    sudo apt install /home/you/Downloads/AlwaysBot_0.4.1_amd64.deb
    ```
 
-   (`sudo dnf install …` for the .rpm; for an AppImage, `chmod +x` and a
+   (`sudo dnf install …` for the .rpm, `sudo pacman -U …` for the Arch
+   package; for an AppImage, `chmod +x` and a
    move over the old file.)
 
 From a terminal:
@@ -285,6 +319,7 @@ supported platform for now. The build needs ALSA headers, CMake and Clang:
 
 ```sh
 sudo apt install libasound2-dev cmake clang     # Debian/Ubuntu names
+# Arch: sudo pacman -S --needed base-devel rust alsa-lib cmake clang
 cargo install --locked --path crates/alwaysbot-cli
 
 alwaysbot init                 # name your bot, find a local model
@@ -309,8 +344,9 @@ cargo run --release -p alwaysbot-desktop
 ```
 
 The desktop face needs Rust 1.95 or newer and the WebKitGTK libraries above
-(Debian/Ubuntu names). For [pet mode](pet-mode.md) on Wayland also install
-`libgtk-layer-shell0`.
+(Debian/Ubuntu names; on Arch: `webkit2gtk-4.1 gtk3 libayatana-appindicator
+librsvg xdotool`). For [pet mode](pet-mode.md) on Wayland also install
+`libgtk-layer-shell0` (`gtk-layer-shell` on Arch).
 
 Only the packages put AlwaysBot in the app menu. For a build of your own,
 copy both programs somewhere on your `PATH` and add the entry:

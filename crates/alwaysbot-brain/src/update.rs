@@ -131,7 +131,8 @@ pub fn detect_install() -> Install {
 
 /// Works out how the running program was installed: started from an
 /// AppImage (`$APPIMAGE`), a file of the .deb package (`dpkg -S`), of the
-/// .rpm package (`rpm -qf`), or something else.
+/// .rpm package (`rpm -qf`), of the Arch Linux package (`pacman -Qo`), or
+/// something else.
 #[cfg(target_os = "linux")]
 pub fn detect_install() -> Install {
     if let Some(appimage) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty()) {
@@ -157,6 +158,9 @@ pub fn detect_install() -> Install {
     }
     if owned_by("rpm", "-qf") {
         return Install::Rpm;
+    }
+    if owned_by("pacman", "-Qo") {
+        return Install::Pacman;
     }
     Install::Other
 }

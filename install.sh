@@ -18,7 +18,8 @@
 #      with Apple silicon. Nothing else has a ready-built package yet.
 #   2. Asks GitHub which release is the newest, betas included, and picks
 #      the right file from it: the .deb on Debian/Ubuntu, the .rpm on
-#      Fedora/openSUSE, the AppImage anywhere else, the .dmg on a Mac.
+#      Fedora/openSUSE, the Arch Linux package on Arch and its relatives,
+#      the AppImage anywhere else, the .dmg on a Mac.
 #   3. Downloads that file and the release's SHA256SUMS into a temporary
 #      folder, and checks it:
 #        - the file's SHA-256 must match the line in SHA256SUMS, always;
@@ -79,7 +80,7 @@
 #                         Leave that part out of the walk-through.
 #       --release TAG     Install this release (for example v0.4.0-beta.3)
 #                         instead of the newest one.
-#       --format FORMAT   deb, rpm, appimage or tarball (Linux only), to
+#       --format FORMAT   deb, rpm, arch, appimage or tarball (Linux only), to
 #                         override the automatic pick.
 #       --require-signature
 #                         Stop when cosign is not installed, instead of
@@ -163,7 +164,7 @@ while [ $# -gt 0 ]; do
             shift
             ;;
         --format)
-            [ $# -ge 2 ] || { echo "--format needs deb, rpm, appimage or tarball" >&2; exit 2; }
+            [ $# -ge 2 ] || { echo "--format needs deb, rpm, arch, appimage or tarball" >&2; exit 2; }
             FORMAT="$2"
             shift
             ;;
@@ -288,38 +289,49 @@ have sha256sum || have shasum || die "sha256sum or shasum is needed to check the
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
-PKG=""   # the package manager we install with: apt, dnf, zypper or none
+PKG=""   # the package manager we install with: apt, dnf, zypper, pacman or none
+FORMAT_PICKED=0   # 1 when the format was picked here rather than with --format
 
 case "$OS" in
     Linux)
         [ "$ARCH" = x86_64 ] ||
             die "ready-built packages are for 64-bit x86 Linux only, and this is ${ARCH}. See https://docs.alwaysbot.org/install/#from-source to build it."
         # Pick the package format from the package manager this system
-        # uses. apt means a .deb; dnf or zypper mean an .rpm. Anything
-        # else gets the AppImage, which runs without installing.
+        # uses. apt means a .deb; dnf or zypper mean an .rpm; pacman means
+        # the Arch Linux package. Anything else gets the AppImage, which
+        # runs without installing.
         if have apt-get && have dpkg; then
             PKG=apt
         elif have dnf; then
             PKG=dnf
         elif have zypper; then
             PKG=zypper
+        elif have pacman; then
+            PKG=pacman
         else
             PKG=none
         fi
         if [ -z "$FORMAT" ]; then
+            FORMAT_PICKED=1
             case "$PKG" in
                 apt) FORMAT=deb ;;
                 dnf | zypper) FORMAT=rpm ;;
+                pacman) FORMAT=arch ;;
                 *) FORMAT=appimage ;;
             esac
         fi
         case "$FORMAT" in
             deb) [ "$PKG" = apt ] || die "--format deb needs apt (Debian, Ubuntu)." ;;
             rpm) [ "$PKG" = dnf ] || [ "$PKG" = zypper ] || die "--format rpm needs dnf or zypper." ;;
+            arch) [ "$PKG" = pacman ] || die "--format arch needs pacman (Arch Linux)." ;;
             appimage | tarball) ;;
-            *) die "unknown --format ${FORMAT}: use deb, rpm, appimage or tarball." ;;
+            *) die "unknown --format ${FORMAT}: use deb, rpm, arch, appimage or tarball." ;;
         esac
-        ok "Linux ${ARCH}, installing the ${FORMAT}"
+        if [ "$FORMAT" = arch ]; then
+            ok "Linux ${ARCH}, installing the Arch Linux package"
+        else
+            ok "Linux ${ARCH}, installing the ${FORMAT}"
+        fi
         ;;
     Darwin)
         [ "$ARCH" = arm64 ] ||
@@ -387,10 +399,22 @@ VERSION="${RELEASE#v}"
 case "$FORMAT" in
     deb) FILE="AlwaysBot_${VERSION}_amd64.deb" ;;
     rpm) FILE="AlwaysBot-${VERSION}-1.x86_64.rpm" ;;
+    # pacman versions have no hyphen: 0.4.0-beta.3 becomes 0.4.0beta.3.
+    arch) FILE="alwaysbot-${VERSION//-/}-1-x86_64.pkg.tar.zst" ;;
     appimage) FILE="AlwaysBot_${VERSION}_amd64.AppImage" ;;
     tarball) FILE="alwaysbot-${VERSION}-linux-x86_64.tar.gz" ;;
     dmg) FILE="AlwaysBot_${VERSION}_aarch64_EXPERIMENTAL-unsigned.dmg" ;;
 esac
+
+# Older releases have no Arch Linux package. When the script
+# picked it (no --format), take the AppImage from such a release instead.
+# This only asks whether the file is there, so a dry run does it too.
+if [ "$FORMAT" = arch ] && [ "$FORMAT_PICKED" = 1 ] &&
+    ! curl -fsSIL --proto '=https' -o /dev/null "${DOWNLOAD}/${RELEASE}/${FILE}" 2>/dev/null; then
+    warn "${RELEASE} has no Arch Linux package; installing the AppImage instead."
+    FORMAT=appimage
+    FILE="AlwaysBot_${VERSION}_amd64.AppImage"
+fi
 ok "${RELEASE}: ${FILE}"
 
 # ---------------------------------------------------------------------------
@@ -479,10 +503,20 @@ case "$FORMAT" in
                 zypper --non-interactive install --allow-unsigned-rpm "${WORK}/${FILE}"
         fi
         ;;
+    arch)
+        # pacman installs the libraries the package depends on from your
+        # configured repositories. The package carries no pacman signature
+        # (it was checked above with SHA256SUMS and cosign instead), and
+        # pacman's default setting accepts that for a local file. If a
+        # library cannot be found, update the system first
+        # (sudo pacman -Syu) and run the script again.
+        as_root "install the Arch Linux package with pacman" \
+            pacman -U --noconfirm "${WORK}/${FILE}"
+        ;;
     appimage)
         # No root needed: the AppImage is one file in your own bin folder.
         # It holds the desktop face only; the `alwaysbot` command line
-        # program comes with the .deb, .rpm or tarball.
+        # program comes with the .deb, .rpm, Arch package or tarball.
         run mkdir -p "$BIN_DIR"
         run install -m 755 "${WORK}/${FILE}" "${BIN_DIR}/AlwaysBot.AppImage"
         ALWAYSBOT=""
@@ -644,6 +678,7 @@ if [ "$OS" = Linux ] && [ "$PKG" != none ] &&
             apt) as_root "install libgtk-layer-shell0 with apt" apt-get install -y libgtk-layer-shell0 ;;
             dnf) as_root "install gtk-layer-shell with dnf" dnf install -y gtk-layer-shell ;;
             zypper) as_root "install gtk-layer-shell with zypper" zypper --non-interactive install gtk-layer-shell ;;
+            pacman) as_root "install gtk-layer-shell with pacman" pacman -S --needed --noconfirm gtk-layer-shell ;;
         esac
     fi
 fi
@@ -682,6 +717,7 @@ if wanted "$WITH_VOICE" "$WANT_VOICE" has_piper; then
                     apt) as_root "install pipx with apt" apt-get install -y pipx ;;
                     dnf) as_root "install pipx with dnf" dnf install -y pipx ;;
                     zypper) as_root "install python3-pipx with zypper" zypper --non-interactive install python3-pipx ;;
+                    pacman) as_root "install python-pipx with pacman" pacman -S --needed --noconfirm python-pipx ;;
                     brew) have brew && run brew install pipx ;;
                 esac
             fi
