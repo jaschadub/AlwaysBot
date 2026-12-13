@@ -70,6 +70,10 @@
       button.title = always
         ? `${label}: do not ask about this again (the settings can undo it)`
         : `${label}: just this time`;
+      // The press must not reach the page: on the face it shows the
+      // buttons under the head, which moves the card, and the release
+      // then lands beside the button and opens the chat instead.
+      button.addEventListener("pointerdown", (event) => event.stopPropagation());
       button.addEventListener("click", (event) => {
         event.stopPropagation();
         answer(allow, always);

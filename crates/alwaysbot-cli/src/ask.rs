@@ -22,8 +22,9 @@ use futures_util::{Stream, StreamExt};
 
 use crate::paths::Paths;
 
-/// How often held calls are looked for while a reply is on its way.
-pub const POLL: Duration = Duration::from_secs(1);
+/// How often held calls are looked for while a reply is on its way. Every
+/// look is a request symbi 3.0.0 logs, so not more often than this.
+pub const POLL: Duration = Duration::from_secs(2);
 
 /// What the rules need to know, read once when the front end starts.
 #[derive(Debug, Clone)]

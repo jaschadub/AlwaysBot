@@ -44,8 +44,9 @@ const TICK: Duration = Duration::from_millis(1000 / TICKS_PER_SECOND);
 /// How often do-not-disturb is read again, so a change made elsewhere shows.
 const DND_REFRESH_TICKS: u64 = 3 * TICKS_PER_SECOND;
 /// How often, while a reply is on its way, the engine looks for tool calls
-/// that wait for the user's answer.
-const HELD_POLL_TICKS: u64 = TICKS_PER_SECOND;
+/// that wait for the user's answer. Every look is a request symbi 3.0.0
+/// logs, so not more often than this.
+const HELD_POLL_TICKS: u64 = 2 * TICKS_PER_SECOND;
 
 /// How often the call watcher looks, and how long something has to look
 /// like a call before the bot mutes (a browser checking the microphone for
@@ -170,6 +171,8 @@ pub struct FaceView {
     pub voice: Option<VoiceFace>,
     /// The user chose text-only chat: no microphone, no spoken replies.
     pub text_only: bool,
+    /// The conversation is private: nothing new is saved.
+    pub private: bool,
     /// The user is on a call and the bot muted itself; names the program,
     /// such as "zoom".
     pub call: Option<String>,
@@ -1874,6 +1877,7 @@ pub async fn run(
                 voiced,
             }),
             text_only,
+            private: memory.private().unwrap_or(false),
             call: call.clone(),
             dance_to_music: media.music && config.bot.pet_music,
             watching_video: media.video && config.bot.pet_video,
@@ -3505,6 +3509,24 @@ mod tests {
         };
         assert_eq!(label, "2 notifications");
         assert_eq!(small, "while you were busy");
+    }
+
+    #[tokio::test]
+    async fn a_screenshot_without_a_taker_says_so_before_asking() {
+        crate::screen::TAKER_MISSING.with(|missing| missing.set(true));
+        let bench = bench();
+        let brain = Scripted(&["[sad] The brain should not be asked. "]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what is this error?".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        crate::screen::TAKER_MISSING.with(|missing| missing.set(false));
+        let chat = chat(&updates);
+        assert!(!chat.iter().any(|e| matches!(e, ChatEvent::Ask { .. })));
+        assert!(format!("{chat:?}").contains("gnome-screenshot"), "{chat:?}");
     }
 
     #[tokio::test]

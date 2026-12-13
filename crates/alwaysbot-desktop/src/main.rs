@@ -803,12 +803,49 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         window.show()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-        .title("AlwaysBot settings")
-        .inner_size(480.0, 700.0)
-        .min_inner_size(380.0, 420.0)
-        .build()?;
+    let window =
+        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
+            .title("AlwaysBot settings")
+            .inner_size(480.0, 700.0)
+            .min_inner_size(380.0, 420.0)
+            .build()?;
+    // Closing with changes not saved asks first, in the window, instead of
+    // dropping them without a word.
+    let handle = app.clone();
+    window.on_window_event(move |event| {
+        if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let unsaved = handle.state::<SettingsUnsaved>();
+            if unsaved.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                api.prevent_close();
+                let _ = handle.emit_to("settings", "close-asked", ());
+            }
+        }
+    });
     Ok(())
+}
+
+/// The settings window has changes that are not saved. Asked about once:
+/// a second close goes through.
+#[derive(Default)]
+struct SettingsUnsaved(std::sync::atomic::AtomicBool);
+
+/// The settings window tells whether it holds unsaved changes.
+#[tauri::command]
+fn settings_unsaved(unsaved: State<'_, SettingsUnsaved>, changed: bool) {
+    unsaved
+        .0
+        .store(changed, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Closes the settings window, unsaved changes and all.
+#[tauri::command]
+fn close_settings(app: AppHandle) {
+    app.state::<SettingsUnsaved>()
+        .0
+        .store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window("settings") {
+        let _ = window.close();
+    }
 }
 
 /// Whether the welcome window was opened because this is the first start.
@@ -937,6 +974,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
             let _ = window.show();
         }
         remember(false);
+        tray_pet_label(app, false);
         let _ = app.emit("pet-mode", false);
         return;
     }
@@ -957,6 +995,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         // A pet that cannot appear must not hide the face on the next
         // start either.
         forget(false);
+        tray_pet_label(&handle, false);
         let _ = handle.emit("pet-mode", false);
         let text = pet_unavailable_note(&reason);
         eprintln!("{text}");
@@ -971,6 +1010,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
             let _ = window.hide();
         }
         remember(true);
+        tray_pet_label(&handle, true);
         let _ = handle.emit("pet-mode", true);
     };
     *app.state::<PetMode>()
@@ -1036,6 +1076,20 @@ struct TrayState {
     status: std::sync::Mutex<icon::Status>,
     mute: MenuItem<tauri::Wry>,
     dnd: MenuItem<tauri::Wry>,
+    private: MenuItem<tauri::Wry>,
+    text_only: MenuItem<tauri::Wry>,
+    pet: MenuItem<tauri::Wry>,
+}
+
+/// The tray's pet item says which way it switches now.
+fn tray_pet_label(app: &AppHandle, pet_on: bool) {
+    if let Some(state) = app.try_state::<TrayState>() {
+        let _ = state.pet.set_text(if pet_on {
+            "Switch back to the face"
+        } else {
+            "Switch to pet mode"
+        });
+    }
 }
 
 /// Draws the tray icon for a look, with the status it shows now.
@@ -1073,6 +1127,16 @@ fn tray_follow(app: &AppHandle, view: &engine::FaceView) {
     } else {
         "Turn do not disturb on"
     });
+    let _ = state.private.set_text(if view.private {
+        "End the private conversation"
+    } else {
+        "Start a private conversation"
+    });
+    let _ = state.text_only.set_text(if view.text_only {
+        "Turn text-only chat off"
+    } else {
+        "Turn text-only chat on"
+    });
     {
         let mut status = state.status.lock().unwrap_or_else(|e| e.into_inner());
         if *status == now {
@@ -1104,18 +1168,18 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let private = MenuItem::with_id(
         app,
         "private",
-        "Private conversation on/off",
+        "Start a private conversation",
         true,
         None::<&str>,
     )?;
     let text_only = MenuItem::with_id(
         app,
         "text_only",
-        "Text-only chat on/off",
+        "Turn text-only chat on",
         true,
         None::<&str>,
     )?;
-    let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
+    let pet = MenuItem::with_id(app, "pet", "Switch to pet mode", true, None::<&str>)?;
     let screen = MenuItem::with_id(
         app,
         "ask_screen",
@@ -1172,6 +1236,9 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         status: std::sync::Mutex::new(icon::Status::default()),
         mute,
         dnd,
+        private,
+        text_only,
+        pet,
     });
     Ok(())
 }
@@ -1418,6 +1485,7 @@ fn main() {
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
+            app.manage(SettingsUnsaved::default());
             app.manage(voicesetup::Downloading::default());
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
@@ -1536,6 +1604,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             send,
+            settings_unsaved,
+            close_settings,
             standing_answers,
             forget_standing,
             caught,

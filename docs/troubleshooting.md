@@ -173,10 +173,18 @@ If an older version left the face hidden after pet mode failed, run
 
 ## No tray icon on GNOME
 
-Stock GNOME shows no tray icons. Install and turn on the AppIndicator
-extension (`sudo apt install gnome-shell-extension-appindicator`, enable it in
-Extensions, log in again). Without it, `alwaysbot-desktop --show`,
-`--toggle-pet` and `--quit` do what the tray menu does.
+Stock GNOME shows no tray icons. The AppIndicator extension adds them:
+
+1. Install it. On Debian, also install the Extensions app:
+   `sudo apt install gnome-shell-extension-appindicator gnome-shell-extension-prefs`
+   (Ubuntu already has the extension turned on).
+2. Log out and back in. GNOME on Wayland only finds a new extension at login.
+3. Turn it on in Extensions, where Debian lists it as "Ubuntu AppIndicators"
+   (elsewhere "AppIndicator and KStatusNotifierItem Support"), or run
+   `gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com`.
+
+Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit` do what
+the tray menu does.
 
 ## "AlwaysBot is already running"
 

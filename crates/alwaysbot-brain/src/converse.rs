@@ -354,7 +354,7 @@ pub async fn take_turn_full(
                     if matches!(event, ReplyEvent::Sentence(_)) {
                         alwaysbot_core::timing::first_sentence();
                     }
-                    if matches!(&event, ReplyEvent::Card(card) if card.icon.needs_a_lookup()) {
+                    if matches!(&event, ReplyEvent::Card(card) if card.needs_a_lookup()) {
                         held_cards.push(event);
                         continue;
                     }

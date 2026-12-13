@@ -1411,3 +1411,16 @@ textarea:focus-visible {
 :root[data-theme="light"] .gear .cushion {
   fill: var(--accent);
 }
+
+/* The microphone button: a microphone, struck through while it is off. */
+.mic-icon {
+  vertical-align: -0.125em;
+}
+
+.mic-slash {
+  display: none;
+}
+
+#mute[aria-pressed="true"] .mic-slash {
+  display: inline;
+}

@@ -19,7 +19,11 @@ pub async fn choose_local_model(config: &mut Config, interactive: bool) -> Resul
         discover::ollama_installed(),
         discover::total_memory(),
     );
-    config.brain.kind = BrainKind::Direct;
+    // The Symbiont brain keeps its kind: it hands this model to the
+    // runtime (`symbiont init`).
+    if config.brain.kind != BrainKind::Symbiont {
+        config.brain.kind = BrainKind::Direct;
+    }
     let pick = match step {
         NextStep::Use(best) => {
             if interactive {

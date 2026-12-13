@@ -151,11 +151,7 @@ impl SymbiontBrain {
             return Err(BrainError::failed(NAME, format!("{status}: {hint}")));
         }
         if !status.is_success() {
-            let detail = ["error", "message", "status"]
-                .iter()
-                .find_map(|key| body[key].as_str())
-                .map(str::to_string)
-                .unwrap_or_else(|| text.chars().take(300).collect());
+            let detail = failure_detail(&body, &text);
             return Err(BrainError::failed(NAME, format!("{status}: {detail}")));
         }
 
@@ -172,6 +168,58 @@ impl SymbiontBrain {
             )),
         }
     }
+}
+
+/// Why the runtime did not answer, in words: its own error, else why its
+/// reasoning stopped, with what to do where that is known. A bare "failed"
+/// tells the user nothing.
+fn failure_detail(body: &Value, text: &str) -> String {
+    let said = ["error", "message"]
+        .iter()
+        .find_map(|key| body[key].as_str())
+        .map(str::to_string);
+    let stopped = &body["termination_reason"];
+    let why = said.or_else(|| match stopped {
+        Value::String(reason) => Some(
+            match reason.as_str() {
+                "MaxIterations" => "it took too many steps and gave up",
+                "MaxTokens" => "it ran out of its token budget",
+                "Timeout" => "the model took too long to answer",
+                "UnconfirmedEffects" => "a tool's outcome could not be confirmed",
+                other => other,
+            }
+            .to_string(),
+        ),
+        Value::Object(_) => stopped["Error"]["message"]
+            .as_str()
+            .or_else(|| stopped["PolicyDenial"]["reason"].as_str())
+            .map(str::to_string),
+        _ => None,
+    });
+    let Some(why) = why.filter(|w| !w.trim().is_empty()) else {
+        let start: String = text.chars().take(300).collect();
+        return if start.trim().is_empty() || body["status"].as_str() == Some("failed") {
+            "the runtime could not answer; `alwaysbot doctor` checks its model and \
+             symbiont.log in AlwaysBot's folder shows why"
+                .to_string()
+        } else {
+            start
+        };
+    };
+    let model = body["model"].as_str().unwrap_or_default();
+    let lower = why.to_lowercase();
+    if lower.contains("not found") && (lower.contains("model") || !model.is_empty()) {
+        let which = if model.is_empty() {
+            "Symbiont's model".to_string()
+        } else {
+            format!("Symbiont's model {model}")
+        };
+        return format!(
+            "{which} is not installed ({why}); `alwaysbot doctor` says how to get it or \
+             pick another"
+        );
+    }
+    why
 }
 
 /// What the runtime answered: the reply, whether it looked something up on
@@ -533,6 +581,24 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("policy denied"));
+    }
+
+    #[test]
+    fn says_why_the_runtime_failed() {
+        let missing = json!({
+            "status": "failed",
+            "model": "gemma4:e4b",
+            "termination_reason": {"Error": {"message": "model 'gemma4:e4b' not found"}},
+        });
+        let said = failure_detail(&missing, &missing.to_string());
+        assert!(said.contains("gemma4:e4b is not installed"), "{said}");
+        assert!(said.contains("alwaysbot doctor"));
+        let slow = json!({"status": "failed", "termination_reason": "Timeout"});
+        assert!(failure_detail(&slow, "").contains("too long"));
+        let bare = json!({"status": "failed"});
+        let said = failure_detail(&bare, &bare.to_string());
+        assert!(said.contains("alwaysbot doctor"), "{said}");
+        assert!(!said.starts_with("failed"));
     }
 
     #[tokio::test]

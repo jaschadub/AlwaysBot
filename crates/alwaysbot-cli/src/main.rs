@@ -750,6 +750,10 @@ async fn init(
     println!("Settings are in {}", paths.config().display());
     if config.brain.kind == BrainKind::Symbiont && !paths.symbiont().join("symbiont.toml").exists()
     {
+        // A model still to download comes first: the runtime answers with it.
+        for line in &todo {
+            println!("{line}");
+        }
         match Readiness::here().steps() {
             Some(steps) => println!("Next: {steps}, then `alwaysbot doctor`."),
             None => println!(
@@ -779,9 +783,11 @@ async fn init(
 
 /// Whether `init` looks for a local model: on a first setup of the `direct`
 /// brain, whether or not `--brain direct` named it, so both ways end with
-/// the same model and say which. Other brains are left alone.
+/// the same model and say which. The Symbiont brain too: `symbiont init`
+/// hands that model to the runtime, so it must be one that is installed.
+/// Other brains are left alone.
 fn looks_for_model(first_setup: bool, brain: Option<BrainKind>) -> bool {
-    first_setup && brain.is_none_or(|kind| kind == BrainKind::Direct)
+    first_setup && brain.is_none_or(|kind| matches!(kind, BrainKind::Direct | BrainKind::Symbiont))
 }
 
 /// Refuses the Symbiont brain, as the main brain or the fallback, where
@@ -2353,7 +2359,7 @@ mod tests {
         assert!(looks_for_model(true, None));
         assert!(looks_for_model(true, Some(BrainKind::Direct)));
         assert!(!looks_for_model(true, Some(BrainKind::ClaudeCode)));
-        assert!(!looks_for_model(true, Some(BrainKind::Symbiont)));
+        assert!(looks_for_model(true, Some(BrainKind::Symbiont)));
         assert!(!looks_for_model(false, None));
         assert!(!looks_for_model(false, Some(BrainKind::Direct)));
     }

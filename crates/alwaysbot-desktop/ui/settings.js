@@ -913,7 +913,40 @@
     for (const key of Object.values(AGENTS)) fillModels(key, choices[`${key}_models`]);
     showValues(page.settings);
     loaded = page.settings;
+    markSaved();
   }
+
+  // Closing with changes not saved asks first (the window's close button
+  // checks with Rust, which asks here once).
+  let savedAs = null;
+  let closeAfterSave = false;
+  const unsavedBar = byId("unsaved");
+  function changed() {
+    return savedAs !== null && JSON.stringify(read()) !== savedAs;
+  }
+  function tellUnsaved() {
+    invoke("settings_unsaved", { changed: changed() }).catch(() => {});
+  }
+  function markSaved() {
+    savedAs = JSON.stringify(read());
+    unsavedBar.hidden = true;
+    tellUnsaved();
+  }
+  listen("close-asked", () => {
+    unsavedBar.hidden = false;
+    unsavedBar.scrollIntoView({ block: "nearest" });
+    byId("unsaved_keep").focus();
+  });
+  byId("unsaved_save").addEventListener("click", () => {
+    closeAfterSave = true;
+  });
+  byId("unsaved_discard").addEventListener("click", () => {
+    invoke("close_settings").catch(() => {});
+  });
+  byId("unsaved_keep").addEventListener("click", () => {
+    unsavedBar.hidden = true;
+    tellUnsaved();
+  });
 
   // What the window was last filled with from the saved configuration.
   // Saving sends it along, so only what was changed here is written.
@@ -1012,6 +1045,8 @@
   byId("follow_up").addEventListener("change", showFollowUp);
   activity.addEventListener("input", showActivity);
   form.addEventListener("input", () => say(""));
+  form.addEventListener("input", tellUnsaved);
+  form.addEventListener("change", tellUnsaved);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1020,11 +1055,14 @@
       const switched = await invoke("save_settings", { settings: read(), loaded });
       window.alwaysbotPreviewing = false;
       await refresh();
+      markSaved();
       say(switched ? "Saved. Restart AlwaysBot (or your own Symbiont) for the new permissions." : "Saved.");
+      if (closeAfterSave) invoke("close_settings").catch(() => {});
     } catch (error) {
       say(`Not saved: ${error}`, true);
     } finally {
       save.disabled = false;
+      closeAfterSave = false;
     }
   });
 

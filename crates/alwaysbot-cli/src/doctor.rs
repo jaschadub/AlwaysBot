@@ -435,11 +435,14 @@ async fn check_runtime_model(report: &mut Report, symbiont_dir: &Path) {
         ));
         return;
     }
-    report.ok(&format!(
+    // Said to be fine only once it is known to be there, so the report
+    // never calls the same model both ok and a problem.
+    let answers = format!(
         "Symbiont answers with {} at {}",
         model.model, model.base_url
-    ));
+    );
     if Reach::of_url(&model.base_url) != Reach::ThisComputer {
+        report.ok(&answers);
         return;
     }
     if let Some(url) = symbiont_env::embedding_url(symbiont_dir)
@@ -452,8 +455,8 @@ async fn check_runtime_model(report: &mut Report, symbiont_dir: &Path) {
     }
     if !listening(&model.base_url) {
         report.problem(&format!(
-            "nothing is listening at {}, where Symbiont's model should be",
-            model.base_url
+            "nothing is listening at {}, where Symbiont's model {} should be",
+            model.base_url, model.model
         ));
         return;
     }
@@ -473,7 +476,10 @@ async fn check_runtime_model(report: &mut Report, symbiont_dir: &Path) {
                 &format!("{} in its .env", model.provider.model),
             ));
         }
-        ModelStatus::Available | ModelStatus::Unknown(_) => {}
+        ModelStatus::Available => report.ok(&answers),
+        ModelStatus::Unknown(why) => report.note(&format!(
+            "{answers}, but could not check that the model is there ({why})"
+        )),
     }
 }
 
