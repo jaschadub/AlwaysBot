@@ -18,6 +18,7 @@ window underneath.
 | To | Do |
 |---|---|
 | Chat | Start typing, double-click the face, or press the speech-bubble button. Esc closes the chat or stops a slow reply. |
+| Write more than one line | Shift+Enter starts a new line; Enter sends. The message box grows with the text, up to six lines, and the pet's chat works the same. |
 | Talk | Say its name, or press the microphone button (once [voice](voice.md) is set up) |
 | Turn on do-not-disturb | The moon button |
 | Hide it | The dash button; the tray icon brings it back |

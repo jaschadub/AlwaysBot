@@ -492,7 +492,8 @@ body {
 }
 button:focus-visible,
 .link:focus-visible,
-input:focus-visible {
+input:focus-visible,
+textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -707,6 +708,7 @@ input:focus-visible {
 #form {
   flex: none;
   display: flex;
+  align-items: flex-end;
   gap: 6px;
 }
 /* The chat commands, shown while a message starts with "/" (slash.js). */
@@ -745,19 +747,28 @@ input:focus-visible {
   line-height: 1.3;
 }
 
+/* A box that grows to a few lines as the message does (grow.js), taking
+   its room from the log above it. */
 #input {
   flex: 1;
   min-width: 0;
+  box-sizing: border-box;
+  margin: 0;
+  resize: none;
+  overflow-y: hidden;
   padding: 8px 10px;
   border: 1px solid #343846;
   border-radius: 10px;
   background: #14161c;
   color: var(--text);
   font: inherit;
+  line-height: 1.35;
 }
 #settings,
 #trust {
   flex: none;
+  /* As tall as the box on one line, staying at the bottom as it grows. */
+  height: var(--input-line, 38px);
   width: 36px;
   padding: 0;
   border: 1px solid #343846;
@@ -772,7 +783,8 @@ input:focus-visible {
   color: var(--text);
 }
 #send {
-  padding: 8px 12px;
+  height: var(--input-line, auto);
+  padding: 0 12px;
   border: 0;
   border-radius: 10px;
   background: var(--accent);

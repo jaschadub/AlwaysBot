@@ -389,6 +389,8 @@
   });
 
   window.attachSlashCommands({ input, form, list: document.getElementById("suggest"), invoke });
+  // After the "/" list, so it sees Enter first.
+  window.attachGrowingInput({ input, form });
 
   let wasComposing = false;
   input.addEventListener("input", () => {
