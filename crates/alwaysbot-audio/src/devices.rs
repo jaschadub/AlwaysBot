@@ -172,8 +172,12 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 /// entry: the server holds the cards, and which one is used is chosen in
 /// the desktop's sound settings.
 pub fn list() -> Devices {
-    #[cfg(any(target_os = "macos", windows))]
+    #[cfg(target_os = "macos")]
     let devices = named_list();
+    // WASAPI asks COM, whose state belongs to the calling thread. A thread
+    // of its own starts it fresh, whatever the caller's thread did before.
+    #[cfg(windows)]
+    let devices = std::thread::spawn(named_list).join().unwrap_or_default();
     #[cfg(not(any(target_os = "macos", windows)))]
     let devices = alsa_list();
     devices
