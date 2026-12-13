@@ -622,6 +622,15 @@ pub use crate::speech::chime;
 mod tests {
     use super::*;
 
+    /// Asks the real sound system, whatever this machine has.
+    #[test]
+    fn listing_the_devices_on_this_machine_works() {
+        let found = list();
+        for device in found.inputs.iter().chain(&found.outputs) {
+            assert!(!device.label.is_empty());
+        }
+    }
+
     #[test]
     fn card_names_are_recognised() {
         assert!(is_card_name("plughw:CARD=B101,DEV=0"));
