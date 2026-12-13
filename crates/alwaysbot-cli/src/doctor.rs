@@ -259,6 +259,21 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
             }
             if listening(&symbiont.url) {
                 report.ok(&format!("Symbiont is listening at {}", symbiont.url));
+                let webhook = format!(
+                    "{}/{}",
+                    symbiont.url.trim_end_matches('/'),
+                    symbiont.path.trim_start_matches('/')
+                );
+                let token =
+                    symbiont_env::lookup_in(symbiont_dir, &symbiont.token_env, &symbiont.token_env);
+                if runtime::token_accepted(&webhook, token.as_deref()).await == Some(false) {
+                    report.problem(&format!(
+                        "Symbiont refuses the token in {}, so every message fails; restart \
+                         the runtime with `alwaysbot symbiont up`, which hands it the token \
+                         the way the installed symbi reads it",
+                        symbiont.token_env
+                    ));
+                }
             } else {
                 report.problem(&format!(
                     "nothing is listening at {}; start the runtime with `alwaysbot symbiont up`",
