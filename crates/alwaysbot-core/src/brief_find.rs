@@ -177,7 +177,16 @@ fn mail_folders(home: &Path, env: &dyn Fn(&str) -> Option<String>, found: &mut V
     for place in MAIL_PLACES {
         inboxes_at(&home.join(place), &mut inboxes);
     }
-    for inbox in inboxes.into_iter().take(10) {
+    // On a case-insensitive disk (the Mac's usual one) ~/Mail and ~/mail
+    // are one folder: offer it once.
+    let mut seen = BTreeSet::new();
+    let inboxes = inboxes
+        .into_iter()
+        .filter(|inbox| match same_file_key(inbox) {
+            Some(key) => seen.insert(key),
+            None => true,
+        });
+    for inbox in inboxes.take(10) {
         let unread = maildir::unread(&inbox, 0).map(|m| m.unread).unwrap_or(0);
         found.push(Suggestion {
             part: "mail",
@@ -187,6 +196,18 @@ fn mail_folders(home: &Path, env: &dyn Fn(&str) -> Option<String>, found: &mut V
             label: format!("{} ({unread} unread)", tilde_in(home, &inbox)),
         });
     }
+}
+
+/// What makes two paths the same folder, where the system can say.
+#[cfg(unix)]
+fn same_file_key(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn same_file_key(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok()
 }
 
 /// `path` with `home` shown as `~`.
@@ -399,6 +420,20 @@ mod tests {
         assert!(suggestions(home, &|_| None, &|_| false)
             .iter()
             .all(|s| s.from != "notmuch"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_folder_reached_by_two_names_is_offered_once() {
+        // As ~/Mail and ~/mail are on a Mac's case-insensitive disk; a link
+        // under another name stands in, since on a Mac ~/mail is ~/Mail.
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        maildir(&home.join("Mail/work/INBOX"));
+        std::os::unix::fs::symlink(home.join("Mail"), home.join("Maildir")).unwrap();
+        let found = suggestions(home, &|_| None, &|_| false);
+        let labels: Vec<&str> = found.iter().map(|s| s.label.as_str()).collect();
+        assert_eq!(labels, ["~/Mail/work/INBOX (0 unread)"]);
     }
 
     #[test]
