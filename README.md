@@ -68,11 +68,11 @@ anywhere.
 </p>
 <p align="center"><sub>The three characters that come with it, dancing. <a href="https://docs.alwaysbot.org/pet-mode/#characters">Pick one, or make your own</a>.</sub></p>
 
-> **Status: beta (0.4.0-beta.3), for Linux and Mac (the Mac app is experimental).** Text chat, the brains,
+> **Status: release candidate (0.4.0-rc.1), for Linux and Mac (the Mac app is experimental).** Text chat, the brains,
 > memory, do-not-disturb, the desktop face and pet mode work today. Voice
 > and talking over the bot are newer and still being tried on more hardware,
 > especially on Wayland, so expect rough edges and please report them.
-> What 0.4.0-beta.3 brought is listed in the [roadmap](https://docs.alwaysbot.org/roadmap/#new-in-040-beta3).
+> What 0.4.0-rc.1 brought is listed in the [roadmap](https://docs.alwaysbot.org/roadmap/#new-in-040-rc1).
 
 ## Quick start
 
@@ -97,7 +97,7 @@ building from source). On Ubuntu, with a local model from
 [Ollama](https://ollama.com):
 
 ```sh
-sudo apt install ./AlwaysBot_0.4.0-beta.3_amd64.deb
+sudo apt install ./AlwaysBot_0.4.0-rc.1_amd64.deb
 ```
 
 Open AlwaysBot from your app launcher. On the first start it looks for
@@ -158,7 +158,7 @@ with search (the same pages are in `docs/` in this repository):
 | [Troubleshooting](https://docs.alwaysbot.org/troubleshooting/) | When it is silent, slow or deaf |
 | [Development](https://docs.alwaysbot.org/development/) | Building, checks and crates |
 | [Contributing](https://docs.alwaysbot.org/contributing/) | Bug reports, pull requests, characters |
-| [Roadmap](https://docs.alwaysbot.org/roadmap/) | What is new in 0.4.0-beta.3, and what is planned |
+| [Roadmap](https://docs.alwaysbot.org/roadmap/) | What is new in 0.4.0-rc.1, and what is planned |
 
 ## How it fits together
 

@@ -16,12 +16,55 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it comes with 0.4.0-beta.3. What is left is trying it end
+Every step of it comes with 0.4.0-rc.1. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
+
+## New in 0.4.0-rc.1
+
+These come with 0.4.0-rc.1, on top of 0.4.0-beta.3 below.
+
+**Installing**
+
+- A one-line [install script](install.md#install-script) that picks the
+  right package, checks it, and offers the optional parts.
+- An [Arch Linux package](install.md#arch-linux), built on Arch, and
+  `alwaysbot launcher on` to put a tarball or source build in the app menu.
+
+**Voice**
+
+- A new wake word engine: it listens for the name only while someone
+  speaks, picks its own threshold from your teaching takes, and checks the
+  name with speech recognition before waking. The first word after the
+  wake word is kept ([How the wake word works](voice.md#how-the-wake-word-works)).
+- The system's own voice (`say` on a Mac, `espeak-ng` on Linux) when no
+  speech server or Piper can speak, so the bot talks out of the box.
+
+**The brief and answers**
+
+- Calendar and mail for the [morning brief](brief.md#calendar-and-mail)
+  without an MCP server: calendar files, a private iCal link, a Maildir,
+  notmuch or IMAP, read only.
+- Answers in your [measurement units](configuration.md#measurement-units).
+
+**Chat and the face**
+
+- Nine more [chat commands](desktop.md#chat-commands), such as `/dnd`,
+  `/remind`, `/character` and `/brief`.
+- A message box that grows to several lines, and colored code with a Copy
+  button on the Info Sheet.
+- On stock GNOME, a **Restart as a pet** button on the face
+  ([Pet mode](pet-mode.md#turning-it-on)), and fixes that keep the chat
+  on screen there.
+
+**Mac**
+
+- Hints no longer point at Symbiont on a Mac, MCP tools for the brief work
+  without it, and macOS asks for the microphone
+  ([Mac notes](macos.md)).
 
 ## New in 0.4.0-beta.3
 
-These come with 0.4.0-beta.3, the first release with the Mac app built
+These came with 0.4.0-beta.3, the first release with the Mac app built
 from main.
 
 **Everyday jobs**
@@ -221,8 +264,10 @@ Google's Workspace AI Tools Addendum requires, from
 February 1, 2027, that tools driven by an AI model reach Workspace data
 through Google's own MCP servers or its command line tool, and gog's
 maintainers say gog cannot be maintained under those rules. So gog is not
-used. A calendar or mail app on this computer that offers an MCP server
-can be used today through `alwaysbot mcp`
+used. The morning brief reads calendar files, a private iCal link, a
+Maildir, notmuch or IMAP by itself ([Calendar and mail](brief.md#calendar-and-mail)),
+and a calendar or mail app on this computer that offers an MCP server
+can be used through `alwaysbot mcp`
 ([Programs on your computer, through MCP](tools.md#programs-on-your-computer-through-mcp)).
 The plan as it was first written: a later, opt-in ability to answer "what's on my
 calendar tomorrow?" or "any mail from the landlord?" for a Google account,
