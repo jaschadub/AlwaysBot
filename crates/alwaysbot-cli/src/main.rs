@@ -208,6 +208,13 @@ enum Command {
         #[arg(value_parser = ["on", "off", "status"])]
         state: Option<String>,
     },
+    /// Put AlwaysBot in the desktop's app menu, for a copy no package
+    /// installed (a release tarball or your own build). Without on or off,
+    /// says whether it is there
+    Launcher {
+        #[arg(value_parser = ["on", "off", "status"])]
+        state: Option<String>,
+    },
     /// Do not disturb: no wake word, no talking
     Dnd {
         #[command(subcommand)]
@@ -823,6 +830,69 @@ fn desktop_program() -> Result<PathBuf> {
     }
 }
 
+/// The icon the app menu shows for AlwaysBot.
+const MENU_ICON: &[u8] = include_bytes!("../../alwaysbot-desktop/icons/128x128.png");
+
+fn launcher(state: Option<&str>) -> Result<()> {
+    use alwaysbot_core::launcher;
+    if !cfg!(target_os = "linux") {
+        bail!("the app menu entry is for Linux; on a Mac, AlwaysBot.app is in Applications");
+    }
+    let data_home = launcher::data_home()
+        .context("neither XDG_DATA_HOME nor HOME is set, so there is no app menu folder")?;
+    let entry = launcher::entry_path(&data_home);
+    let package = launcher::installed_by_package(&launcher::system_folders());
+    match state {
+        Some("on") => {
+            if let Some(found) = &package {
+                println!(
+                    "AlwaysBot is already in the app menu from its package ({}); nothing to add.",
+                    found.display()
+                );
+                return Ok(());
+            }
+            // By its full path: the desktop's own PATH may not have the
+            // folder it is in (such as ~/.local/bin before the next login).
+            let program = desktop_program()?;
+            let program =
+                alwaysbot_core::autostart::on_path(&program.to_string_lossy()).unwrap_or(program);
+            let program = program.canonicalize().unwrap_or(program);
+            launcher::enable(&data_home, &program, MENU_ICON)?;
+            println!(
+                "AlwaysBot is in the app menu: {} starts {}. It can take a moment, or a new \
+                 login, before the menu shows it.",
+                entry.display(),
+                program.display()
+            );
+        }
+        Some("off") => {
+            if launcher::disable(&data_home)? {
+                println!("Removed AlwaysBot from the app menu ({}).", entry.display());
+            } else {
+                println!("AlwaysBot had no app menu entry of its own; nothing to remove.");
+            }
+        }
+        _ => match (launcher::ours(&entry), &package) {
+            (Some(true), _) => println!(
+                "AlwaysBot is in the app menu ({}). `alwaysbot launcher off` removes it.",
+                entry.display()
+            ),
+            (Some(false), _) => println!(
+                "{} exists but was not written by AlwaysBot, so it is left alone.",
+                entry.display()
+            ),
+            (None, Some(found)) => println!(
+                "AlwaysBot is in the app menu from its package ({}).",
+                found.display()
+            ),
+            (None, None) => {
+                println!("AlwaysBot is not in the app menu. `alwaysbot launcher on` adds it.")
+            }
+        },
+    }
+    Ok(())
+}
+
 fn autostart(state: Option<&str>) -> Result<()> {
     use alwaysbot_core::autostart::{self, Status, HYPRLAND_LINE};
     let folder = autostart::folder()
@@ -1047,6 +1117,20 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
                     report.messages,
                     alwaysbot_core::memory::REDACTED
                 );
+                if dry_run {
+                    for text in &report.message_texts {
+                        println!("    “{}”", term::clean(&shorten(text, 100)));
+                    }
+                }
+            }
+            if dry_run {
+                for fact in &report.sources_lost {
+                    println!(
+                        "  Note: the fact you keep, “{}”, came from one of these messages; \
+                         its source would show the removal note",
+                        term::clean(&fact.text)
+                    );
+                }
             }
             if report.summaries > 0 {
                 println!(
@@ -1815,6 +1899,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Devices { all } => print!("{}", devices_report(&config, all)),
         Command::TextOnly { state } => text_only(&paths, &config, state.as_deref())?,
         Command::Autostart { state } => autostart(state.as_deref())?,
+        Command::Launcher { state } => launcher(state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
         Command::Memory { action } => memory(&paths, &config, action)?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
@@ -2063,9 +2148,22 @@ fn every_device_name(out: &mut String) {
     }
 }
 
+/// `text` on one line, cut to `most` characters with an ellipsis.
+fn shorten(text: &str, most: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= most {
+        return line;
+    }
+    let cut: String = line.chars().take(most.saturating_sub(1)).collect();
+    format!("{}…", cut.trim_end())
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     pipe::exit_quietly_on_broken_pipe();
+    // Piper from pipx and symbi from cargo are found before the next login.
+    #[cfg(target_os = "linux")]
+    alwaysbot_core::user_path::adopt();
     match run(Cli::parse()).await {
         Ok(code) => code,
         Err(e) if pipe::is_broken_pipe(&e) => ExitCode::SUCCESS,

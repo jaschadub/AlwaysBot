@@ -2157,7 +2157,7 @@ pub async fn run(
                 let text = match (allow, result) {
                     (true, Ok(())) => "allowed".to_string(),
                     (false, Ok(())) => "turned down".to_string(),
-                    (_, Err(e)) => format!("the answer did not reach the runtime: {e}"),
+                    (_, Err(e)) => alwaysbot_brain::approvals::late_answer(&e),
                 };
                 let _ = id;
                 emit(Update::Chat(ChatEvent::Note { text }));

@@ -79,7 +79,7 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
 | `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
-| `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). |
+| `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). Run `alwaysbot launcher on` once to put AlwaysBot in the app menu. |
 
 On Ubuntu:
 
@@ -274,7 +274,7 @@ alwaysbot update download    # download, check and show the install command
 ## From source
 
 To build from source instead of [installing a package](#packages), you need
-Rust 1.91 or newer for the command line program and the terminal face; the [desktop face](#building-the-desktop-face) needs Rust 1.92. Linux is the
+Rust 1.95 or newer (the workspace's `rust-version`), for the command line program, the terminal face and the [desktop face](#building-the-desktop-face). Linux is the
 supported platform for now. The build needs ALSA headers, CMake and Clang:
 
 ```sh
@@ -302,9 +302,20 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
 cargo run --release -p alwaysbot-desktop
 ```
 
-The desktop face needs Rust 1.92 or newer and the WebKitGTK libraries above
+The desktop face needs Rust 1.95 or newer and the WebKitGTK libraries above
 (Debian/Ubuntu names). For [pet mode](pet-mode.md) on Wayland also install
 `libgtk-layer-shell0`.
+
+Only the packages put AlwaysBot in the app menu. For a build of your own,
+copy both programs somewhere on your `PATH` and add the entry:
+
+```sh
+install -m 755 target/release/alwaysbot target/release/alwaysbot-desktop ~/.local/bin/
+alwaysbot launcher on        # or off, or status
+```
+
+It writes `~/.local/share/applications/alwaysbot.desktop` and the icon, and
+never touches an entry it did not write.
 
 ## Next
 

@@ -472,6 +472,13 @@ case "$FORMAT" in
             done
         fi
         ALWAYSBOT="${BIN_DIR}/alwaysbot"
+        # Only the packages bring an app menu entry; versions that know
+        # `alwaysbot launcher` add one for the tarball too.
+        if [ "$DRY_RUN" = 1 ]; then
+            info "[dry run] would add AlwaysBot to the app menu (alwaysbot launcher on)"
+        elif "$ALWAYSBOT" launcher on >/dev/null 2>&1; then
+            ok "added AlwaysBot to the app menu"
+        fi
         case ":${PATH}:" in
             *":${BIN_DIR}:"*) ;;
             *) warn "${BIN_DIR} is not on your PATH; add it to run alwaysbot by name." ;;

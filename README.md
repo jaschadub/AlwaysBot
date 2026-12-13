@@ -106,8 +106,9 @@ hello with the one you pick and opens the chat
 ([First start](https://docs.alwaysbot.org/install/#first-start)).
 
 Then give it a voice, all of it local. In the app, Settings under Voice
-downloads speech recognition and a voice and teaches it its name, with no
-terminal. By hand:
+downloads speech recognition and a voice and teaches it its name; the Piper
+program that speaks is installed once in a terminal (`pipx install
+piper-tts`, as Settings says). By hand:
 
 ```sh
 # its voice: a Kokoro speech server on this computer only (needs Docker;

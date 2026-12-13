@@ -111,8 +111,12 @@ The `symbiont` brain runs the bot as an agent in a local
 use tools under your [permissions](permissions.md). Linux only: Symbiont
 confines tools with Landlock, a Linux kernel feature.
 
-Install `symbi` first (for example `cargo install symbi`; `symbi doctor`
-checks its prerequisites), then:
+Install `symbi` first; `symbi doctor` checks its prerequisites (run it in a
+terminal of your desktop session: from `su` or some SSH shells it reports
+"Landlock supervision: Permission denied" anyway). The prebuilt release from
+[Symbiont's releases](https://github.com/ThirdKeyAI/symbiont/releases) is the
+quickest; `cargo install symbi` needs `sudo apt install protobuf-compiler`
+first. Then:
 
 ```sh
 alwaysbot init --name Pixel --brain symbiont
@@ -162,11 +166,14 @@ url = "http://127.0.0.1:8091"
 
 ```sh
 cd "$(alwaysbot symbiont path)"
-symbi up --http.token env:ALWAYSBOT_SYMBIONT_TOKEN
+symbi up --http.token "$(grep '^ALWAYSBOT_SYMBIONT_TOKEN=' .env | cut -d= -f2-)"
 ```
 
-Add `--port` and `--http-port` if you moved the ports. `env:NAME` needs a
-`symbi` from December 2026 or later.
+Add `--port` and `--http-port` if you moved the ports. symbi 3.0.0 takes
+`--http.token` literally, so pass the value as above; a newer symbi also reads
+`env:ALWAYSBOT_SYMBIONT_TOKEN`, which keeps it out of the process list
+(`alwaysbot symbiont up` picks the right one). `alwaysbot doctor` says when the
+running symbi refuses the token.
 
 ## A coding agent
 

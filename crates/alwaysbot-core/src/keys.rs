@@ -143,7 +143,7 @@ pub fn save(home: &Path, var: &str, key: &str) -> io::Result<()> {
     if key.is_empty() || key.chars().any(|c| c.is_whitespace() || c.is_control()) {
         return Err(bad("the key is empty or has spaces in it"));
     }
-    fs::create_dir_all(home)?;
+    crate::private::create_folder(home)?;
     let path = home.join("keys.env");
     let mut values = read(&path);
     values.insert(var.to_string(), key.to_string());

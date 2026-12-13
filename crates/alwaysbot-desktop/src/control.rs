@@ -82,6 +82,9 @@ pub enum Invocation {
     /// Start the face.
     Run {
         voice: bool,
+        /// Run through XWayland (`--x11`), where pet mode works on a
+        /// Wayland desktop without layer-shell, such as GNOME.
+        x11: bool,
     },
     /// Tell the face that is already running to do something.
     Tell(Signal),
@@ -93,7 +96,7 @@ pub enum Invocation {
 pub const USAGE: &str = "\
 AlwaysBot's face as a small desktop window.
 
-Usage: alwaysbot-desktop [--no-voice]
+Usage: alwaysbot-desktop [--no-voice] [--x11]
        alwaysbot-desktop --version
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
                          | --toggle-pet | --toggle-text-only | --text-only-on
@@ -102,6 +105,9 @@ Usage: alwaysbot-desktop [--no-voice]
 
   --no-voice     start without the microphone and the voice, this time only
                  (text-only chat in the settings keeps them off for good)
+  --x11          run through XWayland, so the pet can roam on a Wayland
+                 desktop without layer-shell, such as GNOME; while pet mode
+                 is on, later starts do this by themselves
   --talk         make the running face listen now (or stop talking and listen)
   --toggle-mute  switch the running face's microphone off or on
   --toggle-dnd   switch do not disturb on or off
@@ -123,10 +129,12 @@ talk key that works everywhere, also on Wayland.";
 
 pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Invocation, String> {
     let mut voice = true;
+    let mut x11 = false;
     let mut signal = None;
     for arg in args {
         match arg.as_str() {
             "--no-voice" => voice = false,
+            "--x11" => x11 = true,
             "--help" | "-h" => return Ok(Invocation::Help),
             "--version" | "-V" => return Ok(Invocation::Version),
             other => {
@@ -141,7 +149,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Invocation,
     }
     Ok(match signal {
         Some(signal) => Invocation::Tell(signal),
-        None => Invocation::Run { voice },
+        None => Invocation::Run { voice, x11 },
     })
 }
 
@@ -230,11 +238,43 @@ pub fn on_wayland() -> bool {
     is_wayland(
         std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
         std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+        std::env::var("GDK_BACKEND").ok().as_deref(),
     )
 }
 
-fn is_wayland(session_type: Option<&str>, wayland_display: bool) -> bool {
+/// `GDK_BACKEND=x11` puts GTK, and so every window, on XWayland even in a
+/// Wayland session, and then the X11 ways of placing windows apply.
+fn is_wayland(
+    session_type: Option<&str>,
+    wayland_display: bool,
+    gdk_backend: Option<&str>,
+) -> bool {
+    if gdk_backend.is_some_and(|backend| backend.trim().eq_ignore_ascii_case("x11")) {
+        return false;
+    }
     wayland_display || session_type.is_some_and(|kind| kind.eq_ignore_ascii_case("wayland"))
+}
+
+/// Whether this process runs on XWayland inside a Wayland session.
+pub fn on_xwayland() -> bool {
+    !on_wayland()
+        && is_wayland(
+            std::env::var("XDG_SESSION_TYPE").ok().as_deref(),
+            std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty()),
+            None,
+        )
+}
+
+/// Whether XWayland is there to run on: an X display in a Wayland session.
+pub fn xwayland_available() -> bool {
+    std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty())
+}
+
+/// Puts this process's windows on XWayland. `WAYLAND_DISPLAY` stays, so
+/// programs it starts (such as wl-paste) still reach the desktop. Call it
+/// first thing, before GTK or any other thread starts.
+pub fn use_xwayland() {
+    std::env::set_var("GDK_BACKEND", "x11");
 }
 
 #[cfg(test)]
@@ -261,8 +301,27 @@ mod tests {
 
     #[test]
     fn reads_the_command_line() {
-        assert_eq!(args(&[]), Ok(Invocation::Run { voice: true }));
-        assert_eq!(args(&["--no-voice"]), Ok(Invocation::Run { voice: false }));
+        assert_eq!(
+            args(&[]),
+            Ok(Invocation::Run {
+                voice: true,
+                x11: false
+            })
+        );
+        assert_eq!(
+            args(&["--no-voice"]),
+            Ok(Invocation::Run {
+                voice: false,
+                x11: false
+            })
+        );
+        assert_eq!(
+            args(&["--x11"]),
+            Ok(Invocation::Run {
+                voice: true,
+                x11: true
+            })
+        );
         assert_eq!(args(&["--talk"]), Ok(Invocation::Tell(Signal::Talk)));
         assert_eq!(
             args(&["--toggle-dnd"]),
@@ -322,9 +381,12 @@ mod tests {
 
     #[test]
     fn knows_a_wayland_session() {
-        assert!(is_wayland(Some("wayland"), false));
-        assert!(is_wayland(None, true));
-        assert!(!is_wayland(Some("x11"), false));
-        assert!(!is_wayland(None, false));
+        assert!(is_wayland(Some("wayland"), false, None));
+        assert!(is_wayland(None, true, None));
+        assert!(is_wayland(None, true, Some("wayland,x11")));
+        assert!(!is_wayland(Some("x11"), false, None));
+        assert!(!is_wayland(None, false, None));
+        // GTK on XWayland in a Wayland session.
+        assert!(!is_wayland(Some("wayland"), true, Some("x11")));
     }
 }

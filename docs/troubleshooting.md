@@ -164,7 +164,19 @@ the hotkey.
 
 The pet needs the layer-shell protocol on Wayland (Hyprland, Sway, KDE
 Plasma; not GNOME) and `libgtk-layer-shell0`; on X11 a compositor. Without
-them the face stays in its window and says why. See [Pet mode](pet-mode.md).
+them the face stays in its window and says why. On GNOME, start
+`alwaysbot-desktop --x11` and turn pet mode on: the pet roams through
+XWayland. See [Pet mode](pet-mode.md).
+
+If an older version left the face hidden after pet mode failed, run
+`alwaysbot-desktop --show`, then `echo face > ~/.config/alwaysbot/desktop-mode`.
+
+## No tray icon on GNOME
+
+Stock GNOME shows no tray icons. Install and turn on the AppIndicator
+extension (`sudo apt install gnome-shell-extension-appindicator`, enable it in
+Extensions, log in again). Without it, `alwaysbot-desktop --show`,
+`--toggle-pet` and `--quit` do what the tray menu does.
 
 ## "AlwaysBot is already running"
 

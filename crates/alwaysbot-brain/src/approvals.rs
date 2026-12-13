@@ -10,6 +10,19 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+/// The runtime no longer holds the call: it was answered elsewhere (such
+/// as with `alwaysbot approvals allow`) or ran out of time.
+pub const GONE: &str = "that request is gone: it ran out of time or was answered";
+
+/// How an answer that came too late reads in a chat.
+pub fn late_answer(error: &str) -> String {
+    if error == GONE {
+        "already answered elsewhere, or it ran out of time".to_string()
+    } else {
+        format!("the answer did not reach the runtime: {error}")
+    }
+}
+
 use alwaysbot_core::approval::Held;
 use alwaysbot_core::config::{BrainConfig, BrainKind, SymbiontConfig};
 use alwaysbot_core::paths::Paths;
@@ -189,7 +202,7 @@ impl Gatekeeper for SymbiontGate {
             .await?;
         match response.status().as_u16() {
             200..=299 => Ok(()),
-            404 | 410 => Err("that request is gone: it ran out of time or was answered".into()),
+            404 | 410 => Err(GONE.into()),
             409 => Err("that request was already answered".into()),
             status => Err(format!("the runtime API answered {status}")),
         }

@@ -120,6 +120,8 @@ impl Keeper {
 
     fn start(&mut self, cli: &Path, paths: &Paths) -> String {
         let log_path = paths.home.join("symbiont.log");
+        // The runtime's messages can quote what was said; owner-only.
+        let _ = alwaysbot_core::private::write(&log_path, "");
         let log = match std::fs::File::create(&log_path) {
             Ok(log) => log,
             Err(e) => return format!("Symbiont could not start: {e}"),

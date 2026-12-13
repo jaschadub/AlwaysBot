@@ -286,13 +286,34 @@ fn screen_of(window: &WebviewWindow) -> Option<face_size::Size> {
 
 /// Gives the window the zoom, size and click areas the state asks for.
 fn apply_face_window(window: &WebviewWindow, state: &FaceWindow) -> Result<(), String> {
-    let (zoom, size, areas) = state.with(|now| {
+    let (zoom, mut size, areas, expanded, face) = state.with(|now| {
         let zoom = now.size.zoom(now.expanded);
-        (zoom, now.size.window(now.expanded), click_region(now, zoom))
+        (
+            zoom,
+            now.size.window(now.expanded),
+            click_region(now, zoom),
+            now.expanded,
+            now.size.face_window(),
+        )
     });
+    if expanded && control::on_wayland() {
+        if let Some(work) = work_height(window) {
+            size = face_size::fit_below_centered(size, work, face.height);
+        }
+    }
     window.set_zoom(zoom).map_err(|e| e.to_string())?;
     fix_size(window, (size.width, size.height)).map_err(|e| e.to_string())?;
     shape_input(window, areas)
+}
+
+/// The height apps may use on the window's monitor, in logical pixels.
+fn work_height(window: &WebviewWindow) -> Option<f64> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    Some(f64::from(monitor.work_area().size.height) / monitor.scale_factor())
 }
 
 /// The click areas in window pixels. While the size is dragged the whole
@@ -923,6 +944,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         .map(|(_, config)| config.bot.name)
         .unwrap_or_else(|_| "AlwaysBot".to_string());
     let handle = app.clone();
+    let forget = remember.clone();
     let failed = move |reason: String| {
         *handle
             .state::<PetMode>()
@@ -932,25 +954,46 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.show();
         }
+        // A pet that cannot appear must not hide the face on the next
+        // start either.
+        forget(false);
         let _ = handle.emit("pet-mode", false);
-        let text = format!("pet mode is not available here: {reason}");
+        let text = pet_unavailable_note(&reason);
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
+    };
+    // The face is hidden and pet mode remembered only once the pet is
+    // really on screen. Where the desktop refuses the pet, `failed` may run
+    // before `pet::open` returns, so nothing after it may hide the face.
+    let handle = app.clone();
+    let shown = move || {
+        if let Some(window) = main_window(&handle) {
+            let _ = window.hide();
+        }
+        remember(true);
+        let _ = handle.emit("pet-mode", true);
     };
     *app.state::<PetMode>()
         .0
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = true;
-    match pet::open(app, &title, failed.clone()) {
-        Ok(()) => {
-            if let Some(window) = main_window(app) {
-                let _ = window.hide();
-            }
-            remember(true);
-            let _ = app.emit("pet-mode", true);
-        }
-        Err(reason) => failed(reason),
+    if let Err(reason) = pet::open(app, &title, shown, failed.clone()) {
+        failed(reason);
     }
+}
+
+/// What the face says when the pet cannot appear. On a Wayland desktop
+/// without the layer-shell protocol, such as GNOME, it says how to get
+/// the pet through XWayland instead.
+fn pet_unavailable_note(reason: &str) -> String {
+    let mut text = format!("pet mode is not available here: {reason}.");
+    if control::on_wayland() && control::xwayland_available() {
+        text.push_str(
+            " This desktop does let the pet roam through XWayland: quit and start \
+             `alwaysbot-desktop --x11`, then turn pet mode on.",
+        );
+    }
+    text
 }
 
 #[tauri::command]
@@ -1289,7 +1332,19 @@ const HAND_OVER_TRIES: u32 = 20;
 fn main() {
     native::adopt_login_path();
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
-        Ok(Invocation::Run { voice }) => voice,
+        Ok(Invocation::Run { voice, x11 }) => {
+            // Pet mode on a Wayland desktop without layer-shell (GNOME)
+            // works through XWayland; a pet that roamed that way last time
+            // starts that way again.
+            let x11 = x11
+                || Paths::discover()
+                    .ok()
+                    .is_some_and(|paths| pet::remembered_on_xwayland(&paths.home));
+            if x11 && control::on_wayland() && control::xwayland_available() {
+                control::use_xwayland();
+            }
+            voice
+        }
         Ok(Invocation::Help) => {
             println!("{}", control::USAGE);
             return;
