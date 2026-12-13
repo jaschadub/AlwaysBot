@@ -1,9 +1,10 @@
 name: Release
 
-# Builds the Linux packages and an experimental, unsigned Mac app, signs
-# every file with cosign (keyless, through GitHub's OIDC identity) and, for
-# a version tag, attaches them to a draft GitHub release. Started by hand, it builds and signs the same files and
-# keeps them as a workflow artifact only.
+# Builds the Linux packages (the Arch Linux one on Arch itself) and an
+# experimental, unsigned Mac app, signs every file with cosign (keyless,
+# through GitHub's OIDC identity) and, for a version tag, attaches them to a
+# draft GitHub release. Started by hand, it builds and signs the same files
+# and keeps them as a workflow artifact only.
 
 on:
   push:
@@ -139,9 +140,55 @@ jobs:
           path: macdist/
           if-no-files-found: error
 
+  arch:
+    name: Build the Arch Linux package
+    runs-on: ubuntu-latest
+    # Built on Arch itself, against Arch's own libraries.
+    container: archlinux:latest
+    steps:
+      # Before the checkout, so it is a git repository: the package's
+      # source tarball is made with git archive.
+      - name: Install build dependencies
+        run: >
+          pacman -Syu --noconfirm --needed
+          base-devel git rust clang cmake
+          alsa-lib gtk3 webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+
+      # No build cache, as for the other packages. The tests ran in CI.
+      - name: Build the package
+        run: packaging/arch/build-package.sh "$PWD/archdist" --nocheck
+
+      - name: Install it and start the command line program
+        run: |
+          pacman -U --noconfirm archdist/*.pkg.tar.zst
+          alwaysbot --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-packages
+          path: archdist/
+          if-no-files-found: error
+
   sign:
     name: Sign and publish
-    needs: [build, macos]
+    needs: [build, macos, arch]
+    # Arch is a rolling distribution, so its build can break from an Arch
+    # update rather than a change here. That leaves the Arch package out of
+    # the release instead of holding back the others.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.macos.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       # Only this job, which runs no project code, can get a signing identity
@@ -155,11 +202,16 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Check the checksums and add the Mac app
+      - name: Check the checksums and add the Mac app and the Arch package
         working-directory: dist
         run: |
           sha256sum -c SHA256SUMS
           sha256sum -- *.dmg >> SHA256SUMS
+          if compgen -G '*.pkg.tar.zst' >/dev/null; then
+            sha256sum -- *.pkg.tar.zst >> SHA256SUMS
+          else
+            echo "::warning::The Arch package did not build; this release goes without it."
+          fi
           cat SHA256SUMS
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4

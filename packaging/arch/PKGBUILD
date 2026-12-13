@@ -1,0 +1,95 @@
+# Maintainer: Jascha Wanger <https://jascha.me>
+#
+# Arch Linux package for AlwaysBot, built from source. The release workflow
+# builds it with build-package.sh in this folder, which fills in the version
+# from Cargo.toml and makes the source tarball from the checkout; see
+# docs/install.md for building it yourself.
+
+pkgname=alwaysbot
+# The version as Cargo.toml has it, and as pacman wants it: pacman does not
+# allow a hyphen, and "0.4.0beta.3" sorts before "0.4.0" in vercmp, as a
+# beta should.
+_version=0.4.0-beta.3
+pkgver=0.4.0beta.3
+pkgrel=1
+pkgdesc='A local, always-on desktop AI buddy'
+arch=('x86_64')
+url='https://alwaysbot.org'
+license=('Apache-2.0')
+depends=(
+  'alsa-lib'
+  'cairo'
+  'dbus'
+  'gdk-pixbuf2'
+  'glib2'
+  'glibc'
+  'gtk3'
+  'hicolor-icon-theme'
+  # Loaded at run time for the tray icon.
+  'libayatana-appindicator'
+  'libgcc'
+  'libsoup3'
+  'libstdc++'
+  'webkit2gtk-4.1'
+)
+makedepends=('cargo' 'clang' 'cmake' 'git')
+optdepends=(
+  'gtk-layer-shell: pet mode on Wayland'
+  'ollama: answers from a local model'
+  'pipewire: hearing and speaking through PipeWire, call detection'
+  'wireplumber: volume and call detection'
+  'espeak-ng: plain system voice when Piper is not installed'
+  'wl-clipboard: clipboard help on Wayland'
+  'xclip: clipboard help on X11'
+  'grim: screenshot questions on Wayland'
+  'slurp: picking a screen area for screenshot questions'
+  'cosign: signature checks for updates'
+)
+# The speech recognition library is C++ built by CMake and linked by rustc,
+# which does not mix with makepkg's LTO flags. No separate debug package.
+options=('!lto' '!debug')
+source=("$pkgname-$_version.tar.gz::https://github.com/jaschadub/AlwaysBot/archive/refs/tags/v$_version.tar.gz")
+# build-package.sh makes this tarball from the checkout, so its checksum is
+# not known ahead of time.
+sha256sums=('SKIP')
+
+_srcdir="AlwaysBot-$_version"
+
+prepare() {
+  cd "$_srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$_srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # Speech recognition built for any x86-64 processor with AVX2, not tuned
+  # to the build machine (the same as the .deb and .rpm).
+  export CMAKE_PROJECT_INCLUDE_BEFORE="$PWD/packaging/portable-cpu.cmake"
+  # tauri/custom-protocol puts the window's ui/ folder into the program, as
+  # `tauri build` does; without it the window would look for a dev server.
+  cargo build --frozen --release \
+    -p alwaysbot -p alwaysbot-desktop --features tauri/custom-protocol
+}
+
+check() {
+  cd "$_srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export CMAKE_PROJECT_INCLUDE_BEFORE="$PWD/packaging/portable-cpu.cmake"
+  cargo test --frozen --workspace
+}
+
+package() {
+  cd "$_srcdir"
+  install -Dm755 target/release/alwaysbot "$pkgdir/usr/bin/alwaysbot"
+  install -Dm755 target/release/alwaysbot-desktop "$pkgdir/usr/bin/alwaysbot-desktop"
+  install -Dm644 packaging/arch/alwaysbot.desktop "$pkgdir/usr/share/applications/alwaysbot.desktop"
+  install -Dm644 crates/alwaysbot-desktop/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/alwaysbot.png"
+  install -Dm644 crates/alwaysbot-desktop/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/alwaysbot.png"
+  install -Dm644 crates/alwaysbot-desktop/icons/icon.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/alwaysbot.png"
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE NOTICE
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

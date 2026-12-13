@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AlwaysBot
+Comment=A local, always-on desktop AI buddy
+Exec=alwaysbot-desktop
+Icon=alwaysbot
+Terminal=false
+Categories=Utility;
+StartupWMClass=alwaysbot-desktop

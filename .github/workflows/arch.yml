@@ -1,0 +1,85 @@
+name: Arch Linux
+
+# Builds and tests AlwaysBot on Arch Linux, whose libraries (WebKitGTK,
+# GTK, PipeWire, the compiler) are newer than Ubuntu's, and builds the Arch
+# package the release workflow attaches. Arch is a rolling distribution, so
+# this can break from an Arch update rather than a change here. It is a
+# workflow of its own so that it stays out of the main CI check; the weekly
+# run notices such breakage between pushes.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: Build and test on Arch Linux
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      # Before the checkout, so it is a git repository (with git missing,
+      # actions/checkout downloads a plain copy).
+      - name: Install build dependencies
+        run: >
+          pacman -Syu --noconfirm --needed
+          base-devel git rust clang cmake
+          alsa-lib gtk3 webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@v2
+
+      - run: cargo --version
+      - run: cargo test --workspace --locked
+
+  package:
+    name: Build the Arch Linux package
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: >
+          pacman -Syu --noconfirm --needed
+          base-devel git rust clang cmake
+          alsa-lib gtk3 webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
+          namcap
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # The tests ran in the job above.
+      - name: Build the package
+        run: packaging/arch/build-package.sh "$PWD/archdist" --nocheck
+
+      - name: Check the package
+        run: namcap archdist/*.pkg.tar.zst
+
+      - name: Install it and start the command line program
+        run: |
+          pacman -U --noconfirm archdist/*.pkg.tar.zst
+          alwaysbot --version
+          if ldd /usr/bin/alwaysbot-desktop | grep 'not found'; then
+            echo "The desktop program needs a library the package does not depend on" >&2
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arch-package
+          path: archdist/
+          retention-days: 14
+          if-no-files-found: error

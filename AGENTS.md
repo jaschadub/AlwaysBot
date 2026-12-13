@@ -671,7 +671,15 @@ the system-specific part as small as it can be, in one place.
 
 - `.github/workflows/release.yml` builds the Linux packages on a `v*` tag
   (or by hand): a .deb, an .rpm and an AppImage through the Tauri bundler,
-  plus a tarball of both programs. The tag must match the workspace version
+  plus a tarball of both programs, and an Arch Linux package built in the
+  `archlinux` container with `packaging/arch/build-package.sh` (makepkg as a
+  non-root user, version taken from `Cargo.toml`; the PKGBUILD's own
+  version line is only for building by hand). Arch is rolling, so a failed
+  Arch build leaves that package out instead of holding the release, and
+  `.github/workflows/arch.yml` builds and tests on Arch apart from the main
+  CI check (on pushes and weekly). The PKGBUILD builds with plain cargo and
+  `--features tauri/custom-protocol`, so its file list (programs, desktop
+  entry, icons, license) is kept by hand in `package()`. The tag must match the workspace version
   in `Cargo.toml`. A second job, which runs no project code, signs every file
   with keyless cosign (`<file>.sigstore.json`), verifies the signatures and
   attaches everything to a draft release, which a maintainer publishes.
