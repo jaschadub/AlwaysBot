@@ -382,6 +382,21 @@ pub struct Choices {
     pub notes: crate::services::Notes,
 }
 
+/// The brains the settings offer. Symbiont confines its tools with Linux
+/// kernel features, so on other systems it is only listed while the file
+/// already names it.
+fn offered_brains(config: &Config) -> Vec<&'static str> {
+    let in_use =
+        [Some(config.brain.kind), config.brain.fallback].contains(&Some(BrainKind::Symbiont));
+    BrainKind::ALL
+        .iter()
+        .filter(|kind| {
+            **kind != BrainKind::Symbiont || alwaysbot_core::symbiont_setup::supported() || in_use
+        })
+        .map(|kind| kind.as_str())
+        .collect()
+}
+
 /// The brain picker's value for the user's own server.
 pub const MY_SERVER: &str = "my-server";
 
@@ -392,13 +407,12 @@ pub const API: &str = "api";
 
 /// What the brain picker offers: a model on this computer, a paid API,
 /// the user's own server, then the other brains and the personal agents.
-fn main_brains() -> Vec<&'static str> {
+fn main_brains(config: &Config) -> Vec<&'static str> {
     let mut brains: Vec<&'static str> = vec![BrainKind::Direct.as_str(), API, MY_SERVER];
     brains.extend(
-        BrainKind::ALL
-            .iter()
-            .filter(|kind| **kind != BrainKind::Direct)
-            .map(|kind| kind.as_str()),
+        offered_brains(config)
+            .into_iter()
+            .filter(|kind| *kind != BrainKind::Direct.as_str()),
     );
     brains.extend(AgentPreset::ALL.iter().map(|preset| preset.as_str()));
     brains
@@ -739,7 +753,8 @@ pub fn apply_permissions(paths: &Paths, chosen: &str) -> Result<bool, String> {
     let preset = Preset::from_str(chosen).map_err(|e| e.to_string())?;
     let project = paths.symbiont();
     if !project.join("symbiont.toml").exists() {
-        return Err("there is no Symbiont project yet; run `alwaysbot symbiont init`".to_string());
+        return Err(alwaysbot_core::symbiont_setup::Readiness::here()
+            .no_project("permissions belong to the Symbiont project"));
     }
     permissions::apply(&project, preset).map_err(|e| e.to_string())?;
     Ok(true)
@@ -874,8 +889,8 @@ impl Choices {
                 Choice::new("dark", "Dark"),
             ],
             accents: accent_choices(),
-            main_brains: main_brains(),
-            brains: BrainKind::ALL.iter().map(|kind| kind.as_str()).collect(),
+            main_brains: main_brains(config),
+            brains: offered_brains(config),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
             cursor_models: model_choices(BrainKind::Cursor),
@@ -1486,7 +1501,7 @@ mod tests {
 
     #[test]
     fn a_paid_api_is_its_own_choice_in_the_brain_picker() {
-        let brains = main_brains();
+        let brains = main_brains(&Config::default());
         assert_eq!(&brains[..3], &["direct", API, MY_SERVER]);
         assert_eq!(brains.iter().filter(|b| **b == "direct").count(), 1);
 
@@ -1513,7 +1528,7 @@ mod tests {
 
     #[test]
     fn the_brain_picker_offers_my_server_and_the_agents() {
-        let brains = main_brains();
+        let brains = main_brains(&Config::default());
         assert!(brains.contains(&"direct"));
         for extra in ["my-server", "openclaw", "hermes"] {
             assert!(brains.contains(&extra), "{extra}");
@@ -1937,7 +1952,14 @@ mod tests {
         // Nothing listens here, so the usual voices are offered.
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
         let choices = Choices::gather(&paths, &config);
-        assert_eq!(choices.brains.len(), BrainKind::ALL.len());
+        let symbiont_offered = cfg!(target_os = "linux");
+        assert_eq!(
+            choices.brains.len(),
+            BrainKind::ALL.len() - usize::from(!symbiont_offered)
+        );
+        assert_eq!(choices.brains.contains(&"symbiont"), symbiont_offered);
+        config.brain.kind = BrainKind::Symbiont;
+        assert!(offered_brains(&config).contains(&"symbiont"));
         assert_eq!(choices.claude_code_models[0].value, "haiku");
         assert!(choices.codex_models.iter().any(|m| m.value.is_empty()));
         assert!(choices.cursor_models.iter().any(|m| m.value.is_empty()));

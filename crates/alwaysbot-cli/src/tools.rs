@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::permissions::{self, Preset};
+use alwaysbot_core::symbiont_setup::Readiness;
 use anyhow::{bail, Context, Result};
 use toml_edit::{value, Array, DocumentMut, Item, Table};
 use url::{Host, Url};
@@ -426,8 +427,11 @@ pub(crate) fn read_project(project: &Path) -> Result<DocumentMut> {
         Ok(text) => text,
         // The message says it all; the system's "No such file" adds nothing.
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
-            "no Symbiont project at {}; run `alwaysbot symbiont init` first",
-            project.display()
+            "{}",
+            Readiness::here().no_project(&format!(
+                "the bot's tools live in a Symbiont project (expected at {})",
+                project.display()
+            ))
         ),
         Err(e) => return Err(e).with_context(|| format!("could not read {}", path.display())),
     };

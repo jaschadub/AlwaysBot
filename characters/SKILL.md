@@ -11,6 +11,7 @@ bot's own face (eyes and mouth, with every mood) onto the part you choose.
 You never write animation code, CSS or scripts: a pack is a manifest and
 pictures, nothing else. A character can also have signature moves of its
 own, such as a kick (step 6), written as plain numbers in `moves.toml`,
+with words of its own to announce them in `lines.toml`,
 and it must have a look of its own while the bot listens, speaks and works
 (step 7).
 
@@ -246,6 +247,25 @@ bot's mood turns to one in `moods` (at most every 20 seconds). Moods are
 neutral, happy, excited, sad, angry, surprised, confused and sleepy. Keep
 moves short and friendly: a karate kick into the air is fine, anything
 aimed at someone is not.
+
+### What it says as it starts a move (optional)
+
+When the user asks for one of its own moves, the bot announces it with a
+short line. Without lines of its own a character says something neutral,
+such as "Watch this! My kick.". Give it words that fit, in a fourth file,
+`lines.toml`, which versions of AlwaysBot from before lines ignore:
+
+```toml
+# lines.toml
+move = [                        # up to 8; one is picked at random
+  "Hi-yah! My {move}.",         # {move} becomes the move's name
+  "Kiai! My {move}!",
+]
+```
+
+Each line is at most 80 characters of plain text: no brackets, angle
+brackets, backticks or braces other than `{move}`. Lines are spoken aloud
+as well as shown, so keep them short, in the character's own voice.
 
 ## 7. Show what the bot is doing (required)
 

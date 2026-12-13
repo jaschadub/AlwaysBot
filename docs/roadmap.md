@@ -4,7 +4,7 @@ These are plans, not promises: the order may change, and some ideas may
 change shape once they meet real desktops. Ideas and reports are welcome as
 [issues](https://github.com/jaschadub/AlwaysBot/issues).
 
-## The goal for the next release
+## The everyday workflow
 
 One everyday workflow, start to finish, on a fresh Ubuntu install with
 Hyprland:
@@ -16,13 +16,13 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it is now built. What is left before the release is trying
-it end to end on real desktops, along with the rest of the list below.
+Every step of it comes with 0.4.0-beta.3. What is left is trying it end
+to end on more real desktops, and the rest of the list below.
 
-## Built since the last release
+## New in 0.4.0-beta.3
 
-These are in the main branch and come with the next release; the latest
-release (0.4.0-beta.2) does not have them yet.
+These come with 0.4.0-beta.3, the first release with the Mac app built
+from main.
 
 **Everyday jobs**
 
@@ -30,7 +30,8 @@ release (0.4.0-beta.2) does not have them yet.
   and reminders that wait while a full-screen window is up
   ([Pet mode](pet-mode.md)).
 - "Take a note: ...", "save this as a note" and "mute until 3", understood
-  without a model in the desktop app ([Pet mode](pet-mode.md)).
+  without a model in the desktop app, and "take a note" and "mute until 3"
+  in the terminal too ([Pet mode](pet-mode.md)).
 - A [morning brief](brief.md), off until you turn it on.
 - Web search and a page reader for the `symbiont` brain, with SearXNG,
   Brave, Tavily, Ollama web search or Claude Code as the provider
@@ -69,6 +70,9 @@ release (0.4.0-beta.2) does not have them yet.
   [`alwaysbot doctor --fix`](troubleshooting.md#let-doctor-fix-what-it-can).
 - Asking first from the terminal face and `alwaysbot chat`, not only the
   desktop face.
+- AlwaysBot's folder and files readable only by you, and every build
+  naming its commit and build date (`alwaysbot --version`, `alwaysbot
+  doctor`).
 
 **Voice and the face**
 
@@ -78,6 +82,12 @@ release (0.4.0-beta.2) does not have them yet.
   [second language](voice.md#a-second-language).
 - A resizable face window ([The face](desktop.md)), and start at login
   ([Start at login](desktop.md#start-at-login)).
+- Voice set up from the app: Settings, under Voice, downloads speech
+  recognition and a Piper voice and teaches the wake word, and the
+  desktop app starts Symbiont by itself ([Voice](voice.md#setting-up)).
+- Headphones while the microphone is off and a sleep mask during
+  do-not-disturb, on the tray icon, the face and every character
+  ([The face](desktop.md)).
 
 **The pet**
 
@@ -89,6 +99,8 @@ release (0.4.0-beta.2) does not have them yet.
   settings, and a choice of [monitor and workspace](pet-mode.md#monitors-and-workspaces).
   Moving between desktops and workspaces stays seamless, with no
   animation on the way.
+- Characters announce their own moves in their own words, and the pet's
+  chat folds away while a stunt carries it across the screen.
 - Refreshed built-in characters and more in the
   [character store](https://characters.alwaysbot.org/), which can sort by
   popularity.
@@ -97,22 +109,21 @@ release (0.4.0-beta.2) does not have them yet.
 
 ### Jobs that work without a model, everywhere
 
-Reminders, notes and "mute until 3" work without a model in the desktop
-app. Still to come: the same in `alwaysbot chat` and the terminal face.
+Notes and "mute until 3" work without a model in the desktop app and the
+terminal. Still to come: reminders in `alwaysbot chat` and the terminal
+face, which today say they cannot set one there.
 
-### Setting up voice inside the app
+### The rest of the setup in the app
 
-Today the Whisper and Piper models are downloaded from a terminal, and
-the wake word is trained with `alwaysbot wake train`. The plan is to do
-both from Settings, and to start Symbiont from the app instead of with
-`alwaysbot symbiont up`. The first-start window does not offer your own
+Still done from a terminal: installing the `piper` program and
+`alwaysbot symbiont init`. The first-start window does not offer your own
 server yet either.
 
 ### A browser, opt-in
 
 Web search and the page reader are built for the `symbiont` brain. Some
-pages need JavaScript, though, and some jobs mean doing things on a site rather than reading it. For those, a headless
-browser could run inside the sandbox with its own empty profile, read-only
+pages need JavaScript, though, and some jobs mean doing things on a site
+rather than reading it. For those, a headless browser could run inside the sandbox with its own empty profile, read-only
 at first, and asking first before each use. It is not the default
 because it is slow, small local models are unreliable at driving it, and
 page text can try to steer the bot. It would never use your own browser
@@ -184,8 +195,8 @@ The pet already dances to music and settles down for a video
 - Voice polish: in-process speech output.
 - Votes for the store's Popular order: the sorting is built, and counting
   starts once each character has its vote issue.
-- Windows, later. macOS exists only as an experimental, unsigned test
-  build from a separate branch ([Install](install.md#experimental-mac-test-build)).
+- Windows, later. macOS has an experimental, unsigned build with every
+  release ([Mac notes](macos.md)).
 
 ## On hold
 

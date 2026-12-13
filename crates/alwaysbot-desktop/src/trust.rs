@@ -1,6 +1,6 @@
 //! The window that shows what the bot did on the user's behalf (the
 //! activity log, `alwaysbot_core::activity`) and everything it remembers
-//! about them. It opens from the tray, from the chat's tools and by asking
+//! about them. It opens from Settings (Privacy), from the chat's tools and by asking
 //! "what have you done today?" or "what do you know about me?", which the
 //! engine answers without a brain.
 //!
@@ -56,33 +56,39 @@ pub fn wanted(text: &str, bot_name: &str) -> Option<View> {
 }
 
 /// Opens the window on `view`, or brings it forward and switches to it.
-pub fn open(app: &AppHandle, view: View) {
+/// Says why when it could not.
+pub fn open(app: &AppHandle, view: View) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.show();
         let _ = window.unminimize();
+        window
+            .show()
+            .map_err(|e| format!("The activity window could not be shown: {e}"))?;
         let _ = window.set_focus();
         let _ = app.emit_to(LABEL, "trust-view", view);
-        return;
+        return Ok(());
     }
     let page = format!("trust.html?view={}", view.name());
-    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page.into()))
+    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page.into()))
         .title("What AlwaysBot did and knows")
         .inner_size(560.0, 640.0)
         .min_inner_size(380.0, 360.0)
-        .build();
-    if let Err(e) = built {
-        eprintln!("The activity window could not open: {e}");
-    }
+        .build()
+        .map(|_| ())
+        .map_err(|e| format!("The activity window could not open: {e}"))
 }
 
 #[tauri::command]
-pub fn open_trust(app: AppHandle, view: String) {
+pub fn open_trust(app: AppHandle, view: String) -> Result<(), String> {
     let view = if view == "known" {
         View::Known
     } else {
         View::Activity
     };
-    open(&app, view);
+    let opened = open(&app, view);
+    if let Err(e) = &opened {
+        eprintln!("{e}");
+    }
+    opened
 }
 
 fn paths() -> Result<Paths, String> {

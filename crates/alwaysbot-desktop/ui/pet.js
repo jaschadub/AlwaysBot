@@ -122,8 +122,9 @@
       call("music_button", { button: button.dataset.button }).catch(() => {});
     });
   }
-  // Source lines link to the user's notes; only those links open here.
-  const openNote = window.AlwaysBotMarkdown.noteOpener(invoke, (error) => addLine("note", `(${error})`));
+  // Source lines link to the user's notes, which open in their program;
+  // web addresses open in the default browser.
+  const openNote = window.AlwaysBotMarkdown.linkOpener(invoke, (error) => addLine("note", `(${error})`));
 
   // ---- Where things are. The window moves with the pet; `view` has the
   // pet's place in the window and the window's place on the screen.
@@ -175,6 +176,12 @@
 
   let told = null;
 
+  // Acts in which the pet flies, swings or rides away from where it stood.
+  const TRAVELS = new Set([
+    "shoot", "reel", "swing", "thrown", "slide", "parachute",
+    "hop", "roll", "load", "loaded", "fired", "rig", "zip", "inflate", "rise", "pop",
+  ]);
+
   function place(next) {
     told = next;
     noteFrame(next.frame);
@@ -205,6 +212,10 @@
       })),
       visitor: next.visitor && { ...next.visitor, x: next.visitor.x + dx, y: next.visitor.y + dy },
     };
+    // A stunt that takes the pet across the screen folds the chat away, as
+    // carrying it does, so the chat does not ride along; a click on the pet
+    // opens it again with what was typed still there.
+    if (chatOpen && TRAVELS.has(next.act) && !TRAVELS.has(view?.act)) closeChat();
     view = next;
     pet.hidden = next.hidden || gone;
     drawFace();
@@ -706,6 +717,11 @@
     return button;
   }
 
+  // A note in brackets, its web addresses (a setup guide) as links.
+  function noteText(text) {
+    return window.AlwaysBotMarkdown.linkify(document.createElement("span"), `(${text})`, openNote);
+  }
+
   function addLine(kind, text) {
     const item = document.createElement("li");
     item.className = kind;
@@ -798,7 +814,7 @@
       }
       case "note":
         streaming = null;
-        addLine("note", `(${event.text})`);
+        addLine("note", noteText(event.text));
         break;
       case "sheet":
         // A long answer went onto the Info Sheet: the bot holds up a page,
@@ -1014,6 +1030,13 @@
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));
+    // A call mutes too, without touching this switch: the headphones show,
+    // so the button says why.
+    muteButton.title = muted
+      ? "Microphone on"
+      : next.call
+        ? `Off for a call (${next.call}); click to keep it off afterward`
+        : "Microphone off";
     if (next.voice) {
       talkButton.title = next.voice.wake_phrase
         ? `Talk now (or say "${next.voice.wake_phrase}")`
@@ -1369,8 +1392,12 @@
     },
   });
 
-  listen("character", (event) => useCharacter(event.payload));
-  listen("pet", (event) => place(event.payload));
+  // The pet says it is ready only once these listen, or what Rust sends
+  // first is lost.
+  const listening = Promise.all([
+    listen("character", (event) => useCharacter(event.payload)),
+    listen("pet", (event) => place(event.payload)),
+  ]).catch((error) => console.error("listen", error));
   // The window got to its new place and size: draw the pet for it.
   window.addEventListener("resize", () => {
     if (press?.moved && press.last) {
@@ -1396,8 +1423,9 @@
   invoke("character")
     .then(useCharacter)
     .catch((error) => console.error("character", error))
-    .finally(() => {
+    .finally(async () => {
       call("refresh");
+      await listening;
       // The pet may appear now, its look known.
       call("pet_ready", { still: stillMotion() });
     });

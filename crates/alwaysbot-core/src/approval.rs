@@ -31,7 +31,7 @@ const MAX_VALUE: usize = 80;
 
 /// Printable text only, on one line, cut to `max` characters.
 fn plain(text: &str, max: usize) -> String {
-    let mut out: String = text
+    let mut out: String = crate::text::clean_controls(text)
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .take(max + 1)

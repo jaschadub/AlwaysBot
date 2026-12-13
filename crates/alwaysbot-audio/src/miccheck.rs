@@ -45,7 +45,50 @@ pub enum CheckEvent {
     Nothing(String),
 }
 
-/// One run of the microphone check.
+/// For a Mac where AlwaysBot was updated: test builds are not signed with a
+/// Developer ID, so macOS may not recognize the new build as the app it
+/// gave the microphone to, and keeps it silent without asking again.
+pub const MAC_MIC_RESET: &str = "If you updated AlwaysBot, macOS may not recognize the new \
+     build (test builds are not signed with a Developer ID): run `tccutil reset Microphone \
+     dev.alwaysbot.desktop` in Terminal, then restart AlwaysBot so macOS asks again.";
+
+/// What to check when a microphone sends only silence. macOS hands an app
+/// silence, not an error, while its microphone access is off, so on a Mac
+/// the advice follows what macOS has decided for this app.
+#[cfg(target_os = "macos")]
+pub fn silence_hint() -> String {
+    use alwaysbot_layer::macos::{microphone_access, MicAccess};
+    const SOUND: &str = "Check that the microphone is not muted and that it is the input in \
+         System Settings > Sound.";
+    match microphone_access() {
+        Some(MicAccess::Denied) => format!(
+            "macOS has microphone access turned off for AlwaysBot. Turn it on in System \
+             Settings > Privacy & Security > Microphone, then quit and restart AlwaysBot. \
+             {MAC_MIC_RESET}"
+        ),
+        Some(MicAccess::Restricted) => "Microphone access is blocked on this Mac by a device \
+             policy, such as Screen Time or a management profile."
+            .to_string(),
+        Some(MicAccess::NotAsked) => format!(
+            "macOS has not asked yet whether AlwaysBot may use the microphone. Quit AlwaysBot \
+             and start it again; macOS asks when the microphone opens. If it still does not \
+             ask, and AlwaysBot is not listed under System Settings > Privacy & Security > \
+             Microphone, this build cannot ask for the microphone: install a newer one. \
+             {MAC_MIC_RESET}"
+        ),
+        Some(MicAccess::Allowed) => format!("AlwaysBot may use the microphone. {SOUND}"),
+        None => format!(
+            "Check that AlwaysBot is allowed in System Settings > Privacy & Security > \
+             Microphone (quit and restart it after allowing). {SOUND} {MAC_MIC_RESET}"
+        ),
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn silence_hint() -> String {
+    "Check that it is not muted and that it is the default input in your sound settings."
+        .to_string()
+}
+
 pub struct MicCheck {
     recorder: Recorder,
     /// Meter position of the last frame.
@@ -127,9 +170,7 @@ impl MicCheck {
     /// Advice for when nothing was heard, from how loud it got.
     pub fn advice(&self) -> String {
         if self.peak < 0.0005 {
-            "The microphone sent only silence. Check that it is not muted and that it is \
-             the default input in your sound settings."
-                .to_string()
+            format!("The microphone sent only silence. {}", silence_hint())
         } else if self.peak < self.recorder.threshold() {
             format!(
                 "Sound came in but never loud enough to count as speech (loudest {:.3}, \
@@ -153,30 +194,32 @@ pub enum Heard {
     Nothing(String),
 }
 
-/// Runs the check with the configured microphone and speech recognition
-/// model: calls `on_level` with the meter position, the speech mark and
-/// whether the user is being heard for every frame, and returns what was
-/// heard. Once `stop` is set it ends, with what was said so far.
-#[cfg(all(feature = "devices", feature = "stt-whisper"))]
-pub fn listen_once(
-    paths: &alwaysbot_core::paths::Paths,
+/// How a recording with the real devices ended, before any recognition.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Recorded {
+    /// What was said, as sound.
+    Speech(Vec<f32>),
+    /// Nobody spoke; the text says what to check.
+    Nothing(String),
+}
+
+/// Records one utterance with the configured microphone, without speech
+/// recognition, so the meter works before any model is there and the wake
+/// word can be taught from it. Calls `on_level` with the meter position,
+/// the speech mark and whether the user is being heard for every frame.
+/// Once `stop` is set it ends, with what was said so far.
+#[cfg(feature = "devices")]
+pub fn record_once(
     config: &alwaysbot_core::Config,
     wait_seconds: f32,
     stop: &std::sync::atomic::AtomicBool,
     mut on_level: impl FnMut(f32, f32, bool),
-) -> Result<Heard, crate::AudioError> {
+) -> Result<Recorded, crate::AudioError> {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{channel, RecvTimeoutError};
     use std::time::Duration;
 
-    use crate::Transcriber;
-
     let voice = &config.voice;
-    let readiness = crate::VoiceReadiness::from_parts(paths, config, Err(String::new()));
-    if let Err(missing) = readiness.hearing {
-        return Err(crate::AudioError::Missing(missing));
-    }
-    let mut transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
     let (frames_tx, frames_rx) = channel();
     let microphone =
         crate::devices::Microphone::open(voice.input_device.as_deref(), frames_tx, None)?;
@@ -186,7 +229,7 @@ pub fn listen_once(
             // Stop means "I am done": what was said so far is used.
             match check.finish() {
                 Ok(samples) => break samples,
-                Err(advice) => return Ok(Heard::Nothing(advice)),
+                Err(advice) => return Ok(Recorded::Nothing(advice)),
             }
         }
         let frame = match frames_rx.recv_timeout(Duration::from_millis(200)) {
@@ -203,19 +246,49 @@ pub fn listen_once(
         match status {
             MicCheckStatus::Going => {}
             MicCheckStatus::Heard(samples) => break samples,
-            MicCheckStatus::NothingHeard => return Ok(Heard::Nothing(check.advice())),
+            MicCheckStatus::NothingHeard => return Ok(Recorded::Nothing(check.advice())),
         }
     };
     drop(microphone);
     on_level(0.0, check.speech_mark(), false);
-    Ok(Heard::Text(
-        transcriber.transcribe(&samples)?.trim().to_string(),
-    ))
+    Ok(Recorded::Speech(samples))
+}
+
+/// Runs the check with the configured microphone and speech recognition
+/// model: [`record_once`], then what the bot understood.
+#[cfg(all(feature = "devices", feature = "stt-whisper"))]
+pub fn listen_once(
+    paths: &alwaysbot_core::paths::Paths,
+    config: &alwaysbot_core::Config,
+    wait_seconds: f32,
+    stop: &std::sync::atomic::AtomicBool,
+    on_level: impl FnMut(f32, f32, bool),
+) -> Result<Heard, crate::AudioError> {
+    use crate::Transcriber;
+
+    let readiness = crate::VoiceReadiness::from_parts(paths, config, Err(String::new()));
+    if let Err(missing) = readiness.hearing {
+        return Err(crate::AudioError::Missing(missing));
+    }
+    let mut transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
+    match record_once(config, wait_seconds, stop, on_level)? {
+        Recorded::Speech(samples) => Ok(Heard::Text(
+            transcriber.transcribe(&samples)?.trim().to_string(),
+        )),
+        Recorded::Nothing(advice) => Ok(Heard::Nothing(advice)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_mac_reset_names_the_apps_own_identifier() {
+        let conf = include_str!("../../alwaysbot-desktop/tauri.conf.json");
+        assert!(conf.contains("\"identifier\": \"dev.alwaysbot.desktop\""));
+        assert!(MAC_MIC_RESET.contains("`tccutil reset Microphone dev.alwaysbot.desktop`"));
+    }
 
     const FRAME: usize = 1600;
 

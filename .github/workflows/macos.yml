@@ -1,0 +1,72 @@
+name: macOS
+
+# Builds and tests AlwaysBot on a Mac (Apple silicon), and builds an
+# unsigned app for trying it out.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: "2.13.0"
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+
+  app:
+    name: Build the app (unsigned)
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build AlwaysBot.app and the disk image
+        working-directory: crates/alwaysbot-desktop
+        env:
+          # As in the release build: speech recognition not tuned to this
+          # runner's processor.
+          CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
+        # Unsigned: macOS asks before opening it the first time (see
+        # docs/macos.md).
+        # The build number (CFBundleVersion) carries the commit, so two
+        # builds of one version can be told apart in Finder's Get Info.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../../Cargo.toml | head -n1)
+          build="${version}+$(git rev-parse --short=10 HEAD)"
+          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
+            -- --locked
+      - name: Show the build number
+        run: plutil -extract CFBundleVersion raw target/release/bundle/macos/AlwaysBot.app/Contents/Info.plist
+      # Without this entitlement macOS denies the microphone without asking.
+      - name: Check that the app may ask for the microphone
+        run: |
+          codesign -d --entitlements - --xml target/release/bundle/macos/AlwaysBot.app > entitlements.xml
+          cat entitlements.xml; echo
+          grep -q com.apple.security.device.audio-input entitlements.xml
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alwaysbot-macos-arm64
+          path: target/release/bundle/dmg/*.dmg
+          if-no-files-found: error

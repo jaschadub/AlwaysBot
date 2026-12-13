@@ -21,7 +21,7 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-audio` | Speech detection, voice loop core, wake word, speech recognition, speech output. Real engines sit behind cargo features. |
 | `crates/alwaysbot-cli` | The `alwaysbot` command line, including the terminal face (`face.rs`). |
 | `crates/alwaysbot-desktop` | The face as a desktop window (Tauri v2). `engine.rs` is the toolkit-free loop; `ui/` is plain HTML, CSS and JavaScript with no build step. Pet mode: `pet.rs` (window and loop), `desk.rs` (where other windows are), `ui/pet.*`. |
-| `crates/alwaysbot-layer` | Puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time. The only crate allowed `unsafe`. |
+| `crates/alwaysbot-layer` | Native window calls: puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time, and on a Mac reads where the other windows are from Core Graphics. The only crate allowed `unsafe`. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 | `docs/` | User documentation, one page per subject, linked from the README and published at docs.alwaysbot.org (`zensical.toml`, `.github/workflows/docs.yml`); screenshots in `docs/images/`. |
 | `characters/` | Character packs for the pet, built into the program (`alwaysbot-core/build.rs`), with the guide to making one (`SKILL.md`). |
@@ -52,7 +52,7 @@ Use a throwaway home so your own setup is untouched:
 
 1. **Text chat and personality** (needs [Ollama](https://ollama.com)):
    ```sh
-   ollama pull gemma4:12b
+   ollama pull gemma4:e4b
    cargo run --locked -- init --name Pixel --persona grumpy --brain direct
    cargo run --locked -- chat
    ```
@@ -96,14 +96,15 @@ Use a throwaway home so your own setup is untouched:
 
 ## Local models
 
-The default local model is `gemma4:12b` (`[brain.direct] model`). Guidance
+The default local model is `gemma4:e4b` (`DEFAULT_LOCAL_MODEL`,
+`[brain.direct] model`). Guidance
 for other machines, also in `docs/brains.md`:
 
 | Machine | Model |
 |---|---|
 | No GPU, or little memory | `gemma4:e2b` |
-| 8 GB GPU or 16 GB laptop | `gemma4:e4b` |
-| 12 GB GPU or more (default) | `gemma4:12b` |
+| 8 GB GPU or 16 GB laptop (default) | `gemma4:e4b` |
+| 12 GB GPU or more | `gemma4:12b` |
 | 24 GB GPU | `gemma4:26b` or `qwen3.8:27b` |
 
 Check current model listings before changing the default; they move fast.
@@ -170,7 +171,14 @@ Check current model listings before changing the default; they move fast.
   In the desktop app the engine runs it (`Command::MicTest`) on the face's
   own `VoiceLink` stream (`start_mic_check`), never on a second capture
   stream, which ALSA under PipeWire can refuse (`snd_pcm_prepare` I/O
-  error); only without a voice link does it open its own.
+  error); only without a voice link does it open its own
+  (`miccheck::record_once`, which needs no Whisper model, so the meter
+  works first). Settings also downloads voice files
+  (`alwaysbot-audio/src/fetch.rs`: fixed URLs, sizes and SHA-256, through
+  a `.part` file; `voicesetup.rs`) and teaches the wake word
+  (`Command::WakeRecord`/`WakeFinish`: the same recordings as the test,
+  kept instead of recognized, then `wake::train` and a restart of the
+  engine).
 - Interrupting: the state machine goes back to listening on the wake word or
   push-to-talk even while thinking or speaking, and on `TalkOver` (the user
   talking while the bot's voice plays, decided in `VoiceCore`). A front end
@@ -225,7 +233,7 @@ Check current model listings before changing the default; they move fast.
   AEC3 through the pure Rust `sonora` crate, feature `echo-cancel`) runs on
   its own thread. Without a canceler, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
-  Rust 1.91 for it.
+  Rust 1.95 (`rust-version` in `Cargo.toml`).
 - Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
@@ -309,7 +317,7 @@ Check current model listings before changing the default; they move fast.
   change or delete; deleting a fact goes through `forgetting`. It is the
   second tab of the `trust` window and `memory show`/`edit`/`forget`.
 - Backup and restore (`alwaysbot-core/src/backup.rs`, a zip with
-  `manifest.json`): secrets (`symbiont/.env`) only on request; restore
+  `manifest.json`): secrets (`symbiont/.env`, `keys.env`) only on request; restore
   checks every name, link, size and checksum before writing, saves a
   safety backup first, and writes beside each file then renames. A new
   file AlwaysBot keeps about the user belongs in its `FILES` or `FOLDERS`.
@@ -372,7 +380,12 @@ Check current model listings before changing the default; they move fast.
   of the main conversation only, a line break where a tool starts or a new
   message begins, the result's error and refused tools).
 - Speech engines implement `Synth`. The speech server client must not use a
-  proxy for a server on this machine.
+  proxy for a server on this machine. `auto` falls back from the speech
+  server to Piper to the system's own voice (`alwaysbot-audio/src/system.rs`:
+  `/usr/bin/say` on a Mac, `espeak-ng` on Linux; `voice.system_voice`),
+  which is asked for WAV audio and played through the bot's own speakers,
+  never left to play by itself, so echo canceling and talking over work.
+  A Piper voice is offered for download only once `piper` is installed.
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
   and date never need a tool. Each user message sent to a brain, including
   those in the history, starts with when it was sent (`sent_mark`), so the
@@ -452,6 +465,12 @@ Check current model listings before changing the default; they move fast.
   unless `send_memory`; its answers carry "its own permissions" in
   `Origin::asides`. Keys are only ever named (`api_key_env`), read from the
   environment or the Symbiont project's `.env`.
+- Local MCP servers (`alwaysbot-brain/src/mcp.rs`, `bridge.json`): a
+  server that needs a key names it, never holds it: `--env NAME=FROM` for a
+  started server, `${NAME}` in its arguments or in a `--header` for a
+  listening one. `Server::resolve` fills keys in per session from the
+  environment, `keys.env` (`alwaysbot mcp key`) or the Symbiont `.env`, and
+  `withhold` takes the values out of descriptions, answers and errors.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -502,6 +521,11 @@ Check current model listings before changing the default; they move fast.
   check stays for AlwaysBots older than the lock. One-off commands such as
   `chat` take no lock. On Wayland the app does not register the global hotkey (it would
   never fire) and says so in the chat and the settings.
+- Symbiont with the app (`alwaysbot-desktop/src/symbiont_run.rs`): while
+  Symbiont is the brain, the engine's outer loop starts `alwaysbot
+  symbiont up` as a child (output in `symbiont.log`) unless its ports are
+  taken, and stops it on quit or when another brain is picked. It never
+  runs `symbiont init`; a missing project or `symbi` becomes a chat note.
 - Start at login (`alwaysbot-core/src/autostart.rs`): an opt-in XDG
   autostart entry written and removed by the settings switch and
   `alwaysbot autostart on|off|status`. It starts `$APPIMAGE` when set, the
@@ -518,7 +542,10 @@ Check current model listings before changing the default; they move fast.
   times the CPU when drawn without a GPU). On Wayland that window is a
   layer-shell surface placed by its margins; on X11 an ordinary window that
   is moved. `desk.rs` reads window positions from Hyprland's socket, Sway's
-  IPC or X11 properties. Clicks pass through everything but the pet and its
+  IPC or X11 properties. Our own ordinary windows (Info Sheet, settings,
+  welcome, activity; `SOLID_TITLES` in `desk.rs`, matched by title) count
+  like anyone's, so they hide the window tops beneath them; the pet's own
+  window and the face are always left out. Clicks pass through everything but the pet and its
   chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
@@ -554,7 +581,9 @@ Check current model listings before changing the default; they move fast.
   props for the pet's surprises the same way (dizzy stars, the smudge of
   a knock on the glass, sweat drops, flushed cheeks, a fan and a cloth),
   shown by `act-*` and `strain-*` classes, so no pack needs anything for
-  them.
+  them. Those that sit on the face go inside the part that carries it,
+  with `--face-*` measured in that part's box, so they move with the head
+  in every act and move; only the glass smudge stays on the pet's box.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute) and a rare
   visit from another of the user's characters (`Pet::set_guests`, sent by
@@ -661,6 +690,13 @@ the system-specific part as small as it can be, in one place.
 - whisper.cpp tunes itself to the build machine by default. Release builds
   set `CMAKE_PROJECT_INCLUDE_BEFORE` to `packaging/portable-cpu.cmake`, which
   turns that off (AVX2 baseline). Keep it for any build that is handed out.
+- `install.sh` at the top of the repository is the one-line installer
+  served at alwaysbot.org/install.sh (a copy in the jaschadub/alwaysbot.org
+  repository; copy it there again after every change). It builds the
+  release file names itself, so a change to the names in `release.yml`
+  needs the same change there. Keep it bash 3.2 compatible (macOS),
+  shellcheck clean (CI runs it and a `--dry-run`), with every change to the
+  system going through `run` or `as_root` so `--dry-run` stays honest.
 - Try a package build locally from `crates/alwaysbot-desktop` with
   `npx @tauri-apps/cli@2 build --ci -- --locked` (also needs `patchelf`,
   `libfuse2` and `rpm`); files land in `target/release/bundle/`.
@@ -683,6 +719,8 @@ personal agent brains, the morning brief, the activity log, "What I know
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
-Next: see `docs/roadmap.md` (browser use, voice setup inside Settings,
-Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
-lives on branch `feat/macos`, not in main.
+Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+support (experimental, Apple silicon, unsigned) is in main: Mac-only code
+sits behind `cfg(target_os = "macos")`, native calls live in
+`alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the
+`macOS` workflow checks it on every push (see `docs/macos.md`).

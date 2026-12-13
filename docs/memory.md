@@ -36,7 +36,7 @@ These are handled by AlwaysBot itself and never sent to the brain.
 ## What I know about you
 
 Ask "what do you know about me?" (typed or said), type `/known`, use
-**What I know about you…** in the tray, or the 🛡 button in the chat, and a
+**What I know about you…** in Settings (Privacy tab), or the 🛡 button in the chat, and a
 window lists everything AlwaysBot keeps about you, with where each item came
 from. AlwaysBot answers that question itself; no brain is asked.
 

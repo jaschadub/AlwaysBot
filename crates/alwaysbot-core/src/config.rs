@@ -148,6 +148,11 @@ pub struct BotConfig {
     /// the character pack, so the bot can be told about them.
     #[serde(skip)]
     pub moves: Vec<String>,
+    /// The lines the chosen character announces its own moves with, from
+    /// its pack's `lines.toml`; empty for the neutral ones. Never in the
+    /// file, like `moves`.
+    #[serde(skip)]
+    pub move_lines: Vec<String>,
     /// Light or dark windows, or as the desktop is set. Left out of the
     /// file while it follows the desktop, so older builds can still read it.
     #[serde(skip_serializing_if = "is_system")]
@@ -208,6 +213,7 @@ impl Default for BotConfig {
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
             moves: Vec::new(),
+            move_lines: Vec::new(),
             theme: ThemeChoice::System,
             accent: crate::look::CHARACTER.to_string(),
         }
@@ -884,7 +890,8 @@ impl Default for MemoryConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum VoiceEngine {
-    /// The speech server when it is running, otherwise Piper.
+    /// The speech server when it is running, otherwise Piper, otherwise
+    /// the system's own voice (`voice.system_voice`).
     #[default]
     Auto,
     /// A local speech server with an OpenAI-style `/v1/audio/speech`
@@ -998,6 +1005,10 @@ pub struct VoiceConfig {
     /// Piper voice file (.onnx). Defaults to `models/voice.onnx` in
     /// AlwaysBot's folder.
     pub voice_model: Option<PathBuf>,
+    /// When neither a speech server nor Piper can speak, speak with the
+    /// voice the system brings: `say` on a Mac, `espeak-ng` on Linux when
+    /// it is installed. Off, the replies are only shown then.
+    pub system_voice: bool,
     /// Loudness (0 to 1) above which sound counts as speech.
     #[serde(serialize_with = "tidy")]
     pub speech_level: f32,
@@ -1108,6 +1119,7 @@ impl Default for VoiceConfig {
             selection_hotkey: "ctrl+alt+a".to_string(),
             piper: "piper".to_string(),
             voice_model: None,
+            system_voice: true,
             speech_level: 0.02,
             silence_seconds: 0.8,
             quick_finish: false,

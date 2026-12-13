@@ -50,6 +50,7 @@ impl Control {
         })
     }
 
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn method(self) -> &'static str {
         match self {
             Control::PlayPause => "PlayPause",

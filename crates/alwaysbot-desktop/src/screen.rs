@@ -14,14 +14,16 @@ use std::time::Duration;
 
 use alwaysbot_core::activity::{self, AllowedBy};
 use alwaysbot_core::paths::Paths;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use alwaysbot_core::screenshot;
 use alwaysbot_core::screenshot::Geometry;
 #[cfg(target_os = "linux")]
-use alwaysbot_core::screenshot::{self, Desktop, Taker};
+use alwaysbot_core::screenshot::{Desktop, Taker};
 
 use crate::clipboard::run;
 
 /// How long the user has to pick a part of the screen.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 const PICK: Duration = Duration::from_secs(120);
 /// How long taking the picture and reading its words may take.
 #[cfg(target_os = "linux")]
@@ -29,8 +31,8 @@ const TAKE: Duration = Duration::from_secs(20);
 const READ: Duration = Duration::from_secs(60);
 
 /// A picture of part of the screen, deleted when dropped.
-// Only Linux makes one so far.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// Made on Linux and macOS so far.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
 pub struct Shot {
     path: PathBuf,
     pub geometry: Option<Geometry>,
@@ -91,9 +93,59 @@ pub async fn take(paths: &Paths, allowed: &AllowedBy) -> Result<Shot, String> {
     Ok(shot)
 }
 
-/// Not on Linux: the Mac port lets the user pick a region here
-/// (`screencapture -i`).
-#[cfg(not(target_os = "linux"))]
+/// A folder for the picture that only this user can open, in the user's
+/// own temporary folder (on a Mac a private one per user).
+#[cfg(target_os = "macos")]
+fn private_folder() -> Result<PathBuf, String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let folder = std::env::temp_dir().join("alwaysbot-shots");
+    let made = std::fs::DirBuilder::new().mode(0o700).create(&folder);
+    if let Err(e) = made {
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!("no place for the picture: {e}"));
+        }
+    }
+    let meta = std::fs::symlink_metadata(&folder).map_err(|e| e.to_string())?;
+    if !meta.is_dir() {
+        return Err("no safe place for the picture".to_string());
+    }
+    if meta.permissions().mode() & 0o077 != 0 {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(folder)
+}
+
+/// Lets the user drag over a part of the screen with macOS's own
+/// `screencapture`. The first time, macOS asks to allow AlwaysBot under
+/// Screen Recording; until then the picture shows only the desktop.
+#[cfg(target_os = "macos")]
+async fn take_region() -> Result<Shot, String> {
+    let path = private_folder()?.join(format!("shot-{}.png", uuid::Uuid::new_v4()));
+    let file = path.to_string_lossy().into_owned();
+    let shot = Shot {
+        path,
+        geometry: None,
+    };
+    run(
+        "/usr/sbin/screencapture",
+        &["-i", "-x", "-t", "png", &file],
+        256,
+        PICK,
+    )
+    .await?;
+    let size = std::fs::metadata(&shot.path).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        return Err("Okay, no screenshot.".to_string());
+    }
+    if size > screenshot::MAX_IMAGE_BYTES {
+        return Err("That part of the screen is too big to send; pick a smaller one.".to_string());
+    }
+    Ok(shot)
+}
+
+/// Elsewhere there is no screenshot taker yet.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 async fn take_region() -> Result<Shot, String> {
     Err("Screenshots are not available on this system yet.".to_string())
 }

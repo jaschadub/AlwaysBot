@@ -32,10 +32,21 @@ pub const TOOLS: [(&str, &str); 5] = [
 
 pub use alwaysbot_core::permissions::Preset;
 use alwaysbot_core::permissions::{self, POLICY_FILE};
+use alwaysbot_core::symbiont_setup;
 
 /// Runs `symbi init` for a minimal Landlock project in `dir`. Symbiont writes
-/// its own configuration, default policy and master key.
+/// its own configuration, default policy and master key. Landlock is a Linux
+/// kernel feature, so on other systems it stops before `symbi` runs.
 pub fn run_symbi_init(dir: &Path) -> Result<()> {
+    if !symbiont_setup::supported() {
+        bail!(
+            "{}, so it is not set up here. {}",
+            symbiont_setup::UNAVAILABLE,
+            symbiont_setup::INSTEAD
+        );
+    }
+    alwaysbot_core::private::create_folder(dir)
+        .with_context(|| format!("could not create {}", dir.display()))?;
     let status = Command::new("symbi")
         .args(["init", "--profile", "minimal", "--sandbox", "landlock"])
         .args(["--schemapin", "tofu", "--no-interact", "--dir"])
@@ -44,10 +55,14 @@ pub fn run_symbi_init(dir: &Path) -> Result<()> {
     match status {
         Ok(status) if status.success() => Ok(()),
         Ok(status) => bail!("`symbi init` exited with {status}"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => bail!(
-            "`symbi` is not installed. Install Symbiont 3.0 (for example `cargo install symbi`) \
-             and run this command again."
-        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Only removed while still empty.
+            let _ = fs::remove_dir(dir);
+            bail!(
+                "`symbi` is not installed. First {}, then run this command again.",
+                symbiont_setup::INSTALL
+            )
+        }
         Err(e) => Err(e).context("could not start `symbi`"),
     }
 }

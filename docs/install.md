@@ -1,7 +1,73 @@
 # Install
 
-AlwaysBot runs on Linux (64-bit x86) for now. Install a ready-built package,
+AlwaysBot runs on Linux (64-bit x86) for now. Run the
+[install script](#install-script), install a ready-built package yourself,
 or build it from source.
+
+## Install script
+
+`install.sh` does the steps on this page for you. It finds the newest
+release (betas included), picks the right file (the .deb on Debian and
+Ubuntu, the .rpm on Fedora and openSUSE, the AppImage on other
+distributions, the experimental .dmg on an Apple silicon Mac), checks it
+against the release's `SHA256SUMS` and, when
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
+installed, the signature on `SHA256SUMS` (see
+[Checking a download](#checking-a-download)). A mismatch stops it before
+anything is installed.
+
+By default it installs only AlwaysBot. Then it lists the optional parts
+it found and the ones missing (gtk-layer-shell for
+[pet mode](pet-mode.md) on Wayland, the speech recognition model, Piper
+and its voice, Ollama with a model) and asks one question, "Set up the
+optional parts now?", which defaults to no. A yes walks through the
+missing parts and asks before each one. A no is fine: the
+[welcome window](#first-start) finds or offers a model on first start,
+and Settings under Voice downloads the voice parts. It ends with
+`alwaysbot doctor`.
+
+It says what each `sudo` is for before asking for your password, and it
+explains every step in comments. Read it before you run it:
+
+```sh
+curl -fsSLO https://alwaysbot.org/install.sh
+less install.sh
+bash install.sh
+```
+
+When you already trust it, the same in one line:
+
+```sh
+curl -fsSL https://alwaysbot.org/install.sh | bash
+```
+
+Options go after `bash install.sh`, or after `bash -s --` in the
+one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-run`):
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Shows every step and command, changes nothing. |
+| `--yes` | Does not ask about installing AlwaysBot itself. Installs no optional parts on its own. |
+| `--with-extras` | Installs every missing optional part without asking. |
+| `--with-ollama` | Installs Ollama and a model picked by your computer's memory, without asking. |
+| `--with-voice` | Installs the speech recognition model and Piper with its voice, without asking. |
+| `--with-layer-shell` | Installs gtk-layer-shell without asking. |
+| `--no-ollama`, `--no-voice`, `--no-layer-shell` | Leaves that part out of the walk-through. |
+| `--release TAG` | Installs that release (such as `v0.4.0-beta.3`) instead of the newest. |
+| `--format FORMAT` | `deb`, `rpm`, `appimage` or `tarball` instead of the automatic pick (Linux). |
+| `--require-signature` | Stops when cosign is not installed, instead of going on the checksum alone. |
+
+With no terminal to ask on (the one-line form inside another script),
+every question counts as a no, and no optional part is installed unless a
+`--with-...` option names it. Ollama's own
+installer comes from ollama.com and uses `sudo` itself; the script says
+so before running it. Installing Piper runs `pipx ensurepath`, which puts
+`~/.local/bin` on your `PATH`.
+
+The script is written for bash, including the bash 3.2 that comes with
+macOS, and needs `curl` and `sha256sum` (or `shasum`). The same file is
+in the repository as
+[`install.sh`](https://github.com/jaschadub/AlwaysBot/blob/main/install.sh).
 
 ## Packages
 
@@ -13,12 +79,12 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
 | `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
-| `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). |
+| `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). Run `alwaysbot launcher on` once to put AlwaysBot in the app menu. |
 
 On Ubuntu:
 
 ```sh
-sudo apt install ./AlwaysBot_0.4.0-beta.2_amd64.deb
+sudo apt install ./AlwaysBot_0.4.0-beta.3_amd64.deb
 ```
 
 Then open AlwaysBot from your app launcher; see [First start](#first-start).
@@ -43,11 +109,10 @@ not on a package server yet, so updates come from the releases page (see
 ### Experimental Mac test build
 
 Releases may also carry `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg`
-for Apple silicon Macs (M1 and later) with macOS 12 or newer. It is built
-from the Mac branch, which is not finished: expect rough edges, and see the
-status of each part in the [Mac notes on that branch](https://github.com/jaschadub/AlwaysBot/blob/feat/macos/docs/macos.md).
-The Symbiont brain is not set up for the Mac yet; use the `direct` brain
-with Ollama.
+for Apple silicon Macs (M1 and later) with macOS 12 or newer. Mac support
+is not finished: expect rough edges, and see the status of each part in the
+[Mac notes](macos.md). The Symbiont brain is not set up for the Mac yet; use
+a model on this computer (Ollama), an API key or a coding agent.
 
 The app is signed with cosign like every other file, but not by Apple, so
 macOS refuses to open it at first:
@@ -66,6 +131,14 @@ macOS refuses to open it at first:
 3. The first time the bot listens, macOS asks whether AlwaysBot may use
    the microphone. If you said no, allow it later in System Settings >
    Privacy & Security > Microphone.
+
+4. After an update, the microphone may hear nothing: the test build is not
+   signed with an Apple Developer ID, so macOS does not recognize the new
+   build as the app you allowed. Reset the permission, then restart
+   AlwaysBot and allow the microphone again when macOS asks:
+   ```sh
+   tccutil reset Microphone dev.alwaysbot.desktop
+   ```
 
 The command line program is inside the app. To run it as `alwaysbot`:
 
@@ -120,7 +193,8 @@ and which model to download.
 A new install answers with a local model through the `direct` brain.
 Tools such as the weather and web APIs run inside Symbiont under your
 [permissions](permissions.md); switch to it when you want the bot to do
-things ([Brains](brains.md#symbiont)). A configuration file from an earlier
+things. That takes Linux and Symbiont's `symbi` program, installed first
+([Brains](brains.md#symbiont)). A configuration file from an earlier
 version that does not name a brain keeps Symbiont.
 
 ## Checking a download
@@ -131,9 +205,9 @@ key, and recorded in the public Sigstore transparency log. To check a file
 before installing it, with the version you downloaded:
 
 ```sh
-cosign verify-blob AlwaysBot_0.4.0-beta.2_amd64.deb \
-  --bundle AlwaysBot_0.4.0-beta.2_amd64.deb.sigstore.json \
-  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.4.0-beta.2" \
+cosign verify-blob AlwaysBot_0.4.0-beta.3_amd64.deb \
+  --bundle AlwaysBot_0.4.0-beta.3_amd64.deb.sigstore.json \
+  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.4.0-beta.3" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
@@ -200,7 +274,7 @@ alwaysbot update download    # download, check and show the install command
 ## From source
 
 To build from source instead of [installing a package](#packages), you need
-Rust 1.91 or newer for the command line program and the terminal face; the [desktop face](#building-the-desktop-face) needs Rust 1.92. Linux is the
+Rust 1.95 or newer (the workspace's `rust-version`), for the command line program, the terminal face and the [desktop face](#building-the-desktop-face). Linux is the
 supported platform for now. The build needs ALSA headers, CMake and Clang:
 
 ```sh
@@ -228,9 +302,20 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
 cargo run --release -p alwaysbot-desktop
 ```
 
-The desktop face needs Rust 1.92 or newer and the WebKitGTK libraries above
+The desktop face needs Rust 1.95 or newer and the WebKitGTK libraries above
 (Debian/Ubuntu names). For [pet mode](pet-mode.md) on Wayland also install
 `libgtk-layer-shell0`.
+
+Only the packages put AlwaysBot in the app menu. For a build of your own,
+copy both programs somewhere on your `PATH` and add the entry:
+
+```sh
+install -m 755 target/release/alwaysbot target/release/alwaysbot-desktop ~/.local/bin/
+alwaysbot launcher on        # or off, or status
+```
+
+It writes `~/.local/share/applications/alwaysbot.desktop` and the icon, and
+never touches an entry it did not write.
 
 ## Next
 

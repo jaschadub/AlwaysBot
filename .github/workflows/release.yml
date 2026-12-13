@@ -16,10 +16,6 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TAURI_CLI_VERSION: "2.13.0"
-  # Mac support lives on its own branch until it is merged into main. The
-  # experimental Mac app is built from there; the branch must carry the
-  # same version as the tag.
-  MACOS_REF: feat/macos
 
 jobs:
   build:
@@ -99,18 +95,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.MACOS_REF }}
           persist-credentials: false
 
-      - name: Check that the Mac branch has the release version
+      - name: Read the version
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
-          echo "Building $MACOS_REF at $(git rev-parse HEAD), version $version"
-          if [[ "$GITHUB_REF" == refs/tags/* && "v$version" != "$GITHUB_REF_NAME" ]]; then
-            echo "$MACOS_REF has version $version, not ${GITHUB_REF_NAME#v}; merge main into it first" >&2
-            exit 1
-          fi
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ALWAYSBOT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -121,7 +112,19 @@ jobs:
           # Speech recognition built for every Apple silicon Mac, not just
           # this runner's chip.
           CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
-        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+        # The build number (CFBundleVersion) carries the commit too, so two
+        # builds of one version can be told apart in Finder's Get Info.
+        run: |
+          build="${VERSION}+${ALWAYSBOT_COMMIT:0:10}"
+          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
+            -- --locked
+
+      # Without this entitlement macOS denies the microphone without asking.
+      - name: Check that the app may ask for the microphone
+        run: |
+          codesign -d --entitlements - --xml target/release/bundle/macos/AlwaysBot.app > entitlements.xml
+          grep -q com.apple.security.device.audio-input entitlements.xml
 
       - name: Collect the disk image
         run: |

@@ -8,15 +8,17 @@
 use std::time::Duration;
 
 use alwaysbot_core::activity::{self, AllowedBy};
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use alwaysbot_core::clipboard;
 use alwaysbot_core::clipboard::Copied;
 #[cfg(target_os = "linux")]
-use alwaysbot_core::clipboard::{self, Holds};
+use alwaysbot_core::clipboard::Holds;
 use alwaysbot_core::paths::Paths;
 use tokio::io::AsyncReadExt;
 
 /// How long the clipboard program may take. A clipboard whose owner hangs
 /// would otherwise hold the reply up for ever.
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
 const WAIT: Duration = Duration::from_secs(4);
 
 /// What a program printed, cut to `max` bytes, and whether it ended well.
@@ -91,8 +93,27 @@ pub async fn read(paths: &Paths, allowed: &AllowedBy) -> Result<Copied, String> 
     Ok(copied)
 }
 
-/// Not on Linux: the Mac port reads the pasteboard here.
-#[cfg(not(target_os = "linux"))]
+/// Reads the pasteboard's text with `pbpaste`, which comes with macOS.
+#[cfg(target_os = "macos")]
+async fn read_text() -> Result<Copied, String> {
+    let text = run("/usr/bin/pbpaste", &[], clipboard::MAX_BYTES, WAIT).await?;
+    // A cut may land inside a character; that one is dropped.
+    let words = String::from_utf8_lossy(&text.out);
+    let words = words.trim_end_matches('\u{FFFD}');
+    if words.trim().is_empty() {
+        return Err("Your clipboard holds no text.".to_string());
+    }
+    Copied::new(words).map_err(|e| {
+        let mut why = e.to_string();
+        if let Some(first) = why.get_mut(0..1) {
+            first.make_ascii_uppercase();
+        }
+        format!("{why}.")
+    })
+}
+
+/// Elsewhere there is no clipboard reader yet.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 async fn read_text() -> Result<Copied, String> {
     Err("Reading the clipboard is not available on this system yet.".to_string())
 }

@@ -13,6 +13,7 @@ use alwaysbot_core::config::BrainKind;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::symbiont_env;
+use alwaysbot_core::symbiont_setup::{self, Readiness};
 use alwaysbot_core::web::{self, Provider, ToolPlan, HELPER_TOKEN_ENV, READER_TOOL, SEARCH_TOOL};
 use alwaysbot_core::Config;
 use anyhow::{bail, Context, Result};
@@ -84,8 +85,8 @@ fn ensure_token(project: &Path) -> Result<()> {
 fn need_project(project: &Path) -> Result<()> {
     if !project.join("symbiont.toml").exists() {
         bail!(
-            "web lookups run as Symbiont tools, and there is no Symbiont project yet; run \
-             `alwaysbot symbiont init` first (see https://docs.alwaysbot.org/brains/#symbiont)"
+            "{}",
+            Readiness::here().no_project("web lookups run as Symbiont tools")
         );
     }
     Ok(())
@@ -240,9 +241,12 @@ pub fn reader(paths: &Paths, mut config: Config, on: bool) -> Result<()> {
 
 fn print_brain_note(config: &Config) {
     if config.brain.kind != BrainKind::Symbiont {
+        let switch = match Readiness::here().switch() {
+            Some(switch) => format!("To switch, {switch}; it can use the same local model."),
+            None => format!("{}.", symbiont_setup::UNAVAILABLE),
+        };
         println!(
-            "Note: only the symbiont brain uses these tools; the {} brain does not. \
-             `alwaysbot brain set symbiont` switches (it can use the same local model).",
+            "Note: only the symbiont brain uses these tools; the {} brain does not. {switch}",
             config.brain.kind.as_str()
         );
     }
@@ -353,9 +357,12 @@ pub async fn findings(paths: &Paths, config: &Config) -> Vec<(Level, String)> {
         found.push((
             Level::Note,
             format!(
-                "web lookups are Symbiont tools; the {} brain does not use them \
-                 (`alwaysbot brain set symbiont`)",
-                config.brain.kind.as_str()
+                "web lookups are Symbiont tools; the {} brain does not use them{}",
+                config.brain.kind.as_str(),
+                match Readiness::here().switch() {
+                    Some(switch) => format!("; to switch, {switch}"),
+                    None => format!(". {}", symbiont_setup::UNAVAILABLE),
+                }
             ),
         ));
     }

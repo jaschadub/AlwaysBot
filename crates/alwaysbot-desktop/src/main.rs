@@ -11,6 +11,7 @@ mod face_size;
 mod icon;
 mod idle;
 mod mictest;
+mod native;
 mod notices;
 mod outputs;
 mod peek;
@@ -22,10 +23,12 @@ mod settings;
 mod setup;
 mod sheet;
 mod store;
+mod symbiont_run;
 mod theme;
 mod trust;
 mod updates;
 mod voicepreview;
+mod voicesetup;
 
 use alwaysbot_core::instance;
 use alwaysbot_core::paths::Paths;
@@ -283,13 +286,34 @@ fn screen_of(window: &WebviewWindow) -> Option<face_size::Size> {
 
 /// Gives the window the zoom, size and click areas the state asks for.
 fn apply_face_window(window: &WebviewWindow, state: &FaceWindow) -> Result<(), String> {
-    let (zoom, size, areas) = state.with(|now| {
+    let (zoom, mut size, areas, expanded, face) = state.with(|now| {
         let zoom = now.size.zoom(now.expanded);
-        (zoom, now.size.window(now.expanded), click_region(now, zoom))
+        (
+            zoom,
+            now.size.window(now.expanded),
+            click_region(now, zoom),
+            now.expanded,
+            now.size.face_window(),
+        )
     });
+    if expanded && control::on_wayland() {
+        if let Some(work) = work_height(window) {
+            size = face_size::fit_below_centered(size, work, face.height);
+        }
+    }
     window.set_zoom(zoom).map_err(|e| e.to_string())?;
     fix_size(window, (size.width, size.height)).map_err(|e| e.to_string())?;
     shape_input(window, areas)
+}
+
+/// The height apps may use on the window's monitor, in logical pixels.
+fn work_height(window: &WebviewWindow) -> Option<f64> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    Some(f64::from(monitor.work_area().size.height) / monitor.scale_factor())
 }
 
 /// The click areas in window pixels. While the size is dragged the whole
@@ -447,34 +471,17 @@ fn set_click_areas(
 /// Lets clicks reach the window only in these rectangles (x, y, width,
 /// height in window pixels); none means everywhere.
 fn shape_input(window: &WebviewWindow, areas: Vec<[f64; 4]>) -> Result<(), String> {
-    use gtk::cairo::{RectangleInt, Region};
-    use gtk::prelude::WidgetExt;
-
-    let target = window.clone();
-    window
-        .run_on_main_thread(move || {
-            let Ok(gtk_window) = target.gtk_window() else {
-                return;
-            };
-            if areas.is_empty() {
-                gtk_window.input_shape_combine_region(None);
-                return;
-            }
-            let rectangles: Vec<RectangleInt> = areas
-                .iter()
-                .map(|&[x, y, width, height]| {
-                    RectangleInt::new(
-                        x.floor() as i32,
-                        y.floor() as i32,
-                        width.ceil() as i32 + 1,
-                        height.ceil() as i32 + 1,
-                    )
-                })
-                .collect();
-            let region = Region::create_rectangles(&rectangles);
-            gtk_window.input_shape_combine_region(Some(&region));
+    let areas: Vec<Area> = areas
+        .into_iter()
+        .map(|[x, y, width, height]| Area {
+            x,
+            y,
+            width,
+            height,
         })
-        .map_err(|e| e.to_string())
+        .collect();
+    let areas = (!areas.is_empty()).then_some(areas);
+    native::set_click_areas(window, areas).map_err(|e| e.to_string())
 }
 
 /// Light or dark and the accent's tints, as the desktop and the user's
@@ -575,6 +582,91 @@ struct SettingsPage {
     notices: Notices,
     /// Which voice features work now, and what each missing one needs.
     voice_status: Vec<mictest::FeatureLine>,
+    /// What can be downloaded or taught from the Voice tab.
+    voice_setup: voicesetup::VoiceSetup,
+}
+
+/// The Voice tab's status after something was set up there.
+#[derive(serde::Serialize)]
+struct VoicePage {
+    voice_status: Vec<mictest::FeatureLine>,
+    voice_setup: voicesetup::VoiceSetup,
+}
+
+#[tauri::command]
+async fn voice_page() -> Result<VoicePage, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let (paths, config) = load_config()?;
+        let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
+        Ok(VoicePage {
+            voice_status: mictest::feature_lines(&readiness),
+            voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Downloads speech recognition or a Piper voice, sending
+/// `voice-download` progress to the settings window, then starts the
+/// engine over so voice picks the new file up.
+#[tauri::command]
+async fn voice_download(
+    app: AppHandle,
+    downloading: State<'_, voicesetup::Downloading>,
+    part: alwaysbot_audio::fetch::Part,
+) -> Result<(), String> {
+    let (_, config) = load_config()?;
+    if let Some(refused) = voicesetup::refusal(part, &config) {
+        return Err(refused);
+    }
+    let stop = downloading
+        .start()
+        .ok_or("another download is still running")?;
+    let handle = app.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let (paths, config) = load_config()?;
+        let mut last = 0u64;
+        alwaysbot_audio::fetch::download(part, &paths, &config, &stop, |done, total| {
+            // About every megabyte, and the end.
+            if done >= last + 1_000_000 || done == total {
+                last = done;
+                let _ = handle.emit_to(
+                    "settings",
+                    "voice-download",
+                    voicesetup::Progress { part, done, total },
+                );
+            }
+        })
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|result| result);
+    downloading.finished();
+    if result.is_ok() {
+        app.state::<Link>().tell(Command::Reload);
+    }
+    result
+}
+
+#[tauri::command]
+fn voice_download_stop(downloading: State<'_, voicesetup::Downloading>) {
+    downloading.stop();
+}
+
+/// Records the wake phrase once (`first` starts a new set); the settings
+/// window gets `mic-level` and then `mic-heard` as in the microphone test.
+#[tauri::command]
+fn wake_record(link: State<'_, Link>, first: bool) {
+    link.tell(Command::WakeRecord { first });
+}
+
+/// Builds and saves the wake word from the recordings; `mic-heard` says
+/// how it went.
+#[tauri::command]
+fn wake_finish(link: State<'_, Link>) {
+    link.tell(Command::WakeFinish);
 }
 
 fn load_config() -> Result<(Paths, Config), String> {
@@ -594,6 +686,7 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
         let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
         Ok(SettingsPage {
             voice_status: mictest::feature_lines(&readiness),
+            voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
             settings: Settings::from_config(&config)
                 .matched_to(&choices)
                 .with_permissions(&paths),
@@ -851,6 +944,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         .map(|(_, config)| config.bot.name)
         .unwrap_or_else(|_| "AlwaysBot".to_string());
     let handle = app.clone();
+    let forget = remember.clone();
     let failed = move |reason: String| {
         *handle
             .state::<PetMode>()
@@ -860,25 +954,46 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.show();
         }
+        // A pet that cannot appear must not hide the face on the next
+        // start either.
+        forget(false);
         let _ = handle.emit("pet-mode", false);
-        let text = format!("pet mode is not available here: {reason}");
+        let text = pet_unavailable_note(&reason);
         eprintln!("{text}");
         let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
+    };
+    // The face is hidden and pet mode remembered only once the pet is
+    // really on screen. Where the desktop refuses the pet, `failed` may run
+    // before `pet::open` returns, so nothing after it may hide the face.
+    let handle = app.clone();
+    let shown = move || {
+        if let Some(window) = main_window(&handle) {
+            let _ = window.hide();
+        }
+        remember(true);
+        let _ = handle.emit("pet-mode", true);
     };
     *app.state::<PetMode>()
         .0
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = true;
-    match pet::open(app, &title, failed.clone()) {
-        Ok(()) => {
-            if let Some(window) = main_window(app) {
-                let _ = window.hide();
-            }
-            remember(true);
-            let _ = app.emit("pet-mode", true);
-        }
-        Err(reason) => failed(reason),
+    if let Err(reason) = pet::open(app, &title, shown, failed.clone()) {
+        failed(reason);
     }
+}
+
+/// What the face says when the pet cannot appear. On a Wayland desktop
+/// without the layer-shell protocol, such as GNOME, it says how to get
+/// the pet through XWayland instead.
+fn pet_unavailable_note(reason: &str) -> String {
+    let mut text = format!("pet mode is not available here: {reason}.");
+    if control::on_wayland() && control::xwayland_available() {
+        text.push_str(
+            " This desktop does let the pet roam through XWayland: quit and start \
+             `alwaysbot-desktop --x11`, then turn pet mode on.",
+        );
+    }
+    text
 }
 
 #[tauri::command]
@@ -946,6 +1061,7 @@ fn tray_follow(app: &AppHandle, view: &engine::FaceView) {
     let now = icon::Status {
         muted: user_muted || view.call.is_some(),
         dnd: view.dnd.is_some(),
+        call: view.call.is_some() && !user_muted,
     };
     let _ = state.mute.set_text(if user_muted {
         "Turn the microphone back on"
@@ -1000,8 +1116,6 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let pet = MenuItem::with_id(app, "pet", "Pet mode on/off", true, None::<&str>)?;
-    let activity = MenuItem::with_id(app, "activity", "What I did…", true, None::<&str>)?;
-    let known = MenuItem::with_id(app, "known", "What I know about you…", true, None::<&str>)?;
     let screen = MenuItem::with_id(
         app,
         "ask_screen",
@@ -1016,8 +1130,8 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &activity,
-            &known, &settings, &setup, &quit,
+            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &settings,
+            &setup, &quit,
         ],
     )?;
 
@@ -1035,8 +1149,6 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
                 .state::<Link>()
                 .tell(Command::Send("/private".to_string())),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
-            "activity" => trust::open(app, trust::View::Activity),
-            "known" => trust::open(app, trust::View::Known),
             "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
             "brief" => app.state::<Link>().tell(Command::Brief { asked: true }),
             "settings" => {
@@ -1219,8 +1331,21 @@ fn claim_or_hand_over() -> Option<instance::Running> {
 const HAND_OVER_TRIES: u32 = 20;
 
 fn main() {
+    native::adopt_login_path();
     let with_voice = match control::parse_args(std::env::args().skip(1)) {
-        Ok(Invocation::Run { voice }) => voice,
+        Ok(Invocation::Run { voice, x11 }) => {
+            // Pet mode on a Wayland desktop without layer-shell (GNOME)
+            // works through XWayland; a pet that roamed that way last time
+            // starts that way again.
+            let x11 = x11
+                || Paths::discover()
+                    .ok()
+                    .is_some_and(|paths| pet::remembered_on_xwayland(&paths.home));
+            if x11 && control::on_wayland() && control::xwayland_available() {
+                control::use_xwayland();
+            }
+            voice
+        }
         Ok(Invocation::Help) => {
             println!("{}", control::USAGE);
             return;
@@ -1254,6 +1379,7 @@ fn main() {
 
     let result = tauri::Builder::default()
         .setup(move |app| {
+            native::prepare_app(app);
             let paths = Paths::discover()?;
             let face_home = paths.home.clone();
             let first_run = Config::is_first_run(&paths.config());
@@ -1292,6 +1418,7 @@ fn main() {
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
+            app.manage(voicesetup::Downloading::default());
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
             let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
@@ -1325,6 +1452,7 @@ fn main() {
                                 music: view.dance_to_music,
                                 video: view.watching_video,
                                 playing: view.media_playing,
+                                asking: view.asking,
                             });
                             tray_follow(&handle, &view);
                             let _ = handle.emit("face", view);
@@ -1355,7 +1483,11 @@ fn main() {
                         Update::MicHeard(outcome) => {
                             let _ = handle.emit_to("settings", "mic-heard", outcome);
                         }
-                        Update::Show(view) => trust::open(&handle, view),
+                        Update::Show(view) => {
+                            if let Err(e) = trust::open(&handle, view) {
+                                eprintln!("{e}");
+                            }
+                        }
                         Update::VoicePreview(refused) => {
                             let _ = handle.emit_to("settings", "voice-preview", refused);
                         }
@@ -1387,7 +1519,7 @@ fn main() {
             }
             app.manage(notices);
             let handle = app.handle().clone();
-            let desktop = theme::watch(move |theme| {
+            let desktop = theme::watch(app.handle(), move |theme| {
                 change_look(&handle, |look| look.desktop = theme);
             });
             let (choice, palette) = configured;
@@ -1441,6 +1573,11 @@ fn main() {
             save_settings,
             mic_test,
             mic_test_stop,
+            voice_page,
+            voice_download,
+            voice_download_stop,
+            wake_record,
+            wake_finish,
             preview_voice,
             server_test,
             open_settings,

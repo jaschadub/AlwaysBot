@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot"
-version = "0.4.0-beta.2"
+version = "0.4.0-beta.3"
 dependencies = [
  "alwaysbot-audio",
  "alwaysbot-brain",
@@ -107,15 +107,18 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-audio"
-version = "0.4.0-beta.2"
+version = "0.4.0-beta.3"
 dependencies = [
  "alwaysbot-core",
+ "alwaysbot-layer",
  "cpal",
  "earshot",
  "gag",
  "reqwest 0.12.28",
  "rustpotter",
+ "serde",
  "serde_json",
+ "sha2 0.11.3",
  "sonora",
  "tempfile",
  "thiserror 1.0.69",
@@ -125,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-brain"
-version = "0.4.0-beta.2"
+version = "0.4.0-beta.3"
 dependencies = [
  "alwaysbot-core",
  "anyhow",
@@ -145,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-core"
-version = "0.4.0-beta.2"
+version = "0.4.0-beta.3"
 dependencies = [
  "chrono",
  "directories",
@@ -164,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-desktop"
-version = "0.4.0-beta.2"
+version = "0.4.0-beta.3"
 dependencies = [
  "alwaysbot-audio",
  "alwaysbot-brain",
@@ -193,10 +196,13 @@ dependencies = [
 
 [[package]]
 name = "alwaysbot-layer"
-version = "0.4.0-beta.2"
+version = "0.4.0-beta.3"
 dependencies = [
  "gtk",
  "libloading 0.8.9",
+ "objc2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
 ]
 
 [[package]]

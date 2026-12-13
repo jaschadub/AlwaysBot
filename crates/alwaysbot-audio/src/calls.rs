@@ -8,8 +8,11 @@
 //!
 //! On Linux the streams come from `pw-dump` (PipeWire, audio and video)
 //! or, without it, `pactl` (PipeWire's or PulseAudio's sound server). Camera
-//! devices opened directly, as Zoom does, are found under `/proc`. Other
-//! systems have no probe yet: [`probe`] says so and nothing is muted.
+//! devices opened directly, as Zoom does, are found under `/proc`. On a Mac
+//! (macOS 14 or newer) Core Audio says which programs record from a
+//! microphone, and Core Media IO whether any camera runs (not which
+//! program runs it). Other systems have no probe
+//! yet: [`probe`] says so and nothing is muted.
 //!
 //! [`CallWatch`] turns the probes into a call that starts and ends, so a
 //! browser looking at the microphone for a moment is not a call, and a
@@ -38,6 +41,17 @@ const NEVER_A_CALL: &[&str] = &[
     "plasmashell",
     "kmix",
     "speech-dispatcher",
+    // Virtual machines: a VM's console holds the microphone for the
+    // guest's sound card as long as the VM runs, which kept the bot muted
+    // "for a call" that never was. virt-manager runs as python3, so its
+    // application name is what matches.
+    "virt-manager",
+    "virt-viewer",
+    "remote-viewer",
+    "qemu",
+    "gnome-boxes",
+    "virtualbox",
+    "vmware",
 ];
 
 /// How a call showed itself.
@@ -265,19 +279,11 @@ pub fn probe(ignore: &Ignore) -> Probe {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::*;
-    use std::process::{Command, Stdio};
 
+    // With a time limit: a helper stuck after the computer slept must not
+    // stop the watcher with what it saw last (crate::briefly).
     fn run(program: &str, args: &[&str]) -> Option<String> {
-        let output = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        crate::briefly::run(program, args, crate::briefly::LOOK_LIMIT)
     }
 
     /// Programs that have a camera device open, read from `/proc`. Only
@@ -348,7 +354,75 @@ mod platform {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+mod platform {
+    use super::*;
+
+    pub fn probe(ignore: &Ignore) -> Probe {
+        match alwaysbot_layer::macos::recording() {
+            Ok(found) => {
+                let callers = found
+                    .into_iter()
+                    .filter_map(|r| {
+                        let bundle = r.bundle.unwrap_or_default();
+                        let pid = u32::try_from(r.pid).ok();
+                        if ignore.skips(pid, &[&bundle]) {
+                            return None;
+                        }
+                        Some(Caller {
+                            program: mac_program(&bundle, r.pid),
+                            signal: Signal::Microphone,
+                        })
+                    })
+                    .collect();
+                // One app often records from more than one process.
+                let mut seen = Vec::new();
+                merge(&mut seen, callers);
+                // macOS says that a camera runs, not who runs it.
+                // AlwaysBot never opens one, so it is someone else.
+                if alwaysbot_layer::macos::camera_in_use().unwrap_or(false) {
+                    merge(
+                        &mut seen,
+                        vec![Caller {
+                            program: "a camera".to_string(),
+                            signal: Signal::Camera,
+                        }],
+                    );
+                }
+                Probe::Seen(seen)
+            }
+            Err(e) => Probe::Unavailable(e),
+        }
+    }
+}
+
+/// A short name for a Mac program from its bundle id, for the note that
+/// says who is on the call.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_program(bundle: &str, pid: i32) -> String {
+    const KNOWN: &[(&str, &str)] = &[
+        ("us.zoom.", "zoom"),
+        ("com.microsoft.teams", "teams"),
+        ("com.apple.facetime", "facetime"),
+        ("com.google.chrome", "chrome"),
+        ("com.apple.safari", "safari"),
+        ("org.mozilla.firefox", "firefox"),
+        ("com.tinyspeck.slackmacgap", "slack"),
+        ("com.hnc.discord", "discord"),
+        ("com.skype.", "skype"),
+        ("com.cisco.webex", "webex"),
+    ];
+    let lower = bundle.to_lowercase();
+    if lower.is_empty() {
+        return format!("process {pid}");
+    }
+    KNOWN
+        .iter()
+        .find(|(prefix, _)| lower.starts_with(prefix))
+        .map_or_else(|| bundle.to_string(), |(_, name)| name.to_string())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 mod platform {
     use super::*;
 
@@ -524,6 +598,14 @@ mod tests {
     }
 
     #[test]
+    fn mac_programs_get_short_names() {
+        assert_eq!(mac_program("us.zoom.xos", 1), "zoom");
+        assert_eq!(mac_program("com.microsoft.teams2", 1), "teams");
+        assert_eq!(mac_program("com.example.Caller", 1), "com.example.Caller");
+        assert_eq!(mac_program("", 42), "process 42");
+    }
+
+    #[test]
     fn pactl_finds_recording_streams_that_are_not_paused() {
         let json = r#"[
           {"index": 1, "corked": false, "properties": {"application.name": "Discord",
@@ -544,6 +626,18 @@ mod tests {
         assert_eq!(describe(&found), "Discord, pw-cat");
         let without = from_pactl(json, "", &ignore()).unwrap();
         assert_eq!(describe(&without), "Discord");
+    }
+
+    #[test]
+    fn a_virtual_machine_holding_the_microphone_is_not_a_call() {
+        let ignore = ignore();
+        // virt-manager runs as python3: its name is what gives it away.
+        assert!(ignore.skips(Some(4242), &["python3.14", "virt-manager"]));
+        assert!(ignore.skips(Some(4242), &["qemu-system-x86_64", ""]));
+        assert!(ignore.skips(Some(4242), &["VirtualBoxVM", ""]));
+        // Other Python programs and call apps still count.
+        assert!(!ignore.skips(Some(4242), &["python3.14", "Some Call App"]));
+        assert!(!ignore.skips(Some(4242), &["zoom", "Zoom Meetings"]));
     }
 
     #[test]

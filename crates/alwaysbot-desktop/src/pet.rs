@@ -26,7 +26,6 @@ use alwaysbot_core::roam::{
 };
 use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
 use alwaysbot_core::touch::{self, Stroke};
-use gtk::prelude::Cast;
 use tauri::{
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl, WebviewWindow,
     WebviewWindowBuilder,
@@ -356,6 +355,8 @@ pub enum Input {
         /// Anything plays at all, whatever the pet is set to do about it:
         /// no big stunts then.
         playing: bool,
+        /// The bot waits for the user's yes or no: the pet stays put.
+        asking: bool,
     },
 }
 
@@ -468,6 +469,8 @@ struct Roaming {
     resizing: bool,
     asleep: bool,
     busy: bool,
+    /// The bot asks the user's permission and waits for the answer.
+    asking: bool,
     trick: Option<&'static str>,
     /// Music and a video playing, as the pet should act on them.
     media: (bool, bool),
@@ -533,7 +536,7 @@ struct Roaming {
 
 impl Roaming {
     fn mind(&self) -> Mind {
-        if self.chat || self.busy || self.catching {
+        if self.chat || self.busy || self.catching || self.asking {
             Mind::Attending
         } else if self.asleep && !self.media.0 {
             // Music wakes the pet up to dance, though the bot dozes on.
@@ -591,6 +594,12 @@ impl Roaming {
             }
             Input::PageReady { still } => {
                 self.still = still;
+                // Whatever was sent before the page listened is lost (a
+                // slow first load of a new version, or no puff to wait
+                // for). Sending it all again keeps a pet that stands
+                // still from staying unseen until pet mode is switched.
+                self.shown = None;
+                self.shape = None;
                 if matches!(self.magic, Some(Magic::Waiting(_))) {
                     self.magic = if still {
                         None
@@ -808,8 +817,15 @@ impl Roaming {
                 music,
                 video,
                 playing,
+                asking,
             } => {
                 self.playing = playing;
+                if asking != self.asking {
+                    self.asking = asking;
+                    if let Some(pet) = &mut self.pet {
+                        pet.set_asking(asking);
+                    }
+                }
                 if (music, video) != self.media {
                     self.media = (music, video);
                     if let Some(pet) = &mut self.pet {
@@ -916,14 +932,8 @@ impl Roaming {
             return;
         }
         let now = Instant::now();
-        let cpu = std::fs::read_to_string("/proc/stat")
-            .ok()
-            .and_then(|text| strain::parse_cpu(&text));
-        let memory = std::fs::read_to_string("/proc/meminfo")
-            .ok()
-            .and_then(|text| strain::parse_memory(&text));
-        let (Some(cpu), Some((memory, swap))) = (cpu, memory) else {
-            // Nothing to read here (not Linux): it never sweats.
+        let (Some(cpu), Some((memory, swap))) = (cpu_ticks(), memory_use()) else {
+            // Nothing to read here: it never sweats.
             return;
         };
         let before = self.cpu_before.replace((cpu, now));
@@ -982,6 +992,7 @@ impl Roaming {
         let idle = self.idle.as_ref().and_then(idle::Watch::idle);
         let playing = self.playing;
         let (quiet, strain) = (self.quiet, self.load.strain());
+        let asking = self.asking;
         let repertoire = &self.repertoire;
         let guests = &self.guests;
         let scale = self.scale.unwrap_or(1.0);
@@ -996,6 +1007,7 @@ impl Roaming {
             pet.set_media(music, video);
             pet.set_quiet(quiet);
             pet.set_strain(strain);
+            pet.set_asking(asking);
             pet
         });
         pet.set_desktop(idle, playing);
@@ -1351,6 +1363,30 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
     }
 }
 
+/// The processor's busy and total time so far, from `/proc/stat` on Linux
+/// and the kernel's counters on a Mac.
+fn cpu_ticks() -> Option<(u64, u64)> {
+    #[cfg(target_os = "macos")]
+    let ticks = alwaysbot_layer::macos::cpu_ticks();
+    #[cfg(not(target_os = "macos"))]
+    let ticks = std::fs::read_to_string("/proc/stat")
+        .ok()
+        .and_then(|text| strain::parse_cpu(&text));
+    ticks
+}
+
+/// The shares of memory and swap in use, from `/proc/meminfo` on Linux and
+/// the kernel's memory pressure figure on a Mac.
+fn memory_use() -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    let used = alwaysbot_layer::macos::memory();
+    #[cfg(not(target_os = "macos"))]
+    let used = std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|text| strain::parse_memory(&text));
+    used
+}
+
 /// Puts the pet's layer window on the GTK monitor that matches `output`,
 /// found by its place in the layout, else by its model; the desktop
 /// decides when none matches. The window is shown again there.
@@ -1374,7 +1410,7 @@ fn move_to_output(window: &WebviewWindow, output: &Output) {
     let target = window.clone();
     let output = output.clone();
     let _ = window.run_on_main_thread(move || {
-        use gtk::prelude::{MonitorExt, WidgetExt};
+        use gtk::prelude::{Cast, MonitorExt, WidgetExt};
         let Ok(gtk_window) = target.gtk_window() else {
             return;
         };
@@ -1416,61 +1452,37 @@ fn tell_app(app: &AppHandle, requests: Vec<Command>) {
 /// Moves and sizes the pet's window.
 fn place(window: &WebviewWindow, last: Option<Frame>, frame: Frame) {
     let resized = last.is_none_or(|last| (last.width, last.height) != (frame.width, frame.height));
-    if !crate::control::on_wayland() {
-        if resized {
-            let _ = crate::fix_size(window, (f64::from(frame.width), f64::from(frame.height)));
-        }
-        let _ = window.set_position(LogicalPosition::new(
-            f64::from(frame.left),
-            f64::from(frame.top),
-        ));
+    #[cfg(target_os = "linux")]
+    if crate::control::on_wayland() {
+        crate::native::place_on_layer(window, resized, frame);
         return;
     }
-    // A layer window takes the size GTK asks for, and its place from its
-    // margins.
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        use gtk::prelude::{GtkWindowExt, WidgetExt};
-        let Ok(gtk_window) = target.gtk_window() else {
-            return;
-        };
-        if resized {
-            gtk_window.set_size_request(frame.width, frame.height);
-            gtk_window.resize(frame.width, frame.height);
-        }
-        let _ = alwaysbot_layer::move_to(gtk_window.upcast_ref(), frame.left, frame.top);
-    });
+    if resized {
+        let _ = crate::fix_size(window, (f64::from(frame.width), f64::from(frame.height)));
+    }
+    let _ = window.set_position(LogicalPosition::new(
+        f64::from(frame.left),
+        f64::from(frame.top),
+    ));
 }
 
 /// Lets clicks through everywhere except where the pet and its chat are.
 fn set_shape(window: &WebviewWindow, shape: Shape) {
-    use gtk::cairo::{RectangleInt, Region};
-    use gtk::prelude::WidgetExt;
-
-    let target = window.clone();
-    let _ = window.run_on_main_thread(move || {
-        let Ok(gtk_window) = target.gtk_window() else {
-            return;
-        };
-        match shape {
-            Shape::Everything => gtk_window.input_shape_combine_region(None),
-            Shape::Only(areas) => {
-                let rectangles: Vec<RectangleInt> = areas
-                    .iter()
-                    .map(|area| {
-                        RectangleInt::new(
-                            area.x.floor() as i32,
-                            area.y.floor() as i32,
-                            area.width.ceil() as i32 + 1,
-                            area.height.ceil() as i32 + 1,
-                        )
-                    })
-                    .collect();
-                let region = Region::create_rectangles(&rectangles);
-                gtk_window.input_shape_combine_region(Some(&region));
-            }
-        }
-    });
+    let areas = match shape {
+        Shape::Everything => None,
+        Shape::Only(areas) => Some(
+            areas
+                .iter()
+                .map(|area| Area {
+                    x: area.x,
+                    y: area.y,
+                    width: area.width,
+                    height: area.height,
+                })
+                .collect(),
+        ),
+    };
+    let _ = crate::native::set_click_areas(window, areas);
 }
 
 /// The size of the screen the pet starts on, in logical pixels, and on X11
@@ -1491,19 +1503,30 @@ fn screen_of(app: &AppHandle, wayland: bool) -> Result<((f64, f64), Option<X11Sc
         f64::from(size.width) / scale,
         f64::from(size.height) / scale,
     );
+    // Room the desktop keeps at the bottom, such as a Mac's Dock: the
+    // difference between the screen and the part apps may use.
+    let work = monitor.work_area();
+    let floor_margin = (f64::from(position.y) + f64::from(size.height)
+        - (f64::from(work.position.y) + f64::from(work.size.height)))
+        / scale;
     let x11 = (!wayland).then_some(X11Screen {
         x: f64::from(position.x),
         y: f64::from(position.y),
         scale,
+        floor_margin: floor_margin.max(0.0),
     });
     Ok((logical, x11))
 }
 
-/// Opens the pet's window, or shows it again. `failed` is called with the
-/// reason when this desktop cannot have it.
+/// Opens the pet's window, or shows it again. Exactly one of `shown` and
+/// `failed` is called: `shown` once the pet's window is really on screen,
+/// `failed` with the reason when this desktop cannot have it. Either may
+/// run before this returns (when called on the GTK thread) or after it.
+/// An `Err` means neither was called.
 pub fn open(
     app: &AppHandle,
     title: &str,
+    shown: impl FnOnce() + Send + 'static,
     failed: impl FnOnce(String) + Send + 'static,
 ) -> Result<(), String> {
     let wayland = crate::control::on_wayland();
@@ -1516,6 +1539,7 @@ pub fn open(
             x11,
             fresh: false,
         });
+        shown();
         return Ok(());
     }
     let size = LogicalSize::new(BOX_WIDTH, ROAMING_HEIGHT);
@@ -1550,19 +1574,19 @@ pub fn open(
     let target = window.clone();
     window
         .run_on_main_thread(move || {
-            let shown = (|| {
-                if wayland {
-                    let gtk_window = target.gtk_window().map_err(|e| e.to_string())?;
-                    alwaysbot_layer::make_layer(gtk_window.upcast_ref(), "alwaysbot-pet")?;
-                }
+            let result = (|| {
+                crate::native::make_overlay(&target, wayland)?;
                 target.show().map_err(|e| e.to_string())
             })();
-            match shown {
-                Ok(()) => app.state::<PetLink>().tell(Input::Start {
-                    screen,
-                    x11,
-                    fresh: true,
-                }),
+            match result {
+                Ok(()) => {
+                    app.state::<PetLink>().tell(Input::Start {
+                        screen,
+                        x11,
+                        fresh: true,
+                    });
+                    shown();
+                }
                 Err(reason) => {
                     let _ = target.destroy();
                     failed(reason);
@@ -1789,13 +1813,34 @@ fn remembered_chat_height(home: &std::path::Path) -> Option<i32> {
 
 /// Remembers whether the bot starts as a pet. Kept in a file of its own so
 /// the configuration file stays readable by builds without pet mode.
+/// A pet that roams through XWayland in a Wayland session is remembered as
+/// `pet-x11`, so the next start goes on XWayland by itself.
 pub fn remember(home: &std::path::Path, on: bool) {
-    let file = home.join("desktop-mode");
-    let _ = std::fs::write(file, if on { "pet\n" } else { "face\n" });
+    let mode = mode_word(on, crate::control::on_xwayland());
+    let _ = alwaysbot_core::private::write(&home.join("desktop-mode"), format!("{mode}\n"));
+}
+
+fn mode_word(pet: bool, xwayland: bool) -> &'static str {
+    match (pet, xwayland) {
+        (false, _) => "face",
+        (true, false) => "pet",
+        (true, true) => "pet-x11",
+    }
+}
+
+fn read_mode(home: &std::path::Path) -> String {
+    std::fs::read_to_string(home.join("desktop-mode"))
+        .map(|mode| mode.trim().to_string())
+        .unwrap_or_default()
 }
 
 pub fn remembered(home: &std::path::Path) -> bool {
-    std::fs::read_to_string(home.join("desktop-mode")).is_ok_and(|mode| mode.trim() == "pet")
+    matches!(read_mode(home).as_str(), "pet" | "pet-x11")
+}
+
+/// Whether the pet last roamed through XWayland, so this start should too.
+pub fn remembered_on_xwayland(home: &std::path::Path) -> bool {
+    read_mode(home) == "pet-x11"
 }
 
 #[cfg(test)]
@@ -1917,6 +1962,21 @@ mod tests {
         shared.lock().unwrap()[0].workspace = Some(1);
         roaming.look();
         assert!(!show(&mut roaming).pet.hidden);
+    }
+
+    #[test]
+    fn a_page_that_loads_late_is_told_everything_again() {
+        let mut roaming = Roaming {
+            magic_on: false,
+            ..roaming_with_puffs()
+        };
+        start(&mut roaming, true);
+        // No puff to wait for: the pet is sent before the page listens.
+        show(&mut roaming);
+        assert!(roaming.shown.is_some());
+        roaming.hear(Input::PageReady { still: false });
+        assert!(roaming.shown.is_none(), "the next step sends it all again");
+        assert!(roaming.shape.is_none(), "and the window's click areas");
     }
 
     #[test]
@@ -2127,7 +2187,22 @@ mod tests {
             music: false,
             video: false,
             playing: false,
+            asking: false,
         }
+    }
+
+    #[test]
+    fn while_the_bot_asks_permission_the_pet_stays_put() {
+        let mut roaming = Roaming::default();
+        assert_eq!(roaming.mind(), Mind::Free);
+        let mut asking = bot(false, false);
+        if let Input::Bot { asking, .. } = &mut asking {
+            *asking = true;
+        }
+        roaming.hear(asking);
+        assert_eq!(roaming.mind(), Mind::Attending);
+        roaming.hear(bot(false, false));
+        assert_eq!(roaming.mind(), Mind::Free);
     }
 
     fn grab(roaming: &mut Roaming, x: f64, y: f64) {

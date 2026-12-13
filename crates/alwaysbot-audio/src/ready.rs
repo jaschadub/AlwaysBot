@@ -103,7 +103,8 @@ impl VoiceReadiness {
             Ok(())
         } else {
             Err(format!(
-                "Needs your wake word: run `alwaysbot wake train` to record \"{}\".",
+                "Needs your wake word: teach it in Settings under Voice, or run \
+                 `alwaysbot wake train`, to record \"{}\".",
                 config.bot.wake_phrase()
             ))
         };
@@ -144,6 +145,12 @@ impl VoiceReadiness {
             VoiceFeature::SpokenReplies => match &self.speaking {
                 Ok(SpeechEngine::Server) => Ok("Spoken by the speech server (Kokoro).".to_string()),
                 Ok(SpeechEngine::Piper) => Ok("Spoken by Piper.".to_string()),
+                Ok(SpeechEngine::System(voice)) => Ok(format!(
+                    "Spoken by {}. For a more natural voice, install Piper (`{}`) and \
+                     download a voice.",
+                    voice.name(),
+                    crate::link::piper_install()
+                )),
                 Err(why) => Err(why.clone()),
             },
             VoiceFeature::HandsFree => self
@@ -202,6 +209,9 @@ mod tests {
         let mut config = Config::default();
         // Nothing answers here, so only Piper can speak.
         config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        // The system's own voice would speak on a Mac or with espeak-ng;
+        // these tests are about files.
+        config.voice.system_voice = false;
         // A stand-in for the Piper program, there whenever its voice is.
         let program = dir.path().join("piper");
         if files.contains(&PIPER) {
@@ -275,6 +285,28 @@ mod tests {
         assert_eq!(ready(&readiness), vec![VoiceFeature::PushToTalk]);
         let spoken = readiness.feature(VoiceFeature::SpokenReplies);
         assert!(spoken.detail.contains("not installed"), "{}", spoken.detail);
+    }
+
+    #[test]
+    fn the_system_voice_speaks_when_nothing_else_can() {
+        let (_dir, paths, config) = setup(&[WHISPER]);
+        let readiness = VoiceReadiness::from_parts(
+            &paths,
+            &config,
+            Ok(SpeechEngine::System(crate::system::SystemVoice::MacSay)),
+        );
+        let spoken = readiness.feature(VoiceFeature::SpokenReplies);
+        assert!(spoken.ready);
+        assert!(
+            spoken.detail.contains("macOS system voice"),
+            "{}",
+            spoken.detail
+        );
+        assert!(
+            spoken.detail.contains("pipx install piper-tts"),
+            "{}",
+            spoken.detail
+        );
     }
 
     #[test]

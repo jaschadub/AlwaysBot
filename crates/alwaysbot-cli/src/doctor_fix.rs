@@ -68,6 +68,8 @@ pub struct Plan {
 /// What was found out about this computer, apart from AlwaysBot's files.
 #[derive(Debug, Default, Clone)]
 pub struct Facts {
+    /// Symbiont does not run on this system.
+    pub symbiont_unavailable: bool,
     pub symbi_installed: bool,
     pub ollama_installed: bool,
     /// The direct brain's Ollama has no such model.
@@ -78,6 +80,9 @@ pub struct Facts {
     /// A Wayland session without the gtk-layer-shell library.
     pub layer_shell_missing: bool,
     pub piper_installed: bool,
+    /// The system's own voice speaks when Piper cannot (`say` on a Mac,
+    /// `espeak-ng` on Linux).
+    pub system_voice: bool,
 }
 
 fn add(plan: &mut Plan, what: String, action: Action) {
@@ -151,7 +156,13 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
 
     let uses_symbiont = config.brain.kind == BrainKind::Symbiont
         || config.brain.fallback == Some(BrainKind::Symbiont);
-    if uses_symbiont {
+    if uses_symbiont && facts.symbiont_unavailable {
+        plan.needs_you.push(format!(
+            "{}, so the bot cannot answer with it. {}",
+            alwaysbot_core::symbiont_setup::UNAVAILABLE,
+            alwaysbot_core::symbiont_setup::INSTEAD
+        ));
+    } else if uses_symbiont {
         let symbiont = &config.brain.symbiont;
         if !symbiont_dir.join("symbiont.toml").exists() {
             if facts.symbi_installed {
@@ -161,11 +172,10 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
                     Action::SymbiontInit,
                 );
             } else {
-                plan.needs_you.push(
-                    "install Symbiont (`cargo install symbi`), then run `alwaysbot doctor --fix` \
-                     again to set up its project"
-                        .to_string(),
-                );
+                plan.needs_you.push(format!(
+                    "{}, then run `alwaysbot doctor --fix` again to set up its project",
+                    alwaysbot_core::symbiont_setup::INSTALL
+                ));
             }
         } else {
             let file = symbiont_env::read(&symbiont_env::env_file(&symbiont_dir));
@@ -234,12 +244,19 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
             plan.needs_you
                 .push("hands-free voice needs a wake word: `alwaysbot wake train`".to_string());
         }
-        if !facts.piper_installed && !paths.voice_model(config).exists() {
-            plan.needs_you.push(
+        let voice_file = paths.voice_model(config).exists();
+        if !facts.piper_installed && !facts.system_voice {
+            plan.needs_you.push(if voice_file {
+                format!(
+                    "spoken replies: the Piper voice is downloaded, but the `piper` program \
+                     that speaks it is not installed: `{}`",
+                    alwaysbot_audio::piper_install()
+                )
+            } else {
                 "spoken replies need a voice: Piper and a voice, or Kokoro on a speech server \
                  (see https://docs.alwaysbot.org/voice/)"
-                    .to_string(),
-            );
+                    .to_string()
+            });
         }
     }
     plan
@@ -276,6 +293,14 @@ pub fn loose_permissions(paths: &Paths) -> Vec<Loose> {
         (paths.config(), 0o600),
         (paths.dnd(), 0o600),
         (paths.activity(), 0o600),
+        (paths.reminders(), 0o600),
+        (paths.standing_answers(), 0o600),
+        (paths.mic(), 0o600),
+        (paths.home.join("keys.env"), 0o600),
+        (paths.home.join("symbiont.log"), 0o600),
+        (paths.home.join("characters"), 0o700),
+        (paths.home.join("backups"), 0o700),
+        (symbiont_dir.clone(), 0o700),
     ];
     for database in [paths.memory(), paths.notes_index()] {
         for suffix in std::iter::once("").chain(private::SQLITE_SIDECARS) {
@@ -424,12 +449,16 @@ pub async fn gather(config: &Config) -> Facts {
         None
     };
     Facts {
+        symbiont_unavailable: !alwaysbot_core::symbiont_setup::supported(),
         symbi_installed: doctor::installed("symbi"),
         ollama_installed: doctor::installed("ollama"),
         missing_ollama_model,
         earlier_on_path: earlier_on_path(),
         layer_shell_missing: layer_shell_missing(),
         piper_installed: doctor::installed(&config.voice.piper),
+        system_voice: config.voice.system_voice
+            && config.voice.engine == alwaysbot_core::config::VoiceEngine::Auto
+            && alwaysbot_audio::SystemVoice::find().is_some(),
     }
 }
 
@@ -684,6 +713,7 @@ mod tests {
         for file in [
             paths.config(),
             paths.dnd(),
+            paths.reminders(),
             paths.memory(),
             paths.notes_index(),
             index_wal.clone(),
@@ -701,6 +731,7 @@ mod tests {
                 (paths.home.clone(), 0o755, 0o700),
                 (paths.config(), 0o644, 0o600),
                 (paths.dnd(), 0o644, 0o600),
+                (paths.reminders(), 0o644, 0o600),
                 (paths.memory(), 0o644, 0o600),
                 (paths.notes_index(), 0o644, 0o600),
                 (index_wal, 0o644, 0o600),
@@ -729,6 +760,12 @@ mod tests {
             .unwrap();
         drop(alwaysbot_core::Memory::open(&paths.memory()).unwrap());
         drop(alwaysbot_core::notes::index::NoteIndex::open(&paths.notes_index()).unwrap());
+        alwaysbot_core::reminders::Reminders::default()
+            .save(&paths.reminders())
+            .unwrap();
+        alwaysbot_core::mic::MicSwitch::default()
+            .save(&paths.mic())
+            .unwrap();
         assert_eq!(loose_permissions(&paths), []);
     }
 
@@ -750,7 +787,7 @@ mod tests {
         assert!(without.fixes.is_empty());
         assert!(without.needs_you[0].contains("cargo install symbi"));
 
-        std::fs::create_dir_all(paths.symbiont()).unwrap();
+        private::create_folder(&paths.symbiont()).unwrap();
         std::fs::write(paths.symbiont().join("symbiont.toml"), "").unwrap();
         let plan = plan(&paths, &config, &[], &installed);
         assert_eq!(actions(&plan), [&Action::SymbiontTokens]);
@@ -760,6 +797,19 @@ mod tests {
         assert!(super::plan(&paths, &config, &[], &installed)
             .fixes
             .is_empty());
+
+        // Where Symbiont does not run, nothing is set up and another brain
+        // is suggested.
+        let elsewhere = Facts {
+            symbiont_unavailable: true,
+            symbi_installed: true,
+            ..Facts::default()
+        };
+        std::fs::remove_file(paths.symbiont().join("symbiont.toml")).unwrap();
+        let plan = super::plan(&paths, &config, &[], &elsewhere);
+        assert!(plan.fixes.is_empty());
+        assert!(plan.needs_you[0].contains("not available on this system"));
+        assert!(!plan.needs_you[0].contains("symbiont init"));
     }
 
     #[test]
@@ -790,6 +840,31 @@ mod tests {
             .needs_you
             .iter()
             .any(|l| l.contains("sudo apt install libgtk-layer-shell0")));
+    }
+
+    #[test]
+    fn a_piper_voice_without_the_program_says_how_to_install_it() {
+        let (_dir, paths) = home();
+        private::create_folder(&paths.home.join("models")).unwrap();
+        let mut config = direct();
+        config.voice.text_only = false;
+        std::fs::write(paths.stt_model(&config), b"x").unwrap();
+        std::fs::write(paths.voice_model(&config), b"x").unwrap();
+        let plan = plan(&paths, &config, &[], &Facts::default());
+        assert!(
+            plan.needs_you
+                .iter()
+                .any(|l| l.contains("downloaded") && l.contains("pipx install piper-tts")),
+            "{:?}",
+            plan.needs_you
+        );
+        // The system's own voice already speaks: nothing to do.
+        let facts = Facts {
+            system_voice: true,
+            ..Facts::default()
+        };
+        let plan = super::plan(&paths, &config, &[], &facts);
+        assert!(!plan.needs_you.iter().any(|l| l.contains("spoken replies")));
     }
 
     #[test]

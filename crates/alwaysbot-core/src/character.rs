@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::lines::{self, LinesFile, LINES};
 use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
 use crate::roam::Size;
@@ -264,6 +265,8 @@ pub struct Pack {
     pub moves: MovesFile,
     /// Its looks while listening, speaking and working, and floating.
     pub states: StatesFile,
+    /// What it says in its own words, from `lines.toml`; empty without one.
+    pub lines: LinesFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -371,6 +374,21 @@ impl Pack {
                 Err(error) => problems.push(format!("{MOVES}: {error}")),
             }
         }
+        let mut own_lines = LinesFile::default();
+        if let Some(bytes) = files.get(LINES) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<LinesFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    lines::check_file(&parsed, &mut problems);
+                    own_lines = parsed;
+                }
+                Err(error) => problems.push(format!("{LINES}: {error}")),
+            }
+        }
         let mut own_states = StatesFile::default();
         if let Some(bytes) = files.get(STATES) {
             total += bytes.len() as u64;
@@ -421,6 +439,7 @@ impl Pack {
                 built_in,
                 moves: own_moves,
                 states: own_states,
+                lines: own_lines,
                 files,
             })
         } else {
@@ -462,7 +481,7 @@ impl Pack {
             }
         }
         // The pack's own moves and state looks, if it has any.
-        for extra in [MOVES, STATES] {
+        for extra in [MOVES, STATES, LINES] {
             if fs::symlink_metadata(folder.join(extra)).is_ok() {
                 match read_small(&folder.join(extra), extra) {
                     Ok(bytes) => {
@@ -521,6 +540,7 @@ impl Pack {
             let welcome = name == MANIFEST
                 || name == MOVES
                 || name == STATES
+                || name == LINES
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -630,6 +650,12 @@ impl Pack {
             states: self.states.spec(&fills),
             scale: 1.0,
         }
+    }
+
+    /// The lines it announces its own moves with; empty for the neutral
+    /// ones (see [`lines::move_line`]).
+    pub fn move_lines(&self) -> Vec<String> {
+        self.lines.moves.clone()
     }
 
     /// What the pet's roaming needs: its moves and traits.

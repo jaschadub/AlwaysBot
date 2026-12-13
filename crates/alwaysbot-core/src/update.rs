@@ -582,9 +582,8 @@ impl UpdateState {
     }
 
     pub fn save(&self, home: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(home)?;
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(Self::path(home), text)
+        crate::private::write(&Self::path(home), text)
     }
 
     /// Whether a look on its own is due: never looked, a day has passed,

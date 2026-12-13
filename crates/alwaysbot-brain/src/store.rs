@@ -193,6 +193,7 @@ fill = "#336699"
                 added: None,
                 popularity: 0,
                 featured: None,
+                more_files: Vec::new(),
             }],
             skipped: Vec::new(),
         }

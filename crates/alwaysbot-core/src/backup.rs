@@ -34,6 +34,9 @@ pub const FORMAT: u32 = 1;
 const APP: &str = "AlwaysBot";
 /// The Symbiont project's secrets, relative to AlwaysBot's folder.
 pub const SECRETS: &str = "symbiont/.env";
+/// AlwaysBot's own keys (cloud model keys, MCP server keys), relative to
+/// its folder. Left out like [`SECRETS`].
+pub const KEYS: &str = "keys.env";
 /// The largest file a backup restores.
 const MAX_FILE: u64 = 512 * 1024 * 1024;
 /// The most a whole backup may unpack to.
@@ -151,6 +154,7 @@ fn allowed(path: &str) -> bool {
     FILES.contains(&path)
         || ACTIVITY.contains(&path)
         || path == SECRETS
+        || path == KEYS
         || FOLDERS.iter().any(|folder| {
             path.strip_prefix(folder)
                 .is_some_and(|rest| rest.starts_with('/'))
@@ -234,11 +238,13 @@ pub fn contents(
         );
     }
     let mut left_out = Vec::new();
-    if is_file(SECRETS) {
-        if options.secrets {
-            files.push(SECRETS.to_string());
-        } else {
-            left_out.push(SECRETS.to_string());
+    for secret in [SECRETS, KEYS] {
+        if is_file(secret) {
+            if options.secrets {
+                files.push(secret.to_string());
+            } else {
+                left_out.push(secret.to_string());
+            }
         }
     }
     Ok((files, left_out))
@@ -270,7 +276,7 @@ fn read_for_backup(home: &Path, relative: &str) -> Result<Vec<u8>, BackupError> 
 
 /// A path for a temporary file in `folder` that does not exist yet.
 fn tempfile_in(folder: &Path) -> Result<PathBuf, BackupError> {
-    std::fs::create_dir_all(folder)
+    crate::private::create_folder(folder)
         .map_err(io(format!("could not create {}", folder.display())))?;
     let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     Ok(folder.join(format!(".backup-{}-{stamp}.tmp", std::process::id())))
@@ -301,7 +307,7 @@ pub fn create(paths: &Paths, out: &Path, options: Options) -> Result<Made, Backu
     }
     let (files, secrets_left_out) = contents(paths, options)?;
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
+        crate::private::create_folder(parent)
             .map_err(io(format!("could not create {}", parent.display())))?;
     }
     let mut open = std::fs::OpenOptions::new();
@@ -576,7 +582,7 @@ pub fn restore(paths: &Paths, archive: &Path, safety: &Path) -> Result<Restored,
     for (relative, bytes) in &unpacked {
         let target = paths.home.join(relative);
         let folder = target.parent().unwrap_or(&paths.home);
-        std::fs::create_dir_all(folder)
+        crate::private::create_folder(folder)
             .map_err(io(format!("could not create {}", folder.display())))?;
         let temp = tempfile_in(folder)?;
         let mut open = std::fs::OpenOptions::new();
@@ -718,8 +724,9 @@ mod tests {
         let (dir, paths) = home();
         fill(&paths);
         let out = dir.path().join("plain.zip");
+        std::fs::write(paths.home.join(KEYS), "MAIL_TOKEN=k3yvalue\n").unwrap();
         let made = create(&paths, &out, Options::default()).unwrap();
-        assert_eq!(made.secrets_left_out, [SECRETS]);
+        assert_eq!(made.secrets_left_out, [SECRETS, KEYS]);
         assert!(!made.manifest.secrets);
         let all = names(&out);
         assert!(!all.iter().any(|n| n.ends_with(".env")));
@@ -730,6 +737,7 @@ mod tests {
             .read_to_end(&mut bytes)
             .unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("s3cret"));
+        assert!(!String::from_utf8_lossy(&bytes).contains("k3yvalue"));
 
         let out = dir.path().join("full.zip");
         let made = create(
@@ -744,6 +752,7 @@ mod tests {
         assert!(made.secrets_left_out.is_empty());
         let all = names(&out);
         assert!(all.contains(&SECRETS.to_string()));
+        assert!(all.contains(&KEYS.to_string()));
         assert!(all.contains(&crate::activity::FILE.to_string()));
     }
 

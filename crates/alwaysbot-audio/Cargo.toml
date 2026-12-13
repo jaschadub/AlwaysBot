@@ -28,15 +28,21 @@ gag = { version = "1", optional = true }
 # Comes from vendor/rustpotter (see the patch in the workspace Cargo.toml).
 rustpotter = { version = "3", optional = true, default-features = false }
 reqwest = { workspace = true, features = ["blocking"] }
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 sonora = { version = "0.3", optional = true }
+# A private file for the macOS system voice to write its audio to.
+tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
 earshot = "2"
 
-[dev-dependencies]
-tempfile.workspace = true
+# Which other programs use the microphone or play, for noticing calls and
+# music on a Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+alwaysbot-layer = { path = "../alwaysbot-layer" }
 
 [lints]
 workspace = true

@@ -13,6 +13,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
 use crate::speech::chime;
+use crate::system::SystemVoice;
 use crate::{
     AudioError, CoreOutput, Player, SpeechEvent, SpeechQueue, Synth, Transcriber, VoiceCore,
     WakeDetector, SAMPLE_RATE,
@@ -41,11 +42,23 @@ enum AfterVoice {
 pub enum SpeechEngine {
     Server,
     Piper,
+    /// The voice the system brings, when neither of the others can speak.
+    System(SystemVoice),
 }
 
-/// Picks the engine that speaks. `auto` prefers a running speech server and
-/// falls back to Piper. The error says what is missing and how to get it.
+/// Picks the engine that speaks. `auto` prefers a running speech server,
+/// then Piper, then the system's own voice. The error says what is missing
+/// and how to get it.
 pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, String> {
+    speech_engine_with(paths, config, SystemVoice::find)
+}
+
+/// [`speech_engine`] with the search for a system voice given, for tests.
+fn speech_engine_with(
+    paths: &Paths,
+    config: &Config,
+    system_voice: impl FnOnce() -> Option<SystemVoice>,
+) -> Result<SpeechEngine, String> {
     let voice = &config.voice;
     let piper_voice = paths.voice_model(config);
     let piper_ready = || piper_voice.exists() && program_found(&voice.piper);
@@ -55,30 +68,60 @@ pub fn speech_engine(paths: &Paths, config: &Config) -> Result<SpeechEngine, Str
         VoiceEngine::Piper => Err(piper_missing(&voice.piper, &piper_voice)),
         VoiceEngine::Auto if crate::server::reachable(&voice.server) => Ok(SpeechEngine::Server),
         VoiceEngine::Auto if piper_ready() => Ok(SpeechEngine::Piper),
-        VoiceEngine::Auto => Err(format!(
-            "There is no voice: no speech server answers at {}, and {}",
-            voice.server.url,
-            lowercase_first(&piper_missing(&voice.piper, &piper_voice)),
-        )),
+        VoiceEngine::Auto => {
+            if let Some(system) = voice.system_voice.then(system_voice).flatten() {
+                return Ok(SpeechEngine::System(system));
+            }
+            let mut text = format!(
+                "There is no voice: no speech server answers at {}, and {}",
+                voice.server.url,
+                lowercase_first(&piper_missing(&voice.piper, &piper_voice)),
+            );
+            if voice.system_voice && !cfg!(target_os = "macos") {
+                text.push_str(
+                    " For a plain voice until then, install espeak-ng (Ubuntu and Debian: \
+                     `sudo apt install espeak-ng`).",
+                );
+            }
+            Err(text)
+        }
     }
 }
 
-/// Says which half of Piper (the program or the voice file) is missing.
+/// The command that installs the Piper program on this system. It is not
+/// downloaded by the app: it is a program with its own runtime, installed
+/// like any other.
+pub fn piper_install() -> &'static str {
+    if cfg!(target_os = "macos") {
+        // On a Mac, pipx itself comes from Homebrew.
+        "brew install pipx && pipx install piper-tts"
+    } else {
+        "pipx install piper-tts"
+    }
+}
+
+/// Says which half of Piper (the program or the voice file) is missing,
+/// and how to get it.
 fn piper_missing(program: &str, voice_file: &Path) -> String {
-    let mut lacking = Vec::new();
-    if !program_found(program) {
-        lacking.push(format!("the `{program}` program is not installed"));
-    }
-    if !voice_file.exists() {
-        lacking.push(format!(
-            "there is no Piper voice at {}",
+    let program_there = program_found(program);
+    let voice_there = voice_file.exists();
+    let install = piper_install();
+    let text = match (program_there, voice_there) {
+        (false, true) => format!(
+            "The Piper voice is in place at {}, but the `{program}` program that speaks it is \
+             not installed. Install it with `{install}`",
             voice_file.display()
-        ));
-    }
-    let mut text = lacking.join(" and ");
-    if let Some(first) = text.get(..1) {
-        text.replace_range(..1, &first.to_uppercase());
-    }
+        ),
+        (false, false) => format!(
+            "The `{program}` program is not installed and there is no Piper voice at {}. \
+             Install Piper with `{install}`, then download a voice in Settings under Voice",
+            voice_file.display()
+        ),
+        _ => format!(
+            "There is no Piper voice at {}. Download one in Settings under Voice",
+            voice_file.display()
+        ),
+    };
     format!("{text}. See {VOICE_DOCS} or set voice.piper and voice.voice_model.")
 }
 
@@ -97,7 +140,7 @@ pub const VOICE_DOCS: &str = "https://docs.alwaysbot.org/voice/";
 /// Whether `program` can be started: a path to a file, or a name found on
 /// PATH. Piper is run by name, so a missing program would otherwise only
 /// show up as a reply that is never spoken.
-fn program_found(program: &str) -> bool {
+pub fn program_found(program: &str) -> bool {
     if program.contains('/') {
         return Path::new(program).is_file();
     }
@@ -115,6 +158,10 @@ pub fn open_synth(paths: &Paths, config: &Config) -> Result<Box<dyn Synth>, Audi
             &config.voice.piper,
             &paths.voice_model(config),
         )?)),
+        SpeechEngine::System(voice) => Ok(Box::new(crate::system::SystemSynth::new(
+            voice,
+            &config.voice.language,
+        ))),
     }
 }
 
@@ -1057,6 +1104,49 @@ mod tests {
     use crate::testing::{FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth};
     use alwaysbot_core::config::VoiceConfig;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A home with only a Piper voice file, nothing answering as a speech
+    /// server and no `piper` program.
+    fn voice_file_only() -> (tempfile::TempDir, Paths, Config) {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        config.voice.piper = dir.path().join("no-piper").display().to_string();
+        std::fs::create_dir_all(dir.path().join("models")).unwrap();
+        std::fs::write(paths.voice_model(&config), b"x").unwrap();
+        (dir, paths, config)
+    }
+
+    #[test]
+    fn the_system_voice_speaks_when_neither_server_nor_piper_can() {
+        let (_dir, paths, mut config) = voice_file_only();
+        let engine = speech_engine_with(&paths, &config, || Some(SystemVoice::MacSay));
+        assert_eq!(engine, Ok(SpeechEngine::System(SystemVoice::MacSay)));
+
+        // Turned off, or asked for Piper by name, it is not used.
+        config.voice.system_voice = false;
+        assert!(speech_engine_with(&paths, &config, || Some(SystemVoice::MacSay)).is_err());
+        config.voice.system_voice = true;
+        config.voice.engine = VoiceEngine::Piper;
+        assert!(speech_engine_with(&paths, &config, || Some(SystemVoice::Espeak)).is_err());
+    }
+
+    #[test]
+    fn without_a_voice_the_error_says_which_part_is_missing_and_how_to_get_it() {
+        let (_dir, paths, config) = voice_file_only();
+        let error = speech_engine_with(&paths, &config, || None).unwrap_err();
+        assert!(error.contains("Piper voice is in place"), "{error}");
+        assert!(error.contains("is not installed"), "{error}");
+        assert!(error.contains(piper_install()), "{error}");
+
+        std::fs::remove_file(paths.voice_model(&config)).unwrap();
+        let error = speech_engine_with(&paths, &config, || None).unwrap_err();
+        assert!(error.contains("there is no Piper voice"), "{error}");
+        assert!(error.contains(piper_install()), "{error}");
+    }
 
     /// Counts how often the microphone was opened and how many are open.
     #[derive(Clone, Default)]

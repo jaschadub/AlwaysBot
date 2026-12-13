@@ -162,9 +162,15 @@ fn pointer_now() -> Option<(f64, f64)> {
     crate::desk::hyprland_pointer()
 }
 
+/// Where the pointer is on a Mac, which tells without a permission.
+#[cfg(target_os = "macos")]
+fn pointer_now() -> Option<(f64, f64)> {
+    alwaysbot_layer::macos::pointer()
+}
+
 /// Other systems: no way to tell yet, so the brief is brought on the next
 /// click or word.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn pointer_now() -> Option<(f64, f64)> {
     None
 }

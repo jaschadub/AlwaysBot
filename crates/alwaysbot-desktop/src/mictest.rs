@@ -71,9 +71,27 @@ pub enum Outcome {
     Nothing { advice: String },
     /// The test could not run.
     Failed { error: String },
+    /// Something was said, but there is no speech recognition model yet to
+    /// make out the words; the text says so.
+    Recorded { advice: String },
+    /// One recording of the wake phrase was kept.
+    Took { taken: usize, needed: usize },
+    /// The wake word was built and saved.
+    WakeSaved { phrase: String },
 }
 
 impl Outcome {
+    /// A recording of `samples` that no model could turn into words.
+    pub fn unrecognized(samples: usize) -> Self {
+        let seconds = samples as f32 / alwaysbot_audio::SAMPLE_RATE as f32;
+        Outcome::Recorded {
+            advice: format!(
+                "Heard you ({seconds:.1} s of speech), so the microphone works. Download \
+                 speech recognition above to see the words too."
+            ),
+        }
+    }
+
     pub fn from_result<E: std::fmt::Display>(result: Result<Heard, E>) -> Self {
         match result {
             Ok(Heard::Text(text)) if text.is_empty() => Outcome::Nothing {

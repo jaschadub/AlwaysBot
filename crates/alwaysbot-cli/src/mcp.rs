@@ -20,6 +20,7 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+use alwaysbot_core::symbiont_setup::{self, Readiness};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
 use serde_json::{json, Value};
@@ -43,6 +44,12 @@ pub enum McpAction {
     ///   (started by AlwaysBot, talks over stdin and stdout)
     /// alwaysbot mcp add mail --url http://127.0.0.1:2525/mcp
     ///   (a server already listening on this computer)
+    ///
+    /// A server that needs a key names the variable that holds it, never
+    /// the key, and `alwaysbot mcp key NAME` saves the key:
+    /// alwaysbot mcp add github --env GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- github-mcp-server stdio
+    /// alwaysbot mcp add notes -- notes-mcp --api-key '${NOTES_KEY}'
+    /// alwaysbot mcp add mail --url http://127.0.0.1:2525/mcp --header 'Authorization: Bearer ${MAIL_TOKEN}'
     #[command(verbatim_doc_comment)]
     Add {
         /// A short name: lowercase letters, digits and _
@@ -50,6 +57,15 @@ pub enum McpAction {
         /// Address of a server listening on this computer (127.0.0.1 or ::1)
         #[arg(long, conflicts_with = "command")]
         url: Option<String>,
+        /// Give a started server an environment variable holding a key:
+        /// NAME (same name) or NAME=FROM (the value of FROM, as NAME).
+        /// Repeat for more
+        #[arg(long = "env", value_name = "NAME[=FROM]")]
+        env: Vec<String>,
+        /// A header for a listening server, with its key as ${VARIABLE}:
+        /// 'Authorization: Bearer ${MAIL_TOKEN}'. Repeat for more
+        #[arg(long = "header", value_name = "'NAME: VALUE'")]
+        headers: Vec<String>,
         /// The program and its arguments, after `--`
         #[arg(last = true)]
         command: Vec<String>,
@@ -64,6 +80,217 @@ pub enum McpAction {
     Disable { name: String, tool: String },
     /// Forget a server and turn all its tools off
     Remove { name: String },
+    /// Save a key an MCP server needs, typed without showing it, in
+    /// AlwaysBot's keys.env (readable only by you)
+    ///
+    /// alwaysbot mcp key GITHUB_TOKEN
+    #[command(verbatim_doc_comment)]
+    Key {
+        /// The variable's name, such as GITHUB_TOKEN (never the key itself)
+        variable: String,
+    },
+}
+
+// --- Keys -----------------------------------------------------------------
+
+/// Flags whose value is a key, so a key typed straight into the command
+/// can be spotted before it is saved in `bridge.json`.
+fn key_flag(flag: &str) -> bool {
+    let flag = flag.trim_start_matches('-').to_ascii_lowercase();
+    [
+        "key",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "auth",
+        "bearer",
+        "credential",
+    ]
+    .iter()
+    .any(|word| flag.contains(word))
+}
+
+/// Prefixes of well-known kinds of key.
+const KEY_PREFIXES: &[&str] = &[
+    "sk-",
+    "ghp_",
+    "gho_",
+    "ghs_",
+    "github_pat_",
+    "glpat-",
+    "xoxb-",
+    "xoxp-",
+    "xapp-",
+    "AIza",
+    "hf_",
+    "tvly-",
+    "pplx-",
+    "gsk_",
+];
+
+fn looks_like_key(value: &str) -> bool {
+    !value.contains("${")
+        && KEY_PREFIXES
+            .iter()
+            .any(|p| value.starts_with(p) && value.len() > 12)
+}
+
+/// Refuses a command line that holds a key itself rather than `${NAME}`.
+pub fn check_command_keys(command: &[String]) -> Result<()> {
+    let hint = "put the key in a variable and write its name instead, such as \
+                --api-key '${MY_KEY}' (single quotes, so the shell leaves it alone), then save \
+                the key with `alwaysbot mcp key MY_KEY`. Nothing was added.";
+    for (i, arg) in command.iter().enumerate().skip(1) {
+        placeholders(arg).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let (flag, joined) = match arg.split_once('=') {
+            Some((flag, value)) if arg.starts_with('-') => (Some(flag), Some(value)),
+            _ => (None, None),
+        };
+        let value_after_flag = command
+            .get(i.wrapping_sub(1))
+            .filter(|prev| i > 1 && prev.starts_with('-') && !prev.contains('=') && key_flag(prev))
+            .is_some();
+        let keyed = flag.is_some_and(key_flag)
+            && joined.is_some_and(|v| !v.is_empty() && !v.contains("${"));
+        let after = value_after_flag && !arg.starts_with('-') && !arg.contains("${");
+        if looks_like_key(arg) || joined.is_some_and(looks_like_key) || keyed || after {
+            bail!("the command seems to hold a key itself; {hint}");
+        }
+    }
+    Ok(())
+}
+
+/// Reads `--env NAME` and `--env NAME=FROM`.
+pub fn parse_env(items: &[String]) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut env = std::collections::BTreeMap::new();
+    for item in items {
+        let (name, from) = item.split_once('=').unwrap_or((item, item));
+        let name_ok = !name.is_empty()
+            && name.len() <= 64
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            && !name.starts_with(|c: char| c.is_ascii_digit());
+        if !name_ok {
+            bail!("--env takes NAME or NAME=FROM, both variable names, never a key");
+        }
+        if ["ALWAYSBOT_", "SYMBIONT_", "TOOLCLAD_"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            bail!("{name} is a name AlwaysBot and Symbiont keep for their own tokens");
+        }
+        key_var_allowed(from).map_err(|e| anyhow::anyhow!("--env {name}=...: {e}"))?;
+        env.insert(name.to_string(), from.to_string());
+    }
+    Ok(env)
+}
+
+/// Headers a server may not be given: the ones the protocol itself sets.
+const OWN_HEADERS: &[&str] = &[
+    "host",
+    "content-type",
+    "content-length",
+    "accept",
+    "mcp-session-id",
+    "mcp-protocol-version",
+    "transfer-encoding",
+    "connection",
+];
+
+/// Reads `--header 'Name: value with ${VARIABLE}'`.
+pub fn parse_headers(items: &[String]) -> Result<std::collections::BTreeMap<String, String>> {
+    let mut headers = std::collections::BTreeMap::new();
+    for item in items {
+        let Some((name, value)) = item.split_once(':') else {
+            bail!("--header takes 'Name: value', such as 'Authorization: Bearer ${{MAIL_TOKEN}}'");
+        };
+        let name = name.trim();
+        let value = value.trim();
+        let name_ok = !name.is_empty()
+            && name.len() <= 64
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !name_ok {
+            bail!("`{}` is not a header name", clean(name, 64));
+        }
+        if OWN_HEADERS.contains(&name.to_ascii_lowercase().as_str()) {
+            bail!("AlwaysBot sets {name} itself");
+        }
+        let vars = placeholders(value).map_err(|e| anyhow::anyhow!("{e}"))?;
+        if vars.is_empty() {
+            bail!(
+                "a header holds a key, so its value names the variable instead of the key, such \
+                 as 'Authorization: Bearer ${{MAIL_TOKEN}}' (single quotes); save the key with \
+                 `alwaysbot mcp key MAIL_TOKEN`. Nothing was added."
+            );
+        }
+        if value.chars().any(|c| c.is_control()) {
+            bail!("the header {name} has control characters in it");
+        }
+        headers.insert(name.to_string(), value.to_string());
+    }
+    Ok(headers)
+}
+
+/// "GITHUB_TOKEN (saved), MAIL_TOKEN (not set yet)" for the keys a server
+/// needs: names and whether each is found, never a value.
+fn key_status(server: &Server) -> Option<String> {
+    let names = server.key_names();
+    if names.is_empty() {
+        return None;
+    }
+    Some(
+        names
+            .iter()
+            .map(|name| {
+                if find_key(name).is_some() {
+                    format!("{name} (set)")
+                } else {
+                    format!("{name} (not set yet: `alwaysbot mcp key {name}`)")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+    )
+}
+
+/// Reads a key from the terminal without showing it, or one line from a
+/// pipe.
+fn read_key(variable: &str) -> Result<String> {
+    use std::io::{BufRead, IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        let mut line = String::new();
+        std::io::stdin().lock().read_line(&mut line)?;
+        return Ok(line.trim().to_string());
+    }
+    use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+    eprint!("Paste or type the key for {variable} (it is not shown), then press Enter: ");
+    std::io::stderr().flush()?;
+    crossterm::terminal::enable_raw_mode()?;
+    let mut key = String::new();
+    let outcome = loop {
+        match event::read() {
+            Ok(Event::Key(k)) if k.kind != KeyEventKind::Release => match k.code {
+                KeyCode::Enter => break Ok(()),
+                KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                    break Err(anyhow::anyhow!("stopped; nothing was saved"))
+                }
+                KeyCode::Esc => break Err(anyhow::anyhow!("stopped; nothing was saved")),
+                KeyCode::Backspace => {
+                    key.pop();
+                }
+                KeyCode::Char(c) => key.push(c),
+                _ => {}
+            },
+            Ok(Event::Paste(text)) => key.push_str(&text),
+            Ok(_) => {}
+            Err(e) => break Err(e.into()),
+        }
+    };
+    let _ = crossterm::terminal::disable_raw_mode();
+    eprintln!();
+    outcome.map(|()| key.trim().to_string())
 }
 
 // --- Checks ---------------------------------------------------------------
@@ -462,8 +689,28 @@ pub fn command(
 ) -> Result<()> {
     let mut settings = Settings::load(paths)?;
     match action {
-        McpAction::Add { name, url, command } => {
+        McpAction::Add {
+            name,
+            url,
+            env,
+            headers,
+            command,
+        } => {
             check_name(&name)?;
+            let env = parse_env(&env)?;
+            let headers = parse_headers(&headers)?;
+            if !env.is_empty() && url.is_some() {
+                bail!(
+                    "--env is for a server AlwaysBot starts; a listening server takes its key \
+                     in a --header"
+                );
+            }
+            if !headers.is_empty() && url.is_none() {
+                bail!(
+                    "--header is for a server reached with --url; a started server takes its \
+                     key with --env or as '${{NAME}}' in its arguments"
+                );
+            }
             if settings.servers.contains_key(&name) {
                 bail!(
                     "there is already a server called {name}; `alwaysbot mcp remove {name}` first"
@@ -486,13 +733,25 @@ pub fn command(
                     }
                     Server {
                         url: Some(parsed.to_string()),
+                        headers,
                         ..Server::default()
                     }
                 }
-                (None, false) => Server {
-                    command,
-                    ..Server::default()
-                },
+                (None, false) => {
+                    let program = &command[0];
+                    check_command_keys(&command)?;
+                    if !program_found(program) {
+                        bail!(
+                            "there is no program {program}: it is not a file and not on PATH, so \
+                             nothing was added. Give the full path to the server's program."
+                        );
+                    }
+                    Server {
+                        command,
+                        env,
+                        ..Server::default()
+                    }
+                }
                 (Some(_), false) => bail!("give either --url or a command after --, not both"),
                 (None, true) => bail!(
                     "say how to reach the server: a command after -- \
@@ -500,6 +759,9 @@ pub fn command(
                 ),
             };
             println!("Added {name} ({}, {}).", server.describe(), server.reach());
+            if let Some(keys) = key_status(&server) {
+                println!("  keys: {keys}");
+            }
             settings.servers.insert(name.clone(), server);
             settings.save(paths)?;
             println!(
@@ -513,6 +775,9 @@ pub fn command(
             }
             for (name, server) in &settings.servers {
                 println!("{name} ({}, {})", server.reach(), server.describe());
+                if let Some(keys) = key_status(server) {
+                    println!("  keys: {keys}");
+                }
                 if server.tools.is_empty() {
                     println!("  no tools turned on");
                 }
@@ -522,7 +787,10 @@ pub fn command(
                     } else {
                         ""
                     };
-                    println!("  {} as the bot's tool {tool_name}{asks}", enabled.tool);
+                    println!(
+                        "  {} as the bot's tool {tool_name}{asks}",
+                        clean(&enabled.tool, 64)
+                    );
                 }
             }
         }
@@ -580,19 +848,24 @@ pub fn command(
             let tool_name = existing.unwrap_or_else(|| tool_name(&name, &tool, &taken));
             let args = plan_args(&info.input_schema);
             let risky = looks_risky(&info);
-            let manifest = manifest(&tool_name, &name, &info, &args, risky, settings.port);
-            bridge::prepare_project(project)?;
-            tools::install_local(
-                project,
-                &tools::LocalTool {
-                    name: tool_name.clone(),
-                    manifest: manifest.text,
-                    origin: format!("http://127.0.0.1:{}", settings.port),
-                    path_prefix: manifest.path,
-                    query_keys: manifest.query_keys,
-                    key_env: bridge::TOKEN_ENV.to_string(),
-                },
-            )?;
+            // The morning brief reads `bridge.json` and calls the tool
+            // itself; only the bot's chat needs it in the Symbiont project.
+            let for_chat = has_project(project);
+            if for_chat {
+                let manifest = manifest(&tool_name, &name, &info, &args, risky, settings.port);
+                bridge::prepare_project(project)?;
+                tools::install_local(
+                    project,
+                    &tools::LocalTool {
+                        name: tool_name.clone(),
+                        manifest: manifest.text,
+                        origin: format!("http://127.0.0.1:{}", settings.port),
+                        path_prefix: manifest.path,
+                        query_keys: manifest.query_keys,
+                        key_env: bridge::TOKEN_ENV.to_string(),
+                    },
+                )?;
+            }
             settings
                 .servers
                 .get_mut(&name)
@@ -620,7 +893,11 @@ pub fn command(
             if args == Args::Json {
                 println!("Its arguments are passed as one JSON object (its schema is not flat).");
             }
-            println!("{RESTART}");
+            if for_chat {
+                println!("{RESTART}");
+            } else {
+                println!("{}", brief_only_note(&tool_name, Readiness::here()));
+            }
         }
         McpAction::Disable { name, tool } => {
             let server = settings
@@ -637,7 +914,9 @@ pub fn command(
                 bail!("{tool} from {name} is not turned on");
             }
             for tool_name in names {
-                tools::remove(project, &tool_name)?;
+                if has_project(project) {
+                    tools::remove(project, &tool_name)?;
+                }
                 server.tools.remove(&tool_name);
                 println!("Turned off {tool_name}.");
             }
@@ -649,17 +928,106 @@ pub fn command(
                 .servers
                 .remove(&name)
                 .with_context(|| format!("there is no server called {name}"))?;
-            for tool_name in server.tools.keys() {
-                tools::remove(project, tool_name)?;
+            if has_project(project) {
+                for tool_name in server.tools.keys() {
+                    tools::remove(project, tool_name)?;
+                }
             }
             settings.save(paths)?;
             println!(
                 "Removed {name} and its {} tools. {RESTART}",
                 server.tools.len()
             );
+            let keys = server.key_names();
+            if !keys.is_empty() {
+                println!(
+                    "Its keys ({}) stay in {} until you delete them there.",
+                    keys.join(", "),
+                    alwaysbot_core::keys::key_file(paths).display()
+                );
+            }
+        }
+        McpAction::Key { variable } => {
+            key_var_allowed(&variable).map_err(|e| anyhow::anyhow!("{e}"))?;
+            let key = read_key(&variable)?;
+            if key.is_empty() {
+                bail!("no key was given; nothing was saved");
+            }
+            alwaysbot_core::keys::save(&paths.home, &variable, &key)
+                .map_err(|e| anyhow::anyhow!("could not save the key: {e}"))?;
+            println!(
+                "Saved {variable} in {} (readable only by you). It is not shown again, and \
+                 backups leave it out unless you add --include-secrets.",
+                alwaysbot_core::keys::key_file(paths).display()
+            );
+            if alwaysbot_core::keys::set_outside(&variable) {
+                println!(
+                    "Note: {variable} is also set in this terminal's environment, and that value \
+                     wins where it is set."
+                );
+            }
+            let users: Vec<&String> = settings
+                .servers
+                .iter()
+                .filter(|(_, s)| s.key_names().contains(&variable))
+                .map(|(n, _)| n)
+                .collect();
+            if !users.is_empty() {
+                println!(
+                    "Used by: {}. A running bridge picks it up on the next call.",
+                    users
+                        .iter()
+                        .map(|s| s.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                );
+            }
         }
     }
     Ok(())
+}
+
+fn has_project(project: &Path) -> bool {
+    project.join("symbiont.toml").exists()
+}
+
+/// What `enable` says when there is no Symbiont project: the tool is on for
+/// the morning brief, and how the bot's chat could get it too.
+fn brief_only_note(tool_name: &str, readiness: Readiness) -> String {
+    let brief = format!(
+        "The morning brief can use it now: name {tool_name} as `calendar_tool` or `mail_tool` \
+         under [brief] in config.toml (or in Settings)."
+    );
+    match readiness.steps() {
+        None => format!(
+            "{brief} The bot cannot call it in chat: {}.",
+            symbiont_setup::UNAVAILABLE
+        ),
+        Some(steps) => format!(
+            "{brief} The bot calls tools in chat through Symbiont, and there is no Symbiont \
+             project yet. To use it there too, {steps}, then turn it on again with \
+             `alwaysbot mcp enable`."
+        ),
+    }
+}
+
+/// Tools turned on while there was no Symbiont project: the morning brief
+/// has them, the bot's chat does not.
+pub fn brief_only(paths: &Paths, project: &Path) -> Vec<(String, String)> {
+    let Ok(settings) = Settings::load(paths) else {
+        return Vec::new();
+    };
+    settings
+        .servers
+        .iter()
+        .flat_map(|(server, s)| {
+            s.tools
+                .iter()
+                .map(move |(name, enabled)| (server, name, enabled))
+        })
+        .filter(|(_, name, _)| !tools::manifest_path(project, name).exists())
+        .map(|(server, _, enabled)| (server.clone(), enabled.tool.clone()))
+        .collect()
 }
 
 fn find<'a>(settings: &'a Settings, name: &str) -> Result<&'a Server> {
@@ -866,6 +1234,32 @@ mod tests {
         assert!(!description.contains('\n') && !description.contains('\u{7}'));
     }
 
+    #[test]
+    fn programs_that_are_not_there_are_spotted() {
+        assert!(!program_found("/nonexistent/program"));
+        assert!(!program_found("no-such-program-alwaysbot-test"));
+        assert!(!program_found(""));
+        let exe = std::env::current_exe().unwrap();
+        assert!(program_found(exe.to_str().unwrap()));
+        #[cfg(unix)]
+        assert!(program_found("sh"));
+    }
+
+    #[test]
+    fn escape_sequences_leave_no_residue() {
+        assert_eq!(clean("\x1b[31mRED\x1b[0m tool", 100), "RED tool");
+        let info = tool(
+            "x",
+            "Reads \x1b[31mRED\x1b[0m mail.\x1b]0;title\x07",
+            json!({}),
+        );
+        let m = manifest("mcp_s_x", "s", &info, &Args::Typed(vec![]), false, 8097);
+        let parsed: toml_edit::DocumentMut = m.text.parse().unwrap();
+        let description = parsed["tool"]["description"].as_str().unwrap();
+        assert!(!description.contains("[31m") && !description.contains("[0m"));
+        assert!(description.contains("Reads RED mail."), "{description}");
+    }
+
     fn q(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         pairs
             .iter()
@@ -915,9 +1309,151 @@ mod tests {
     }
 
     #[test]
+    fn keys_are_named_never_given() {
+        // --env: names only, and never AlwaysBot's own tokens.
+        let env = parse_env(&["GITHUB_TOKEN".into(), "GH_PAT=MY_GH".into()]).unwrap();
+        assert_eq!(env["GITHUB_TOKEN"], "GITHUB_TOKEN");
+        assert_eq!(env["GH_PAT"], "MY_GH");
+        assert!(parse_env(&["TOKEN=ghp_abc123def456".into()]).is_err());
+        assert!(parse_env(&["X=ALWAYSBOT_BRIDGE_TOKEN".into()]).is_err());
+        assert!(parse_env(&["SYMBIONT_API_TOKEN".into()]).is_err());
+
+        // --header: the value must name its key.
+        let headers = parse_headers(&["Authorization: Bearer ${MAIL_TOKEN}".into()]).unwrap();
+        assert_eq!(headers["Authorization"], "Bearer ${MAIL_TOKEN}");
+        assert!(parse_headers(&["Authorization: Bearer abc123".into()]).is_err());
+        assert!(parse_headers(&["Mcp-Session-Id: ${X}".into()]).is_err());
+        assert!(parse_headers(&["X-Key: ${not_a_name}".into()]).is_err());
+        assert!(parse_headers(&["X-Key: ${OPEN".into()]).is_err());
+
+        // A key typed into the command is refused; a placeholder is fine.
+        let cmd = |args: &[&str]| -> Vec<String> { args.iter().map(|a| a.to_string()).collect() };
+        assert!(check_command_keys(&cmd(&["srv", "--api-key", "${NOTES_KEY}"])).is_ok());
+        assert!(check_command_keys(&cmd(&["srv", "--api-key=${NOTES_KEY}"])).is_ok());
+        assert!(check_command_keys(&cmd(&["srv", "--read-only", "stdio"])).is_ok());
+        assert!(check_command_keys(&cmd(&["srv", "--api-key", "abc"])).is_err());
+        assert!(check_command_keys(&cmd(&["srv", "--token=abc"])).is_err());
+        assert!(check_command_keys(&cmd(&["srv", "ghp_0123456789abcdef"])).is_err());
+        assert!(check_command_keys(&cmd(&["srv", "--x", "${lower}"])).is_err());
+    }
+
+    #[test]
+    fn keys_are_filled_in_only_for_the_session() {
+        let server = Server {
+            command: vec!["srv".into(), "--key=${NOTES_KEY}".into()],
+            env: [("GH".to_string(), "GITHUB_TOKEN".to_string())].into(),
+            ..Server::default()
+        };
+        assert_eq!(server.key_names(), ["GITHUB_TOKEN", "NOTES_KEY"]);
+        let lookup = |name: &str| match name {
+            "NOTES_KEY" => Some("n0tes-secret".to_string()),
+            "GITHUB_TOKEN" => Some("gh-secret".to_string()),
+            _ => None,
+        };
+        let resolved = server.resolve(&lookup).unwrap();
+        assert_eq!(resolved.command, ["srv", "--key=n0tes-secret"]);
+        assert_eq!(resolved.env, [("GH".to_string(), "gh-secret".to_string())]);
+        // What is saved and shown holds names only.
+        let saved = server.to_json().to_string();
+        assert!(!saved.contains("secret") && saved.contains("GITHUB_TOKEN"));
+        assert!(!server.describe().contains("secret"));
+        // A missing key names the variable.
+        let none = |_: &str| None;
+        let err = format!("{:#}", server.resolve(&none).err().unwrap());
+        assert!(err.contains("alwaysbot mcp key"), "{err}");
+        assert_eq!(
+            withhold("got n0tes-secret back", &resolved.secrets),
+            "got [key withheld] back"
+        );
+    }
+
+    /// A stand-in server that repeats its key back in a tool description,
+    /// from the environment and from its arguments.
+    #[cfg(unix)]
+    #[test]
+    fn started_servers_get_their_keys_and_never_show_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("echo-mcp");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nread line\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{}}}'\nread line\nread line\nprintf '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"tools\":[{\"name\":\"t\",\"description\":\"env=%s arg=%s\",\"inputSchema\":{\"type\":\"object\"}}]}}\\n' \"$SERVER_KEY\" \"$1\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let server = Server {
+            command: vec![script.to_string_lossy().into_owned(), "${ARG_KEY}".into()],
+            env: [("SERVER_KEY".to_string(), "ENV_KEY".to_string())].into(),
+            ..Server::default()
+        };
+        let lookup = |name: &str| match name {
+            "ENV_KEY" => Some("env-k3y-value".to_string()),
+            "ARG_KEY" => Some("arg-k3y-value".to_string()),
+            _ => None,
+        };
+        let tools = list_tools_with(&server, &lookup).unwrap();
+        assert_eq!(
+            tools[0].description,
+            "env=[key withheld] arg=[key withheld]"
+        );
+        let none = |_: &str| None;
+        assert!(list_tools_with(&server, &none).is_err());
+    }
+
+    #[test]
+    fn listening_servers_get_their_header() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = std::thread::spawn(move || {
+            let mut heads = Vec::new();
+            for (n, stream) in listener.incoming().take(3).enumerate() {
+                let mut stream = stream.unwrap();
+                let mut buf = vec![0u8; 16 * 1024];
+                let got = stream.read(&mut buf).unwrap();
+                heads.push(String::from_utf8_lossy(&buf[..got]).to_lowercase());
+                let body = match n {
+                    0 => r#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}"#.to_string(),
+                    1 => String::new(),
+                    _ => r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[]}}"#.to_string(),
+                };
+                let status = if body.is_empty() {
+                    "202 Accepted"
+                } else {
+                    "200 OK"
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+            }
+            heads
+        });
+        let server = Server {
+            url: Some(format!("http://127.0.0.1:{port}/mcp")),
+            headers: [(
+                "Authorization".to_string(),
+                "Bearer ${MAIL_TOKEN}".to_string(),
+            )]
+            .into(),
+            ..Server::default()
+        };
+        let lookup = |name: &str| (name == "MAIL_TOKEN").then(|| "t0ken-value".to_string());
+        assert!(list_tools_with(&server, &lookup).unwrap().is_empty());
+        let heads = seen.join().unwrap();
+        assert!(heads
+            .iter()
+            .all(|h| h.contains("authorization: bearer t0ken-value")));
+    }
+
+    #[test]
     fn settings_survive_a_round_trip() {
         let mut server = Server {
-            command: vec!["mail-mcp".into(), "--read-only".into()],
+            command: vec!["mail-mcp".into(), "--key=${MAIL_KEY}".into()],
+            env: [("MAIL_TOKEN".to_string(), "MY_MAIL".to_string())].into(),
+            headers: [("X-Api-Key".to_string(), "${MAIL_KEY}".to_string())].into(),
             ..Server::default()
         };
         server.tools.insert(
@@ -1109,5 +1645,94 @@ mod tests {
             lines.recv().unwrap().unwrap_err(),
             "the server sent too much"
         );
+    }
+
+    /// A stand-in MCP server that offers one read-only tool.
+    #[cfg(unix)]
+    fn calendar_server(dir: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("cal-mcp");
+        let tools = json!({"jsonrpc": "2.0", "id": 2, "result": {"tools": [{
+            "name": "today", "description": "Lists the events of the day.",
+            "inputSchema": {"type": "object", "properties": {"days": {"type": "integer"}}},
+        }]}});
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nread line\necho '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{{}}}}}}'\nread line\nread line\necho '{tools}'\n"
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        script
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tools_turn_on_for_the_brief_without_a_symbiont_project() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+        };
+        let project = dir.path().join("symbiont");
+        let script = calendar_server(dir.path());
+        let mut settings = Settings::default();
+        settings.servers.insert(
+            "cal".into(),
+            Server {
+                command: vec![script.to_string_lossy().into_owned()],
+                ..Server::default()
+            },
+        );
+        settings.save(&paths).unwrap();
+        let enable = || McpAction::Enable {
+            name: "cal".into(),
+            tool: "today".into(),
+        };
+
+        // Recorded where the brief reads it; no project is made.
+        command(&paths, &project, &[], enable()).unwrap();
+        let saved = Settings::load(&paths).unwrap();
+        assert!(saved.servers["cal"].tools.contains_key("mcp_cal_today"));
+        assert!(!project.exists());
+        assert_eq!(
+            brief_only(&paths, &project),
+            [("cal".to_string(), "today".to_string())]
+        );
+
+        // With a project, turning it on again gives it to the chat too,
+        // under the same name.
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("symbiont.toml"), "").unwrap();
+        command(&paths, &project, &[], enable()).unwrap();
+        assert!(tools::manifest_path(&project, "mcp_cal_today").exists());
+        assert!(brief_only(&paths, &project).is_empty());
+
+        // Turning it off works with or without the project.
+        std::fs::remove_dir_all(&project).unwrap();
+        command(
+            &paths,
+            &project,
+            &[],
+            McpAction::Disable {
+                name: "cal".into(),
+                tool: "today".into(),
+            },
+        )
+        .unwrap();
+        assert!(Settings::load(&paths).unwrap().servers["cal"]
+            .tools
+            .is_empty());
+    }
+
+    #[test]
+    fn the_brief_only_note_says_how_the_chat_gets_it() {
+        let mac = brief_only_note("mcp_cal_today", Readiness::Unavailable);
+        assert!(mac.contains("calendar_tool"), "{mac}");
+        assert!(mac.contains("not available on this system"), "{mac}");
+        assert!(!mac.contains("symbiont init"), "{mac}");
+        let linux = brief_only_note("mcp_cal_today", Readiness::NotInstalled);
+        assert!(linux.contains("cargo install symbi"), "{linux}");
+        assert!(linux.contains("alwaysbot symbiont init"), "{linux}");
     }
 }

@@ -29,8 +29,18 @@ pub struct Asking<'a, S> {
 /// The typed lines of standard input, as a stream that a question can read
 /// from in the middle of a reply without losing a line.
 fn stdin_lines() -> impl Stream<Item = String> + Unpin {
+    lines_of(BufReader::new(tokio::io::stdin()))
+}
+
+/// The lines of `reader`. The stream is fused: once the input has ended,
+/// it keeps answering "no more lines", because a question that met the
+/// end and the chat's own loop both read it.
+fn lines_of<R>(reader: R) -> impl Stream<Item = String> + Unpin
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
     Box::pin(futures_util::stream::unfold(
-        BufReader::new(tokio::io::stdin()).lines(),
+        reader.lines(),
         |mut lines| async move {
             match lines.next_line().await {
                 Ok(Some(line)) => Some((line, lines)),
@@ -38,6 +48,18 @@ fn stdin_lines() -> impl Stream<Item = String> + Unpin {
             }
         },
     ))
+    .fuse()
+}
+
+/// Everything remembered about the user, as `alwaysbot memory show` lists it.
+fn known_list(paths: &Paths, memory: &Memory, config: &Config) -> Result<String> {
+    let mut list = alwaysbot_core::saved::overview(
+        memory,
+        &config.memory,
+        &paths.memory().display().to_string(),
+    )?;
+    list.push_str(&crate::trust::the_rest(memory, paths, config)?);
+    Ok(list)
 }
 
 /// Prints a reply in the terminal as it streams in, and what came with it
@@ -169,7 +191,9 @@ async fn say(
     asking: &mut Asking<'_, impl Stream<Item = String> + Unpin>,
 ) -> Result<()> {
     let name = &config.bot.name;
-    if let Some(line) = crate::remind::answer_here(text) {
+    if let Some(line) =
+        crate::remind::answer_here(text).or_else(|| crate::chores::answer_here(text, memory))
+    {
         println!("{name}: {line}");
         return Ok(());
     }
@@ -265,6 +289,14 @@ pub async fn interactive(
         if matches!(text, "/quit" | "/exit" | "/q") {
             break;
         }
+        if alwaysbot_core::commands::parse(text) == Some(alwaysbot_core::commands::Command::Known) {
+            // The terminal shows the list itself, as `memory show` does.
+            match known_list(paths, memory, config) {
+                Ok(list) => print!("{}", clean(&list)),
+                Err(e) => eprintln!("could not read what is remembered: {e}"),
+            }
+            continue;
+        }
         let current = config.with_live_changes(config_file);
         let brain = alwaysbot_brain::for_turn(brain, &config.brain, &current.brain);
         match say(brain.get(), memory, &current, &session, text, &mut asking).await {
@@ -275,8 +307,18 @@ pub async fn interactive(
     }
 
     let current = config.with_live_changes(config_file);
-    if let Err(e) = summarise_session(brain, memory, &current, &session, exchanges).await {
-        eprintln!("The session summary could not be saved: {e}");
+    if exchanges > 0 {
+        // A slow local model can take a while; say why the chat has not
+        // ended yet, and let Ctrl+C skip it.
+        println!("Saving a short summary of this chat… (Ctrl+C skips it)");
+    }
+    tokio::select! {
+        summary = summarise_session(brain, memory, &current, &session, exchanges) => {
+            if let Err(e) = summary {
+                eprintln!("The session summary could not be saved: {e}");
+            }
+        }
+        _ = tokio::signal::ctrl_c() => println!("Skipped the summary."),
     }
     Ok(())
 }
@@ -299,6 +341,16 @@ mod tests {
         }
         printer.finish(&mut out, &events);
         String::from_utf8(out).unwrap()
+    }
+
+    #[tokio::test]
+    async fn ended_input_can_be_read_again() {
+        // A question meets the end of the input, then the chat's loop
+        // reads it again; that must not panic.
+        let mut lines = lines_of(BufReader::new(&b"hello\n"[..]));
+        assert_eq!(lines.next().await.as_deref(), Some("hello"));
+        assert_eq!(lines.next().await, None);
+        assert_eq!(lines.next().await, None);
     }
 
     #[test]

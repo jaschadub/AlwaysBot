@@ -75,6 +75,7 @@ window and explained on the [voice](voice.md) page:
 follow_up_seconds = 8   # listen after a spoken answer, no wake word needed; 0 turns it off
 second_language = "de"  # optional: a second language you speak; empty or left out for none
 second_voice = "de_DE-thorsten-medium.onnx"   # Piper voice for it, in models/ or a full path
+system_voice = true     # with no speech server and no Piper, speak with the system voice (Mac: say; Linux: espeak-ng)
 ```
 
 See [Answering back without the wake word](voice.md#answering-back-without-the-wake-word)

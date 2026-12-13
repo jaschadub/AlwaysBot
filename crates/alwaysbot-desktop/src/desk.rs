@@ -1,7 +1,11 @@
 //! Where the other windows are, so the pet can walk on them. Each desktop
 //! says so in its own way: Hyprland through its control socket, X11 through
 //! the window manager's properties. Elsewhere the pet only has the screen's
-//! edges and floor.
+//! edges and floor. A Mac lists its windows through Core Graphics.
+
+// The Linux desktops' code is built everywhere, so its tests run on a Mac
+// too, but only Linux uses it.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
@@ -27,6 +31,24 @@ pub struct Sighting {
     pub floor_margin: f64,
     /// The screen's size, when the desktop said.
     pub screen: Option<(f64, f64)>,
+}
+
+/// Our own windows that are ordinary windows: the Info Sheet, settings,
+/// the welcome window and the activity window. They cover what is below
+/// them and the pet may stand on their tops, as on anyone else's. Our
+/// other windows, the pet's own and the face, float over everything and
+/// are never part of the scene.
+const SOLID_TITLES: &[&str] = &[
+    "Info Sheet",
+    "AlwaysBot settings",
+    "Welcome to AlwaysBot",
+    "What AlwaysBot did and knows",
+];
+
+/// Whether a window is left out of the scene: one of ours that is not an
+/// ordinary window.
+fn skip_own(pid: Option<i64>, own_pid: i64, title: Option<&str>) -> bool {
+    pid == Some(own_pid) && !title.is_some_and(|t| SOLID_TITLES.contains(&t))
 }
 
 pub trait Desk: Send {
@@ -62,7 +84,18 @@ impl Desk for Blind {
     }
 }
 
+/// Picks the way to see windows on a Mac: Core Graphics, given where the
+/// pet's screen is.
+#[cfg(target_os = "macos")]
+pub fn find(_on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
+    match screen {
+        Some(screen) => Box::new(Mac::new(screen)),
+        None => Box::new(Blind),
+    }
+}
+
 /// Picks the way to see windows on this desktop.
+#[cfg(not(target_os = "macos"))]
 pub fn find(on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
     if let Some(hyprland) = Hyprland::find() {
         return Box::new(hyprland);
@@ -161,6 +194,7 @@ impl Desk for Hyprland {
 /// Where the pointer is on Hyprland, in its own layout's pixels; `None`
 /// on any other desktop. The morning brief watches it to know the user is
 /// back at the computer.
+#[cfg(target_os = "linux")]
 pub fn hyprland_pointer() -> Option<(f64, f64)> {
     let text = Hyprland::find()?.ask("j/cursorpos").ok()?;
     let at: Value = serde_json::from_str(&text).ok()?;
@@ -235,7 +269,7 @@ fn hyprland_sighting(monitor: &Value, clients: &Value, own_pid: i64) -> Sighting
         if !(on == workspace || on_special)
             || client["mapped"].as_bool() == Some(false)
             || client["hidden"].as_bool() == Some(true)
-            || client["pid"].as_i64() == Some(own_pid)
+            || skip_own(client["pid"].as_i64(), own_pid, client["title"].as_str())
         {
             continue;
         }
@@ -391,7 +425,9 @@ fn collect_views(
 ) {
     let is_view = node["pid"].is_i64() && node["nodes"].as_array().is_none_or(Vec::is_empty);
     if is_view {
-        if node["visible"].as_bool() != Some(true) || node["pid"].as_i64() == Some(own_pid) {
+        if node["visible"].as_bool() != Some(true)
+            || skip_own(node["pid"].as_i64(), own_pid, node["name"].as_str())
+        {
             return;
         }
         if node["fullscreen_mode"].as_i64().unwrap_or(0) > 0 {
@@ -440,6 +476,10 @@ pub struct X11Screen {
     pub x: f64,
     pub y: f64,
     pub scale: f64,
+    /// Room at the bottom the desktop keeps for itself, in logical pixels,
+    /// such as a Mac's Dock. Only the Mac fills it in; X11 asks its window
+    /// manager instead.
+    pub floor_margin: f64,
 }
 
 pub struct X11 {
@@ -460,6 +500,8 @@ x11rb::atom_manager! {
         _NET_WM_STATE_FULLSCREEN,
         _NET_FRAME_EXTENTS,
         _NET_WM_PID,
+        _NET_WM_NAME,
+        UTF8_STRING,
     }
 }
 
@@ -486,6 +528,25 @@ impl X11 {
             .and_then(|cookie| cookie.reply().ok())
             .and_then(|reply| reply.value32().map(Iterator::collect))
             .unwrap_or_default()
+    }
+
+    /// The window's title, as the program set it.
+    fn title(&self, window: u32) -> Option<String> {
+        use x11rb::protocol::xproto::ConnectionExt;
+        let reply = self
+            .connection
+            .get_property(
+                false,
+                window,
+                self.atoms._NET_WM_NAME,
+                self.atoms.UTF8_STRING,
+                0,
+                1024,
+            )
+            .ok()?
+            .reply()
+            .ok()?;
+        String::from_utf8(reply.value).ok()
     }
 
     fn frame(&self, window: u32) -> Option<Rect> {
@@ -528,8 +589,19 @@ impl Desk for X11 {
             .copied();
         let mut sighting = Sighting::default();
         for window in stack {
-            if self.numbers(window, self.atoms._NET_WM_PID).first() == Some(&self.own_pid) {
-                continue;
+            let pid = self
+                .numbers(window, self.atoms._NET_WM_PID)
+                .first()
+                .copied();
+            if pid == Some(self.own_pid) {
+                let title = self.title(window);
+                if skip_own(
+                    Some(i64::from(self.own_pid)),
+                    i64::from(self.own_pid),
+                    title.as_deref(),
+                ) {
+                    continue;
+                }
             }
             let on = self
                 .numbers(window, self.atoms._NET_WM_DESKTOP)
@@ -575,6 +647,95 @@ impl Desk for X11 {
     }
 }
 
+// ------------------------------------------------------------------- macOS
+
+/// A Mac: Core Graphics lists the windows on every screen, frontmost
+/// first, in points from the main screen's top left corner.
+#[cfg(target_os = "macos")]
+pub struct Mac {
+    /// Where the pet's screen is, in points.
+    left: f64,
+    top: f64,
+    /// The Dock's room at the bottom.
+    floor_margin: f64,
+}
+
+#[cfg(target_os = "macos")]
+impl Mac {
+    pub fn new(screen: X11Screen) -> Self {
+        Self {
+            left: screen.x / screen.scale,
+            top: screen.y / screen.scale,
+            floor_margin: screen.floor_margin,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Desk for Mac {
+    fn look(&mut self) -> Option<Sighting> {
+        let found = alwaysbot_layer::macos::windows()
+            .into_iter()
+            .map(|w| MacWindow {
+                id: w.id,
+                layer: w.layer,
+                alpha: w.alpha,
+                rect: Rect::new(w.x, w.y, w.width, w.height),
+            })
+            .collect::<Vec<_>>();
+        let mut sighting = mac_sighting(&found, self.left, self.top);
+        sighting.floor_margin = self.floor_margin;
+        Some(sighting)
+    }
+
+    fn name(&self) -> &'static str {
+        "macOS"
+    }
+
+    fn pointer(&mut self) -> Option<(f64, f64)> {
+        let (x, y) = alwaysbot_layer::macos::pointer()?;
+        Some((x - self.left, y - self.top))
+    }
+}
+
+/// One entry of the Mac's window list, in points on the whole desktop.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq)]
+struct MacWindow {
+    id: u64,
+    layer: i64,
+    alpha: f64,
+    rect: Rect,
+}
+
+/// The ordinary windows (layer 0, visible) moved to the pet's screen and
+/// ordered from the bottom of the stack to the top. The window list comes
+/// frontmost first. Our own ordinary windows, such as the Info Sheet, count
+/// like anyone's; the pet and the face float above layer 0, so they are
+/// never in it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn mac_sighting(found: &[MacWindow], left: f64, top: f64) -> Sighting {
+    let mut sighting = Sighting::default();
+    for window in found.iter().rev() {
+        if window.layer != 0 || window.alpha <= 0.0 {
+            continue;
+        }
+        if window.rect.width < 2.0 || window.rect.height < 2.0 {
+            continue;
+        }
+        sighting.windows.push(Window {
+            id: window.id,
+            rect: Rect::new(
+                window.rect.x - left,
+                window.rect.y - top,
+                window.rect.width,
+                window.rect.height,
+            ),
+        });
+    }
+    sighting
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -605,6 +766,32 @@ mod tests {
        "workspace":{"id":4,"name":"4"},"floating":true,"pid":4242,"fullscreen":0,
        "focusHistoryID":4}
     ]"#;
+
+    #[test]
+    fn mac_windows_from_the_bottom_up_without_panels_or_the_pet() {
+        let window = |id, layer, alpha, x| MacWindow {
+            id,
+            layer,
+            alpha,
+            rect: Rect::new(x, 100.0, 400.0, 300.0),
+        };
+        // Frontmost first, as Core Graphics lists them.
+        let found = [
+            window(1, 25, 1.0, 0.0),   // the pet, above the Dock
+            window(2, 24, 1.0, 0.0),   // the menu bar
+            window(6, 0, 1.0, 1550.0), // our Info Sheet
+            window(3, 0, 1.0, 1600.0), // a terminal
+            window(4, 0, 0.0, 10.0),   // invisible
+            window(5, 0, 1.0, 1700.0), // an editor, behind the terminal
+        ];
+        let sighting = mac_sighting(&found, 1440.0, 0.0);
+        let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![5, 3, 6]);
+        assert_eq!(
+            sighting.windows[1].rect,
+            Rect::new(160.0, 100.0, 400.0, 300.0)
+        );
+    }
 
     #[test]
     fn hyprland_windows_on_the_focused_monitor_in_stacking_order() {
@@ -714,5 +901,91 @@ mod tests {
             .any(|o| o.name == "HDMI-A-1" && o.focused));
         let origin = desk.origin.unwrap();
         assert_eq!(desk.pointer(), Some((2500.0 - origin.0, 300.0 - origin.1)));
+    }
+
+    #[test]
+    fn our_info_sheet_covers_the_terminal_below_it() {
+        // A terminal split in two (its lower pane's top is a window top
+        // halfway down), our Info Sheet floating over its left part, and
+        // the pet's own window, which never counts.
+        let clients: Value = serde_json::json!([
+          {"address":"0x1","mapped":true,"hidden":false,"at":[2560,500],"size":[1920,580],
+           "workspace":{"id":4},"floating":false,"pid":100,"fullscreen":0,
+           "focusHistoryID":1,"title":"terminal"},
+          {"address":"0x2","mapped":true,"hidden":false,"at":[2560,0],"size":[600,1080],
+           "workspace":{"id":4},"floating":true,"pid":4242,"fullscreen":0,
+           "focusHistoryID":0,"title":"Info Sheet"},
+          {"address":"0x3","mapped":true,"hidden":false,"at":[2700,600],"size":[320,200],
+           "workspace":{"id":4},"floating":true,"pid":4242,"fullscreen":0,
+           "focusHistoryID":2,"title":"Gopher"}
+        ]);
+        let monitors: Value = serde_json::from_str(MONITORS).unwrap();
+        let monitor = pick_monitor(&monitors, None).unwrap();
+        let sighting = hyprland_sighting(monitor, &clients, 4242);
+        let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
+        assert_eq!(ids, vec![0x1, 0x2]);
+
+        let scene = alwaysbot_core::roam::Scene {
+            width: 1920.0,
+            height: 1080.0,
+            floor_margin: 40.0,
+            windows: sighting.windows,
+            fullscreen: false,
+            sees_windows: true,
+        };
+        let pet = alwaysbot_core::roam::Size {
+            width: 80.0,
+            height: 100.0,
+        };
+        let terminal: Vec<_> = scene
+            .ledges(pet)
+            .into_iter()
+            .filter(|ledge| ledge.window == Some(0x1))
+            .collect();
+        // Only the part of the terminal's top that the sheet leaves bare.
+        assert_eq!(terminal.len(), 1);
+        assert_eq!((terminal[0].from, terminal[0].to), (600.0, 1920.0));
+    }
+
+    #[test]
+    fn sway_counts_our_ordinary_windows_but_not_the_pet() {
+        let view = |id: u64, pid: i64, name: &str| {
+            serde_json::json!({"id": id, "pid": pid, "visible": true, "nodes": [],
+                "fullscreen_mode": 0, "name": name,
+                "rect": {"x": 0, "y": 100, "width": 400, "height": 300},
+                "deco_rect": {"height": 0}})
+        };
+        let output: Value = serde_json::json!({
+            "rect": {"x": 0, "y": 0, "width": 1920, "height": 1080},
+            "nodes": [{"nodes": [view(1, 5, "foot")], "floating_nodes": [
+                view(2, 99, "AlwaysBot settings"),
+                view(3, 99, "Gopher"),
+                view(4, 99, "What AlwaysBot did and knows"),
+            ]}]
+        });
+        let ids: Vec<u64> = sway_sighting(&output, 99)
+            .windows
+            .iter()
+            .map(|w| w.id)
+            .collect();
+        assert_eq!(ids, vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn solid_titles_match_the_windows_we_open() {
+        // The titles are set where each window is built; a renamed window
+        // would quietly stop covering what is below it.
+        let sources = [
+            include_str!("sheet.rs"),
+            include_str!("main.rs"),
+            include_str!("trust.rs"),
+        ]
+        .concat();
+        for title in SOLID_TITLES {
+            assert!(
+                sources.contains(&format!(".title(\"{title}\")")),
+                "no window is opened with the title {title:?}"
+            );
+        }
     }
 }

@@ -15,11 +15,14 @@
 #[cfg(feature = "stt-whisper")]
 pub mod bench;
 pub mod bilingual;
+#[cfg(target_os = "linux")]
+mod briefly;
 pub mod calls;
 mod core;
 #[cfg(feature = "devices")]
 pub mod devices;
 pub mod echo;
+pub mod fetch;
 mod link;
 pub mod media;
 pub mod miccheck;
@@ -29,6 +32,7 @@ mod ready;
 mod resample;
 pub mod server;
 mod speech;
+pub mod system;
 pub mod talkover;
 #[doc(hidden)]
 pub mod testing;
@@ -42,12 +46,13 @@ pub mod whisper;
 pub use crate::core::{CoreOutput, VoiceCore, QUICK_PAUSE_SECONDS};
 pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
-    open_synth, speech_engine, talk_over_allowed, NoVoice, NoWake, SpeechEngine, VoiceInput,
-    VoiceLink,
+    open_synth, piper_install, program_found, speech_engine, talk_over_allowed, NoVoice, NoWake,
+    SpeechEngine, VoiceInput, VoiceLink,
 };
 pub use ready::{FeatureStatus, VoiceFeature, VoiceReadiness};
 pub use resample::Resampler;
 pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth};
+pub use system::SystemVoice;
 pub use vad::{rms, Recorder, RecorderSettings, RecorderStatus};
 
 /// Sample rate of all captured audio.

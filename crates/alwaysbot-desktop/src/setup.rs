@@ -37,6 +37,8 @@ pub struct SetupPage {
     pub current_service: Option<&'static str>,
     /// Coding agents whose program is installed, as (brain, label).
     pub agents: Vec<(String, String)>,
+    /// Whether Symbiont runs on this system, so the page may mention it.
+    pub symbiont_offered: bool,
 }
 
 /// What the user picked.
@@ -110,6 +112,7 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
         notes: services::notes(),
         current_service: CloudProvider::by_url(&config.brain.direct.base_url).map(|p| p.id),
         agents: installed_agents(config, discover::on_path),
+        symbiont_offered: alwaysbot_core::symbiont_setup::supported(),
     }
 }
 
