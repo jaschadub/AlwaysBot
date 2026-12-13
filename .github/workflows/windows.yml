@@ -45,7 +45,7 @@ jobs:
         continue-on-error: true
       - run: cargo test --locked --workspace --exclude alwaysbot-desktop --no-fail-fast
       # One at a time, so a crash names the test that caused it.
-      - run: cargo test --locked -p alwaysbot-desktop -- --test-threads=1
+      - run: cargo test --locked -p alwaysbot-desktop -- --test-threads=1 --nocapture
 
   app:
     name: Build the installer (unsigned)
