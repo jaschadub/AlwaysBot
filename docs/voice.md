@@ -361,8 +361,9 @@ it can tell at all. Settings, under `[voice]`:
 Only on Linux for now, and only in the desktop app (`alwaysbot face` and
 `alwaysbot listen` do not mute for calls). A program that keeps the
 microphone open all the time, such as a dictation tool, keeps the bot muted:
-add it to `call_ignore`. Python scripts that record are never taken for a
-call, since they are almost always such tools. `alwaysbot calls` shows which
+add it to `call_ignore`. Virtual machines (virt-manager, QEMU, GNOME
+Boxes, VirtualBox, VMware), which hold the microphone for the guest while
+they run, are never taken for a call. `alwaysbot calls` shows which
 program it takes for a call. A call on another device, such as your phone, is
 not noticed; use the microphone switch or do-not-disturb for that.
 

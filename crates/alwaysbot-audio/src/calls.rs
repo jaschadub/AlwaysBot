@@ -41,11 +41,17 @@ const NEVER_A_CALL: &[&str] = &[
     "plasmashell",
     "kmix",
     "speech-dispatcher",
-    // Scripts that record are dictation tools, voice assistants and wake
-    // word listeners, which keep the microphone open for hours; a call app
-    // is a program of its own. One left open after the screen slept kept
-    // the bot muted "for a call" that never was.
-    "python",
+    // Virtual machines: a VM's console holds the microphone for the
+    // guest's sound card as long as the VM runs, which kept the bot muted
+    // "for a call" that never was. virt-manager runs as python3, so its
+    // application name is what matches.
+    "virt-manager",
+    "virt-viewer",
+    "remote-viewer",
+    "qemu",
+    "gnome-boxes",
+    "virtualbox",
+    "vmware",
 ];
 
 /// How a call showed itself.
@@ -623,10 +629,14 @@ mod tests {
     }
 
     #[test]
-    fn a_python_script_recording_is_not_a_call() {
+    fn a_virtual_machine_holding_the_microphone_is_not_a_call() {
         let ignore = ignore();
-        assert!(ignore.skips(Some(4242), &["python3.14", ""]));
-        assert!(ignore.skips(Some(4242), &["", "Python"]));
+        // virt-manager runs as python3: its name is what gives it away.
+        assert!(ignore.skips(Some(4242), &["python3.14", "virt-manager"]));
+        assert!(ignore.skips(Some(4242), &["qemu-system-x86_64", ""]));
+        assert!(ignore.skips(Some(4242), &["VirtualBoxVM", ""]));
+        // Other Python programs and call apps still count.
+        assert!(!ignore.skips(Some(4242), &["python3.14", "Some Call App"]));
         assert!(!ignore.skips(Some(4242), &["zoom", "Zoom Meetings"]));
     }
 
