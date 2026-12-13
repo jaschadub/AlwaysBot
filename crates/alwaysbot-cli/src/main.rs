@@ -2066,6 +2066,9 @@ fn every_device_name(out: &mut String) {
 #[tokio::main]
 async fn main() -> ExitCode {
     pipe::exit_quietly_on_broken_pipe();
+    // Piper from pipx and symbi from cargo are found before the next login.
+    #[cfg(target_os = "linux")]
+    alwaysbot_core::user_path::adopt();
     match run(Cli::parse()).await {
         Ok(code) => code,
         Err(e) if pipe::is_broken_pipe(&e) => ExitCode::SUCCESS,
