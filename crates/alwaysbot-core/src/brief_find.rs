@@ -427,11 +427,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn one_folder_reached_by_two_names_is_offered_once() {
-        // As ~/Mail and ~/mail are on a Mac's case-insensitive disk.
+        // As ~/Mail and ~/mail are on a Mac's case-insensitive disk; a link
+        // under another name stands in, since on a Mac ~/mail is ~/Mail.
         let dir = tempfile::tempdir().unwrap();
         let home = dir.path();
         maildir(&home.join("Mail/work/INBOX"));
-        std::os::unix::fs::symlink(home.join("Mail"), home.join("mail")).unwrap();
+        std::os::unix::fs::symlink(home.join("Mail"), home.join("Maildir")).unwrap();
         let found = suggestions(home, &|_| None, &|_| false);
         let labels: Vec<&str> = found.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(labels, ["~/Mail/work/INBOX (0 unread)"]);
