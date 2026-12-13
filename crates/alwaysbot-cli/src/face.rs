@@ -239,6 +239,9 @@ impl App {
             return false;
         };
         self.input = first.name.to_string();
+        if !first.takes.is_empty() {
+            self.input.push(' ');
+        }
         true
     }
 
@@ -775,8 +778,10 @@ where
         Box::pin(async move {
             // Reminders ring only in the desktop app: asking for one is
             // answered here. Notes and muting are done here, as there.
-            if let Some(line) = crate::remind::answer_here(&text)
-                .or_else(|| crate::chores::answer_here(&text, memory))
+            let meant = crate::chores::meant(&text);
+            let words = meant.as_deref().unwrap_or(&text);
+            if let Some(line) = crate::remind::answer_here(words)
+                .or_else(|| crate::chores::answer_here(words, memory))
             {
                 let _ = sink.send(ReplyEvent::Sentence(line));
                 return Ok(None);
@@ -965,6 +970,24 @@ where
                         }
                         None => app.note(NO_VOICE.to_string()),
                     },
+                    Action::Send(text)
+                        if voice.is_some() && commands::parse(&text) == Some(Command::Mute) =>
+                    {
+                        // Answered here, like Ctrl+O: the brain has no say
+                        // over the microphone.
+                        if let Some(link) = voice.as_mut() {
+                            let muted = link.toggle_mute();
+                            app.note(
+                                if muted {
+                                    "microphone off; /mute turns it back on"
+                                } else {
+                                    "microphone on"
+                                }
+                                .to_string(),
+                            );
+                        }
+                        app.on_turn_done(None);
+                    }
                     Action::ToggleDnd => {
                         if let Err(e) = toggle_dnd(paths) {
                             app.note(format!("do not disturb could not be changed: {e}"));
@@ -1600,7 +1623,7 @@ mod tests {
     #[test]
     fn tab_completes_a_slash_command() {
         let mut app = App::new("Pixel");
-        type_text(&mut app, "/pr");
+        type_text(&mut app, "/pri");
         assert!(
             app.hint().contains("/private · Tab complete"),
             "{}",
@@ -1615,6 +1638,12 @@ mod tests {
             !app.expanded,
             "no command to complete, so Tab closes the chat"
         );
+        // A command that takes words gets a space after it.
+        app.input.clear();
+        app.expanded = true;
+        type_text(&mut app, "/dn");
+        app.handle_key(key(KeyCode::Tab));
+        assert_eq!(app.input, "/dnd ");
     }
 
     #[test]

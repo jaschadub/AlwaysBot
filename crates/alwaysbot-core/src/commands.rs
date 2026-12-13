@@ -9,6 +9,8 @@ use std::fmt::Display;
 use chrono::{DateTime, TimeZone};
 
 use crate::mood::Trick;
+use crate::paths::Paths;
+use crate::Config;
 
 /// A chat command the user typed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +34,28 @@ pub enum Command {
     Activity,
     /// Show everything remembered about the user, with where it came from.
     Known,
+    /// Turn the microphone off, or on again. The front ends that have a
+    /// microphone handle it themselves.
+    Mute,
+    /// Do-not-disturb: on or off by itself, or with what follows, such as
+    /// `30m`, `until 3pm`, `on` or `off`. Front ends turn it into words
+    /// with [`as_words`] and answer it as "dnd for 30 minutes" is answered.
+    Dnd(Option<String>),
+    /// Switch between the face in its window and the pet. Desktop only.
+    Pet,
+    /// The morning brief, now. Desktop only; `alwaysbot brief` elsewhere.
+    Brief,
+    /// List the characters, or choose one by its id or name.
+    Character(Option<String>),
+    /// Forget what the words describe, everywhere it was saved.
+    Forget(Option<String>),
+    /// List reminders; with `clear`, cancel them; with other words, set
+    /// one. Answered as the same request in words is, see [`as_words`].
+    Reminders(Option<String>),
+    /// Ask about a part of the screen. Desktop only.
+    Screen,
+    /// Open the settings window. Desktop only.
+    Settings,
     /// A slash word the bot does not know, without its slash.
     Unknown(String),
 }
@@ -43,6 +67,10 @@ pub struct CommandInfo {
     pub name: &'static str,
     /// Other words that do the same, with their slash.
     pub aliases: &'static [&'static str],
+    /// What may follow the command, such as `[30m, until 3pm, off]`, or
+    /// empty when nothing does. The chats leave a space after filling in
+    /// a command that takes something.
+    pub takes: &'static str,
     /// What it does, in a few words.
     pub what: &'static str,
 }
@@ -50,44 +78,107 @@ pub struct CommandInfo {
 /// Every chat command, in the order `/help` and the suggestion list show
 /// them. `parse`, `/help` and the chats' completion all read this list, so
 /// a new command only needs adding here (and a `Command` for it).
-pub const COMMANDS: [CommandInfo; 7] = [
+pub const COMMANDS: [CommandInfo; 16] = [
     CommandInfo {
         name: "/clear",
         aliases: &["/reset", "/new"],
+        takes: "",
         what: "starts our conversation fresh; what you asked me to remember stays",
     },
     CommandInfo {
         name: "/private",
         aliases: &["/incognito"],
+        takes: "",
         what: "turns a private conversation on or off; while it is on I save nothing",
     },
     CommandInfo {
         name: "/text",
         aliases: &["/textonly", "/text-only", "/typing"],
+        takes: "",
         what: "switches to typing only, with the microphone closed and my replies not \
                spoken, or back to voice",
     },
     CommandInfo {
-        name: "/move",
-        aliases: &["/trick"],
-        what: "shows off one of my moves; add its name, like /move dance, or leave it \
-               out and I pick",
+        name: "/mute",
+        aliases: &["/unmute", "/mic"],
+        takes: "",
+        what: "turns the microphone off, or back on",
     },
     CommandInfo {
-        name: "/activity",
-        aliases: &["/log", "/done"],
-        what: "shows what I did for you: searches, tools, files, messages that left this \
-               computer, and which permission allowed each",
+        name: "/dnd",
+        aliases: &["/quiet", "/donotdisturb"],
+        takes: "[30m, until 3pm, off]",
+        what: "do not disturb: no wake word and no talking, for a while or until you \
+               turn it off; alone it switches on or off",
+    },
+    CommandInfo {
+        name: "/forget",
+        aliases: &[],
+        takes: "<what>",
+        what: "forgets what you name everywhere I saved it, like /forget my address",
     },
     CommandInfo {
         name: "/known",
         aliases: &["/aboutme", "/remembered"],
+        takes: "",
         what: "shows everything I remember about you and where it came from, to change \
                or delete",
     },
     CommandInfo {
+        name: "/activity",
+        aliases: &["/log", "/done"],
+        takes: "",
+        what: "shows what I did for you: searches, tools, files, messages that left this \
+               computer, and which permission allowed each",
+    },
+    CommandInfo {
+        name: "/reminders",
+        aliases: &["/remind", "/alarms", "/timers"],
+        takes: "[clear, or a new one]",
+        what: "lists your reminders; /reminders clear cancels them, and /remind 5pm call \
+               Sam sets one",
+    },
+    CommandInfo {
+        name: "/brief",
+        aliases: &["/morning"],
+        takes: "",
+        what: "gives you the morning brief now",
+    },
+    CommandInfo {
+        name: "/screen",
+        aliases: &["/screenshot"],
+        takes: "",
+        what: "asks about a part of your screen you pick; I ask before I look",
+    },
+    CommandInfo {
+        name: "/move",
+        aliases: &["/trick"],
+        takes: "[name]",
+        what: "shows off one of my moves; add its name, like /move dance, or leave it \
+               out and I pick",
+    },
+    CommandInfo {
+        name: "/character",
+        aliases: &["/char", "/look"],
+        takes: "[name]",
+        what: "lists the characters I can be, or switches to one, like /character tux",
+    },
+    CommandInfo {
+        name: "/pet",
+        aliases: &["/roam"],
+        takes: "",
+        what: "switches between the pet that roams your screen and the face in its window",
+    },
+    CommandInfo {
+        name: "/settings",
+        aliases: &["/preferences", "/prefs"],
+        takes: "",
+        what: "opens the settings window",
+    },
+    CommandInfo {
         name: "/help",
         aliases: &["/commands"],
+        takes: "",
         what: "shows this list",
     },
 ];
@@ -118,15 +209,21 @@ pub fn suggest(typed: &str) -> Vec<&'static CommandInfo> {
 /// ordinary messages for the brain.
 pub fn parse(text: &str) -> Option<Command> {
     let text = text.trim();
-    // `/move` is the one command that takes a word after it.
-    if let Some((word, name)) = text.split_once(char::is_whitespace) {
-        let word = word.to_ascii_lowercase();
-        let name = name.trim().to_ascii_lowercase();
-        let one_word = !name.is_empty() && !name.contains(char::is_whitespace);
-        if matches!(word.as_str(), "/move" | "/trick") && one_word {
-            return Some(Command::Move(Some(name)));
-        }
-        return None;
+    if let Some((word, rest)) = text.split_once(char::is_whitespace) {
+        // Only a few commands take words after them.
+        let info = known(word.strip_prefix('/')?)?;
+        let rest = rest.trim();
+        return match info.name {
+            "/move" => {
+                let name = rest.to_ascii_lowercase();
+                (!name.contains(char::is_whitespace)).then_some(Command::Move(Some(name)))
+            }
+            "/dnd" => Some(Command::Dnd(Some(rest.to_string()))),
+            "/character" => Some(Command::Character(Some(rest.to_string()))),
+            "/forget" => Some(Command::Forget(Some(rest.to_string()))),
+            "/reminders" => Some(Command::Reminders(Some(rest.to_string()))),
+            _ => None,
+        };
     }
     let word = text.strip_prefix('/')?;
     if word.is_empty()
@@ -136,13 +233,7 @@ pub fn parse(text: &str) -> Option<Command> {
     {
         return None;
     }
-    let word = word.to_ascii_lowercase();
-    let known = COMMANDS.iter().find(|info| {
-        std::iter::once(info.name)
-            .chain(info.aliases.iter().copied())
-            .any(|name| name[1..] == word)
-    });
-    Some(match known.map(|info| info.name) {
+    Some(match known(word).map(|info| info.name) {
         Some("/clear") => Command::Clear,
         Some("/help") => Command::Help,
         Some("/private") => Command::Private,
@@ -150,8 +241,83 @@ pub fn parse(text: &str) -> Option<Command> {
         Some("/move") => Command::Move(None),
         Some("/activity") => Command::Activity,
         Some("/known") => Command::Known,
-        _ => Command::Unknown(word),
+        Some("/mute") => Command::Mute,
+        Some("/dnd") => Command::Dnd(None),
+        Some("/pet") => Command::Pet,
+        Some("/brief") => Command::Brief,
+        Some("/character") => Command::Character(None),
+        Some("/forget") => Command::Forget(None),
+        Some("/reminders") => Command::Reminders(None),
+        Some("/screen") => Command::Screen,
+        Some("/settings") => Command::Settings,
+        _ => Command::Unknown(word.to_ascii_lowercase()),
     })
+}
+
+/// The listed command that `word` (without its slash) names, by name or
+/// alias, ignoring case.
+fn known(word: &str) -> Option<&'static CommandInfo> {
+    let word = word.to_ascii_lowercase();
+    COMMANDS.iter().find(|info| {
+        std::iter::once(info.name)
+            .chain(info.aliases.iter().copied())
+            .any(|name| name[1..] == word)
+    })
+}
+
+/// `/dnd` and `/reminders` put in the words that ask for the same, so
+/// they are answered exactly as asking in words is: "/dnd 30m" is "dnd
+/// for 30 minutes", "/reminders clear" is "cancel all reminders" and
+/// "/remind 5pm call Sam" is "remind me 5pm call Sam". `dnd_on` says
+/// whether do-not-disturb is on now, for `/dnd` alone. `None` for other
+/// commands.
+pub fn as_words(command: &Command, dnd_on: bool) -> Option<String> {
+    match command {
+        Command::Dnd(asked) => {
+            let asked = asked.as_deref().unwrap_or("").trim().to_lowercase();
+            Some(match asked.as_str() {
+                "" if dnd_on => "dnd off".to_string(),
+                "" | "on" => "dnd".to_string(),
+                "off" | "stop" | "end" | "done" => "dnd off".to_string(),
+                _ if ["for ", "until ", "till ", "til "]
+                    .iter()
+                    .any(|p| asked.starts_with(p)) =>
+                {
+                    format!("dnd {asked}")
+                }
+                _ => match short_span(&asked) {
+                    Some(span) => format!("dnd for {span}"),
+                    None => format!("dnd until {asked}"),
+                },
+            })
+        }
+        Command::Reminders(asked) => {
+            let asked = asked.as_deref().unwrap_or("").trim();
+            Some(match asked.to_lowercase().as_str() {
+                "" | "list" | "show" => "what are my reminders".to_string(),
+                "clear" | "cancel" | "delete" | "off" | "none" | "stop" => {
+                    "cancel all reminders".to_string()
+                }
+                _ => format!("remind me {asked}"),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// "30m", "45 min", "2h", "1hr" as "30 minutes", "45 minutes", "2 hours".
+fn short_span(text: &str) -> Option<String> {
+    let digits: String = text.chars().take_while(char::is_ascii_digit).collect();
+    let count: u32 = digits.parse().ok()?;
+    let unit = match text[digits.len()..].trim() {
+        "m" | "min" | "mins" | "minute" | "minutes" => "minute",
+        "h" | "hr" | "hrs" | "hour" | "hours" => "hour",
+        _ => return None,
+    };
+    Some(format!(
+        "{count} {unit}{}",
+        if count == 1 { "" } else { "s" }
+    ))
 }
 
 /// Questions that open the activity log, said or typed in plain words.
@@ -252,7 +418,10 @@ pub fn reply(command: &Command, count: usize) -> String {
         Command::Help => {
             let list: Vec<String> = COMMANDS
                 .iter()
-                .map(|info| format!("{} {}", info.name, info.what))
+                .map(|info| match info.takes {
+                    "" => format!("{} {}", info.name, info.what),
+                    takes => format!("{} {takes} {}", info.name, info.what),
+                })
                 .collect();
             format!(
                 "[happy] Here is what you can type: {}. Anything else you just say to me.",
@@ -276,10 +445,104 @@ pub fn reply(command: &Command, count: usize) -> String {
              delete them, and the desktop face opens them in a window.",
             if count == 1 { "thing" } else { "things" }
         ),
+        // The rest are answered by the front ends that can; these are the
+        // answers where they cannot, such as `alwaysbot chat`.
+        Command::Mute => "[neutral] There's no microphone in this chat. /mute works in the \
+             desktop app and the terminal face."
+            .to_string(),
+        Command::Dnd(_) => "[confused] I didn't get that. Try /dnd, /dnd 30m, /dnd until 3pm \
+             or /dnd off."
+            .to_string(),
+        Command::Reminders(_) => "[confused] I didn't get that. Try /reminders, /reminders \
+             clear or /remind 5pm call Sam."
+            .to_string(),
+        Command::Pet => {
+            "[neutral] The pet lives in the desktop app; /pet switches to it there.".to_string()
+        }
+        Command::Brief => "[neutral] The morning brief comes in the desktop app. \
+             `alwaysbot brief` prints it here."
+            .to_string(),
+        Command::Screen => "[neutral] Screen questions work in the desktop app, where you \
+             pick the part of the screen."
+            .to_string(),
+        Command::Settings => "[neutral] The settings window is part of the desktop app. Here \
+             they are in config.toml in AlwaysBot's folder, and `alwaysbot doctor` checks them."
+            .to_string(),
+        Command::Forget(_) => {
+            "[neutral] Tell me what to forget, like /forget my address.".to_string()
+        }
+        Command::Character(_) => "[neutral] /character lists the characters I can be, and \
+             /character and a name switches."
+            .to_string(),
         Command::Unknown(word) => {
             format!("[confused] I don't know /{word}. Type /help to see the commands I understand.")
         }
     }
+}
+
+/// What `/character` does: without a name it lists the characters; with
+/// one (its id or its name, ignoring case) it makes that character the
+/// pet's and saves it. Returns the answer, with a mood tag, and the id of
+/// the character chosen, if one was.
+pub fn character(paths: &Paths, wanted: Option<&str>) -> (String, Option<String>) {
+    let (packs, _) = crate::character::available(paths);
+    let mut config = match Config::load(&paths.config()) {
+        Ok(config) => config,
+        Err(e) => return (format!("[sad] I couldn't read the settings: {e}."), None),
+    };
+    let now = packs
+        .iter()
+        .find(|pack| pack.id == config.bot.character)
+        .map_or_else(
+            || crate::character::DEFAULT.to_string(),
+            |pack| pack.manifest.name.clone(),
+        );
+    let wanted = wanted.map(str::trim).filter(|w| !w.is_empty());
+    let Some(wanted) = wanted else {
+        let names: Vec<String> = packs
+            .iter()
+            .map(|pack| format!("{} ({})", pack.manifest.name, pack.id))
+            .collect();
+        return (
+            format!(
+                "[happy] I'm {now} now. I can also be: {}. Type /character and a name to \
+                 switch.",
+                names.join(", ")
+            ),
+            None,
+        );
+    };
+    let squash = |text: &str| -> String {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let key = squash(wanted);
+    let Some(pack) = packs
+        .iter()
+        .find(|pack| squash(&pack.id) == key || squash(&pack.manifest.name) == key)
+    else {
+        return (
+            format!(
+                "[confused] I don't know a character called {}. /character lists them, and \
+                 the character store in the settings has more.",
+                crate::card::plain(wanted, 40)
+            ),
+            None,
+        );
+    };
+    if pack.id == config.bot.character {
+        return (format!("[happy] I'm {} already.", pack.manifest.name), None);
+    }
+    config.bot.character = pack.id.clone();
+    if let Err(e) = config.save(&paths.config()) {
+        return (format!("[sad] I couldn't save that: {e}."), None);
+    }
+    (
+        format!("[excited] Ta-da! I'm {} now.", pack.manifest.name),
+        Some(pack.id.clone()),
+    )
 }
 
 /// The bot's answer to `/move`: the move's tag and a word, or why it
@@ -427,22 +690,16 @@ mod tests {
     #[test]
     fn suggests_commands_for_what_is_typed() {
         let names = |typed: &str| -> Vec<&str> { suggest(typed).iter().map(|i| i.name).collect() };
-        assert_eq!(
-            names("/"),
-            [
-                "/clear",
-                "/private",
-                "/text",
-                "/move",
-                "/activity",
-                "/known",
-                "/help"
-            ]
-        );
+        assert_eq!(names("/").len(), COMMANDS.len());
         assert_eq!(
             names("/c"),
-            ["/clear", "/help"],
+            ["/clear", "/character", "/help"],
             "/commands is /help's alias"
+        );
+        assert_eq!(
+            names("/d"),
+            ["/dnd", "/activity"],
+            "/done is /activity's alias"
         );
         assert_eq!(names("/CL"), ["/clear"]);
         assert_eq!(names("/res"), ["/clear"]);
@@ -466,6 +723,121 @@ mod tests {
         assert_eq!(parse("/usr/bin"), None);
         assert_eq!(parse("/"), None);
         assert_eq!(parse(""), None);
+    }
+
+    #[test]
+    fn reads_the_commands_that_take_words() {
+        assert_eq!(parse("/mute"), Some(Command::Mute));
+        assert_eq!(parse("/unmute"), Some(Command::Mute));
+        assert_eq!(parse("/dnd"), Some(Command::Dnd(None)));
+        assert_eq!(
+            parse("/dnd until 3 pm"),
+            Some(Command::Dnd(Some("until 3 pm".into())))
+        );
+        assert_eq!(parse("/pet"), Some(Command::Pet));
+        assert_eq!(parse("/brief"), Some(Command::Brief));
+        assert_eq!(parse("/screen"), Some(Command::Screen));
+        assert_eq!(parse("/settings"), Some(Command::Settings));
+        assert_eq!(parse("/character"), Some(Command::Character(None)));
+        assert_eq!(
+            parse("/char Professor Hoot"),
+            Some(Command::Character(Some("Professor Hoot".into())))
+        );
+        assert_eq!(parse("/forget"), Some(Command::Forget(None)));
+        assert_eq!(
+            parse("/forget my home address"),
+            Some(Command::Forget(Some("my home address".into())))
+        );
+        assert_eq!(parse("/reminders"), Some(Command::Reminders(None)));
+        assert_eq!(
+            parse("/remind 5pm call Sam"),
+            Some(Command::Reminders(Some("5pm call Sam".into())))
+        );
+        // Commands that take nothing are still ordinary messages with words.
+        assert_eq!(parse("/mute the music"), None);
+        assert_eq!(parse("/settings are confusing"), None);
+    }
+
+    #[test]
+    fn dnd_and_reminders_become_the_words_that_ask_for_them() {
+        let words = |text: &str, on: bool| as_words(&parse(text).unwrap(), on);
+        assert_eq!(words("/dnd", false).as_deref(), Some("dnd"));
+        assert_eq!(words("/dnd", true).as_deref(), Some("dnd off"));
+        assert_eq!(words("/dnd on", true).as_deref(), Some("dnd"));
+        assert_eq!(words("/quiet off", true).as_deref(), Some("dnd off"));
+        assert_eq!(
+            words("/dnd 30m", false).as_deref(),
+            Some("dnd for 30 minutes")
+        );
+        assert_eq!(words("/dnd 1h", false).as_deref(), Some("dnd for 1 hour"));
+        assert_eq!(
+            words("/dnd 2 hrs", false).as_deref(),
+            Some("dnd for 2 hours")
+        );
+        assert_eq!(
+            words("/dnd until 3pm", false).as_deref(),
+            Some("dnd until 3pm")
+        );
+        assert_eq!(words("/dnd 3pm", false).as_deref(), Some("dnd until 3pm"));
+        assert_eq!(
+            words("/reminders", false).as_deref(),
+            Some("what are my reminders")
+        );
+        assert_eq!(
+            words("/reminders clear", false).as_deref(),
+            Some("cancel all reminders")
+        );
+        assert_eq!(
+            words("/remind in 10 minutes to stretch", false).as_deref(),
+            Some("remind me in 10 minutes to stretch")
+        );
+        assert_eq!(words("/mute", false), None);
+        // The words are ones the chores and reminders really understand.
+        let now = chrono::Local::now();
+        for text in [
+            "/dnd",
+            "/dnd 30m",
+            "/dnd 2h",
+            "/dnd off",
+            "/dnd for 45 minutes",
+        ] {
+            let said = words(text, false).unwrap();
+            assert!(
+                crate::chores::understand(&said, now).is_some(),
+                "{text} -> {said}"
+            );
+        }
+        for text in [
+            "/reminders",
+            "/reminders clear",
+            "/remind in 10 minutes to stretch",
+        ] {
+            let said = words(text, false).unwrap();
+            assert!(
+                crate::reminders::understand(&said, now).is_some(),
+                "{text} -> {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn character_lists_and_switches() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        Config::default().save(&paths.config()).unwrap();
+        let (list, chosen) = character(&paths, None);
+        assert!(list.contains("(ferris)") && chosen.is_none(), "{list}");
+        let (line, chosen) = character(&paths, Some("FERRIS"));
+        assert_eq!(chosen.as_deref(), Some("ferris"), "{line}");
+        assert_eq!(
+            Config::load(&paths.config()).unwrap().bot.character,
+            "ferris"
+        );
+        assert!(character(&paths, Some("ferris")).0.contains("already"));
+        let (line, chosen) = character(&paths, Some("nobody here"));
+        assert!(chosen.is_none() && line.contains("don't know"), "{line}");
     }
 
     #[test]

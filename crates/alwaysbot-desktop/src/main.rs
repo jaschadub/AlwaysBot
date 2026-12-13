@@ -865,6 +865,21 @@ async fn preview_voice(
     Ok(())
 }
 
+/// Shows the character `/character` chose and saved: the pet and the
+/// colors take it, and the engine starts over with its moves.
+fn character_chosen(app: &AppHandle) {
+    let Ok((paths, config)) = load_config() else {
+        return;
+    };
+    app.state::<Link>().tell(Command::Reload);
+    pet::show_character(app, &paths, &config.bot.character, config.bot.pet_size);
+    let (choice, palette) = configured_look(&paths, &config);
+    change_look(app, |look| {
+        look.choice = choice;
+        look.palette = palette;
+    });
+}
+
 #[tauri::command]
 fn open_settings(app: AppHandle) -> Result<(), String> {
     show_settings(&app).map_err(|e| e.to_string())
@@ -1658,6 +1673,24 @@ fn main() {
                         }
                         Update::VoicePreview(refused) => {
                             let _ = handle.emit_to("settings", "voice-preview", refused);
+                        }
+                        Update::PetMode => {
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || {
+                                set_pet_mode(&app, !in_pet_mode(&app));
+                            });
+                        }
+                        Update::Settings => {
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || {
+                                if let Err(e) = show_settings(&app) {
+                                    eprintln!("The settings window could not be opened: {e}");
+                                }
+                            });
+                        }
+                        Update::Character(_) => {
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || character_chosen(&app));
                         }
                         Update::Stopped => {
                             let _ = std::fs::remove_file(&socket);

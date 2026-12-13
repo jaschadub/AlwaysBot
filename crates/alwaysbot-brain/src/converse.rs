@@ -188,8 +188,9 @@ pub async fn take_turn_full(
                 memory.set_private(on)?;
                 usize::from(on)
             }
-            Command::Help | Command::TextOnly | Command::Move(_) | Command::Unknown(_) => 0,
+            _ => 0,
         };
+        let mut note = None;
         let reply = match &command {
             Command::Move(name) => commands::move_reply(
                 name.as_deref(),
@@ -197,9 +198,44 @@ pub async fn take_turn_full(
                 &config.bot.move_lines,
                 eggs.entropy,
             ),
+            Command::Forget(Some(what)) if !what.trim().is_empty() => {
+                let report = forgetting::forget(
+                    memory,
+                    &config.memory.vaults,
+                    Target::Described(what),
+                    true,
+                )?;
+                note = Some(report.describe());
+                if report.is_empty() {
+                    "[neutral] I had nothing saved about that.".to_string()
+                } else {
+                    activity::record_for(
+                        memory,
+                        Entry::new(activity::Kind::Memory, "forgot something you asked me to")
+                            .allowed_by(AllowedBy::YouAsked),
+                    );
+                    "[neutral] Done, it's forgotten.".to_string()
+                }
+            }
+            Command::Character(wanted) => match alwaysbot_core::paths::Paths::discover() {
+                Ok(paths) => {
+                    let (line, chosen) = commands::character(&paths, wanted.as_deref());
+                    if chosen.is_some() {
+                        note =
+                            Some("the pet in the desktop app shows the new character".to_string());
+                    }
+                    line
+                }
+                Err(e) => format!("[sad] I couldn't find AlwaysBot's folder: {e}."),
+            },
             _ => commands::reply(&command, cleared),
         };
         for event in parser.push(&reply).into_iter().chain(parser.finish()) {
+            on_event(&event);
+            events.push(event);
+        }
+        if let Some(text) = note {
+            let event = ReplyEvent::Note(text);
             on_event(&event);
             events.push(event);
         }
@@ -1081,6 +1117,52 @@ mod tests {
                 == 1
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn slash_forget_forgets_without_asking_the_brain() {
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let brain = Scripted::new(&["[happy] Black it is. [remember: takes coffee black]"]);
+        take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "I take my coffee black",
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+
+        // A brain that would fail if it were asked.
+        let brain = Scripted::new(&[]);
+        let events = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "/forget coffee black",
+            |_| {},
+        )
+        .await
+        .unwrap()
+        .events;
+        assert!(memory.facts(5).unwrap().is_empty());
+        assert!(events.contains(&ReplyEvent::Sentence("Done, it's forgotten.".to_string())));
+        assert!(matches!(events.last(), Some(ReplyEvent::Note(note)) if note.contains("forgot")));
+        for turn in memory.recent_turns(10).unwrap() {
+            assert!(!turn.text.contains("coffee"), "{}", turn.text);
+        }
+
+        let events = take_turn(&brain, &memory, &config, "s1", "/forget", |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, ReplyEvent::Sentence(s) if s.contains("/forget my address"))));
     }
 
     #[tokio::test]
