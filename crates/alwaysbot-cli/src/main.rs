@@ -854,8 +854,8 @@ fn launcher(state: Option<&str>) -> Result<()> {
             // By its full path: the desktop's own PATH may not have the
             // folder it is in (such as ~/.local/bin before the next login).
             let program = desktop_program()?;
-            let program = alwaysbot_core::autostart::on_path(&program.to_string_lossy())
-                .unwrap_or(program);
+            let program =
+                alwaysbot_core::autostart::on_path(&program.to_string_lossy()).unwrap_or(program);
             let program = program.canonicalize().unwrap_or(program);
             launcher::enable(&data_home, &program, MENU_ICON)?;
             println!(
