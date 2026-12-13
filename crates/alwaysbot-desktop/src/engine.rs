@@ -2026,6 +2026,18 @@ pub async fn run(
                         carried.push(envelope);
                     }
                 }
+                // A tidy-up still waiting on the brain stops when the user
+                // is back, so their own message does not queue behind it on
+                // a local model server. Dropping it cancels the request;
+                // nothing in memory has changed yet at that point.
+                if tidying.is_some()
+                    && (turn.is_some()
+                        || call.is_some()
+                        || now.saturating_sub(last_touch) < TIDY_AWAY_TICKS)
+                {
+                    tidying = None;
+                    eprintln!("Memory tidy-up stopped: you are back.");
+                }
                 // Memory is tidied once in a while when the user has been
                 // away for some time, nothing runs and no call is on.
                 if now.is_multiple_of(60 * TICKS_PER_SECOND)
@@ -2060,7 +2072,7 @@ pub async fn run(
                     Ok(out) if out.plan.too_much || !out.plan.removals.is_empty() => {
                         // Said in the chat, never out loud: the user was away.
                         emit(Update::Chat(ChatEvent::Note {
-                            text: alwaysbot_core::tidy::describe(&out.plan),
+                            text: out.describe(),
                         }));
                     }
                     Ok(_) => {}

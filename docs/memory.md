@@ -12,7 +12,7 @@ alwaysbot memory forget 3
 alwaysbot memory pin 3                 # send fact 3 with every message
 alwaysbot memory search boiler         # search earlier conversations
 alwaysbot memory tidy --dry-run        # what a tidy-up would take out
-alwaysbot memory tidied                # what tidy-ups took out, to put back
+alwaysbot memory tidied                # tidy-up suggestions and what went, to put back
 alwaysbot memory restore t2
 alwaysbot memory private on            # same as /private in a chat
 alwaysbot memory wipe --yes
@@ -111,23 +111,43 @@ forget, cleared with `/clear` or erased with `wipe` leave it with them.
 ## Tidying memory
 
 About once a day, after you have been away from the computer for 15
-minutes, the desktop app lets the brain look over what it remembers. The
-brain only proposes; AlwaysBot checks each proposal and takes out:
+minutes, the desktop app lets the brain look over a batch of what it
+remembers (up to 30 facts at a time, the next batch each day, so a small
+local model's context holds the whole list). The brain only proposes;
+AlwaysBot checks each proposal and finds:
 
-- **repeats**: the same fact saved twice (exact repeats go without asking
-  the brain);
-- **facts your own words do not back up**: only when the message the fact
-  was learned from is still saved, so the claim can be checked against what
-  you really said;
+- **repeats**: the same fact saved twice (exact repeats are found across
+  all facts without asking the brain). One fact counts as a repeat of
+  another only when it says nothing the other does not, so "plays chess"
+  is never a repeat of "plays guitar", and two facts can never both go as
+  repeats of each other;
+- **facts your own words do not back up**: only when the whole message the
+  fact was learned from is still saved, shown together with what the bot
+  had said just before, so a fact learned from a "yes" is judged with the
+  question it answered;
 - **facts a newer one replaced**, such as an old city after a move;
 - **lessons** in the journal that repeat another or are too vague to help.
 
-Facts you changed, pinned or set in the settings are never touched. If the
-brain proposes taking out more than a quarter of everything, nothing changes
-at all. The chat notes what went, and "What I know about you" lists it
-under **Tidied away** for 30 days with **Put back**; `alwaysbot memory
-tidied` and `alwaysbot memory restore t3` do the same from a terminal.
-Forgetting something also deletes these kept copies.
+By default nothing goes on its own. What a tidy-up finds waits at the top
+of "What I know about you" under **Tidy-up suggestions**, each with **Take
+out** and **Keep**, and the chat says how many there are. A fact you keep
+is never suggested again. Turn off **Ask me before anything is taken out**
+(under Privacy) or set `tidy_ask = false` to let tidy-ups take things out
+themselves.
+
+Facts you changed, pinned, kept or set in the settings are never touched.
+One tidy-up takes out at most 5 facts and 3 lessons; if the brain proposes
+more, nothing changes at all. If you change, pin or forget a fact while
+the brain is still thinking, your change wins. The tidy-up also stops as
+soon as you are back, so your own message never waits behind it.
+
+What goes is listed under **Tidied away** for 30 days with **Put back**;
+a fact put back returns to your notes' `Memory.md` if it was there, and
+no tidy-up suggests it again. From a terminal: `alwaysbot memory tidied`
+lists suggestions and what went, `alwaysbot memory accept t3` (or `all`)
+takes a suggestion out, and `alwaysbot memory restore t3` keeps a
+suggested fact or puts back a tidied one. Forgetting something also
+deletes its suggestions and kept copies.
 
 A tidy-up sends your remembered facts and the words they came from to the
 brain, so by default it runs only when the brain is on this computer or
@@ -137,11 +157,12 @@ your own server, and never through a fallback in the cloud. The setting is
 ```toml
 [memory]
 tidy = "local"    # "always" allows a cloud brain too, "off" only by hand
+tidy_ask = true   # suggest only; false lets tidy-ups take things out
 ```
 
-`alwaysbot memory tidy` runs one now (`--dry-run` only shows what would go).
-With a small local model, expect it to find less; it errs on the side of
-keeping things.
+`alwaysbot memory tidy` runs one now (`--dry-run` only shows what it would
+find). With a small local model, expect it to find less; it errs on the
+side of keeping things.
 
 ## The journal
 

@@ -156,6 +156,20 @@
     if (item.pinned === true) {
       text.append(el("span", "pin", "pinned"));
     }
+    if (item.edit_hint === "suggested") {
+      // A tidy-up suggests taking it out; nothing goes until the user says so.
+      const take = el("button", "danger", "Take out");
+      take.type = "button";
+      take.title = "Take it out; it can be put back for 30 days";
+      take.addEventListener("click", () => act("known_accept", { id: item.id }));
+      const keep = el("button", "", "Keep");
+      keep.type = "button";
+      keep.title = "Keep it; no tidy-up suggests it again";
+      keep.addEventListener("click", () => act("known_restore", { id: item.id }));
+      actions.append(keep, take);
+      row.append(text, source, actions);
+      return row;
+    }
     if (item.edit_hint === "none") {
       // Taken out by a tidy-up: it can only be put back or deleted for good.
       const back = el("button", "", "Put back");

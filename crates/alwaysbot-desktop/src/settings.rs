@@ -43,6 +43,9 @@ pub struct Settings {
     /// `off`.
     #[serde(default)]
     pub memory_tidy: String,
+    /// A tidy-up only suggests; nothing goes until the user says so.
+    #[serde(default = "on")]
+    pub memory_tidy_ask: bool,
     /// Address and model for the `direct` brain.
     pub direct_url: String,
     pub direct_model: String,
@@ -1018,6 +1021,7 @@ impl Settings {
                 .unwrap_or_default(),
             cloud_fallback: config.brain.cloud_fallback.as_str().to_string(),
             memory_tidy: config.memory.tidy.as_str().to_string(),
+            memory_tidy_ask: config.memory.tidy_ask,
             direct_url: config.brain.direct.base_url.clone(),
             direct_model: config.brain.direct.model.clone(),
             direct_key: String::new(),
@@ -1256,6 +1260,7 @@ impl Settings {
         next.bot.pet_stunts = self.pet_stunts;
         next.bot.pet_visitors = self.pet_visitors;
         next.bot.pet_puff = self.pet_puff;
+        next.memory.tidy_ask = self.memory_tidy_ask;
         next.bot.pet_sweat = self.pet_sweat;
         next.bot.pet_music = self.pet_music;
         next.bot.pet_video = self.pet_video;

@@ -355,6 +355,7 @@ mod tests {
             learned: None,
             edited: None,
             pinned: None,
+            kept: false,
         }
     }
 

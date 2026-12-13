@@ -55,6 +55,7 @@ pub enum Group {
     Summary,
     Standing,
     Setting,
+    Suggested,
     Tidied,
 }
 
@@ -71,12 +72,14 @@ impl Group {
             Group::Summary => "Journal: older summaries",
             Group::Standing => "Standing answers for tools",
             Group::Setting => "Set in settings",
+            Group::Suggested => "Tidy-up suggestions (nothing goes until you say so)",
             Group::Tidied => "Tidied away (can be put back)",
         }
     }
 
     /// The order of the lists.
-    pub const ALL: [Group; 10] = [
+    pub const ALL: [Group; 11] = [
+        Group::Suggested,
         Group::Fact,
         Group::Learned,
         Group::Open,
@@ -264,7 +267,27 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
         });
     }
 
-    for row in memory.tidied()? {
+    for row in memory.tidied()?.into_iter().filter(|r| r.proposed) {
+        let text = journal::split(&row.fact.text)
+            .map_or(row.fact.text.clone(), |(_, text)| text.to_string());
+        let what = if row.lesson { "lesson" } else { "fact" };
+        items.push(Item {
+            id: format!("t{}", row.id),
+            group: Group::Suggested,
+            heading: Group::Suggested.heading(),
+            text,
+            source: format!(
+                "a tidy-up suggests taking this {what} out: {}. Take out, or keep it and \
+                 no tidy-up suggests it again",
+                row.reason
+            ),
+            copies: Vec::new(),
+            edit_hint: "suggested",
+            pinned: None,
+        });
+    }
+
+    for row in memory.tidied()?.into_iter().filter(|r| !r.proposed) {
         let what = if row.lesson { "a lesson" } else { "a fact" };
         let taken = DateTime::parse_from_rfc3339(&row.run)
             .map(|at| when(at.with_timezone(&Utc)))
@@ -580,24 +603,76 @@ pub fn pin(memory: &Memory, paths: &Paths, id: &str, on: bool) -> Result<String,
     })
 }
 
-/// Puts back something a tidy-up took out (`t3`).
-pub fn restore(memory: &Memory, paths: &Paths, id: &str) -> Result<String, KnownError> {
-    let Id::Tidied(n) = parse_id(id)? else {
-        return Err(KnownError::Refused(format!(
-            "“{id}” was not tidied away; only t-numbers can be put back"
-        )));
-    };
-    if !memory.restore_tidied(n)? {
+fn tidied_number(id: &str) -> Result<i64, KnownError> {
+    match parse_id(id)? {
+        Id::Tidied(n) => Ok(n),
+        _ => Err(KnownError::Refused(format!(
+            "“{id}” is not from a tidy-up; use a t-number such as t3"
+        ))),
+    }
+}
+
+/// Puts back something a tidy-up took out (`t3`), or keeps a fact a
+/// tidy-up suggested taking out. Either way no tidy-up suggests that fact
+/// again.
+pub fn restore(
+    memory: &Memory,
+    paths: &Paths,
+    config: &Config,
+    id: &str,
+) -> Result<String, KnownError> {
+    let n = tidied_number(id)?;
+    let Some(row) = crate::tidy::restore(memory, &config.memory.vaults, n)? else {
         return Err(KnownError::Refused(format!(
             "there is nothing numbered t{n}"
         )));
+    };
+    if row.proposed {
+        logged(
+            paths,
+            "kept something a tidy-up suggested taking out",
+            &format!("tidied {n}"),
+        );
+        Ok(format!("kept “{}”", row.fact.text))
+    } else {
+        logged(
+            paths,
+            "put back something a tidy-up took out",
+            &format!("tidied {n}"),
+        );
+        Ok(format!("put “{}” back", row.fact.text))
     }
-    logged(
-        paths,
-        "put back something a tidy-up took out",
-        &format!("tidied {n}"),
-    );
-    Ok(format!("put t{n} back"))
+}
+
+/// Takes out what a tidy-up suggested (`t3`), the user having said yes.
+/// It can still be put back for [`crate::tidy::KEEP_DAYS`] days.
+pub fn accept(
+    memory: &Memory,
+    paths: &Paths,
+    config: &Config,
+    id: &str,
+) -> Result<String, KnownError> {
+    let n = tidied_number(id)?;
+    match crate::tidy::accept(memory, &config.memory.vaults, n, Utc::now())? {
+        None => Err(KnownError::Refused(format!(
+            "there is no tidy-up suggestion numbered t{n}"
+        ))),
+        Some(crate::memory::Accepted::Changed) => Ok(format!(
+            "left t{n} alone: it changed since the tidy-up looked at it"
+        )),
+        Some(crate::memory::Accepted::Taken(row)) => {
+            logged(
+                paths,
+                "took out something a tidy-up suggested",
+                &format!("tidied {n}"),
+            );
+            Ok(format!(
+                "took out “{}”; it can be put back for {} days",
+                row.fact.text,
+                crate::tidy::KEEP_DAYS
+            ))
+        }
+    }
 }
 
 /// The whole list as plain text, for `alwaysbot memory show`.

@@ -298,18 +298,27 @@ Check current model listings before changing the default; they move fast.
   `private_turns` has no index). `lookup::reaches_back` decides from cue
   words whether a message gets `lookup::past_exchanges` (older than the
   recent history) in its turn context. Memory opens with
-  `PRAGMA secure_delete`.
-- Tidying memory: `alwaysbot-core/src/tidy.rs` reads facts with the user's
-  words they came from and lessons (`Sheet`), the brain proposes
-  (`Same:`/`Wrong:`/`Replaced:`/`Lesson:`), `tidy::plan` decides (never
-  locked facts: edited, pinned or from settings; `Wrong` only with the
-  source words; nothing at all when it wants more than `most_removals`),
-  `apply` moves them to the `tidied` table for `KEEP_DAYS`. The runner is
+  `PRAGMA secure_delete`, and the index has FTS5 `secure-delete` on, so
+  forgotten words do not stay in index segments.
+- Tidying memory: `alwaysbot-core/src/tidy.rs` reads a batch of
+  `MAX_FACTS` facts (rotating by the `tidy_cursor` meta key, sized for a
+  4k-token Ollama window) with the user's words they came from and the bot
+  line before them, plus lessons (`Sheet`); the brain proposes
+  (`Same:`/`Wrong:`/`Replaced:`/`Lesson:`); `tidy::plan` decides: never
+  `locked` facts (edited, pinned, `facts.kept` or from settings); `Same`
+  only when `covers(keep, drop)`; never both sides of a pair; `Wrong` only
+  with the whole source message; nothing at all past `MOST_FACTS` /
+  `MOST_LESSONS`. With `memory.tidy_ask` (default) `propose` saves rows in
+  `tidied` with `proposed = 1` and `accept`/`restore` act on them later;
+  otherwise `apply` takes them out. Every step re-reads the fact, so a
+  change made while the brain thought wins. `restore` sets `facts.kept`
+  and rewrites the `Memory.md` line when `tidied.mirrored`. The runner is
   `alwaysbot-brain/src/tidy.rs`; `tidy::allowed` keeps it to a brain at
   home unless `memory.tidy = "always"`, and the request has no plain
   version, so a cloud fallback never gets it. The desktop engine starts it
-  after `TIDY_AWAY_TICKS` away once `tidy::due`. Forgetting also deletes
-  matching `tidied` copies.
+  after `TIDY_AWAY_TICKS` away once `tidy::due` and drops it (cancelling
+  the request) when the user is back. Forgetting also deletes matching
+  `tidied` rows, suggestions included.
 - "What I know about you" is `alwaysbot-core/src/known.rs`: facts (with
   `facts.origin`, how each was learned: typed, spoken, journal, a handed
   file; `Memory::set_learning` before a turn), journal entries, standing

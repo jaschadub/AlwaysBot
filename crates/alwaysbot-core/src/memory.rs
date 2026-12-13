@@ -93,6 +93,10 @@ pub struct Fact {
     /// user, `Some(false)` unpinned by them, `None` when nobody chose and
     /// [`crate::lookup::is_core`] decides.
     pub pinned: Option<bool>,
+    /// Whether the user chose to keep it through a tidy-up (put it back,
+    /// or turned down a suggestion to take it out), so no tidy-up
+    /// suggests taking it out again.
+    pub kept: bool,
 }
 
 /// How a fact came to be remembered, for "what I know about you".
@@ -181,6 +185,22 @@ pub struct Tidied {
     pub reason: String,
     /// When the tidy-up ran (RFC 3339), which also names it.
     pub run: String,
+    /// Whether this is only a suggestion: the fact or lesson is still
+    /// remembered and goes only when the user says so.
+    pub proposed: bool,
+    /// Whether taking it out also took its line out of a notes vault's
+    /// `Memory.md`, so putting it back writes the line again.
+    pub mirrored: bool,
+}
+
+/// What became of a tidy-up suggestion the user accepted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Accepted {
+    /// The fact or lesson was taken out (and can still be put back).
+    Taken(Tidied),
+    /// It had changed or gone since the suggestion, so it was left alone
+    /// and the suggestion dropped.
+    Changed,
 }
 
 pub struct Memory {
@@ -226,7 +246,9 @@ CREATE TABLE IF NOT EXISTS tidied (
     source  INTEGER,
     origin  TEXT,
     reason  TEXT NOT NULL,
-    run     TEXT NOT NULL
+    run     TEXT NOT NULL,
+    proposed INTEGER NOT NULL DEFAULT 0,
+    mirrored INTEGER NOT NULL DEFAULT 0
 );
 CREATE TEMP TABLE IF NOT EXISTS private_turns (
     id      INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -258,6 +280,11 @@ END;
 INSERT INTO turns_fts(turns_fts) VALUES ('rebuild');
 ";
 
+/// Makes the search index overwrite what it deletes, so a forgotten
+/// message's words do not linger inside the index until it is merged.
+const TURNS_FTS_SECURE: &str =
+    "INSERT INTO turns_fts(turns_fts, rank) VALUES ('secure-delete', 1);";
+
 /// What a forgotten message is replaced with, so the conversation keeps its
 /// shape and the brain sees that something was taken out.
 pub const REDACTED: &str = "(removed: the user asked me to forget this)";
@@ -272,6 +299,8 @@ const TIDIED_LESSON: &str = "lesson";
 const TIDIED_AT: &str = "tidied_at";
 /// The `meta` key that holds what memory looked like after the last tidy.
 const TIDY_MARK: &str = "tidy_mark";
+/// The `meta` key that holds the fact number the last tidy-up read up to.
+const TIDY_CURSOR: &str = "tidy_cursor";
 
 fn parse_at(text: String) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(&text)
@@ -354,6 +383,18 @@ impl Memory {
         if !has_index {
             db.execute_batch(&format!("BEGIN; {TURNS_FTS} COMMIT;"))?;
         }
+        db.execute_batch(TURNS_FTS_SECURE)?;
+        // Tidy-up copies from before suggestions get the column now.
+        for column in ["proposed", "mirrored"] {
+            let has = db
+                .prepare("SELECT 1 FROM pragma_table_info('tidied') WHERE name = ?1")?
+                .exists([column])?;
+            if !has {
+                db.execute_batch(&format!(
+                    "ALTER TABLE tidied ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                ))?;
+            }
+        }
         // Files from before facts kept their source get the column now.
         let has_source = db
             .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = 'source'")?
@@ -366,6 +407,7 @@ impl Memory {
             ("origin", "TEXT"),
             ("edited", "TEXT"),
             ("pinned", "INTEGER"),
+            ("kept", "INTEGER"),
         ] {
             let has = db
                 .prepare("SELECT 1 FROM pragma_table_info('facts') WHERE name = ?1")?
@@ -549,6 +591,7 @@ impl Memory {
                         .map(|code| Learned::from_code(&code)),
                     edited: row.get::<_, Option<String>>(5)?.map(parse_at),
                     pinned: row.get::<_, Option<i64>>(6)?.map(|p| p != 0),
+                    kept: row.get::<_, Option<i64>>(7)?.unwrap_or(0) != 0,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -559,7 +602,7 @@ impl Memory {
     pub fn facts(&self, limit: usize) -> Result<Vec<Fact>, MemoryError> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let mut facts = self.query_facts(
-            "SELECT id, text, at, source, origin, edited, pinned FROM facts ORDER BY id DESC LIMIT ?1",
+            "SELECT id, text, at, source, origin, edited, pinned, kept FROM facts ORDER BY id DESC LIMIT ?1",
             limit,
         )?;
         facts.reverse();
@@ -570,7 +613,7 @@ impl Memory {
     pub fn fact(&self, id: i64) -> Result<Option<Fact>, MemoryError> {
         Ok(self
             .query_facts(
-                "SELECT id, text, at, source, origin, edited, pinned FROM facts WHERE id = ?1",
+                "SELECT id, text, at, source, origin, edited, pinned, kept FROM facts WHERE id = ?1",
                 id,
             )?
             .into_iter()
@@ -644,24 +687,47 @@ impl Memory {
         )?)
     }
 
-    /// Takes a fact out for a tidy-up, keeping a copy that
-    /// [`Memory::restore_tidied`] can put back. `reason` says why in a few
-    /// words; `run` names the tidy-up.
-    pub fn tidy_away(&self, fact: &Fact, reason: &str, run: &str) -> Result<(), MemoryError> {
+    fn insert_tidied(
+        &self,
+        fact: &Fact,
+        origin: Option<&str>,
+        reason: &str,
+        run: &str,
+        proposed: bool,
+    ) -> Result<i64, MemoryError> {
         self.db.execute(
-            "INSERT INTO tidied (fact, text, at, source, origin, reason, run) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            "INSERT INTO tidied (fact, text, at, source, origin, reason, run, proposed) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 fact.id,
                 fact.text,
                 fact.at.to_rfc3339(),
                 fact.source,
-                fact.learned.as_ref().map(Learned::code),
+                origin,
                 reason,
-                run
+                run,
+                i64::from(proposed)
             ],
         )?;
+        Ok(self.db.last_insert_rowid())
+    }
+
+    /// Takes a fact out for a tidy-up, keeping a copy that
+    /// [`Memory::restore_tidied`] can put back. `reason` says why in a few
+    /// words; `run` names the tidy-up.
+    /// Gives the copy's number.
+    pub fn tidy_away(&self, fact: &Fact, reason: &str, run: &str) -> Result<i64, MemoryError> {
+        let origin = fact.learned.as_ref().map(Learned::code);
+        let row = self.insert_tidied(fact, origin.as_deref(), reason, run, false)?;
         self.forget(fact.id)?;
+        Ok(row)
+    }
+
+    /// Notes that taking out tidied copy `id` also took a `Memory.md`
+    /// line out.
+    pub fn set_tidied_mirrored(&self, id: i64) -> Result<(), MemoryError> {
+        self.db
+            .execute("UPDATE tidied SET mirrored = 1 WHERE id = ?1", [id])?;
         Ok(())
     }
 
@@ -673,25 +739,42 @@ impl Memory {
         reason: &str,
         run: &str,
     ) -> Result<(), MemoryError> {
-        self.db.execute(
-            "INSERT INTO tidied (fact, text, at, source, origin, reason, run) \
-             VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?6)",
-            params![
-                lesson.id,
-                lesson.text,
-                lesson.at.to_rfc3339(),
-                TIDIED_LESSON,
-                reason,
-                run
-            ],
-        )?;
+        self.insert_tidied(lesson, Some(TIDIED_LESSON), reason, run, false)?;
         self.replace_summary(lesson.id, None)
     }
 
-    /// The facts tidy-ups took out that can still be put back, newest first.
+    /// Saves a tidy-up's suggestion to take out a fact (or, with `lesson`,
+    /// a journal lesson) without taking it out: the user decides. A fact
+    /// that already has a suggestion waiting gets no second one.
+    pub fn propose_tidy(
+        &self,
+        fact: &Fact,
+        lesson: bool,
+        reason: &str,
+        run: &str,
+    ) -> Result<bool, MemoryError> {
+        let origin = if lesson {
+            Some(TIDIED_LESSON.to_string())
+        } else {
+            fact.learned.as_ref().map(|l| l.code().to_string())
+        };
+        let waiting = self
+            .tidied()?
+            .into_iter()
+            .any(|t| t.proposed && t.fact.id == fact.id && t.lesson == lesson);
+        if waiting {
+            return Ok(false);
+        }
+        self.insert_tidied(fact, origin.as_deref(), reason, run, true)?;
+        Ok(true)
+    }
+
+    /// The facts tidy-ups took out that can still be put back, and the
+    /// suggestions waiting for the user, newest first.
     pub fn tidied(&self) -> Result<Vec<Tidied>, MemoryError> {
         let mut stmt = self.db.prepare(
-            "SELECT id, fact, text, at, source, origin, reason, run FROM tidied ORDER BY id DESC",
+            "SELECT id, fact, text, at, source, origin, reason, run, proposed, mirrored \
+             FROM tidied ORDER BY id DESC",
         )?;
         let rows = stmt
             .query_map([], |row| {
@@ -708,42 +791,109 @@ impl Memory {
                             .map(|code| Learned::from_code(&code)),
                         edited: None,
                         pinned: None,
+                        kept: false,
                     },
                     lesson: row.get::<_, Option<String>>(5)?.as_deref() == Some(TIDIED_LESSON),
                     reason: row.get(6)?,
                     run: row.get(7)?,
+                    proposed: row.get::<_, i64>(8)? != 0,
+                    mirrored: row.get::<_, i64>(9)? != 0,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
     }
 
-    /// Puts a tidied fact back. Returns `false` when there is no such
-    /// copy; a fact whose words are remembered again meanwhile just drops
+    /// Marks a fact as one the user chose to keep through a tidy-up.
+    pub fn set_kept(&self, id: i64) -> Result<bool, MemoryError> {
+        Ok(self
+            .db
+            .execute("UPDATE facts SET kept = 1 WHERE id = ?1", [id])?
+            > 0)
+    }
+
+    /// Puts a tidied fact back, or turns down a suggestion to take one
+    /// out; either way the fact is marked kept so no tidy-up suggests it
+    /// again. Gives the row it acted on, or `None` when there is no such
+    /// row. A fact whose words are remembered again meanwhile just drops
     /// the copy.
-    pub fn restore_tidied(&self, id: i64) -> Result<bool, MemoryError> {
+    pub fn restore_tidied(&self, id: i64) -> Result<Option<Tidied>, MemoryError> {
         let Some(row) = self.tidied()?.into_iter().find(|t| t.id == id) else {
-            return Ok(false);
+            return Ok(None);
         };
-        if row.lesson {
+        if row.proposed {
+            if !row.lesson {
+                self.set_kept(row.fact.id)?;
+            }
+        } else if row.lesson {
             self.db.execute(
                 "INSERT INTO summaries (session, text, at) VALUES ('restored', ?1, ?2)",
                 params![row.fact.text, row.fact.at.to_rfc3339()],
             )?;
+        } else {
+            self.db.execute(
+                "INSERT OR IGNORE INTO facts (text, at, source, origin, kept) \
+                 VALUES (?1, ?2, ?3, ?4, 1)",
+                params![
+                    row.fact.text,
+                    row.fact.at.to_rfc3339(),
+                    row.fact.source,
+                    row.fact.learned.as_ref().map(Learned::code)
+                ],
+            )?;
+            self.db.execute(
+                "UPDATE facts SET kept = 1 WHERE text = ?1",
+                [&row.fact.text],
+            )?;
+        }
+        self.db.execute("DELETE FROM tidied WHERE id = ?1", [id])?;
+        Ok(Some(row))
+    }
+
+    /// Turns a waiting suggestion into a tidied copy: the fact or lesson
+    /// is taken out now. `still_ok` checks the fact as it is now (it may
+    /// have been changed, pinned or forgotten since the suggestion); when
+    /// it says no, or the words changed, nothing is taken out and the
+    /// suggestion goes.
+    pub fn accept_tidied(
+        &self,
+        id: i64,
+        run: &str,
+        still_ok: impl Fn(&Fact) -> bool,
+    ) -> Result<Option<Accepted>, MemoryError> {
+        let Some(row) = self
+            .tidied()?
+            .into_iter()
+            .find(|t| t.id == id && t.proposed)
+        else {
+            return Ok(None);
+        };
+        let unchanged = if row.lesson {
+            self.stored_summaries()?
+                .iter()
+                .any(|e| e.id == row.fact.id && e.text == row.fact.text)
+        } else {
+            self.fact(row.fact.id)?
+                .is_some_and(|f| f.text == row.fact.text && still_ok(&f))
+        };
+        if !unchanged {
             self.db.execute("DELETE FROM tidied WHERE id = ?1", [id])?;
-            return Ok(true);
+            return Ok(Some(Accepted::Changed));
         }
         self.db.execute(
-            "INSERT OR IGNORE INTO facts (text, at, source, origin) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                row.fact.text,
-                row.fact.at.to_rfc3339(),
-                row.fact.source,
-                row.fact.learned.as_ref().map(Learned::code)
-            ],
+            "UPDATE tidied SET proposed = 0, run = ?1 WHERE id = ?2",
+            params![run, id],
         )?;
-        self.db.execute("DELETE FROM tidied WHERE id = ?1", [id])?;
-        Ok(true)
+        if row.lesson {
+            self.replace_summary(row.fact.id, None)?;
+        } else {
+            self.forget(row.fact.id)?;
+        }
+        Ok(Some(Accepted::Taken(Tidied {
+            proposed: false,
+            run: run.to_string(),
+            ..row
+        })))
     }
 
     /// Deletes tidied copies for good: those `gone` picks.
@@ -757,6 +907,20 @@ impl Memory {
             }
         }
         Ok(dropped)
+    }
+
+    /// The fact number the last tidy-up read up to, so the next one reads
+    /// the next batch.
+    pub fn tidy_cursor(&self) -> Result<i64, MemoryError> {
+        Ok(self
+            .meta(TIDY_CURSOR)?
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0))
+    }
+
+    /// Notes where the last tidy-up read up to.
+    pub fn set_tidy_cursor(&self, id: i64) -> Result<(), MemoryError> {
+        self.set_meta(TIDY_CURSOR, &id.to_string())
     }
 
     /// When memory was last tidied, if ever.
@@ -973,6 +1137,34 @@ impl Memory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forgotten_words_leave_the_search_index_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("memory.db");
+        let memory = Memory::open(&path).unwrap();
+        memory
+            .add_turn("s", Role::User, "my secret word is zanzibarquux")
+            .unwrap();
+        for i in 0..50 {
+            memory
+                .add_turn("s", Role::User, &format!("filler {i}"))
+                .unwrap();
+        }
+        crate::forgetting::forget(
+            &memory,
+            &[],
+            crate::forgetting::Target::Described("zanzibarquux"),
+            true,
+        )
+        .unwrap();
+        drop(memory);
+        let mut bytes = std::fs::read(&path).unwrap();
+        if let Ok(wal) = std::fs::read(dir.path().join("memory.db-wal")) {
+            bytes.extend(wal);
+        }
+        assert!(!bytes.windows(12).any(|w| w == b"zanzibarquux"));
+    }
 
     #[test]
     fn a_damaged_memory_file_is_named_once_with_what_to_do() {

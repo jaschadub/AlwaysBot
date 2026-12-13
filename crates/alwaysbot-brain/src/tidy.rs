@@ -52,11 +52,29 @@ pub fn allowed(config: &Config, by_hand: bool) -> Result<(), String> {
 #[derive(Debug, Clone)]
 pub struct Outcome {
     pub plan: Plan,
-    /// Whether it was carried out (not a dry run, not refused).
+    /// Whether memory changed (or suggestions were saved); false for a
+    /// dry run.
     pub applied: bool,
+    /// Whether the plan was saved as suggestions for the user rather than
+    /// carried out (`memory.tidy_ask`).
+    pub suggested: bool,
 }
 
-/// Tidies memory. With `dry_run` only says what would go.
+impl Outcome {
+    /// One line for the chat or the command line.
+    pub fn describe(&self) -> String {
+        if self.suggested {
+            tidy::describe_suggested(&self.plan)
+        } else {
+            tidy::describe(&self.plan)
+        }
+    }
+}
+
+/// Runs one tidy-up: reads the next batch of facts and the lessons, asks
+/// `brain` what to take out and checks its answer. With
+/// `memory.tidy_ask` on, what passes the checks is saved as suggestions;
+/// otherwise it is taken out. A dry run changes nothing.
 pub async fn tidy_memory(
     brain: &dyn Brain,
     memory: &Memory,
@@ -64,23 +82,25 @@ pub async fn tidy_memory(
     dry_run: bool,
 ) -> Result<Outcome, TurnError> {
     let now = Utc::now();
-    tidy::expire(memory, now)?;
+    let ask = config.memory.tidy_ask;
+    if !dry_run {
+        tidy::expire(memory, now)?;
+    }
     let sheet = Sheet::read(memory)?;
     if memory.private()? || sheet.is_empty() {
         if !dry_run {
-            memory.mark_tidied()?;
+            tidy::finished(memory, &sheet)?;
         }
         return Ok(Outcome {
             plan: Plan::default(),
             applied: !dry_run,
+            suggested: ask,
         });
     }
     let request = BrainRequest {
         system: tidy::tidy_prompt(&config.bot.name),
         history: Vec::new(),
         user: sheet.listing(),
-        // Memory itself: never handed to a fallback in the cloud as a
-        // plain question.
         question_only: None,
         self_report: false,
         ..Default::default()
@@ -101,16 +121,28 @@ pub async fn tidy_memory(
         return Ok(Outcome {
             plan,
             applied: false,
+            suggested: ask,
         });
     }
-    tidy::apply(memory, &config.memory.vaults, &plan, &now.to_rfc3339())?;
-    memory.mark_tidied()?;
-    if !plan.removals.is_empty() {
+    // The brain may have taken a while: apply and propose check every
+    // fact again, so what the user changed meanwhile wins.
+    let run = now.to_rfc3339();
+    let count = if ask {
+        tidy::propose(memory, &plan, &run)?
+    } else {
+        tidy::apply(memory, &config.memory.vaults, &plan, &run)?
+    };
+    tidy::finished(memory, &sheet)?;
+    if count > 0 {
         activity::record_for(
             memory,
             Entry::new(
                 activity::Kind::Memory,
-                format!("tidied memory: took out {} item(s)", plan.removals.len()),
+                if ask {
+                    format!("tidy-up suggested taking out {count} item(s)")
+                } else {
+                    format!("tidied memory: took out {count} item(s)")
+                },
             )
             .allowed_by(AllowedBy::Setting("memory.tidy".to_string())),
         );
@@ -118,6 +150,7 @@ pub async fn tidy_memory(
     Ok(Outcome {
         plan,
         applied: true,
+        suggested: ask,
     })
 }
 
@@ -176,9 +209,11 @@ mod tests {
             reply: "Wrong: F1\n",
             seen: Mutex::new(Vec::new()),
         };
-        let config = Config::default();
+        let mut config = Config::default();
+        config.memory.tidy_ask = false;
         let out = tidy_memory(&brain, &memory, &config, false).await.unwrap();
         assert!(out.applied);
+        assert!(!out.suggested);
         assert_eq!(out.plan.removals.len(), 1);
         assert!(!memory
             .facts(10)
@@ -223,5 +258,25 @@ mod tests {
         config.memory.tidy = TidyMode::Off;
         assert!(allowed(&config, false).is_err());
         assert!(allowed(&config, true).is_ok());
+    }
+
+    #[tokio::test]
+    async fn by_default_a_tidy_up_only_suggests() {
+        let memory = Memory::in_memory().unwrap();
+        for f in ["likes tea", "Likes tea.", "has a cat", "plays chess"] {
+            memory.remember(f).unwrap();
+        }
+        let brain = Fixed {
+            reply: "Nothing",
+            seen: Mutex::new(Vec::new()),
+        };
+        let out = tidy_memory(&brain, &memory, &Config::default(), false)
+            .await
+            .unwrap();
+        assert!(out.suggested);
+        assert_eq!(out.plan.removals.len(), 1);
+        assert_eq!(memory.facts(10).unwrap().len(), 4, "nothing taken out");
+        assert_eq!(tidy::waiting(&memory).unwrap().len(), 1);
+        assert!(out.describe().contains("nothing goes until you say so"));
     }
 }

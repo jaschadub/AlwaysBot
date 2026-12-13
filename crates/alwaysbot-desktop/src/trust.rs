@@ -179,11 +179,19 @@ pub fn known_pin(id: String, pinned: bool) -> Result<String, String> {
     known::pin(&memory, &paths, &id, pinned).map_err(|e| e.to_string())
 }
 
-/// Puts back something a tidy-up took out.
+/// Puts back something a tidy-up took out, or keeps a fact it suggested
+/// taking out.
 #[tauri::command]
 pub fn known_restore(id: String) -> Result<String, String> {
-    let (paths, _, memory) = known_parts()?;
-    known::restore(&memory, &paths, &id).map_err(|e| e.to_string())
+    let (paths, config, memory) = known_parts()?;
+    known::restore(&memory, &paths, &config, &id).map_err(|e| e.to_string())
+}
+
+/// Takes out what a tidy-up suggested.
+#[tauri::command]
+pub fn known_accept(id: String) -> Result<String, String> {
+    let (paths, config, memory) = known_parts()?;
+    known::accept(&memory, &paths, &config, &id).map_err(|e| e.to_string())
 }
 
 /// The location lives in the configuration: the bot starts again with it,

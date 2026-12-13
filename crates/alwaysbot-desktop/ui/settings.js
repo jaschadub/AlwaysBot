@@ -73,6 +73,7 @@
     "pet_stunts",
     "pet_visitors",
     "pet_puff",
+    "memory_tidy_ask",
     "pet_sweat",
     "pet_music",
     "pet_video",

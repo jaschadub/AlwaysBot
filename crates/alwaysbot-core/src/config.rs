@@ -841,6 +841,9 @@ pub struct MemoryConfig {
     /// When the bot tidies its memory while the user is away (see
     /// `alwaysbot-core/src/tidy.rs`).
     pub tidy: TidyMode,
+    /// Whether a tidy-up only suggests what to take out, so nothing goes
+    /// until the user says so. On by default.
+    pub tidy_ask: bool,
 }
 
 /// When memory is tidied while the user is away.
@@ -882,6 +885,7 @@ impl Default for MemoryConfig {
             note_excerpts: 3,
             note_excerpt_chars: 600,
             tidy: TidyMode::Local,
+            tidy_ask: true,
         }
     }
 }

@@ -170,6 +170,11 @@ impl Mention {
         Self { keywords }
     }
 
+    /// Its keywords.
+    pub fn keywords(&self) -> &[String] {
+        &self.keywords
+    }
+
     /// Whether `text` shares any keyword with it.
     pub fn shares_with(&self, text: &str) -> bool {
         let found = words(text);
