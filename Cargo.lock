@@ -1134,7 +1134,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -4502,7 +4502,7 @@ dependencies = [
 [[package]]
 name = "rustpotter-ng"
 version = "3.1.0"
-source = "git+https://github.com/jaschadub/rustpotter-ng?rev=d6f7dc98e7bd34cf84996d48e0e3cb26fc9f24c1#d6f7dc98e7bd34cf84996d48e0e3cb26fc9f24c1"
+source = "git+https://github.com/jaschadub/rustpotter-ng?rev=3fea3eeea37dd23e65e2c67c4c97d74bcc8ff4a4#3fea3eeea37dd23e65e2c67c4c97d74bcc8ff4a4"
 dependencies = [
  "ciborium",
  "hound",
