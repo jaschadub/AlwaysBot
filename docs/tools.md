@@ -251,6 +251,29 @@ alwaysbot mcp remove mail
 
 Restart `alwaysbot symbiont up` after turning tools on or off.
 
+**Servers that need a key.** Name the variable that holds the key, never
+the key itself, then save the key once (it is typed without being shown):
+
+```sh
+# as an environment variable (NAME=FROM gives FROM's value as NAME)
+alwaysbot mcp add github --env GITHUB_PERSONAL_ACCESS_TOKEN=GITHUB_TOKEN -- github-mcp-server stdio
+# in the server's arguments (single quotes, so the shell leaves ${...} alone)
+alwaysbot mcp add notes -- notes-mcp --api-key '${NOTES_KEY}'
+# as a header, for a server that listens
+alwaysbot mcp add mail --url http://127.0.0.1:2525/mcp --header 'Authorization: Bearer ${MAIL_TOKEN}'
+
+alwaysbot mcp key GITHUB_TOKEN
+```
+
+The key goes in `keys.env` in AlwaysBot's folder, readable only by you. A
+variable set in the environment wins, and the Symbiont project's `.env`
+works too. `bridge.json` keeps only the names; `mcp list` says whether each
+key is set, never its value. A key is filled in only when the server starts
+or is called, and is withheld from tool descriptions, answers and errors.
+Backups leave `keys.env` out unless you add `--include-secrets`. A key typed
+straight into the command or a header is refused. Prefer `--env` over
+arguments: other programs on this computer can see a program's arguments.
+
 Without a Symbiont project (on a Mac, where Symbiont is not available yet,
 or on Linux before `alwaysbot symbiont init`), `mcp enable` still turns the
 tool on for the [morning brief](brief.md#calendar-and-mail), which calls it
