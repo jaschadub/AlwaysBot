@@ -193,8 +193,10 @@ desktop's microphone indicator shows. It never hears the call.
 | `call_ignore` | `[]` | Programs that never count, such as `["obs", "audacity"]` |
 
 `alwaysbot calls --watch` shows what it sees. Linux needs `pw-dump`
-(package `pipewire-bin`) or `pactl`. A call on your phone is not noticed;
-use mute or do-not-disturb for that.
+(package `pipewire-bin`) or `pactl`. Virtual machines (virt-manager, QEMU,
+GNOME Boxes, VirtualBox, VMware) hold the microphone for the guest while
+they run, so they never count. A call on your phone is not noticed; use
+mute or do-not-disturb for that.
 
 ## Music and video
 

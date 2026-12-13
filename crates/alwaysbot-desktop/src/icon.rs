@@ -38,13 +38,18 @@ pub struct Status {
     pub muted: bool,
     /// Do-not-disturb is on.
     pub dnd: bool,
+    /// The microphone is off only because the user is on a call, not by
+    /// their own mute. Looks the same; the words say why.
+    pub call: bool,
 }
 
 impl Status {
     /// The tray's tooltip: the bot's name, then what is off.
     pub fn tooltip(self, name: &str) -> String {
         let mut text = name.to_string();
-        if self.muted {
+        if self.call {
+            text.push_str(" · microphone off for a call");
+        } else if self.muted {
             text.push_str(" · microphone off");
         }
         if self.dnd {
@@ -251,14 +256,17 @@ mod tests {
             Status {
                 muted: true,
                 dnd: false,
+                call: false,
             },
             Status {
                 muted: false,
                 dnd: true,
+                call: false,
             },
             Status {
                 muted: true,
                 dnd: true,
+                call: false,
             },
         ];
         for theme in [Theme::Dark, Theme::Light] {
@@ -278,6 +286,7 @@ mod tests {
             Status {
                 muted: true,
                 dnd: false,
+                call: false,
             },
         );
         // The glow just outside the head, left middle.
@@ -296,6 +305,7 @@ mod tests {
             Status {
                 muted: false,
                 dnd: true,
+                call: false,
             },
         );
         assert_eq!(&at(&icon, 32, 24)[..3], &[114, 98, 196]);
@@ -312,10 +322,22 @@ mod tests {
         assert_eq!(
             Status {
                 muted: true,
-                dnd: true
+                dnd: true,
+                call: false,
             }
             .tooltip("Ada"),
             "Ada · microphone off · do not disturb"
+        );
+        // A call says so, so the headphones are not a mystery while the
+        // microphone switch still reads as on.
+        assert_eq!(
+            Status {
+                muted: true,
+                dnd: false,
+                call: true,
+            }
+            .tooltip("Ada"),
+            "Ada · microphone off for a call"
         );
     }
 }

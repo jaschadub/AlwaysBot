@@ -413,19 +413,11 @@ pub fn probe(ignore: &Ignore) -> Probe {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::*;
-    use std::process::{Command, Stdio};
 
+    // With a time limit: a helper stuck after the computer slept must not
+    // stop the watcher with what it saw last (crate::briefly).
     fn run(program: &str, args: &[&str]) -> Option<String> {
-        let output = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        crate::briefly::run(program, args, crate::briefly::LOOK_LIMIT)
     }
 
     fn player_property(bus_name: &str, property: &str) -> Option<String> {
