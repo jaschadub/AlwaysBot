@@ -322,6 +322,7 @@ pub struct Sway {
 
 const I3_MAGIC: &[u8] = b"i3-ipc";
 const I3_GET_TREE: u32 = 4;
+const I3_RUN_COMMAND: u32 = 0;
 
 impl Sway {
     pub fn find() -> Option<Self> {
@@ -334,11 +335,16 @@ impl Sway {
     }
 
     fn tree(&self) -> std::io::Result<Value> {
+        self.send(I3_GET_TREE, "")
+    }
+
+    fn send(&self, kind: u32, payload: &str) -> std::io::Result<Value> {
         let mut stream = UnixStream::connect(&self.socket)?;
         stream.set_read_timeout(Some(Duration::from_millis(500)))?;
         let mut request = I3_MAGIC.to_vec();
-        request.extend_from_slice(&0u32.to_ne_bytes());
-        request.extend_from_slice(&I3_GET_TREE.to_ne_bytes());
+        request.extend_from_slice(&(payload.len() as u32).to_ne_bytes());
+        request.extend_from_slice(&kind.to_ne_bytes());
+        request.extend_from_slice(payload.as_bytes());
         stream.write_all(&request)?;
         let mut header = [0u8; 14];
         stream.read_exact(&mut header)?;
@@ -465,6 +471,112 @@ fn collect_views(
     for child in node["floating_nodes"].as_array().into_iter().flatten() {
         collect_views(child, true, tiled_out, floating_out, fullscreen, own_pid);
     }
+}
+
+// ---------------------------------------------------------------- Pinning
+
+/// How one of our windows can be kept in front of the others.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pinning {
+    /// The toolkit's own "keep above" works (X11, Mac).
+    OnTop,
+    /// Hyprland pins it through its socket: in front, on every workspace.
+    Hyprland,
+    /// Sway makes it sticky through its socket: the same.
+    Sway,
+    /// Other Wayland desktops: an app cannot ask to stay in front.
+    Unavailable,
+}
+
+/// How pinning works on this desktop.
+pub fn pinning(on_wayland: bool) -> Pinning {
+    if !on_wayland {
+        return Pinning::OnTop;
+    }
+    if Hyprland::find().is_some() {
+        Pinning::Hyprland
+    } else if Sway::find().is_some() {
+        Pinning::Sway
+    } else {
+        Pinning::Unavailable
+    }
+}
+
+/// Pins (or unpins) our own window with this title on Hyprland or Sway.
+pub fn pin_own_window(kind: Pinning, title: &str, on: bool) -> Result<(), String> {
+    let own_pid = i64::from(std::process::id());
+    match kind {
+        Pinning::Hyprland => {
+            let hyprland = Hyprland::find().ok_or("Hyprland did not answer.")?;
+            let clients: Value = hyprland
+                .ask("j/clients")
+                .ok()
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .ok_or("Hyprland did not list its windows.")?;
+            let Some(requests) = hyprland_pin_requests(&clients, own_pid, title, on) else {
+                return Err("Hyprland does not list the Info Sheet yet.".to_string());
+            };
+            for request in requests {
+                let answer = hyprland.ask(&request).map_err(|e| e.to_string())?;
+                if answer.trim() != "ok" {
+                    return Err(format!("Hyprland said: {}", answer.trim()));
+                }
+            }
+            Ok(())
+        }
+        Pinning::Sway => {
+            let sway = Sway::find().ok_or("Sway did not answer.")?;
+            let answer = sway
+                .send(I3_RUN_COMMAND, &sway_pin_command(own_pid, title, on))
+                .map_err(|e| e.to_string())?;
+            if answer[0]["success"].as_bool() == Some(true) {
+                Ok(())
+            } else {
+                Err("Sway did not pin the sheet.".to_string())
+            }
+        }
+        Pinning::OnTop | Pinning::Unavailable => Ok(()),
+    }
+}
+
+/// What to ask Hyprland so our window with this title ends up pinned or
+/// not: nothing when it already is, `None` when it is not listed. Its
+/// `pin` toggles and works only on floating windows.
+fn hyprland_pin_requests(
+    clients: &Value,
+    own_pid: i64,
+    title: &str,
+    on: bool,
+) -> Option<Vec<String>> {
+    let client = clients.as_array()?.iter().find(|client| {
+        client["pid"].as_i64() == Some(own_pid) && client["title"].as_str() == Some(title)
+    })?;
+    let address = client["address"].as_str()?;
+    // Only an address as Hyprland writes it goes into a request.
+    if !address.starts_with("0x") || !address[2..].chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut requests = Vec::new();
+    if client["pinned"].as_bool().unwrap_or(false) == on {
+        return Some(requests);
+    }
+    if on && !client["floating"].as_bool().unwrap_or(false) {
+        requests.push(format!("dispatch setfloating address:{address}"));
+    }
+    requests.push(format!("dispatch pin address:{address}"));
+    Some(requests)
+}
+
+/// The Sway command that makes our window with this title sticky or not.
+/// Sway keeps floating windows above tiled ones; sticky keeps it on every
+/// workspace.
+fn sway_pin_command(own_pid: i64, title: &str, on: bool) -> String {
+    let title: String = title
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == ' ')
+        .collect();
+    let state = if on { "enable" } else { "disable" };
+    format!("[pid={own_pid} title=\"^{title}$\"] floating enable, sticky {state}")
 }
 
 // --------------------------------------------------------------------- X11
@@ -987,5 +1099,55 @@ mod tests {
                 "no window is opened with the title {title:?}"
             );
         }
+    }
+
+    #[test]
+    fn hyprland_pins_our_sheet_once() {
+        let clients: Value = serde_json::from_str(
+            r#"[
+                {"pid": 7, "title": "Info Sheet", "address": "0x5a1", "floating": true, "pinned": false},
+                {"pid": 9, "title": "Info Sheet", "address": "0x77", "floating": true, "pinned": false}
+            ]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hyprland_pin_requests(&clients, 7, "Info Sheet", true),
+            Some(vec!["dispatch pin address:0x5a1".to_string()])
+        );
+        // Already unpinned: nothing to toggle.
+        assert_eq!(
+            hyprland_pin_requests(&clients, 7, "Info Sheet", false),
+            Some(vec![])
+        );
+        // Somebody else's window of the same name is never touched.
+        assert_eq!(hyprland_pin_requests(&clients, 8, "Info Sheet", true), None);
+        let tiled: Value = serde_json::from_str(
+            r#"[{"pid": 7, "title": "Info Sheet", "address": "0xab", "floating": false, "pinned": false}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            hyprland_pin_requests(&tiled, 7, "Info Sheet", true),
+            Some(vec![
+                "dispatch setfloating address:0xab".to_string(),
+                "dispatch pin address:0xab".to_string()
+            ])
+        );
+        let odd: Value = serde_json::from_str(
+            r#"[{"pid": 7, "title": "Info Sheet", "address": "0x1;dispatch exit", "pinned": false}]"#,
+        )
+        .unwrap();
+        assert_eq!(hyprland_pin_requests(&odd, 7, "Info Sheet", true), None);
+    }
+
+    #[test]
+    fn sway_makes_our_sheet_sticky() {
+        assert_eq!(
+            sway_pin_command(7, "Info Sheet", true),
+            r#"[pid=7 title="^Info Sheet$"] floating enable, sticky enable"#
+        );
+        assert_eq!(
+            sway_pin_command(7, "Info\"] exit; [Sheet", false),
+            r#"[pid=7 title="^Info exit Sheet$"] floating enable, sticky disable"#
+        );
     }
 }

@@ -15,8 +15,6 @@ use tauri::{
 };
 
 const LABEL: &str = "sheet";
-const WIDTH: f64 = 440.0;
-const HEIGHT: f64 = 560.0;
 /// Space between the bot's window and the sheet, in logical pixels.
 const GAP: f64 = 12.0;
 
@@ -32,9 +30,39 @@ pub struct Doc {
     pub number: u64,
 }
 
-/// The last sheet, kept so it can be opened again from the chat.
+/// The last sheet, kept so it can be opened again from the chat, and the
+/// window's size.
 #[derive(Default)]
-pub struct Sheet(Mutex<Doc>);
+pub struct Sheet(Mutex<Doc>, Mutex<Frame>);
+
+/// The window's size as it stands.
+#[derive(Default)]
+struct Frame {
+    /// The size the user chose (read from its file on first use).
+    chosen: Option<SheetSize>,
+    /// The sheet whose height the user set by hand; it keeps that height
+    /// instead of following its text.
+    held: u64,
+    /// The height the window has now.
+    height: f64,
+}
+
+fn frame(app: &AppHandle) -> std::sync::MutexGuard<'_, Frame> {
+    app.state::<Sheet>()
+        .inner()
+        .1
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// The size the user chose, loaded once.
+fn chosen(frame: &mut Frame) -> SheetSize {
+    *frame.chosen.get_or_insert_with(|| {
+        alwaysbot_core::paths::Paths::discover()
+            .map(|paths| SheetSize::load(&paths.home))
+            .unwrap_or_default()
+    })
+}
 
 fn doc(app: &AppHandle) -> std::sync::MutexGuard<'_, Doc> {
     app.state::<Sheet>()
@@ -95,19 +123,31 @@ fn show(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
+    let (width, height, cap) = {
+        let mut frame = frame(app);
+        let size = chosen(&mut frame);
+        frame.height = MIN_HEIGHT;
+        frame.held = 0;
+        (size.width, MIN_HEIGHT, size.height)
+    };
+    // The page sets the height to fit its text as soon as it draws.
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("sheet.html".into()))
         .title("Info Sheet")
-        .inner_size(WIDTH, HEIGHT)
-        // A fixed size: tiling desktops such as Hyprland float a window
-        // that cannot be resized instead of tiling it, so the sheet
-        // keeps its shape with no rule in their settings.
-        .resizable(false)
+        .inner_size(width, height)
+        // Its smallest and largest size are always the size it has (see
+        // `crate::fix_size`): tiling desktops such as Hyprland then float
+        // it instead of tiling it, so the sheet keeps its shape with no
+        // rule in their settings. The user resizes it from the page.
+        .min_inner_size(width, height)
+        .max_inner_size(width, height)
+        .resizable(true)
+        .maximizable(false)
         .decorations(false)
         .transparent(true)
         .build();
     match built {
         Ok(window) => {
-            if let Some(place) = beside_the_bot(app) {
+            if let Some(place) = beside_the_bot(app, width, cap) {
                 // Desktops that place windows themselves (Wayland) ignore this.
                 let _ = window.set_position(place);
             }
@@ -118,7 +158,9 @@ fn show(app: &AppHandle) {
 
 /// Where the sheet goes: to the right of the pet or the face, or to its
 /// left when there is no room on the right.
-fn beside_the_bot(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
+/// The sheet grows downwards from its top left corner, so it is placed as
+/// if it had the largest height it may take.
+fn beside_the_bot(app: &AppHandle, width: f64, height: f64) -> Option<PhysicalPosition<i32>> {
     let bot = ["pet", "main"]
         .iter()
         .filter_map(|label| app.get_webview_window(label))
@@ -129,7 +171,7 @@ fn beside_the_bot(app: &AppHandle) -> Option<PhysicalPosition<i32>> {
     let monitor = bot.current_monitor().ok().flatten()?;
     let (left, top) = (monitor.position().x, monitor.position().y);
     let (screen_w, screen_h) = (monitor.size().width as i32, monitor.size().height as i32);
-    let (width, height) = ((WIDTH * scale) as i32, (HEIGHT * scale) as i32);
+    let (width, height) = ((width * scale) as i32, (height * scale) as i32);
     let gap = (GAP * scale) as i32;
     let right = at.x + size.width as i32 + gap;
     let x = if right + width <= left + screen_w {
@@ -167,12 +209,99 @@ pub fn sheet_close(app: AppHandle) {
     }
 }
 
-/// Pinned: the sheet stays on top of other windows.
+/// What pinning does on this desktop: "top" (in front of other windows),
+/// "workspaces" (in front and on every workspace: Hyprland, Sway) or
+/// "none" (other Wayland desktops, where an app cannot ask to stay in
+/// front; the page hides the button).
 #[tauri::command]
-pub fn sheet_pin(app: AppHandle, on: bool) {
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.set_always_on_top(on);
+pub fn sheet_pin_kind() -> &'static str {
+    match crate::desk::pinning(crate::control::on_wayland()) {
+        crate::desk::Pinning::OnTop => "top",
+        crate::desk::Pinning::Hyprland | crate::desk::Pinning::Sway => "workspaces",
+        crate::desk::Pinning::Unavailable => "none",
     }
+}
+
+/// Pinned: the sheet stays in front of other windows. On Wayland an app
+/// cannot ask for that itself (GTK's "keep above" does nothing there), so
+/// Hyprland and Sway are asked through their own sockets to pin it, which
+/// also keeps it on every workspace.
+#[tauri::command]
+pub fn sheet_pin(app: AppHandle, on: bool) -> Result<(), String> {
+    let window = app
+        .get_webview_window(LABEL)
+        .ok_or("The Info Sheet is not open.")?;
+    match crate::desk::pinning(crate::control::on_wayland()) {
+        crate::desk::Pinning::OnTop => window.set_always_on_top(on).map_err(|e| e.to_string()),
+        crate::desk::Pinning::Unavailable => {
+            Err("This desktop does not let apps keep a window in front.".to_string())
+        }
+        kind => crate::desk::pin_own_window(kind, "Info Sheet", on),
+    }
+}
+
+/// The page's text needs this height (logical pixels): the window takes
+/// it, within the bounds and up to the height the user chose, unless the
+/// user set this sheet's height by hand.
+#[tauri::command]
+pub fn sheet_fit(app: AppHandle, window: tauri::WebviewWindow, height: f64) -> Result<f64, String> {
+    let number = doc(&app).number;
+    let work = crate::work_height(&window);
+    let (width, fitted) = {
+        let mut frame = frame(&app);
+        let size = chosen(&mut frame);
+        if frame.held == number && number > 0 {
+            return Ok(frame.height);
+        }
+        let fitted = fit_height(height, size.height, work);
+        if (fitted - frame.height).abs() < 1.0 {
+            return Ok(fitted);
+        }
+        frame.height = fitted;
+        (size.width, fitted)
+    };
+    crate::fix_size(&window, (width, fitted)).map_err(|e| e.to_string())?;
+    Ok(fitted)
+}
+
+/// The corner handle: the size wanted (logical pixels), or none for the
+/// usual size. Once `done`, the size is remembered: its width for every
+/// sheet, its height as the most any sheet takes.
+#[tauri::command]
+pub fn sheet_resize(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    width: Option<f64>,
+    height: Option<f64>,
+    done: bool,
+) -> Result<SheetSize, String> {
+    let work = crate::work_height(&window);
+    let number = doc(&app).number;
+    let size = match width.zip(height) {
+        Some((width, height)) => SheetSize::new(width, height).clamped(work),
+        None => SheetSize::default().clamped(work),
+    };
+    {
+        let mut frame = frame(&app);
+        frame.height = size.height;
+        if width.is_some() {
+            frame.held = number;
+        } else {
+            frame.held = 0;
+        }
+        if done {
+            frame.chosen = Some(size);
+        }
+    }
+    crate::fix_size(&window, (size.width, size.height)).map_err(|e| e.to_string())?;
+    if done {
+        if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
+            if let Err(e) = size.save(&paths.home) {
+                eprintln!("could not remember the Info Sheet's size: {e}");
+            }
+        }
+    }
+    Ok(size)
 }
 
 /// Saves the sheet as a note in the first notes folder AlwaysBot may write
@@ -289,6 +418,89 @@ pub fn open_note_link(url: String) -> Result<(), String> {
     hand_to_opener(&target).map_err(|e| format!("Could not open the note: {e}"))
 }
 
+/// The usual size: its width, and the most height a sheet takes.
+const WIDTH: f64 = 440.0;
+const HEIGHT: f64 = 600.0;
+/// The smallest sheet: the bar and a few lines.
+const MIN_WIDTH: f64 = 320.0;
+const MIN_HEIGHT: f64 = 180.0;
+const MAX_WIDTH: f64 = 1600.0;
+/// Room left above and below the sheet on the screen.
+const SCREEN_MARGIN: f64 = 48.0;
+/// The file the size is kept in. A window size is not configuration.
+const SIZE_FILE: &str = "sheet-size";
+
+/// The size the user chose for the sheet, in logical pixels: its width,
+/// and the most height it takes (shorter answers open shorter).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SheetSize {
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Default for SheetSize {
+    fn default() -> Self {
+        Self::new(WIDTH, HEIGHT)
+    }
+}
+
+impl SheetSize {
+    pub const fn new(width: f64, height: f64) -> Self {
+        Self { width, height }
+    }
+
+    /// Within the bounds, and within the screen's height when known.
+    fn clamped(self, work_height: Option<f64>) -> Self {
+        let tallest = tallest(work_height);
+        let fine = |n: f64, fallback: f64| if n.is_finite() { n } else { fallback };
+        Self::new(
+            fine(self.width, WIDTH).clamp(MIN_WIDTH, MAX_WIDTH).round(),
+            fine(self.height, HEIGHT).clamp(MIN_HEIGHT, tallest).round(),
+        )
+    }
+
+    fn load(home: &std::path::Path) -> Self {
+        std::fs::read_to_string(home.join(SIZE_FILE))
+            .map(|text| Self::parse(&text))
+            .unwrap_or_default()
+    }
+
+    fn save(&self, home: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(
+            home.join(SIZE_FILE),
+            format!("{} {}\n", self.width, self.height),
+        )
+    }
+
+    /// "width height"; anything else is the usual size.
+    fn parse(text: &str) -> Self {
+        let numbers: Vec<f64> = text
+            .split_whitespace()
+            .filter_map(|n| n.parse().ok())
+            .filter(|n: &f64| n.is_finite())
+            .collect();
+        match numbers[..] {
+            [width, height] => Self::new(width, height).clamped(None),
+            _ => Self::default(),
+        }
+    }
+}
+
+/// The tallest the sheet may be on a screen this high.
+fn tallest(work_height: Option<f64>) -> f64 {
+    work_height
+        .map(|work| (work - SCREEN_MARGIN).max(MIN_HEIGHT))
+        .unwrap_or(f64::MAX)
+}
+
+/// The height for text that needs `wanted`: no less than the smallest
+/// sheet, no more than the user's height or the screen.
+fn fit_height(wanted: f64, chosen: f64, work_height: Option<f64>) -> f64 {
+    let most = chosen.min(tallest(work_height)).max(MIN_HEIGHT);
+    let wanted = if wanted.is_finite() { wanted } else { most };
+    wanted.clamp(MIN_HEIGHT, most).round()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,5 +514,41 @@ mod tests {
         assert!(!openable("https://example.com/ --flag"));
         assert!(!openable("ftp://example.com"));
         assert!(!openable(&format!("https://{}", "a".repeat(3000))));
+    }
+
+    #[test]
+    fn the_sheet_is_as_tall_as_its_text_needs() {
+        // A short answer opens short, a long one stops at the chosen height.
+        assert_eq!(fit_height(320.4, 600.0, Some(1040.0)), 320.0);
+        assert_eq!(fit_height(5000.0, 600.0, Some(1040.0)), 600.0);
+        assert_eq!(fit_height(40.0, 600.0, Some(1040.0)), MIN_HEIGHT);
+        // A small screen limits it, whatever was chosen.
+        assert_eq!(
+            fit_height(5000.0, 900.0, Some(700.0)),
+            700.0 - SCREEN_MARGIN
+        );
+        assert_eq!(fit_height(f64::NAN, 600.0, None), 600.0);
+    }
+
+    #[test]
+    fn a_chosen_size_stays_in_bounds() {
+        let size = SheetSize::new(100.0, 9000.0).clamped(Some(1000.0));
+        assert_eq!(size, SheetSize::new(MIN_WIDTH, 1000.0 - SCREEN_MARGIN));
+        let size = SheetSize::new(f64::INFINITY, 400.4).clamped(None);
+        assert_eq!(size, SheetSize::new(WIDTH, 400.0));
+    }
+
+    #[test]
+    fn the_size_is_remembered() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(SheetSize::load(home.path()), SheetSize::default());
+        SheetSize::new(620.0, 800.0).save(home.path()).unwrap();
+        assert_eq!(SheetSize::load(home.path()), SheetSize::new(620.0, 800.0));
+        std::fs::write(home.path().join(SIZE_FILE), "wide tall").unwrap();
+        assert_eq!(SheetSize::load(home.path()), SheetSize::default());
+        assert_eq!(
+            SheetSize::parse("10 10"),
+            SheetSize::new(MIN_WIDTH, MIN_HEIGHT)
+        );
     }
 }

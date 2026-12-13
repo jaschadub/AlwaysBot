@@ -34,7 +34,7 @@ What it shows while you talk:
 | Gestures, moving mouth | It is speaking |
 | Three bouncing dots, a tap on its chin | It is working on an answer |
 | A card over its head | A short answer: the weather, a time, a date, a coin flip. Click it to open the chat. |
-| The **Info Sheet**, a page unrolling beside it | A long answer, formatted. Pin it on top 📌, copy it, or save it to your notes; ✕ or Esc rolls it up. Turn it off with "Info Sheet for long answers" in Settings (`info_sheet = false`). |
+| The **Info Sheet**, a page unrolling beside it | A long answer, formatted, with code in colors and a Copy button on each code block. It opens as tall as the answer needs; drag its corner to resize it. Pin it in front 📌 (see [Wayland](wayland.md) for what pinning does there), copy it, or save it to your notes; ✕ or Esc rolls it up. Turn it off with "Info Sheet for long answers" in Settings (`info_sheet = false`). |
 | A card with a key: **Yes, once**, **Always**, **No**, **Never** | A tool wants to run and asks first ([Permissions](permissions.md)). The pet stays put until you answer. |
 | An envelope | A reminder, or a reply you have not seen yet. Click it, or press the talk key, to open it. |
 | Headphones | The microphone is off |

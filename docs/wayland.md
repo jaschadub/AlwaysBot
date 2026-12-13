@@ -29,18 +29,32 @@ window menu (Alt+Space) has "Always on Top"; KDE has window rules under
 System Settings; Sway has `for_window [app_id="alwaysbot-desktop"] floating enable, sticky enable`.
 
 **The Info Sheet.** Long answers open in a window of their own titled
-"Info Sheet". The window has a fixed size, which most tiling desktops
-(Hyprland among them) take as a sign to float it rather than tile it. If
-yours tiles it anyway, or to drop its border and shadow, on Hyprland 0.53
-or newer:
+"Info Sheet". It opens only as tall as its text needs and grows while the
+answer comes in; drag its bottom right corner to resize it (double-click
+the corner for the usual size). The width you drag to is kept for every
+sheet, and the height becomes the most a sheet takes. The app always sets
+the window's size itself, which most tiling desktops (Hyprland among them)
+take as a sign to float it rather than tile it. If yours tiles it anyway,
+or to drop its border and shadow, on Hyprland 0.53 or newer:
 
 ```ini
-windowrule = float on, size 440 560, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Info Sheet)$
+windowrule = float on, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Info Sheet)$
 ```
 
 Up to 0.52, `windowrulev2 = float, class:^(alwaysbot-desktop)$, title:^(Info Sheet)$`
-and the same for `size 440 560`, `noblur`, `noshadow` and `noborder`. Wayland
-does not let the app place it, so the desktop decides where it opens.
+and the same for `noblur`, `noshadow` and `noborder`. Leave out a `size`
+rule: the sheet sizes itself. Wayland does not let the app place it, so the
+desktop decides where it opens.
+
+The 📌 button pins the sheet. On Hyprland and Sway, AlwaysBot asks the
+desktop to pin it, which keeps it in front of other windows and on every
+workspace. Other Wayland desktops do not let an app keep a window in
+front, so the button is hidden there; GNOME's window menu (Alt+Space) has
+"Always on Top". On X11 and a Mac it keeps the sheet in front.
+
+Copy buttons put text on the clipboard through the window itself, and
+where that is blocked through `wl-copy` (Wayland) or `xclip` (X11), so
+install `wl-clipboard` if copying fails.
 
 **The hotkey.** Wayland does not let an app register a global hotkey, so
 `voice.hotkey` and `voice.selection_hotkey` are not active there. Bind a key in the desktop instead. On
