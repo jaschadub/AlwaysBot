@@ -293,6 +293,14 @@ pub fn loose_permissions(paths: &Paths) -> Vec<Loose> {
         (paths.config(), 0o600),
         (paths.dnd(), 0o600),
         (paths.activity(), 0o600),
+        (paths.reminders(), 0o600),
+        (paths.standing_answers(), 0o600),
+        (paths.mic(), 0o600),
+        (paths.home.join("keys.env"), 0o600),
+        (paths.home.join("symbiont.log"), 0o600),
+        (paths.home.join("characters"), 0o700),
+        (paths.home.join("backups"), 0o700),
+        (symbiont_dir.clone(), 0o700),
     ];
     for database in [paths.memory(), paths.notes_index()] {
         for suffix in std::iter::once("").chain(private::SQLITE_SIDECARS) {
@@ -705,6 +713,7 @@ mod tests {
         for file in [
             paths.config(),
             paths.dnd(),
+            paths.reminders(),
             paths.memory(),
             paths.notes_index(),
             index_wal.clone(),
@@ -722,6 +731,7 @@ mod tests {
                 (paths.home.clone(), 0o755, 0o700),
                 (paths.config(), 0o644, 0o600),
                 (paths.dnd(), 0o644, 0o600),
+                (paths.reminders(), 0o644, 0o600),
                 (paths.memory(), 0o644, 0o600),
                 (paths.notes_index(), 0o644, 0o600),
                 (index_wal, 0o644, 0o600),
@@ -750,6 +760,12 @@ mod tests {
             .unwrap();
         drop(alwaysbot_core::Memory::open(&paths.memory()).unwrap());
         drop(alwaysbot_core::notes::index::NoteIndex::open(&paths.notes_index()).unwrap());
+        alwaysbot_core::reminders::Reminders::default()
+            .save(&paths.reminders())
+            .unwrap();
+        alwaysbot_core::mic::MicSwitch::default()
+            .save(&paths.mic())
+            .unwrap();
         assert_eq!(loose_permissions(&paths), []);
     }
 

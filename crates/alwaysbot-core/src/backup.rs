@@ -270,7 +270,7 @@ fn read_for_backup(home: &Path, relative: &str) -> Result<Vec<u8>, BackupError> 
 
 /// A path for a temporary file in `folder` that does not exist yet.
 fn tempfile_in(folder: &Path) -> Result<PathBuf, BackupError> {
-    std::fs::create_dir_all(folder)
+    crate::private::create_folder(folder)
         .map_err(io(format!("could not create {}", folder.display())))?;
     let stamp = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     Ok(folder.join(format!(".backup-{}-{stamp}.tmp", std::process::id())))
@@ -301,7 +301,7 @@ pub fn create(paths: &Paths, out: &Path, options: Options) -> Result<Made, Backu
     }
     let (files, secrets_left_out) = contents(paths, options)?;
     if let Some(parent) = out.parent().filter(|p| !p.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)
+        crate::private::create_folder(parent)
             .map_err(io(format!("could not create {}", parent.display())))?;
     }
     let mut open = std::fs::OpenOptions::new();
@@ -576,7 +576,7 @@ pub fn restore(paths: &Paths, archive: &Path, safety: &Path) -> Result<Restored,
     for (relative, bytes) in &unpacked {
         let target = paths.home.join(relative);
         let folder = target.parent().unwrap_or(&paths.home);
-        std::fs::create_dir_all(folder)
+        crate::private::create_folder(folder)
             .map_err(io(format!("could not create {}", folder.display())))?;
         let temp = tempfile_in(folder)?;
         let mut open = std::fs::OpenOptions::new();

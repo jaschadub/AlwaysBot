@@ -207,7 +207,7 @@ fn choose_pack(paths: &Paths, config: &mut Config, id: &str) -> Result<()> {
 /// Prints the folder for the user's own packs, making it first.
 pub fn folder(paths: &Paths) -> Result<()> {
     let folder = character::user_folder(paths);
-    std::fs::create_dir_all(&folder)?;
+    alwaysbot_core::private::create_folder(&folder)?;
     println!("{}", folder.display());
     Ok(())
 }

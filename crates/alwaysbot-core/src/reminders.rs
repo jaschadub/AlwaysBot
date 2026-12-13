@@ -94,12 +94,10 @@ impl Reminders {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         let partial = path.with_extension("json.partial");
-        std::fs::write(&partial, text)?;
+        // Reminders hold what the user said; only they may read them.
+        crate::private::write(&partial, text)?;
         std::fs::rename(&partial, path)
     }
 

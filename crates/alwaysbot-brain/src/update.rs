@@ -251,8 +251,7 @@ pub async fn download_and_verify(
         .ok_or_else(|| format!("SHA256SUMS does not list {}", asset.name))?
         .to_string();
 
-    tokio::fs::create_dir_all(folder)
-        .await
+    alwaysbot_core::private::create_folder(folder)
         .map_err(|e| format!("could not create {}: {e}", folder.display()))?;
     let file = folder.join(&asset.name);
     let part = folder.join(format!("{}.part", asset.name));
