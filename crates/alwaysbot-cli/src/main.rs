@@ -26,6 +26,7 @@ mod tools;
 mod trust;
 mod update;
 mod voice;
+mod wakebench;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -403,6 +404,26 @@ enum WakeAction {
         /// How many recordings to take
         #[arg(long, default_value_t = 5)]
         recordings: usize,
+    },
+    /// Record a wake word test set with your voice, room and microphone
+    Record {
+        /// Folder for the set; `wake-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// Minutes of room sound without the wake phrase
+        #[arg(long, default_value_t = 10.0)]
+        minutes: f32,
+    },
+    /// Compare the wake word as AlwaysBot used rustpotter before with
+    /// rustpotter-ng now, on a test set: wakes, false wakes, first words, CPU
+    Bench {
+        /// Folder of the test set; `wake-bench` in AlwaysBot's folder by default
+        dir: Option<PathBuf>,
+        /// Also write the results as a Markdown table to this file
+        #[arg(long)]
+        report: Option<PathBuf>,
+        /// List every false wake and what was heard for each request
+        #[arg(long)]
+        verbose: bool,
     },
 }
 
@@ -1854,9 +1875,27 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             let brain = alwaysbot_brain::build(&config.brain);
             voice::listen(&paths, &config, brain.as_ref(), &memory).await?;
         }
-        Command::Wake {
-            action: WakeAction::Train { recordings },
-        } => voice::train_wake_word(&paths, &config, recordings)?,
+        Command::Wake { action } => match action {
+            WakeAction::Train { recordings } => {
+                voice::train_wake_word(&paths, &config, recordings)?
+            }
+            WakeAction::Record { dir, minutes } => wakebench::record(
+                &config,
+                &dir.unwrap_or_else(|| paths.home.join("wake-bench")),
+                minutes,
+            )?,
+            WakeAction::Bench {
+                dir,
+                report,
+                verbose,
+            } => wakebench::run(
+                &paths,
+                &config,
+                &dir.unwrap_or_else(|| paths.home.join("wake-bench")),
+                report.as_deref(),
+                verbose,
+            )?,
+        },
         Command::EchoTest => echotest::run(&paths, &config)?,
         Command::MicTest { wait } => voice::mic_test(&paths, &config, wait)?,
         Command::HearingBench { action } => match action {

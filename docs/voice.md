@@ -5,7 +5,7 @@ loud. After each answer it keeps listening for a few seconds, so you can
 reply without the wake word, and you can talk over it at any time.
 
 All of the voice runs on your computer:
-[rustpotter](https://github.com/GiviMAD/rustpotter) for the wake word,
+[rustpotter-ng](https://github.com/jaschadub/rustpotter-ng) for the wake word,
 [whisper.cpp](https://github.com/ggerganov/whisper.cpp) for speech
 recognition, WebRTC's echo canceler, and
 [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) or
@@ -28,7 +28,8 @@ Voice comes in steps, and each works without the ones after it:
 - **Download speech recognition** fetches the Whisper model.
 - **Download a voice** fetches a Piper voice. It shows once the `piper`
   program is installed; until then Settings shows the install command.
-- **Teach it "hey <name>"** records you three times.
+- **Teach it "hey <name>"** records you five times and picks how strict
+  to be from those recordings.
 
 Each takes effect at once. `alwaysbot doctor` and the Voice tab show what
 works and what is missing.
@@ -56,6 +57,8 @@ works and what is missing.
    ```sh
    alwaysbot wake train
    ```
+   It records you five times, then sets `wake_threshold` from how alike
+   the takes are.
 
 Then press the microphone button on the face, Ctrl+L in the terminal face,
 or a key bound to `alwaysbot-desktop --talk` (the way to go on
@@ -242,9 +245,30 @@ Under `[voice]`, or on the Voice tab:
 |---|---|
 | `silence_seconds` (0.8) | "Pause before it answers": how long a pause ends what you say. If you trail off ("remind me to call my…"), it waits a bit longer. |
 | `quick_finish` (off) | "Answer quickly when a request is clearly done": a little faster, but a pause between sentences may cut you off |
-| `wake_threshold` | Raise it if the bot wakes by accident |
+| `wake_threshold` | Set when you teach the wake word. Raise it if the bot wakes by accident, lower it if it misses you |
+| `check_wake_word` (on) | "Make sure it heard its name": each wake is checked with speech recognition first, which stops most false wakes from TV and talk. Turn it off only if the bot often misses you |
 | `speech_level` | Lower it if the bot does not hear you |
 | `words` | "Names and words it should know", such as `["Hyprland", "Priya"]`, so they are spelled right |
+
+### How the wake word works
+
+The wake word only listens while someone is talking, so a quiet room costs
+almost nothing. When it hears something like "hey <name>", speech
+recognition checks the bot's name is really in it before the bot wakes
+(it wakes anyway if the check takes longer than 2.5 seconds). Whatever you
+said right after the wake word is kept, so "hey <name>, what time is it"
+works without a pause. A better Whisper model (below) also makes the check
+better.
+
+To measure the wake word with your own voice, room and microphone:
+
+```sh
+alwaysbot wake record      # guided, about 15 minutes
+alwaysbot wake bench       # wakes, false wakes, first words kept, CPU
+```
+
+`wake bench` compares the wake word as it used to work with how it works
+now, and `--report file.md` saves the table.
 
 ### Which model
 

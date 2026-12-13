@@ -12,8 +12,8 @@ repository.workspace = true
 default = ["devices", "wake-rustpotter", "stt-whisper", "echo-cancel"]
 # Microphone capture and speaker playback.
 devices = ["dep:cpal", "dep:gag"]
-# Wake word detection with rustpotter.
-wake-rustpotter = ["dep:rustpotter"]
+# Wake word detection with rustpotter-ng.
+wake-rustpotter = ["dep:rustpotter-ng"]
 # Echo cancellation (WebRTC AEC3, pure Rust), so the user can talk over
 # the bot on speakers.
 echo-cancel = ["dep:sonora"]
@@ -25,8 +25,9 @@ alwaysbot-core = { path = "../alwaysbot-core" }
 cpal = { version = "0.15", optional = true }
 # Keeps the audio libraries' own chatter off the terminal.
 gag = { version = "1", optional = true }
-# Comes from vendor/rustpotter (see the patch in the workspace Cargo.toml).
-rustpotter = { version = "3", optional = true, default-features = false }
+# The wake word engine (github.com/jaschadub/rustpotter-ng), pinned to a
+# commit so builds are repeatable.
+rustpotter-ng = { git = "https://github.com/jaschadub/rustpotter-ng", rev = "3fea3eeea37dd23e65e2c67c4c97d74bcc8ff4a4", optional = true, default-features = false }
 reqwest = { workspace = true, features = ["blocking"] }
 serde.workspace = true
 serde_json.workspace = true

@@ -1030,6 +1030,11 @@ pub struct VoiceConfig {
     /// bot. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub stricter_wake_during_media: bool,
+    /// When the wake word is heard, speech recognition listens to it again
+    /// and the bot wakes only if it hears its name, so sounds that merely
+    /// resemble the wake word do not wake it. Left out of the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub check_wake_word: bool,
     /// Players never counted as music or video, matched against the
     /// program's name, such as "firefox".
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1101,6 +1106,7 @@ impl Default for VoiceConfig {
             call_ignore: Vec::new(),
             quiet_during_video: true,
             stricter_wake_during_media: true,
+            check_wake_word: true,
             media_ignore: Vec::new(),
             pause_music_on_wake: true,
             now_playing: true,

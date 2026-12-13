@@ -64,6 +64,7 @@
     "mute_during_calls",
     "quiet_during_video",
     "stricter_wake_during_media",
+    "check_wake_word",
     "pause_music_on_wake",
     "now_playing",
     "share_now_playing",
@@ -311,7 +312,7 @@
       : `Teach it “${setup.wake_phrase}”`;
     byId("teach_wake_hint").textContent = setup.wake_saved
       ? "A wake word is saved. Teach it again after renaming the bot or if it often misses you."
-      : `Say “${setup.wake_phrase}” three times, the way you normally would, and the bot ` +
+      : `Say “${setup.wake_phrase}” five times, the way you normally would, and the bot ` +
         "wakes to your voice without a button.";
   }
 
@@ -369,9 +370,10 @@
     invoke("voice_download_stop").catch(() => {});
   });
 
-  // Teaching the wake word: three recordings in a row on the microphone
-  // test's meter, then Rust builds it and the bot starts using it.
-  const wake = { running: false, taken: 0, needed: 3 };
+  // Teaching the wake word: five recordings in a row on the microphone
+  // test's meter, then Rust builds it, picks its strictness from the
+  // recordings and the bot starts using it.
+  const wake = { running: false, taken: 0, needed: 5 };
   const teach = byId("teach_wake");
   const teachHint = byId("teach_wake_hint");
 
@@ -412,7 +414,21 @@
       }
     } else if (outcome.kind === "wake_saved") {
       wake.running = false;
-      refreshVoice().then(() => wakeEnd(`Saved. Say “${outcome.phrase}” and the bot listens.`));
+      // The strictness was picked from the recordings and saved; show it
+      // so saving the settings keeps it.
+      threshold.value = outcome.threshold;
+      threshold.dispatchEvent(new Event("input"));
+      const note = outcome.clear
+        ? ""
+        : " Your takes sounded close to other sounds, so it may wake by accident; " +
+          "teaching it again in a quieter spot usually helps.";
+      refreshVoice().then(() =>
+        wakeEnd(
+          `Saved, with strictness ${outcome.threshold.toFixed(2)}. Say “${outcome.phrase}” ` +
+            `and the bot listens.${note}`,
+          !outcome.clear,
+        ),
+      );
     } else if (outcome.kind === "nothing") {
       // Try the same recording again rather than give up.
       teachHint.textContent = `Nothing heard. ${outcome.advice} Say it again…`;

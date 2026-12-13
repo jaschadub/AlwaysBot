@@ -38,9 +38,9 @@ cargo test --locked --workspace
 ```
 
 CI runs the same three. Build with `--locked` so the versions in
-`Cargo.lock` are the ones tested. The wake word engine, rustpotter, is built
-from `vendor/rustpotter` with a few changes listed in
-`vendor/rustpotter/ALWAYSBOT.md`.
+`Cargo.lock` are the ones tested. The wake word engine,
+[rustpotter-ng](https://github.com/jaschadub/rustpotter-ng), comes from its
+own repository, pinned to a commit in `crates/alwaysbot-audio/Cargo.toml`.
 
 Once a week, and on demand from the Actions tab, a separate workflow runs
 `cargo audit` against `Cargo.lock`. Run it locally with
