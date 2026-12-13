@@ -1343,7 +1343,9 @@
 
   let wasComposing = false;
   input.addEventListener("input", () => {
-    const composing = input.value.length > 0;
+    // Writing to the bot makes it look up and listen; a chat command being
+    // typed ("/" and the start of one) is not a message to it, so it does not.
+    const composing = input.value.trim() !== "" && !input.value.startsWith("/");
     if (composing !== wasComposing) {
       wasComposing = composing;
       call("composing", { on: composing });
