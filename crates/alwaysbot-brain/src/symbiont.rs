@@ -100,7 +100,7 @@ impl SymbiontBrain {
         }
     }
 
-    async fn call(&self, request: &BrainRequest) -> Result<(String, bool), BrainError> {
+    async fn call(&self, request: &BrainRequest) -> Result<Called, BrainError> {
         let token = match &self.project {
             Some(dir) => symbiont_env::lookup_in(dir, &self.token_env, &self.token_env),
             None => std::env::var(&self.token_env)
@@ -161,15 +161,36 @@ impl SymbiontBrain {
 
         self.record_tools(&body);
         match body["response"].as_str() {
-            Some(reply) if !reply.trim().is_empty() => {
-                Ok((reply.to_string(), looked_up(&body["tool_runs"])))
-            }
+            Some(reply) if !reply.trim().is_empty() => Ok(Called {
+                text: reply.to_string(),
+                looked_up: looked_up(&body["tool_runs"]),
+                ran: ran_tools(&body),
+            }),
             _ => Err(BrainError::failed(
                 NAME,
                 "the runtime returned no response text",
             )),
         }
     }
+}
+
+/// What the runtime answered: the reply, whether it looked something up on
+/// the web, and the tools that really ran.
+struct Called {
+    text: String,
+    looked_up: bool,
+    ran: Vec<String>,
+}
+
+/// The tools that really ran for a reply (refused calls left out).
+fn ran_tools(body: &Value) -> Vec<String> {
+    tool_runs(body)
+        .into_iter()
+        .filter_map(|run| match run {
+            ToolRun::Ran(tool) => Some(tool),
+            ToolRun::Refused(_) => None,
+        })
+        .collect()
 }
 
 /// One entry of a reply's `tool_runs`.
@@ -233,7 +254,7 @@ fn looked_up(tool_runs: &Value) -> bool {
 }
 
 impl SymbiontBrain {
-    async fn timed(&self, request: &BrainRequest) -> Result<(String, bool), BrainError> {
+    async fn timed(&self, request: &BrainRequest) -> Result<Called, BrainError> {
         tokio::time::timeout(self.timeout, self.call(request))
             .await
             .map_err(|_| BrainError::Timeout {
@@ -254,7 +275,7 @@ impl Brain for SymbiontBrain {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<String, BrainError> {
-        let (reply, _) = self.timed(request).await?;
+        let reply = self.timed(request).await?.text;
         let _ = sink.send(reply.clone());
         Ok(reply)
     }
@@ -264,7 +285,11 @@ impl Brain for SymbiontBrain {
         request: &BrainRequest,
         sink: &UnboundedSender<String>,
     ) -> Result<Answer, BrainError> {
-        let (text, looked_up) = self.timed(request).await?;
+        let Called {
+            text,
+            looked_up,
+            ran,
+        } = self.timed(request).await?;
         let _ = sink.send(text.clone());
         Ok(Answer {
             text,
@@ -274,6 +299,7 @@ impl Brain for SymbiontBrain {
                 question_only: false,
                 looked_up,
                 asides: Vec::new(),
+                tools_ran: Some(ran),
             },
         })
     }

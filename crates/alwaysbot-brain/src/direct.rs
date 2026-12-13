@@ -40,6 +40,9 @@ pub struct DirectBrain {
     api_key: Option<String>,
     temperature: f32,
     timeout: Duration,
+    /// Whether whatever answers may have tools of its own: unknown for an
+    /// agent or a server, none for a plain model.
+    may_use_tools: bool,
 }
 
 impl DirectBrain {
@@ -52,7 +55,16 @@ impl DirectBrain {
             api_key: api_key(&config.api_key_env),
             temperature: config.temperature,
             timeout,
+            may_use_tools: true,
         }
+    }
+
+    /// A plain model that AlwaysBot hands no tools, so it looks nothing up
+    /// and every value in its answer comes from what it was told or from
+    /// its training.
+    pub fn plain_model(mut self) -> Self {
+        self.may_use_tools = false;
+        self
     }
 
     /// The same brain under another name, for errors and answer labels,
@@ -278,6 +290,10 @@ fn delta_text(line: &str) -> Option<String> {
 impl Brain for DirectBrain {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    fn may_use_tools(&self) -> bool {
+        self.may_use_tools
     }
 
     async fn reply(

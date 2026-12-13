@@ -163,6 +163,10 @@ pub struct Origin {
     /// a page it opened), so words of it left this computer even when the
     /// brain itself runs here.
     pub looked_up: bool,
+    /// The tools that really ran for this reply, when the brain says;
+    /// `None` when it does not (a coding agent, an agent server). A plain
+    /// model with no tools gives an empty list.
+    pub tools_ran: Option<Vec<String>>,
 }
 
 impl Origin {
@@ -212,6 +216,12 @@ pub trait Brain: Send + Sync {
         Reach::Cloud
     }
 
+    /// Whether the brain may run tools of its own. One that cannot (a
+    /// plain model) is known to have run none.
+    fn may_use_tools(&self) -> bool {
+        true
+    }
+
     /// Produces a reply. Text is sent to `sink` as it arrives and the whole
     /// reply is returned at the end. A closed sink is not an error.
     async fn reply(
@@ -236,6 +246,7 @@ pub trait Brain: Send + Sync {
                 question_only: false,
                 asides: Vec::new(),
                 looked_up: false,
+                tools_ran: (!self.may_use_tools()).then(Vec::new),
             },
         })
     }
@@ -501,7 +512,7 @@ fn build_direct_elsewhere(config: &BrainConfig) -> Option<Box<dyn Brain>> {
                 return Some(server);
             }
             let standby = Box::new(Placed {
-                brain: Box::new(DirectBrain::new(&config.direct, timeout)),
+                brain: Box::new(DirectBrain::new(&config.direct, timeout).plain_model()),
                 reach: local_reach,
                 about: describe_model(&config.direct, "on the user's own computer"),
                 abilities: String::new(),
@@ -524,7 +535,7 @@ fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
             )
             .with_activity(Paths::discover().ok()),
         ),
-        BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout)),
+        BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout).plain_model()),
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.cli_agent(kind).expect("cli brain kind");
             Box::new(
@@ -632,6 +643,7 @@ mod tests {
             reach: Reach::ThisComputer,
             question_only: false,
             looked_up: false,
+            tools_ran: None,
             asides: Vec::new(),
         };
         assert!(!origin.left_this_computer());
