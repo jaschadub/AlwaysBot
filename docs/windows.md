@@ -16,7 +16,7 @@
 | Hotkey (`voice.hotkey`, default `ctrl+alt+space`) | Should work; untested |
 | Microphone, wake word, Whisper, echo canceling | Built in, untested on real hardware. Windows must allow desktop apps to use the microphone (Settings > Privacy & security > Microphone) |
 | Spoken replies | Piper or a speech server as on Linux; without them the bot speaks with Windows' own voice, so it talks out of the box |
-| Pet mode | Roams the screen's edges and floor; standing on other windows is not built yet |
+| Pet mode | Roams the screen's edges and floor; standing on other windows is not built yet. Big stunts wait for an idle desktop, as on Linux: Windows tells how long since the last key press or pointer move, never which key |
 | Symbiont tools, `alwaysbot symbiont up` | Not available: Symbiont confines tools with Linux kernel features (Landlock), so Settings and the welcome window do not offer the Symbiont brain, as on a Mac. Use a local model (Ollama), an API key or a coding agent |
 | Not on Windows yet | Muting during calls, noticing music, now-playing controls, start at login, clipboard help, screenshot questions, notifications, selected text, the pet on another display, the pet sweating under load; each says so when asked |
 | Signed download | Not yet. The test installer is unsigned (see below) |

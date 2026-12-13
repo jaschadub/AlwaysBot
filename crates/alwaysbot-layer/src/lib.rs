@@ -6,6 +6,8 @@
 //! - macOS: where the other windows on the screen are ([`macos::windows`])
 //!   and the pointer ([`macos::pointer`]), and which programs record from a
 //!   microphone ([`macos::recording`]).
+//! - Windows: how long since the last key press or pointer move
+//!   ([`windows::seconds_since_input`]).
 
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -14,3 +16,6 @@ pub use wayland::*;
 
 #[cfg(target_os = "macos")]
 pub mod macos;
+
+#[cfg(windows)]
+pub mod windows;
