@@ -127,22 +127,31 @@ enabled = false         # give the brief by itself; off by default, it reads cal
 time = "08:00"          # this computer's clock, 24 hours
 days = ["mon", "tue", "wed", "thu", "fri"]   # mon to sun
 location = ""           # place for the weather; empty uses [bot] location
+calendar_from = ""      # files, link or tool; empty: whichever is set up
+calendar_files = ""     # an .ics file or folder of them, such as "~/.calendars"
+mail_from = ""          # folder, notmuch, imap or tool; empty: whichever is set up
+mail_folder = ""        # a Maildir, such as "~/Mail/INBOX"
+notmuch_query = ""      # empty: "tag:inbox and tag:unread"
+imap_server = ""        # such as "imap.fastmail.com", or "127.0.0.1:1143" for a bridge
+imap_user = ""
+imap_folder = ""        # empty: INBOX
 calendar_tool = ""      # a turned-on MCP tool listing today's events, such as "mcp_calendar_today"
 calendar_arguments = "" # fixed arguments for it: one JSON object, or empty
 mail_tool = ""          # a turned-on MCP tool listing unread mail, such as "mcp_mailspring_list_unread"
 mail_arguments = ""     # fixed arguments for it: one JSON object, or empty
 
 [brief.sources]         # each part can be turned off
-calendar = true         # today's events, from calendar_tool
+calendar = true         # today's events
 weather = true          # contacts api.open-meteo.com with the place
 reminders = true        # reminders, alarms and timers due today
-mail = true             # unread count and the newest senders, from mail_tool
+mail = true             # unread count and the newest senders
 ```
 
-The tools are ones turned on with `alwaysbot mcp enable` (see [Programs on
-your computer, through MCP](tools.md#programs-on-your-computer-through-mcp));
-the brief calls them itself, on this computer, read only and with a time
-limit. An empty tool leaves that part out.
+A private calendar link and the IMAP password live in `keys.env`
+(`ALWAYSBOT_CALENDAR_LINK`, `ALWAYSBOT_IMAP_PASSWORD`), set from the
+settings window. The tools are ones turned on with `alwaysbot mcp enable`
+(see [Programs on your computer, through
+MCP](tools.md#programs-on-your-computer-through-mcp)).
 
 The section is left out of the file while it has these defaults. The
 sources apply to "brief me" and `alwaysbot brief` too. See

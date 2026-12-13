@@ -12,9 +12,7 @@ subjects of the newest unread messages. Links and details are only shown,
 never read out.
 
 It is off until you turn it on, because it reads your calendar and mail.
-Calendar and mail come from programs on this computer that you connect
-yourself (see below); without them the brief has the weather and your
-reminders.
+Without them the brief has the weather and your reminders.
 
 ## Turning it on
 
@@ -28,9 +26,17 @@ enabled = true
 time = "08:00"                                  # this computer's clock, 24 hours
 days = ["mon", "tue", "wed", "thu", "fri"]      # mon to sun
 location = ""                                   # empty: "Where you are" ([bot] location)
-calendar_tool = ""                              # such as "mcp_calendar_today"; empty: none
-calendar_arguments = ""                         # fixed arguments, one JSON object; empty: none
-mail_tool = ""                                  # such as "mcp_mailspring_list_unread"
+calendar_from = ""                              # files, link or tool; empty: whichever is set up
+calendar_files = ""                             # such as "~/.calendars"
+mail_from = ""                                  # folder, notmuch, imap or tool; empty: whichever is set up
+mail_folder = ""                                # such as "~/Mail/INBOX"
+notmuch_query = ""                              # empty: "tag:inbox and tag:unread"
+imap_server = ""                                # such as "imap.fastmail.com" (port 993)
+imap_user = ""
+imap_folder = ""                                # empty: INBOX
+calendar_tool = ""                              # MCP: such as "mcp_calendar_today"
+calendar_arguments = ""                         # fixed arguments, one JSON object
+mail_tool = ""                                  # MCP: such as "mcp_mailspring_list_unread"
 mail_arguments = ""
 
 [brief.sources]
@@ -72,10 +78,10 @@ alwaysbot brief --next   # when the next one comes by itself
 
 | Part | From | What leaves this computer |
 |---|---|---|
-| Calendar | a tool of a program on this computer, through MCP (`calendar_tool`) | nothing from AlwaysBot; the program itself may sync with its own service |
+| Calendar | .ics files on this computer, a private link, or an MCP tool | files and tools: nothing; a link: a download from your calendar service |
 | Weather | [Open-Meteo](https://open-meteo.com), for `location` | the place name (or coordinates), to `geocoding-api.open-meteo.com` and `api.open-meteo.com` |
 | Reminders | AlwaysBot's own reminders, alarms and timers due today | nothing |
-| Mail | a tool of a program on this computer, through MCP (`mail_tool`) | nothing from AlwaysBot; the program itself may sync with its own service |
+| Mail | a mail folder on this computer, notmuch, IMAP (read only), or an MCP tool | folder, notmuch and tools: nothing; IMAP: a login to your mail server |
 
 **No model sees any of it.** The brief is put together on this computer
 from fixed sentences, so it works with no brain running at all, and your
@@ -83,8 +89,35 @@ calendar and mail never reach a model, local or cloud.
 
 ### Calendar and mail
 
-Calendar and mail come from programs on this computer that offer an
-[MCP](https://modelcontextprotocol.io/) server, such as a mail app. Set
+In the settings window (**Bot** tab, **Morning brief**), pick **Calendar
+from** and **Mail from**. Calendars and mail folders already on this
+computer are listed under "Found on this computer"; click one to use it.
+**Test** reads both right away and says what it found.
+
+| Source | What to give | Notes |
+|---|---|---|
+| Calendar files | an .ics file, or a folder of them | vdirsyncer and khal folders (one folder per calendar), Evolution's local calendar, exports |
+| Private link | the secret iCal address from your calendar's settings | Google, Outlook, Proton, Fastmail, iCloud, Nextcloud; `webcal://` works too |
+| Mail folder | a Maildir, or the folder holding its INBOX | as mbsync, offlineimap or getmail keep it for neomutt, mutt or aerc |
+| notmuch | nothing, or a query | runs `notmuch count` and `notmuch search`; default `tag:inbox and tag:unread` |
+| IMAP | server, user name, app password | read only (EXAMINE and BODY.PEEK): nothing is marked as read; TLS on port 993, or plain on this computer for a mail bridge |
+
+Files and notmuch need no password and no network. The private link and
+the IMAP password are kept in `keys.env` in AlwaysBot's folder (readable
+only by you), never in `config.toml`, never shown again and left out of
+[backups](backup.md); they can also come from the
+environment as `ALWAYSBOT_CALENDAR_LINK` and `ALWAYSBOT_IMAP_PASSWORD`.
+Repeating events follow their own rules, exceptions and time zones
+(Windows zone names included), so an event made in another zone shows at
+your local time.
+
+From the command line, `alwaysbot brief --find` lists what is on this
+computer.
+
+#### Advanced: a tool through MCP
+
+Calendar and mail can also come from programs on this computer that offer
+an [MCP](https://modelcontextprotocol.io/) server, such as a mail app. Set
 one up as in [Programs on your computer, through
 MCP](tools.md#programs-on-your-computer-through-mcp), then name its tool
 for the brief:
@@ -99,8 +132,8 @@ alwaysbot mcp list                           # the names of the tools turned on
 This works without Symbiont, also on a Mac: the brief needs only what
 `mcp enable` records in `bridge.json`, not a Symbiont project.
 
-Then put the name in the settings window (**Bot** tab, **Calendar tool**
-and **Mail tool**) or in `calendar_tool` and `mail_tool` under `[brief]`.
+Then pick "A tool of a program on this computer" and put the name in the
+settings window (**Calendar tool** and **Mail tool**) or in `calendar_tool` and `mail_tool` under `[brief]`.
 If the tool needs arguments, give them once as a JSON object in
 `calendar_arguments` or `mail_arguments` (such as `{"days": 1}` or
 `{"folder": "INBOX", "limit": 20}`); they are checked against the tool's
@@ -170,12 +203,10 @@ entirely on this computer, untick **Weather** in the settings or set
 
 ### When a part is missing
 
-A part that is not set up (no calendar or mail tool named, a tool that is
-not turned on or looks like it may change things, no place for the
-weather) is left out, and the brief says once, in the chat, how to set it
-up. A calendar or mail program that cannot be reached (not installed, not
-running, too slow, or answering with an error) is left out too, and the
-brief says that once as well. The sheet always says which parts could not
+A part that is not set up is left out, with one line pointing to the
+settings. One that cannot be read (a moved folder, a stale link, a refused
+password, a program that does not answer) is left out too, and the brief
+says so once in the chat. The sheet always says which parts could not
 be read. A part that fails on a given morning is left out of that brief
 only.
 
@@ -189,9 +220,10 @@ only.
   itself, "you asked for it" when you asked.
   - one for the brief: which parts were read (such as "calendar, weather,
     reminders, mail"), never what they said; labeled "this computer";
-  - one for each calendar or mail tool called: the tool's name and how it
-    was reached (started on this computer, or listening on this computer);
-    labeled "this computer";
+  - one for each calendar or mail source read: the folder, "notmuch", the
+    link's server name (never the link) or the IMAP server, or a tool's
+    name and how it was reached; labeled "this computer", or "cloud" for
+    a link or mail server elsewhere;
   - one when the place was sent to Open-Meteo for the weather, labeled
     "cloud".
 
@@ -199,6 +231,10 @@ only.
   not saved in the conversation or memory.
 
 ## Not tested yet
+
+Calendar files, mail folders, notmuch's answers, private links and IMAP
+were tested with made-up calendars and mailboxes and a stand-in IMAP
+server, not with real accounts, and not on a Mac.
 
 The scheduling, the words, the source handling and the envelope have
 tests. There was no calendar or mail app with an MCP server and no network

@@ -698,7 +698,8 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
             voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
             settings: Settings::from_config(&config)
                 .matched_to(&choices)
-                .with_permissions(&paths),
+                .with_permissions(&paths)
+                .with_brief_secrets(&paths.home),
             choices,
             notices,
         })
@@ -721,7 +722,9 @@ fn save_settings(
     let (paths, mut config) = load_config()?;
     let settings = match loaded {
         Some(loaded) => {
-            let current = Settings::from_config(&config).with_permissions(&paths);
+            let current = Settings::from_config(&config)
+                .with_permissions(&paths)
+                .with_brief_secrets(&paths.home);
             settings.edits_over(&loaded, &current)?
         }
         None => settings,
@@ -729,6 +732,7 @@ fn save_settings(
     let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
     settings.save_direct_key()?;
+    settings.save_brief_secrets(&paths.home)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
     settings::apply_autostart(settings.autostart)?;
     let new_character = before != (config.bot.character.clone(), config.bot.pet_size);
@@ -769,6 +773,65 @@ fn mic_test(link: State<'_, Link>) {
 async fn server_test(address: String) -> Result<settings::ServerFound, String> {
     let (_, config) = load_config()?;
     settings::test_server(&address, &config.brain.server.api_key_env).await
+}
+
+/// Calendars and mail already on this computer, for the settings window
+/// to offer.
+#[tauri::command]
+async fn brief_find() -> Result<Vec<alwaysbot_core::brief_find::Suggestion>, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let home = alwaysbot_core::agent_access::home_folder().ok_or("no home folder")?;
+        Ok(alwaysbot_core::brief_find::suggestions(
+            &home,
+            &|var| std::env::var(var).ok().filter(|v| !v.is_empty()),
+            &alwaysbot_core::brief_find::on_path,
+        ))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Reads calendar and mail as the settings window has them now, saved or
+/// not, and says what came of it. Nothing is saved; the reading is logged.
+#[tauri::command]
+async fn brief_test(settings: Settings) -> Result<Vec<String>, String> {
+    use alwaysbot_brain::brief::{try_sources, Live, Trial};
+    let (paths, mut config) = load_config()?;
+    settings.apply(&mut config)?;
+    let sources = Trial {
+        live: Live::new(&paths.home),
+        link: Some(settings.brief_calendar_link.clone()),
+        password: Some(settings.brief_imap_password.clone()),
+    };
+    let mut brief = config.brief.clone();
+    // Test both, even when one is unticked for the brief.
+    brief.sources.calendar = true;
+    brief.sources.mail = true;
+    let (lines, called) = try_sources(&brief, &sources, chrono::Local::now()).await;
+    for called in called {
+        let entry = alwaysbot_core::activity::Entry::new(
+            alwaysbot_core::activity::Kind::Brief,
+            format!("tested reading your {} from {}", called.part, called.how),
+        )
+        .allowed_by(alwaysbot_core::activity::AllowedBy::YouAsked)
+        .reach(called.reach);
+        alwaysbot_core::activity::record(&paths, entry);
+    }
+    Ok(lines)
+}
+
+/// Takes a saved private calendar link or mail password out of AlwaysBot's
+/// folder.
+#[tauri::command]
+fn brief_forget(which: String) -> Result<(), String> {
+    use alwaysbot_core::brief::{CALENDAR_LINK_VAR, IMAP_PASSWORD_VAR};
+    let var = match which.as_str() {
+        "link" => CALENDAR_LINK_VAR,
+        "password" => IMAP_PASSWORD_VAR,
+        _ => return Err(format!("'{which}' is not a saved secret")),
+    };
+    let (paths, _) = load_config()?;
+    alwaysbot_core::keys::remove(&paths.home, var).map_err(|e| e.to_string())
 }
 
 /// Ends the microphone test at once.
@@ -1699,6 +1762,9 @@ fn main() {
             wake_finish,
             preview_voice,
             server_test,
+            brief_find,
+            brief_test,
+            brief_forget,
             open_settings,
             setup_scan,
             setup_download,

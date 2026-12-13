@@ -73,23 +73,76 @@
             <label class="check"><input type="checkbox" data-day="sun" /> Sun</label>
           </div>
           <p class="hint">What goes in:</p>
-          <label class="check"><input id="brief_calendar" type="checkbox" /> Calendar (a tool of a program on this computer)</label>
+          <label class="check"><input id="brief_calendar" type="checkbox" /> Calendar</label>
           <label class="check"><input id="brief_weather" type="checkbox" /> Weather (the place goes to Open-Meteo, api.open-meteo.com)</label>
           <label class="check"><input id="brief_reminders" type="checkbox" /> Reminders, alarms and timers</label>
-          <label class="check"><input id="brief_mail" type="checkbox" /> Unread mail (a tool of a program on this computer)</label>
+          <label class="check"><input id="brief_mail" type="checkbox" /> Unread mail</label>
           <label for="brief_location">Place for the weather</label>
           <input id="brief_location" type="text" maxlength="100" placeholder="Empty: where you are (Privacy tab)" />
-          <label for="brief_calendar_tool">Calendar tool</label>
-          <input id="brief_calendar_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_calendar_today (empty: none)" />
-          <label for="brief_mail_tool">Mail tool</label>
-          <input id="brief_mail_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_mailspring_list_unread (empty: none)" />
+
+          <label for="brief_calendar_from">Calendar from</label>
+          <select id="brief_calendar_from">
+            <option value="">Whichever is set up below</option>
+            <option value="files">Calendar files on this computer (.ics, vdirsyncer, khal)</option>
+            <option value="link">A private calendar link (Google, Outlook, Proton, Fastmail…)</option>
+            <option value="tool">A tool of a program on this computer (MCP, advanced)</option>
+          </select>
+          <div id="brief_files_row" class="brief-source">
+            <label for="brief_calendar_files">Calendar file or folder</label>
+            <input id="brief_calendar_files" type="text" maxlength="1000" spellcheck="false" autocomplete="off" placeholder="Such as ~/.calendars" />
+          </div>
+          <div id="brief_link_row" class="brief-source">
+            <label for="brief_calendar_link">Private link</label>
+            <input id="brief_calendar_link" type="password" spellcheck="false" autocomplete="off" />
+            <p class="hint"><span id="brief_link_state"></span> <button id="brief_link_forget" type="button" class="link" hidden>Remove it</button></p>
+          </div>
+          <div id="brief_calendar_tool_row" class="brief-source">
+            <label for="brief_calendar_tool">Calendar tool</label>
+            <input id="brief_calendar_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_calendar_today" />
+          </div>
+
+          <label for="brief_mail_from">Mail from</label>
+          <select id="brief_mail_from">
+            <option value="">Whichever is set up below</option>
+            <option value="folder">A mail folder on this computer (Maildir: mbsync, offlineimap)</option>
+            <option value="notmuch">notmuch</option>
+            <option value="imap">A mail server, read only (IMAP)</option>
+            <option value="tool">A tool of a program on this computer (MCP, advanced)</option>
+          </select>
+          <div id="brief_folder_row" class="brief-source">
+            <label for="brief_mail_folder">Mail folder</label>
+            <input id="brief_mail_folder" type="text" maxlength="1000" spellcheck="false" autocomplete="off" placeholder="Such as ~/Mail/INBOX" />
+          </div>
+          <div id="brief_notmuch_row" class="brief-source">
+            <label for="brief_notmuch_query">Unread means</label>
+            <input id="brief_notmuch_query" type="text" maxlength="300" spellcheck="false" autocomplete="off" placeholder="tag:inbox and tag:unread" />
+          </div>
+          <div id="brief_imap_row" class="brief-source">
+            <label for="brief_imap_server">Mail server</label>
+            <input id="brief_imap_server" type="text" maxlength="260" spellcheck="false" autocomplete="off" placeholder="Such as imap.fastmail.com" />
+            <label for="brief_imap_user">User name</label>
+            <input id="brief_imap_user" type="text" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Usually your email address" />
+            <label for="brief_imap_password">App password</label>
+            <input id="brief_imap_password" type="password" spellcheck="false" autocomplete="off" />
+            <p class="hint"><span id="brief_password_state"></span> <button id="brief_password_forget" type="button" class="link" hidden>Remove it</button></p>
+            <label for="brief_imap_folder">Folder</label>
+            <input id="brief_imap_folder" type="text" maxlength="100" spellcheck="false" autocomplete="off" placeholder="INBOX" />
+          </div>
+          <div id="brief_mail_tool_row" class="brief-source">
+            <label for="brief_mail_tool">Mail tool</label>
+            <input id="brief_mail_tool" type="text" maxlength="64" spellcheck="false" autocomplete="off" placeholder="Such as mcp_mailspring_list_unread" />
+          </div>
+
+          <div id="brief_found" class="brief-found" hidden>
+            <p class="hint">Found on this computer:</p>
+            <div id="brief_found_list"></div>
+          </div>
+          <button id="brief_test" type="button" class="secondary">Test</button>
+          <p id="brief_tested" class="hint" role="status"></p>
           <p class="hint">
-            Calendar and mail come from programs on this computer that speak MCP: add one with
-            <code>alwaysbot mcp add</code>, turn on a tool that only reads with
-            <code>alwaysbot mcp enable</code>, and put its name here (<code>alwaysbot mcp list</code>
-            shows the names). The brief calls it itself, on this computer; nothing goes to a brain.
-            See "Programs on your computer, through MCP" in the tools guide. A part that is not set
-            up is left out and the brief says how once.
+            Read on this computer, only for the brief; no model sees it. Files and notmuch need no
+            password or network. A link or password is kept in AlwaysBot's folder, readable only
+            by you. The mail server is opened read only, so nothing is marked as read.
           </p>
         </fieldset>
       </section>

@@ -1,6 +1,6 @@
-//! Reads the morning brief's sources: the calendar and unread mail through
-//! tools of programs on this computer (MCP servers the user added with
-//! `alwaysbot mcp add` and whose tools they turned on), the weather from
+//! Reads the morning brief's sources: the calendar (.ics files on this
+//! computer, a private link, or an MCP tool), unread mail (a Maildir on
+//! this computer, notmuch, IMAP read only, or an MCP tool), the weather from
 //! Open-Meteo, and the reminders from their file. Nothing read here goes
 //! to a brain; the words are put together by
 //! `alwaysbot_core::brief::compose`.
@@ -14,11 +14,15 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::mcp;
-use alwaysbot_core::brief::{self, Called, Event, Found, Gathered, Got, Mail, Weather};
+use crate::{imap, mcp};
+use alwaysbot_core::brief::{
+    self, BriefConfig, CalendarFrom, Called, Event, Found, Gathered, Got, Mail, MailFrom, Weather,
+};
 use alwaysbot_core::config::Config;
-use alwaysbot_core::paths::Paths;
+use alwaysbot_core::paths::{expand_home, tilde, Paths};
+use alwaysbot_core::reach::Reach;
 use alwaysbot_core::reminders::Reminders;
+use alwaysbot_core::{ics, keys, maildir};
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde_json::Value;
@@ -32,19 +36,14 @@ const WEATHER_SECONDS: u64 = 15;
 pub const PLACE_HINT: &str = "no place is set for the weather. Fill in \"Where you are\" in \
      the settings, or set `location` under `[brief]`.";
 
+/// How long reading files, notmuch, a private link or IMAP may take.
+pub const READ_SECONDS: u64 = 30;
+/// Largest calendar a private link may return, in bytes.
+const MAX_LINK_BYTES: usize = 32 * 1024 * 1024;
+
 /// The hint for a part with no tool set.
 pub fn no_tool_hint(part: &str) -> String {
-    let (holds, what, setting, key) = match part {
-        "calendar" => ("your calendar", "events", "Calendar tool", "calendar_tool"),
-        _ => ("your mail", "unread mail", "Mail tool", "mail_tool"),
-    };
-    format!(
-        "no {part} tool is set. Add the program on this computer that holds {holds} with \
-         `alwaysbot mcp add`, turn on its tool that lists today's {what} with `alwaysbot mcp \
-         enable`, and put that tool's name in the settings (Bot tab, \"{setting}\") or in \
-         `{key}` under `[brief]`; {}.",
-        brief::TOOLS_GUIDE,
-    )
+    format!("no {part} tool is set; {}", brief::SETUP_HINT)
 }
 
 /// What came of calling a tool: how it was reached, once it was found,
@@ -72,6 +71,22 @@ pub trait Sources: Send + Sync {
     async fn call_tool(&self, part: &'static str, tool: &str, arguments: &str) -> ToolCall;
     /// Today's weather at `place`.
     async fn weather(&self, place: &str) -> Got<Weather>;
+    /// A saved secret: a calendar's private link or the IMAP password.
+    fn secret(&self, _var: &str) -> Option<String> {
+        None
+    }
+    /// What a calendar's private link returns.
+    async fn calendar_link(&self, _link: &url::Url) -> Result<String, String> {
+        Err("private links are not read here".to_string())
+    }
+    /// Unread mail as notmuch counts it with `query`.
+    async fn notmuch(&self, _query: &str) -> Result<Mail, String> {
+        Err("notmuch is not asked here".to_string())
+    }
+    /// Unread mail on an IMAP server, read only.
+    async fn imap(&self, _account: imap::Account) -> Result<Mail, String> {
+        Err("IMAP is not used here".to_string())
+    }
 }
 
 /// The real sources: the tools in `bridge.json` and Open-Meteo.
@@ -194,6 +209,224 @@ impl Sources for Live {
             Err(why) => Got::Failed(why),
         }
     }
+
+    fn secret(&self, var: &str) -> Option<String> {
+        keys::lookup_in(&self.home, var)
+    }
+
+    async fn calendar_link(&self, link: &url::Url) -> Result<String, String> {
+        fetch_calendar(link).await
+    }
+
+    async fn notmuch(&self, query: &str) -> Result<Mail, String> {
+        notmuch_unread(query).await
+    }
+
+    async fn imap(&self, account: imap::Account) -> Result<Mail, String> {
+        let host = account.host.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            imap::unread(
+                &account,
+                brief::TOP_MAIL,
+                Duration::from_secs(READ_SECONDS / 2),
+            )
+        });
+        match tokio::time::timeout(Duration::from_secs(READ_SECONDS + 5), read).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("reading the mail stopped".to_string()),
+            Err(_) => Err(format!("{host} took longer than {READ_SECONDS} s")),
+        }
+    }
+}
+
+/// The real sources with a link or password typed in the settings but not
+/// saved yet, for the Test button.
+pub struct Trial {
+    pub live: Live,
+    pub link: Option<String>,
+    pub password: Option<String>,
+}
+
+#[async_trait]
+impl Sources for Trial {
+    async fn call_tool(&self, part: &'static str, tool: &str, arguments: &str) -> ToolCall {
+        self.live.call_tool(part, tool, arguments).await
+    }
+    async fn weather(&self, place: &str) -> Got<Weather> {
+        self.live.weather(place).await
+    }
+    fn secret(&self, var: &str) -> Option<String> {
+        let typed = match var {
+            brief::CALENDAR_LINK_VAR => &self.link,
+            brief::IMAP_PASSWORD_VAR => &self.password,
+            _ => &None,
+        };
+        typed
+            .as_ref()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .or_else(|| self.live.secret(var))
+    }
+    async fn calendar_link(&self, link: &url::Url) -> Result<String, String> {
+        self.live.calendar_link(link).await
+    }
+    async fn notmuch(&self, query: &str) -> Result<Mail, String> {
+        self.live.notmuch(query).await
+    }
+    async fn imap(&self, account: imap::Account) -> Result<Mail, String> {
+        self.live.imap(account).await
+    }
+}
+
+/// Reads calendar and mail as `settings` say, for the Test button: the
+/// lines to show, and what was read from where (for the activity log).
+pub async fn try_sources(
+    settings: &BriefConfig,
+    sources: &dyn Sources,
+    now: DateTime<Local>,
+) -> (Vec<String>, Vec<Called>) {
+    let mut called = Vec::new();
+    let mut called_mail = Vec::new();
+    let (calendar, mail) = tokio::join!(
+        read_calendar(settings, sources, now.date_naive(), &mut called),
+        read_mail(settings, sources, &mut called_mail)
+    );
+    called.extend(called_mail);
+    (brief::test_lines(&calendar, &mail), called)
+}
+
+/// Fetches a calendar's private link: https only (also after redirects),
+/// with a time and size limit. The link itself never appears in errors.
+pub async fn fetch_calendar(link: &url::Url) -> Result<String, String> {
+    let host = link.host_str().unwrap_or("the server").to_string();
+    let loopback_http = link.scheme() == "http";
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(READ_SECONDS))
+        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            if attempt.previous().len() >= 5 {
+                attempt.stop()
+            } else if attempt.url().scheme() == "https" || loopback_http {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut response = client
+        .get(link.clone())
+        .send()
+        .await
+        .map_err(|e| format!("{host} could not be reached{}", why_short(&e)))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "{host} answered {} (is the private link still valid?)",
+            response.status()
+        ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| format!("{host} stopped sending{}", why_short(&e)))?
+    {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_LINK_BYTES {
+            return Err(format!("the calendar from {host} is too large"));
+        }
+    }
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    if !ics::looks_like_calendar(&text) {
+        return Err(format!(
+            "{host} did not send a calendar (use the private iCal or .ics address)"
+        ));
+    }
+    Ok(text)
+}
+
+/// A short reason from a request error, without its address.
+fn why_short(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        format!(" in {READ_SECONDS} s")
+    } else if error.is_connect() {
+        " (no connection)".to_string()
+    } else {
+        String::new()
+    }
+}
+
+/// Unread mail from notmuch: `notmuch count` and `notmuch search` with
+/// fixed arguments, the query passed after `--` so it is never an option.
+pub async fn notmuch_unread(query: &str) -> Result<Mail, String> {
+    let run = |args: Vec<&str>| {
+        let mut command = tokio::process::Command::new("notmuch");
+        command
+            .args(args)
+            .arg("--")
+            .arg(query)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true);
+        async move {
+            let output = tokio::time::timeout(Duration::from_secs(READ_SECONDS), command.output())
+                .await
+                .map_err(|_| format!("notmuch took longer than {READ_SECONDS} s"))?
+                .map_err(|e| match e.kind() {
+                    std::io::ErrorKind::NotFound => "notmuch is not installed".to_string(),
+                    _ => format!("notmuch could not be started: {e}"),
+                })?;
+            if !output.status.success() {
+                let said = String::from_utf8_lossy(&output.stderr);
+                return Err(format!(
+                    "notmuch said: {}",
+                    alwaysbot_core::card::plain(said.trim(), 160)
+                ));
+            }
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        }
+    };
+    let count = run(vec!["count"]).await?;
+    let unread: usize = count
+        .trim()
+        .parse()
+        .map_err(|_| "notmuch's count could not be read".to_string())?;
+    let limit = format!("--limit={}", brief::TOP_MAIL);
+    let found = run(vec![
+        "search",
+        "--format=json",
+        "--output=summary",
+        "--sort=newest-first",
+        &limit,
+    ])
+    .await?;
+    Ok(Mail {
+        unread,
+        more: false,
+        top: notmuch_threads(&found),
+    })
+}
+
+/// Sender and subject of each thread in `notmuch search --format=json`.
+pub fn notmuch_threads(json: &str) -> Vec<(String, String)> {
+    let Ok(Value::Array(threads)) = serde_json::from_str::<Value>(json) else {
+        return Vec::new();
+    };
+    threads
+        .iter()
+        .take(brief::TOP_MAIL)
+        .map(|thread| {
+            // "Dana Smith, Bob| Carol": matched authors first.
+            let authors = thread["authors"].as_str().unwrap_or_default();
+            let first = authors
+                .split(['|', ','])
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_string();
+            let subject = thread["subject"].as_str().unwrap_or_default().to_string();
+            (first, subject)
+        })
+        .collect()
 }
 
 async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, String> {
@@ -262,30 +495,22 @@ async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
     brief::parse_weather(&answer, &name)
 }
 
-/// Calls the tool for `part` if it is wanted and set, and reads its answer
-/// with `read`. Notes in `called` when it was called.
+/// Calls the tool for `part` and reads its answer with `read`. Notes in
+/// `called` when it was called.
 async fn from_tool<T>(
     sources: &dyn Sources,
     part: &'static str,
-    wanted: bool,
     (tool, arguments): (&str, &str),
     read: impl FnOnce(&Value) -> Result<Found<T>, String>,
     called: &mut Vec<Called>,
 ) -> Got<Found<T>> {
-    if !wanted {
-        return Got::Off;
-    }
     let tool = tool.trim();
     if tool.is_empty() {
         return Got::Missing(no_tool_hint(part));
     }
     let answer = sources.call_tool(part, tool, arguments).await;
     if let Some(how) = answer.how {
-        called.push(Called {
-            part,
-            tool: tool.to_string(),
-            how,
-        });
+        called.push(Called::tool(part, tool, &how));
     }
     match answer.got {
         Got::Read(result) => match read(&result) {
@@ -295,6 +520,167 @@ async fn from_tool<T>(
         Got::Off => Got::Off,
         Got::Missing(hint) => Got::Missing(hint),
         Got::Failed(why) => Got::Failed(why),
+    }
+}
+
+/// Runs file reading off the async threads, with a time limit (a stuck
+/// network folder must not hold the brief).
+async fn blocking<T: Send + 'static>(
+    what: &str,
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let task = tokio::task::spawn_blocking(work);
+    match tokio::time::timeout(Duration::from_secs(READ_SECONDS), task).await {
+        Ok(Ok(result)) => result,
+        Ok(Err(_)) => Err(format!("reading {what} stopped")),
+        Err(_) => Err(format!("reading {what} took longer than {READ_SECONDS} s")),
+    }
+}
+
+fn got<T>(result: Result<T, String>) -> Got<T> {
+    match result {
+        Ok(value) => Got::Read(value),
+        Err(why) => Got::Failed(why),
+    }
+}
+
+/// Today's events from the source `settings` picks.
+pub async fn read_calendar(
+    settings: &BriefConfig,
+    sources: &dyn Sources,
+    today: NaiveDate,
+    called: &mut Vec<Called>,
+) -> Got<Found<Vec<Event>>> {
+    let link = sources.secret(brief::CALENDAR_LINK_VAR);
+    match settings.calendar_source(link.is_some()) {
+        None => Got::Missing(brief::SETUP_HINT.to_string()),
+        Some(CalendarFrom::Auto | CalendarFrom::Tool) => {
+            from_tool(
+                sources,
+                "calendar",
+                (&settings.calendar_tool, &settings.calendar_arguments),
+                |result| brief::calendar_answer(result, today, &Local),
+                called,
+            )
+            .await
+        }
+        Some(CalendarFrom::Files) => {
+            if settings.calendar_files.trim().is_empty() {
+                return Got::Missing(format!("no calendar file is set; {}", brief::SETUP_HINT));
+            }
+            let path = expand_home(&settings.calendar_files);
+            called.push(Called::source(
+                "calendar",
+                format!("the calendar files at {}", tilde(&path)),
+                Reach::ThisComputer,
+            ));
+            got(blocking("the calendar", move || {
+                ics::events_in_path(&path, today, rrule::Tz::LOCAL)
+            })
+            .await
+            .map(Found::Known))
+        }
+        Some(CalendarFrom::Link) => {
+            let Some(link) = link else {
+                return Got::Missing(format!(
+                    "no private calendar link is saved; {}",
+                    brief::SETUP_HINT
+                ));
+            };
+            let url = match brief::calendar_link(&link) {
+                Ok(url) => url,
+                Err(why) => return Got::Failed(format!("the saved private link: {why}")),
+            };
+            let host = url.host_str().unwrap_or_default().to_string();
+            called.push(Called::source(
+                "calendar",
+                format!("its private link at {host}"),
+                Reach::of_host(&host),
+            ));
+            got(sources
+                .calendar_link(&url)
+                .await
+                .map(|text| Found::Known(ics::events_on(&text, today, rrule::Tz::LOCAL))))
+        }
+    }
+}
+
+/// Unread mail from the source `settings` picks.
+pub async fn read_mail(
+    settings: &BriefConfig,
+    sources: &dyn Sources,
+    called: &mut Vec<Called>,
+) -> Got<Found<Mail>> {
+    match settings.mail_source() {
+        None => Got::Missing(brief::SETUP_HINT.to_string()),
+        Some(MailFrom::Auto | MailFrom::Tool) => {
+            from_tool(
+                sources,
+                "mail",
+                (&settings.mail_tool, &settings.mail_arguments),
+                brief::mail_answer,
+                called,
+            )
+            .await
+        }
+        Some(MailFrom::Folder) => {
+            if settings.mail_folder.trim().is_empty() {
+                return Got::Missing(format!("no mail folder is set; {}", brief::SETUP_HINT));
+            }
+            let path = expand_home(&settings.mail_folder);
+            called.push(Called::source(
+                "mail",
+                format!("the mail folder {}", tilde(&path)),
+                Reach::ThisComputer,
+            ));
+            got(blocking("the mail folder", move || {
+                maildir::unread(&path, brief::TOP_MAIL)
+            })
+            .await
+            .map(Found::Known))
+        }
+        Some(MailFrom::Notmuch) => {
+            called.push(Called::source(
+                "mail",
+                "notmuch on this computer",
+                Reach::ThisComputer,
+            ));
+            got(sources.notmuch(settings.notmuch()).await.map(Found::Known))
+        }
+        Some(MailFrom::Imap) => {
+            let (host, port) = match brief::imap_address(&settings.imap_server) {
+                Ok(address) => address,
+                Err(_) if settings.imap_server.trim().is_empty() => {
+                    return Got::Missing(format!("no mail server is set; {}", brief::SETUP_HINT))
+                }
+                Err(why) => return Got::Failed(why),
+            };
+            if settings.imap_user.trim().is_empty() {
+                return Got::Missing(format!(
+                    "no user name is set for {host}; {}",
+                    brief::SETUP_HINT
+                ));
+            }
+            let Some(password) = sources.secret(brief::IMAP_PASSWORD_VAR) else {
+                return Got::Missing(format!(
+                    "no password is saved for {host}; {}",
+                    brief::SETUP_HINT
+                ));
+            };
+            called.push(Called::source(
+                "mail",
+                format!("{host} over IMAP, read only"),
+                Reach::of_host(&host),
+            ));
+            let account = imap::Account {
+                host,
+                port,
+                user: settings.imap_user.trim().to_string(),
+                password,
+                folder: settings.imap_folder.trim().to_string(),
+            };
+            got(sources.imap(account).await.map(Found::Known))
+        }
     }
 }
 
@@ -311,22 +697,20 @@ pub async fn gather(
     let place = settings.place(&config.bot.location).to_string();
     let mut called = Vec::new();
     let mut called_mail = Vec::new();
-    let calendar = from_tool(
-        sources,
-        "calendar",
-        wanted.calendar,
-        (&settings.calendar_tool, &settings.calendar_arguments),
-        |result| brief::calendar_answer(result, today, &Local),
-        &mut called,
-    );
-    let mail = from_tool(
-        sources,
-        "mail",
-        wanted.mail,
-        (&settings.mail_tool, &settings.mail_arguments),
-        brief::mail_answer,
-        &mut called_mail,
-    );
+    let calendar = async {
+        if wanted.calendar {
+            read_calendar(settings, sources, today, &mut called).await
+        } else {
+            Got::Off
+        }
+    };
+    let mail = async {
+        if wanted.mail {
+            read_mail(settings, sources, &mut called_mail).await
+        } else {
+            Got::Off
+        }
+    };
     let weather = async {
         if wanted.weather {
             sources.weather(&place).await
@@ -413,9 +797,11 @@ mod tests {
         config.bot.location = "Lisbon, Portugal".into();
         config.brief.mail_tool = "mcp_mail_unread".into();
         let gathered = gather(&config, &paths, now, &Fixed).await;
-        // No calendar tool set: left out, with the way to set one up.
-        assert_eq!(gathered.calendar, Got::Missing(no_tool_hint("calendar")));
-        assert!(no_tool_hint("calendar").contains("docs.alwaysbot.org/tools/"));
+        // Nothing set up for the calendar: left out, with one short line.
+        assert_eq!(
+            gathered.calendar,
+            Got::Missing(brief::SETUP_HINT.to_string())
+        );
         assert!(matches!(gathered.mail, Got::Failed(_)));
         assert_eq!(gathered.called.len(), 1);
         assert_eq!(gathered.called[0].tool, "mcp_mail_unread");
@@ -432,6 +818,218 @@ mod tests {
         };
         let gathered = gather(&config, &paths, now, &Fixed).await;
         assert_eq!(gathered, Gathered::nothing());
+    }
+
+    /// Stands in for the private link, notmuch and IMAP.
+    struct Elsewhere {
+        secrets: Vec<(&'static str, &'static str)>,
+        seen: std::sync::Mutex<Vec<String>>,
+    }
+
+    #[async_trait]
+    impl Sources for Elsewhere {
+        async fn call_tool(&self, _: &'static str, _: &str, _: &str) -> ToolCall {
+            panic!("no tool is set")
+        }
+        async fn weather(&self, _: &str) -> Got<Weather> {
+            panic!("weather is off")
+        }
+        fn secret(&self, var: &str) -> Option<String> {
+            self.secrets
+                .iter()
+                .find(|(name, _)| *name == var)
+                .map(|(_, value)| value.to_string())
+        }
+        async fn calendar_link(&self, link: &url::Url) -> Result<String, String> {
+            self.seen.lock().unwrap().push(link.to_string());
+            Ok(format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Dentist\r\n\
+                 DTSTART:{}T150000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                Local::now().format("%Y%m%d")
+            ))
+        }
+        async fn notmuch(&self, query: &str) -> Result<Mail, String> {
+            self.seen.lock().unwrap().push(query.to_string());
+            Ok(Mail {
+                unread: 4,
+                more: false,
+                top: vec![],
+            })
+        }
+        async fn imap(&self, account: imap::Account) -> Result<Mail, String> {
+            self.seen.lock().unwrap().push(format!(
+                "{}:{} {} {}",
+                account.host, account.port, account.user, account.password
+            ));
+            Ok(Mail {
+                unread: 2,
+                more: false,
+                top: vec![],
+            })
+        }
+    }
+
+    fn only_calendar_and_mail() -> Config {
+        let mut config = Config::default();
+        config.brief.sources = BriefSources {
+            calendar: true,
+            weather: false,
+            reminders: false,
+            mail: true,
+        };
+        config
+    }
+
+    #[tokio::test]
+    async fn files_on_this_computer_need_no_password() {
+        let dir = tempfile::tempdir().unwrap();
+        let today = Local::now().format("%Y%m%d");
+        let cal = dir.path().join("calendars/personal");
+        std::fs::create_dir_all(&cal).unwrap();
+        std::fs::write(
+            cal.join("a.ics"),
+            format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Standup\r\n\
+                 DTSTART:{today}T093000\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            ),
+        )
+        .unwrap();
+        let inbox = dir.path().join("Mail/INBOX");
+        for sub in ["cur", "new"] {
+            std::fs::create_dir_all(inbox.join(sub)).unwrap();
+        }
+        std::fs::write(
+            inbox.join("new/1765600000.1.host"),
+            "From: Dana <d@example.com>\r\nSubject: Hi\r\n\r\n",
+        )
+        .unwrap();
+        let mut config = only_calendar_and_mail();
+        config.brief.calendar_files = dir.path().join("calendars").display().to_string();
+        config.brief.mail_folder = dir.path().join("Mail").display().to_string();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let gathered = gather(&config, &paths, Local::now(), &Fixed).await;
+        let Some(Found::Known(events)) = gathered.calendar.read() else {
+            panic!("{:?}", gathered.calendar)
+        };
+        assert_eq!(events[0].title, "Standup");
+        let Some(Found::Known(mail)) = gathered.mail.read() else {
+            panic!("{:?}", gathered.mail)
+        };
+        assert_eq!((mail.unread, mail.top[0].1.as_str()), (1, "Hi"));
+        assert_eq!(gathered.called.len(), 2);
+        assert!(gathered
+            .called
+            .iter()
+            .all(|c| c.tool.is_empty() && c.reach == Reach::ThisComputer));
+        let made = brief::compose(&gathered, Local::now().naive_local());
+        assert!(
+            made.sheet.contains("Read from the mail folder"),
+            "{}",
+            made.sheet
+        );
+    }
+
+    #[tokio::test]
+    async fn a_link_notmuch_and_imap_use_their_saved_secrets() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let sources = Elsewhere {
+            secrets: vec![
+                (
+                    brief::CALENDAR_LINK_VAR,
+                    "webcal://calendar.example.com/private-abc/basic.ics",
+                ),
+                (brief::IMAP_PASSWORD_VAR, "app pass"),
+            ],
+            seen: Default::default(),
+        };
+        let mut config = only_calendar_and_mail();
+        config.brief.mail_from = MailFrom::Notmuch;
+        let gathered = gather(&config, &paths, Local::now(), &sources).await;
+        let Some(Found::Known(events)) = gathered.calendar.read() else {
+            panic!("{:?}", gathered.calendar)
+        };
+        assert_eq!(events[0].title, "Dentist", "a saved link is used by itself");
+        assert!(matches!(gathered.mail.read(), Some(Found::Known(m)) if m.unread == 4));
+        assert_eq!(
+            gathered.called[0].how,
+            "its private link at calendar.example.com"
+        );
+        assert_eq!(gathered.called[0].reach, Reach::Cloud);
+        assert!(
+            !gathered.called[0].how.contains("private-abc"),
+            "the link is a secret"
+        );
+
+        config.brief.mail_from = MailFrom::Imap;
+        config.brief.imap_server = "imap.example.com".into();
+        config.brief.imap_user = "me@example.com".into();
+        let gathered = gather(&config, &paths, Local::now(), &sources).await;
+        assert!(matches!(gathered.mail.read(), Some(Found::Known(m)) if m.unread == 2));
+        let seen = sources.seen.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            [
+                "https://calendar.example.com/private-abc/basic.ics",
+                brief::NOTMUCH_QUERY,
+                "https://calendar.example.com/private-abc/basic.ics",
+                "imap.example.com:993 me@example.com app pass",
+            ]
+        );
+        let entries = brief::activity_entries(&gathered, true);
+        assert!(entries
+            .iter()
+            .all(|e| !format!("{e:?}").contains("app pass")));
+
+        // No password saved: left out, not tried.
+        let nothing = Elsewhere {
+            secrets: vec![],
+            seen: Default::default(),
+        };
+        let gathered = gather(&config, &paths, Local::now(), &nothing).await;
+        assert!(matches!(&gathered.mail, Got::Missing(h) if h.contains("no password")));
+        assert_eq!(gathered.calendar, Got::Missing(brief::SETUP_HINT.into()));
+    }
+
+    #[test]
+    fn notmuch_threads_name_the_first_author() {
+        let json = r#"[{"authors": "Dana Smith, Bob| Carol", "subject": "Lunch"},
+                       {"authors": "Lee", "subject": ""}]"#;
+        assert_eq!(
+            notmuch_threads(json),
+            [
+                ("Dana Smith".to_string(), "Lunch".to_string()),
+                ("Lee".to_string(), String::new())
+            ]
+        );
+        assert!(notmuch_threads("not json").is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_private_link_is_fetched_and_must_be_a_calendar() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/cal.ics"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string("BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/page"))
+            .respond_with(ResponseTemplate::new(200).set_body_string("<html>sign in</html>"))
+            .mount(&server)
+            .await;
+        let link = |p: &str| url::Url::parse(&format!("{}{p}", server.uri())).unwrap();
+        assert!(fetch_calendar(&link("/cal.ics")).await.is_ok());
+        let why = fetch_calendar(&link("/page")).await.unwrap_err();
+        assert!(why.contains("did not send a calendar"), "{why}");
+        let why = fetch_calendar(&link("/gone")).await.unwrap_err();
+        assert!(why.contains("404") && !why.contains("/gone"), "{why}");
     }
 
     fn bridge_json(dir: &Path, command: &[&str], risky: bool, args: Value) {

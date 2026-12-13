@@ -122,6 +122,29 @@ pub fn lookup(var: &str) -> Option<String> {
     .filter(|v| !v.is_empty())
 }
 
+/// The key held by `var`, from the environment or else from `keys.env` in
+/// the AlwaysBot folder `home`.
+pub fn lookup_in(home: &Path, var: &str) -> Option<String> {
+    if var.is_empty() {
+        return None;
+    }
+    std::env::var(var)
+        .ok()
+        .filter(|v| !v.is_empty())
+        .or_else(|| read(&home.join("keys.env")).remove(var))
+        .filter(|v| !v.is_empty())
+}
+
+/// Takes `var` out of `keys.env` in `home`, if it is there.
+pub fn remove(home: &Path, var: &str) -> io::Result<()> {
+    let path = home.join("keys.env");
+    let mut values = read(&path);
+    if values.remove(var).is_none() {
+        return Ok(());
+    }
+    write_all(home, &values)
+}
+
 fn read(path: &Path) -> BTreeMap<String, String> {
     symbiont_env::read(path)
 }
@@ -147,8 +170,37 @@ pub fn save(home: &Path, var: &str, key: &str) -> io::Result<()> {
     let path = home.join("keys.env");
     let mut values = read(&path);
     values.insert(var.to_string(), key.to_string());
+    write_all(home, &values)
+}
+
+/// Saves a password or private link as `var` in `keys.env` in `home`.
+/// Unlike an API key it may hold spaces inside; quotes around it survive.
+pub fn save_secret(home: &Path, var: &str, secret: &str) -> io::Result<()> {
+    let secret = secret.trim();
+    let bad = |what: &str| io::Error::new(io::ErrorKind::InvalidInput, what.to_string());
+    if var.is_empty() || !var.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(bad("a secret needs a plain variable name"));
+    }
+    if secret.is_empty() || secret.chars().any(char::is_control) {
+        return Err(bad("it is empty or has a line break in it"));
+    }
+    // The file's reader takes one pair of quotes off; add a pair when the
+    // value itself starts and ends with one.
+    let kept = match (secret.chars().next(), secret.chars().last()) {
+        (Some('"'), Some('"')) if secret.len() >= 2 => format!("'{secret}'"),
+        (Some('\''), Some('\'')) if secret.len() >= 2 => format!("\"{secret}\""),
+        _ => secret.to_string(),
+    };
+    fs::create_dir_all(home)?;
+    let mut values = read(&home.join("keys.env"));
+    values.insert(var.to_string(), kept);
+    write_all(home, &values)
+}
+
+fn write_all(home: &Path, values: &BTreeMap<String, String>) -> io::Result<()> {
+    let path = home.join("keys.env");
     let mut text = String::from("# API keys AlwaysBot uses. Keep this file private.\n");
-    for (name, value) in &values {
+    for (name, value) in values {
         text.push_str(&format!("{name}={value}\n"));
     }
     let tmp = home.join("keys.env.new");
@@ -189,6 +241,13 @@ mod tests {
         save(dir.path(), "ANTHROPIC_API_KEY", "sk-ant").unwrap();
         save(dir.path(), "OPENAI_API_KEY", "sk-two").unwrap();
         let path = dir.path().join("keys.env");
+        save_secret(dir.path(), "ALWAYSBOT_TEST_SECRET", " \"two words\" ").unwrap();
+        assert_eq!(
+            lookup_in(dir.path(), "ALWAYSBOT_TEST_SECRET").as_deref(),
+            Some("\"two words\"")
+        );
+        remove(dir.path(), "ALWAYSBOT_TEST_SECRET").unwrap();
+        assert_eq!(lookup_in(dir.path(), "ALWAYSBOT_TEST_SECRET"), None);
         let values = read(&path);
         assert_eq!(values["OPENAI_API_KEY"], "sk-two");
         assert_eq!(values["ANTHROPIC_API_KEY"], "sk-ant");

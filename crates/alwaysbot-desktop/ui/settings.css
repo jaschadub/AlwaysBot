@@ -551,6 +551,44 @@ button.secondary {
   cursor: pointer;
 }
 
+/* The brief's calendar and mail sources. */
+.brief-source {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brief-found {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+#brief_found_list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#brief_found_list button {
+  margin-top: 0;
+}
+#brief_tested {
+  white-space: pre-line;
+}
+#brief_tested.bad {
+  color: var(--bad);
+}
+button.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+button.link[hidden] {
+  display: none;
+}
+
 /* Tools answered "always" or "never". */
 .standing {
   margin: 4px 0 0;

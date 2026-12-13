@@ -115,3 +115,26 @@ impl Paths {
         self.home.join("symbiont")
     }
 }
+
+/// `path` with a leading `~` replaced by the home folder.
+pub fn expand_home(path: &str) -> PathBuf {
+    let path = path.trim();
+    let home = crate::agent_access::home_folder();
+    match (path.strip_prefix('~'), home) {
+        (Some(rest), Some(home)) if rest.is_empty() || rest.starts_with('/') => {
+            home.join(rest.trim_start_matches('/'))
+        }
+        _ => PathBuf::from(path),
+    }
+}
+
+/// `path` with the home folder shown as `~`, for messages.
+pub fn tilde(path: &std::path::Path) -> String {
+    match crate::agent_access::home_folder()
+        .and_then(|home| path.strip_prefix(&home).ok().map(|rest| rest.to_path_buf()))
+    {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}

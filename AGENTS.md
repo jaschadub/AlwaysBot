@@ -294,9 +294,14 @@ Check current model listings before changing the default; they move fast.
   repeat it), reading the calendar and mail tools' MCP answers (JSON it
   recognizes, else plain text for the sheet) and Open-Meteo's, and the
   templated words; `alwaysbot-brain/src/brief.rs` reads the sources
-  (`Sources`: the MCP tools named in `[brief]`, called directly through
-  `alwaysbot-brain/src/mcp.rs`, read only and with a time limit;
-  Open-Meteo); the desktop's `brief.rs` runs the clock and the
+  (`Sources`: .ics files or a private link through `alwaysbot-core/src/ics.rs`,
+  which expands repeats in each event's own zone; a Maildir through
+  `maildir.rs` (file names only, headers of the newest few); notmuch with
+  fixed arguments; IMAP read only through `alwaysbot-brain/src/imap.rs`
+  (EXAMINE, BODY.PEEK); or the MCP tools named in `[brief]`, called
+  directly through `alwaysbot-brain/src/mcp.rs`; all with a time limit;
+  Open-Meteo). The link and IMAP password live only in `keys.env`
+  (`keys::save_secret`); `brief_find.rs` suggests what is on this computer; the desktop's `brief.rs` runs the clock and the
   engine hands it over or carries it as an envelope (`Carried::Brief`).
   Calendar and mail must never reach a brain.
 - "What I know about you" is `alwaysbot-core/src/known.rs`: facts (with

@@ -46,6 +46,16 @@
     "brief_location",
     "brief_calendar_tool",
     "brief_mail_tool",
+    "brief_calendar_from",
+    "brief_calendar_files",
+    "brief_calendar_link",
+    "brief_mail_from",
+    "brief_mail_folder",
+    "brief_notmuch_query",
+    "brief_imap_server",
+    "brief_imap_user",
+    "brief_imap_password",
+    "brief_imap_folder",
   ];
   // Coding agent brains with a model picker: the brain's name and the
   // element ids' prefix. The picker's last entry reveals a text box.
@@ -994,6 +1004,9 @@
     showAccent(settings.accent);
     showSize(settings.pet_size);
     showBriefDays();
+    briefSaved = { link: settings.brief_link_saved === true, password: settings.brief_password_saved === true };
+    showBriefSources();
+    findBriefSources();
     previewLook();
   }
 
@@ -1012,6 +1025,114 @@
     });
   }
 
+  // The brief's calendar and mail: the rows for the source picked. With
+  // "whichever is set up", the rows that already hold something.
+  const CALENDAR_ROWS = {
+    files: ["brief_files_row", "brief_calendar_files"],
+    link: ["brief_link_row", null],
+    tool: ["brief_calendar_tool_row", "brief_calendar_tool"],
+  };
+  const MAIL_ROWS = {
+    folder: ["brief_folder_row", "brief_mail_folder"],
+    notmuch: ["brief_notmuch_row", null],
+    imap: ["brief_imap_row", "brief_imap_server"],
+    tool: ["brief_mail_tool_row", "brief_mail_tool"],
+  };
+  function showRows(rows, picked, saved) {
+    for (const [from, [row, field]] of Object.entries(rows)) {
+      const filled = field ? byId(field).value.trim() !== "" : saved[from] === true;
+      byId(row).hidden = picked ? picked !== from : !filled;
+    }
+  }
+  let briefSaved = { link: false, password: false };
+  function showBriefSources() {
+    const linkSaved = briefSaved.link;
+    const passwordSaved = briefSaved.password;
+    showRows(CALENDAR_ROWS, byId("brief_calendar_from").value, { link: linkSaved });
+    showRows(MAIL_ROWS, byId("brief_mail_from").value, {});
+    byId("brief_calendar_link").placeholder = linkSaved
+      ? "saved; paste a new link to replace it"
+      : "https://… or webcal://…";
+    byId("brief_link_state").textContent = linkSaved
+      ? "A link is saved."
+      : "In your calendar's settings, copy the secret or private address in iCal format.";
+    byId("brief_link_forget").hidden = !linkSaved;
+    byId("brief_imap_password").placeholder = passwordSaved
+      ? "saved; type a new one to replace it"
+      : "";
+    byId("brief_password_state").textContent = passwordSaved
+      ? "A password is saved."
+      : "Gmail, iCloud, Yahoo and others need an app password, made in the account's security settings. Mail bridges on this computer (Proton Mail Bridge) work too.";
+    byId("brief_password_forget").hidden = !passwordSaved;
+  }
+  byId("brief_calendar_from").addEventListener("change", showBriefSources);
+  byId("brief_mail_from").addEventListener("change", showBriefSources);
+
+  async function forgetBriefSecret(which) {
+    try {
+      await invoke("brief_forget", { which });
+      briefSaved[which] = false;
+      showBriefSources();
+    } catch (error) {
+      say(String(error), true);
+    }
+  }
+  byId("brief_link_forget").addEventListener("click", () => forgetBriefSecret("link"));
+  byId("brief_password_forget").addEventListener("click", () => forgetBriefSecret("password"));
+
+  // What is already on this computer, offered as one-click choices.
+  async function findBriefSources() {
+    let found = [];
+    try {
+      found = await invoke("brief_find");
+    } catch {
+      found = [];
+    }
+    const list = byId("brief_found_list");
+    list.replaceChildren();
+    for (const item of found) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "secondary";
+      button.textContent = `${item.part === "calendar" ? "Calendar" : "Mail"}: ${item.label}`;
+      button.addEventListener("click", () => {
+        if (item.part === "calendar") {
+          byId("brief_calendar_from").value = item.from;
+          if (item.from === "files") byId("brief_calendar_files").value = item.value;
+        } else {
+          byId("brief_mail_from").value = item.from;
+          if (item.from === "folder") byId("brief_mail_folder").value = item.value;
+          if (item.from === "imap") {
+            byId("brief_imap_server").value = item.value;
+            if (item.user) byId("brief_imap_user").value = item.user;
+          }
+        }
+        showBriefSources();
+      });
+      list.append(button);
+    }
+    byId("brief_found").hidden = found.length === 0;
+  }
+
+  async function testBrief() {
+    const shown = byId("brief_tested");
+    const button = byId("brief_test");
+    button.disabled = true;
+    shown.textContent = "Reading…";
+    shown.classList.remove("bad");
+    try {
+      const lines = await invoke("brief_test", { settings: read() });
+      shown.textContent = lines.join("\n");
+      shown.classList.toggle("bad", lines.some((line) => line.includes("could not be read")));
+    } catch (error) {
+      shown.textContent = String(error);
+      shown.classList.add("bad");
+    } finally {
+      button.disabled = false;
+    }
+  }
+  byId("brief_test").addEventListener("click", testBrief);
+
   // With text only on, the voice's own options do not matter.
   function showTextOnly() {
     byId("voice_options").hidden = byId("text_only").checked;
@@ -1028,6 +1149,8 @@
     for (const id of CHECKS) settings[id] = byId(id).checked;
     for (const key of Object.values(AGENTS)) settings[`${key}_model`] = readModel(key);
     settings.pet_size = readSize();
+    settings.brief_link_saved = briefSaved.link;
+    settings.brief_password_saved = briefSaved.password;
     settings.accent = form.querySelector('input[name="accent"]:checked')?.value ?? loaded?.accent ?? "character";
     return settings;
   }
