@@ -202,6 +202,8 @@ button:focus-visible {
 }
 #page .link {
   display: inline;
+  text-align: left;
+  overflow-wrap: anywhere;
   padding: 0;
   border: 0;
   background: none;
@@ -209,6 +211,10 @@ button:focus-visible {
   font: inherit;
   text-decoration: underline;
   cursor: pointer;
+}
+#page .link-site {
+  opacity: 0.7;
+  font-size: 0.9em;
 }
 /* Still being written: a pen mark at the end. */
 #sheet.writing #page::after {
@@ -280,4 +286,8 @@ button:focus-visible {
   #sheet.writing #page::after {
     animation: none;
   }
+}
+#page .link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }

@@ -294,7 +294,7 @@ Check current model listings before changing the default; they move fast.
   change or delete; deleting a fact goes through `forgetting`. It is the
   second tab of the `trust` window and `memory show`/`edit`/`forget`.
 - Backup and restore (`alwaysbot-core/src/backup.rs`, a zip with
-  `manifest.json`): secrets (`symbiont/.env`) only on request; restore
+  `manifest.json`): secrets (`symbiont/.env`, `keys.env`) only on request; restore
   checks every name, link, size and checksum before writing, saves a
   safety backup first, and writes beside each file then renames. A new
   file AlwaysBot keeps about the user belongs in its `FILES` or `FOLDERS`.
@@ -442,6 +442,12 @@ Check current model listings before changing the default; they move fast.
   unless `send_memory`; its answers carry "its own permissions" in
   `Origin::asides`. Keys are only ever named (`api_key_env`), read from the
   environment or the Symbiont project's `.env`.
+- Local MCP servers (`alwaysbot-brain/src/mcp.rs`, `bridge.json`): a
+  server that needs a key names it, never holds it: `--env NAME=FROM` for a
+  started server, `${NAME}` in its arguments or in a `--header` for a
+  listening one. `Server::resolve` fills keys in per session from the
+  environment, `keys.env` (`alwaysbot mcp key`) or the Symbiont `.env`, and
+  `withhold` takes the values out of descriptions, answers and errors.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -513,7 +519,10 @@ Check current model listings before changing the default; they move fast.
   times the CPU when drawn without a GPU). On Wayland that window is a
   layer-shell surface placed by its margins; on X11 an ordinary window that
   is moved. `desk.rs` reads window positions from Hyprland's socket, Sway's
-  IPC or X11 properties. Clicks pass through everything but the pet and its
+  IPC or X11 properties. Our own ordinary windows (Info Sheet, settings,
+  welcome, activity; `SOLID_TITLES` in `desk.rs`, matched by title) count
+  like anyone's, so they hide the window tops beneath them; the pet's own
+  window and the face are always left out. Clicks pass through everything but the pet and its
   chat (input shape, as for the face). A headless Sway (`WLR_BACKENDS=headless
   sway` plus `grim`) shows the pet and its walking on windows; pointer input
   does not reach WebKit there, so clicking and dragging are untested.
@@ -657,6 +666,13 @@ the system-specific part as small as it can be, in one place.
 - whisper.cpp tunes itself to the build machine by default. Release builds
   set `CMAKE_PROJECT_INCLUDE_BEFORE` to `packaging/portable-cpu.cmake`, which
   turns that off (AVX2 baseline). Keep it for any build that is handed out.
+- `install.sh` at the top of the repository is the one-line installer
+  served at alwaysbot.org/install.sh (a copy in the jaschadub/alwaysbot.org
+  repository; copy it there again after every change). It builds the
+  release file names itself, so a change to the names in `release.yml`
+  needs the same change there. Keep it bash 3.2 compatible (macOS),
+  shellcheck clean (CI runs it and a `--dry-run`), with every change to the
+  system going through `run` or `as_root` so `--dry-run` stays honest.
 - Try a package build locally from `crates/alwaysbot-desktop` with
   `npx @tauri-apps/cli@2 build --ci -- --locked` (also needs `patchelf`,
   `libfuse2` and `rpm`); files land in `target/release/bundle/`.

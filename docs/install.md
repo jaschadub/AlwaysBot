@@ -1,7 +1,73 @@
 # Install
 
-AlwaysBot runs on Linux (64-bit x86) for now. Install a ready-built package,
+AlwaysBot runs on Linux (64-bit x86) for now. Run the
+[install script](#install-script), install a ready-built package yourself,
 or build it from source.
+
+## Install script
+
+`install.sh` does the steps on this page for you. It finds the newest
+release (betas included), picks the right file (the .deb on Debian and
+Ubuntu, the .rpm on Fedora and openSUSE, the AppImage on other
+distributions, the experimental .dmg on an Apple silicon Mac), checks it
+against the release's `SHA256SUMS` and, when
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
+installed, the signature on `SHA256SUMS` (see
+[Checking a download](#checking-a-download)). A mismatch stops it before
+anything is installed.
+
+By default it installs only AlwaysBot. Then it lists the optional parts
+it found and the ones missing (gtk-layer-shell for
+[pet mode](pet-mode.md) on Wayland, the speech recognition model, Piper
+and its voice, Ollama with a model) and asks one question, "Set up the
+optional parts now?", which defaults to no. A yes walks through the
+missing parts and asks before each one. A no is fine: the
+[welcome window](#first-start) finds or offers a model on first start,
+and Settings under Voice downloads the voice parts. It ends with
+`alwaysbot doctor`.
+
+It says what each `sudo` is for before asking for your password, and it
+explains every step in comments. Read it before you run it:
+
+```sh
+curl -fsSLO https://alwaysbot.org/install.sh
+less install.sh
+bash install.sh
+```
+
+When you already trust it, the same in one line:
+
+```sh
+curl -fsSL https://alwaysbot.org/install.sh | bash
+```
+
+Options go after `bash install.sh`, or after `bash -s --` in the
+one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-run`):
+
+| Option | What it does |
+|---|---|
+| `--dry-run` | Shows every step and command, changes nothing. |
+| `--yes` | Does not ask about installing AlwaysBot itself. Installs no optional parts on its own. |
+| `--with-extras` | Installs every missing optional part without asking. |
+| `--with-ollama` | Installs Ollama and a model picked by your computer's memory, without asking. |
+| `--with-voice` | Installs the speech recognition model and Piper with its voice, without asking. |
+| `--with-layer-shell` | Installs gtk-layer-shell without asking. |
+| `--no-ollama`, `--no-voice`, `--no-layer-shell` | Leaves that part out of the walk-through. |
+| `--release TAG` | Installs that release (such as `v0.4.0-beta.3`) instead of the newest. |
+| `--format FORMAT` | `deb`, `rpm`, `appimage` or `tarball` instead of the automatic pick (Linux). |
+| `--require-signature` | Stops when cosign is not installed, instead of going on the checksum alone. |
+
+With no terminal to ask on (the one-line form inside another script),
+every question counts as a no, and no optional part is installed unless a
+`--with-...` option names it. Ollama's own
+installer comes from ollama.com and uses `sudo` itself; the script says
+so before running it. Installing Piper runs `pipx ensurepath`, which puts
+`~/.local/bin` on your `PATH`.
+
+The script is written for bash, including the bash 3.2 that comes with
+macOS, and needs `curl` and `sha256sum` (or `shasum`). The same file is
+in the repository as
+[`install.sh`](https://github.com/jaschadub/AlwaysBot/blob/main/install.sh).
 
 ## Packages
 

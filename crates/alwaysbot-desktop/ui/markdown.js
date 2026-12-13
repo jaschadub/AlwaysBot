@@ -2,8 +2,9 @@
 // so it is never handed to the page as markup: every piece becomes a DOM
 // node made here, with its text set as text. Headings, paragraphs, lists,
 // quotes, code, rules, bold, italics, inline code and links; anything else
-// shows as the plain text it is. Links are drawn as buttons that report
-// their address; the sheet decides what to do with them.
+// shows as the plain text it is. Links, and bare web addresses in the text,
+// are drawn as link-like text that reports its address (never a real
+// address the window could follow); the caller decides what to do with it.
 
 (() => {
   "use strict";
@@ -22,15 +23,83 @@
   // `accepts`; other links then show their address as text.
   const opens = (onLink, url) => Boolean(onLink) && (!onLink.accepts || onLink.accepts(url));
 
+  // A bare web address in plain text, up to a space or a quote.
+  const BARE = /\bhttps?:\/\/[^\s<>"'`]+/i;
+
+  // The address without what follows it in a sentence: closing punctuation,
+  // and a closing bracket that the address did not open.
+  function trimAddress(url) {
+    let end = url.replace(/[.,;:!?]+$/, "");
+    for (const [open, close] of [["(", ")"], ["[", "]"]]) {
+      while (end.endsWith(close) && end.split(open).length <= end.split(close).length - 1) {
+        end = end.slice(0, -1).replace(/[.,;:!?]+$/, "");
+      }
+    }
+    return end;
+  }
+
+  // The site a web address leads to, or "" when it is not one.
+  function siteOf(url) {
+    if (!/^https?:\/\//i.test(url)) return "";
+    try {
+      return new URL(url).host;
+    } catch {
+      return "";
+    }
+  }
+
+  // A link drawn as text that wraps with the line (a button would not),
+  // with no address of its own for the window to follow.
+  function linkButton(label, url, onLink) {
+    const node = el("span", "link");
+    node.setAttribute("role", "link");
+    node.tabIndex = 0;
+    node.textContent = label;
+    node.title = url;
+    const follow = (event) => {
+      // A link in a bubble is not a click on the bubble.
+      event.stopPropagation();
+      event.preventDefault();
+      onLink(url);
+    };
+    node.addEventListener("click", follow);
+    node.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") follow(event);
+    });
+    return node;
+  }
+
+  // Plain text, with its bare web addresses made into links where
+  // `onLink` takes them.
+  function plain(parent, text, onLink) {
+    let rest = text;
+    while (rest) {
+      const m = BARE.exec(rest);
+      if (!m) {
+        parent.append(rest);
+        break;
+      }
+      const url = trimAddress(m[0]);
+      const before = rest.slice(0, m.index);
+      if (before) parent.append(before);
+      if (url.length > "https://".length && siteOf(url) && opens(onLink, url)) {
+        parent.append(linkButton(url, url, onLink));
+      } else {
+        parent.append(url);
+      }
+      rest = rest.slice(m.index + url.length);
+    }
+  }
+
   function inline(parent, text, onLink) {
     let rest = text;
     while (rest) {
       const m = INLINE.exec(rest);
       if (!m) {
-        parent.append(rest);
+        plain(parent, rest, onLink);
         break;
       }
-      if (m.index > 0) parent.append(rest.slice(0, m.index));
+      if (m.index > 0) plain(parent, rest.slice(0, m.index), onLink);
       const [whole, code, bold, italic, link] = m;
       if (code) {
         const node = el("code");
@@ -52,12 +121,15 @@
         const close = link.indexOf("](");
         const label = link.slice(1, close);
         const url = link.slice(close + 2, -1);
-        const node = el("button", "link");
-        node.type = "button";
-        node.textContent = label;
-        node.title = url;
-        node.addEventListener("click", () => onLink(url));
-        parent.append(node);
+        parent.append(linkButton(label, url, onLink));
+        // Words that are not the address itself could say anything; the
+        // site it really leads to is shown beside them.
+        const site = siteOf(url);
+        if (site && label.trim() !== url && label.trim().toLowerCase() !== site.toLowerCase()) {
+          const where = el("span", "link-site");
+          where.textContent = ` (${site})`;
+          parent.append(where);
+        }
       }
       rest = rest.slice(m.index + whole.length);
     }
@@ -183,7 +255,7 @@
   // gone; a sentence that starts a heading, a list item, a quote or a rule
   // starts a new line again. `add` keeps the reply's text with its node
   // and draws it again; links show their address and open nothing unless
-  // `onLink` takes them (links to the user's notes).
+  // `onLink` takes them (links to the user's notes, web addresses).
   const BLOCK = /^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s|```|-{3,}$|\*{3,}$)/;
   const replies = new WeakMap();
   // `ownLine` puts the sentence on a line of its own, as for sources.
@@ -205,5 +277,26 @@
     return open;
   }
 
-  window.AlwaysBotMarkdown = { render, add, noteOpener };
+  // Opens a link from the chat: a link to one of the user's notes as
+  // above, a web address (http or https, nothing else) in the default
+  // browser. Rust checks the address again before handing it over.
+  function linkOpener(invoke, onError) {
+    const note = noteOpener(invoke, onError);
+    const open = (url) => {
+      if (note.accepts(url)) return note(url);
+      if (!/^https?:\/\//i.test(url)) return onError("only web addresses open from here");
+      return invoke("sheet_open_link", { url }).catch((error) => onError(String(error)));
+    };
+    open.accepts = (url) => note.accepts(url) || /^https?:\/\//i.test(url);
+    return open;
+  }
+
+  // A line of plain text (a note in the chat) with its web addresses as
+  // links; nothing else in it is read as Markdown.
+  function linkify(parent, text, onLink) {
+    plain(parent, text, onLink);
+    return parent;
+  }
+
+  window.AlwaysBotMarkdown = { render, add, noteOpener, linkOpener, linkify };
 })();

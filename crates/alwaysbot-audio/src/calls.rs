@@ -41,6 +41,17 @@ const NEVER_A_CALL: &[&str] = &[
     "plasmashell",
     "kmix",
     "speech-dispatcher",
+    // Virtual machines: a VM's console holds the microphone for the
+    // guest's sound card as long as the VM runs, which kept the bot muted
+    // "for a call" that never was. virt-manager runs as python3, so its
+    // application name is what matches.
+    "virt-manager",
+    "virt-viewer",
+    "remote-viewer",
+    "qemu",
+    "gnome-boxes",
+    "virtualbox",
+    "vmware",
 ];
 
 /// How a call showed itself.
@@ -268,19 +279,11 @@ pub fn probe(ignore: &Ignore) -> Probe {
 #[cfg(target_os = "linux")]
 mod platform {
     use super::*;
-    use std::process::{Command, Stdio};
 
+    // With a time limit: a helper stuck after the computer slept must not
+    // stop the watcher with what it saw last (crate::briefly).
     fn run(program: &str, args: &[&str]) -> Option<String> {
-        let output = Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+        crate::briefly::run(program, args, crate::briefly::LOOK_LIMIT)
     }
 
     /// Programs that have a camera device open, read from `/proc`. Only
@@ -623,6 +626,18 @@ mod tests {
         assert_eq!(describe(&found), "Discord, pw-cat");
         let without = from_pactl(json, "", &ignore()).unwrap();
         assert_eq!(describe(&without), "Discord");
+    }
+
+    #[test]
+    fn a_virtual_machine_holding_the_microphone_is_not_a_call() {
+        let ignore = ignore();
+        // virt-manager runs as python3: its name is what gives it away.
+        assert!(ignore.skips(Some(4242), &["python3.14", "virt-manager"]));
+        assert!(ignore.skips(Some(4242), &["qemu-system-x86_64", ""]));
+        assert!(ignore.skips(Some(4242), &["VirtualBoxVM", ""]));
+        // Other Python programs and call apps still count.
+        assert!(!ignore.skips(Some(4242), &["python3.14", "Some Call App"]));
+        assert!(!ignore.skips(Some(4242), &["zoom", "Zoom Meetings"]));
     }
 
     #[test]

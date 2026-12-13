@@ -28,7 +28,7 @@ open, so it is done with the app closed.
 | Your own characters and those added from the store | `characters/` |
 | The Symbiont project's agent, tools, policies and `symbiont.toml` | `symbiont/` |
 | The [activity log](activity.md), only with `--activity` (or the box in the settings) | `activity.jsonl` |
-| Secrets, only with `--include-secrets` | `symbiont/.env` |
+| Secrets, only with `--include-secrets` | `symbiont/.env`, `keys.env` (cloud model and MCP server keys) |
 
 Inside is a `manifest.json` with the AlwaysBot version, when it was made,
 and every file with its size and SHA-256 checksum.

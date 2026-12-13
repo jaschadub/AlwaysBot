@@ -212,31 +212,69 @@ pub fn openable(url: &str) -> bool {
         && url.len() <= 2048
 }
 
-/// Opens a link from the sheet in the browser. The page asked the user
-/// first.
+/// Opens a web link in the default browser: from the sheet (which asked
+/// the user first), from the chat and from the brief's notes.
 #[tauri::command]
 pub fn sheet_open_link(url: String) -> Result<(), String> {
     if !openable(&url) {
-        return Err("Only web addresses open from the sheet.".to_string());
+        return Err("Only web addresses open in the browser.".to_string());
     }
     hand_to_opener(&url).map_err(|e| format!("Could not open the browser: {e}"))
 }
 
-/// Hands a checked address or path to the desktop's opener, as one
-/// argument, never through a shell.
+/// What an AppImage sets for its own libraries. Handed down to the
+/// opener, they load the AppImage's libraries into the user's browser,
+/// which then fails to start; the opener gets the desktop's own.
+const APPIMAGE_ONLY: &[&str] = &[
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GTK_DATA_PREFIX",
+    "GTK_IM_MODULE_FILE",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+    "GIO_MODULE_DIR",
+    "GIO_EXTRA_MODULES",
+    "GSETTINGS_SCHEMA_DIR",
+    "GST_PLUGIN_PATH",
+    "GST_PLUGIN_SYSTEM_PATH",
+    "GST_PLUGIN_SYSTEM_PATH_1_0",
+    "GST_PLUGIN_SCANNER",
+    "PYTHONHOME",
+    "PYTHONPATH",
+    "PERLLIB",
+    "QT_PLUGIN_PATH",
+];
+
+/// Hands a checked address or path to the desktop's opener (`xdg-open`,
+/// or `open` on a Mac), which starts the default browser or program; as
+/// one argument, never through a shell. Nothing is ever shown in one of
+/// AlwaysBot's own windows.
 fn hand_to_opener(target: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
-    std::process::Command::new(opener)
+    let mut command = std::process::Command::new(opener);
+    command
         .arg(target)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(|_| ())
+        .stderr(std::process::Stdio::null());
+    if cfg!(target_os = "linux") && std::env::var_os("APPIMAGE").is_some() {
+        for name in APPIMAGE_ONLY {
+            command.env_remove(name);
+        }
+    }
+    let mut child = command.spawn()?;
+    // The opener hands over and ends; waiting for it keeps it from
+    // lingering as a finished process.
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
 
 /// Opens a source line's link to one of the user's notes, from the chat:
