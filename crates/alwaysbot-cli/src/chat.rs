@@ -29,8 +29,18 @@ pub struct Asking<'a, S> {
 /// The typed lines of standard input, as a stream that a question can read
 /// from in the middle of a reply without losing a line.
 fn stdin_lines() -> impl Stream<Item = String> + Unpin {
+    lines_of(BufReader::new(tokio::io::stdin()))
+}
+
+/// The lines of `reader`. The stream is fused: once the input has ended,
+/// it keeps answering "no more lines", because a question that met the
+/// end and the chat's own loop both read it.
+fn lines_of<R>(reader: R) -> impl Stream<Item = String> + Unpin
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
     Box::pin(futures_util::stream::unfold(
-        BufReader::new(tokio::io::stdin()).lines(),
+        reader.lines(),
         |mut lines| async move {
             match lines.next_line().await {
                 Ok(Some(line)) => Some((line, lines)),
@@ -38,6 +48,7 @@ fn stdin_lines() -> impl Stream<Item = String> + Unpin {
             }
         },
     ))
+    .fuse()
 }
 
 /// Prints a reply in the terminal as it streams in, and what came with it
@@ -301,6 +312,16 @@ mod tests {
         }
         printer.finish(&mut out, &events);
         String::from_utf8(out).unwrap()
+    }
+
+    #[tokio::test]
+    async fn ended_input_can_be_read_again() {
+        // A question meets the end of the input, then the chat's loop
+        // reads it again; that must not panic.
+        let mut lines = lines_of(BufReader::new(&b"hello\n"[..]));
+        assert_eq!(lines.next().await.as_deref(), Some("hello"));
+        assert_eq!(lines.next().await, None);
+        assert_eq!(lines.next().await, None);
     }
 
     #[test]
