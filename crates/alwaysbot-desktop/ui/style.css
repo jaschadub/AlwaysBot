@@ -491,6 +491,7 @@ body {
   color: #16181f;
 }
 button:focus-visible,
+.link:focus-visible,
 input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
@@ -667,6 +668,28 @@ input:focus-visible {
   color: var(--dim);
   font-size: 12px;
   font-style: italic;
+}
+/* A link in the chat (a web address, a note): it opens in the default
+   browser or the note's program, never in this window. */
+#log .link,
+#bubble .link,
+#say .link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+#log .link-site,
+#bubble .link-site,
+#say .link-site {
+  color: var(--dim);
+  font-size: 0.9em;
 }
 #log li.origin {
   align-self: flex-start;
