@@ -115,6 +115,51 @@ const VIDEO_PLAYERS: &[&str] = &[
     "org.gnome.totem",
 ];
 
+/// Image viewers. Some speak MPRIS for their slideshows (Gwenview stays
+/// on the bus as a "player" whenever it is open) or open a sound stream
+/// for animations, so they would pass for music. They count only when
+/// they play a video file.
+const IMAGE_VIEWERS: &[&str] = &[
+    "gwenview",
+    "eog",
+    "eom",
+    "loupe",
+    "gthumb",
+    "shotwell",
+    "nomacs",
+    "image viewer",
+    "qimgv",
+    "imv",
+    "feh",
+    "swayimg",
+    "ristretto",
+    "viewnior",
+    "gpicview",
+    "qview",
+    "oculante",
+    "digikam",
+    "showfoto",
+    "xviewer",
+    "pix",
+    "geeqie",
+    "photoqt",
+    "vimiv",
+    "nsxiv",
+    "sxiv",
+    "lximage",
+    "image-roll",
+    "koko",
+    "mirage",
+    "fotowall",
+    "pqiv",
+    "vimiv-qt",
+    "photos",
+    "org.gnome.loupe",
+    "org.gnome.eog",
+    "org.gnome.shotwell",
+    "org.kde.gwenview",
+];
+
 /// Players that mostly play music, radio or podcasts.
 const MUSIC_PLAYERS: &[&str] = &[
     "spotify",
@@ -189,6 +234,11 @@ const AUDIO_FILES: &[&str] = &[
     ".mp3", ".flac", ".ogg", ".oga", ".opus", ".m4a", ".aac", ".wav", ".wma", ".alac", ".aiff",
     ".ape", ".mka",
 ];
+const IMAGE_FILES: &[&str] = &[
+    ".jpg", ".jpeg", ".png", ".gif", ".webp", ".avif", ".heic", ".heif", ".jxl", ".bmp", ".tif",
+    ".tiff", ".svg", ".svgz", ".ico", ".raw", ".cr2", ".cr3", ".nef", ".arw", ".dng", ".orf",
+    ".rw2", ".xcf", ".psd", ".kra", ".qoi", ".tga", ".pnm", ".ppm", ".pgm", ".pbm", ".exr", ".hdr",
+];
 const VIDEO_FILES: &[&str] = &[
     ".mp4", ".mkv", ".webm", ".avi", ".mov", ".m4v", ".wmv", ".mpg", ".mpeg", ".ts", ".flv", ".ogv",
 ];
@@ -212,6 +262,11 @@ pub struct Described {
     pub url: Option<String>,
     /// Whether the player names an album.
     pub has_album: bool,
+    /// Whether the player names an artist.
+    pub has_artist: bool,
+    /// Whether the player gives a length, as songs and films have and
+    /// pictures do not.
+    pub has_length: bool,
 }
 
 /// The host of a web address, lowercased, without "www.".
@@ -230,42 +285,56 @@ fn extension(url: &str) -> Option<String> {
     Some(name[dot..].to_lowercase())
 }
 
-/// Music or video, for a player that plays, and why. In order:
+/// Music or video, for a player that plays, and why, or `None` when what
+/// it shows is neither. In order:
 ///
-/// 1. A file whose extension says audio or video decides.
-/// 2. A known music player plays music; a known video player, video.
-/// 3. A browser plays music on a music site (YouTube Music, Spotify,
+/// 1. A file whose extension says audio or video decides; a picture is
+///    neither, whatever the program.
+/// 2. An image viewer is neither, unless it plays a video file (step 1).
+/// 3. A known music player plays music; a known video player, video.
+/// 4. A browser plays music on a music site (YouTube Music, Spotify,
 ///    SoundCloud, Bandcamp and the like) or when the page names an album,
 ///    which music sites do and video sites do not; anything else in a
 ///    browser counts as video. So a song on plain YouTube counts as video.
-/// 4. Any other player counts as music: most players that only speak MPRIS
-///    are music, radio or podcast apps.
-pub fn kind_of(program: &str, described: &Described) -> (Kind, &'static str) {
+/// 5. Any other player counts as music when it names an artist or an
+///    album or gives a length: most players that only speak MPRIS are
+///    music, radio or podcast apps, and those say what they play. One that
+///    says none of that (a slideshow, a document viewer) counts as neither.
+pub fn kind_of(program: &str, described: &Described) -> Option<(Kind, &'static str)> {
     if let Some(ext) = described.url.as_deref().and_then(extension) {
         if AUDIO_FILES.contains(&ext.as_str()) {
-            return (Kind::Music, "an audio file");
+            return Some((Kind::Music, "an audio file"));
         }
         if VIDEO_FILES.contains(&ext.as_str()) && !listed(program, BROWSERS) {
-            return (Kind::Video, "a video file");
+            return Some((Kind::Video, "a video file"));
+        }
+        if IMAGE_FILES.contains(&ext.as_str()) {
+            return None;
         }
     }
+    if listed(program, IMAGE_VIEWERS) {
+        return None;
+    }
     if listed(program, MUSIC_PLAYERS) {
-        return (Kind::Music, "a music player");
+        return Some((Kind::Music, "a music player"));
     }
     if listed(program, VIDEO_PLAYERS) {
-        return (Kind::Video, "a video player");
+        return Some((Kind::Video, "a video player"));
     }
     if listed(program, BROWSERS) {
         let site = described.url.as_deref().and_then(host);
         if site.is_some_and(|h| MUSIC_SITES.iter().any(|m| h == *m || h.contains(m))) {
-            return (Kind::Music, "a music site");
+            return Some((Kind::Music, "a music site"));
         }
         if described.has_album {
-            return (Kind::Music, "the page names an album");
+            return Some((Kind::Music, "the page names an album"));
         }
-        return (Kind::Video, "a browser tab that is not a music site");
+        return Some((Kind::Video, "a browser tab that is not a music site"));
     }
-    (Kind::Music, "a player that is not known for video")
+    if described.has_album || described.has_artist || described.has_length {
+        return Some((Kind::Music, "a player that is not known for video"));
+    }
+    None
 }
 
 /// The program behind an MPRIS bus name, such as "firefox" for
@@ -306,8 +375,8 @@ pub fn is_playing(json: &str) -> bool {
 }
 
 /// The part of `busctl --json=short get-property ... Metadata` that tells
-/// music from video. Everything else in it, the title and artist among
-/// it, is dropped here.
+/// music from video. Everything else in it, the title among it, is dropped
+/// here, and of the artist only whether there is one is kept.
 pub fn described_from_metadata(json: &str) -> Described {
     let Ok(value) = serde_json::from_str::<Value>(json.trim()) else {
         return Described::default();
@@ -324,6 +393,17 @@ pub fn described_from_metadata(json: &str) -> Described {
         has_album: field("xesam:album")
             .and_then(Value::as_str)
             .is_some_and(|a| !a.trim().is_empty()),
+        has_artist: match field("xesam:artist") {
+            Some(Value::Array(list)) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .any(|a| !a.trim().is_empty()),
+            Some(Value::String(a)) => !a.trim().is_empty(),
+            _ => false,
+        },
+        has_length: field("mpris:length")
+            .and_then(|l| l.as_i64().or_else(|| l.as_u64().map(|u| u as i64)))
+            .is_some_and(|l| l > 0),
     }
 }
 
@@ -382,6 +462,11 @@ pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Pla
             binary
         };
         if program.is_empty() || ignore.skips(&program) || ignore.skips(&name) {
+            continue;
+        }
+        // An image viewer's sound stream (an animation, a clip's preview,
+        // a stream held open) is not music, whatever role it gives.
+        if listed(&program, IMAGE_VIEWERS) || listed(&name, IMAGE_VIEWERS) {
             continue;
         }
         let role = text(&props, "media.role").unwrap_or_default();
@@ -467,7 +552,9 @@ mod platform {
             let described = player_property(&bus_name, "Metadata")
                 .map(|m| described_from_metadata(&m))
                 .unwrap_or_default();
-            let (kind, because) = kind_of(&program, &described);
+            let Some((kind, because)) = kind_of(&program, &described) else {
+                continue;
+            };
             let playing = Playing {
                 program,
                 kind,
@@ -800,7 +887,12 @@ mod tests {
         Described {
             url: url.map(str::to_string),
             has_album,
+            ..Described::default()
         }
+    }
+
+    fn kind(program: &str, described: &Described) -> Option<Kind> {
+        kind_of(program, described).map(|(kind, _)| kind)
     }
 
     #[test]
@@ -823,53 +915,96 @@ mod tests {
     #[test]
     fn music_and_video_are_told_apart() {
         let none = Described::default();
-        assert_eq!(kind_of("spotify", &none).0, Kind::Music);
-        assert_eq!(kind_of("rhythmbox", &none).0, Kind::Music);
-        assert_eq!(kind_of("vlc", &none).0, Kind::Video);
-        assert_eq!(kind_of("mpv", &none).0, Kind::Video);
+        assert_eq!(kind("spotify", &none), Some(Kind::Music));
+        assert_eq!(kind("rhythmbox", &none), Some(Kind::Music));
+        assert_eq!(kind("vlc", &none), Some(Kind::Video));
+        assert_eq!(kind("mpv", &none), Some(Kind::Video));
         // A video player playing a song is music.
         assert_eq!(
-            kind_of("vlc", &d(Some("file:///home/j/Music/song.flac"), true)).0,
-            Kind::Music
+            kind("vlc", &d(Some("file:///home/j/Music/song.flac"), true)),
+            Some(Kind::Music)
         );
         assert_eq!(
-            kind_of("vlc", &d(Some("file:///home/j/Videos/film.mkv"), false)).0,
-            Kind::Video
+            kind("vlc", &d(Some("file:///home/j/Videos/film.mkv"), false)),
+            Some(Kind::Video)
         );
         // Browsers: the site and the album decide.
-        assert_eq!(kind_of("firefox", &none).0, Kind::Video);
+        assert_eq!(kind("firefox", &none), Some(Kind::Video));
         assert_eq!(
-            kind_of(
+            kind(
                 "firefox",
                 &d(Some("https://www.youtube.com/watch?v=x"), false)
-            )
-            .0,
-            Kind::Video
+            ),
+            Some(Kind::Video)
         );
         assert_eq!(
-            kind_of(
+            kind(
                 "chromium",
                 &d(Some("https://music.youtube.com/watch?v=x"), false)
-            )
-            .0,
-            Kind::Music
+            ),
+            Some(Kind::Music)
         );
         assert_eq!(
-            kind_of(
+            kind(
                 "brave",
                 &d(Some("https://artist.bandcamp.com/album/a"), false)
-            )
-            .0,
-            Kind::Music
+            ),
+            Some(Kind::Music)
         );
-        assert_eq!(kind_of("chrome", &d(None, true)).0, Kind::Music);
+        assert_eq!(kind("chrome", &d(None, true)), Some(Kind::Music));
         // A browser's .webm is still decided by the page.
         assert_eq!(
-            kind_of("firefox", &d(Some("https://example.org/clip.webm"), false)).0,
-            Kind::Video
+            kind("firefox", &d(Some("https://example.org/clip.webm"), false)),
+            Some(Kind::Video)
         );
-        // Players nobody knows are most likely music apps.
-        assert_eq!(kind_of("someradio", &none).0, Kind::Music);
+        // Players nobody knows are most likely music apps when they say
+        // what they play; one that says nothing is neither.
+        let song = Described {
+            has_artist: true,
+            ..Described::default()
+        };
+        let timed = Described {
+            has_length: true,
+            ..Described::default()
+        };
+        assert_eq!(kind("someradio", &song), Some(Kind::Music));
+        assert_eq!(kind("someradio", &timed), Some(Kind::Music));
+        assert_eq!(kind("someradio", &none), None);
+    }
+
+    #[test]
+    fn image_viewers_and_pictures_are_not_music() {
+        let none = Described::default();
+        // Gwenview's slideshow player, with a picture or with nothing.
+        assert_eq!(kind("gwenview", &none), None);
+        assert_eq!(
+            kind(
+                "gwenview",
+                &d(Some("file:///home/j/Pictures/cat.jpg"), false)
+            ),
+            None
+        );
+        assert_eq!(kind("org.gnome.loupe", &none), None);
+        assert_eq!(kind("eog", &none), None);
+        assert_eq!(kind("image viewer", &none), None);
+        // A picture is no song, whoever shows it.
+        let picture = Described {
+            url: Some("file:///home/j/Pictures/IMG_0001.HEIC".to_string()),
+            has_artist: true,
+            has_length: true,
+            ..Described::default()
+        };
+        assert_eq!(kind("someviewer", &picture), None);
+        // A video file in an image viewer is still a video.
+        assert_eq!(
+            kind(
+                "gwenview",
+                &d(Some("file:///home/j/Videos/trip.mp4"), false)
+            ),
+            Some(Kind::Video)
+        );
+        // Music players stay music.
+        assert_eq!(kind("spotify", &none), Some(Kind::Music));
     }
 
     #[test]
@@ -892,9 +1027,16 @@ mod tests {
         let described = described_from_metadata(meta);
         assert_eq!(
             described,
-            d(Some("https://open.spotify.com/track/1"), true),
-            "only the address and whether there is an album are kept"
+            Described {
+                url: Some("https://open.spotify.com/track/1".to_string()),
+                has_album: true,
+                has_artist: true,
+                has_length: false,
+            },
+            "only the address and whether there is an album, artist and length are kept"
         );
+        let timed = r#"{"type":"a{sv}","data":{"mpris:length":{"type":"x","data":215000000}}}"#;
+        assert!(described_from_metadata(timed).has_length);
         assert_eq!(
             described_from_metadata(
                 r#"{"type":"a{sv}","data":{"xesam:album":{"type":"s","data":" "}}}"#
@@ -926,6 +1068,13 @@ mod tests {
           {"id": 56, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {
             "media.class": "Stream/Output/Audio", "application.process.id": 14,
             "application.process.binary": "steam", "media.role": "Game"}}},
+          {"id": 57, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {
+            "media.class": "Stream/Output/Audio", "application.process.id": 16,
+            "application.process.binary": "gwenview", "media.role": "Music"}}},
+          {"id": 58, "type": "PipeWire:Interface:Node", "info": {"state": "running", "props": {
+            "media.class": "Stream/Output/Audio", "application.process.id": 17,
+            "application.process.binary": "loupe", "application.name": "Image Viewer",
+            "media.role": "Music"}}},
           {"id": 70, "type": "PipeWire:Interface:Client", "info": {"props": {
             "application.process.id": 15, "application.process.binary": "pw-play"}}}
         ]"#;

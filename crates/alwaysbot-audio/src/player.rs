@@ -232,7 +232,7 @@ mod platform {
         let described = property(bus, "Metadata")
             .map(|m| media::described_from_metadata(&m))
             .unwrap_or_default();
-        media::kind_of(program, &described).0 == Kind::Music
+        media::kind_of(program, &described).is_some_and(|(kind, _)| kind == Kind::Music)
     }
 
     /// The music that plays now, or else music held paused by a player.
