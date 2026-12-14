@@ -9,8 +9,8 @@ pkgname=alwaysbot
 # The version as Cargo.toml has it, and as pacman wants it: pacman does not
 # allow a hyphen, and "0.4.0beta.3" sorts before "0.4.0" in vercmp, as a
 # beta should.
-_version=0.4.0-beta.3
-pkgver=0.4.0beta.3
+_version=0.4.0-rc.1
+pkgver=0.4.0rc.1
 pkgrel=1
 pkgdesc='A local, always-on desktop AI buddy'
 arch=('x86_64')
