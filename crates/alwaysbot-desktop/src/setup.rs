@@ -39,6 +39,17 @@ pub struct SetupPage {
     pub agents: Vec<(String, String)>,
     /// Whether Symbiont runs on this system, so the page may mention it.
     pub symbiont_offered: bool,
+    /// Whether there is a Symbiont project to answer through.
+    pub symbiont_project: bool,
+    /// How to get to a Symbiont project from here, when there is none.
+    pub symbiont_steps: Option<String>,
+}
+
+/// Whether the Symbiont project is there.
+pub fn symbiont_project() -> bool {
+    alwaysbot_core::paths::Paths::discover()
+        .map(|paths| paths.symbiont().join("symbiont.toml").exists())
+        .unwrap_or(false)
 }
 
 /// What the user picked.
@@ -113,6 +124,8 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
         current_service: CloudProvider::by_url(&config.brain.direct.base_url).map(|p| p.id),
         agents: installed_agents(config, discover::on_path),
         symbiont_offered: alwaysbot_core::symbiont_setup::supported(),
+        symbiont_project: symbiont_project(),
+        symbiont_steps: alwaysbot_core::symbiont_setup::Readiness::here().steps(),
     }
 }
 
@@ -183,10 +196,22 @@ pub async fn hello(
 }
 
 /// Puts the user's picks into `config`. Changes nothing when a pick is bad.
+#[cfg(test)]
 pub fn apply(
     config: &mut Config,
     choice: &SetupChoice,
     today: chrono::NaiveDate,
+) -> Result<(), String> {
+    apply_to(config, choice, today, false)
+}
+
+/// Applies the picks. Symbiont can be picked once its project is there
+/// (`symbiont_project`); it is made with `alwaysbot symbiont init`.
+pub fn apply_to(
+    config: &mut Config,
+    choice: &SetupChoice,
+    today: chrono::NaiveDate,
+    symbiont_project: bool,
 ) -> Result<(), String> {
     let mut next = config.clone();
     let name = choice.name.trim();
@@ -226,8 +251,12 @@ pub fn apply(
             direct.model = picked.model;
             direct.reach = None;
         }
-        BrainKind::Symbiont => {
-            return Err("Symbiont is set up from the settings, not here".to_string());
+        BrainKind::Symbiont if !alwaysbot_core::symbiont_setup::supported() => {
+            return Err(alwaysbot_core::symbiont_setup::UNAVAILABLE.to_string());
+        }
+        BrainKind::Symbiont if !symbiont_project => {
+            return Err(alwaysbot_core::symbiont_setup::Readiness::here()
+                .no_project("Symbiont answers through its project"));
         }
         _ => {}
     }
@@ -300,6 +329,21 @@ mod tests {
         apply(&mut config, &choice, day()).unwrap();
         assert_eq!(config.brain.kind, BrainKind::ClaudeCode);
         assert_eq!(config.brain.fallback, None);
+    }
+
+    #[test]
+    fn symbiont_can_be_picked_once_its_project_is_there() {
+        let mut config = Config::default();
+        let choice = SetupChoice {
+            brain: "symbiont".to_string(),
+            ..SetupChoice::default()
+        };
+        if alwaysbot_core::symbiont_setup::supported() {
+            apply_to(&mut config, &choice, day(), true).unwrap();
+            assert_eq!(config.brain.kind, BrainKind::Symbiont);
+        } else {
+            assert!(apply_to(&mut config, &choice, day(), true).is_err());
+        }
     }
 
     #[test]

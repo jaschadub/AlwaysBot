@@ -66,6 +66,9 @@ const AWAY_TICKS: u64 = 60 * TICKS_PER_SECOND;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Send(String),
+    /// `/private` picked in the tray: answered as if typed, but not shown
+    /// in the chat as the user's words.
+    Private,
     /// Stop waiting for the reply, or stop talking and listening.
     Cancel,
     /// Listen now, without the wake word. Interrupts the bot if it talks.
@@ -1850,6 +1853,13 @@ pub async fn run(
 
     loop {
         if voice_back && turn.is_none() && hearing.is_none() {
+            // The speech models take a while to load: say so instead of
+            // still showing "text only" until they are in.
+            if let Some(mut view) = shown.take() {
+                view.text_only = false;
+                view.doing = "voice starting…";
+                emit(Update::Face(view));
+            }
             ended = Ended::VoiceBack;
             break;
         }
@@ -2549,6 +2559,12 @@ pub async fn run(
                 }
             },
             command = commands.recv() => {
+                let from_menu = command == Some(Command::Private);
+                let command = if from_menu {
+                    Some(Command::Send("/private".to_string()))
+                } else {
+                    command
+                };
                 if !matches!(
                     command,
                     None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Quit)
@@ -2557,6 +2573,8 @@ pub async fn run(
                 }
                 match command {
                 None | Some(Command::Quit) => break,
+                // Made into `/private` above.
+                Some(Command::Private) => {}
                 Some(Command::PreviewVoice(audio)) => {
                     let refused = match voice.as_mut() {
                         _ if text_only => Some("Text-only chat is on, so nothing is said out loud."),
@@ -3111,9 +3129,11 @@ pub async fn run(
                         },
                         None => (text.clone(), text),
                     };
-                    emit(Update::Chat(ChatEvent::You {
-                        text: shown.clone(),
-                    }));
+                    if !from_menu {
+                        emit(Update::Chat(ChatEvent::You {
+                            text: shown.clone(),
+                        }));
+                    }
                     turn = Some(ask(sent, shown, sheet_for.take()));
                 }
                 Some(Command::Catch(item)) => {

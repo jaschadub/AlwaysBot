@@ -44,6 +44,11 @@
             <span><strong>A coding agent</strong> <span class="tag">cloud</span><br />
               <span class="hint">Claude Code, Codex or Cursor, with your own sign-in.</span></span>
           </label>
+          <label class="source" id="symbiont_source" hidden>
+            <input type="radio" name="source" value="symbiont" />
+            <span><strong>Symbiont</strong><br />
+              <span class="hint">Its model, with tools under permissions you control.</span></span>
+          </label>
         </div>
 
         <div id="local_part" class="part">
@@ -113,6 +118,10 @@
           </ul>
         </div>
 
+        <div id="symbiont_part" class="part" hidden>
+          <p id="symbiont_found" class="hint"></p>
+        </div>
+
         <div class="buttons">
           <button id="try" type="button" class="secondary" disabled>Say hello</button>
         </div>
@@ -127,7 +136,8 @@
         </p>
         <p id="symbiont_hint" class="hint">
           Tools such as the weather run inside Symbiont, under permissions you control.
-          Turn it on in Settings, under Brain, when you want the bot to do things.
+          Pick Symbiont above, or turn it on later in Settings, under Brain, when you want
+          the bot to do things.
         </p>
       </fieldset>
 

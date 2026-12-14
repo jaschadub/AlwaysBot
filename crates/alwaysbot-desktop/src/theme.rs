@@ -27,6 +27,17 @@ pub enum Theme {
     Light,
 }
 
+impl Theme {
+    /// The same for a window's own frame (title bar), so a window with a
+    /// title bar does not wear the light system frame over dark pages.
+    pub fn frame(self) -> tauri::Theme {
+        match self {
+            Theme::Dark => tauri::Theme::Dark,
+            Theme::Light => tauri::Theme::Light,
+        }
+    }
+}
+
 /// What a desktop's settings say. `color_scheme` is the newer, explicit
 /// choice ("prefer-dark", "prefer-light" or "default"); otherwise a GTK
 /// theme named for darkness counts. Values the user never set are `None`.
