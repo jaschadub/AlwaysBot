@@ -126,6 +126,9 @@ mod tests {
         assert!(!ended("4242 (a (b) c) R 1"));
     }
 
+    // Read from /proc, which only Linux has; restarting as a pet is a
+    // Linux-only offer (XWayland).
+    #[cfg(target_os = "linux")]
     #[test]
     fn this_process_is_alive() {
         assert!(alive(std::process::id()));
