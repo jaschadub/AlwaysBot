@@ -711,15 +711,30 @@ pub struct CliAgentConfig {
     /// the home folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<PathBuf>,
+    /// Claude Code only, off unless set: keep one saved conversation in
+    /// the agent's folder and continue it on every message, instead of a
+    /// fresh run each time, so `claude --resume` in that folder shows and
+    /// picks up the same conversation. Without a `folder`, it runs in
+    /// AlwaysBot's own `claude-code` folder.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub keep_session: bool,
 }
+
+/// The folder in AlwaysBot's own folder that Claude Code runs in while it
+/// keeps a conversation and no other folder is set.
+pub const SESSION_FOLDER: &str = "claude-code";
 
 impl CliAgentConfig {
     /// The folder the agent starts in: [`CliAgentConfig::folder`] with `~`
-    /// expanded, or the home folder. `None` only when there is no home
-    /// folder to fall back on.
+    /// expanded, or, left out, AlwaysBot's own [`SESSION_FOLDER`] while it
+    /// keeps a conversation and the home folder otherwise. `None` only when
+    /// there is no home folder to fall back on.
     pub fn working_folder(&self) -> Option<PathBuf> {
         let home = crate::agent_access::home_folder();
         match &self.folder {
+            None if self.keep_session => crate::paths::Paths::discover()
+                .ok()
+                .map(|paths| paths.home.join(SESSION_FOLDER)),
             None => home,
             Some(folder) => match folder.strip_prefix("~") {
                 Ok(rest) => home.map(|home| home.join(rest)),
@@ -792,6 +807,7 @@ impl CliAgentConfig {
             model: Some(model.to_string()),
             reach: None,
             folder: None,
+            keep_session: false,
         }
     }
 

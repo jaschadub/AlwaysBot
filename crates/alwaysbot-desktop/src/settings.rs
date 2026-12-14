@@ -68,6 +68,15 @@ pub struct Settings {
     pub codex_model: String,
     #[serde(default)]
     pub cursor_model: String,
+    /// Claude Code keeps one conversation the user can open with
+    /// `claude --resume` in its folder. Off by default.
+    #[serde(default)]
+    pub claude_code_keep_session: bool,
+    /// The folder Claude Code runs in; empty for the default (the home
+    /// folder, or AlwaysBot's own `claude-code` folder while it keeps a
+    /// conversation).
+    #[serde(default)]
+    pub claude_code_folder: String,
     /// Text-only chat: no microphone and no spoken replies.
     #[serde(default)]
     pub text_only: bool,
@@ -1079,6 +1088,14 @@ impl Settings {
             claude_code_model: config.brain.model(BrainKind::ClaudeCode).to_string(),
             codex_model: config.brain.model(BrainKind::Codex).to_string(),
             cursor_model: config.brain.model(BrainKind::Cursor).to_string(),
+            claude_code_keep_session: config.brain.claude_code.keep_session,
+            claude_code_folder: config
+                .brain
+                .claude_code
+                .folder
+                .as_ref()
+                .map(|folder| folder.to_string_lossy().into_owned())
+                .unwrap_or_default(),
             voice_engine: config.voice.engine.as_str().to_string(),
             voice_name: config.voice.server.voice.clone(),
             piper_voice: config
@@ -1244,6 +1261,23 @@ impl Settings {
                 .set_model(kind, model)
                 .map_err(|e| format!("{} model: {e}", kind.as_str()))?;
         }
+        next.brain.claude_code.keep_session = self.claude_code_keep_session;
+        next.brain.claude_code.folder = match self.claude_code_folder.trim() {
+            "" => None,
+            folder => {
+                let path = PathBuf::from(folder);
+                if !folder.starts_with("~/") && !path.is_absolute() {
+                    return Err(format!(
+                        "Claude Code folder: give a full path such as ~/alwaysbot, not '{folder}'"
+                    ));
+                }
+                let changed = next.brain.claude_code.folder.as_ref() != Some(&path);
+                if changed && !alwaysbot_core::paths::expand_home(folder).is_dir() {
+                    return Err(format!("Claude Code folder: {folder} does not exist"));
+                }
+                Some(path)
+            }
+        };
 
         next.voice.engine = VoiceEngine::ALL
             .into_iter()

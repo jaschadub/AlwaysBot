@@ -539,9 +539,11 @@ fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
         BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout).plain_model()),
         BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
             let agent = config.cli_agent(kind).expect("cli brain kind");
+            let keeps = kind == BrainKind::ClaudeCode && agent.keep_session;
             Box::new(
                 CliAgentBrain::new(kind.as_str(), agent, config.model(kind), timeout)
-                    .with_activity(Paths::discover().ok()),
+                    .with_activity(Paths::discover().ok())
+                    .keeping_session(Paths::discover().ok().filter(|_| keeps)),
             )
         }
     }
