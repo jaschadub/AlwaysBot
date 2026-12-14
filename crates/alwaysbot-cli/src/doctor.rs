@@ -257,6 +257,7 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
                      will not start; `alwaysbot symbiont init` fixes that",
                 );
             }
+            check_symbi_version(report, symbiont_dir, runtime::symbi_version());
             if listening(&symbiont.url) {
                 report.ok(&format!("Symbiont is listening at {}", symbiont.url));
                 let webhook = format!(
@@ -415,6 +416,32 @@ fn web_access_lines(access: &WebAccess, kind: BrainKind) -> Vec<Line> {
         WebAccess::Unknown => vec![Line::Note(format!(
             "web search is whatever {name}'s own settings allow; AlwaysBot cannot check them"
         ))],
+    }
+}
+
+/// Says what the installed symbi means for the bot's tokens: 3.0.1 and
+/// newer keep them out of the process list and check AlwaysBot's own key.
+fn check_symbi_version(report: &mut Report, symbiont_dir: &Path, version: Option<(u64, u64, u64)>) {
+    let Some((major, minor, patch)) = version else {
+        return;
+    };
+    if let Err(too_old) = runtime::supported_symbi(version) {
+        report.problem(&too_old.to_string());
+        return;
+    }
+    let has_key = symbiont_dir.join(runtime::KEY_FILE).exists()
+        && symbiont_env::read(&symbiont_env::env_file(symbiont_dir))
+            .get(symbiont_env::API_TOKEN)
+            .is_some_and(|token| token.contains('.'));
+    if has_key {
+        report.ok(&format!(
+            "symbi {major}.{minor}.{patch} checks AlwaysBot's own API key"
+        ));
+    } else {
+        report.note(&format!(
+            "symbi {major}.{minor}.{patch} can check an API key of AlwaysBot's own instead of \
+             the old shared token; `alwaysbot symbiont init` creates it"
+        ));
     }
 }
 

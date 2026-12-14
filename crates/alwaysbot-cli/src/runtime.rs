@@ -95,6 +95,114 @@ pub fn token_arg(
     }
 }
 
+/// The first symbi release whose `symbi up` takes `--api-keys-file` and
+/// that has `symbi api-key create`.
+const KEY_FILE_SINCE: (u64, u64, u64) = (3, 0, 1);
+
+/// Refuses a symbi older than 3.0.1: it shows the bot's token in the
+/// process list, where any account on the computer can read it. A symbi
+/// whose version cannot be told is let through; its own errors show.
+pub fn supported_symbi(version: Option<(u64, u64, u64)>) -> Result<()> {
+    match version {
+        Some((major, minor, patch)) if !uses_key_file(version) => bail!(
+            "symbi {major}.{minor}.{patch} is too old: AlwaysBot needs symbi 3.0.1 or newer, \
+             which keeps the bot's token out of the process list and checks AlwaysBot's own \
+             API key. Update it from https://github.com/ThirdKeyAI/symbiont/releases or \
+             with `cargo install symbi`"
+        ),
+        _ => Ok(()),
+    }
+}
+
+/// The runtime API's key store in the Symbiont project, owner-only.
+pub const KEY_FILE: &str = ".symbiont/api-keys.json";
+
+/// Whether a symbi of this version checks the runtime API's requests
+/// against a key store instead of the old single token.
+pub fn uses_key_file(version: Option<(u64, u64, u64)>) -> bool {
+    version.is_some_and(|v| v >= KEY_FILE_SINCE)
+}
+
+/// The ids of the keys in a key store file; none when there is no file or
+/// it cannot be read.
+fn key_ids(path: &Path) -> Vec<String> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(Value::Array(records)) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    records
+        .iter()
+        .filter(|record| record["revoked"].as_bool() != Some(true))
+        .filter_map(|record| record["key_id"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// The key id in a `keyid.secret` key, as `symbi api-key create` makes
+/// them; `None` for an old plain token.
+fn key_id_of(token: &str) -> Option<&str> {
+    let (id, secret) = token.split_once('.')?;
+    let id_ok = !id.is_empty()
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    (id_ok && !secret.is_empty()).then_some(id)
+}
+
+/// A key id for AlwaysBot that the store does not have yet.
+fn free_key_id(taken: &[String]) -> String {
+    std::iter::once("alwaysbot".to_string())
+        .chain((2..).map(|n| format!("alwaysbot-{n}")))
+        .find(|id| !taken.contains(id))
+        .expect("an endless list has a free id")
+}
+
+/// With a symbi that has a key store (3.0.1 and newer), makes sure the
+/// runtime API token in the project's `.env` is a key in that store,
+/// creating one with `symbi api-key create` when it is not. The token's
+/// name stays the same, so AlwaysBot finds it where it always did, and an
+/// older symbi still accepts it as its plain token. Returns a line to show
+/// when a key was made.
+pub fn ensure_api_key(dir: &Path, version: Option<(u64, u64, u64)>) -> Result<Option<String>> {
+    if !uses_key_file(version) {
+        return Ok(None);
+    }
+    let path = dir.join(KEY_FILE);
+    let ids = key_ids(&path);
+    let current = symbiont_env::read(&symbiont_env::env_file(dir)).remove(symbiont_env::API_TOKEN);
+    if current
+        .as_deref()
+        .and_then(key_id_of)
+        .is_some_and(|id| ids.iter().any(|known| known == id))
+    {
+        return Ok(None);
+    }
+    let id = free_key_id(&ids);
+    let output = std::process::Command::new("symbi")
+        .args(["api-key", "create", &id, "--file"])
+        .arg(&path)
+        .args(["--description", "AlwaysBot"])
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .context("could not run `symbi api-key create`")?;
+    let key = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if !output.status.success() || key_id_of(&key) != Some(id.as_str()) {
+        bail!(
+            "`symbi api-key create` did not make a key: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    symbiont_env::set(dir, symbiont_env::API_TOKEN, &key)
+        .with_context(|| format!("could not write {}", symbiont_env::env_file(dir).display()))?;
+    Ok(Some(format!(
+        "created an API key for AlwaysBot in {KEY_FILE}; the runtime checks it instead of \
+         the old shared token (kept in .env as {})",
+        symbiont_env::API_TOKEN
+    )))
+}
+
 /// The arguments for `symbi up`, with the ports AlwaysBot is set to use.
 pub fn up_args(config: &SymbiontConfig, token: &TokenArg) -> Vec<String> {
     let token = match token {
@@ -371,6 +479,8 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
             Readiness::here().no_project("`symbi up` runs in the Symbiont project")
         );
     }
+    let version = symbi_version();
+    supported_symbi(version)?;
     let prepared = prepare(dir, config)?;
     for line in &prepared.lines {
         println!("  {line}");
@@ -410,19 +520,28 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     if config.search.needs_helper() {
         start_lookup_helper(config.search.helper_port);
     }
-    let token = token_arg(dir, symbiont, symbi_version());
+    if let Some(line) = ensure_api_key(dir, version)? {
+        println!("  {line}");
+    }
+    let key_file = uses_key_file(version) && dir.join(KEY_FILE).exists();
+    let token = token_arg(dir, symbiont, version);
     if matches!(token, TokenArg::Value(_)) {
         println!(
-            "  this symbi reads its token only as a value (versions up to 3.0.0), so the \
-             token shows in the process list while it runs; a newer symbi reads it from .env"
+            "  this symbi (3.0.0 or older) reads its token only as a value, so the token \
+             shows in the process list while it runs; symbi 3.0.1 reads it from .env and \
+             checks AlwaysBot's own API key: `cargo install symbi` updates it"
         );
     }
-    let args = up_args(symbiont, &token);
-    println!(
-        "Starting `symbi {}` in {}",
-        shown_args(symbiont, &token),
-        dir.display()
-    );
+    let (args, shown) = start_args(symbiont, &token, key_file);
+    if key_file && std::env::var(&symbiont.api_token_env).is_ok_and(|t| !t.is_empty()) {
+        println!(
+            "  {} is set in your environment; with the key store it must hold \
+             AlwaysBot's key ({} in .env), or the bot cannot ask before tools run",
+            symbiont.api_token_env,
+            symbiont_env::API_TOKEN
+        );
+    }
+    println!("Starting `symbi {shown}` in {}", dir.display());
     let mut command = std::process::Command::new("symbi");
     command.args(&args).current_dir(dir);
     let file_level = symbiont_env::read(&symbiont_env::env_file(dir)).remove("RUST_LOG");
@@ -441,10 +560,12 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     run_in_place(command)
 }
 
-/// The log filter for `symbi up`. symbi 3.0.0 logs a warning about its
-/// "legacy" token on every request AlwaysBot makes, and `symbi up` offers
-/// no other way to sign in, so that one module only logs errors. `None`
-/// when the user set `RUST_LOG` themselves: theirs is kept as it is.
+/// The log filter for `symbi up`. With its key store, symbi 3.0.1 logs a
+/// line for every request it lets in ("Authenticated via API key store"),
+/// and AlwaysBot asks for waiting tool calls every two seconds, so that one
+/// module logs warnings and errors only: refused keys and rate limits still
+/// show. `None` when the user set `RUST_LOG` themselves: theirs is kept as
+/// it is.
 fn quiet_log_filter(env: Option<String>, file: Option<String>) -> Option<String> {
     if env.is_some_and(|v| !v.trim().is_empty()) {
         return None;
@@ -452,10 +573,10 @@ fn quiet_log_filter(env: Option<String>, file: Option<String>) -> Option<String>
     let base = file
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "info".to_string());
-    Some(format!("{base},{QUIET_MODULE}=error"))
+    Some(format!("{base},{QUIET_MODULE}=warn"))
 }
 
-/// Where symbi logs the legacy-token warning.
+/// Where symbi logs each request it lets in.
 const QUIET_MODULE: &str = "symbi_runtime::api::middleware";
 
 /// Starts `alwaysbot search serve` beside `symbi up`, for the page reader
@@ -480,7 +601,7 @@ fn run_in_place(mut command: std::process::Command) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let error = command.exec();
     if error.kind() == std::io::ErrorKind::NotFound {
-        bail!("`symbi` is not installed; install Symbiont 3.0 and try again");
+        bail!("`symbi` is not installed; install Symbiont 3.0.1 or newer and try again");
     }
     Err(error).context("could not start `symbi up`")
 }
@@ -494,13 +615,27 @@ fn run_in_place(mut command: std::process::Command) -> Result<()> {
     Ok(())
 }
 
+/// The arguments for `symbi up` and how they are shown, with the key
+/// store where the installed symbi checks one.
+fn start_args(config: &SymbiontConfig, token: &TokenArg, key_file: bool) -> (Vec<String>, String) {
+    let mut args = up_args(config, token);
+    let mut shown = shown_args(config, token);
+    if key_file {
+        args.extend(["--api-keys-file".to_string(), KEY_FILE.to_string()]);
+        shown.push_str(&format!(" --api-keys-file {KEY_FILE}"));
+    }
+    (args, shown)
+}
+
 /// The start command shown after `symbiont init`.
 pub fn start_hint(dir: &Path, config: &SymbiontConfig) -> String {
-    let token = token_arg(dir, config, symbi_version());
+    let version = symbi_version();
+    let token = token_arg(dir, config, version);
+    let key_file = uses_key_file(version) && dir.join(KEY_FILE).exists();
     format!(
         "Start the runtime with:\n  alwaysbot symbiont up\n\
          which runs `symbi {}` in {}.",
-        shown_args(config, &token),
+        start_args(config, &token, key_file).1,
         dir.display()
     )
 }
@@ -641,15 +776,66 @@ mod tests {
     }
 
     #[test]
-    fn quiets_the_token_warning_unless_the_user_chose_a_level() {
+    fn quiets_each_request_unless_the_user_chose_a_level() {
         assert_eq!(
             quiet_log_filter(None, None).as_deref(),
-            Some("info,symbi_runtime::api::middleware=error")
+            Some("info,symbi_runtime::api::middleware=warn")
         );
         assert_eq!(
             quiet_log_filter(None, Some("debug".into())).as_deref(),
-            Some("debug,symbi_runtime::api::middleware=error")
+            Some("debug,symbi_runtime::api::middleware=warn")
         );
         assert_eq!(quiet_log_filter(Some("trace".into()), None), None);
+    }
+
+    #[test]
+    fn the_key_store_comes_with_symbi_3_0_1() {
+        assert!(!uses_key_file(None));
+        assert!(!uses_key_file(Some((3, 0, 0))));
+        assert!(uses_key_file(Some((3, 0, 1))));
+        assert!(uses_key_file(Some((3, 1, 0))));
+    }
+
+    #[test]
+    fn keys_are_told_from_old_tokens() {
+        assert_eq!(key_id_of("alwaysbot.0123abcd"), Some("alwaysbot"));
+        assert_eq!(key_id_of("alwaysbot-2.ff"), Some("alwaysbot-2"));
+        assert_eq!(key_id_of("0123456789abcdef"), None);
+        assert_eq!(key_id_of(".secret"), None);
+        assert_eq!(free_key_id(&[]), "alwaysbot");
+        assert_eq!(
+            free_key_id(&["alwaysbot".to_string(), "alwaysbot-2".to_string()]),
+            "alwaysbot-3"
+        );
+    }
+
+    #[test]
+    fn reads_the_ids_in_a_key_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("keys.json");
+        assert!(key_ids(&path).is_empty());
+        std::fs::write(
+            &path,
+            r#"[{"key_id":"alwaysbot","key_hash":"h","revoked":false},
+                {"key_id":"old","key_hash":"h","revoked":true}]"#,
+        )
+        .unwrap();
+        assert_eq!(key_ids(&path), ["alwaysbot"]);
+    }
+
+    #[test]
+    fn an_older_symbi_gets_no_key() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(ensure_api_key(dir.path(), Some((3, 0, 0))).unwrap(), None);
+        assert!(!dir.path().join(KEY_FILE).exists());
+    }
+
+    #[test]
+    fn symbi_3_0_0_is_refused() {
+        let refused = supported_symbi(Some((3, 0, 0))).unwrap_err().to_string();
+        assert!(refused.contains("3.0.1"), "{refused}");
+        assert!(refused.contains("cargo install symbi"));
+        assert!(supported_symbi(Some((3, 0, 1))).is_ok());
+        assert!(supported_symbi(None).is_ok());
     }
 }

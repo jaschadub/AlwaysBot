@@ -231,7 +231,7 @@ and which model to download.
 A new install answers with a local model through the `direct` brain.
 Tools such as the weather and web APIs run inside Symbiont under your
 [permissions](permissions.md); switch to it when you want the bot to do
-things. That takes Linux and Symbiont's `symbi` program, installed first
+things. That takes Linux and Symbiont's `symbi` program, 3.0.1 or newer, installed first
 ([Brains](brains.md#symbiont)). A configuration file from an earlier
 version that does not name a brain keeps Symbiont.
 
