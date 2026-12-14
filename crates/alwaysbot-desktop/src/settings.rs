@@ -256,8 +256,9 @@ pub struct Settings {
     /// project yet. Not part of the configuration file.
     #[serde(default)]
     pub permissions: String,
-    /// Start at login: AlwaysBot's XDG autostart entry. Not part of the
-    /// configuration file.
+    /// Start at login: AlwaysBot's XDG autostart entry, or its start line
+    /// in the Hyprland or Sway configuration. Not part of the configuration
+    /// file.
     #[serde(default)]
     pub autostart: bool,
 }
@@ -765,16 +766,21 @@ pub fn apply_autostart_in(folder: &Path, wanted: bool, program: &Path) -> Result
 /// [`apply_autostart_in`] for this user, starting this program (or the
 /// AppImage it runs from).
 pub fn apply_autostart(wanted: bool) -> Result<bool, String> {
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let program = alwaysbot_core::autostart::program_for(&exe);
+    // Hyprland and Sway start what their own configuration says.
+    if let Some(compositor) = alwaysbot_core::autostart::Compositor::of_session() {
+        let path = compositor.config().ok_or(
+            "neither XDG_CONFIG_HOME nor HOME is set, so there is no configuration folder",
+        )?;
+        return alwaysbot_core::autostart::set_compositor_line(&path, compositor, wanted, &program)
+            .map_err(|e| format!("could not change starting at login: {e}"));
+    }
     let folder = alwaysbot_core::autostart::folder()
         .ok_or(alwaysbot_core::autostart::unsupported().unwrap_or(
             "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
         ))?;
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    apply_autostart_in(
-        &folder,
-        wanted,
-        &alwaysbot_core::autostart::program_for(&exe),
-    )
+    apply_autostart_in(&folder, wanted, &program)
 }
 
 /// The permissions in the Symbiont project, as the picker names them.
@@ -1161,8 +1167,7 @@ impl Settings {
     /// Adds what lives outside the configuration file.
     pub fn with_permissions(mut self, paths: &Paths) -> Self {
         self.permissions = current_permissions(paths);
-        self.autostart = alwaysbot_core::autostart::folder()
-            .is_some_and(|folder| alwaysbot_core::autostart::status(&folder).is_on());
+        self.autostart = alwaysbot_core::autostart::is_on();
         self
     }
 
