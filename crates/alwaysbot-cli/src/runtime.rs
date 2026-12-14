@@ -560,10 +560,12 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     run_in_place(command)
 }
 
-/// The log filter for `symbi up`. symbi 3.0.0 logs a warning about its
-/// "legacy" token on every request AlwaysBot makes, and `symbi up` offers
-/// no other way to sign in, so that one module only logs errors. `None`
-/// when the user set `RUST_LOG` themselves: theirs is kept as it is.
+/// The log filter for `symbi up`. With its key store, symbi 3.0.1 logs a
+/// line for every request it lets in ("Authenticated via API key store"),
+/// and AlwaysBot asks for waiting tool calls every two seconds, so that one
+/// module logs warnings and errors only: refused keys and rate limits still
+/// show. `None` when the user set `RUST_LOG` themselves: theirs is kept as
+/// it is.
 fn quiet_log_filter(env: Option<String>, file: Option<String>) -> Option<String> {
     if env.is_some_and(|v| !v.trim().is_empty()) {
         return None;
@@ -571,10 +573,10 @@ fn quiet_log_filter(env: Option<String>, file: Option<String>) -> Option<String>
     let base = file
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "info".to_string());
-    Some(format!("{base},{QUIET_MODULE}=error"))
+    Some(format!("{base},{QUIET_MODULE}=warn"))
 }
 
-/// Where symbi logs the legacy-token warning.
+/// Where symbi logs each request it lets in.
 const QUIET_MODULE: &str = "symbi_runtime::api::middleware";
 
 /// Starts `alwaysbot search serve` beside `symbi up`, for the page reader
@@ -774,14 +776,14 @@ mod tests {
     }
 
     #[test]
-    fn quiets_the_token_warning_unless_the_user_chose_a_level() {
+    fn quiets_each_request_unless_the_user_chose_a_level() {
         assert_eq!(
             quiet_log_filter(None, None).as_deref(),
-            Some("info,symbi_runtime::api::middleware=error")
+            Some("info,symbi_runtime::api::middleware=warn")
         );
         assert_eq!(
             quiet_log_filter(None, Some("debug".into())).as_deref(),
-            Some("debug,symbi_runtime::api::middleware=error")
+            Some("debug,symbi_runtime::api::middleware=warn")
         );
         assert_eq!(quiet_log_filter(Some("trace".into()), None), None);
     }
