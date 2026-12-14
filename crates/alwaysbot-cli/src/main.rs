@@ -1732,7 +1732,10 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                     "  let the file tools read your note folders (symbiont.toml, [sandbox.roots])"
                 );
             }
-            let prepared = runtime::prepare(&dir, config)?;
+            let mut prepared = runtime::prepare(&dir, config)?;
+            if let Some(line) = runtime::ensure_api_key(&dir, runtime::symbi_version())? {
+                prepared.lines.push(line);
+            }
             for line in &prepared.lines {
                 println!("  {line}");
             }

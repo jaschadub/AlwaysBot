@@ -135,7 +135,7 @@ by you, that `symbiont init` fills once:
 
 | Variable | What it is |
 |---|---|
-| `SYMBIONT_API_TOKEN`, `ALWAYSBOT_SYMBIONT_TOKEN` | Tokens for the runtime and the bot's agent |
+| `SYMBIONT_API_TOKEN`, `ALWAYSBOT_SYMBIONT_TOKEN` | AlwaysBot's key for the runtime, and the token for the bot's agent |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `CHAT_MODEL` | The model Symbiont answers with, when it runs on this computer |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_API_BASE_URL` | Keep Symbiont's own embeddings on this computer too |
 
@@ -164,16 +164,25 @@ url = "http://127.0.0.1:8091"
 
 ### Starting `symbi up` yourself
 
+With symbi 3.0.1 or newer:
+
 ```sh
 cd "$(alwaysbot symbiont path)"
-symbi up --http.token "$(grep '^ALWAYSBOT_SYMBIONT_TOKEN=' .env | cut -d= -f2-)"
+symbi up --http.token env:ALWAYSBOT_SYMBIONT_TOKEN --api-keys-file .symbiont/api-keys.json
 ```
 
-Add `--port` and `--http-port` if you moved the ports. symbi 3.0.0 takes
-`--http.token` literally, so pass the value as above; a newer symbi also reads
-`env:ALWAYSBOT_SYMBIONT_TOKEN`, which keeps it out of the process list
-(`alwaysbot symbiont up` picks the right one). `alwaysbot doctor` says when the
-running symbi refuses the token.
+Add `--port` and `--http-port` if you moved the ports. With 3.0.1, AlwaysBot
+has its own key in the runtime's key store (`.symbiont/api-keys.json`, made by
+`alwaysbot symbiont init` or `up` with `symbi api-key create`), and no token
+shows in the process list. symbi 3.0.0 still works, with two catches: it takes
+`--http.token` literally, so the token must be passed as a value
+(`--http.token "$(grep '^ALWAYSBOT_SYMBIONT_TOKEN=' .env | cut -d= -f2-)"`),
+which any account on the computer can read in the process list while it runs,
+and it logs a warning about the old shared token on every request. That token
+lets a program send the bot's agent messages, which can then run its tools
+within the permissions you chose. `cargo install symbi` updates to 3.0.1.
+`alwaysbot symbiont up` picks the right way for the installed symbi, and
+`alwaysbot doctor` says when the running symbi refuses the token.
 
 ## A coding agent
 

@@ -210,6 +210,36 @@ pub fn add_missing(dir: &Path, entries: &[(&str, String)]) -> io::Result<Vec<Str
     Ok(missing.iter().map(|(key, _)| key.to_string()).collect())
 }
 
+/// Sets `key` to `value` in the `.env` in `dir`: the line that sets it now
+/// is replaced, or a line is added. Everything else stays as it was, and
+/// the file is readable only by its owner.
+pub fn set(dir: &Path, key: &str, value: &str) -> io::Result<()> {
+    let path = env_file(dir);
+    let existing = fs::read_to_string(&path).unwrap_or_default();
+    let mut replaced = false;
+    let mut lines: Vec<String> = existing
+        .lines()
+        .map(|line| {
+            let bare = line.trim().strip_prefix("export ").unwrap_or(line.trim());
+            let sets_key = bare
+                .split_once('=')
+                .is_some_and(|(name, _)| name.trim() == key);
+            if sets_key && !replaced && !line.trim_start().starts_with('#') {
+                replaced = true;
+                format!("{key}={value}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    if !replaced {
+        lines.push(format!("{key}={value}"));
+    }
+    let mut text = lines.join("\n");
+    text.push('\n');
+    crate::private::write(&path, text)
+}
+
 #[cfg(unix)]
 fn restrict(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
@@ -328,5 +358,23 @@ mod tests {
             lookup_in(dir.path(), "ALWAYSBOT_TEST_SURELY_UNSET_VARIABLE", "NOPE"),
             None
         );
+    }
+
+    #[test]
+    fn set_replaces_one_line_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            env_file(dir.path()),
+            "# made by symbi init\nSYMBIONT_API_TOKEN=old\nCHAT_MODEL=m\n",
+        )
+        .unwrap();
+        set(dir.path(), "SYMBIONT_API_TOKEN", "alwaysbot.abc").unwrap();
+        let text = std::fs::read_to_string(env_file(dir.path())).unwrap();
+        assert_eq!(
+            text,
+            "# made by symbi init\nSYMBIONT_API_TOKEN=alwaysbot.abc\nCHAT_MODEL=m\n"
+        );
+        set(dir.path(), "NEW", "1").unwrap();
+        assert_eq!(read(&env_file(dir.path()))["NEW"], "1");
     }
 }
