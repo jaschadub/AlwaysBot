@@ -2,10 +2,9 @@
 //! (`$XDG_CONFIG_HOME/autostart/alwaysbot.desktop`, by default under
 //! `~/.config`) that desktops following the XDG autostart specification
 //! (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt and others) start at
-//! login. Hyprland and Sway do not read these entries; there the user adds
-//! `exec-once = alwaysbot-desktop` (Hyprland) or `exec alwaysbot-desktop`
-//! (Sway) to their configuration, or runs a helper such as `dex -a` or
-//! uwsm's autostart.
+//! login. Hyprland and Sway do not read these entries; in their sessions
+//! AlwaysBot adds a marked `exec-once = …` (Hyprland) or `exec …` (Sway)
+//! line to the compositor's own configuration file instead ([`Compositor`]).
 //!
 //! On a Mac the entry is a LaunchAgent instead
 //! (`~/Library/LaunchAgents/org.alwaysbot.desktop.plist`), which launchd
@@ -27,8 +26,6 @@ pub const FILE_NAME: &str = "org.alwaysbot.desktop.plist";
 pub const DESKTOP_PROGRAM: &str = "alwaysbot-desktop";
 /// The line that marks an entry AlwaysBot wrote.
 const MARK: &str = "X-AlwaysBot-Autostart=true";
-/// What to put in a Hyprland configuration instead.
-pub const HYPRLAND_LINE: &str = "exec-once = alwaysbot-desktop";
 
 /// Whether AlwaysBot starts at login.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -270,17 +267,305 @@ pub fn disable(folder: &Path) -> io::Result<bool> {
     }
 }
 
-/// Whether the desktop in this session reads XDG autostart entries. Only
-/// the window managers known not to are named; anything else is assumed to.
-pub fn desktop_reads_entries(current_desktop: &str) -> bool {
-    !current_desktop
-        .split(':')
-        .any(|name| matches!(name.to_ascii_lowercase().as_str(), "hyprland" | "sway"))
+/// The session's own way to start programs at login, where the desktop
+/// does not read XDG autostart entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compositor {
+    /// `exec-once = …` in `hypr/hyprland.conf`.
+    Hyprland,
+    /// `exec …` in `sway/config`.
+    Sway,
+}
+
+impl Compositor {
+    /// The compositor named in `XDG_CURRENT_DESKTOP`, when it is one that
+    /// ignores XDG autostart entries.
+    pub fn from_desktop(current_desktop: &str) -> Option<Self> {
+        current_desktop
+            .split(':')
+            .find_map(|name| match name.to_ascii_lowercase().as_str() {
+                "hyprland" => Some(Compositor::Hyprland),
+                "sway" => Some(Compositor::Sway),
+                _ => None,
+            })
+    }
+
+    /// The compositor of this session, from the environment. Only on Linux.
+    pub fn of_session() -> Option<Self> {
+        if !cfg!(target_os = "linux") {
+            return None;
+        }
+        Self::from_desktop(&std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default())
+    }
+
+    /// Its name, for messages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Compositor::Hyprland => "Hyprland",
+            Compositor::Sway => "Sway",
+        }
+    }
+
+    /// The command that starts a program once, when the session starts.
+    fn verb(self) -> &'static str {
+        match self {
+            Compositor::Hyprland => "exec-once = ",
+            Compositor::Sway => "exec ",
+        }
+    }
+
+    /// Its configuration file under the configuration folder (as for
+    /// [`folder_from`]: `$XDG_CONFIG_HOME`, else `~/.config`).
+    pub fn config_from(self, config_home: Option<&str>, home: Option<&Path>) -> Option<PathBuf> {
+        let base = match config_home.map(Path::new).filter(|p| p.is_absolute()) {
+            Some(dir) => dir.to_path_buf(),
+            None => home?.join(".config"),
+        };
+        Some(match self {
+            Compositor::Hyprland => base.join("hypr").join("hyprland.conf"),
+            Compositor::Sway => base.join("sway").join("config"),
+        })
+    }
+
+    /// Its configuration file for this user, from the environment.
+    pub fn config(self) -> Option<PathBuf> {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|home| home.is_absolute());
+        let config_home = std::env::var("XDG_CONFIG_HOME").ok();
+        self.config_from(config_home.as_deref(), home.as_deref())
+    }
+}
+
+/// The comment line above the line AlwaysBot adds to a compositor's
+/// configuration; only a line under it is ever changed or removed.
+const COMPOSITOR_MARK: &str =
+    "# AlwaysBot: start at login (added by AlwaysBot; its Start at login switch removes it)";
+
+/// `program` as one word for the shell the compositor runs the line with.
+fn shell_word(program: &Path) -> Result<String, String> {
+    let text = program.to_string_lossy();
+    if text.is_empty() || text.chars().any(char::is_control) {
+        return Err(format!(
+            "the program's path {text:?} cannot go in a start line"
+        ));
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+".contains(c);
+    if text.chars().all(plain) {
+        return Ok(text.into_owned());
+    }
+    Ok(format!("'{}'", text.replace('\'', r"'\''")))
+}
+
+/// Whether the configuration `text` has AlwaysBot's start line.
+pub fn compositor_line_in(text: &str) -> bool {
+    text.lines().any(|line| line.trim() == COMPOSITOR_MARK)
+}
+
+/// `text` with AlwaysBot's start line for `program` added at the end (or
+/// put in place of the one there).
+pub fn with_compositor_line(
+    text: &str,
+    compositor: Compositor,
+    program: &Path,
+) -> Result<String, String> {
+    let mut text = without_compositor_line(text);
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(&format!(
+        "\n{COMPOSITOR_MARK}\n{}{}\n",
+        compositor.verb(),
+        shell_word(program)?
+    ));
+    Ok(text)
+}
+
+/// `text` without AlwaysBot's start line: the mark, the line under it when
+/// it starts a program, and the blank line AlwaysBot put above the mark.
+pub fn without_compositor_line(text: &str) -> String {
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut kept: Vec<&str> = Vec::with_capacity(lines.len());
+    let mut skip_exec = false;
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed == COMPOSITOR_MARK {
+            if kept.last().is_some_and(|last| last.trim().is_empty()) {
+                kept.pop();
+            }
+            skip_exec = true;
+            continue;
+        }
+        if skip_exec {
+            skip_exec = false;
+            if trimmed.starts_with("exec") {
+                continue;
+            }
+        }
+        kept.push(line);
+    }
+    kept.concat()
+}
+
+/// Whether the compositor's configuration at `path` starts AlwaysBot.
+pub fn compositor_status(path: &Path) -> bool {
+    fs::read_to_string(path).is_ok_and(|text| compositor_line_in(&text))
+}
+
+/// Adds or removes AlwaysBot's start line in the compositor's
+/// configuration at `path`. Returns whether the file changed. A missing
+/// file is never created: without one, the compositor uses its own
+/// defaults, which a new file would replace. A link to the file (a dotfiles
+/// folder) is followed and kept.
+pub fn set_compositor_line(
+    path: &Path,
+    compositor: Compositor,
+    wanted: bool,
+    program: &Path,
+) -> io::Result<bool> {
+    let real = match fs::canonicalize(path) {
+        Ok(real) => real,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return Err(io::Error::other(format!(
+                "{} has no configuration file at {}; add `{}{DESKTOP_PROGRAM}` to yours by hand",
+                compositor.name(),
+                path.display(),
+                compositor.verb()
+            )))
+        }
+        Err(e) => return Err(e),
+    };
+    let text = fs::read_to_string(&real)?;
+    let has = compositor_line_in(&text);
+    if has == wanted {
+        return Ok(false);
+    }
+    let program = resolved(program);
+    let new = if wanted {
+        with_compositor_line(&text, compositor, &program).map_err(io::Error::other)?
+    } else {
+        without_compositor_line(&text)
+    };
+    let name = real
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let fresh = real.with_file_name(format!(".{name}.alwaysbot-new"));
+    fs::write(&fresh, new)?;
+    if let Ok(meta) = fs::metadata(&real) {
+        let _ = fs::set_permissions(&fresh, meta.permissions());
+    }
+    fs::rename(&fresh, &real)?;
+    Ok(true)
+}
+
+/// A bare program name as the full path `PATH` finds now: a compositor
+/// may start programs before the user's own folders are on its `PATH`.
+fn resolved(program: &Path) -> PathBuf {
+    if program.is_absolute() {
+        return program.to_path_buf();
+    }
+    on_path(&program.to_string_lossy()).unwrap_or_else(|| program.to_path_buf())
+}
+
+/// Whether AlwaysBot starts at login in this session: the compositor's own
+/// start line on Hyprland and Sway, the autostart entry elsewhere.
+pub fn is_on() -> bool {
+    match Compositor::of_session() {
+        Some(compositor) => compositor
+            .config()
+            .is_some_and(|path| compositor_status(&path)),
+        None => folder().is_some_and(|folder| status(&folder).is_on()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hyprland_and_sway_are_told_apart() {
+        assert_eq!(
+            Compositor::from_desktop("Hyprland"),
+            Some(Compositor::Hyprland)
+        );
+        assert_eq!(Compositor::from_desktop("sway"), Some(Compositor::Sway));
+        assert_eq!(Compositor::from_desktop("ubuntu:GNOME"), None);
+        assert_eq!(
+            Compositor::Hyprland.config_from(None, Some(Path::new("/home/pat"))),
+            Some(PathBuf::from("/home/pat/.config/hypr/hyprland.conf"))
+        );
+        assert_eq!(
+            Compositor::Sway.config_from(Some("/c"), None),
+            Some(PathBuf::from("/c/sway/config"))
+        );
+    }
+
+    #[test]
+    fn the_compositor_line_is_added_and_removed_cleanly() {
+        let before = "monitor=,preferred,auto,1\nexec-once = waybar";
+        let program = Path::new("/usr/bin/alwaysbot-desktop");
+        let with = with_compositor_line(before, Compositor::Hyprland, program).unwrap();
+        assert!(compositor_line_in(&with));
+        assert!(with.ends_with(&format!(
+            "exec-once = waybar\n\n{COMPOSITOR_MARK}\nexec-once = /usr/bin/alwaysbot-desktop\n"
+        )));
+        // Adding again replaces, never doubles.
+        let again = with_compositor_line(&with, Compositor::Hyprland, program).unwrap();
+        assert_eq!(again, with);
+        let without = without_compositor_line(&with);
+        assert_eq!(without, format!("{before}\n"));
+        assert!(!compositor_line_in(&without));
+        // Lines around it stay as they were.
+        let middle = format!("a\n{COMPOSITOR_MARK}\nexec alwaysbot-desktop\nb\n");
+        assert_eq!(without_compositor_line(&middle), "a\nb\n");
+        // A line the user put under the mark that starts nothing stays.
+        let odd = format!("{COMPOSITOR_MARK}\nbindsym x y\n");
+        assert_eq!(without_compositor_line(&odd), "bindsym x y\n");
+    }
+
+    #[test]
+    fn odd_paths_are_quoted_for_the_shell() {
+        assert_eq!(
+            shell_word(Path::new("/opt/AlwaysBot/alwaysbot-desktop")).unwrap(),
+            "/opt/AlwaysBot/alwaysbot-desktop"
+        );
+        assert_eq!(
+            shell_word(Path::new("/home/pat/My Apps/it's.AppImage")).unwrap(),
+            r"'/home/pat/My Apps/it'\''s.AppImage'"
+        );
+        assert!(shell_word(Path::new("/a\nb")).is_err());
+    }
+
+    #[test]
+    fn the_compositor_file_is_edited_through_a_link_and_never_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = Path::new("/usr/bin/alwaysbot-desktop");
+        let missing = dir.path().join("hypr/hyprland.conf");
+        assert!(set_compositor_line(&missing, Compositor::Hyprland, true, program).is_err());
+        assert!(!missing.exists());
+
+        let real = dir.path().join("dotfiles-hyprland.conf");
+        fs::write(&real, "input {\n}\n").unwrap();
+        let link = dir.path().join("hyprland.conf");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        #[cfg(not(unix))]
+        fs::copy(&real, &link).unwrap();
+        assert!(set_compositor_line(&link, Compositor::Hyprland, true, program).unwrap());
+        assert!(!set_compositor_line(&link, Compositor::Hyprland, true, program).unwrap());
+        assert!(compositor_status(&link));
+        #[cfg(unix)]
+        {
+            assert!(fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink());
+            assert!(compositor_status(&real));
+        }
+        assert!(set_compositor_line(&link, Compositor::Hyprland, false, program).unwrap());
+        assert_eq!(fs::read_to_string(&link).unwrap(), "input {\n}\n");
+    }
 
     #[test]
     fn a_launch_agent_is_read_back_as_on() {
@@ -377,14 +662,5 @@ mod tests {
         assert!(enable(&folder, Path::new("alwaysbot-desktop")).is_err());
         assert!(disable(&folder).is_err());
         assert!(folder.join(FILE_NAME).exists());
-    }
-
-    #[test]
-    fn hyprland_and_sway_do_not_read_entries() {
-        assert!(!desktop_reads_entries("Hyprland"));
-        assert!(!desktop_reads_entries("sway"));
-        assert!(desktop_reads_entries("GNOME"));
-        assert!(desktop_reads_entries("ubuntu:GNOME"));
-        assert!(desktop_reads_entries("KDE"));
     }
 }

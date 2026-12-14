@@ -924,7 +924,10 @@ fn launcher(state: Option<&str>) -> Result<()> {
 }
 
 fn autostart(state: Option<&str>) -> Result<()> {
-    use alwaysbot_core::autostart::{self, Status, HYPRLAND_LINE};
+    use alwaysbot_core::autostart::{self, Compositor, Status};
+    if let Some(compositor) = Compositor::of_session() {
+        return compositor_autostart(compositor, state);
+    }
     let folder = autostart::folder()
         .context(alwaysbot_core::autostart::unsupported().unwrap_or(
             "neither XDG_CONFIG_HOME nor HOME is set, so there is no autostart folder",
@@ -964,12 +967,59 @@ fn autostart(state: Option<&str>) -> Result<()> {
             ),
         },
     }
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-    if state != Some("off") && !autostart::desktop_reads_entries(&desktop) {
-        println!(
-            "{desktop} does not read autostart entries: add `{HYPRLAND_LINE}` to hyprland.conf \
-             (Sway: `exec alwaysbot-desktop`), or run them with `dex -a` or uwsm."
-        );
+    Ok(())
+}
+
+/// `alwaysbot autostart` on Hyprland and Sway, which start what their own
+/// configuration file says rather than autostart entries.
+fn compositor_autostart(
+    compositor: alwaysbot_core::autostart::Compositor,
+    state: Option<&str>,
+) -> Result<()> {
+    use alwaysbot_core::autostart;
+    let path = compositor
+        .config()
+        .context("neither XDG_CONFIG_HOME nor HOME is set, so there is no configuration folder")?;
+    let name = compositor.name();
+    match state {
+        Some(word @ ("on" | "off")) => {
+            let on = word == "on";
+            let program = if on {
+                desktop_program()?
+            } else {
+                std::path::PathBuf::from(autostart::DESKTOP_PROGRAM)
+            };
+            let changed = autostart::set_compositor_line(&path, compositor, on, &program)?;
+            match (on, changed) {
+                (true, true) => println!(
+                    "AlwaysBot starts with {name}: added a start line to {}.",
+                    path.display()
+                ),
+                (true, false) => {
+                    println!("AlwaysBot already starts with {name} ({}).", path.display())
+                }
+                (false, true) => println!(
+                    "AlwaysBot no longer starts with {name} (removed its line from {}).",
+                    path.display()
+                ),
+                (false, false) => {
+                    println!("AlwaysBot did not start with {name}; nothing to remove.")
+                }
+            }
+        }
+        _ => {
+            if autostart::compositor_status(&path) {
+                println!(
+                    "AlwaysBot starts with {name} (a line in {}). `alwaysbot autostart off` removes it.",
+                    path.display()
+                );
+            } else {
+                println!(
+                    "AlwaysBot does not start with {name}. `alwaysbot autostart on` adds a line to {}.",
+                    path.display()
+                );
+            }
+        }
     }
     Ok(())
 }

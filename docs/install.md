@@ -96,8 +96,7 @@ sudo apt install ./AlwaysBot_0.4.0-rc.1_amd64.deb
 
 Then open AlwaysBot from your app launcher; see [First start](#first-start).
 Without a launcher (a bare Hyprland or Sway setup), run `alwaysbot-desktop`,
-or start it with your session (`exec-once = alwaysbot-desktop` in
-Hyprland). [Wayland](wayland.md) has the window rules that keep the face on
+and `alwaysbot autostart on` to start it with your session. [Wayland](wayland.md) has the window rules that keep the face on
 top, and `alwaysbot-desktop --quit` closes it when there is no tray.
 
 The package is called `always-bot` (`sudo apt remove always-bot` takes it

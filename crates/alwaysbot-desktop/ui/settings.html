@@ -44,11 +44,9 @@
 
           <label class="check"><input id="autostart" type="checkbox" /> Start at login</label>
           <p class="hint">
-            Adds AlwaysBot to the programs your desktop starts when you log in (an entry in
-            <code>~/.config/autostart</code>), for GNOME, KDE Plasma, Xfce and most others.
-            Hyprland and Sway do not read it: add <code>exec-once = alwaysbot-desktop</code> to
-            <code>hyprland.conf</code> (Sway: <code>exec alwaysbot-desktop</code>), or use
-            <code>dex -a</code> or uwsm.
+            Starts AlwaysBot when you log in: an entry in <code>~/.config/autostart</code> on GNOME,
+            KDE Plasma, Xfce and most others, or one marked line in <code>hyprland.conf</code> or the
+            Sway config on those. Turning it off takes the line out again.
           </p>
         </fieldset>
         <fieldset id="brief_box">

@@ -72,10 +72,10 @@ selected text to the bot and needs `wl-paste`
 (`sudo apt install wl-clipboard`); it is untested on Hyprland so far. See
 [Ask about selected text](desktop.md#ask-about-selected-text).
 
-**Starting at login.** Hyprland does not read XDG autostart entries, so
-`alwaysbot autostart on` and the settings switch do nothing there on their
-own. Add `exec-once = alwaysbot-desktop` to `hyprland.conf` (or let uwsm or
-`dex -a` run the entry); see [Start at login](desktop.md#start-at-login).
+**Starting at login.** Hyprland and Sway don't read XDG autostart entries,
+so there `alwaysbot autostart on` and the settings switch add a marked
+`exec-once` (Sway: `exec`) line to your configuration instead; see
+[Start at login](desktop.md#start-at-login).
 
 **Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
 realized window` and `libayatana-appindicator is deprecated` come from the
