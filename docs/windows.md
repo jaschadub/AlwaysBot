@@ -23,7 +23,8 @@
 
 ## Trying the test build
 
-The build is for 64-bit Intel and AMD PCs with Windows 10 or 11.
+The build is for 64-bit Intel and AMD PCs with Windows 11. Windows 10 and
+ARM laptops are not supported yet.
 
 1. Open the [Windows workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/windows.yml?query=branch%3Afeat%2Fwindows),
    pick the newest green run and download `alwaysbot-windows-x64` at the
