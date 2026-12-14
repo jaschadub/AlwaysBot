@@ -1733,8 +1733,14 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 );
             }
             let mut prepared = runtime::prepare(&dir, config)?;
-            if let Some(line) = runtime::ensure_api_key(&dir, runtime::symbi_version())? {
-                prepared.lines.push(line);
+            let version = runtime::symbi_version();
+            match runtime::supported_symbi(version) {
+                Ok(()) => {
+                    if let Some(line) = runtime::ensure_api_key(&dir, version)? {
+                        prepared.lines.push(line);
+                    }
+                }
+                Err(too_old) => prepared.lines.push(format!("{too_old}.")),
             }
             for line in &prepared.lines {
                 println!("  {line}");

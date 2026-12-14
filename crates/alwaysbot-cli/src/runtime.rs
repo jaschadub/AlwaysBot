@@ -99,6 +99,21 @@ pub fn token_arg(
 /// that has `symbi api-key create`.
 const KEY_FILE_SINCE: (u64, u64, u64) = (3, 0, 1);
 
+/// Refuses a symbi older than 3.0.1: it shows the bot's token in the
+/// process list, where any account on the computer can read it. A symbi
+/// whose version cannot be told is let through; its own errors show.
+pub fn supported_symbi(version: Option<(u64, u64, u64)>) -> Result<()> {
+    match version {
+        Some((major, minor, patch)) if !uses_key_file(version) => bail!(
+            "symbi {major}.{minor}.{patch} is too old: AlwaysBot needs symbi 3.0.1 or newer, \
+             which keeps the bot's token out of the process list and checks AlwaysBot's own \
+             API key. Update it from https://github.com/ThirdKeyAI/symbiont/releases or \
+             with `cargo install symbi`"
+        ),
+        _ => Ok(()),
+    }
+}
+
 /// The runtime API's key store in the Symbiont project, owner-only.
 pub const KEY_FILE: &str = ".symbiont/api-keys.json";
 
@@ -464,6 +479,8 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
             Readiness::here().no_project("`symbi up` runs in the Symbiont project")
         );
     }
+    let version = symbi_version();
+    supported_symbi(version)?;
     let prepared = prepare(dir, config)?;
     for line in &prepared.lines {
         println!("  {line}");
@@ -503,7 +520,6 @@ pub async fn up(dir: &Path, config: &Config) -> Result<()> {
     if config.search.needs_helper() {
         start_lookup_helper(config.search.helper_port);
     }
-    let version = symbi_version();
     if let Some(line) = ensure_api_key(dir, version)? {
         println!("  {line}");
     }
@@ -583,7 +599,7 @@ fn run_in_place(mut command: std::process::Command) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let error = command.exec();
     if error.kind() == std::io::ErrorKind::NotFound {
-        bail!("`symbi` is not installed; install Symbiont 3.0 and try again");
+        bail!("`symbi` is not installed; install Symbiont 3.0.1 or newer and try again");
     }
     Err(error).context("could not start `symbi up`")
 }
@@ -810,5 +826,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(ensure_api_key(dir.path(), Some((3, 0, 0))).unwrap(), None);
         assert!(!dir.path().join(KEY_FILE).exists());
+    }
+
+    #[test]
+    fn symbi_3_0_0_is_refused() {
+        let refused = supported_symbi(Some((3, 0, 0))).unwrap_err().to_string();
+        assert!(refused.contains("3.0.1"), "{refused}");
+        assert!(refused.contains("cargo install symbi"));
+        assert!(supported_symbi(Some((3, 0, 1))).is_ok());
+        assert!(supported_symbi(None).is_ok());
     }
 }

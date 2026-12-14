@@ -425,12 +425,8 @@ fn check_symbi_version(report: &mut Report, symbiont_dir: &Path, version: Option
     let Some((major, minor, patch)) = version else {
         return;
     };
-    if !runtime::uses_key_file(version) {
-        report.note(&format!(
-            "symbi {major}.{minor}.{patch} shows the bot's token in the process list while it \
-             runs and logs a warning on every request; `cargo install symbi` updates it to \
-             3.0.1, which does neither"
-        ));
+    if let Err(too_old) = runtime::supported_symbi(version) {
+        report.problem(&too_old.to_string());
         return;
     }
     let has_key = symbiont_dir.join(runtime::KEY_FILE).exists()

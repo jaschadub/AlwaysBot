@@ -10,7 +10,8 @@
 pub const DOCS: &str = "https://docs.alwaysbot.org/brains/#symbiont";
 
 /// How to install `symbi`, for a hint, with where it is explained.
-pub const INSTALL: &str = "install Symbiont 3.0 (for example `cargo install symbi`; see \
+pub const INSTALL: &str =
+    "install Symbiont 3.0.1 or newer (for example `cargo install symbi`; see \
      https://docs.alwaysbot.org/brains/#symbiont)";
 
 /// Why Symbiont is not offered here, as a sentence without its full stop.
