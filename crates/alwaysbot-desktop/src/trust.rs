@@ -70,6 +70,7 @@ pub fn open(app: &AppHandle, view: View) -> Result<(), String> {
     let page = format!("trust.html?view={}", view.name());
     WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(page.into()))
         .title("What AlwaysBot did and knows")
+        .theme(crate::frame_theme(app))
         .inner_size(560.0, 640.0)
         .min_inner_size(380.0, 360.0)
         .build()

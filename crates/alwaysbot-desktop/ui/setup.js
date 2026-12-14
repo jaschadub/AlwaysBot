@@ -4,7 +4,8 @@
 //
 // Three kinds of brain can be picked at any time: a model on this computer
 // (the default), a cloud service with an API key, or a coding agent. None of
-// them depends on another, so the window never gets stuck on one.
+// them depends on another, so the window never gets stuck on one. Where
+// Symbiont runs, it is a fourth choice once its project is made.
 
 (() => {
   "use strict";
@@ -80,6 +81,10 @@
       const s = currentService();
       if (!s || !cloudModel.value || !s.has_key) return null;
       return { brain: "direct", service: s.id, base_url: s.base_url, model: cloudModel.value };
+    }
+    if (kind === "symbiont") {
+      if (!page.symbiont_project) return null;
+      return { brain: "symbiont", service: "", base_url: "", model: "" };
     }
     if (!agent.value) return null;
     return { brain: agent.value, service: "", base_url: "", model: "" };
@@ -212,6 +217,10 @@
     byId("local_part").hidden = kind !== "local";
     byId("cloud_part").hidden = kind !== "cloud";
     byId("agent_part").hidden = kind !== "agent";
+    byId("symbiont_part").hidden = kind !== "symbiont";
+    byId("symbiont_found").textContent = page?.symbiont_project
+      ? "Answers with the model set in your Symbiont project. What it may do is under Settings, Privacy."
+      : `There is no Symbiont project yet. To make one, ${page?.symbiont_steps ?? "see the docs"}, then open this window again.`;
     showLocal();
     showCloud();
     showAgents();
@@ -240,6 +249,7 @@
       if (s && !s.has_key) return "Paste your key and press Check key first.";
       return "Pick a model first.";
     }
+    if (kind === "symbiont") return "Make the Symbiont project first, or choose another way above.";
     return "Install a coding agent first, or choose another way above.";
   }
 
@@ -274,6 +284,7 @@
     }
     // Symbiont confines tools with Linux features; elsewhere it is not offered.
     byId("symbiont_hint").hidden = !page.symbiont_offered;
+    byId("symbiont_source").hidden = !page.symbiont_offered;
     fillServices();
     // Open on what is already set up when nothing local is ready.
     if (!sourceChosen && page.step.step !== "use") {

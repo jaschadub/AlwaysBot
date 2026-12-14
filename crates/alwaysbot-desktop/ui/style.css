@@ -474,6 +474,10 @@ body {
 #app.collapsed:has(#card[data-ask]:not([hidden])) #buttons {
   display: none;
 }
+/* The card holds the question; the line said before it is old news. */
+#app.collapsed:has(#card[data-ask]:not([hidden])) #bubble {
+  display: none;
+}
 #buttons button {
   width: 24px;
   height: 24px;

@@ -540,7 +540,22 @@ fn change_look(app: &AppHandle, change: impl FnOnce(&mut theme::LookState)) {
         after
     };
     tray_icon(app, look.theme);
+    for window in app.webview_windows().values() {
+        let _ = window.set_theme(Some(look.theme.frame()));
+    }
     let _ = app.emit("look", look);
+}
+
+/// The frame theme for a new window: the look's, now.
+pub(crate) fn frame_theme(app: &AppHandle) -> Option<tauri::Theme> {
+    let state = app.try_state::<CurrentLook>()?;
+    let theme = state
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .look()
+        .theme;
+    Some(theme.frame())
 }
 
 /// The palette and theme choice `config` asks for.
@@ -924,6 +939,7 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
     let window =
         WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
             .title("AlwaysBot settings")
+            .theme(frame_theme(app))
             .inner_size(480.0, 700.0)
             .min_inner_size(380.0, 420.0)
             .build()?;
@@ -1019,7 +1035,12 @@ fn setup_start_ollama() -> Result<(), String> {
 #[tauri::command]
 fn setup_finish(app: AppHandle, choice: setup::SetupChoice) -> Result<(), String> {
     let (paths, mut config) = load_config()?;
-    setup::apply(&mut config, &choice, chrono::Local::now().date_naive())?;
+    setup::apply_to(
+        &mut config,
+        &choice,
+        chrono::Local::now().date_naive(),
+        setup::symbiont_project(),
+    )?;
     config.save(&paths.config()).map_err(|e| e.to_string())?;
     app.state::<Link>().tell(Command::Reload);
     // An open settings window shows the new brain and model, and does not
@@ -1050,6 +1071,7 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         window.title("Change who answers")
     };
     window
+        .theme(frame_theme(app))
         .inner_size(520.0, 640.0)
         .min_inner_size(400.0, 460.0)
         .build()?;
@@ -1381,10 +1403,9 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
             "text_only" => app.state::<Link>().tell(Command::TextOnly(None)),
-            // The same as typing /private, so the chat shows the answer.
-            "private" => app
-                .state::<Link>()
-                .tell(Command::Send("/private".to_string())),
+            // The same as typing /private, so the chat shows the answer,
+            // but without "/private" in the chat as if it was typed.
+            "private" => app.state::<Link>().tell(Command::Private),
             "pet" => set_pet_mode(app, !in_pet_mode(app)),
             "ask_screen" => app.state::<Link>().tell(Command::AskScreen),
             "brief" => app.state::<Link>().tell(Command::Brief { asked: true }),

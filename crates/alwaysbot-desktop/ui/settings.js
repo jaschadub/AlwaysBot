@@ -1028,6 +1028,9 @@
     showSize(settings.pet_size);
     showBriefDays();
     briefSaved = { link: settings.brief_link_saved === true, password: settings.brief_password_saved === true };
+    // The saved ticks stand; showBriefParts only unticks what has no source.
+    byId("brief_calendar").disabled = false;
+    byId("brief_mail").disabled = false;
     showBriefSources();
     findBriefSources();
     previewLook();
@@ -1087,9 +1090,50 @@
       ? "A password is saved."
       : "Gmail, iCloud, Yahoo and others need an app password, made in the account's security settings. Mail bridges on this computer (Proton Mail Bridge) work too.";
     byId("brief_password_forget").hidden = !passwordSaved;
+    showBriefParts();
   }
   byId("brief_calendar_from").addEventListener("change", showBriefSources);
   byId("brief_mail_from").addEventListener("change", showBriefSources);
+
+  // Calendar and Unread mail stay unticked until there is somewhere to
+  // read them from; once something is set up below, they tick themselves.
+  const filled = (id) => byId(id).value.trim() !== "";
+  function briefPartReady(part) {
+    if (part === "calendar") {
+      return (
+        byId("brief_calendar_from").value !== "" ||
+        briefSaved.link ||
+        ["brief_calendar_files", "brief_calendar_link", "brief_calendar_tool"].some(filled)
+      );
+    }
+    return (
+      byId("brief_mail_from").value !== "" ||
+      ["brief_mail_folder", "brief_imap_server", "brief_mail_tool"].some(filled)
+    );
+  }
+  function showBriefParts() {
+    for (const part of ["calendar", "mail"]) {
+      const box = byId(`brief_${part}`);
+      const ready = briefPartReady(part);
+      if (!ready) {
+        box.checked = false;
+      } else if (box.disabled) {
+        box.checked = true;
+      }
+      box.disabled = !ready;
+      box.parentElement.title = ready ? "" : "Set up where it comes from below first.";
+    }
+  }
+  for (const id of [
+    "brief_calendar_files",
+    "brief_calendar_link",
+    "brief_calendar_tool",
+    "brief_mail_folder",
+    "brief_imap_server",
+    "brief_mail_tool",
+  ]) {
+    byId(id).addEventListener("input", showBriefParts);
+  }
 
   async function forgetBriefSecret(which) {
     try {

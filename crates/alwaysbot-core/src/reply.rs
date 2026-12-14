@@ -461,7 +461,12 @@ impl ReplyParser {
 
     fn flush_sentence(&mut self, out: &mut Vec<ReplyEvent>) {
         let sentence = self.sentence.trim();
-        if !sentence.is_empty() {
+        // A tag taken out can leave only its sentence's full stop, as in
+        // "[card: …].", which would show as a bubble holding ".".
+        let only_stops = sentence.chars().all(|c| {
+            c.is_whitespace() || matches!(c, '.' | '!' | '?' | ',' | ';' | ':' | '\u{2026}')
+        });
+        if !sentence.is_empty() && !only_stops {
             if !self.quiet && starts_sources(sentence) {
                 self.quiet = true;
             }
@@ -985,6 +990,23 @@ mod tests {
                 s("Consider it gone."),
                 ReplyEvent::Forget("green tea".to_string()),
             ]
+        );
+    }
+
+    #[test]
+    fn a_full_stop_left_after_a_card_is_dropped() {
+        let events = parse_all("[happy] Here it is: [card: sun | 21° | Clear all day].");
+        assert!(events.iter().any(|e| matches!(e, ReplyEvent::Card(_))));
+        assert!(
+            !events.iter().any(
+                |e| matches!(e, ReplyEvent::Sentence(s) | ReplyEvent::Shown(s) if s.trim() == ".")
+            ),
+            "{events:?}"
+        );
+        let events = parse_all("[card: sun | 21° | Clear all day] . Nice!");
+        assert!(
+            events.contains(&ReplyEvent::Sentence("Nice!".to_string())),
+            "{events:?}"
         );
     }
 

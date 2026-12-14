@@ -397,7 +397,8 @@ pub fn reply(command: &Command, count: usize) -> String {
         Command::Private if count > 0 => "[neutral] This conversation is private now. \
              I won't save anything we say: no conversation log, no facts, no summaries, \
              nothing in your notes. I still know what was saved before. \
-             Type /private again to end it."
+             To end it, type /private again (in the desktop app, the tray menu \
+             has End the private conversation too)."
             .to_string(),
         Command::Private => "[happy] The private conversation is over and what we said in \
              it is gone. From now on I save our conversation again."
