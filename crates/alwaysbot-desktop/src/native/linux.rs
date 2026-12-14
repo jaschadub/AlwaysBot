@@ -1,7 +1,7 @@
 //! Linux: GTK input regions and Wayland's overlay layer.
 
 use gtk::cairo::{RectangleInt, Region};
-use gtk::prelude::{Cast, GtkWindowExt, WidgetExt};
+use gtk::prelude::{Cast, GtkWindowExt, ObjectExt, WidgetExt};
 use tauri::WebviewWindow;
 
 use crate::pet::Frame;
@@ -43,7 +43,38 @@ pub fn make_overlay(window: &WebviewWindow, wayland: bool) -> Result<(), String>
         return Ok(());
     }
     let gtk_window = window.gtk_window().map_err(|e| e.to_string())?;
-    alwaysbot_layer::make_layer(gtk_window.upcast_ref(), "alwaysbot-pet")
+    alwaysbot_layer::make_layer(gtk_window.upcast_ref(), "alwaysbot-pet")?;
+    redraw_after_first_map(gtk_window.upcast_ref());
+    Ok(())
+}
+
+/// Shows a new layer window a second time right after it first appears.
+///
+/// The first time a new layer window maps, GTK never draws it: the
+/// compositor configures the surface, but no frame is ever attached, so the
+/// pet roams unseen until the window is hidden and shown again (which is
+/// why switching pet mode or Show/Hide a few times brought it back). Seen
+/// with GTK 3.24.41 and gtk-layer-shell 0.8.2 on wlroots and Hyprland.
+/// Unmapping and mapping once more, from the main loop just after the first
+/// map, makes GTK draw; nothing was on screen yet, so nothing flickers.
+fn redraw_after_first_map(window: &gtk::Window) {
+    use gtk::glib;
+
+    let handler = std::rc::Rc::new(std::cell::Cell::new(None::<glib::SignalHandlerId>));
+    let first = handler.clone();
+    let id = window.connect_map(move |window| {
+        if let Some(id) = first.take() {
+            window.disconnect(id);
+        }
+        let window = window.clone();
+        glib::idle_add_local_once(move || {
+            if window.is_visible() {
+                window.hide();
+                window.show();
+            }
+        });
+    });
+    handler.set(Some(id));
 }
 
 /// Moves and sizes a window on Wayland's overlay layer: it takes the size
