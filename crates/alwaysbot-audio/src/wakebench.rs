@@ -449,7 +449,12 @@ fn run_stream(
                 if side == Side::Classic {
                     run.events.push((at, String::new(), true));
                     guard = (OLD_CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
-                } else if !core.speech_started() {
+                } else if !core.speech_started()
+                    && context.voice.echo_cancel
+                    && crate::echo::echo_canceller().is_none()
+                {
+                    // As the app does: only where the microphone may hear
+                    // the chime, with no echo canceller to take it out.
                     guard = (crate::link::CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
                 }
             }

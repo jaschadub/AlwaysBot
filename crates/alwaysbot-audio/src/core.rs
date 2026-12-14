@@ -154,7 +154,14 @@ impl VoiceCore {
     fn wake(&mut self, after: &[f32]) -> Vec<CoreOutput> {
         let out = self.event(Event::WakeWord);
         let keep = (AFTER_WAKE_SECONDS * SAMPLE_RATE as f32) as usize;
-        let after = &after[after.len().saturating_sub(keep)..];
+        let mut after = &after[after.len().saturating_sub(keep)..];
+        if let Some(pause) = self.pause_after_wake_word(after) {
+            // Only the end of the wake word was heard, then a pause: the
+            // request has not started. Counted as speech, that end would
+            // start the recording and the pause would end it before the
+            // request came.
+            after = &after[pause..];
+        }
         let talking = self.talking(after);
         if let Some(recorder) = self.recorder.as_mut() {
             if talking {
@@ -166,6 +173,35 @@ impl VoiceCore {
             }
         }
         out
+    }
+
+    /// Where the pause starts in `after` (the audio from the end of the
+    /// wake word on) when it opens with a little voice, the end of the wake
+    /// word itself, and then a pause of a third of a second or more. `None`
+    /// when the user goes straight on talking.
+    fn pause_after_wake_word(&self, after: &[f32]) -> Option<usize> {
+        const CHUNK: usize = 1600; // 0.1 s
+        let voiced: Vec<bool> = if self.voice_detector {
+            let mut detector = crate::vad::VoiceDetector::default();
+            after
+                .chunks(CHUNK)
+                .map(|chunk| detector.push(chunk) >= 0.5)
+                .collect()
+        } else {
+            after
+                .chunks(CHUNK)
+                .map(|chunk| crate::vad::rms(chunk) >= self.settings.speech_level)
+                .collect()
+        };
+        // The end of the wake word: voice within the first half second.
+        let first = voiced.iter().position(|v| *v)?;
+        if first >= 5 {
+            return None;
+        }
+        // The first pause after it, if it starts within that half second.
+        let pause = (first..voiced.len().min(6))
+            .find(|&at| voiced.len() >= at + 3 && voiced[at..at + 3].iter().all(|v| !v))?;
+        Some(pause * CHUNK)
     }
 
     /// Whether `audio` holds the user talking: a voice to the voice
@@ -835,6 +871,20 @@ mod tests {
         let out = core.feed(&wake_word());
         assert_eq!(out[0], CoreOutput::Effect(Effect::StopSpeaking));
         assert_eq!(core.machine().state(), State::Listening);
+    }
+
+    #[test]
+    fn the_wake_word_s_own_end_and_a_pause_do_not_start_the_request() {
+        let core = core(false);
+        // The end of the word, then a pause: the request has not begun.
+        let tail: Vec<f32> = [loud(), loud(), quiet(), quiet(), quiet(), quiet()].concat();
+        assert_eq!(core.pause_after_wake_word(&tail), Some(2 * FRAME));
+        // Straight on talking, in one breath.
+        let on: Vec<f32> = [loud(), loud(), loud(), quiet(), loud(), loud()].concat();
+        assert_eq!(core.pause_after_wake_word(&on), None);
+        // Quiet from the start: nothing to take off.
+        let silent: Vec<f32> = [quiet(), quiet(), quiet(), quiet()].concat();
+        assert_eq!(core.pause_after_wake_word(&silent), None);
     }
 
     /// A core whose bot is in the middle of a spoken reply.

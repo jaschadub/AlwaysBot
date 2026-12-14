@@ -243,6 +243,11 @@ pub struct VoiceLink {
     inputs: UnboundedReceiver<VoiceInput>,
     /// Samples still to ignore after the chime.
     guard_samples: usize,
+    /// Whether the microphone may hear the chime, so the moment after it is
+    /// not recorded. Not with an echo canceller, which takes the chime out,
+    /// or with a headset: then words the user says right as the chime plays
+    /// are kept.
+    chime_guard: bool,
     speaking: bool,
     /// Ends of replies sent to the speech thread and not yet answered with
     /// [`SpeechEvent::Idle`], and whether audio was queued after the last
@@ -431,6 +436,9 @@ impl VoiceLink {
             config,
         );
         link.set_abilities(hands_free, voiced);
+        // `echo_cancel` off means a headset, or a desktop that cancels the
+        // echo itself.
+        link.chime_guard = voice.echo_cancel && canceller.is_none();
         link.core.set_voice_detector(true);
         link.core
             .set_wake_check(hands_free && voice.check_wake_word);
@@ -499,6 +507,7 @@ impl VoiceLink {
             transcriber: Arc::new(Mutex::new(transcriber)),
             inputs,
             guard_samples: 0,
+            chime_guard: true,
             speaking: false,
             flushes: 0,
             queued_after_flush: false,
@@ -728,7 +737,7 @@ impl VoiceLink {
                         // The chime is not recorded, unless the user is
                         // already talking: right after the wake word, the
                         // first words would be lost.
-                        if !self.core.speech_started() {
+                        if self.chime_guard && !self.core.speech_started() {
                             self.guard_samples =
                                 (CHIME_GUARD_SECONDS * SAMPLE_RATE as f32) as usize;
                         }
