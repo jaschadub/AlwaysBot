@@ -30,6 +30,56 @@ use alwaysbot_core::symbiont_env;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 
+/// The answer to a held tool call, and for a no, why it is a no: the model
+/// is told, so its reply does not read as if the tool had failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    Yes,
+    /// The user said no.
+    No,
+    /// The user did not answer in time.
+    NoAnswer,
+    /// The user's settings turn every tool call down.
+    Locked,
+}
+
+impl Verdict {
+    pub fn from_allow(allow: bool) -> Self {
+        if allow {
+            Self::Yes
+        } else {
+            Self::No
+        }
+    }
+
+    pub fn allows(self) -> bool {
+        self == Self::Yes
+    }
+
+    /// What the runtime passes on to the model with the answer.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Yes => "allowed by the user",
+            Self::No => {
+                "the user said no to this tool call, so it was not run. The tool \
+                 itself works. Do not call it again for this request; tell the user \
+                 you did not do it because they said no"
+            }
+            Self::NoAnswer => {
+                "the user did not answer the question about this tool call in time, \
+                 so it was not run. The tool itself works. Do not call it again for \
+                 this request; tell the user you did not do it because they did not \
+                 answer"
+            }
+            Self::Locked => {
+                "the user's settings turn down every tool call (permissions are \
+                 locked), so it was not run. Do not call it again; tell the user that \
+                 their settings do not let you use tools"
+            }
+        }
+    }
+}
+
 /// Something that knows which tool calls wait for an answer and takes it.
 #[async_trait]
 pub trait Gatekeeper: Send + Sync {
@@ -37,6 +87,11 @@ pub trait Gatekeeper: Send + Sync {
     async fn held(&self) -> Result<Vec<Held>, String>;
     /// Lets the call run, or turns it down.
     async fn decide(&self, id: &str, allow: bool) -> Result<(), String>;
+    /// Like [`Gatekeeper::decide`], with why a no is a no where the
+    /// runtime can pass that on.
+    async fn answer(&self, id: &str, answer: Verdict) -> Result<(), String> {
+        self.decide(id, answer.allows()).await
+    }
 }
 
 /// Symbiont's approval queue, through its runtime API.
@@ -184,15 +239,15 @@ impl Gatekeeper for SymbiontGate {
     }
 
     async fn decide(&self, id: &str, allow: bool) -> Result<(), String> {
+        self.answer(id, Verdict::from_allow(allow)).await
+    }
+
+    async fn answer(&self, id: &str, answer: Verdict) -> Result<(), String> {
         if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
             return Err(format!("`{id}` is not an approval id"));
         }
-        let verb = if allow { "approve" } else { "deny" };
-        let reason = if allow {
-            "allowed by the user"
-        } else {
-            "turned down by the user"
-        };
+        let verb = if answer.allows() { "approve" } else { "deny" };
+        let reason = answer.reason();
         let response = self
             .send(
                 self.client
@@ -288,7 +343,7 @@ mod tests {
             .and(path(
                 "/api/v1/approvals/6f1c2d1e-3a7b-4c55-9a0e-1b2c3d4e5f60/deny",
             ))
-            .and(body_json(json!({"reason": "turned down by the user"})))
+            .and(body_json(json!({"reason": Verdict::No.reason()})))
             .respond_with(ResponseTemplate::new(200))
             .expect(1)
             .mount(&server)

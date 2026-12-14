@@ -244,6 +244,13 @@ pub struct VoiceLink {
     /// Samples still to ignore after the chime.
     guard_samples: usize,
     speaking: bool,
+    /// Ends of replies sent to the speech thread and not yet answered with
+    /// [`SpeechEvent::Idle`], and whether audio was queued after the last
+    /// one. Only the answer to the last, with nothing queued after it,
+    /// means the bot has stopped talking: the one a cut-off sends can come
+    /// back after the next reply's first sentence started.
+    flushes: usize,
+    queued_after_flush: bool,
     /// Start listening once the current speech ends: for the answer to a
     /// question, or for the user to go on after a spoken reply.
     listen_after: Option<AfterVoice>,
@@ -493,6 +500,8 @@ impl VoiceLink {
             inputs,
             guard_samples: 0,
             speaking: false,
+            flushes: 0,
+            queued_after_flush: false,
             listen_after: None,
             follow_up: (config.bot.follow_up && config.voice.follow_up_seconds > 0.0)
                 .then_some(config.voice.follow_up_seconds),
@@ -685,8 +694,23 @@ impl VoiceLink {
     /// Stops talking at once. The flush lets later audio through again.
     fn cut_off(&mut self) {
         self.speech.stop();
-        self.speech.finish_reply();
+        self.flush();
         self.core.set_playing(false);
+    }
+
+    /// Ends the reply on the speech thread, which answers with
+    /// [`SpeechEvent::Idle`] once everything before it was said.
+    fn flush(&mut self) {
+        self.speech.finish_reply();
+        self.flushes += 1;
+        self.queued_after_flush = false;
+    }
+
+    /// Whether an [`SpeechEvent::Idle`] that just came means the bot is
+    /// done talking, rather than answering an earlier flush.
+    fn idle_for_real(&mut self) -> bool {
+        self.flushes = self.flushes.saturating_sub(1);
+        self.flushes == 0 && !self.queued_after_flush
     }
 
     /// Carries out what the state machine asked for. Returns an utterance
@@ -700,6 +724,7 @@ impl VoiceLink {
                     self.cut_off();
                     if self.chimes() {
                         self.speech.play(chime());
+                        self.queued_after_flush = true;
                         // The chime is not recorded, unless the user is
                         // already talking: right after the wake word, the
                         // first words would be lost.
@@ -749,6 +774,10 @@ impl VoiceLink {
                 outputs
             }
             VoiceInput::Speech(SpeechEvent::Idle) => {
+                if !self.idle_for_real() {
+                    // An earlier reply's end; this one is still being said.
+                    return None;
+                }
                 self.speaking = false;
                 self.core.set_playing(false);
                 let after = self.listen_after.take();
@@ -992,6 +1021,7 @@ impl VoiceLink {
             self.speaking = true;
             self.core.set_playing(true);
             self.speech.say(sentence);
+            self.queued_after_flush = true;
         }
     }
 
@@ -1015,7 +1045,7 @@ impl VoiceLink {
         self.speaking = true;
         self.core.set_playing(true);
         self.speech.play(audio);
-        self.speech.finish_reply();
+        self.flush();
         Ok(())
     }
 
@@ -1027,7 +1057,7 @@ impl VoiceLink {
             self.listen_after = Some(AfterVoice::Answer);
             self.core.set_playing(true);
             self.speech.say(question);
-            self.speech.finish_reply();
+            self.flush();
         } else {
             self.push_to_talk();
         }
@@ -1062,7 +1092,7 @@ impl VoiceLink {
                 self.listen_after = Some(AfterVoice::FollowUp);
             }
             // `SpeechEvent::Idle` ends the reply once it was spoken.
-            self.speech.finish_reply();
+            self.flush();
         } else if spoken {
             // Answered in text only: no window, back to the wake word.
             let outputs = self.core.event(Event::ReplyFinished);
@@ -1575,7 +1605,15 @@ mod tests {
         link.say("Sunny all day.");
         link.reply_done(true, true);
         // What the speech thread sends once the answer was said.
-        link.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        all_said(link);
+    }
+
+    /// What the speech thread sends once everything was said: an idle for
+    /// each end of a reply it was given, the chime's cut-off included.
+    fn all_said(link: &mut VoiceLink) {
+        for _ in 0..link.flushes.max(1) {
+            link.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        }
     }
 
     fn ask_aloud(link: &mut VoiceLink) {
@@ -1619,7 +1657,7 @@ mod tests {
         let (mut bot, _synth) = link(true, true);
         bot.say("Typed answer.");
         bot.reply_done(true, false);
-        bot.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        all_said(&mut bot);
         assert!(!bot.listening());
 
         // Asked out loud, but there is no voice to answer with.
@@ -1721,7 +1759,7 @@ mod tests {
         link.say("Sonnig.");
         link.reply_done(true, true);
         said_so_far(1);
-        link.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        all_said(&mut link);
         link.hush();
         // A typed question afterwards gets the usual voice.
         link.say("Sunny.");
@@ -1737,10 +1775,10 @@ mod tests {
         };
         let (mut bot, _synth) = link(true, true);
         assert!(bot.play_sample(sample()).is_ok());
-        bot.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        all_said(&mut bot);
         assert!(bot.play_sample(sample()).is_ok());
         assert!(bot.play_sample(sample()).unwrap_err().contains("busy"));
-        bot.feed(VoiceInput::Speech(SpeechEvent::Idle));
+        all_said(&mut bot);
         bot.set_muted(true);
         assert!(bot.play_sample(sample()).unwrap_err().contains("muted"));
         bot.set_muted(false);

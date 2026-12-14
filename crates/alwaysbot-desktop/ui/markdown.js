@@ -301,7 +301,10 @@
   // `ownLine` puts the sentence on a line of its own, as for sources.
   function add(node, sentence, ownLine = false, onLink = null) {
     const before = replies.get(node);
-    const gap = ownLine ? "\n\n" : BLOCK.test(sentence) ? "\n" : " ";
+    // After a code block, whose closing fence must stay alone on its line,
+    // the reply goes on in a new paragraph.
+    const afterCode = before !== undefined && /(^|\n)\s*(`{3,}|~{3,})\s*$/.test(before) && before.includes("\n");
+    const gap = ownLine || afterCode ? "\n\n" : BLOCK.test(sentence) ? "\n" : " ";
     const text = before === undefined ? sentence : `${before}${gap}${sentence}`;
     replies.set(node, text);
     render(node, text, onLink);

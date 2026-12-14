@@ -184,8 +184,10 @@ pub fn normalised(samples: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// Audio kept from before speech starts, so the first syllable is not cut.
-const PRE_ROLL_SECONDS: f32 = 0.3;
+/// Audio kept from before speech starts, so the first word is not cut: the
+/// voice detector is sure only a little into a word, and a short, soft first
+/// word ("what") can be over by then.
+const PRE_ROLL_SECONDS: f32 = 0.6;
 
 fn to_samples(seconds: f32) -> usize {
     (seconds * SAMPLE_RATE as f32) as usize
@@ -494,7 +496,7 @@ mod tests {
     #[test]
     fn records_speech_until_a_pause() {
         let mut recorder = Recorder::new(settings());
-        for _ in 0..5 {
+        for _ in 0..7 {
             assert_eq!(recorder.push(&quiet()), RecorderStatus::Recording);
         }
         for _ in 0..8 {
@@ -506,8 +508,11 @@ mod tests {
         let RecorderStatus::Done(samples) = recorder.push(&quiet()) else {
             panic!("expected the utterance to end after the pause");
         };
-        // 0.3 s pre-roll, 0.8 s speech, 0.5 s trailing pause.
-        assert_eq!(samples.len(), to_samples(0.3) + 8 * FRAME + 5 * FRAME);
+        // The pre-roll, 0.8 s speech, 0.5 s trailing pause.
+        assert_eq!(
+            samples.len(),
+            to_samples(PRE_ROLL_SECONDS) + 8 * FRAME + 5 * FRAME
+        );
     }
 
     #[test]

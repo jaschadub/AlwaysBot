@@ -416,16 +416,17 @@ pub fn reply(command: &Command, count: usize) -> String {
              any of it again. What you asked me to remember is still saved."
             .to_string(),
         Command::Help => {
+            // One command a line, as a list.
             let list: Vec<String> = COMMANDS
                 .iter()
                 .map(|info| match info.takes {
-                    "" => format!("{} {}", info.name, info.what),
-                    takes => format!("{} {takes} {}", info.name, info.what),
+                    "" => format!("- {} {}", info.name, info.what),
+                    takes => format!("- {} {takes} {}", info.name, info.what),
                 })
                 .collect();
             format!(
-                "[happy] Here is what you can type: {}. Anything else you just say to me.",
-                list.join("; ")
+                "[happy] Here is what you can type:\n{}\nAnything else you just say to me.",
+                list.join("\n")
             )
         }
         Command::Move(name) => move_reply(name.as_deref(), &[], &[], 0),
@@ -501,16 +502,19 @@ pub fn character(paths: &Paths, wanted: Option<&str>) -> (String, Option<String>
     let Some(wanted) = wanted else {
         let names: Vec<String> = packs
             .iter()
+            .filter(|pack| pack.id != config.bot.character)
             .map(|pack| format!("{} ({})", pack.manifest.name, pack.id))
             .collect();
-        return (
+        let text = if names.is_empty() {
+            format!("[happy] I'm {now}, the only character here for now.")
+        } else {
             format!(
-                "[happy] I'm {now} now. I can also be: {}. Type /character and a name to \
+                "[happy] I'm {now}. I could also be {}. Type /character and a name to \
                  switch.",
                 names.join(", ")
-            ),
-            None,
-        );
+            )
+        };
+        return (text, None);
     };
     let squash = |text: &str| -> String {
         text.chars()

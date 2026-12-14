@@ -131,6 +131,12 @@ input[type="url"],
 input[type="password"],
 input[type="search"],
 input[type="time"],
+/* Dimmer than the hints, so an example never reads as a value. */
+input::placeholder,
+textarea::placeholder {
+  color: var(--text);
+  opacity: 0.38;
+}
 select,
 textarea {
   width: 100%;
@@ -305,6 +311,9 @@ footer {
   background: rgb(201 162 39 / 12%);
   font-size: 12.5px;
   line-height: 1.4;
+}
+.notice p {
+  margin: 8px 0 0;
 }
 .notice[hidden],
 fieldset[hidden],

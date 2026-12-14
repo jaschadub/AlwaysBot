@@ -29,7 +29,8 @@ pub fn answer(text: &str, waiting: &Reminders, now: DateTime<Local>) -> Option<S
         Asked::List => {
             let set = reminders::set_now(waiting, now);
             if set.is_empty() {
-                "No reminders are set in the desktop app right now.".to_string()
+                "No reminders are set right now. The desktop app sets them when you ask it."
+                    .to_string()
             } else {
                 format!(
                     "Reminders set in the desktop app: {}. They can be changed only there.",
@@ -92,7 +93,7 @@ mod tests {
         let mut waiting = Reminders::default();
         assert_eq!(
             answer("what are my reminders", &waiting, now).as_deref(),
-            Some("No reminders are set in the desktop app right now.")
+            Some("No reminders are set right now. The desktop app sets them when you ask it.")
         );
         waiting.add(at(14, 0).timestamp(), "take a walk").unwrap();
         let said = answer("what are my reminders", &waiting, now).unwrap();

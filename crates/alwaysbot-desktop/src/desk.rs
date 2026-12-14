@@ -34,7 +34,7 @@ pub struct Sighting {
 }
 
 /// Our own windows that are ordinary windows: the Info Sheet, settings,
-/// the welcome window and the activity window. They cover what is below
+/// the welcome window (or Change who answers) and the activity window. They cover what is below
 /// them and the pet may stand on their tops, as on anyone else's. Our
 /// other windows, the pet's own and the face, float over everything and
 /// are never part of the scene.
@@ -42,6 +42,7 @@ const SOLID_TITLES: &[&str] = &[
     "Info Sheet",
     "AlwaysBot settings",
     "Welcome to AlwaysBot",
+    "Change who answers",
     "What AlwaysBot did and knows",
 ];
 

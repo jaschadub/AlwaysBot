@@ -181,7 +181,10 @@ Stock GNOME shows no tray icons. The AppIndicator extension adds them:
 2. Log out and back in. GNOME on Wayland only finds a new extension at login.
 3. Turn it on in Extensions, where Debian lists it as "Ubuntu AppIndicators"
    (elsewhere "AppIndicator and KStatusNotifierItem Support"), or run
-   `gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com`.
+   `gnome-extensions enable ubuntu-appindicators@ubuntu.com` on Debian and
+   Ubuntu (their package's name for it), or
+   `gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com` where it
+   came from extensions.gnome.org.
 
 Without it, `alwaysbot-desktop --show`, `--toggle-pet` and `--quit` do what
 the tray menu does.

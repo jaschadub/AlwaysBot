@@ -45,6 +45,9 @@ struct Frame {
     held: u64,
     /// The height the window has now.
     height: f64,
+    /// The height it opened with. Where it opened tall (see [`show`]), it
+    /// never grows past that, so it stays where the desktop put it whole.
+    opened: f64,
 }
 
 fn frame(app: &AppHandle) -> std::sync::MutexGuard<'_, Frame> {
@@ -123,12 +126,27 @@ fn show(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
+    // Where the app cannot place the sheet itself (GNOME on Wayland), it
+    // opens as tall as it may grow, so the desktop puts all of it on the
+    // screen; then it shrinks to its text, keeping its top. Opened short,
+    // it could be put low on the screen and then grow past its bottom.
+    let open_tall =
+        crate::control::on_wayland() && alwaysbot_core::screenshot::Desktop::from_env().gnome();
+    let work = app
+        .get_webview_window("main")
+        .and_then(|window| crate::work_height(&window));
     let (width, height, cap) = {
         let mut frame = frame(app);
         let size = chosen(&mut frame);
-        frame.height = MIN_HEIGHT;
+        let height = if open_tall {
+            fit_height(f64::NAN, size.height, work)
+        } else {
+            MIN_HEIGHT
+        };
+        frame.height = height;
+        frame.opened = height;
         frame.held = 0;
-        (size.width, MIN_HEIGHT, size.height)
+        (size.width, height, size.height)
     };
     // The page sets the height to fit its text as soon as it draws.
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("sheet.html".into()))
@@ -253,7 +271,10 @@ pub fn sheet_fit(app: AppHandle, window: tauri::WebviewWindow, height: f64) -> R
         if frame.held == number && number > 0 {
             return Ok(frame.height);
         }
-        let fitted = fit_height(height, size.height, work);
+        let mut fitted = fit_height(height, size.height, work);
+        if frame.opened > MIN_HEIGHT {
+            fitted = fitted.min(frame.opened);
+        }
         if (fitted - frame.height).abs() < 1.0 {
             return Ok(fitted);
         }

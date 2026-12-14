@@ -65,6 +65,20 @@
   // The engine's last face; the pet's own act can override its mood.
   let bot = null;
   let busy = false;
+  // The "(sends when this reply is in)" line while a message waits in the box.
+  let sendAfter = null;
+
+  // The reply is in: send what waits in the box, as it reads now.
+  function sendHeld() {
+    sendAfter.remove();
+    sendAfter = null;
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    call("send", { text });
+    // The box shrinks back to one line and the bot stops looking up.
+    input.dispatchEvent(new Event("input"));
+  }
   let stoppable = false;
   let chatOpen = false;
   let speaking = false;
@@ -1048,6 +1062,7 @@
     }
     dndButton.setAttribute("aria-pressed", String(Boolean(next.dnd)));
     busy = next.busy;
+    if (!busy && sendAfter) sendHeld();
     stoppable = next.stoppable;
     stopButton.hidden = !stoppable;
     pet.title = stoppable ? "Click to stop" : "Click to talk, drag to carry";
@@ -1333,11 +1348,17 @@
     event.preventDefault();
     // While a question waits, what is typed is the answer.
     const answering = questions.size > 0 && input.value.trim() !== "";
+    const text = input.value.trim();
     if (busy && !answering) {
+      // Enter with a message typed keeps it for when the reply is in; the
+      // Stop button, Esc and Enter in an empty box stop the reply.
+      if (text && event.submitter !== sendButton) {
+        sendAfter ??= addLine("note", "(sends when this reply is in)");
+        return;
+      }
       call("cancel");
       return;
     }
-    const text = input.value.trim();
     if (!text) return;
     input.value = "";
     call("send", { text });
