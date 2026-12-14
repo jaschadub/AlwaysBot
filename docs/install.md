@@ -220,7 +220,7 @@ welcome window comes up next to the face:
 4. **Start chatting** saves your choices and opens the chat. **Not now**
    closes the window; it comes back on the next start until you finish it.
 
-You can open it again from the tray menu (**Pick who answers…**) or from
+You can open it again from the tray menu (**Change who answers…**) or from
 **Pick a model or service…** under Brain in the settings; it then
 keeps the name and personality unless you change them.
 

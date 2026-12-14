@@ -695,7 +695,7 @@ fn picking_card() -> Card {
     Card {
         icon: CardIcon::Info,
         big: "Screen".to_string(),
-        small: "Drag over the part you mean (Esc cancels)".to_string(),
+        small: "Drag a box; Esc cancels".to_string(),
     }
 }
 

@@ -120,7 +120,10 @@ pub fn supported() -> Result<(), String> {
     if unsafe { (calls.is_supported)() } != 0 {
         Ok(())
     } else {
-        Err("this desktop does not offer the layer-shell protocol".to_string())
+        Err(
+            "this desktop does not let apps float freely over other windows (no layer-shell)"
+                .to_string(),
+        )
     }
 }
 

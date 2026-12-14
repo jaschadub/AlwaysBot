@@ -34,7 +34,7 @@ pub const TOOL_SECONDS: u64 = 20;
 const WEATHER_SECONDS: u64 = 15;
 
 pub const PLACE_HINT: &str = "no place is set for the weather. Fill in \"Where you are\" in \
-     the settings, or set `location` under `[brief]`.";
+     Settings, under Privacy.";
 
 /// How long reading files, notmuch, a private link or IMAP may take.
 pub const READ_SECONDS: u64 = 30;

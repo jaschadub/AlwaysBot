@@ -268,7 +268,9 @@
       }
     }
     if (!page.first_run) {
-      byId("title").textContent = "Pick who answers";
+      byId("title").textContent = "Change who answers";
+      document.title = "Change who answers";
+      byId("later").textContent = "Cancel";
     }
     // Symbiont confines tools with Linux features; elsewhere it is not offered.
     byId("symbiont_hint").hidden = !page.symbiont_offered;

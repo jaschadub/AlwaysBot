@@ -112,7 +112,7 @@
     cursor: "Cursor",
   };
   const ENGINES = {
-    auto: "Kokoro when its server runs, otherwise Piper, otherwise the system voice",
+    auto: "Best available (Kokoro, Piper or the system voice)",
     server: "Kokoro (speech server)",
     piper: "Piper",
   };
@@ -527,6 +527,9 @@
     byId("server_row").hidden = brain !== "my-server";
     byId("agent_row").hidden = !(brain in AGENT_HINTS);
     byId("agent_hint").textContent = AGENT_HINTS[brain] ?? "";
+    // Only the Symbiont brain runs tools, so only it reads the preset.
+    byId("permissions").disabled = brain !== "symbiont";
+    byId("permissions_off").hidden = brain === "symbiont";
     // A model on this computer and the stand-in never go to a paid API;
     // a paid API never needs an address typed.
     if ((mode === "local" || mode === "standin") && serviceOf(byId("direct_url").value)) {
@@ -1258,6 +1261,35 @@
   });
   listen("pet-mode", (event) => {
     petMode.checked = event.payload;
+    if (event.payload) petRestart.hidden = true;
+  });
+  // Help with what was copied needs a program to read the clipboard.
+  invoke("clipboard_missing")
+    .then((package_) => {
+      if (!package_) return;
+      const notice = byId("clipboard_missing");
+      notice.textContent = `Not available: ${package_} is missing. Install it with sudo apt install ${package_}.`;
+      notice.hidden = false;
+    })
+    .catch(() => {});
+
+  // Where the pet can only roam through XWayland (stock GNOME), say so
+  // here too, with the face's Restart as a pet.
+  const petRestart = byId("pet_restart");
+  const petRestartButton = byId("pet_restart_button");
+  invoke("pet_needs_restart")
+    .then((needed) => {
+      petRestart.hidden = !needed;
+    })
+    .catch(() => {});
+  petRestartButton.addEventListener("click", () => {
+    petRestartButton.disabled = true;
+    petRestartButton.textContent = "Restarting…";
+    invoke("restart_as_pet").catch((error) => {
+      petRestartButton.disabled = false;
+      petRestartButton.textContent = "Restart as a pet";
+      say(String(error), true);
+    });
   });
 
   listen("look", () => previewLook());

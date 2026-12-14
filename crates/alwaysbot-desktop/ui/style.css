@@ -468,6 +468,12 @@ body {
 #app.collapsed.controls #caption {
   display: none;
 }
+/* A question on the card under the face stays where it is: the buttons
+   would push it down as the pointer arrives, and a quick click would miss
+   "Yes, once". */
+#app.collapsed:has(#card[data-ask]:not([hidden])) #buttons {
+  display: none;
+}
 #buttons button {
   width: 24px;
   height: 24px;
@@ -1110,6 +1116,11 @@ textarea:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* A question's line says who sees what is asked for: it wraps instead. */
+#app #card.ask-card .card-small {
+  white-space: normal;
 }
 
 /* The question card: a tool asks first. */

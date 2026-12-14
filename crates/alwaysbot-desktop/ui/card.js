@@ -103,6 +103,7 @@
     const small = document.createElement("span");
     small.className = "card-small";
     small.textContent = ask.line ?? `Reaches ${ask.to}`;
+    small.title = small.textContent;
     element.append(picture, big, small, answers(answer, ask.offer));
     element.setAttribute("aria-label", `${big.textContent} ${small.textContent}.`);
     return element;

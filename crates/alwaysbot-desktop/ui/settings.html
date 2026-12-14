@@ -23,8 +23,8 @@
           <label for="name">Name</label>
           <input id="name" type="text" maxlength="32" required />
           <p class="hint">
-            The wake phrase follows the name. After renaming, teach it again with
-            <code>alwaysbot wake train</code>.
+            The wake phrase follows the name. After renaming, teach it again with the teach
+            button in the Voice tab.
           </p>
 
           <label for="persona">Personality</label>
@@ -173,6 +173,11 @@
           <p class="hint">
             Switches right away, without Save. The pet's window button brings the face back.
           </p>
+          <div class="notice" id="pet_restart" hidden>
+            This desktop doesn't let apps float freely over other windows, so the pet can't roam here as it is.
+            AlwaysBot can restart in compatibility mode (XWayland), where the pet can roam.
+            <p><button type="button" class="secondary" id="pet_restart_button">Restart as a pet</button></p>
+          </div>
         </fieldset>
         <fieldset>
           <legend>How it looks</legend>
@@ -651,6 +656,9 @@
           <div id="permissions_row">
             <label for="permissions">What the bot may do</label>
             <select id="permissions"></select>
+            <p class="notice" id="permissions_off" hidden>
+              Not used now: only the Symbiont brain uses tools. Pick it under Brain to change this.
+            </p>
             <p class="hint">
               Only the Symbiont brain uses tools. With "Ask first" the bot asks
               in the chat, and out loud when it has a voice, before every tool
@@ -677,6 +685,7 @@
             question. <span data-os="linux">Needs <code>sudo apt install wl-clipboard</code>.</span>
             <span data-os="mac" hidden>Uses the Mac's own clipboard; nothing to install.</span>
           </p>
+          <p class="notice" id="clipboard_missing" hidden></p>
           <div id="clipboard_standing_row" hidden>
             <ul id="clipboard_standing" class="standing"></ul>
           </div>
@@ -707,7 +716,7 @@
         <fieldset>
           <legend>What the bot is told</legend>
           <label for="location">Where you are</label>
-          <input id="location" type="text" maxlength="80" placeholder="Lisbon, Portugal" />
+          <input id="location" type="text" maxlength="80" placeholder="Such as Lisbon, Portugal" />
           <p class="hint">
             Optional. The bot is told with every request, so "what's the weather?" needs no place.
             It goes to whichever model answers.
@@ -720,8 +729,8 @@
             <option value="uk">UK (miles, mph, °C)</option>
           </select>
           <p class="hint" id="units_hint">
-            Automatic goes by the country in "Where you are", else this computer's region and time
-            zone. Nothing is looked up online.
+            Automatic goes by the country in "Where you are" (write it with the city, such as
+            "London, UK"), else this computer's region and time zone. Nothing is looked up online.
           </p>
         </fieldset>
         <fieldset id="backup_box">
@@ -765,7 +774,7 @@
         <fieldset>
           <legend>Do not disturb</legend>
           <label for="quiet_hours">Quiet hours, every day</label>
-          <input id="quiet_hours" type="text" placeholder="22:00-07:00, 13:00-14:00" />
+          <input id="quiet_hours" type="text" placeholder="Such as 22:00-07:00, 13:00-14:00" />
         </fieldset>
       </section>
 

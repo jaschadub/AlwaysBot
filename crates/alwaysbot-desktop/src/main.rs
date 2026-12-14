@@ -579,10 +579,34 @@ const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay 
     the face cannot keep itself there. https://docs.alwaysbot.org/wayland/ lists \
     the window rules that do it.";
 
-/// What the chat should mention once, such as a hotkey that is not active.
+/// What the chat should mention once, such as a hotkey that is not active:
+/// each note shows at the first start that has it, not at every start.
+/// Settings keeps showing them.
 #[tauri::command]
 fn startup_notes(notices: State<'_, Notices>) -> Vec<String> {
-    notices.lines()
+    let lines = notices.lines();
+    let Ok(paths) = Paths::discover() else {
+        return lines;
+    };
+    let file = paths.home.join(NOTES_SHOWN_FILE);
+    let shown = std::fs::read_to_string(&file).unwrap_or_default();
+    let fresh = new_notes(&lines, &shown);
+    if !fresh.is_empty() {
+        let _ = std::fs::write(&file, lines.join("\n"));
+    }
+    fresh
+}
+
+/// Holds the notes shown at the last start, one a line.
+const NOTES_SHOWN_FILE: &str = "notes-shown";
+
+/// The notes not among those shown before (`shown`, one a line).
+fn new_notes(lines: &[String], shown: &str) -> Vec<String> {
+    lines
+        .iter()
+        .filter(|line| !shown.lines().any(|old| old == line.as_str()))
+        .cloned()
+        .collect()
 }
 
 #[tauri::command]
@@ -1018,8 +1042,14 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         window.show()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()))
-        .title("Welcome to AlwaysBot")
+    let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()));
+    // Opened again later (tray, Change who answers), it is no welcome.
+    let window = if app.state::<FirstRun>().0 {
+        window.title("Welcome to AlwaysBot")
+    } else {
+        window.title("Change who answers")
+    };
+    window
         .inner_size(520.0, 640.0)
         .min_inner_size(400.0, 460.0)
         .build()?;
@@ -1121,16 +1151,38 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
 
 /// What the face says when the pet cannot appear. On a Wayland desktop
 /// without the layer-shell protocol, such as GNOME, it says how to get
-/// the pet through XWayland instead.
+/// the pet through XWayland instead, in words that need no protocol names.
 fn pet_unavailable_note(reason: &str) -> String {
-    let mut text = format!("pet mode is not available here: {reason}.");
     if can_restart_as_pet() {
-        text.push_str(
-            " This desktop does let the pet roam through XWayland: press \
-             Restart as a pet, or start `alwaysbot-desktop --x11` yourself.",
-        );
+        return RESTART_NOTE.to_string();
     }
-    text
+    format!("pet mode is not available here: {reason}.")
+}
+
+/// Why pet mode needs a restart where the desktop keeps windows from
+/// floating freely (stock GNOME), shown in the chat and in Settings › Pet.
+const RESTART_NOTE: &str = "this desktop doesn't let apps float freely over other windows, \
+     so the pet can't roam here as it is. AlwaysBot can restart in compatibility mode \
+     (XWayland), where the pet can roam: press Restart as a pet.";
+
+/// Whether pet mode needs a restart on XWayland first (stock GNOME), for
+/// the note and button in Settings › Pet. Not async, so it runs on the main
+/// thread, where GTK can be asked.
+#[tauri::command]
+fn pet_needs_restart(app: AppHandle) -> bool {
+    !in_pet_mode(&app) && can_restart_as_pet() && !overlay_offered()
+}
+
+/// Whether this desktop puts the pet above other windows without a restart.
+fn overlay_offered() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        alwaysbot_layer::supported().is_ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
 }
 
 /// Whether the pet would roam if AlwaysBot ran on XWayland instead: a
@@ -1310,7 +1362,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
     )?;
     let brief = MenuItem::with_id(app, "brief", "Morning brief", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
-    let setup = MenuItem::with_id(app, "setup", "Pick who answers…", true, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "Change who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
@@ -1771,6 +1823,7 @@ fn main() {
             sheet::sheet_fit,
             sheet::sheet_resize,
             clipboard::copy_text,
+            clipboard::clipboard_missing,
             sheet::sheet_save,
             sheet::sheet_open_link,
             sheet::open_note_link,
@@ -1816,6 +1869,7 @@ fn main() {
             open_setup,
             set_pet,
             restart_as_pet,
+            pet_needs_restart,
             pet_mode,
             pet::pet_grab,
             pet::pet_hold_small,
@@ -1876,5 +1930,21 @@ fn pet_extras(config: &Config) -> Extras {
         stunts: config.bot.pet_stunts,
         visitors: config.bot.pet_visitors,
         sweat: config.bot.pet_sweat,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_startup_note_shows_once() {
+        let lines = vec!["hotkeys are off".to_string(), "windows on top".to_string()];
+        assert_eq!(new_notes(&lines, ""), lines);
+        assert!(new_notes(&lines, &lines.join("\n")).is_empty());
+        assert_eq!(
+            new_notes(&lines, "hotkeys are off"),
+            ["windows on top".to_string()]
+        );
     }
 }

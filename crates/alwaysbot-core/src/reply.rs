@@ -19,7 +19,9 @@
 //!   its character's own moves ([`ReplyEvent::Move`]).
 //!
 //! The parser strips the tags and cuts the remaining text into sentences, so
-//! speech can start before the whole reply has arrived.
+//! speech can start before the whole reply has arrived. A fenced code block
+//! (a line starting with three backticks or tildes, up to the closing one)
+//! is kept whole, line breaks included, and shown but never spoken.
 
 use crate::card::Card;
 use crate::mood::{Mood, Trick};
@@ -89,6 +91,12 @@ pub struct ReplyParser {
     /// Facts and things to forget already asked for in this reply, so a
     /// tag the brain repeats is passed on once.
     asked: Vec<(bool, String)>,
+    /// A fenced code block being read, from its opening fence on, line
+    /// breaks kept. It is shown whole and never spoken.
+    code: Option<String>,
+    /// Text on the current line was already passed on as a sentence, so
+    /// a fence that starts now is not at the start of its line.
+    mid_line: bool,
 }
 
 /// Tag names that take a value after a colon, such as `[remember: …]`.
@@ -260,6 +268,7 @@ impl ReplyParser {
             self.feed_text(&pending, &mut out);
         }
         self.flush_sentence(&mut out);
+        self.flush_code(&mut out);
         out
     }
 
@@ -396,16 +405,48 @@ impl ReplyParser {
 
     fn feed_text(&mut self, text: &str, out: &mut Vec<ReplyEvent>) {
         for c in text.chars() {
+            if let Some(code) = self.code.as_mut() {
+                code.push(c);
+                if c == '\n' && closes_fence(code) {
+                    self.flush_code(out);
+                }
+                continue;
+            }
             if c == '\n' {
                 self.flush_sentence(out);
+                self.mid_line = false;
                 continue;
             }
             if c.is_whitespace() && self.ends_sentence() {
                 self.flush_sentence(out);
+                self.mid_line = true;
                 continue;
             }
             self.sentence.push(c);
+            if !self.mid_line && is_fence(&self.sentence) {
+                // A code block starts: its lines are kept as they are.
+                self.code = Some(self.sentence.trim_start().to_string());
+                self.sentence.clear();
+            }
         }
+    }
+
+    /// Passes on the code block being read, closed with a fence if the
+    /// reply ended inside it.
+    fn flush_code(&mut self, out: &mut Vec<ReplyEvent>) {
+        let Some(code) = self.code.take() else {
+            return;
+        };
+        let mut block = code.trim_end().to_string();
+        if !closes_fence(&format!("{block}\n")) {
+            block.push_str(if block.starts_with('~') {
+                "\n~~~"
+            } else {
+                "\n```"
+            });
+        }
+        out.push(ReplyEvent::Shown(block));
+        self.mid_line = false;
     }
 
     fn ends_sentence(&self) -> bool {
@@ -434,6 +475,27 @@ impl ReplyParser {
         }
         self.sentence.clear();
     }
+}
+
+/// Whether `line`, the start of a line, opens a code block: three backticks
+/// or tildes after at most three spaces.
+fn is_fence(line: &str) -> bool {
+    let indent = line.len() - line.trim_start_matches(' ').len();
+    let mark = line.trim_start_matches(' ');
+    indent <= 3 && (mark == "```" || mark == "~~~")
+}
+
+/// Whether the code block in `code`, which starts with its opening fence
+/// and ends with a line break, has just been closed: its last line is a
+/// fence of the same kind with nothing else on it.
+fn closes_fence(code: &str) -> bool {
+    let mark = if code.starts_with('~') { '~' } else { '`' };
+    let body = code.trim_end_matches('\n');
+    let Some((_, last)) = body.rsplit_once('\n') else {
+        return false;
+    };
+    let last = last.trim();
+    last.len() >= 3 && last.chars().all(|c| c == mark)
 }
 
 /// `text` with each run of spaces made one space.
@@ -531,14 +593,20 @@ pub fn parse_all(text: &str) -> Vec<ReplyEvent> {
 /// when it had one, the Info Sheet under its title, so a follow-up question
 /// about the sheet has something to go on.
 pub fn stored_text(events: &[ReplyEvent]) -> String {
-    let mut text = events
-        .iter()
-        .filter_map(|e| match e {
-            ReplyEvent::Sentence(s) | ReplyEvent::Shown(s) => Some(s.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut text = String::new();
+    let mut after_code = false;
+    for event in events {
+        let (ReplyEvent::Sentence(piece) | ReplyEvent::Shown(piece)) = event else {
+            continue;
+        };
+        // A code block keeps its lines, on lines of its own.
+        let code = piece.contains('\n');
+        if !text.is_empty() {
+            text.push_str(if code || after_code { "\n\n" } else { " " });
+        }
+        text.push_str(piece);
+        after_code = code;
+    }
     let mut sheet = String::new();
     for event in events {
         match event {
@@ -634,6 +702,65 @@ pub fn spoken_text(events: &[ReplyEvent]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_block_keeps_its_lines_and_is_not_spoken() {
+        let reply = "Here is a function.\n\n```python\ndef add(a, b):\n    return a + b\n```\n\nIt adds two numbers.";
+        let events = parse_all(reply);
+        assert_eq!(
+            events,
+            [
+                ReplyEvent::Sentence("Here is a function.".to_string()),
+                ReplyEvent::Shown("```python\ndef add(a, b):\n    return a + b\n```".to_string()),
+                ReplyEvent::Sentence("It adds two numbers.".to_string()),
+            ]
+        );
+        assert_eq!(
+            stored_text(&events),
+            "Here is a function.\n\n```python\ndef add(a, b):\n    return a + b\n```\n\nIt adds two numbers."
+        );
+    }
+
+    #[test]
+    fn a_code_block_streamed_in_small_pieces_comes_out_whole() {
+        let reply = "Try this:\n```\nx = [1, 2]\nprint(x)\n```\nDone.";
+        let mut parser = ReplyParser::new();
+        let mut events = Vec::new();
+        for c in reply.chars() {
+            events.extend(parser.push(&c.to_string()));
+        }
+        events.extend(parser.finish());
+        assert_eq!(
+            events,
+            [
+                ReplyEvent::Sentence("Try this:".to_string()),
+                ReplyEvent::Shown("```\nx = [1, 2]\nprint(x)\n```".to_string()),
+                ReplyEvent::Sentence("Done.".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_code_block_the_reply_never_closed_is_closed() {
+        assert_eq!(
+            parse_all("Look:\n~~~\nls -l"),
+            [
+                ReplyEvent::Sentence("Look:".to_string()),
+                ReplyEvent::Shown("~~~\nls -l\n~~~".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn backticks_in_a_sentence_do_not_start_a_block() {
+        assert_eq!(
+            parse_all("Use `ls`. Then ``` is three ticks."),
+            [
+                ReplyEvent::Sentence("Use `ls`.".to_string()),
+                ReplyEvent::Sentence("Then ``` is three ticks.".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn tags_taken_out_leave_one_space() {

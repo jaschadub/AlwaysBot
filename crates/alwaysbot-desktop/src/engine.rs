@@ -12,6 +12,7 @@ use alwaysbot_audio::calls::{self, CallChange, CallWatch, Ignore};
 use alwaysbot_audio::media::{self, Media, MediaWatch};
 use alwaysbot_audio::player;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
+use alwaysbot_brain::approvals::Verdict;
 use alwaysbot_brain::converse::{summarise_session, take_turn_full, take_turn_with, TurnError};
 use alwaysbot_brain::{Brain, BrainError, Gatekeeper, Origin};
 use alwaysbot_core::activity::{self, AllowedBy, Entry};
@@ -365,6 +366,16 @@ async fn settled<T>(running: &mut Option<Pin<Box<dyn Future<Output = T> + '_>>>)
     }
 }
 
+/// A tool call the user turned down: which tool, with which arguments.
+#[derive(Debug, PartialEq, Eq)]
+struct Refused(String, Vec<(String, String)>);
+
+impl Refused {
+    fn of(held: &Held) -> Self {
+        Self(held.tool.clone(), held.arguments.clone())
+    }
+}
+
 /// A question to the user about a held tool call.
 struct Asking {
     held: Held,
@@ -550,7 +561,7 @@ fn could_not_answer(name: &str, error: &TurnError) -> String {
 }
 
 const SETUP_HINT: &str = ". To pick who answers, open Settings (the gear button) and look \
-    under Brain, or choose Pick who answers in the tray menu.";
+    under Brain, or choose Change who answers in the tray menu.";
 
 const NO_VOICE: &str = "voice is not set up yet; Settings, under Voice, shows what is missing";
 const TEXT_ONLY: &str = "text-only chat is on; type /text to turn voice back on";
@@ -1681,15 +1692,19 @@ pub async fn run(
     // Held calls already answered or turned down, so they are not asked twice.
     let mut answered: HashSet<String> = HashSet::new();
     let mut gate_trouble_shown = false;
-    let decide = |id: String, allow: bool| -> Deciding<'_> {
+    let decide = |id: String, answer: Verdict| -> Deciding<'_> {
         Box::pin(async move {
             let result = match gate {
-                Some(gate) => gate.decide(&id, allow).await,
+                Some(gate) => gate.answer(&id, answer).await,
                 None => Err("nothing to answer".to_string()),
             };
-            (id, allow, result)
+            (id, answer.allows(), result)
         })
     };
+    // Calls the user turned down in this reply, by tool and arguments: the
+    // model asking for the same one again is turned down without a second
+    // question.
+    let mut refused: Vec<Refused> = Vec::new();
     let session = Uuid::new_v4().to_string();
     let session = session.as_str();
     let mut presence = Presence::new();
@@ -1937,6 +1952,7 @@ pub async fn run(
                 hearing.abort();
             }
             if turn.take().is_some() {
+                refused.clear();
                 while events.try_recv().is_ok() {}
                 presence.cancelled();
                 emit(Update::Chat(ChatEvent::Note {
@@ -1967,7 +1983,8 @@ pub async fn run(
                         text: format!("no answer, so {} was not used", held.tool),
                     }));
                     activity::permission(paths, &held.tool, false, AllowedBy::NoAnswer);
-                    deciding = Some(decide(held.id, false));
+                    refused.push(Refused::of(&held));
+                    deciding = Some(decide(held.id, Verdict::NoAnswer));
                 }
                 if let Some(pending) = peeks.pending.take_if(|p| now >= p.until) {
                     if let Some(link) = voice.as_mut() {
@@ -2135,7 +2152,17 @@ pub async fn run(
                         if let (Some(held), None, None) = (fresh, asking.as_ref(), deciding.as_ref()) {
                             answered.insert(held.id.clone());
                             let standing = Standing::load(&paths.standing_answers()).get(&held.tool);
-                            if let (true, Some(allow)) = (asks, standing) {
+                            if refused.contains(&Refused::of(&held)) {
+                                // Asked again after a no in this reply.
+                                emit(Update::Chat(ChatEvent::Note {
+                                    text: format!(
+                                        "{name} asked for {} again; turned down, as before",
+                                        held.tool
+                                    ),
+                                }));
+                                activity::permission(paths, &held.tool, false, AllowedBy::YouSaidNo);
+                                deciding = Some(decide(held.id, Verdict::No));
+                            } else if let (true, Some(allow)) = (asks, standing) {
                                 // Answered once and for all earlier.
                                 emit(Update::Chat(ChatEvent::Note {
                                     text: if allow {
@@ -2149,7 +2176,7 @@ pub async fn run(
                                 }));
                                 let by = if allow { AllowedBy::StandingAlways } else { AllowedBy::StandingNever };
                                 activity::permission(paths, &held.tool, allow, by);
-                                deciding = Some(decide(held.id, allow));
+                                deciding = Some(decide(held.id, Verdict::from_allow(allow)));
                             } else if asks {
                                 emit(Update::Chat(ChatEvent::Ask {
                                     id: held.id.clone(),
@@ -2177,7 +2204,7 @@ pub async fn run(
                                     ),
                                 }));
                                 activity::permission(paths, &held.tool, false, AllowedBy::Preset("locked".to_string()));
-                                deciding = Some(decide(held.id, false));
+                                deciding = Some(decide(held.id, Verdict::Locked));
                             }
                         }
                     }
@@ -2205,6 +2232,7 @@ pub async fn run(
             }
             result = finished(&mut turn) => {
                 turn = None;
+                refused.clear();
                 if let Some(held) = asking.take().map(|a| a.held) {
                     // The reply came without the call; the question is moot.
                     if let Some(link) = voice.as_mut() {
@@ -2351,7 +2379,10 @@ pub async fn run(
                         Some(said) if deciding.is_none() => {
                             let held = asking.take().map(|a| a.held).expect("asking");
                             settle(paths, &held, said, &mut emit);
-                            deciding = Some(decide(held.id, said.allows()));
+                            if !said.allows() {
+                                refused.push(Refused::of(&held));
+                            }
+                            deciding = Some(decide(held.id, Verdict::from_allow(said.allows())));
                             // The talk is spoken now; the reply is said out loud.
                             spoken_turn = true;
                         }
@@ -2817,7 +2848,10 @@ pub async fn run(
                         }
                         let said = Said::new(allow, always);
                         settle(paths, &held, said, &mut emit);
-                        deciding = Some(decide(held.id, allow));
+                        if !allow {
+                            refused.push(Refused::of(&held));
+                        }
+                        deciding = Some(decide(held.id, Verdict::from_allow(allow)));
                     }
                 }
                 Some(Command::Cancel) => {
@@ -2833,7 +2867,7 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::Asked { id: held.id.clone() }));
                         activity::permission(paths, &held.tool, false, AllowedBy::YouSaidNo);
                         if deciding.is_none() {
-                            deciding = Some(decide(held.id, false));
+                            deciding = Some(decide(held.id, Verdict::No));
                         }
                     }
                     if turn.is_none() {
@@ -2843,6 +2877,7 @@ pub async fn run(
                         }
                     }
                     if turn.take().is_some() {
+                        refused.clear();
                         while events.try_recv().is_ok() {}
                         if let Some(link) = voice.as_mut() {
                             link.reply_done(false, spoken_turn);
@@ -2895,7 +2930,10 @@ pub async fn run(
                                 }
                             }
                             settle(paths, &held, said, &mut emit);
-                            deciding = Some(decide(held.id, said.allows()));
+                            if !said.allows() {
+                                refused.push(Refused::of(&held));
+                            }
+                            deciding = Some(decide(held.id, Verdict::from_allow(said.allows())));
                         }
                         _ => emit(Update::Chat(ChatEvent::Note {
                             text: "answer yes or no first".to_string(),
@@ -3167,6 +3205,13 @@ pub async fn run(
     drop(deciding);
     drop(turn);
     let config = config.with_live_changes(&paths.config());
+    if exchanges >= 2 && !memory.private().unwrap_or(true) {
+        // A slow local model can take a minute over it; say why the bot
+        // has not gone yet.
+        emit(Update::Chat(ChatEvent::Note {
+            text: "saving this conversation first…".to_string(),
+        }));
+    }
     if let Err(e) = summarise_session(brain, memory, &config, session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
@@ -3293,7 +3338,7 @@ mod tests {
         let text = could_not_answer("Buddy", &error);
         assert!(text.starts_with("Buddy could not answer: direct is not reachable"));
         assert!(text.contains("Settings"), "{text}");
-        assert!(text.contains("Pick who answers"), "{text}");
+        assert!(text.contains("Change who answers"), "{text}");
         let slow = TurnError::Brain(BrainError::Timeout {
             brain: "direct".to_string(),
             seconds: 60,
@@ -3450,6 +3495,72 @@ mod tests {
                 text: "reload".to_string(),
             }),
         });
+        updates
+    }
+
+    /// Faces the engine has shown so far, for a script that has to wait for
+    /// a state instead of guessing how long it takes on this machine.
+    #[derive(Clone, Default)]
+    struct Seen(std::sync::Arc<std::sync::Mutex<Vec<FaceView>>>);
+
+    impl Seen {
+        /// Waits until a face like this has been shown since the last wait
+        /// returned, for at most 20 seconds.
+        async fn wait_for(&self, like: impl Fn(&FaceView) -> bool) {
+            assert!(
+                self.waited_for(like, Duration::from_secs(20)).await,
+                "the face never got there"
+            );
+        }
+
+        /// Like [`Seen::wait_for`], for at most `most`: whether it got there.
+        async fn waited_for(&self, like: impl Fn(&FaceView) -> bool, most: Duration) -> bool {
+            let deadline = std::time::Instant::now() + most;
+            loop {
+                {
+                    let mut faces = self.0.lock().unwrap();
+                    if let Some(at) = faces.iter().position(&like) {
+                        faces.drain(..=at);
+                        return true;
+                    }
+                }
+                if std::time::Instant::now() >= deadline {
+                    return false;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }
+    }
+
+    async fn play_watching<F, Fut>(
+        bench: &Bench,
+        brain: &dyn Brain,
+        voice: Option<VoiceLink>,
+        seen: &Seen,
+        script: F,
+    ) -> Vec<Update>
+    where
+        F: FnOnce(UnboundedSender<Command>) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        let (send, mut commands) = unbounded_channel();
+        let mut updates = Vec::new();
+        let engine = run(
+            &bench.paths,
+            &bench.config,
+            Mind { brain, gate: None },
+            &bench.memory,
+            voice,
+            &mut commands,
+            |update| {
+                if let Update::Face(view) = &update {
+                    seen.0.lock().unwrap().push(view.clone());
+                }
+                updates.push(update);
+            },
+        );
+        let (ended, ()) = tokio::join!(engine, script(send));
+        assert!(matches!(ended, Ended::Quit));
         updates
     }
 
@@ -5172,7 +5283,9 @@ mod tests {
             sink: &UnboundedSender<String>,
         ) -> Result<String, BrainError> {
             let _ = sink.send("One. ".to_string());
-            tokio::time::sleep(Duration::from_secs(3)).await;
+            // Long enough to talk over it on a slow, busy machine; the test
+            // stops it long before.
+            tokio::time::sleep(Duration::from_secs(15)).await;
             let _ = sink.send("Two.".to_string());
             Ok("One. Two.".to_string())
         }
@@ -5184,14 +5297,30 @@ mod tests {
         bench.config.bot.follow_up = false;
         bench.config.voice.silence_seconds = 0.2;
         let (link, microphone, synth) = link(&bench, "stop", Duration::from_secs(2));
-        let updates = play_with(&bench, &SlowSecond, Some(link), |send| async move {
+        let seen = Seen::default();
+        let watch = seen.clone();
+        let saying = synth.clone();
+        let updates = play_watching(&bench, &SlowSecond, Some(link), &seen, |send| async move {
             for frame in spoken_request() {
                 microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
             }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-            // The bot says "One." while the brain is still on "Two.".
-            talk_over(&microphone);
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Wait for the bot to say "One." while the brain is still on
+            // "Two.", however slow this machine is, then talk over it until
+            // it listens: on a busy machine the voice may not be playing
+            // yet the first time.
+            watch.wait_for(|f| f.talking).await;
+            while saying.said().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            for _ in 0..50 {
+                talk_over(&microphone);
+                if watch
+                    .waited_for(|f| f.mood == "listening", Duration::from_millis(400))
+                    .await
+                {
+                    break;
+                }
+            }
             send.send(Command::Cancel).unwrap();
             tokio::time::sleep(Duration::from_millis(200)).await;
             send.send(Command::Quit).unwrap();

@@ -14,8 +14,12 @@ use std::time::{Duration, Instant};
 /// environment at once, so nothing the new copy starts inherits it.
 const AFTER: &str = "ALWAYSBOT_RESTART_AFTER";
 
-/// How long the new copy waits for the old one to save and quit.
-const WAIT: Duration = Duration::from_secs(30);
+/// How long the new copy waits for the old one to save and quit. Saving
+/// the conversation's summary with a local model on a CPU can take a minute
+/// or more, and giving up early leaves the new copy to find the old one
+/// still running and step aside, so that nothing is left once the old one
+/// is done. Only a copy that is stuck runs this out.
+const WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// The arguments for the new copy: the ones this copy got, with `--x11`
 /// once at the end.
@@ -57,7 +61,7 @@ pub fn spawn_as_pet() -> Result<(), String> {
 }
 
 /// In a copy started by [`spawn_as_pet`]: waits until the copy that started
-/// it has ended, for at most half a minute. Call first thing in `main`,
+/// it has ended, for at most ten minutes. Call first thing in `main`,
 /// before any other thread starts.
 pub fn wait_for_previous() {
     let Some(value) = std::env::var_os(AFTER) else {
@@ -67,11 +71,30 @@ pub fn wait_for_previous() {
     let Some(pid) = value.to_str().and_then(parse_pid) else {
         return;
     };
-    let alive = Path::new("/proc").join(pid.to_string());
     let start = Instant::now();
-    while alive.exists() && start.elapsed() < WAIT {
+    while alive(pid) && start.elapsed() < WAIT {
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Whether the process still runs. One that has ended but that its parent
+/// has not collected yet (a zombie) has let go of the lock, so it counts as
+/// ended.
+fn alive(pid: u32) -> bool {
+    let stat = Path::new("/proc").join(pid.to_string()).join("stat");
+    match std::fs::read_to_string(stat) {
+        Ok(stat) => !ended(&stat),
+        Err(_) => false,
+    }
+}
+
+/// Reads a `/proc/<pid>/stat` line: the state follows the command name,
+/// which is in parentheses and may itself hold spaces and parentheses.
+fn ended(stat: &str) -> bool {
+    let state = stat
+        .rfind(')')
+        .and_then(|end| stat[end + 1..].split_whitespace().next());
+    matches!(state, Some("Z" | "X" | "x"))
 }
 
 #[cfg(test)]
@@ -93,6 +116,20 @@ mod tests {
             arguments(owned(&["--x11", "--no-voice"])),
             owned(&["--no-voice", "--x11"])
         );
+    }
+
+    #[test]
+    fn a_zombie_has_ended() {
+        assert!(ended("4242 (alwaysbot-deskt) Z 1 4242 4242 0 -1"));
+        assert!(ended("4242 (odd) name)) X 1"));
+        assert!(!ended("4242 (alwaysbot-deskt) S 1 4242 4242 0 -1"));
+        assert!(!ended("4242 (a (b) c) R 1"));
+    }
+
+    #[test]
+    fn this_process_is_alive() {
+        assert!(alive(std::process::id()));
+        assert!(!alive(u32::MAX - 1));
     }
 
     #[test]

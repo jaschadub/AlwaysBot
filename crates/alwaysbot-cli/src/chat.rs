@@ -100,12 +100,17 @@ impl<'a> Printer<'a> {
                     };
                     self.started = true;
                 }
-                let _ = write!(out, "{} ", clean(sentence));
+                // A list item goes on a line of its own.
+                if list_item(sentence) {
+                    let _ = write!(out, "\n  {} ", clean(sentence));
+                } else {
+                    let _ = write!(out, "{} ", clean(sentence));
+                }
                 self.mid_line = true;
             }
-            // Sources and links: printed on lines of their own.
+            // Sources, links and code: printed on lines of their own.
             ReplyEvent::Shown(line) => {
-                let _ = write!(out, "\n  {}", clean(line));
+                let _ = write!(out, "\n  {}", clean(line).replace('\n', "\n  "));
                 self.started = true;
                 self.mid_line = true;
             }
@@ -323,6 +328,18 @@ pub async fn interactive(
         _ = tokio::signal::ctrl_c() => println!("Skipped the summary."),
     }
     Ok(())
+}
+
+/// Whether a sentence of a reply is an item of a Markdown list.
+fn list_item(sentence: &str) -> bool {
+    let text = sentence.trim_start();
+    ["- ", "* ", "+ ", "• "].iter().any(|b| text.starts_with(b))
+        || text.split_once(['.', ')']).is_some_and(|(n, rest)| {
+            !n.is_empty()
+                && n.len() <= 3
+                && n.chars().all(|c| c.is_ascii_digit())
+                && rest.starts_with(' ')
+        })
 }
 
 #[cfg(test)]

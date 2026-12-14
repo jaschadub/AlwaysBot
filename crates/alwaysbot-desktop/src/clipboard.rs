@@ -117,6 +117,23 @@ async fn read_text() -> Result<Copied, String> {
     Err("Reading the clipboard is not available on this system yet.".to_string())
 }
 
+/// The package to install before the clipboard can be read, when the
+/// program that reads it is missing; for Settings.
+#[tauri::command]
+pub fn clipboard_missing() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
+        if wayland && !on_path("wl-paste") && !on_path("xclip") {
+            return Some("wl-clipboard");
+        }
+        if !wayland && !on_path("xclip") {
+            return Some("xclip");
+        }
+    }
+    None
+}
+
 /// Reads the clipboard with `wl-paste` on Wayland, else `xclip`.
 #[cfg(target_os = "linux")]
 async fn read_text() -> Result<Copied, String> {
