@@ -125,12 +125,27 @@
   // The song that plays, with the player's buttons, under the chat. The
   // title is shown only; the engine keeps none of it.
   const song = document.getElementById("song");
+  const songText = song.querySelector(".song-text");
+  const songFull = document.getElementById("song-full");
   function showSong(event) {
     song.hidden = !event.title;
     document.getElementById("song-title").textContent = event.title;
     document.getElementById("song-artist").textContent = event.artist ? `· ${event.artist}` : "";
     document.getElementById("song-play").textContent = event.playing ? "⏸" : "▶";
+    songFull.textContent = event.artist ? `${event.title} · ${event.artist}` : event.title || "";
+    songText.setAttribute("aria-label", songFull.textContent);
+    if (!songFull.hidden) showSongFull();
   }
+  // A long title is cut short with "…"; pointing at it, or tabbing to it,
+  // shows the whole title and artist above the line.
+  function showSongFull() {
+    songFull.hidden = songText.scrollWidth <= songText.clientWidth;
+  }
+  const hideSongFull = () => (songFull.hidden = true);
+  songText.addEventListener("mouseenter", showSongFull);
+  songText.addEventListener("focus", showSongFull);
+  songText.addEventListener("mouseleave", hideSongFull);
+  songText.addEventListener("blur", hideSongFull);
   for (const button of song.querySelectorAll("button[data-button]")) {
     button.addEventListener("click", () => {
       call("music_button", { button: button.dataset.button }).catch(() => {});

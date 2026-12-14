@@ -90,7 +90,8 @@
         <button id="send" type="submit">Send</button>
       </form>
       <div id="song" hidden aria-label="Now playing">
-        <span class="song-text"><span id="song-title"></span> <span id="song-artist"></span></span>
+        <span class="song-text" tabindex="0"><span id="song-title"></span> <span id="song-artist"></span></span>
+        <span id="song-full" role="tooltip" hidden></span>
         <button type="button" data-button="previous" title="Previous"><span aria-hidden="true">⏮</span></button>
         <button type="button" data-button="play_pause" title="Play or pause"><span aria-hidden="true" id="song-play">⏸</span></button>
         <button type="button" data-button="next" title="Next"><span aria-hidden="true">⏭</span></button>
