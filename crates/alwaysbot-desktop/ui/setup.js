@@ -208,7 +208,7 @@
     byId("agent_row").hidden = page.agents.length === 0;
     byId("agent_found").textContent =
       page.agents.length === 0
-        ? "No coding agent found on this computer. Install Claude Code, Codex or Cursor's agent and sign in, then press Look again."
+        ? "No coding agent found on this computer. Install Claude Code, Codex, Cursor's agent or opencode and sign in, then press Look again."
         : "The agent answers with your own sign-in.";
   }
 

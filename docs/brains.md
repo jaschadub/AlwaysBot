@@ -9,7 +9,7 @@ writes its replies is yours to pick, and you can switch it any time under
 | `direct` (default) | A local model (Ollama, LM Studio, …), [your own server](#your-own-server) or a [cloud API](#a-cloud-api) | None |
 | `symbiont` | Any of those, inside a local [Symbiont](#symbiont) runtime | Yes, under your [permissions](permissions.md), including [web search](tools.md#looking-things-up-on-the-web) |
 | `openclaw`, `hermes` | A [personal agent](#a-personal-agent) you already run | The agent's own |
-| `claude-code`, `codex`, `cursor` | A [coding agent](#a-coding-agent) you already use, signed in as you | Whatever you allowed the agent |
+| `claude-code`, `codex`, `cursor`, `opencode` | A [coding agent](#a-coding-agent) you already use, signed in as you | Whatever you allowed the agent |
 
 For a bot that never leaves your computer, use `direct` or `symbiont` with
 a local model ([Running fully local](local.md)).
@@ -178,15 +178,37 @@ token.
 
 ## A coding agent
 
-Claude Code, Codex and Cursor answer through their own command lines
-(`claude`, `codex`, `cursor-agent`), signed in as you. What you say goes to
-that agent's service, and answers count against your own plan.
+Claude Code, Codex, Cursor and opencode answer through their own command
+lines (`claude`, `codex`, `cursor-agent`, `opencode`), signed in as you.
+What you say goes to that agent's service, and answers count against your
+own plan.
 
 ```sh
 alwaysbot init --name Pixel --brain claude-code
 alwaysbot brain model sonnet                      # Claude Code: haiku (default), sonnet or opus
 alwaysbot brain model --brain codex gpt-6.1-terra # any name the agent knows
+alwaysbot brain model --brain opencode ollama/qwen3:8b
 ```
+
+### opencode
+
+[opencode](https://opencode.ai) is open source and works with many
+providers, including models on your own computer through Ollama or LM
+Studio, so it needs no subscription to one company. AlwaysBot runs
+`opencode run` with the providers and model you set up in opencode.
+Name a model as `provider/model`; `opencode models` lists the ones it
+knows. Without a model, opencode uses its own default.
+
+AlwaysBot counts opencode as the cloud, since it cannot tell which
+provider a model goes to. When yours is a local model, say so:
+
+```toml
+[brain.opencode]
+model = "ollama/qwen3:8b"
+reach = "this-computer"
+```
+
+Each answer is saved as a session in opencode, like any `opencode run`.
 
 Each question starts the agent once, so a quick model is better than a
 clever one. Claude Code answers as your bot, not as a coding assistant,
@@ -210,6 +232,12 @@ allowed:
 - **Codex** searches by default (`web_search = "live"` in
   `~/.codex/config.toml` for live results).
 - **Cursor** follows its own settings, which AlwaysBot cannot check.
+- **opencode** opens web pages by default, and searches the web only when
+  its `websearch` tool is on (`OPENCODE_ENABLE_EXA=1`, or opencode's own
+  provider). Anything set to `"ask"` under `permission` in
+  `~/.config/opencode/opencode.json` is refused and ends the answer, so
+  set what the bot should use to `"allow"`. AlwaysBot never passes
+  `--auto`.
 
 The agent starts in your home folder. To use one project's settings, set
 `folder = "~/code/my-project"` under `[brain.claude_code]` (or the agent's

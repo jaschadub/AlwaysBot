@@ -411,6 +411,24 @@
               <li data-note="agent_cost"></li>
             </ul>
           </div>
+          <div id="opencode_row" class="agent-model" hidden>
+            <label for="opencode_pick">opencode model</label>
+            <select id="opencode_pick"></select>
+            <input
+              id="opencode_model"
+              type="text"
+              maxlength="100"
+              spellcheck="false"
+              aria-label="opencode model name"
+              placeholder="provider/model, such as ollama/qwen3:8b"
+              hidden
+            />
+            <p class="hint">opencode answers with the providers you set up in opencode. Type a model as provider/model under “Another model”; <code>opencode models</code> lists them. With a local model through Ollama nothing leaves this computer.</p>
+            <ul class="notes">
+              <li data-note="agent_privacy"></li>
+              <li data-note="agent_cost"></li>
+            </ul>
+          </div>
         </fieldset>
       </section>
 

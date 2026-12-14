@@ -48,7 +48,7 @@ releases are not patched.
 ## Out of scope
 
 - Bugs in the programs AlwaysBot talks to: Symbiont, Ollama, the speech
-  servers, and the coding agents (Claude Code, Codex, Cursor). Report those
+  servers, and the coding agents (Claude Code, Codex, Cursor, opencode). Report those
   to their own projects. Symbiont's is at
   [ThirdKeyAI/Symbiont](https://github.com/ThirdKeyAI/Symbiont).
 - A model saying something wrong or rude, or being talked into asking for a

@@ -9,7 +9,7 @@
 | Part | On a Mac |
 |---|---|
 | Text chat, memory, notes, personality, do-not-disturb | Same as on Linux |
-| Brains: Ollama, APIs, Claude Code, Codex, Cursor | Same as on Linux. Programs installed with Homebrew, npm and the like are found even when the app is opened from Finder |
+| Brains: Ollama, APIs, Claude Code, Codex, Cursor, opencode | Same as on Linux. Programs installed with Homebrew, npm and the like are found even when the app is opened from Finder |
 | The face window | Floats on top, see-through around the head; clicks outside the head and the chat go to the window underneath |
 | Light and dark | Follows System Settings > Appearance |
 | Menu bar icon | The tray menu sits in the menu bar; the app has no Dock icon |

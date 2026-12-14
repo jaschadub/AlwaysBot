@@ -326,7 +326,7 @@ async fn check_brain(report: &mut Report, config: &Config, kind: BrainKind, symb
             DirectTarget::MyServer => check_my_server(report, config).await,
             DirectTarget::Agent(preset) => check_own_agent(report, config, preset).await,
         },
-        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
+        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor | BrainKind::OpenCode => {
             let agent = config.brain.cli_agent(kind).expect("cli brain kind");
             let program = agent
                 .command
@@ -380,6 +380,7 @@ fn agent_name(kind: BrainKind) -> &'static str {
         BrainKind::ClaudeCode => "Claude Code",
         BrainKind::Codex => "Codex",
         BrainKind::Cursor => "Cursor",
+        BrainKind::OpenCode => "opencode",
         BrainKind::Symbiont | BrainKind::Direct => "agent",
     }
 }
@@ -410,6 +411,18 @@ fn web_access_lines(access: &WebAccess, kind: BrainKind) -> Vec<Line> {
             Line::Note(
                 "to allow it, add \"WebSearch\" (and \"WebFetch\" to open pages) to \
                  permissions.allow in ~/.claude/settings.json"
+                    .to_string(),
+            ),
+        ],
+        WebAccess::Unknown if kind == BrainKind::OpenCode => vec![
+            Line::Note(
+                "opencode opens web pages it is given; it searches the web only when its \
+                 websearch tool is on (OPENCODE_ENABLE_EXA=1, or opencode's own provider)"
+                    .to_string(),
+            ),
+            Line::Note(
+                "anything its settings set to \"ask\" is refused, since nobody can answer \
+                 here; set those to \"allow\" under permission in ~/.config/opencode/opencode.json"
                     .to_string(),
             ),
         ],

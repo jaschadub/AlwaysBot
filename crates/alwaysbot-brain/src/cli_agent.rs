@@ -3,7 +3,7 @@
 //! The agent runs once per request in non-interactive mode and its standard
 //! output is the reply. Arguments are passed directly to the program, never
 //! through a shell. The chosen model goes to the agent as `--model <name>`,
-//! which Claude Code, Codex and Cursor all understand.
+//! which Claude Code, Codex, Cursor and opencode all understand.
 //!
 //! The agent is not given any permission flags: it starts in the configured
 //! folder (the home folder by default) and acts with the tools and
@@ -169,6 +169,7 @@ impl CliAgentBrain {
         let streaming = agent_stream::wanted(&arguments);
         let mut reader = StreamReader::default();
         let mut finish = None;
+        let mut refused: Vec<String> = Vec::new();
         let mut full = String::new();
         let mut lines = BufReader::new(stdout).lines();
         while let Some(line) = lines
@@ -192,6 +193,13 @@ impl CliAgentBrain {
                     Piece::Tool(name) => {
                         timing::mark(&format!("{program} uses {name}"));
                         self.record_tool(&name, false);
+                    }
+                    Piece::Refused(name) => {
+                        timing::mark(&format!(
+                            "{program} was refused: {name} (not allowed in its settings)"
+                        ));
+                        self.record_tool(&name, true);
+                        refused.push(name);
                     }
                     Piece::Done(done) => {
                         timing::mark(&match done.api_ms {
@@ -240,6 +248,17 @@ impl CliAgentBrain {
             return Err(BrainError::failed(
                 &self.name,
                 format!("`{program}` exited with {status}: {detail}"),
+            ));
+        }
+        if full.trim().is_empty() && !refused.is_empty() {
+            // opencode stops at a refused tool, so nothing was said.
+            return Err(BrainError::failed(
+                &self.name,
+                format!(
+                    "`{program}` wanted to use {} but its settings ask first, and nobody \
+                     can answer here; allow it in the agent's own settings",
+                    refused.join(", ")
+                ),
             ));
         }
         if full.trim().is_empty() {
@@ -415,6 +434,86 @@ mod tests {
         assert_eq!(reply, "[happy] It is sunny.");
         assert_eq!(rx.recv().await.unwrap(), "[happy] It is ");
         assert_eq!(rx.recv().await.unwrap(), "sunny.");
+    }
+
+    #[test]
+    fn opencode_gets_the_model_and_the_message_after_a_separator() {
+        let config = alwaysbot_core::config::BrainConfig::default();
+        let opencode = |model: &str| {
+            CliAgentBrain::new("opencode", &config.opencode, model, Duration::from_secs(5))
+                .arguments(&request())
+        };
+        let args = opencode("ollama/qwen3:8b");
+        assert_eq!(
+            &args[..7],
+            [
+                "opencode",
+                "run",
+                "--format",
+                "json",
+                "--model",
+                "ollama/qwen3:8b",
+                "--"
+            ]
+        );
+        assert_eq!(args[7], "be brief\n\nsay $(whoami); echo hi");
+        assert_eq!(args.len(), 8);
+        // Without a model opencode picks its own.
+        let args = opencode("");
+        assert_eq!(&args[..5], ["opencode", "run", "--format", "json", "--"]);
+        assert_eq!(args.len(), 6);
+    }
+
+    /// A stand-in `opencode` program that prints `lines`.
+    #[cfg(unix)]
+    fn fake_opencode(dir: &std::path::Path, lines: &[&str]) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("opencode");
+        let quoted: Vec<String> = lines.iter().map(|l| format!("'{l}'")).collect();
+        std::fs::write(
+            &path,
+            format!("#!/bin/sh\nprintf '%s\\n' {}\n", quoted.join(" ")),
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.display().to_string()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn opencode_events_make_the_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = fake_opencode(
+            dir.path(),
+            &[
+                r#"{"type":"step_start","sessionID":"ses_a","part":{"type":"step-start"}}"#,
+                r#"{"type":"text","sessionID":"ses_a","part":{"type":"text","text":"Let me look."}}"#,
+                r#"{"type":"tool_use","sessionID":"ses_a","part":{"type":"tool","tool":"webfetch","state":{"status":"completed"}}}"#,
+                r#"{"type":"text","sessionID":"ses_a","part":{"type":"text","text":"[happy] It is sunny."}}"#,
+            ],
+        );
+        let brain = brain(&[&program, "run", "--format", "json", "--", "{prompt}"]);
+        let (tx, mut rx) = unbounded_channel();
+        let reply = brain.reply(&request(), &tx).await.unwrap();
+        assert_eq!(reply, "Let me look.\n[happy] It is sunny.");
+        assert_eq!(rx.recv().await.unwrap(), "Let me look.");
+        assert_eq!(rx.recv().await.unwrap(), "\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_opencode_run_stopped_by_a_refusal_says_which_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let program = fake_opencode(
+            dir.path(),
+            &[
+                r#"{"type":"tool_use","sessionID":"ses_a","part":{"type":"tool","tool":"bash","state":{"status":"error","error":"The user rejected permission to use this specific tool call."}}}"#,
+            ],
+        );
+        let brain = brain(&[&program, "run", "--format", "json", "--", "{prompt}"]);
+        let (tx, _rx) = unbounded_channel();
+        let error = brain.reply(&request(), &tx).await.unwrap_err();
+        assert!(error.to_string().contains("wanted to use bash"), "{error}");
     }
 
     #[tokio::test]

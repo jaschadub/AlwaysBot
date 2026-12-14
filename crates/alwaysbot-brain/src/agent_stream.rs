@@ -1,10 +1,18 @@
-//! Reads Claude Code's `--output-format stream-json` output, one JSON
-//! object per line, so a reply can be passed on as it is written.
+//! Reads a coding agent's JSON output, one object per line, so a reply can
+//! be passed on as it is written and the tools it used can be noted.
 //!
+//! Two shapes are understood. Claude Code's `--output-format stream-json`:
 //! With `--include-partial-messages` the text arrives as `text_delta`
 //! events; the final `result` event carries the finished reply, or the
 //! error when the run failed, and the tools that were refused. Messages of
 //! subagents (a `parent_tool_use_id` that is not null) are left out.
+//!
+//! opencode's `run --format json`: `step_start`, `tool_use`, `text`,
+//! `step_finish` and `error` events, each about one finished part of the
+//! answer. A text part comes whole, once it is written. A tool its settings
+//! would ask about is refused, as nobody can answer, and the run ends
+//! there. Parts of subagent sessions carry another `sessionID` and are left
+//! out.
 
 use serde_json::Value;
 
@@ -17,6 +25,8 @@ pub enum Piece {
     Ready,
     /// The agent started using a tool, such as `WebSearch`.
     Tool(String),
+    /// The agent's settings refused a tool, as nobody could approve it.
+    Refused(String),
     /// The run is over.
     Done(Finish),
 }
@@ -40,6 +50,10 @@ pub struct StreamReader {
     wrote: bool,
     /// Whether any text was passed on at all.
     pub any_text: bool,
+    /// opencode: the session the run answers in, from its first event.
+    session: Option<String>,
+    /// opencode: whether its first event was seen.
+    started: bool,
 }
 
 impl StreamReader {
@@ -47,6 +61,9 @@ impl StreamReader {
         let Ok(value) = serde_json::from_str::<Value>(line.trim()) else {
             return Vec::new();
         };
+        if value["part"].is_object() || value["sessionID"].is_string() {
+            return self.opencode(&value);
+        }
         if !value["parent_tool_use_id"].is_null() {
             return Vec::new();
         }
@@ -100,6 +117,71 @@ impl StreamReader {
     }
 }
 
+impl StreamReader {
+    /// One event of opencode's `run --format json`.
+    fn opencode(&mut self, value: &Value) -> Vec<Piece> {
+        let session = value["sessionID"].as_str().unwrap_or_default();
+        match &self.session {
+            Some(own) if own != session => return Vec::new(),
+            Some(_) => {}
+            None => self.session = Some(session.to_string()),
+        }
+        let first = self.session.is_some() && !std::mem::replace(&mut self.started, true);
+        let mut out = Vec::new();
+        if first {
+            out.push(Piece::Ready);
+        }
+        let part = &value["part"];
+        match value["type"].as_str() {
+            Some("text") => {
+                let text = part["text"].as_str().unwrap_or_default().trim();
+                if !text.is_empty() {
+                    // Each text part is a finished paragraph, such as "Let
+                    // me check." before a tool: it is kept apart from the
+                    // next one.
+                    if std::mem::take(&mut self.wrote) {
+                        out.push(Piece::Text("\n".to_string()));
+                    }
+                    self.wrote = true;
+                    self.any_text = true;
+                    out.push(Piece::Text(text.to_string()));
+                }
+            }
+            Some("tool_use") => {
+                let name = part["tool"].as_str().unwrap_or("a tool").to_string();
+                let state = &part["state"];
+                let refused = state["status"] == "error"
+                    && state["error"]
+                        .as_str()
+                        .is_some_and(|e| e.contains("rejected permission"));
+                if std::mem::take(&mut self.wrote) {
+                    out.push(Piece::Text("\n".to_string()));
+                }
+                out.push(if refused {
+                    Piece::Refused(name)
+                } else {
+                    Piece::Tool(name)
+                });
+            }
+            Some("error") => {
+                let error = &value["error"];
+                let message = error["data"]["message"]
+                    .as_str()
+                    .or_else(|| error["message"].as_str())
+                    .or_else(|| error["name"].as_str())
+                    .unwrap_or("the run failed")
+                    .to_string();
+                out.push(Piece::Done(Finish {
+                    error: Some(message),
+                    ..Finish::default()
+                }));
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
 fn finish(value: &Value) -> Finish {
     let text = value["result"].as_str().map(str::to_string);
     let failed = value["is_error"].as_bool().unwrap_or(false)
@@ -124,14 +206,22 @@ fn finish(value: &Value) -> Finish {
     }
 }
 
-/// Whether a command asks for this output.
+/// Whether a command asks for this output: Claude Code's stream-json, or
+/// opencode's `run --format json`.
 pub fn wanted(command: &[String]) -> bool {
-    command
-        .windows(2)
-        .any(|pair| pair[0] == "--output-format" && pair[1] == "stream-json")
-        || command
-            .iter()
-            .any(|arg| arg == "--output-format=stream-json")
+    let pair = |option: &str, value: &str| {
+        command
+            .windows(2)
+            .any(|pair| pair[0] == option && pair[1] == value)
+            || command
+                .iter()
+                .any(|arg| *arg == format!("{option}={value}"))
+    };
+    let opencode = command
+        .first()
+        .and_then(|program| std::path::Path::new(program).file_name())
+        .is_some_and(|name| name == "opencode");
+    pair("--output-format", "stream-json") || (opencode && pair("--format", "json"))
 }
 
 #[cfg(test)]
@@ -237,5 +327,67 @@ mod tests {
             "text"
         ])));
         assert!(!wanted(&args(&["codex", "exec", "x"])));
+        assert!(wanted(&args(&[
+            "/usr/local/bin/opencode",
+            "run",
+            "--format",
+            "json",
+            "--",
+            "x"
+        ])));
+        assert!(wanted(&args(&["opencode", "run", "--format=json", "x"])));
+        assert!(!wanted(&args(&["opencode", "run", "x"])));
+        // Another program's --format json is not opencode's events.
+        assert!(!wanted(&args(&["agent", "--format", "json", "x"])));
+    }
+
+    // Lines as opencode 1.19 prints them, cut down to the fields read.
+    const OC_START: &str =
+        r#"{"type":"step_start","sessionID":"ses_a","part":{"type":"step-start"}}"#;
+    const OC_TOOL: &str = r#"{"type":"tool_use","sessionID":"ses_a","part":{"type":"tool","tool":"webfetch","state":{"status":"completed","output":"..."}}}"#;
+    const OC_REFUSED: &str = r#"{"type":"tool_use","sessionID":"ses_a","part":{"type":"tool","tool":"bash","state":{"status":"error","error":"The user rejected permission to use this specific tool call."}}}"#;
+
+    fn oc_text(session: &str, text: &str) -> String {
+        serde_json::json!({
+            "type": "text", "sessionID": session,
+            "part": {"type": "text", "text": text, "time": {"start": 1, "end": 2}}
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn reads_opencode_events() {
+        let mut reader = StreamReader::default();
+        assert_eq!(reader.read(OC_START), [Piece::Ready]);
+        assert!(reader.read(OC_START).is_empty(), "ready only once");
+        assert_eq!(
+            reader.read(&oc_text("ses_a", "Let me look.\n")),
+            [Piece::Text("Let me look.".into())]
+        );
+        assert_eq!(
+            reader.read(OC_TOOL),
+            [Piece::Text("\n".into()), Piece::Tool("webfetch".into())]
+        );
+        assert_eq!(
+            reader.read(&oc_text("ses_a", "It is sunny.")),
+            [Piece::Text("It is sunny.".into())]
+        );
+        assert!(reader.any_text);
+        // A subagent's session is left out.
+        assert!(reader.read(&oc_text("ses_b", "inner")).is_empty());
+    }
+
+    #[test]
+    fn opencode_refusals_and_errors() {
+        let mut reader = StreamReader::default();
+        reader.read(OC_START);
+        assert_eq!(reader.read(OC_REFUSED), [Piece::Refused("bash".into())]);
+        assert!(!reader.any_text);
+        let error = r#"{"type":"error","sessionID":"ses_a","error":{"name":"ProviderAuthError","data":{"message":"No API key for anthropic"}}}"#;
+        let pieces = reader.read(error);
+        let [Piece::Done(finish)] = pieces.as_slice() else {
+            panic!("{pieces:?}")
+        };
+        assert_eq!(finish.error.as_deref(), Some("No API key for anthropic"));
     }
 }
