@@ -439,6 +439,21 @@ pub fn index(packs: &Path, out: &Path) -> Result<bool> {
 mod tests {
     use super::*;
 
+    /// The body is turned to face left on `scale`, never on `transform`,
+    /// which the acts (landing, the flag, the balloon) animate: a transform
+    /// there replaced the turn, so a mirrored pack's body flipped through
+    /// flat, as if spinning, while its head stayed still.
+    #[test]
+    fn facing_left_does_not_fight_the_acts_over_the_body() {
+        let css = STYLES[1];
+        let rule = ":is(#pet, #visitor).left:not(.no-mirror) .body {";
+        let start = css.find(rule).expect("the mirror rule");
+        let body = &css[start + rule.len()..];
+        let body = &body[..body.find('}').unwrap()];
+        assert!(body.contains("scale: -1 1;"), "{body}");
+        assert!(!body.contains("transform"), "{body}");
+    }
+
     #[test]
     fn a_missing_folder_is_said_and_a_built_in_name_is_used() {
         let dir = tempfile::tempdir().unwrap();
