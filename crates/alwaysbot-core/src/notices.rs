@@ -16,6 +16,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::card::{Card, CardIcon};
 
+/// Whether this system lets AlwaysBot watch notifications: Linux only for
+/// now (`dbus-monitor` on the session bus). macOS gives other programs'
+/// notifications to no one.
+pub const WATCHABLE: bool = cfg!(target_os = "linux");
+
 /// At most this many notifications are kept.
 pub const MAX_KEPT: usize = 30;
 /// Each text is cut to this many characters when it arrives.

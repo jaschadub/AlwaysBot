@@ -31,6 +31,7 @@ pub mod player;
 mod ready;
 mod resample;
 pub mod server;
+pub mod silence;
 mod speech;
 pub mod system;
 pub mod talkover;

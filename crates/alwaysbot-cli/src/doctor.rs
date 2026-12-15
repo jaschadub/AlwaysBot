@@ -779,16 +779,20 @@ fn check_speech_with(
         ));
         return false;
     }
-    if voice.engine == VoiceEngine::Auto {
-        report.note(&format!(
-            "no speech server answers at {}; Piper is the fallback",
+    // Said once what speaks instead is known, so the two lines agree.
+    let no_server = |instead: &str| {
+        format!(
+            "no speech server answers at {}; {instead} speaks instead",
             server.url
-        ));
-    }
+        )
+    };
     let program_ok = installed(&voice.piper);
     let model = paths.voice_model(config);
     let model_ok = model.exists();
     if program_ok && model_ok {
+        if voice.engine == VoiceEngine::Auto {
+            report.note(&no_server("Piper"));
+        }
         report.ok(&format!("spoken replies: Piper (`{}`)", voice.piper));
         return true;
     }
@@ -814,6 +818,7 @@ fn check_speech_with(
         .then(system_voice)
         .flatten();
     if let Some(system) = system {
+        report.note(&no_server(system.name()));
         report.ok(&format!(
             "spoken replies: {} (install Piper for a more natural voice)",
             system.name()
@@ -829,6 +834,9 @@ fn check_speech_with(
     } else {
         ""
     };
+    if voice.engine == VoiceEngine::Auto {
+        report.note(&format!("no speech server answers at {}", server.url));
+    }
     report.gap(&format!(
         "spoken replies: {lacking}{espeak} (see https://docs.alwaysbot.org/voice/); replies are shown as text"
     ));
@@ -851,6 +859,28 @@ fn check_media(report: &mut Report, config: &Config) {
         Probe::Seen(_) => report.ok("notices music and video playing (players and browsers); \
              `alwaysbot media --watch` shows what it sees"),
         Probe::Unavailable(why) => report.note(&format!("cannot notice music or video: {why}")),
+    }
+}
+
+/// Whether the desktop app can watch desktop notifications, when that is on.
+fn check_notifications(report: &mut Report, config: &Config) {
+    if !config.notifications.enabled {
+        return;
+    }
+    println!("Desktop notifications");
+    if !alwaysbot_core::notices::WATCHABLE {
+        report.note(
+            "notifications.enabled is on, but this system does not let AlwaysBot watch \
+             notifications yet, so nothing is noticed; turn it off in Settings under Privacy",
+        );
+    } else if !alwaysbot_audio::program_found(alwaysbot_core::notices::MONITOR_PROGRAM) {
+        report.note(&format!(
+            "notifications.enabled is on, but `{}` is missing; install it with: \
+             sudo apt install dbus-bin",
+            alwaysbot_core::notices::MONITOR_PROGRAM
+        ));
+    } else {
+        report.ok("notices desktop notifications (kept in memory only)");
     }
 }
 
@@ -979,6 +1009,8 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     println!("Notes");
     check_notes(&mut report, config, &paths.symbiont(), &paths.notes_index());
 
+    check_notifications(&mut report, config);
+
     println!("Web lookups");
     for (level, line) in crate::search::findings(paths, config).await {
         match level {
@@ -1035,6 +1067,9 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     match devices.outputs.first() {
         Some(first) => report.ok(&format!("speakers ({})", first.label)),
         None => report.gap("no speakers found"),
+    }
+    if let Some(why) = alwaysbot_audio::silence::output_silenced() {
+        report.note(&alwaysbot_audio::silence::silenced_note(why));
     }
     if report.can_hear {
         check_calls(&mut report, config);
