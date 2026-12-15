@@ -117,4 +117,10 @@ pub trait Transcriber: Send {
     fn heard_language(&self) -> Option<String> {
         None
     }
+
+    /// How sure the transcriber was of the last transcript's words, as
+    /// their mean log probability; `None` when it does not tell.
+    fn sureness(&self) -> Option<f32> {
+        None
+    }
 }

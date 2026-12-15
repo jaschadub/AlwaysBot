@@ -121,6 +121,9 @@ pub struct Recorder {
     speech_frames: u64,
     /// Samples since the voice detector last heard the user.
     since_voice: usize,
+    /// Samples that counted as a voice (as speech without a voice
+    /// detector) since speech started.
+    voiced: usize,
     samples: Vec<f32>,
     /// Samples since the last frame that counted as speech.
     quiet: usize,
@@ -184,6 +187,13 @@ pub fn normalised(samples: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// The least voice a recording must hold to count as something said. A
+/// click or a knock scores as a voice for a frame or two (measured 0.03 s);
+/// recognized after being made twenty times louder, such a blip comes out
+/// as made-up words. The shortest real word measured, a clipped "stop",
+/// held 0.08 s.
+pub const MIN_VOICE_SECONDS: f32 = 0.05;
+
 /// Audio kept from before speech starts, so the first word is not cut: the
 /// voice detector is sure only a little into a word, and a short, soft first
 /// word ("what") can be over by then.
@@ -204,6 +214,7 @@ impl Recorder {
             quick_done: false,
             speech_frames: 0,
             since_voice: usize::MAX / 2,
+            voiced: 0,
             samples: Vec::new(),
             quiet: 0,
             seen: 0,
@@ -275,6 +286,7 @@ impl Recorder {
         self.heard_speech = true;
         self.speech_frames += 1;
         self.since_voice = 0;
+        self.voiced += samples.len();
         // The user's level from the loud part of what they said.
         let mut levels: Vec<f32> = samples.chunks(1600).map(rms).collect();
         levels.sort_by(f32::total_cmp);
@@ -301,6 +313,7 @@ impl Recorder {
         }
         self.heard_speech = false;
         self.speech_level = None;
+        self.voiced = 0;
         Some(std::mem::take(&mut self.samples))
     }
 
@@ -405,7 +418,8 @@ impl Recorder {
         let loudness = rms(frame);
         let voice = self.voice.as_mut().map(|detector| detector.push(frame));
         self.remember(loudness, frame.len());
-        if voice.is_some_and(|voice| self.is_voice(loudness, voice)) {
+        let is_voice = voice.is_some_and(|voice| self.is_voice(loudness, voice));
+        if is_voice {
             self.since_voice = 0;
         } else {
             self.since_voice = self.since_voice.saturating_add(frame.len());
@@ -423,6 +437,9 @@ impl Recorder {
             }
             self.quiet = 0;
             self.speech_frames += 1;
+            if is_voice || voice.is_none() {
+                self.voiced += frame.len();
+            }
             self.quick_done = false;
             self.quick_take = None;
         } else {
@@ -454,10 +471,34 @@ impl Recorder {
         }
         let paused = self.quiet >= to_samples(self.settings.silence_seconds);
         let too_long = self.samples.len() >= to_samples(self.settings.max_seconds);
+        if (paused || too_long) && self.voiced < to_samples(MIN_VOICE_SECONDS) {
+            // Only a blip: forget it and go on waiting for speech, for
+            // what is left of the waiting time.
+            self.false_start();
+            if self.seen >= to_samples(self.settings.wait_seconds) {
+                return RecorderStatus::Silence;
+            }
+            return RecorderStatus::Recording;
+        }
         if paused || too_long {
             return RecorderStatus::Done(std::mem::take(&mut self.samples));
         }
         RecorderStatus::Recording
+    }
+
+    /// Goes back to waiting for speech after a sound too short to be any.
+    fn false_start(&mut self) {
+        self.heard_speech = false;
+        self.speech_level = None;
+        self.voiced = 0;
+        self.quiet = 0;
+        self.quick_take = None;
+        self.quick_done = false;
+        let keep = to_samples(PRE_ROLL_SECONDS);
+        if self.samples.len() > keep {
+            let cut = self.samples.len() - keep;
+            self.samples.drain(..cut);
+        }
     }
 }
 
@@ -484,6 +525,49 @@ mod tests {
         (0..FRAME)
             .map(|i| if i % 2 == 0 { 0.3 } else { -0.3 })
             .collect()
+    }
+
+    #[test]
+    fn a_blip_is_forgotten_and_speech_after_it_still_heard() {
+        let settings = RecorderSettings {
+            wait_seconds: 3.0,
+            ..settings()
+        };
+        let mut recorder = Recorder::new(settings);
+        // A click (25 ms), then the pause that would end a sentence.
+        assert_eq!(recorder.push(&loud()[..400]), RecorderStatus::Recording);
+        for _ in 0..8 {
+            assert_eq!(recorder.push(&quiet()), RecorderStatus::Recording);
+        }
+        assert!(!recorder.heard_speech());
+        // Then the user talks: that is what is recorded.
+        for _ in 0..4 {
+            assert_eq!(recorder.push(&loud()), RecorderStatus::Recording);
+        }
+        let mut done = None;
+        for _ in 0..6 {
+            if let RecorderStatus::Done(samples) = recorder.push(&quiet()) {
+                done = Some(samples);
+                break;
+            }
+        }
+        let samples = done.expect("the speech is recorded");
+        // Pre-roll, the four frames of speech and the pause; not the click.
+        assert!(samples.len() < 16 * FRAME, "{}", samples.len());
+    }
+
+    #[test]
+    fn only_a_blip_before_the_wait_ends_is_silence() {
+        let mut recorder = Recorder::new(settings());
+        recorder.push(&loud()[..400]);
+        let mut status = RecorderStatus::Recording;
+        for _ in 0..12 {
+            status = recorder.push(&quiet());
+            if status != RecorderStatus::Recording {
+                break;
+            }
+        }
+        assert_eq!(status, RecorderStatus::Silence);
     }
 
     #[test]

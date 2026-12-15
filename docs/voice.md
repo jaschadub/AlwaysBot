@@ -79,7 +79,8 @@ can just reply. When you stay quiet it goes back to waiting for its name.
 
 There is no such window when the answer was not spoken (typed question,
 muted, on a call, do-not-disturb, [text-only chat](#text-only-chat)),
-while a video plays, or after you stopped it.
+while music or a video plays (the singing or the dialogue would be taken
+for you), or after you stopped it.
 
 Set the length with "Listen for an answer" in Settings
 (`follow_up_seconds` under `[voice]`; 0 turns it off).
@@ -207,6 +208,7 @@ The desktop app notices when music or a video plays:
 
 - Over a video, answers to typed questions are only shown.
 - The wake word needs a surer match, so lyrics and dialogue don't wake it.
+- It doesn't listen for an answer back without the wake word.
 - The [pet](pet-mode.md#music-and-video) dances to music and settles down
   for a video.
 - The pet's chat shows what is playing, with previous, play/pause and next.
@@ -252,6 +254,16 @@ Under `[voice]`, or on the Voice tab:
 | `check_wake_word` (on) | "Make sure it heard its name": each wake is checked with speech recognition first, which stops most false wakes from TV and talk. Turn it off only if the bot often misses you |
 | `speech_level` | Lower it if the bot does not hear you |
 | `words` | "Names and words it should know", such as `["Hyprland", "Priya"]`, so they are spelled right |
+
+### Words it didn't hear
+
+Speech recognition can make words out of noise: a click, music, the end
+of the bot's own voice. Such lines are dropped before they reach the chat:
+a sound too short to be a word, a line speech recognition was unsure of
+(mean log probability under -1.0, Whisper's own bar), one word or phrase
+over and over ("Sm SM SM SM"), and captions Whisper learned from videos
+("Thanks for watching"). Run with `ALWAYSBOT_VOICE_DEBUG=1` to see every
+line it heard, how sure it was, and why one was dropped.
 
 ### How the wake word works
 

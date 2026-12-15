@@ -83,6 +83,8 @@ pub struct WhisperTranscriber {
     /// The language the last utterance was recognized in, with a second
     /// language set.
     heard: Option<String>,
+    /// Mean log probability of the last transcript's words.
+    sureness: Option<f32>,
     threads: i32,
     options: WhisperOptions,
 }
@@ -147,6 +149,7 @@ impl WhisperTranscriber {
             language: language.to_string(),
             second_language: None,
             heard: None,
+            sureness: None,
             threads,
             options,
         };
@@ -279,14 +282,31 @@ impl Transcriber for WhisperTranscriber {
         state.full(params, &samples).map_err(failed)?;
         let segments = state.full_n_segments().map_err(failed)?;
         let mut text = String::new();
+        // How sure Whisper was of the words: the mean log probability of
+        // the text tokens (special tokens such as timestamps left out).
+        let first_special = self.context.token_eot();
+        let (mut sum, mut count) = (0.0f32, 0u32);
         for segment in 0..segments {
             text.push_str(&state.full_get_segment_text_lossy(segment).map_err(failed)?);
+            for token in 0..state.full_n_tokens(segment).map_err(failed)? {
+                let data = state.full_get_token_data(segment, token).map_err(failed)?;
+                if data.id < first_special {
+                    sum += data.plog;
+                    count += 1;
+                }
+            }
         }
-        Ok(clean(&text))
+        let text = clean(&text);
+        self.sureness = (count > 0).then(|| sum / count as f32);
+        Ok(text)
     }
 
     fn heard_language(&self) -> Option<String> {
         self.heard.clone()
+    }
+
+    fn sureness(&self) -> Option<f32> {
+        self.sureness
     }
 }
 

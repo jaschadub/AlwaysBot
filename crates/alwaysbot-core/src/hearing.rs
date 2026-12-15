@@ -40,9 +40,109 @@ fn clean(word: &str) -> String {
     kept.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// How sure speech recognition has to be of a transcript, as the mean log
+/// probability of its words. Whisper's own bar for a failed decode (-1.0):
+/// real requests, even one-word answers through a quiet webcam
+/// microphone, measured -0.75 at worst; words made out of music, a click
+/// or a gasp measured -1.2 to -1.4.
+pub const LEAST_SURENESS: f32 = -1.0;
+
+/// Captions Whisper learned from videos and writes over music, noise or
+/// silence. Nobody asks their desktop buddy these.
+const CAPTION_LINES: &[&str] = &[
+    "thanks for watching",
+    "thank you for watching",
+    "thank you so much for watching",
+    "please subscribe",
+    "like and subscribe",
+    "subscribe to my channel",
+    "subtitles by",
+    "captions by",
+    "transcribed by",
+    "transcription by",
+    "amara org",
+    "see you in the next video",
+    "see you next time",
+];
+
+/// Why a transcript is most likely not something the user said, but
+/// speech recognition making words out of noise, music or a click; `None`
+/// when it reads as speech. `sureness` is the recognizer's mean log
+/// probability of the words, when it tells.
+pub fn not_speech(text: &str, sureness: Option<f32>) -> Option<&'static str> {
+    let words: Vec<String> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .map(str::to_lowercase)
+        .collect();
+    if words.is_empty() {
+        // Only marks: "...", "♪", "-".
+        return (!text.trim().is_empty()).then_some("no words in it");
+    }
+    if sureness.is_some_and(|s| s < LEAST_SURENESS) {
+        return Some("speech recognition was unsure of it");
+    }
+    let joined = words.join(" ");
+    if joined == "you" || CAPTION_LINES.iter().any(|line| joined.contains(line)) {
+        return Some("a caption Whisper writes over noise");
+    }
+    // One word over and over ("Sm SM SM SM TO SM Qu"): the recognizer
+    // stuck on a sound, not a request.
+    if words.len() >= 4 {
+        let most = words
+            .iter()
+            .map(|w| words.iter().filter(|o| *o == w).count())
+            .max()
+            .unwrap_or(0);
+        if most * 2 > words.len() {
+            return Some("one word repeated");
+        }
+    }
+    // A short phrase over and over ("Thank you. Thank you. Thank you.").
+    for n in 2..=3 {
+        if words.len() >= 3 * n
+            && words.len().is_multiple_of(n)
+            && words.chunks(n).all(|chunk| chunk == &words[..n])
+        {
+            return Some("one phrase repeated");
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noise_made_into_words_is_told_from_speech() {
+        for (text, sureness) in [
+            ("Sm SM SM SM TO SM Qu", Some(-0.4)),
+            ("you", None),
+            ("Thanks for watching!", Some(-0.2)),
+            ("Subtitles by the Amara.org community", Some(-0.3)),
+            ("...", None),
+            ("\u{266a}", None),
+            ("directional.", Some(-1.41)),
+            ("The 8-port left land is just like in it.", Some(-1.2)),
+            ("Thank you. Thank you. Thank you. Thank you.", Some(-0.1)),
+        ] {
+            assert!(not_speech(text, sureness).is_some(), "{text}");
+        }
+        for (text, sureness) in [
+            ("What is the weather like tomorrow?", Some(-0.09)),
+            ("yes.", Some(-0.73)),
+            ("Stop.", Some(-0.39)),
+            ("Thank you.", Some(-0.26)),
+            ("No, no, I meant the other one.", None),
+            ("Remind me to call my mother at 5.", Some(-0.16)),
+            ("42", None),
+            ("", None),
+            ("What do you think about you and you?", None),
+        ] {
+            assert_eq!(not_speech(text, sureness), None, "{text}");
+        }
+    }
 
     #[test]
     fn names_the_bot_and_the_users_words() {
