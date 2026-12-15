@@ -269,6 +269,9 @@ pub struct VoiceLink {
     /// A video plays: replies the user did not ask for out loud are only
     /// shown (see [`VoiceLink::set_hushed`]).
     hushed: bool,
+    /// Music or a video plays: no follow-up window, since the microphone
+    /// would take the singing or the dialogue for the user going on.
+    media_playing: bool,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -310,6 +313,42 @@ pub struct VoiceLink {
     /// The wake phrase and the bot's name, for checking a wake word.
     wake_phrase: String,
     bot_name: String,
+}
+
+/// What was recognized, or nothing when it is most likely speech
+/// recognition making words out of noise, music or a click
+/// ([`alwaysbot_core::hearing::not_speech`]): such a line never reaches the
+/// chat or the brain.
+fn speech_only(
+    text: Result<String, AudioError>,
+    sureness: Option<f32>,
+) -> Result<String, AudioError> {
+    let text = text?;
+    match alwaysbot_core::hearing::not_speech(&text, sureness) {
+        Some(why) => {
+            if voice_debug() {
+                eprintln!(
+                    "heard {text:?} (sureness {}), dropped: {why}",
+                    sureness.map_or("unknown".to_string(), |s| format!("{s:.2}"))
+                );
+            }
+            Ok(String::new())
+        }
+        None => {
+            if voice_debug() {
+                eprintln!(
+                    "heard {text:?} (sureness {})",
+                    sureness.map_or("unknown".to_string(), |s| format!("{s:.2}"))
+                );
+            }
+            Ok(text)
+        }
+    }
+}
+
+/// Whether `ALWAYSBOT_VOICE_DEBUG` asks for what the voice loop hears.
+fn voice_debug() -> bool {
+    std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -517,6 +556,7 @@ impl VoiceLink {
             muted: false,
             call_muted: false,
             hushed: false,
+            media_playing: false,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -669,6 +709,13 @@ impl VoiceLink {
         self.core.set_wake_bar(bar);
     }
 
+    /// Tells the link whether music or a video plays. While it does, no
+    /// follow-up window opens after a spoken reply: the wake word is
+    /// needed again, so singing or dialogue is never taken for the user.
+    pub fn set_media_playing(&mut self, on: bool) {
+        self.media_playing = on;
+    }
+
     /// Whether the user's own mute is on, leaving a call aside.
     pub fn muted_by_user(&self) -> bool {
         self.muted
@@ -817,6 +864,9 @@ impl VoiceLink {
                     return Vec::new();
                 };
                 let outputs = self.core.listen_window(seconds);
+                if voice_debug() && !outputs.is_empty() {
+                    eprintln!("listening for a follow-up, {seconds} s, no wake word needed");
+                }
                 if !outputs.is_empty() {
                     self.guard_samples = (ECHO_TAIL_SECONDS * SAMPLE_RATE as f32) as usize;
                 }
@@ -826,10 +876,14 @@ impl VoiceLink {
     }
 
     /// Whether a follow-up window may open now: the voice may speak (not
-    /// muted, not on a call, no do-not-disturb), no video plays and the
-    /// microphone test does not run.
+    /// muted, not on a call, no do-not-disturb), no music or video plays
+    /// and the microphone test does not run.
     fn may_follow_up(&self) -> bool {
-        self.follow_up.is_some() && self.speaks() && !self.hushed && self.check.is_none()
+        self.follow_up.is_some()
+            && self.speaks()
+            && !self.hushed
+            && !self.media_playing
+            && self.check.is_none()
     }
 
     /// Starts the microphone test: what is being said or recorded stops,
@@ -907,8 +961,7 @@ impl VoiceLink {
                 // Speech recognition failing must not make the bot deaf.
                 Err(_) => true,
             };
-            if std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
-            {
+            if voice_debug() {
                 eprintln!("wake word check heard {text:?}");
             }
             let _ = answer.send(VoiceInput::WakeChecked { id, heard });
@@ -933,6 +986,7 @@ impl VoiceLink {
         std::thread::spawn(move || {
             let mut transcriber = lock(&transcriber);
             let text = transcriber.transcribe(&samples);
+            let text = speech_only(text, transcriber.sureness());
             *lock(&heard) = transcriber.heard_language();
             drop(transcriber);
             *lock(&done) = Some(text);
@@ -995,6 +1049,7 @@ impl VoiceLink {
             }
             let mut transcriber = transcriber.lock().unwrap_or_else(|e| e.into_inner());
             let text = transcriber.transcribe(&samples);
+            let text = speech_only(text, transcriber.sureness());
             *lock(&heard) = transcriber.heard_language();
             text
         })
@@ -1658,6 +1713,43 @@ mod tests {
         let frames = quiet_until_idle(&mut link);
         assert!((82..=86).contains(&frames), "{frames}");
         assert!(!link.thinking());
+    }
+
+    #[test]
+    fn no_follow_up_window_while_music_plays() {
+        let (mut link, _synth) = link(true, true);
+        link.set_media_playing(true);
+        answer_a_spoken_question(&mut link);
+        assert!(!link.listening());
+        // Once it stops, the window is back.
+        link.set_media_playing(false);
+        answer_a_spoken_question(&mut link);
+        assert!(link.listening());
+    }
+
+    #[tokio::test]
+    async fn words_made_out_of_noise_never_reach_the_brain() {
+        for (heard, kept) in [
+            ("Sm SM SM SM TO SM Qu", ""),
+            ("Thanks for watching!", ""),
+            ("What time is it?", "What time is it?"),
+        ] {
+            let (mut link, _inputs) = VoiceLink::from_parts(
+                Box::new(crate::testing::MarkerWake),
+                Box::new(crate::testing::FixedTranscriber(heard)),
+                Box::new(crate::testing::RecordingSynth::default()),
+                Box::new(crate::testing::PausingPlayer(std::time::Duration::ZERO)),
+                &Config::default(),
+            );
+            ask_aloud(&mut link);
+            link.push_to_talk();
+            let mut said = None;
+            for level in [0.5; 8].into_iter().chain([0.0; 10]) {
+                said = said.or(link.feed(VoiceInput::Frame(vec![level; crate::testing::FRAME])));
+            }
+            let text = link.transcribe(said.unwrap()).await.unwrap().unwrap();
+            assert_eq!(text, kept, "{heard}");
+        }
     }
 
     #[test]

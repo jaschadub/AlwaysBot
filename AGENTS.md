@@ -231,7 +231,14 @@ Check current model listings before changing the default; they move fast.
   (`ask`, with the chime) and the follow-up window after a spoken reply
   (`voice.follow_up_seconds`, quiet, `VoiceCore::listen_window`, which
   wants speech above the talk-over bar). No window after a typed or unspoken
-  answer, muted, on a call, in do-not-disturb or over a video.
+  answer, muted, on a call, in do-not-disturb or while music or a video
+  plays (`VoiceLink::set_media_playing`).
+- Not speech: `Recorder` forgets a sound with under `MIN_VOICE_SECONDS` of
+  voice and goes on waiting, and `VoiceLink::transcribe` drops a transcript
+  that `alwaysbot_core::hearing::not_speech` judges made out of noise
+  (Whisper's mean log probability under `LEAST_SURENESS`, `Transcriber::sureness`;
+  one word or phrase repeated; video captions). Both apply to every
+  recording, never to the wake word check.
 - A second language (`voice.second_language`, `alwaysbot-core/src/languages.rs`):
   Whisper picks between the two (`lang_detect`, `Pair::pick`), the link keeps
   `heard_language`, `say` switches the voice (`Synth::set_language`,

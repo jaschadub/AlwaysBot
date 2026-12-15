@@ -1267,8 +1267,11 @@ impl MediaWatcher {
             || config.bot.pet_video
             || config.bot.pet_stunts
             || config.bot.pet_visitors;
-        let voice =
-            voiced && (config.voice.quiet_during_video || config.voice.stricter_wake_during_media);
+        // The follow-up window stays shut while anything plays.
+        let voice = voiced
+            && (config.voice.quiet_during_video
+                || config.voice.stricter_wake_during_media
+                || config.bot.follow_up);
         (pet || voice).then(|| Self::start(config))
     }
 
@@ -1434,6 +1437,7 @@ async fn media_change(watcher: &mut Option<MediaWatcher>) -> Media {
 fn on_media(config: &Config, media: Media, voice: &mut Option<VoiceLink>) {
     if let Some(link) = voice.as_mut() {
         link.set_hushed(media.video && config.voice.quiet_during_video);
+        link.set_media_playing(media.any());
         link.set_wake_bar(if media.any() {
             config.voice.media_wake_bar()
         } else {
