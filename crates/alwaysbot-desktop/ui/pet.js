@@ -1085,7 +1085,10 @@
     const muted = Boolean(next.voice?.muted);
     doing.textContent = next.dnd
       ? `· do not disturb (${next.dnd})${next.private ? " · private" : ""}`
-      : `· ${next.doing}${next.call ? " · muted for a call" : muted ? " · mic off" : ""}${next.text_only ? " · text only" : ""}${next.private ? " · private" : ""}`;
+      : [next.doing, next.call ? "muted for a call" : muted ? "mic off" : "", next.text_only ? "text only" : "", next.private ? "private" : ""]
+          .filter(Boolean)
+          .map((part) => `· ${part}`)
+          .join(" ");
     talkButton.hidden = !next.voice;
     muteButton.hidden = !next.voice;
     muteButton.setAttribute("aria-pressed", String(muted));

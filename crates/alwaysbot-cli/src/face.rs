@@ -374,11 +374,17 @@ impl App {
     }
 
     fn caption(&self) -> Line<'static> {
-        let doing = self.presence.doing();
-        let mut spans = vec![
-            Span::styled(self.name.clone(), Style::new().add_modifier(Modifier::BOLD)),
-            Span::styled(format!(" · {doing}"), Style::new().fg(Color::DarkGray)),
-        ];
+        let doing = self.presence.caption();
+        let mut spans = vec![Span::styled(
+            self.name.clone(),
+            Style::new().add_modifier(Modifier::BOLD),
+        )];
+        if !doing.is_empty() {
+            spans.push(Span::styled(
+                format!(" · {doing}"),
+                Style::new().fg(Color::DarkGray),
+            ));
+        }
         if self.voice().is_some_and(|v| v.muted) {
             spans.push(Span::styled(" · mic off", Style::new().fg(Color::Yellow)));
         }
@@ -1556,7 +1562,8 @@ mod tests {
         let app = App::new("Pixel");
         let text = screen(&app, 80, 24);
         assert!(text.contains("▄███▄     ▄███▄"), "{text}");
-        assert!(text.contains("Pixel · neutral"), "{text}");
+        assert!(text.contains("Pixel"), "{text}");
+        assert!(!text.contains("neutral"), "{text}");
         assert!(text.contains("Type to chat"), "{text}");
         assert!(!text.contains("> "), "{text}");
     }

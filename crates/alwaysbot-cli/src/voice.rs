@@ -189,8 +189,9 @@ impl Session<'_> {
                         }
                     }
                 }
+                // The mood is a face's to show; the terminal has none.
+                ReplyEvent::Mood(_) => {}
                 ReplyEvent::Shown(line) => println!("  {}", crate::term::clean(line)),
-                ReplyEvent::Mood(mood) => println!("  ({mood})"),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
                 // Only a move the character has is claimed.
                 ReplyEvent::Move(what) if config.bot.moves.contains(what) => {

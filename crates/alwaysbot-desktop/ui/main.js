@@ -111,7 +111,10 @@
     const muted = Boolean(view.voice?.muted);
     doing.textContent = view.dnd
       ? `· do not disturb (${view.dnd})${view.private ? " · private" : ""}`
-      : `· ${view.doing}${view.call ? " · muted for a call" : muted ? " · mic off" : ""}${view.text_only ? " · text only" : ""}${view.private ? " · private" : ""}`;
+      : [view.doing, view.call ? "muted for a call" : muted ? "mic off" : "", view.text_only ? "text only" : "", view.private ? "private" : ""]
+          .filter(Boolean)
+          .map((part) => `· ${part}`)
+          .join(" ");
 
     // Voice controls only make sense when the bot can hear and speak.
     talkButton.hidden = !view.voice;

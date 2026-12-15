@@ -6,7 +6,6 @@ use std::path::Path;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn};
 use alwaysbot_brain::{Brain, Gatekeeper};
-use alwaysbot_core::mood::Mood;
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::{Config, Memory};
 use anyhow::Result;
@@ -69,7 +68,6 @@ struct Printer<'a> {
     name: &'a str,
     /// The character's own moves; any other move is not claimed.
     moves: &'a [String],
-    mood: Option<Mood>,
     /// The bot's name has been printed for the words on this line.
     started: bool,
     /// The cursor is not at the start of a line.
@@ -81,7 +79,6 @@ impl<'a> Printer<'a> {
         Self {
             name,
             moves,
-            mood: None,
             started: false,
             mid_line: false,
         }
@@ -91,13 +88,11 @@ impl<'a> Printer<'a> {
     fn stream(&mut self, out: &mut impl Write, event: &ReplyEvent) {
         let name = self.name;
         match event {
-            ReplyEvent::Mood(m) => self.mood = Some(*m),
+            // The mood is a face's to show; the terminal has none.
+            ReplyEvent::Mood(_) => {}
             ReplyEvent::Sentence(sentence) => {
                 if !self.started {
-                    let _ = match self.mood {
-                        Some(mood) => write!(out, "{name} ({mood}): "),
-                        None => write!(out, "{name}: "),
-                    };
+                    let _ = write!(out, "{name}: ");
                     self.started = true;
                 }
                 // A list item goes on a line of its own.
@@ -376,7 +371,7 @@ mod tests {
     fn a_reply_ending_in_a_sheet_ends_its_line() {
         let text = printed("[happy] Here. [sheet: Plan] # Plan\n- one\n- two", &[]);
         assert!(text.ends_with("- two\n"), "{text:?}");
-        assert!(text.starts_with("Buddy (happy): Here. \n"), "{text:?}");
+        assert!(text.starts_with("Buddy: Here. \n"), "{text:?}");
         // A sheet that already ends its line gets no empty line after it.
         let text = printed("[sheet: Plan] one\n", &[]);
         assert!(
@@ -393,7 +388,7 @@ mod tests {
         );
         assert_eq!(
             text,
-            format!("Buddy (happy): Hi! \n  *Buddy does a {}*\n", Trick::Wink)
+            format!("Buddy: Hi! \n  *Buddy does a {}*\n", Trick::Wink)
         );
         let kick = ["kick".to_string()];
         let text = printed("Hi-yah! [trick: kick] [trick: xyzzy]", &kick);
@@ -409,6 +404,6 @@ mod tests {
         let text = printed("[remember: a] [remember: a] [remember: a] Ok.", &[]);
         assert_eq!(text.matches("(remembered: a)").count(), 1, "{text:?}");
         let text = printed("[happy] unterminated [remember: the user likes tea", &[]);
-        assert_eq!(text, "Buddy (happy): unterminated \n");
+        assert_eq!(text, "Buddy: unterminated \n");
     }
 }

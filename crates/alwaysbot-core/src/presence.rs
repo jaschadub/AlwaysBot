@@ -240,6 +240,17 @@ impl Presence {
             Activity::Idle => self.mood().as_str(),
         }
     }
+
+    /// What the caption beside the name says: what the bot is doing
+    /// ("thinking", "talking", "listening", "asleep"), or nothing when it is
+    /// only showing a mood. The face already shows a mood, so it is never
+    /// spelled out as a word such as "neutral" or "happy".
+    pub fn caption(&self) -> &'static str {
+        match self.doing() {
+            doing @ ("thinking" | "talking" | "listening" | "asleep") => doing,
+            _ => "",
+        }
+    }
 }
 
 #[cfg(test)]
@@ -261,6 +272,7 @@ mod tests {
         bot.asked();
         assert_eq!(bot.mood(), Mood::Thinking);
         assert_eq!(bot.doing(), "thinking");
+        assert_eq!(bot.caption(), "thinking");
         bot.on_reply(&ReplyEvent::Mood(Mood::Happy));
         bot.on_reply(&ReplyEvent::Sentence("Hello there!".to_string()));
         bot.on_reply(&ReplyEvent::Trick(Trick::Spin));
@@ -284,6 +296,22 @@ mod tests {
         }
         assert_eq!(bot.mood(), Mood::Neutral);
         assert_eq!(bot.trick(), None);
+    }
+
+    #[test]
+    fn the_caption_never_spells_out_a_mood() {
+        let mut bot = Presence::new();
+        assert_eq!(bot.mood(), Mood::Neutral);
+        assert_eq!(bot.caption(), "");
+        bot.on_reply(&ReplyEvent::Mood(Mood::Happy));
+        bot.finished(true);
+        assert_eq!(bot.mood(), Mood::Happy);
+        assert!(!bot.talking());
+        assert_eq!(bot.doing(), "happy");
+        assert_eq!(bot.caption(), "");
+        let mut resting = Presence::new();
+        resting.set_dnd(true);
+        assert_eq!(resting.caption(), "asleep");
     }
 
     #[test]
