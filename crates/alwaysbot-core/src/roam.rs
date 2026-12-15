@@ -671,6 +671,23 @@ impl Parked {
     }
 }
 
+/// While the bot sleeps, the pet naps and gets up again by turns, so a
+/// bot nobody has talked to for a while does not leave the pet asleep for
+/// hours. Minutes of a nap, and of being up between naps, by liveliness.
+const NAP_MINUTES: [(u32, u32); 5] = [(10, 20), (6, 12), (3, 6), (2, 4), (1, 3)];
+const UP_MINUTES: [(u32, u32); 5] = [(1, 2), (2, 4), (3, 6), (4, 8), (5, 10)];
+
+/// The pet's own sleep while the bot sleeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Doze {
+    /// The bot is awake.
+    Awake,
+    /// Napping, for this many more steps.
+    Nap(u32),
+    /// Up between naps, for this many more steps.
+    Up(u32),
+}
+
 /// How long the pet shows that it felt a touch command, in steps: a purr
 /// when stroked, a boop when poked, a flinch when shaken to stop.
 const PURR_STEPS: u32 = STEPS_PER_SECOND * 2;
@@ -824,6 +841,14 @@ pub struct Pet {
     shown_strain: Strain,
     /// Do not disturb: no knocking, no sweating.
     quiet: bool,
+    /// While the bot sleeps, the pet's own naps and the times it is up
+    /// between them (see [`Pet::pace_naps`]).
+    doze: Doze,
+    /// Whether the user is away from the keyboard and mouse (`None` when
+    /// the desktop does not say) and whether anything plays, as last told
+    /// (see [`Pet::set_desktop`]); kept to say what holds tricks back.
+    desk_idle: Option<bool>,
+    desk_playing: bool,
     /// A big stunt the user asked for; it starts at the next chance.
     wanted: Option<Big>,
     /// The big stunt under way was asked for: it goes on while the user
@@ -904,6 +929,9 @@ impl Pet {
             sweat_pause: 0,
             shown_strain: Strain::Calm,
             quiet: false,
+            doze: Doze::Awake,
+            desk_idle: None,
+            desk_playing: false,
             wanted: None,
             asked: false,
             asking: false,
@@ -1093,6 +1121,77 @@ impl Pet {
         self.extras.sweat && !self.quiet && self.strain != Strain::Calm
     }
 
+    /// While the bot sleeps, naps come and go: it naps first, gets up after
+    /// a while to carry on as usual, tricks included, then naps again. The
+    /// next time the bot falls asleep starts with a nap again.
+    fn pace_naps(&mut self, mind: Mind) {
+        if mind != Mind::Sleepy {
+            self.doze = Doze::Awake;
+            return;
+        }
+        let lively = self.liveliness;
+        self.doze = match self.doze {
+            Doze::Awake | Doze::Up(0) => {
+                let (low, high) = lively.pick(NAP_MINUTES);
+                Doze::Nap(self.between(low * 60, high * 60) * STEPS_PER_SECOND)
+            }
+            Doze::Nap(0) => {
+                let (low, high) = lively.pick(UP_MINUTES);
+                Doze::Up(self.between(low * 60, high * 60) * STEPS_PER_SECOND)
+            }
+            Doze::Nap(left) => Doze::Nap(left - 1),
+            Doze::Up(left) => Doze::Up(left - 1),
+        };
+    }
+
+    /// Whether it sleeps while the bot does: always in do not disturb,
+    /// otherwise during a nap.
+    fn napping(&self) -> bool {
+        self.quiet || !matches!(self.doze, Doze::Up(_))
+    }
+
+    /// What keeps it from doing tricks by itself right now, in a few words
+    /// each, most telling first; empty when nothing does. For finding out
+    /// why a pet does no tricks (`ALWAYSBOT_PET_DEBUG=1`).
+    pub fn held_back(&self, mind: Mind) -> Vec<&'static str> {
+        let mut why = Vec::new();
+        if !self.extras.surprises && !self.extras.stunts {
+            why.push("little surprises and big stunts are both off in Settings");
+        }
+        if self.liveliness.level() == Liveliness::CALMEST {
+            why.push("activity is at its calmest: almost no tricks");
+        }
+        if self.parked.is_some() {
+            why.push("put away by a flick or tuck: it stays there until the chat opens");
+        }
+        match mind {
+            Mind::Attending => why.push("the chat is open, or the bot is listening or answering"),
+            Mind::Sleepy if self.quiet => why.push("do not disturb is on: it sleeps"),
+            Mind::Sleepy if self.napping() => {
+                why.push("napping while the bot sleeps (nobody talked to it for 5 minutes)")
+            }
+            _ => {}
+        }
+        if self.video {
+            why.push("a video plays: it sits and watches");
+        }
+        match self.felt_strain() {
+            Strain::Extreme => why.push("the computer is close to full: it sits and pants"),
+            _ if self.under_load() => why
+                .push("the computer is busy (processor, memory or swap): no big stunts or knocks"),
+            _ => {}
+        }
+        if self.extras.stunts {
+            if self.desk_idle == Some(false) {
+                why.push("keyboard or mouse used in the last 30 seconds: big stunts wait");
+            }
+            if self.desk_playing {
+                why.push("something plays: big stunts wait");
+            }
+        }
+        why
+    }
+
     /// While the load stays up, sweating comes and goes: a bout of it, then
     /// a pause of carrying on as usual, then another bout. The first bout
     /// starts as soon as the load is up; once it is down, the next time
@@ -1149,6 +1248,8 @@ impl Pet {
     /// walking up to is dropped and a visitor heads off.
     pub fn set_desktop(&mut self, idle: Option<bool>, playing: bool) {
         self.desk_free = idle.unwrap_or(true) && !playing;
+        self.desk_idle = idle;
+        self.desk_playing = playing;
     }
 
     /// Makes the pet calmer or livelier from its next choice on.
@@ -1331,6 +1432,8 @@ impl Pet {
                 Act::Pop => Some("surprised"),
                 Act::Land if self.dazed > 0 => Some("confused"),
                 Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
+                // Up between naps: awake, whatever the bot's sleepy face.
+                _ if matches!(self.doze, Doze::Up(_)) && !self.quiet => Some("neutral"),
                 _ => None,
             },
             trick: (self.act == Act::Perform).then_some(self.trick).flatten(),
@@ -1569,6 +1672,7 @@ impl Pet {
             self.dazed = self.dazed.saturating_sub(1);
         }
         self.demo = self.demo.saturating_sub(1);
+        self.pace_naps(mind);
         self.pace_sweating();
         self.follow_strain(mind);
         self.big_tick(scene, mind);
@@ -1946,11 +2050,11 @@ impl Pet {
                 self.act = Act::Attend;
                 return;
             }
-            Mind::Sleepy => {
+            Mind::Sleepy if self.napping() => {
                 self.act = Act::Sleep;
                 return;
             }
-            Mind::Free => {
+            Mind::Sleepy | Mind::Free => {
                 if matches!(self.act, Act::Attend | Act::Sleep) {
                     self.act = Act::Stand;
                     self.left = STEPS_PER_SECOND;
@@ -2839,6 +2943,83 @@ mod tests {
     }
 
     #[test]
+    fn while_the_bot_sleeps_the_pet_naps_and_gets_up_by_turns() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 7);
+        pet.set_liveliness(Liveliness::new(3));
+        run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        // It naps first: at the middle setting, for three minutes at least.
+        let mut acts = Vec::new();
+        for _ in 0..(3 * 60 * STEPS_PER_SECOND - 1) {
+            acts.push(pet.step(&scene, Mind::Sleepy).act);
+        }
+        assert!(acts[STEPS_PER_SECOND as usize..]
+            .iter()
+            .all(|a| *a == "sleep"));
+        // Over an hour it is up for a good part of it, with tricks, and
+        // naps again in between.
+        let (mut up, mut tricks, mut naps, mut was) = (0, 0, 0, "sleep");
+        for _ in 0..(60 * 60 * STEPS_PER_SECOND) {
+            let view = pet.step(&scene, Mind::Sleepy);
+            if view.act != "sleep" {
+                up += 1;
+                assert_ne!(view.mood, None, "up between naps it looks awake");
+            }
+            let plain = [
+                "sleep", "stand", "walk", "sit", "fall", "land", "climb", "attend",
+            ];
+            if !plain.contains(&view.act) && plain.contains(&was) {
+                tricks += 1;
+            }
+            if view.act == "sleep" && was != "sleep" {
+                naps += 1;
+            }
+            was = view.act;
+        }
+        let hour = 60 * 60 * STEPS_PER_SECOND;
+        assert!(
+            up > hour / 4 && up < hour * 3 / 4,
+            "up {up} of {hour} steps"
+        );
+        assert!(tricks > 0, "no tricks in an hour");
+        assert!(naps >= 2, "{naps} naps");
+        // In do not disturb it sleeps throughout.
+        pet.set_quiet(true);
+        let quiet = run(&mut pet, &scene, Mind::Sleepy, 2 * STEPS_PER_SECOND);
+        assert_eq!(quiet.act, "sleep");
+        // Awake again, and asleep the next time: a nap comes first.
+        run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        pet.set_quiet(false);
+        run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+        assert_eq!(
+            run(&mut pet, &scene, Mind::Sleepy, 2 * STEPS_PER_SECOND).act,
+            "sleep"
+        );
+    }
+
+    #[test]
+    fn it_says_what_holds_its_tricks_back() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+        assert!(pet.held_back(Mind::Free).is_empty());
+        pet.set_desktop(Some(false), false);
+        assert_eq!(pet.held_back(Mind::Free).len(), 1);
+        pet.set_desktop(Some(true), true);
+        assert!(pet.held_back(Mind::Free)[0].contains("plays"));
+        pet.set_desktop(None, false);
+        run(&mut pet, &scene, Mind::Sleepy, STEPS_PER_SECOND);
+        assert!(pet.held_back(Mind::Sleepy)[0].contains("napping"));
+        pet.set_quiet(true);
+        assert!(pet.held_back(Mind::Sleepy)[0].contains("do not disturb"));
+        pet.set_quiet(false);
+        pet.set_strain(Strain::Hot);
+        run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+        assert!(pet.held_back(Mind::Free).iter().any(|w| w.contains("busy")));
+        assert!(pet.held_back(Mind::Attending)[0].contains("chat"));
+    }
+
+    #[test]
     fn it_knocks_on_the_glass_now_and_then_but_not_when_it_should_not() {
         let scene = screen(vec![window(1, 900.0, 300.0, 600.0, 500.0)]);
         let count = |setup: &dyn Fn(&mut Pet), mind: Mind| {
@@ -2862,7 +3043,8 @@ mod tests {
         // Rare: a few in ten minutes of a lively pet, not dozens.
         assert!((10..=200).contains(&usual), "{usual} knocks");
         assert_eq!(count(&|pet| pet.set_quiet(true), Mind::Free), 0);
-        assert_eq!(count(&|_| {}, Mind::Sleepy), 0);
+        // Asleep in do not disturb, it never knocks.
+        assert_eq!(count(&|pet| pet.set_quiet(true), Mind::Sleepy), 0);
         let off = |pet: &mut Pet| {
             pet.set_extras(Extras {
                 surprises: false,

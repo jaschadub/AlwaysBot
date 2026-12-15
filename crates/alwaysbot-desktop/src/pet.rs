@@ -508,6 +508,9 @@ struct Roaming {
     /// How hard the computer works, from looks at /proc, and the last
     /// processor reading with its time.
     load: LoadWatch,
+    /// What held tricks back at the last step, for the debug line that
+    /// says so whenever it changes.
+    held_back: Vec<&'static str>,
     cpu_before: Option<((u64, u64), Instant)>,
     /// Do not disturb is on.
     quiet: bool,
@@ -1025,6 +1028,17 @@ impl Roaming {
         });
         pet.set_desktop(idle, playing);
         let view = pet.step(scene, mind);
+        if debugging() {
+            let why = pet.held_back(mind);
+            if why != self.held_back {
+                if why.is_empty() {
+                    eprintln!("Pet mode debug: tricks: free to do them");
+                } else {
+                    eprintln!("Pet mode debug: tricks held back: {}", why.join("; "));
+                }
+                self.held_back = why;
+            }
+        }
         let screen = (scene.width, scene.height);
         // While the user drags the chat's edge the window is as tall as the
         // chat can get and stays so; only the panel inside it changes. A

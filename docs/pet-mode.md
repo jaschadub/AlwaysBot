@@ -238,7 +238,15 @@ sides.
 
 Without a graphics card doing the drawing, the pet uses about a third of a
 CPU core. Start the app with `ALWAYSBOT_PET_DEBUG=1` to see in the terminal
-what the pet recognizes.
+what the pet recognizes. It also prints a line whenever what holds its
+tricks back changes, such as "tricks held back: keyboard or mouse used in
+the last 30 seconds: big stunts wait", or "tricks: free to do them".
+
+When nobody has talked to the bot for five minutes the bot falls asleep,
+and the pet naps too, but not for good: it gets up after a few minutes,
+carries on as usual (tricks included) and naps again by turns. How long
+each lasts follows the activity setting. In do-not-disturb it sleeps
+throughout.
 
 ## Characters
 
