@@ -163,7 +163,8 @@ pub struct FaceView {
     pub talking: bool,
     /// A trick in progress.
     pub trick: Option<&'static str>,
-    /// One word for the caption, such as "thinking".
+    /// One word for the caption, such as "thinking"; empty when the bot
+    /// only shows a mood, which the face already does.
     pub doing: &'static str,
     /// Why do-not-disturb is on, when it is.
     pub dnd: Option<String>,
@@ -1933,7 +1934,7 @@ pub async fn run(
             mood: presence.mood().as_str(),
             talking: presence.talking(),
             trick: presence.trick().map(|(trick, _)| trick.as_str()),
-            doing: presence.doing(),
+            doing: presence.caption(),
             dnd: dnd.clone(),
             busy: presence.activity() != Activity::Idle,
             stoppable: turn.is_some() || voice_busy,

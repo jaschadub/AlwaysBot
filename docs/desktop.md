@@ -166,10 +166,12 @@ alwaysbot face
        ▀   ▀     ▀   ▀
 
             ╰───╯
-          Pixel · happy
+              Pixel
 ```
 
-The same moods in two eyes and a mouth. Start typing and it makes room for
+The same moods in two eyes and a mouth. The line under the face names the
+bot and, while it is busy, what it is doing (listening, thinking, talking or
+asleep); a mood is never spelled out. Start typing and it makes room for
 a chat.
 
 | Key | What it does |
