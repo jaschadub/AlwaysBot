@@ -130,7 +130,7 @@
     if (view.voice) {
       talkButton.title = view.voice.wake_phrase
         ? `Talk now (or say "${view.voice.wake_phrase}")`
-        : "Talk now";
+        : "Talk now (no wake word yet: teach it in Settings, Voice)";
     }
     stopButton.hidden = !view.stoppable;
     stoppable = view.stoppable;

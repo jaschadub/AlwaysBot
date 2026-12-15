@@ -1102,7 +1102,7 @@
     if (next.voice) {
       talkButton.title = next.voice.wake_phrase
         ? `Talk now (or say "${next.voice.wake_phrase}")`
-        : "Talk now";
+        : "Talk now (no wake word yet: teach it in Settings, Voice)";
     }
     dndButton.setAttribute("aria-pressed", String(Boolean(next.dnd)));
     busy = next.busy;

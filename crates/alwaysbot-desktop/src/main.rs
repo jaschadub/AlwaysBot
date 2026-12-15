@@ -28,6 +28,7 @@ mod symbiont_run;
 mod theme;
 mod trust;
 mod updates;
+mod voicehint;
 mod voicepreview;
 mod voicesetup;
 

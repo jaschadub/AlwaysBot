@@ -32,7 +32,10 @@ Voice comes in steps, and each works without the ones after it:
   to be from those recordings.
 
 Each takes effect at once. `alwaysbot doctor` and the Voice tab show what
-works and what is missing.
+works and what is missing. Until the wake word is taught, saying the bot's
+name does nothing: the microphone opens only when you press the talk
+button. The desktop app says so once, in its bubble, and the talk button's
+tooltip keeps saying so.
 
 **By hand:**
 

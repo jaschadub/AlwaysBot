@@ -1017,7 +1017,11 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
             config.bot.wake_phrase()
         ));
     } else {
-        report.gap("hands-free: no wake word yet; run `alwaysbot wake train`");
+        report.gap(&format!(
+            "hands-free: no wake word yet, so saying \"{}\" does nothing; teach it in \
+             Settings, Voice, or run `alwaysbot wake train`",
+            config.bot.wake_phrase()
+        ));
     }
     if report.can_hear {
         report.note("`alwaysbot mic-test` shows the microphone level and what the bot hears");
