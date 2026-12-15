@@ -85,6 +85,9 @@
   // opens once the pet is back on its feet. Until then the window is the
   // stunt's and has no room for it, and it would ride along.
   let chatWaits = false;
+  // The chat was open when the pet was picked up: it comes back once the
+  // pet is put down, unless it was put away.
+  let chatAfterCarry = false;
   let speaking = false;
   let bubbleTimer = null;
   // The reply's text is all in; the bubble waits only for the voice.
@@ -261,6 +264,11 @@
     showVisitor(next.hidden ? null : next.visitor);
     if (next.magic) playMagic(next.magic, next);
     placePanel();
+    if (chatAfterCarry && next.act !== "held") {
+      chatAfterCarry = false;
+      // openChat waits for the landing when the pet was dropped or thrown.
+      if (!next.parked && !next.hidden) openChat();
+    }
     if (chatWaits && !next.aloft && next.act !== "held") openChat();
   }
 
@@ -1243,8 +1251,9 @@
       note(`picked up at ${Math.round(point.x)},${Math.round(point.y)}, window ${window.innerWidth}x${window.innerHeight}, frames ${sizes()}`);
       call("pet_grab", { x: point.x, y: point.y, gripX: press.grip.x, gripY: press.grip.y });
       call("touch");
-      // The chat folds away while the pet is carried; a click on the pet
-      // opens it again, with what was typed still there.
+      // The chat folds away while the pet is carried and comes back, with
+      // what was typed still there, once the pet is put down.
+      chatAfterCarry = chatOpen || chatWaits;
       closeChat();
       setTimeout(checkGrown, 200);
     }
