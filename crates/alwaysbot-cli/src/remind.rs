@@ -97,6 +97,7 @@ mod tests {
         );
         waiting.add(at(14, 0).timestamp(), "take a walk").unwrap();
         let said = answer("what are my reminders", &waiting, now).unwrap();
-        assert!(said.contains("take a walk (at 2:00 PM)"), "{said}");
+        let two = alwaysbot_core::hours::time(&chrono::NaiveTime::from_hms_opt(14, 0, 0).unwrap());
+        assert!(said.contains(&format!("take a walk (at {two})")), "{said}");
     }
 }

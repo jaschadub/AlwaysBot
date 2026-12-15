@@ -527,6 +527,13 @@ fn automatic_units(location: String) -> String {
     settings::automatic_units(&location)
 }
 
+/// What "Automatic" picks for writing times on this computer, for the
+/// settings window's hint.
+#[tauri::command]
+fn automatic_clock() -> String {
+    settings::automatic_clock()
+}
+
 /// Changes the look and tells every page and the tray when it changed.
 fn change_look(app: &AppHandle, change: impl FnOnce(&mut theme::LookState)) {
     let look = {
@@ -1925,6 +1932,7 @@ fn main() {
             current_look,
             preview_look,
             automatic_units,
+            automatic_clock,
             trust::open_trust,
             trust::activity_list,
             trust::activity_clear,

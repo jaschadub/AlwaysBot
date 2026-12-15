@@ -83,9 +83,12 @@ fn status(paths: &Paths) -> UpdateStatus {
     UpdateStatus {
         current: update::CURRENT.to_string(),
         last_check: state.last_check.map(|at| {
-            at.with_timezone(&chrono::Local)
-                .format("%b %-d, %-I:%M %p")
-                .to_string()
+            let at = at.with_timezone(&chrono::Local);
+            format!(
+                "{}, {}",
+                at.format("%b %-d"),
+                alwaysbot_core::hours::time(&at)
+            )
         }),
         page: waiting.as_ref().map(update::release_page),
         waiting: waiting.map(|v| v.to_string()),

@@ -6,6 +6,8 @@ use std::path::Path;
 
 use chrono::{DateTime, TimeZone};
 
+use crate::hours::Hours;
+
 /// The system's time zone by name, such as `Europe/Lisbon`, when it can be
 /// told: from `TZ`, `/etc/timezone` or where `/etc/localtime` points.
 pub fn zone_name() -> Option<String> {
@@ -43,34 +45,38 @@ fn looks_like_a_zone(zone: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
 }
 
-/// One line that tells the bot the day, date, time and time zone.
-pub fn now_note<Tz: TimeZone>(now: &DateTime<Tz>, zone: Option<&str>) -> String
+/// One line that tells the bot the day, date, time and time zone, with the
+/// time written the user's way (`hours`) and how to write times.
+pub fn now_note<Tz: TimeZone>(now: &DateTime<Tz>, zone: Option<&str>, hours: Hours) -> String
 where
     Tz::Offset: Display,
 {
     let zone = zone.map(|zone| format!(", {zone}")).unwrap_or_default();
     format!(
-        "It is {}{zone}). Go by this for anything about the time or the date; \
+        "It is {}, {} (UTC{}{zone}). Go by this for anything about the time or the date; \
          it is the user's clock. Any time said earlier in the conversation or in \
          your memory is out of date now, so never repeat one. Each of the user's \
          messages starts with when it was sent, like (sent {}); do not write that \
-         yourself.",
-        now.format("%A, %-d %B %Y, %H:%M (UTC%:z"),
-        now.format("%H:%M"),
+         yourself. {}",
+        now.format("%A, %-d %B %Y"),
+        hours.time(now),
+        now.format("%:z"),
+        hours.time(now),
+        hours.note(),
     )
 }
 
 /// The mark put in front of a user message sent `at`, so the bot sees how
 /// much time passed between messages and does not repeat an old time. The
 /// day is named only when it is not today.
-pub fn sent_mark<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>) -> String
+pub fn sent_mark<Tz: TimeZone>(at: &DateTime<Tz>, now: &DateTime<Tz>, hours: Hours) -> String
 where
     Tz::Offset: Display,
 {
     if at.date_naive() == now.date_naive() {
-        format!("(sent {})", at.format("%H:%M"))
+        format!("(sent {})", hours.time(at))
     } else {
-        format!("(sent {})", at.format("%a %-d %b, %H:%M"))
+        format!("(sent {}, {})", at.format("%a %-d %b"), hours.time(at))
     }
 }
 
@@ -95,22 +101,29 @@ mod tests {
     fn says_the_day_the_time_and_the_zone() {
         let lisbon = FixedOffset::east_opt(3600).unwrap();
         let now = lisbon.with_ymd_and_hms(2026, 12, 6, 14, 5, 0).unwrap();
-        let note = now_note(&now, Some("Europe/Lisbon"));
+        let note = now_note(&now, Some("Europe/Lisbon"), Hours::TwentyFour);
         assert!(
             note.starts_with("It is Sunday, 6 December 2026, 14:05 (UTC+01:00, Europe/Lisbon)."),
             "{note}"
         );
+        assert!(note.contains("24-hour clock"), "{note}");
         let west = FixedOffset::west_opt(8 * 3600).unwrap();
         let now = west.with_ymd_and_hms(2027, 1, 1, 0, 0, 0).unwrap();
+        assert!(now_note(&now, None, Hours::TwentyFour)
+            .starts_with("It is Friday, 1 January 2027, 00:00 (UTC-08:00)."));
+        let note = now_note(&now, None, Hours::Twelve);
         assert!(
-            now_note(&now, None).starts_with("It is Friday, 1 January 2027, 00:00 (UTC-08:00).")
+            note.starts_with("It is Friday, 1 January 2027, 12:00 AM (UTC-08:00)."),
+            "{note}"
         );
+        assert!(note.contains("like (sent 12:00 AM)"), "{note}");
+        assert!(note.contains("12-hour clock"), "{note}");
     }
 
     #[test]
     fn the_note_says_older_times_are_stale() {
         let now = Utc.with_ymd_and_hms(2026, 12, 6, 20, 8, 0).unwrap();
-        let note = now_note(&now, None);
+        let note = now_note(&now, None, Hours::TwentyFour);
         assert!(note.contains("out of date now"), "{note}");
         assert!(note.contains("like (sent 20:08)"), "{note}");
     }
@@ -119,9 +132,17 @@ mod tests {
     fn marks_when_a_message_was_sent() {
         let now = Utc.with_ymd_and_hms(2026, 12, 6, 20, 8, 0).unwrap();
         let earlier = Utc.with_ymd_and_hms(2026, 12, 6, 20, 5, 0).unwrap();
-        assert_eq!(sent_mark(&earlier, &now), "(sent 20:05)");
+        assert_eq!(sent_mark(&earlier, &now, Hours::TwentyFour), "(sent 20:05)");
+        assert_eq!(sent_mark(&earlier, &now, Hours::Twelve), "(sent 8:05 PM)");
         let yesterday = Utc.with_ymd_and_hms(2026, 12, 5, 9, 30, 0).unwrap();
-        assert_eq!(sent_mark(&yesterday, &now), "(sent Sat 5 Dec, 09:30)");
+        assert_eq!(
+            sent_mark(&yesterday, &now, Hours::TwentyFour),
+            "(sent Sat 5 Dec, 09:30)"
+        );
+        assert_eq!(
+            sent_mark(&yesterday, &now, Hours::Twelve),
+            "(sent Sat 5 Dec, 9:30 AM)"
+        );
     }
 
     #[test]

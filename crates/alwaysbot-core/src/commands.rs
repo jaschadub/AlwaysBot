@@ -618,9 +618,9 @@ where
     Tz::Offset: Display,
 {
     let when = if at.date_naive() == now.date_naive() {
-        at.format("%H:%M").to_string()
+        crate::hours::time(at)
     } else {
-        at.format("%a %-d %b, %H:%M").to_string()
+        format!("{}, {}", at.format("%a %-d %b"), crate::hours::time(at))
     };
     format!(
         "The user cleared your conversation at {when} with /clear, so you only see what \
@@ -870,11 +870,11 @@ mod tests {
         let at = Utc.with_ymd_and_hms(2026, 12, 6, 14, 5, 0).unwrap();
         let note = cleared_note(&at, &(at + chrono::Duration::minutes(3)));
         assert!(
-            note.contains("cleared your conversation at 14:05"),
+            note.contains("cleared your conversation at 2:05 PM"),
             "{note}"
         );
         let note = cleared_note(&at, &(at + chrono::Duration::days(1)));
-        assert!(note.contains("at Sun 6 Dec, 14:05"), "{note}");
+        assert!(note.contains("at Sun 6 Dec, 2:05 PM"), "{note}");
     }
 
     #[test]

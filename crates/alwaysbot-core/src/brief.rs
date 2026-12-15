@@ -955,8 +955,12 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-/// "9:30", "11", or "2 PM" and "2:30 PM" in the afternoon, as said.
+/// "9:30", "11", or "2 PM" and "2:30 PM" in the afternoon, as said; on
+/// the 24-hour clock "09:30" and "14:30".
 fn spoken_time(time: NaiveTime) -> String {
+    if crate::hours::current() == crate::hours::Hours::TwentyFour {
+        return crate::hours::time(&time);
+    }
     let base = if time.format("%M").to_string() == "00" {
         time.format("%-I").to_string()
     } else {
@@ -969,9 +973,9 @@ fn spoken_time(time: NaiveTime) -> String {
     }
 }
 
-/// "9:30 AM", as written.
+/// "9:30 AM" or "09:30", as written (see [`crate::hours`]).
 fn written_time(time: NaiveTime) -> String {
-    time.format("%-I:%M %p").to_string()
+    crate::hours::time(&time)
 }
 
 /// The words for a WMO weather code.

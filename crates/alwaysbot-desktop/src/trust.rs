@@ -117,7 +117,7 @@ fn row(record: &Record) -> Row {
     let at = record.at.with_timezone(&chrono::Local);
     let entry = &record.entry;
     Row {
-        at: at.format("%H:%M").to_string(),
+        at: alwaysbot_core::hours::time(&at),
         day: at.format("%A %-d %B %Y").to_string(),
         kind: entry.kind.label(),
         what: entry.what.clone(),

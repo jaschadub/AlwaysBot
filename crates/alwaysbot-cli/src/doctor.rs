@@ -84,9 +84,12 @@ pub fn describe_index(status: Option<&notes::index::VaultStatus>) -> String {
             let when = status
                 .synced
                 .map(|at| {
-                    chrono::DateTime::<chrono::Local>::from(at)
-                        .format("%Y-%m-%d %H:%M")
-                        .to_string()
+                    let at = chrono::DateTime::<chrono::Local>::from(at);
+                    format!(
+                        "{} {}",
+                        at.format("%Y-%m-%d"),
+                        alwaysbot_core::hours::time(&at)
+                    )
                 })
                 .unwrap_or_default();
             let count = if status.notes == 1 {

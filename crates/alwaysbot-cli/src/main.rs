@@ -1119,7 +1119,7 @@ fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
             match until {
                 Some(until) => println!(
                     "Do not disturb is on until {}.",
-                    until.with_timezone(&Local).format("%H:%M")
+                    alwaysbot_core::hours::time(&until.with_timezone(&Local))
                 ),
                 None => println!("Do not disturb is on until you turn it off."),
             }
@@ -1157,7 +1157,7 @@ fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
                 }
                 Some(DndReason::Manual { until: Some(until) }) => println!(
                     "Do not disturb is on until {}.",
-                    until.with_timezone(&Local).format("%H:%M")
+                    alwaysbot_core::hours::time(&until.with_timezone(&Local))
                 ),
                 Some(DndReason::QuietHours(hours)) => println!(
                     "Do not disturb is on: quiet hours {}-{}.",

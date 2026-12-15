@@ -8,6 +8,7 @@ name = "Pixel"
 personality = "You are curious, warm and a little playful."   # tips: personality.md
 location = "Austin, TX" # optional; goes with every request
 units = "auto"          # or "metric", "imperial" (US) or "uk"; see below
+clock = "auto"          # or "12h" (3:40 PM) or "24h" (15:40); see below
 
 [brain]
 kind = "direct"         # the default for a new install; "symbiont" adds tools
@@ -100,6 +101,34 @@ Settings shows what "Automatic" picked and why, under **Privacy**, "What the
 bot is told". Pick Metric, US or UK there, or set `units` under `[bot]`, to
 choose yourself. The choice is told to whichever brain answers, also a
 cloud fallback that gets just the question; your location is not.
+
+## Time format
+
+Every time AlwaysBot shows or says is written one way: on the 12-hour clock
+(3:40 PM) or the 24-hour clock (15:40). That covers the cards the pet holds
+up, chat, reminders, do-not-disturb, the morning brief, the activity log and
+the clock the bot is told with every message. A time a model writes on a
+card is rewritten to your format before it is shown, so a time card never
+switches between the two.
+
+With `clock = "auto"`, the default, AlwaysBot works it out on your computer
+in this order:
+
+1. GNOME's own clock setting (Settings, Date & Time, Time Format), when it
+   was changed from the default.
+2. `LC_TIME` or `LC_ALL`, when set: the 12-hour clock for the US, Canada
+   (English), Australia, New Zealand, India, the Philippines, Pakistan,
+   Bangladesh, Egypt and Saudi Arabia; the 24-hour clock elsewhere.
+3. The time zone: a US zone such as `America/Los_Angeles` (and the other
+   places above) gives the 12-hour clock, other zones the 24-hour clock.
+4. `LANG`, which is often left at a default wherever one lives, so it
+   counts last.
+5. Otherwise the 24-hour clock.
+
+Settings shows what "Automatic" picked and why, under **Privacy**, "What the
+bot is told", next to the units. Pick 12-hour or 24-hour there, or set
+`clock` under `[bot]`, to choose yourself. Quiet hours are still typed on
+the 24-hour clock (`22:00-07:00`).
 
 Voice settings live under `[voice]`; most of them are in the settings
 window and explained on the [voice](voice.md) page:

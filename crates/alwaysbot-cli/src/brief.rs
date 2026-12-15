@@ -59,8 +59,9 @@ pub async fn run(paths: &Paths, config: &Config, next: bool) -> Result<()> {
         let state = BriefState::load(&paths.home);
         match brief::next(Local::now().naive_local(), &config.brief, state.last) {
             Some(when) => println!(
-                "The next morning brief comes {}.",
-                when.format("%A, %B %-d at %-I:%M %p")
+                "The next morning brief comes {} at {}.",
+                when.format("%A, %B %-d"),
+                alwaysbot_core::hours::time(&when)
             ),
             None if !config.brief.enabled => println!(
                 "The morning brief does not come by itself: turn it on in the settings \

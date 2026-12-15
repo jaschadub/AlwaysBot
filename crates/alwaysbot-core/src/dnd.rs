@@ -120,9 +120,16 @@ impl DndReason {
         match self {
             DndReason::Manual { until: None } => "until you turn it off".to_string(),
             DndReason::Manual { until: Some(until) } => {
-                format!("until {}", until.with_timezone(&Local).format("%H:%M"))
+                format!("until {}", crate::hours::time(&until.with_timezone(&Local)))
             }
-            DndReason::QuietHours(hours) => format!("quiet hours {}-{}", hours.start, hours.end),
+            DndReason::QuietHours(hours) => {
+                let shown = |text: &str| {
+                    parse_time(text)
+                        .map(|time| crate::hours::time(&time))
+                        .unwrap_or_else(|_| text.to_string())
+                };
+                format!("quiet hours {}-{}", shown(&hours.start), shown(&hours.end))
+            }
         }
     }
 }
