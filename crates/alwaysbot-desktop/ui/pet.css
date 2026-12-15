@@ -46,14 +46,18 @@ body.pet-page {
 }
 
 /* Everything but the head turns with the way the pet faces, unless the
-   pack walks sideways. */
+   pack walks sideways. The turn is on `scale`, not `transform`, so that a
+   squash or puff an act plays on the body's transform comes on top of it
+   rather than replacing it: a transform animation that starts from
+   scaleX(-1) goes through a flat body on its way to a right-facing one,
+   which looks like the body spinning while the head stays put. */
 :is(#pet, #visitor) .body {
   position: absolute;
   inset: 0;
   transform-origin: 50% 100%;
 }
 :is(#pet, #visitor).left:not(.no-mirror) .body {
-  transform: scaleX(-1);
+  scale: -1 1;
 }
 
 /* A pack that floats (states.toml [float]): everything but its ground
