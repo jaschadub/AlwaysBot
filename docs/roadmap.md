@@ -241,6 +241,32 @@ The pet already dances to music and settles down for a video
   mode. Today, drawn without a graphics card, the face takes about a fifth
   of a CPU core and the pet about a third.
 
+### Quicker answers and surer judgment
+
+Proposed, not built.
+
+- **A small "decider" model for yes-or-no calls.** A second, small and
+  fast model (a small local Ollama model would do) answers the quick
+  questions that today fall to the main brain or to fixed rules: is this
+  speech meant for me, is this action risky, is the job done. Asking it
+  whether a line was really said to the bot should cut down on phantom
+  speech and false wake words, without waking the main brain for every
+  sound.
+- **A countdown as a middle level of ask-first.** Between "always ask"
+  and "just do it": a risky action shows a small pill with Cancel and Now,
+  and runs on its own after a few seconds unless you cancel. Actions that
+  always ask today (anything that sends, deletes or unlocks) would keep
+  asking.
+- **Starting while you are still talking.** The brain begins on the
+  partial sentence as speech comes in, and checks its start against the
+  full sentence once you stop, so the answer arrives sooner. If you change
+  course mid-sentence, the early start is thrown away.
+- **AlwaysBot as an MCP server.** Claude Code, Codex and other coding
+  agents could call AlwaysBot to have the pet show a card, say a line out
+  loud or ask you something and wait for the answer. Every call goes
+  through the same permission check as the bot's own tools, and the
+  server listens on this computer only.
+
 ### Also planned
 
 - Packages in a package repository, so updates come by themselves.
