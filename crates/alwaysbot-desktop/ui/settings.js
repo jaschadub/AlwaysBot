@@ -323,6 +323,7 @@
     byId("piper_missing_tail").textContent = ", then open the settings again." +
       (setup.system_voice ? ` Until then the bot speaks with ${setup.system_voice}.` : "");
     byId("teach_wake_row").hidden = false;
+    byId("try_wake").hidden = !setup.wake_saved;
     byId("teach_wake").textContent = setup.wake_saved
       ? `Teach “${setup.wake_phrase}” again`
       : `Teach it “${setup.wake_phrase}”`;
@@ -389,7 +390,7 @@
   // Teaching the wake word: five recordings in a row on the microphone
   // test's meter, then Rust builds it, picks its strictness from the
   // recordings and the bot starts using it.
-  const wake = { running: false, taken: 0, needed: 5 };
+  const wake = { running: false, trying: false, taken: 0, needed: 5 };
   const teach = byId("teach_wake");
   const teachHint = byId("teach_wake_hint");
 
@@ -417,6 +418,10 @@
   }
 
   function wakeHeard(outcome) {
+    if (wake.trying) {
+      wakeTried(outcome);
+      return;
+    }
     if (outcome.kind === "took") {
       wake.taken = outcome.taken;
       wake.needed = outcome.needed;
@@ -454,7 +459,71 @@
     }
   }
 
+  // Trying the saved wake word: one recording, scored against it and shown
+  // beside the strictness, so a weak wake word can be told apart from a
+  // microphone that hears nothing.
+  const tryButton = byId("try_wake");
+
+  function tryEnd(text, bad = false) {
+    wake.running = false;
+    wake.trying = false;
+    micDone();
+    tryButton.textContent = "Try the wake word";
+    teachHint.textContent = text;
+    teachHint.classList.toggle("bad", bad);
+  }
+
+  function wakeTried(outcome) {
+    if (outcome.kind === "nothing") {
+      tryEnd(`Nothing heard, so the microphone is the problem, not the wake word. ${outcome.advice}`, true);
+      return;
+    }
+    if (outcome.kind !== "wake_score") {
+      tryEnd(`The try did not work: ${outcome.error ?? outcome.advice ?? ""}`, true);
+      return;
+    }
+    const bar = Number(threshold.value);
+    const score = outcome.score;
+    const numbers = `Score ${score.toFixed(2)}, strictness ${bar.toFixed(2)}`;
+    if (score >= bar) {
+      tryEnd(`${numbers}: that would wake it.`);
+    } else if (score >= bar * 0.75) {
+      tryEnd(
+        `${numbers}: close, but it would not wake. Say it the way you taught it, or lower ` +
+          "the strictness a little.",
+        true,
+      );
+    } else {
+      tryEnd(
+        `${numbers}: the microphone heard you, but that did not sound like the wake word it ` +
+          "learned. Teaching it again usually helps.",
+        true,
+      );
+    }
+  }
+
+  tryButton.addEventListener("click", async () => {
+    if (wake.trying) {
+      invoke("mic_test_stop").catch(() => {});
+      return;
+    }
+    if (wake.running || micRunning) return;
+    wake.running = true;
+    wake.trying = true;
+    teachHint.classList.remove("bad");
+    tryButton.textContent = "Stop";
+    try {
+      await invoke("wake_try");
+      micRunning = true;
+      const phrase = voiceSetup ? voiceSetup.wake_phrase : "its name";
+      teachHint.textContent = `Say “${phrase}” once, as you would to wake it.`;
+    } catch (error) {
+      tryEnd(`The try could not start: ${error}`, true);
+    }
+  });
+
   teach.addEventListener("click", () => {
+    if (wake.trying) return;
     if (wake.running) {
       wake.running = false;
       invoke("mic_test_stop").catch(() => {});

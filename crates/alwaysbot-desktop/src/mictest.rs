@@ -83,6 +83,9 @@ pub enum Outcome {
         threshold: f32,
         clear: bool,
     },
+    /// How close a try came to the saved wake word, on the same scale as
+    /// the strictness (`voice.wake_threshold`): at or over it wakes.
+    WakeScore { score: f32 },
 }
 
 impl Outcome {

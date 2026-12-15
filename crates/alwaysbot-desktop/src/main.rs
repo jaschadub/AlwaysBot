@@ -725,6 +725,13 @@ fn wake_record(link: State<'_, Link>, first: bool) {
     link.tell(Command::WakeRecord { first });
 }
 
+/// Records the wake phrase once and scores it against the saved wake
+/// word; `mic-heard` gives the score.
+#[tauri::command]
+fn wake_try(link: State<'_, Link>) {
+    link.tell(Command::WakeTry);
+}
+
 /// Builds and saves the wake word from the recordings; `mic-heard` says
 /// how it went.
 #[tauri::command]
@@ -785,6 +792,13 @@ fn save_settings(
     };
     let before = (config.bot.character.clone(), config.bot.pet_size);
     settings.apply(&mut config)?;
+    // Saving the settings window is setting the bot up, as the welcome
+    // window and `init` are: it gets its birthday, so `doctor` and the
+    // next start no longer take it for a first start.
+    config
+        .bot
+        .born
+        .get_or_insert_with(|| chrono::Local::now().date_naive());
     settings.save_direct_key()?;
     settings.save_brief_secrets(&paths.home)?;
     let switched = settings::apply_permissions(&paths, &settings.permissions)?;
@@ -1890,6 +1904,7 @@ fn main() {
             voice_download,
             voice_download_stop,
             wake_record,
+            wake_try,
             wake_finish,
             preview_voice,
             server_test,

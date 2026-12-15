@@ -564,6 +564,7 @@ fn key_found(name: &str) -> bool {
 async fn check_my_server(report: &mut Report, config: &Config) {
     let brain = &config.brain;
     let server = &brain.server;
+    let mut away = None;
     match alwaysbot_brain::myserver::check(&server.base_url, &server.api_key_env).await {
         Ok(found) => {
             report.ok(&format!(
@@ -597,32 +598,55 @@ async fn check_my_server(report: &mut Report, config: &Config) {
                 ));
             }
         }
-        Err(error) => report.warn(&format!("{SERVER_AWAY}: {error}")),
+        Err(error) => away = Some(error.to_string()),
     }
-    report.note(crate::server::WHAT_GOES);
     let local = &brain.direct;
-    if brain.local_reach() != Reach::ThisComputer {
-        report.warn(
+    // Why nothing on this computer stands in, if nothing does.
+    let no_standin = if brain.local_reach() != Reach::ThisComputer {
+        Some(
             "the model in [brain.direct] is not on this computer, so nothing stands in while \
-             your server is away",
-        );
+              your server is away"
+                .to_string(),
+        )
     } else if listening(&local.base_url) {
         match alwaysbot_brain::model_status(local).await {
-            ModelStatus::Missing { .. } => report.warn(&format!(
+            ModelStatus::Missing { .. } => Some(format!(
                 "{} is not on this computer, so nothing stands in while your server is \
                  away; `alwaysbot server use` picks one that is",
                 local.model
             )),
-            _ => report.ok(&format!(
-                "{} on this computer stands in while your server is away",
-                local.model
-            )),
+            _ => None,
         }
     } else {
-        report.warn(&format!(
+        Some(format!(
             "nothing is listening at {}, so no model on this computer stands in while your \
              server is away",
             local.base_url
+        ))
+    };
+    match (&away, &no_standin) {
+        // Away with nothing in its place: the bot cannot answer at all.
+        (Some(error), Some(why)) => {
+            report.problem(&format!(
+                "{SERVER_AWAY}: {error}; the bot cannot answer until your server is back"
+            ));
+            report.note(crate::server::WHAT_GOES);
+            report.warn(why);
+        }
+        (Some(error), None) => {
+            report.warn(&format!("{SERVER_AWAY}: {error}"));
+            report.note(crate::server::WHAT_GOES);
+        }
+        (None, Some(why)) => {
+            report.note(crate::server::WHAT_GOES);
+            report.warn(why);
+        }
+        (None, None) => report.note(crate::server::WHAT_GOES),
+    }
+    if no_standin.is_none() {
+        report.ok(&format!(
+            "{} on this computer stands in while your server is away",
+            local.model
         ));
     }
 }
