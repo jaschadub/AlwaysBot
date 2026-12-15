@@ -229,8 +229,10 @@ pub fn day_notes(ctx: &EggContext, first_conversation: bool) -> Vec<String> {
     let mut notes = Vec::new();
     if first_conversation {
         notes.push(
-            "This is your very first conversation with the user. Say hello, tell them your \
-             name and that you are happy to finally be switched on."
+            "This is your very first conversation with the user. Say hello in one short \
+             sentence, tell them your name and that you are happy to finally be switched on. \
+             Then answer what they said or asked in full, in the same reply: the greeting \
+             never takes the place of the answer."
                 .to_string(),
         );
     }

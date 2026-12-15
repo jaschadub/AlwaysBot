@@ -70,6 +70,10 @@ pub struct VoiceCore {
     wake_check: bool,
     pending: Option<PendingWake>,
     checks: u64,
+    /// The recording was opened without the chime (the follow-up window,
+    /// a listening window, going on after an unfinished request): until
+    /// the user starts talking, the wake word still wakes the bot.
+    quiet_window: bool,
 }
 
 /// The short pause after which a clearly whole request is recognized
@@ -103,6 +107,7 @@ impl VoiceCore {
             wake_check: false,
             pending: None,
             checks: 0,
+            quiet_window: false,
         }
     }
 
@@ -348,6 +353,22 @@ impl VoiceCore {
     pub fn feed(&mut self, frame: &[f32]) -> Vec<CoreOutput> {
         match self.machine.state() {
             State::Listening => {
+                // A quiet window only starts a recording on speech as loud
+                // as talking over the bot, which a wake word said from
+                // across the room may not reach: the wake word is heard
+                // there as it is when idle, and starts over with the chime.
+                let waiting = self
+                    .recorder
+                    .as_ref()
+                    .is_some_and(|recorder| !recorder.heard_speech());
+                if self.quiet_window && waiting && self.wake.process(frame) {
+                    if self.debug {
+                        eprintln!("wake word during the listening window: starting over");
+                    }
+                    let mut out = self.event(Event::Cancel);
+                    out.extend(self.woke());
+                    return out;
+                }
                 let Some(recorder) = self.recorder.as_mut() else {
                     return Vec::new();
                 };
@@ -381,22 +402,8 @@ impl VoiceCore {
                     }
                     return Vec::new();
                 }
-                let heard = self.wake.process(frame);
-                if heard {
-                    let heard = self.wake.take_heard();
-                    return match heard {
-                        Some(heard) if self.wake_check && !heard.word.is_empty() => {
-                            self.checks += 1;
-                            self.pending = Some(PendingWake {
-                                id: self.checks,
-                                after: heard.after,
-                                waited: 0,
-                            });
-                            vec![CoreOutput::CheckWake(heard.word, self.checks)]
-                        }
-                        Some(heard) => self.wake(&heard.after),
-                        None => self.event(Event::WakeWord),
-                    };
+                if self.wake.process(frame) {
+                    return self.woke();
                 }
                 if self.listens_for_talk_over() {
                     if let Some(out) = self.hear_talk_over(frame) {
@@ -414,6 +421,24 @@ impl VoiceCore {
                 }
                 Vec::new()
             }
+        }
+    }
+
+    /// The wake word was just heard: checks it first when asked to, or
+    /// wakes.
+    fn woke(&mut self) -> Vec<CoreOutput> {
+        match self.wake.take_heard() {
+            Some(heard) if self.wake_check && !heard.word.is_empty() => {
+                self.checks += 1;
+                self.pending = Some(PendingWake {
+                    id: self.checks,
+                    after: heard.after,
+                    waited: 0,
+                });
+                vec![CoreOutput::CheckWake(heard.word, self.checks)]
+            }
+            Some(heard) => self.wake(&heard.after),
+            None => self.event(Event::WakeWord),
         }
     }
 
@@ -484,6 +509,7 @@ impl VoiceCore {
         for effect in &effects {
             match effect {
                 Effect::StartCapture => {
+                    self.quiet_window = !effects.contains(&Effect::Chime);
                     let wait_seconds = if let Some(wait) = self.next_wait.take() {
                         wait
                     } else if follow_up {
@@ -771,6 +797,35 @@ mod tests {
             [CoreOutput::Effect(Effect::StopCapture)]
         );
         assert_eq!(core.machine().state(), State::Idle);
+    }
+
+    #[test]
+    fn the_wake_word_still_wakes_during_the_follow_up_window() {
+        let mut core = core(true);
+        core.feed(&wake_word());
+        speak(&mut core);
+        core.event(Event::ReplyStarted);
+        core.event(Event::ReplyFinished);
+        assert_eq!(core.machine().state(), State::Listening);
+        assert!(core.feed(&quiet()).is_empty());
+        // Said before the window gave up: starts over, with the chime.
+        assert_eq!(
+            core.feed(&wake_word()),
+            [
+                CoreOutput::Effect(Effect::StopCapture),
+                CoreOutput::Effect(Effect::Chime),
+                CoreOutput::Effect(Effect::StartCapture)
+            ]
+        );
+        assert_eq!(core.machine().state(), State::Listening);
+        // A recording that the chime opened does not start over on it.
+        for _ in 0..3 {
+            assert!(core.feed(&quiet()).is_empty());
+        }
+        assert!(core
+            .feed(&wake_word())
+            .iter()
+            .all(|out| !matches!(out, CoreOutput::Effect(Effect::Chime))));
     }
 
     #[test]
