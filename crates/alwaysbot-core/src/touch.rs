@@ -13,7 +13,9 @@
 //! away from ordinary handling: a pointer passing over the pet never turns
 //! back four times, a carry ends far slower than a flick, and an ordinary
 //! throw (up to about 1600 pixels a second) still flies and may hit the side
-//! of the screen, which is the older throw egg.
+//! of the screen, which is the older throw egg. So does any throw let go
+//! near the side it goes toward, or carried hard into the side of the
+//! screen: that is never a flick or a tuck.
 
 /// A side of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -118,17 +120,28 @@ pub fn is_poke(held_ms: f64) -> bool {
 /// flicked away rather than thrown.
 pub const FLICK_SPEED: f64 = 1600.0;
 
-/// Whether letting go at this speed (pixels a second, right and down are
-/// more) flicks the pet away, and toward which side: fast, and far more
-/// sideways than up or down.
-pub fn flick(vx: f64, vy: f64) -> Option<Side> {
-    if !(vx.is_finite() && vy.is_finite()) {
+/// Within this many pet widths of the side it is flung toward, the pet is
+/// thrown into that side, however fast: it is already there, so there is
+/// nothing to flick it away to, and the user means it to hit the side.
+pub const FLICK_ROOM: f64 = 3.0;
+
+/// Whether letting go of a pet with its feet at `x`, on a screen `width`
+/// wide, at this speed (pixels a second, right and down are more) flicks it
+/// away, and toward which side: fast, far more sideways than up or down,
+/// and from well away from that side.
+pub fn flick(x: f64, width: f64, pet_width: f64, (vx, vy): (f64, f64)) -> Option<Side> {
+    if !(vx.is_finite() && vy.is_finite() && x.is_finite()) {
         return None;
     }
     if vx.abs() < FLICK_SPEED || vx.abs() < 2.0 * vy.abs() {
         return None;
     }
-    Some(if vx < 0.0 { Side::Left } else { Side::Right })
+    let side = if vx < 0.0 { Side::Left } else { Side::Right };
+    let room = match side {
+        Side::Left => x,
+        Side::Right => width - x,
+    };
+    (room > FLICK_ROOM * pet_width).then_some(side)
 }
 
 /// Let go slower than this, in pixels a second, it counts as set down.
@@ -243,13 +256,23 @@ mod tests {
 
     #[test]
     fn a_flick_is_fast_and_sideways() {
-        assert_eq!(flick(2400.0, 300.0), Some(Side::Right));
-        assert_eq!(flick(-1800.0, -200.0), Some(Side::Left));
+        let flick = |speed| flick(960.0, 1920.0, 100.0, speed);
+        assert_eq!(flick((2400.0, 300.0)), Some(Side::Right));
+        assert_eq!(flick((-1800.0, -200.0)), Some(Side::Left));
         // An ordinary throw, however it goes, still flies.
-        assert_eq!(flick(900.0, 0.0), None);
+        assert_eq!(flick((900.0, 0.0)), None);
         // Fast, but mostly down or up.
-        assert_eq!(flick(1700.0, 1500.0), None);
-        assert_eq!(flick(f64::INFINITY, 0.0), None);
+        assert_eq!(flick((1700.0, 1500.0)), None);
+        assert_eq!(flick((f64::INFINITY, 0.0)), None);
+        // Flung hard at a side it is already next to: a throw into that
+        // side, not a flick.
+        assert_eq!(super::flick(1700.0, 1920.0, 100.0, (2400.0, 0.0)), None);
+        assert_eq!(super::flick(250.0, 1920.0, 100.0, (-2400.0, 0.0)), None);
+        // Next to one side, flung toward the other: still a flick.
+        assert_eq!(
+            super::flick(1700.0, 1920.0, 100.0, (-2400.0, 0.0)),
+            Some(Side::Left)
+        );
     }
 
     #[test]
