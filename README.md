@@ -36,7 +36,7 @@ anywhere.
 - **Your choice of brain:** a local model, your own GPU server, an OpenAI,
   Anthropic or OpenRouter key, any OpenAI-compatible API, a personal agent
   (OpenClaw, Hermes Agent), or a coding agent you already use (Claude Code,
-  Codex, Cursor), which looks things up on the web with the permissions you
+  Codex, Cursor, opencode), which looks things up on the web with the permissions you
   already gave it ([how](https://docs.alwaysbot.org/brains/#what-a-coding-agent-may-do)).
 - **Everyday jobs:** reminders and timers, notes by voice, answers from
   your notes with a link to the note, web search, and a
@@ -140,7 +140,7 @@ with search (the same pages are in `docs/` in this repository):
 | [Install](https://docs.alwaysbot.org/install/) | Install script, packages, signature checks, building from source |
 | [Running fully local](https://docs.alwaysbot.org/local/) | What runs where; a setup where nothing leaves your machine |
 | [Voice](https://docs.alwaysbot.org/voice/) | Wake word, Kokoro and Piper, talking over the bot, echo canceling, microphones |
-| [Brains and models](https://docs.alwaysbot.org/brains/) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex and Cursor |
+| [Brains and models](https://docs.alwaysbot.org/brains/) | Ollama, your own server, cloud APIs, personal agents, Symbiont, Claude Code, Codex, Cursor and opencode |
 | [The face](https://docs.alwaysbot.org/desktop/) | Desktop window, chat, settings, light and dark, terminal face |
 | [Pet mode](https://docs.alwaysbot.org/pet-mode/) | The roaming pet and its characters: robot, Ferris, kitten, your own |
 | [Wayland and Hyprland](https://docs.alwaysbot.org/wayland/) | Window rules and key binds |
@@ -169,7 +169,7 @@ you ─► AlwaysBot (wake word, ears, voice, face, memory, moods)
          a brain ──► Symbiont agent ──► model (local or API)
             │              └─► tools, gated by your policies and audited
             ├──────► any OpenAI-compatible endpoint (Ollama, LM Studio, cloud)
-            └──────► a coding agent: Claude Code, Codex or Cursor
+            └──────► a coding agent: Claude Code, Codex, Cursor or opencode
 ```
 
 AlwaysBot is the body; the brain is yours to pick.

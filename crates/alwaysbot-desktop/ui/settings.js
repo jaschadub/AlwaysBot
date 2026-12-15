@@ -64,6 +64,7 @@
     "claude-code": "claude_code",
     codex: "codex",
     cursor: "cursor",
+    opencode: "opencode",
   };
   const OTHER = "-other"; // no model name starts with -
   const CHECKS = [
@@ -110,6 +111,7 @@
     "claude-code": "Claude Code",
     codex: "Codex",
     cursor: "Cursor",
+    opencode: "opencode",
   };
   const ENGINES = {
     auto: "Best available (Kokoro, Piper or the system voice)",

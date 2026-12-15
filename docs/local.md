@@ -13,7 +13,7 @@ of them is used unless you choose it.
 | Speech recognition (whisper.cpp) | On your machine, built in | None |
 | Echo canceling for talking over the bot (WebRTC AEC3) | On your machine, built in | None |
 | The bot's voice | Kokoro in a local speech server, or Piper | Any OpenAI-style speech server you point it at |
-| The brain | A local model through Ollama or LM Studio, directly or inside Symbiont, or [your own server](brains.md#your-own-server) at home | An API endpoint, a coding agent (Claude Code, Codex, Cursor), which runs on its maker's service, or a [personal agent](brains.md#a-personal-agent) (OpenClaw, Hermes Agent) |
+| The brain | A local model through Ollama or LM Studio, directly or inside Symbiont, or [your own server](brains.md#your-own-server) at home | An API endpoint, a coding agent (Claude Code, Codex, Cursor, opencode), which runs on its maker's service, or a [personal agent](brains.md#a-personal-agent) (OpenClaw, Hermes Agent) |
 | Memory | A SQLite file in `~/.config/alwaysbot` | None |
 | Your notes | Searched on your machine | None; excerpts go to the brain you chose |
 | Face, pet, moods, do-not-disturb, clock | On your machine | None |
@@ -61,7 +61,7 @@ its address:
 |---|---|
 | This computer | A loopback address such as `127.0.0.1` or `localhost` |
 | My server | A private network address (`192.168.x.x`, `10.x.x.x`, Tailscale's `100.64.x.x`), or a name only your network knows (`gpu-box`, `*.local`, `*.lan`, `*.home.arpa`, `*.ts.net`) |
-| Cloud | Anything else, every coding agent (Claude Code, Codex, Cursor), and a personal agent (OpenClaw, Hermes Agent) even on this computer, since it may send your words on |
+| Cloud | Anything else, every coding agent (Claude Code, Codex, Cursor, opencode, unless you [mark it local](brains.md#opencode)), and a personal agent (OpenClaw, Hermes Agent) even on this computer, since it may send your words on |
 
 The desktop chat puts the place and the brain under every answer, such as
 "this computer · direct", and an answer from the cloud stands out in amber.
