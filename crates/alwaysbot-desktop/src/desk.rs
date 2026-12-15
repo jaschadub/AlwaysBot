@@ -589,6 +589,9 @@ pub struct X11Screen {
     pub x: f64,
     pub y: f64,
     pub scale: f64,
+    /// The screen's size in logical pixels (points on a Mac).
+    pub width: f64,
+    pub height: f64,
     /// Room at the bottom the desktop keeps for itself, in logical pixels,
     /// such as a Mac's Dock. Only the Mac fills it in; X11 asks its window
     /// manager instead.
@@ -769,6 +772,9 @@ pub struct Mac {
     /// Where the pet's screen is, in points.
     left: f64,
     top: f64,
+    /// The screen's size, in points.
+    width: f64,
+    height: f64,
     /// The Dock's room at the bottom.
     floor_margin: f64,
 }
@@ -779,6 +785,8 @@ impl Mac {
         Self {
             left: screen.x / screen.scale,
             top: screen.y / screen.scale,
+            width: screen.width,
+            height: screen.height,
             floor_margin: screen.floor_margin,
         }
     }
@@ -796,7 +804,8 @@ impl Desk for Mac {
                 rect: Rect::new(w.x, w.y, w.width, w.height),
             })
             .collect::<Vec<_>>();
-        let mut sighting = mac_sighting(&found, self.left, self.top);
+        let screen = Rect::new(self.left, self.top, self.width, self.height);
+        let mut sighting = mac_sighting(&found, screen);
         sighting.floor_margin = self.floor_margin;
         Some(sighting)
     }
@@ -821,14 +830,34 @@ struct MacWindow {
     rect: Rect,
 }
 
+/// The menu bar's layer in Core Graphics' window list.
+const MAC_MENU_BAR_LAYER: i64 = 24;
+
+/// Room at the top of a Mac's screen that a full-screen window may leave
+/// free: below the camera housing of a notched screen, full-screen apps
+/// start under the menu bar's strip by default.
+const MAC_TOP_INSET: f64 = 50.0;
+
 /// The ordinary windows (layer 0, visible) moved to the pet's screen and
 /// ordered from the bottom of the stack to the top. The window list comes
 /// frontmost first. Our own ordinary windows, such as the Info Sheet, count
 /// like anyone's; the pet and the face float above layer 0, so they are
 /// never in it.
+///
+/// `screen` is the pet's screen in points on the whole desktop. A Mac says
+/// nothing about full screen in its window list, but a full-screen app has
+/// a Space of its own, where its window fills the screen and the menu bar
+/// is hidden until the pointer reaches the top. Such a window counts as
+/// full screen, and the pet keeps out of sight as it does on Linux.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn mac_sighting(found: &[MacWindow], left: f64, top: f64) -> Sighting {
+fn mac_sighting(found: &[MacWindow], screen: Rect) -> Sighting {
     let mut sighting = Sighting::default();
+    let menu_bar_shows = found.iter().any(|window| {
+        window.layer == MAC_MENU_BAR_LAYER
+            && window.alpha > 0.0
+            && on_mac_screen(&window.rect, &screen)
+            && window.rect.y + window.rect.height > screen.y + 1.0
+    });
     for window in found.iter().rev() {
         if window.layer != 0 || window.alpha <= 0.0 {
             continue;
@@ -836,17 +865,46 @@ fn mac_sighting(found: &[MacWindow], left: f64, top: f64) -> Sighting {
         if window.rect.width < 2.0 || window.rect.height < 2.0 {
             continue;
         }
+        if fills_mac_screen(&window.rect, &screen, menu_bar_shows) {
+            sighting.fullscreen = true;
+        }
         sighting.windows.push(Window {
             id: window.id,
             rect: Rect::new(
-                window.rect.x - left,
-                window.rect.y - top,
+                window.rect.x - screen.x,
+                window.rect.y - screen.y,
                 window.rect.width,
                 window.rect.height,
             ),
         });
     }
     sighting
+}
+
+/// Whether a window's top left corner is on the screen.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn on_mac_screen(rect: &Rect, screen: &Rect) -> bool {
+    rect.x >= screen.x - 1.0
+        && rect.x < screen.x + screen.width
+        && rect.y >= screen.y - 1.0
+        && rect.y < screen.y + screen.height
+}
+
+/// Whether a window covers the screen as a full-screen app does: side to
+/// side and down to the bottom edge, from the very top, or from just under
+/// the camera housing while no menu bar shows. A window zoomed to fill the
+/// screen leaves the menu bar showing above it, or the Dock below it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn fills_mac_screen(rect: &Rect, screen: &Rect, menu_bar_shows: bool) -> bool {
+    if screen.width <= 0.0 || screen.height <= 0.0 {
+        return false;
+    }
+    let near = |a: f64, b: f64| (a - b).abs() <= 1.0;
+    let sides = near(rect.x, screen.x) && near(rect.x + rect.width, screen.x + screen.width);
+    let bottom = rect.y + rect.height >= screen.y + screen.height - 1.0;
+    let from_top = rect.y <= screen.y + 1.0;
+    let under_housing = !menu_bar_shows && rect.y <= screen.y + MAC_TOP_INSET;
+    sides && bottom && rect.y >= screen.y - 1.0 && (from_top || under_housing)
 }
 
 #[cfg(test)]
@@ -897,13 +955,50 @@ mod tests {
             window(4, 0, 0.0, 10.0),   // invisible
             window(5, 0, 1.0, 1700.0), // an editor, behind the terminal
         ];
-        let sighting = mac_sighting(&found, 1440.0, 0.0);
+        let sighting = mac_sighting(&found, Rect::new(1440.0, 0.0, 1512.0, 982.0));
         let ids: Vec<u64> = sighting.windows.iter().map(|w| w.id).collect();
         assert_eq!(ids, vec![5, 3, 6]);
         assert_eq!(
             sighting.windows[1].rect,
             Rect::new(160.0, 100.0, 400.0, 300.0)
         );
+    }
+
+    #[test]
+    fn mac_full_screen_app_hides_the_pet_but_a_zoomed_window_does_not() {
+        // The pet's screen: a 1512 x 982 point laptop screen to the right of
+        // the main one.
+        let screen = Rect::new(1440.0, 0.0, 1512.0, 982.0);
+        let window = |id, layer, x, y, width, height| MacWindow {
+            id,
+            layer,
+            alpha: 1.0,
+            rect: Rect::new(x, y, width, height),
+        };
+        let menu_bar = window(9, 24, 1440.0, 0.0, 1512.0, 38.0);
+        let full = |found: &[MacWindow]| mac_sighting(found, screen).fullscreen;
+
+        // Full screen over the whole screen, in its own Space.
+        assert!(full(&[window(1, 0, 1440.0, 0.0, 1512.0, 982.0)]));
+        // Full screen below a notched screen's camera housing.
+        assert!(full(&[window(1, 0, 1440.0, 38.0, 1512.0, 944.0)]));
+        // Zoomed under a showing menu bar, with the Dock hidden.
+        assert!(!full(&[
+            menu_bar.clone(),
+            window(1, 0, 1440.0, 38.0, 1512.0, 944.0)
+        ]));
+        // Zoomed above the Dock.
+        assert!(!full(&[
+            menu_bar.clone(),
+            window(1, 0, 1440.0, 38.0, 1512.0, 880.0)
+        ]));
+        // An ordinary window.
+        assert!(!full(&[
+            menu_bar,
+            window(1, 0, 1600.0, 200.0, 800.0, 600.0)
+        ]));
+        // Full screen on the other screen leaves this one alone.
+        assert!(!full(&[window(1, 0, 0.0, 0.0, 1440.0, 900.0)]));
     }
 
     #[test]

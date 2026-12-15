@@ -1608,6 +1608,8 @@ fn screen_of(app: &AppHandle, wayland: bool) -> Result<((f64, f64), Option<X11Sc
         x: f64::from(position.x),
         y: f64::from(position.y),
         scale,
+        width: logical.0,
+        height: logical.1,
         floor_margin: floor_margin.max(0.0),
     });
     Ok((logical, x11))
