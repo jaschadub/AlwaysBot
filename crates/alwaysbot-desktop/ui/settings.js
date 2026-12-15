@@ -13,6 +13,7 @@
     "personality",
     "location",
     "units",
+    "clock",
     "brain",
     "fallback",
     "cloud_fallback",
@@ -1005,6 +1006,22 @@
     }
   }
 
+  // Under the time format: what "Automatic" picks on this computer.
+  const CLOCK_HINT = byId("clock_hint").textContent.trim();
+  async function showClock() {
+    const hint = byId("clock_hint");
+    if (byId("clock").value !== "auto") {
+      hint.textContent = CLOCK_HINT;
+      return;
+    }
+    try {
+      const now = await invoke("automatic_clock");
+      hint.textContent = `Automatic: ${now}. ${CLOCK_HINT}`;
+    } catch {
+      hint.textContent = CLOCK_HINT;
+    }
+  }
+
   function showValues(settings) {
     fillServerModels([], settings.server_model);
     for (const id of TEXT) byId(id).value = settings[id];
@@ -1035,6 +1052,7 @@
     showCharacter();
     showTextOnly();
     showUnits();
+    showClock();
     showAccent(settings.accent);
     showSize(settings.pet_size);
     showBriefDays();
@@ -1248,6 +1266,7 @@
   });
   byId("theme").addEventListener("change", previewLook);
   byId("units").addEventListener("change", showUnits);
+  byId("clock").addEventListener("change", showClock);
   byId("location").addEventListener("input", showUnits);
   byId("accents").addEventListener("change", previewLook);
   byId("text_only").addEventListener("change", showTextOnly);

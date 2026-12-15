@@ -68,7 +68,7 @@ impl Reminder {
                 self.repeat.map(|r| r.said(due)).unwrap_or_default(),
                 when_said(due, now)
             ),
-            Some(repeat) => format!("{} at {}", repeat.said(due), due.format("%-I:%M %p")),
+            Some(repeat) => format!("{} at {}", repeat.said(due), crate::hours::time(&due)),
         }
     }
 }
@@ -715,7 +715,7 @@ fn checked(
         clean(&original_case(original, what))
     };
     let why = if due <= now {
-        Some(format!("{} has passed already", due.format("%-I:%M %p")))
+        Some(format!("{} has passed already", crate::hours::time(&due)))
     } else if due - now > Duration::days(MAX_AHEAD_DAYS) {
         Some(format!("I keep reminders for up to {MAX_AHEAD_DAYS} days"))
     } else {
@@ -1358,7 +1358,8 @@ pub fn set_now(reminders: &Reminders, now: DateTime<Local>) -> Vec<String> {
         .collect()
 }
 
-/// How a due time reads: "at 3:00 PM", or "tomorrow at 9:00 AM".
+/// How a due time reads: "at 3:00 PM", or "tomorrow at 9:00 AM" (or
+/// "at 15:00" on the 24-hour clock, see [`crate::hours`]).
 pub fn when_said(due: DateTime<Local>, now: DateTime<Local>) -> String {
     let day = if due.date_naive() == now.date_naive() {
         String::new()
@@ -1367,7 +1368,7 @@ pub fn when_said(due: DateTime<Local>, now: DateTime<Local>) -> String {
     } else {
         format!("{} ", due.format("%A"))
     };
-    format!("{day}at {}", due.format("%-I:%M %p"))
+    format!("{day}at {}", crate::hours::time(&due))
 }
 
 #[cfg(test)]

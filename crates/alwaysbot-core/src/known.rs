@@ -119,9 +119,8 @@ pub struct Item {
 }
 
 fn when(at: DateTime<Utc>) -> String {
-    at.with_timezone(&Local)
-        .format("%Y-%m-%d %H:%M")
-        .to_string()
+    let at = at.with_timezone(&Local);
+    format!("{} {}", at.format("%Y-%m-%d"), crate::hours::time(&at))
 }
 
 fn quote(text: &str) -> String {

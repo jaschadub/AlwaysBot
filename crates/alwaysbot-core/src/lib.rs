@@ -27,6 +27,7 @@ pub mod face;
 pub mod forgetting;
 pub mod handed;
 pub mod hearing;
+pub mod hours;
 pub mod ics;
 pub mod instance;
 pub mod journal;

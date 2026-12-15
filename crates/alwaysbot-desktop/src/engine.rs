@@ -632,7 +632,7 @@ impl Envelope {
             Carried::Reminder(reminder) => {
                 let due = reminder.due_local();
                 let late = chrono::Local::now() - due > chrono::Duration::minutes(2);
-                let when = due.format("%-I:%M %p");
+                let when = alwaysbot_core::hours::time(&due);
                 let small = if late {
                     format!("was due at {when}")
                 } else {
@@ -914,7 +914,7 @@ fn about_chores(
             if switch(on, &mut events) {
                 events.push(ReplyEvent::Sentence(format!(
                     "Okay, quiet until {}.",
-                    until.format("%-I:%M %p")
+                    alwaysbot_core::hours::time(&until)
                 )));
             }
         }
@@ -970,7 +970,7 @@ fn capitalized(text: &str) -> String {
 fn clock_card(due: chrono::DateTime<chrono::Local>, text: &str) -> ReplyEvent {
     ReplyEvent::Card(alwaysbot_core::card::Card {
         icon: alwaysbot_core::card::CardIcon::Clock,
-        big: due.format("%-I:%M %p").to_string(),
+        big: alwaysbot_core::hours::time(&due),
         small: alwaysbot_core::card::plain(text, alwaysbot_core::card::MAX_SMALL),
     })
 }
@@ -1123,7 +1123,7 @@ fn open_envelope(
             if reminder.text == reminders::NO_TEXT {
                 format!(
                     "It's {}, the time you asked me to remind you of.",
-                    reminder.due_local().format("%-I:%M %p")
+                    alwaysbot_core::hours::time(&reminder.due_local())
                 )
             } else {
                 format!("Reminder: {}.", reminder.text)
@@ -1131,7 +1131,7 @@ fn open_envelope(
         ));
         events.push(ReplyEvent::Card(alwaysbot_core::card::Card {
             icon: alwaysbot_core::card::CardIcon::Clock,
-            big: reminder.due_local().format("%-I:%M %p").to_string(),
+            big: alwaysbot_core::hours::time(&reminder.due_local()),
             small: alwaysbot_core::card::plain(&reminder.text, alwaysbot_core::card::MAX_SMALL),
         }));
         local_reply(name, presence, voice, &events, emit);

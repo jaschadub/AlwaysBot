@@ -392,6 +392,12 @@ Check current model listings before changing the default; they move fast.
   those in the history, starts with when it was sent (`sent_mark`), so the
   model does not copy a time from an earlier answer; memory stores the plain
   words.
+- Time format (`alwaysbot-core/src/hours.rs`, `bot.clock` = auto|12h|24h):
+  every time shown or said goes through `hours::time` (or `Hours` from
+  `hours::for_config`), never a fixed `%H:%M` or `%-I:%M %p`. Loading the
+  configuration sets the program-wide choice. Cards from a brain are
+  rewritten with `Card::in_hours` in `take_turn`, so a time card follows the
+  setting whatever the model wrote.
 - Coding-agent brains are the one exception to "tools only inside
   Symbiont": they get no permission flags from AlwaysBot and act with the
   user's own settings for that agent, starting in `[brain.<agent>] folder`

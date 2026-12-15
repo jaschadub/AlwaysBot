@@ -7,6 +7,7 @@ use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::config::Config;
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
 use alwaysbot_core::forgetting::{self, Target};
+use alwaysbot_core::hours::{self, Hours};
 use alwaysbot_core::journal::{self, Kind, Recall};
 use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
@@ -146,6 +147,7 @@ pub async fn take_turn_full(
 ) -> Result<TurnOutcome, TurnError> {
     alwaysbot_core::timing::begin_unless_running("message goes to the bot");
     let now = Local::now();
+    let hours_now = (hours::for_config(config), (now.hour(), now.minute()));
     let eggs = EggContext {
         bot_name: &config.bot.name,
         born: config.bot.born,
@@ -271,7 +273,11 @@ pub async fn take_turn_full(
             events.push(event);
         }
     } else {
-        let history = stamped(memory.recent_turns(config.memory.history_turns)?, &now);
+        let history = stamped(
+            memory.recent_turns(config.memory.history_turns)?,
+            &now,
+            hours::for_config(config),
+        );
         let facts = memory.facts(config.memory.max_facts)?;
         let entries = memory.latest_summaries(journal::LOOKBACK)?;
         let recall = journal::recall(&entries, now.to_utc());
@@ -286,7 +292,11 @@ pub async fn take_turn_full(
             && memory.turn_count()? == 0
             && memory.cleared_at()?.is_none();
         // The clock comes first: every brain knows the time without a tool.
-        let mut day = vec![clock::now_note(&now, clock::zone_name().as_deref())];
+        let mut day = vec![clock::now_note(
+            &now,
+            clock::zone_name().as_deref(),
+            hours::for_config(config),
+        )];
         day.extend(clock::place_note(&config.bot.location));
         day.push(alwaysbot_core::units::note(
             alwaysbot_core::units::for_config(config),
@@ -352,7 +362,10 @@ pub async fn take_turn_full(
         given = excerpts.to_vec();
         // The time of this message sits right next to it, so the brain
         // does not take the time from an earlier answer in the history.
-        let user = format!("{} {user_text}", clock::sent_mark(&now, &now));
+        let user = format!(
+            "{} {user_text}",
+            clock::sent_mark(&now, &now, hours::for_config(config))
+        );
         // What changes every message (the clock, matching notes) goes with
         // the message, so everything before it stays the same and a model
         // server can reuse its work on it (`prompt::turn_context`).
@@ -400,6 +413,7 @@ pub async fn take_turn_full(
                         held_cards.push(event);
                         continue;
                     }
+                    let event = timed(event, hours_now);
                     on_event(&event);
                     events.push(event);
                 }
@@ -409,7 +423,10 @@ pub async fn take_turn_full(
         alwaysbot_core::timing::mark("the brain finished its reply");
         let answered = result?.origin;
         for event in held_cards {
-            let event = checked_card(event, answered.tools_ran.as_deref());
+            let event = timed(
+                checked_card(event, answered.tools_ran.as_deref()),
+                hours_now,
+            );
             on_event(&event);
             events.push(event);
         }
@@ -421,7 +438,7 @@ pub async fn take_turn_full(
 
     let tools_ran = origin.as_ref().and_then(|origin| origin.tools_ran.clone());
     for event in parser.finish() {
-        let event = checked_card(event, tools_ran.as_deref());
+        let event = timed(checked_card(event, tools_ran.as_deref()), hours_now);
         on_event(&event);
         events.push(event);
     }
@@ -505,6 +522,16 @@ pub async fn take_turn_full(
     Ok(TurnOutcome { events, origin })
 }
 
+/// A card with its clock times written the user's way (`hours::Hours`), so
+/// a time card never switches between 15:40 and 3:40 PM with the model's
+/// wording. Other events pass as they are.
+fn timed(event: ReplyEvent, (hours, now): (Hours, (u32, u32))) -> ReplyEvent {
+    match event {
+        ReplyEvent::Card(card) => ReplyEvent::Card(card.in_hours(hours, now)),
+        other => other,
+    }
+}
+
 /// A card as it may be shown: a weather value that no tool looked up this
 /// turn is replaced by a "not available" card, so a model's guess never
 /// passes for a lookup. Other events pass as they are.
@@ -562,7 +589,11 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
     };
     // The units, but not the place they were worked out from.
     let day = [
-        clock::now_note(now, clock::zone_name().as_deref()),
+        clock::now_note(
+            now,
+            clock::zone_name().as_deref(),
+            hours::for_config(config),
+        ),
         alwaysbot_core::units::note(alwaysbot_core::units::for_config(config)),
     ];
     let mut system = system_prompt(&bot, &[], &Recall::default(), &day, None, &[]);
@@ -580,12 +611,12 @@ fn question_only(config: &Config, now: &DateTime<Local>, user: String) -> BrainR
 
 /// Puts the time each user message was sent in front of it. Only the request
 /// sees these marks; memory keeps the words as they were said.
-fn stamped(mut history: Vec<Turn>, now: &DateTime<Local>) -> Vec<Turn> {
+fn stamped(mut history: Vec<Turn>, now: &DateTime<Local>, hours: Hours) -> Vec<Turn> {
     for turn in &mut history {
         // A turn whose time could not be read has none to show.
         if turn.role == Role::User && turn.at.timestamp() != 0 {
             let at = turn.at.with_timezone(&Local);
-            turn.text = format!("{} {}", clock::sent_mark(&at, now), turn.text);
+            turn.text = format!("{} {}", clock::sent_mark(&at, now, hours), turn.text);
         }
     }
     history
@@ -1331,10 +1362,11 @@ mod tests {
                 },
             ],
             &now,
+            Hours::Twelve,
         );
         let expected = format!(
             "{} what time is it?",
-            clock::sent_mark(&three_minutes_ago, &now)
+            clock::sent_mark(&three_minutes_ago, &now, Hours::Twelve)
         );
         assert_eq!(history[0].text, expected);
         assert_eq!(history[1].text, "It is noon.");

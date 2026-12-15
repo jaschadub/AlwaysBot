@@ -90,6 +90,11 @@ pub struct BotConfig {
     /// choice from a newer build counts as automatic.
     #[serde(skip_serializing_if = "is_auto", deserialize_with = "any_units")]
     pub units: crate::units::UnitsChoice,
+    /// How clock times are written: `auto` (from this computer's clock,
+    /// region and time zone settings), `12h` or `24h`. Left out of the file
+    /// while automatic; a choice from a newer build counts as automatic.
+    #[serde(skip_serializing_if = "is_auto_clock", deserialize_with = "any_clock")]
+    pub clock: crate::hours::ClockChoice,
     /// What the pet looks like when it roams the screen: the folder name of
     /// a character pack (see `alwaysbot character list`).
     pub character: String,
@@ -193,6 +198,17 @@ fn any_units<'de, D: serde::Deserializer<'de>>(
     Ok(crate::units::UnitsChoice::parse(&text).unwrap_or_default())
 }
 
+fn any_clock<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<crate::hours::ClockChoice, D::Error> {
+    let text = String::deserialize(deserializer)?;
+    Ok(crate::hours::ClockChoice::parse(&text).unwrap_or_default())
+}
+
+fn is_auto_clock(value: &crate::hours::ClockChoice) -> bool {
+    *value == crate::hours::ClockChoice::Auto
+}
+
 fn is_auto(value: &crate::units::UnitsChoice) -> bool {
     *value == crate::units::UnitsChoice::Auto
 }
@@ -218,6 +234,7 @@ impl Default for BotConfig {
             easter_eggs: true,
             location: String::new(),
             units: crate::units::UnitsChoice::Auto,
+            clock: crate::hours::ClockChoice::Auto,
             character: crate::character::DEFAULT.to_string(),
             pet_activity: 3,
             pet_surprises: true,
@@ -1410,6 +1427,8 @@ impl Config {
         }
         config.brain.fill_commands();
         config.validate()?;
+        // Every time shown in this program follows the file's clock choice.
+        crate::hours::set_choice(config.bot.clock);
         let unknown = unknown.iter().map(|key| key.join(".")).collect();
         Ok((config, unknown))
     }
@@ -1920,6 +1939,25 @@ mod tests {
 
         let newer: Config = toml::from_str("[bot]\npet_size = \"enormous\"\n").unwrap();
         assert_eq!(newer.bot.pet_size, PetSize::Medium);
+    }
+
+    #[test]
+    fn the_clock_is_automatic_and_left_out_of_the_file_until_chosen() {
+        use crate::hours::ClockChoice;
+        let config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert_eq!(config.bot.clock, ClockChoice::Auto);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("clock"), "{text}");
+
+        let mut config = config;
+        config.bot.clock = ClockChoice::H24;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("clock = \"24h\""), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.bot.clock, ClockChoice::H24);
+
+        let newer: Config = toml::from_str("[bot]\nclock = \"sundial\"\n").unwrap();
+        assert_eq!(newer.bot.clock, ClockChoice::Auto);
     }
 
     #[test]

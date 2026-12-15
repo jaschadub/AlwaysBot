@@ -44,7 +44,8 @@
       show(state);
       // Always say what the look found, even when nothing changed, so the
       // button never seems to do nothing.
-      const at = new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+      // The time as Rust wrote it, so it follows the time format setting.
+      const at = state.last_check || "just now";
       report(
         state.waiting
           ? `Looked at ${at}: version ${state.waiting} is out.`

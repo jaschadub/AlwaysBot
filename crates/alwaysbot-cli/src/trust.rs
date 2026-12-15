@@ -174,10 +174,14 @@ pub fn backup(
 /// time like every other time AlwaysBot prints: "on 2026-12-11 at 09:30".
 fn made_on(created: &str) -> String {
     match chrono::DateTime::parse_from_rfc3339(created) {
-        Ok(at) => at
-            .with_timezone(&chrono::Local)
-            .format("on %Y-%m-%d at %H:%M")
-            .to_string(),
+        Ok(at) => {
+            let at = at.with_timezone(&chrono::Local);
+            format!(
+                "on {} at {}",
+                at.format("%Y-%m-%d"),
+                alwaysbot_core::hours::time(&at)
+            )
+        }
         Err(_) => "on an unknown day".to_string(),
     }
 }
@@ -262,7 +266,11 @@ mod tests {
         let local = at.with_timezone(&chrono::Local);
         assert_eq!(
             made_on("2026-12-11T23:30:00+00:00"),
-            local.format("on %Y-%m-%d at %H:%M").to_string()
+            format!(
+                "on {} at {}",
+                local.format("%Y-%m-%d"),
+                alwaysbot_core::hours::time(&local)
+            )
         );
         assert_eq!(made_on(""), "on an unknown day");
     }

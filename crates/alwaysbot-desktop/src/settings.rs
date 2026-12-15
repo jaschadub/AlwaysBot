@@ -12,6 +12,7 @@ use alwaysbot_core::config::{
 };
 use alwaysbot_core::dnd::QuietHours;
 use alwaysbot_core::endpoints::{self, AgentPreset, DirectTarget};
+use alwaysbot_core::hours::{self, ClockChoice};
 use alwaysbot_core::keys::{self, CloudProvider};
 use alwaysbot_core::look;
 use alwaysbot_core::paths::Paths;
@@ -31,6 +32,9 @@ pub struct Settings {
     /// Measurement units: `auto`, `metric`, `imperial` or `uk`.
     #[serde(default = "auto_units")]
     pub units: String,
+    /// How clock times are written: `auto`, `12h` or `24h`.
+    #[serde(default = "auto_clock")]
+    pub clock: String,
     /// Keep listening after a reply.
     pub follow_up: bool,
     /// How long it listens after a spoken reply, in seconds; 0 for not at
@@ -290,6 +294,17 @@ fn system() -> String {
 
 fn auto_units() -> String {
     UnitsChoice::Auto.as_str().to_string()
+}
+
+fn auto_clock() -> String {
+    ClockChoice::Auto.as_str().to_string()
+}
+
+/// What "Automatic" means here for the clock, for the settings window:
+/// such as "12-hour (3:40 PM), from this computer's time zone".
+pub fn automatic_clock() -> String {
+    let (hours, why) = hours::automatic();
+    format!("{}, {why}", hours.label())
 }
 
 /// What "Automatic" means here, for the settings window: such as "US
@@ -1065,6 +1080,7 @@ impl Settings {
             easter_eggs: config.bot.easter_eggs,
             location: config.bot.location.clone(),
             units: config.bot.units.as_str().to_string(),
+            clock: config.bot.clock.as_str().to_string(),
             follow_up: config.bot.follow_up,
             follow_up_seconds: config.voice.follow_up_seconds,
             brain: match (config.brain.kind, config.brain.direct_target()) {
@@ -1212,6 +1228,8 @@ impl Settings {
                 self.units.trim()
             )
         })?;
+        next.bot.clock = ClockChoice::parse(&self.clock)
+            .ok_or_else(|| format!("'{}' is not auto, 12h or 24h", self.clock.trim()))?;
         next.bot.follow_up = self.follow_up;
 
         self.apply_brain(&mut next.brain)?;
@@ -1877,6 +1895,7 @@ mod tests {
         settings.personality = "You are terse.".to_string();
         settings.location = " Lisbon, Portugal ".to_string();
         settings.units = "imperial".to_string();
+        settings.clock = "24h".to_string();
         settings.brain = "direct".to_string();
         settings.fallback = "claude-code".to_string();
         settings.cloud_fallback = "never".to_string();
@@ -1902,6 +1921,7 @@ mod tests {
         assert_eq!(config.bot.personality, "You are terse.");
         assert_eq!(config.bot.location, "Lisbon, Portugal");
         assert_eq!(config.bot.units, UnitsChoice::Imperial);
+        assert_eq!(config.bot.clock, ClockChoice::H24);
         assert_eq!(config.brain.kind, BrainKind::Direct);
         assert_eq!(config.brain.fallback, Some(BrainKind::ClaudeCode));
         assert_eq!(config.brain.cloud_fallback, CloudFallback::Never);
@@ -2022,6 +2042,7 @@ mod tests {
             |s| s.units = "furlongs".to_string(),
             "metric, imperial or uk",
         );
+        reject(|s| s.clock = "36h".to_string(), "auto, 12h or 24h");
         reject(|s| s.pet_activity = 0, "activity");
         reject(|s| s.pet_activity = 6, "activity");
         reject(

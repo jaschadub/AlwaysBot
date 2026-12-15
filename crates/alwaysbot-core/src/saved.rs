@@ -54,7 +54,7 @@ pub fn overview(
         );
         for fact in &facts {
             let _ = writeln!(out, "  {:>3}  {}", fact.id, fact.text);
-            let when = fact.at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+            let when = stamp(&fact.at.with_timezone(&Local));
             let how = fact.learned.as_ref().map(|learned| learned.words());
             let from = match (fact.source, how) {
                 (None, None) => "before sources were kept".to_string(),
@@ -71,7 +71,7 @@ pub fn overview(
             };
             let _ = writeln!(out, "       saved {when}, {from}");
             if let Some(edited) = fact.edited {
-                let edited = edited.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+                let edited = stamp(&edited.with_timezone(&Local));
                 let _ = writeln!(out, "       changed by you {edited}");
             }
             for vault in &writable {
@@ -94,7 +94,7 @@ pub fn overview(
         config.history_turns
     );
     if let Some(at) = memory.cleared_at()? {
-        let at = at.with_timezone(&Local).format("%Y-%m-%d %H:%M");
+        let at = stamp(&at.with_timezone(&Local));
         let _ = writeln!(out, "  Last cleared with /clear at {at}.");
     }
 
@@ -132,6 +132,11 @@ pub fn overview(
          conversation, `memory wipe --yes` erases everything in {memory_file}."
     );
     Ok(out)
+}
+
+/// A day and time, such as "2026-12-15 3:40 PM" (see [`crate::hours`]).
+fn stamp(at: &chrono::DateTime<Local>) -> String {
+    format!("{} {}", at.format("%Y-%m-%d"), crate::hours::time(at))
 }
 
 #[cfg(test)]

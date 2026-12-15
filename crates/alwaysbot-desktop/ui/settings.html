@@ -765,6 +765,16 @@
             Automatic goes by the country in "Where you are" (write it with the city, such as
             "London, UK"), else this computer's region and time zone. Nothing is looked up online.
           </p>
+          <label for="clock">Time format</label>
+          <select id="clock">
+            <option value="auto">Automatic</option>
+            <option value="12h">12-hour (3:40 PM)</option>
+            <option value="24h">24-hour (15:40)</option>
+          </select>
+          <p class="hint" id="clock_hint">
+            Used for every time the bot shows or says: cards, chat, reminders and the brief.
+            Automatic follows this computer's clock, region and time zone settings.
+          </p>
         </fieldset>
         <fieldset id="backup_box">
           <legend>Backup</legend>

@@ -265,6 +265,16 @@ impl Card {
         }
     }
 
+    /// The card with its clock times written the `hours` way, whatever way
+    /// the model wrote them. `now` (hour, minute) settles a bare "3:40" on
+    /// a clock card, which shows the time.
+    pub fn in_hours(mut self, hours: crate::hours::Hours, now: (u32, u32)) -> Card {
+        let near = (self.icon == CardIcon::Clock).then_some(now);
+        self.big = plain(&crate::hours::rewrite(&self.big, hours, near), MAX_BIG);
+        self.small = plain(&crate::hours::rewrite(&self.small, hours, None), MAX_SMALL);
+        self
+    }
+
     /// The card on one line, for the terminal and the chat log.
     pub fn line(&self) -> String {
         if self.small.is_empty() {
@@ -372,6 +382,30 @@ mod tests {
             Card::parse("info | A | b | c").unwrap().small,
             "b | c".to_string()
         );
+    }
+
+    #[test]
+    fn times_on_a_card_follow_the_clock_setting() {
+        use crate::hours::Hours;
+        let card = Card::parse("clock | 15:40 | in Lisbon").unwrap();
+        assert_eq!(
+            card.clone().in_hours(Hours::Twelve, (15, 40)).big,
+            "3:40 PM"
+        );
+        assert_eq!(card.in_hours(Hours::TwentyFour, (15, 40)).big, "15:40");
+        let bare = Card::parse("clock | 3:40 | right now").unwrap();
+        assert_eq!(
+            bare.clone().in_hours(Hours::TwentyFour, (15, 39)).big,
+            "15:40"
+        );
+        assert_eq!(bare.in_hours(Hours::Twelve, (15, 39)).big, "3:40 PM");
+        let event = Card::parse("calendar | Tue | Dentist at 9:30 am").unwrap();
+        assert_eq!(
+            event.in_hours(Hours::TwentyFour, (15, 0)).small,
+            "Dentist at 09:30"
+        );
+        let score = Card::parse("info | 3:40 | a guess").unwrap();
+        assert_eq!(score.in_hours(Hours::TwentyFour, (15, 39)).big, "3:40");
     }
 
     #[test]

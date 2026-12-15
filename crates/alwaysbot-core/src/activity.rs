@@ -342,9 +342,9 @@ impl Record {
         let at = self.at.with_timezone(&Local);
         let today = Local::now().date_naive() == at.date_naive();
         let when = if today {
-            at.format("%H:%M").to_string()
+            crate::hours::time(&at)
         } else {
-            at.format("%Y-%m-%d %H:%M").to_string()
+            format!("{} {}", at.format("%Y-%m-%d"), crate::hours::time(&at))
         };
         let entry = &self.entry;
         let mut text = format!("{when}  {:<11} {}", entry.kind.label(), entry.what);

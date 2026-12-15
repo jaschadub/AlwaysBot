@@ -86,7 +86,7 @@ fn answer(
         }
         Chore::MuteUntil(until) => switch(
             DndSwitch::on(Some(until.with_timezone(&chrono::Utc))),
-            format!("Okay, quiet until {}.", until.format("%-I:%M %p")),
+            format!("Okay, quiet until {}.", alwaysbot_core::hours::time(&until)),
         ),
         Chore::Mute => switch(
             DndSwitch::on(None),
