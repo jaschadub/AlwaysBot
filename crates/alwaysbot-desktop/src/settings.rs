@@ -77,6 +77,8 @@ pub struct Settings {
     /// conversation).
     #[serde(default)]
     pub claude_code_folder: String,
+    #[serde(default)]
+    pub opencode_model: String,
     /// Text-only chat: no microphone and no spoken replies.
     #[serde(default)]
     pub text_only: bool,
@@ -402,6 +404,7 @@ pub struct Choices {
     pub claude_code_models: Vec<Choice>,
     pub codex_models: Vec<Choice>,
     pub cursor_models: Vec<Choice>,
+    pub opencode_models: Vec<Choice>,
     pub voice_engines: Vec<&'static str>,
     pub personas: Vec<PersonaChoice>,
     /// Voices of the speech server.
@@ -955,6 +958,7 @@ impl Choices {
             claude_code_models: model_choices(BrainKind::ClaudeCode),
             codex_models: model_choices(BrainKind::Codex),
             cursor_models: model_choices(BrainKind::Cursor),
+            opencode_models: model_choices(BrainKind::OpenCode),
             voice_engines: VoiceEngine::ALL.iter().map(|e| e.as_str()).collect(),
             personas: Persona::ALL
                 .iter()
@@ -1096,6 +1100,7 @@ impl Settings {
                 .as_ref()
                 .map(|folder| folder.to_string_lossy().into_owned())
                 .unwrap_or_default(),
+            opencode_model: config.brain.model(BrainKind::OpenCode).to_string(),
             voice_engine: config.voice.engine.as_str().to_string(),
             voice_name: config.voice.server.voice.clone(),
             piper_voice: config
@@ -1256,6 +1261,7 @@ impl Settings {
             (BrainKind::ClaudeCode, &self.claude_code_model),
             (BrainKind::Codex, &self.codex_model),
             (BrainKind::Cursor, &self.cursor_model),
+            (BrainKind::OpenCode, &self.opencode_model),
         ] {
             next.brain
                 .set_model(kind, model)
@@ -2152,6 +2158,7 @@ mod tests {
         assert_eq!(choices.claude_code_models[0].value, "haiku");
         assert!(choices.codex_models.iter().any(|m| m.value.is_empty()));
         assert!(choices.cursor_models.iter().any(|m| m.value.is_empty()));
+        assert!(choices.opencode_models.iter().any(|m| m.value.is_empty()));
         assert!(choices.voice_engines.contains(&"auto"));
         assert!(choices.personas.iter().any(|p| p.name == "grumpy"));
         assert!(!choices.voices_from_server);

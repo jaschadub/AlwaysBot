@@ -214,7 +214,10 @@ The desktop app notices when music or a video plays:
 
 It asks your media players whether they are playing (MPRIS, as your
 desktop's media keys do), and guesses music or video from the player and
-the site or file. Song titles and artists are shown in the now-playing line
+the site or file. Image viewers (some, such as Gwenview, act like a player
+for their slideshows) and pictures never count, and a player it does not
+know counts only when it names an artist or album or the length of what it
+plays. Song titles and artists are shown in the now-playing line
 only; they are not saved or sent to the brain unless you turn on "Tell the
 brain what's playing". No sound is recorded.
 

@@ -94,8 +94,8 @@ Put a key in the Symbiont project's `.env` (`alwaysbot symbiont path`), for
 example `BRAVE_API_KEY=...`. It never reaches the model.
 
 With `agent`, Claude Code gets only the question and may use only its web
-search and fetch tools. Codex and Cursor cannot be limited that way, so
-they are not offered.
+search and fetch tools. Codex, Cursor and opencode cannot be limited that
+way, so they are not offered.
 
 **SearXNG** needs no account. With Docker (or Podman):
 

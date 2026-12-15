@@ -206,7 +206,7 @@ libraries on every start and mean nothing is wrong.
 
 ## "I can't check current news from here"
 
-With Claude Code, Codex or Cursor as the brain, the bot searches the web
+With Claude Code, Codex, Cursor or opencode as the brain, the bot searches the web
 only when the agent's own settings allow it. Run `alwaysbot doctor`: under
 the brain it says which folder the agent starts in and whether web search
 is allowed.
@@ -224,6 +224,10 @@ is allowed.
 - **Codex** searches by default; check that `~/.codex/config.toml` does
   not set `web_search = "disabled"`.
 - **Cursor:** allow web search in its own settings.
+- **opencode:** turn on its `websearch` tool (`OPENCODE_ENABLE_EXA=1`),
+  and check that `permission` in `~/.config/opencode/opencode.json` does
+  not set `websearch` or `webfetch` to `"ask"` or `"deny"`. A tool set to
+  `"ask"` is refused, and the bot says which one it wanted.
 
 Anything else you allowed the agent, such as commands or file edits, the
 bot can do as well. See

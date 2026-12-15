@@ -145,8 +145,8 @@ pub fn use_provider(
         if !crate::doctor::installed(&program) {
             bail!(
                 "`{program}` is not installed. The agent provider uses Claude Code; install \
-                 it and sign in, or pick another provider. Codex and Cursor are left out: \
-                 they cannot be started with only their web tools"
+                 it and sign in, or pick another provider. Codex, Cursor and opencode are left \
+                 out: they cannot be started with only their web tools"
             );
         }
     }

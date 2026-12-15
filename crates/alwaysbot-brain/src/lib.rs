@@ -7,7 +7,7 @@
 //!   under the user's policies.
 //! * [`DirectBrain`]: any OpenAI-compatible endpoint, local or cloud.
 //! * [`CliAgentBrain`]: a coding agent's command line (Claude Code, Codex,
-//!   Cursor).
+//!   Cursor, opencode).
 
 mod agent_stream;
 pub mod approvals;
@@ -356,10 +356,11 @@ pub fn describe(config: &BrainConfig, kind: BrainKind) -> String {
              in Symbiont's own settings and AlwaysBot does not know its name, so say \
              that you run through Symbiont and that its model is set there."
         ),
-        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
+        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor | BrainKind::OpenCode => {
             let agent = match kind {
                 BrainKind::ClaudeCode => "Claude Code",
                 BrainKind::Codex => "Codex",
+                BrainKind::OpenCode => "opencode",
                 _ => "Cursor",
             };
             let model = config.model(kind);
@@ -410,6 +411,7 @@ pub fn abilities(kind: BrainKind) -> String {
         BrainKind::ClaudeCode => "Claude Code",
         BrainKind::Codex => "Codex",
         BrainKind::Cursor => "Cursor",
+        BrainKind::OpenCode => "opencode",
         BrainKind::Symbiont => {
             return alwaysbot_core::paths::Paths::discover()
                 .map(|paths| web_abilities(&paths.symbiont()))
@@ -537,7 +539,7 @@ fn build_backend(config: &BrainConfig, kind: BrainKind) -> Box<dyn Brain> {
             .with_activity(Paths::discover().ok()),
         ),
         BrainKind::Direct => Box::new(DirectBrain::new(&config.direct, timeout).plain_model()),
-        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => {
+        BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor | BrainKind::OpenCode => {
             let agent = config.cli_agent(kind).expect("cli brain kind");
             let keeps = kind == BrainKind::ClaudeCode && agent.keep_session;
             Box::new(

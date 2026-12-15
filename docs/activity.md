@@ -56,7 +56,7 @@ The permissions read like this:
 | you allowed once / you said no | your answer on the ask-first card, typed, spoken or `alwaysbot approvals` |
 | standing answer: always / never | an earlier "always" or "never" for that tool |
 | no answer, which counts as no | nobody answered in time |
-| the coding agent's own permissions | Claude Code, Codex or Cursor acting under its own settings, which AlwaysBot does not set |
+| the coding agent's own permissions | Claude Code, Codex, Cursor or opencode acting under its own settings, which AlwaysBot does not set |
 | no permission needed (local) | nothing left this computer |
 | you asked for it | you dropped the file, asked for the reminder, asked about your notifications or asked for the download yourself |
 | your setting: … | a choice in your settings, such as the brain or a connected notes folder |

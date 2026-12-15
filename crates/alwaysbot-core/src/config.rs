@@ -261,15 +261,28 @@ pub enum BrainKind {
     Codex,
     /// The Cursor agent command line.
     Cursor,
+    /// The opencode command line, with whichever provider or local model
+    /// it is set up for.
+    #[serde(rename = "opencode")]
+    OpenCode,
 }
 
 impl BrainKind {
-    pub const ALL: [BrainKind; 5] = [
+    pub const ALL: [BrainKind; 6] = [
         BrainKind::Symbiont,
         BrainKind::Direct,
         BrainKind::ClaudeCode,
         BrainKind::Codex,
         BrainKind::Cursor,
+        BrainKind::OpenCode,
+    ];
+
+    /// The coding agents, in the order they are offered.
+    pub const CLI_AGENTS: [BrainKind; 4] = [
+        BrainKind::ClaudeCode,
+        BrainKind::Codex,
+        BrainKind::Cursor,
+        BrainKind::OpenCode,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -279,6 +292,7 @@ impl BrainKind {
             BrainKind::ClaudeCode => "claude-code",
             BrainKind::Codex => "codex",
             BrainKind::Cursor => "cursor",
+            BrainKind::OpenCode => "opencode",
         }
     }
 
@@ -300,6 +314,7 @@ impl BrainKind {
             BrainKind::ClaudeCode => &CLAUDE_CODE_MODELS,
             BrainKind::Codex => &CODEX_MODELS,
             BrainKind::Cursor => &CURSOR_MODELS,
+            BrainKind::OpenCode => &OPENCODE_MODELS,
             BrainKind::Symbiont | BrainKind::Direct => &[],
         }
     }
@@ -307,7 +322,7 @@ impl BrainKind {
     pub fn is_cli_agent(self) -> bool {
         matches!(
             self,
-            BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor
+            BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor | BrainKind::OpenCode
         )
     }
 }
@@ -354,6 +369,7 @@ pub struct BrainConfig {
     pub claude_code: CliAgentConfig,
     pub codex: CliAgentConfig,
     pub cursor: CliAgentConfig,
+    pub opencode: CliAgentConfig,
 }
 
 impl Default for BrainConfig {
@@ -372,6 +388,7 @@ impl Default for BrainConfig {
             claude_code: CliAgentConfig::claude_code(),
             codex: CliAgentConfig::codex(),
             cursor: CliAgentConfig::cursor(),
+            opencode: CliAgentConfig::opencode(),
         }
     }
 }
@@ -391,10 +408,11 @@ impl BrainConfig {
                 DirectTarget::MyServer => self.server.reach(),
                 DirectTarget::Model => self.local_reach(),
             },
-            BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor => self
-                .cli_agent(kind)
-                .and_then(|agent| agent.reach)
-                .unwrap_or(Reach::Cloud),
+            BrainKind::ClaudeCode | BrainKind::Codex | BrainKind::Cursor | BrainKind::OpenCode => {
+                self.cli_agent(kind)
+                    .and_then(|agent| agent.reach)
+                    .unwrap_or(Reach::Cloud)
+            }
         }
     }
 
@@ -448,6 +466,7 @@ impl BrainConfig {
             BrainKind::ClaudeCode => Some(&self.claude_code),
             BrainKind::Codex => Some(&self.codex),
             BrainKind::Cursor => Some(&self.cursor),
+            BrainKind::OpenCode => Some(&self.opencode),
             BrainKind::Symbiont | BrainKind::Direct => None,
         }
     }
@@ -480,6 +499,7 @@ impl BrainConfig {
             BrainKind::ClaudeCode => Some(&mut self.claude_code),
             BrainKind::Codex => Some(&mut self.codex),
             BrainKind::Cursor => Some(&mut self.cursor),
+            BrainKind::OpenCode => Some(&mut self.opencode),
             BrainKind::Symbiont | BrainKind::Direct => None,
         }
     }
@@ -500,6 +520,7 @@ impl BrainConfig {
     pub fn set_model(&mut self, kind: BrainKind, name: &str) -> Result<(), ConfigError> {
         let name = name.trim();
         validate_model(name)?;
+        validate_agent_model(kind, name)?;
         if self.model(kind) == name {
             return Ok(());
         }
@@ -591,6 +612,18 @@ pub fn validate_model(name: &str) -> Result<(), ConfigError> {
              not starting with -"
         )))
     }
+}
+
+/// Checks what a particular coding agent needs of a model name, after
+/// [`validate_model`]: opencode names every model `provider/model`.
+pub fn validate_agent_model(kind: BrainKind, name: &str) -> Result<(), ConfigError> {
+    if kind == BrainKind::OpenCode && !name.is_empty() && !name.contains('/') {
+        return Err(ConfigError::Invalid(format!(
+            "opencode names models as provider/model, such as ollama/{name}; \
+             `opencode models` lists the ones it knows"
+        )));
+    }
+    Ok(())
 }
 
 /// How to reach the bot's agent in a local Symbiont runtime (`symbi up`).
@@ -776,6 +809,11 @@ const CODEX_MODELS: [AgentModel; 3] = [
 /// Cursor's models depend on the plan, so only its own choice is offered.
 const CURSOR_MODELS: [AgentModel; 1] = [model("", "Cursor's own default")];
 
+/// opencode's models are whatever providers the user set up, named
+/// `provider/model` (`opencode models` lists them), so only its own choice
+/// is offered.
+const OPENCODE_MODELS: [AgentModel; 1] = [model("", "opencode's own default")];
+
 /// Claude Code's earlier default commands: before it replaced Claude
 /// Code's own instructions, and before it streamed. Files that still hold
 /// one get the current one.
@@ -847,6 +885,21 @@ impl CliAgentConfig {
         Self::from_args(
             &["cursor-agent", "-p", "{prompt}", "--output-format", "text"],
             BrainKind::Cursor.default_model(),
+        )
+    }
+
+    pub fn opencode() -> Self {
+        Self::from_args(
+            &[
+                "opencode", "run",
+                // One JSON event per line: the reply, the tools it used and
+                // the ones its settings refused.
+                "--format", "json", "--model", "{model}",
+                // Everything after this is the message, even when it starts
+                // with a dash.
+                "--", "{prompt}",
+            ],
+            BrainKind::OpenCode.default_model(),
         )
     }
 }
@@ -1440,7 +1493,7 @@ impl Config {
                 agent.preset
             )));
         }
-        for kind in [BrainKind::ClaudeCode, BrainKind::Codex, BrainKind::Cursor] {
+        for kind in BrainKind::CLI_AGENTS {
             let agent = self.brain.cli_agent(kind).expect("cli brain kind");
             if agent.command.is_empty() {
                 return Err(ConfigError::Invalid(format!(
@@ -1448,12 +1501,14 @@ impl Config {
                     kind.as_str()
                 )));
             }
-            validate_model(self.brain.model(kind)).map_err(|e| {
-                ConfigError::Invalid(format!(
-                    "brain.{}.model: {e}",
-                    kind.as_str().replace('-', "_")
-                ))
-            })?;
+            validate_model(self.brain.model(kind))
+                .and_then(|()| validate_agent_model(kind, self.brain.model(kind)))
+                .map_err(|e| {
+                    ConfigError::Invalid(format!(
+                        "brain.{}.model: {e}",
+                        kind.as_str().replace('-', "_")
+                    ))
+                })?;
         }
         if !(10..=600).contains(&self.brain.symbiont.ask_seconds) {
             return Err(ConfigError::Invalid(
@@ -1561,11 +1616,33 @@ mod tests {
     }
 
     #[test]
+    fn opencode_models_name_their_provider() {
+        let mut brain = BrainConfig::default();
+        brain
+            .set_model(BrainKind::OpenCode, "ollama/qwen3:8b")
+            .unwrap();
+        assert_eq!(brain.model(BrainKind::OpenCode), "ollama/qwen3:8b");
+        let error = brain
+            .set_model(BrainKind::OpenCode, "qwen3:8b")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("provider/model"), "{error}");
+        // Back to opencode's own choice.
+        brain.set_model(BrainKind::OpenCode, "").unwrap();
+        assert_eq!(brain.model(BrainKind::OpenCode), "");
+        assert_eq!(
+            "opencode".parse::<BrainKind>().unwrap(),
+            BrainKind::OpenCode
+        );
+    }
+
+    #[test]
     fn coding_agents_get_a_model() {
         let brain = BrainConfig::default();
         assert_eq!(brain.model(BrainKind::ClaudeCode), "haiku");
         assert_eq!(brain.model(BrainKind::Codex), "");
         assert_eq!(brain.model(BrainKind::Cursor), "");
+        assert_eq!(brain.model(BrainKind::OpenCode), "");
         assert_eq!(brain.model(BrainKind::Direct), "");
         for kind in BrainKind::ALL.into_iter().filter(|k| k.is_cli_agent()) {
             let models = kind.suggested_models();
@@ -1683,7 +1760,7 @@ mod tests {
         let mut brain = BrainConfig::default();
         assert_eq!(brain.reach(BrainKind::Symbiont), Reach::ThisComputer);
         assert_eq!(brain.reach(BrainKind::Direct), Reach::ThisComputer);
-        for kind in [BrainKind::ClaudeCode, BrainKind::Codex, BrainKind::Cursor] {
+        for kind in BrainKind::CLI_AGENTS {
             assert_eq!(brain.reach(kind), Reach::Cloud);
         }
         brain.direct.base_url = "http://192.168.1.9:11434/v1".to_string();

@@ -73,6 +73,9 @@ fn agent_label(kind: BrainKind) -> &'static str {
         BrainKind::ClaudeCode => "Claude Code (uses your Claude Code sign-in; not local)",
         BrainKind::Codex => "Codex (uses your Codex sign-in; not local)",
         BrainKind::Cursor => "Cursor (uses your Cursor sign-in; not local)",
+        BrainKind::OpenCode => {
+            "opencode (uses the providers you set up in opencode; local only with a local model)"
+        }
         BrainKind::Symbiont | BrainKind::Direct => "",
     }
 }

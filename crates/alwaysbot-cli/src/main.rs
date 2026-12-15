@@ -132,7 +132,7 @@ enum Command {
         /// How the bot should behave, in your own words
         #[arg(long)]
         personality: Option<String>,
-        /// symbiont, direct, claude-code, codex or cursor
+        /// symbiont, direct, claude-code, codex, cursor or opencode
         #[arg(long)]
         brain: Option<BrainKind>,
     },
@@ -505,7 +505,7 @@ enum BrainAction {
     /// Show the main and fallback brain
     Show,
     /// Choose the main brain: symbiont, direct, claude-code, codex, cursor,
-    /// or a personal agent: openclaw or hermes
+    /// opencode, or a personal agent: openclaw or hermes
     Set {
         kind: BrainChoice,
         /// For openclaw: the agent to ask, such as main (sent as openclaw/main)
@@ -575,7 +575,7 @@ impl std::str::FromStr for BrainChoice {
         s.parse().map(BrainChoice::Agent).map_err(|_| {
             format!(
                 "unknown brain '{s}', expected one of: symbiont, direct, claude-code, \
-                     codex, cursor, openclaw, hermes"
+                     codex, cursor, opencode, openclaw, hermes"
             )
         })
     }
@@ -1512,7 +1512,7 @@ async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result
             let kind = brain.unwrap_or(config.brain.kind);
             if !kind.is_cli_agent() {
                 bail!(
-                    "{} is not a coding agent; name one with --brain claude-code, codex or cursor{}",
+                    "{} is not a coding agent; name one with --brain claude-code, codex, cursor or opencode{}",
                     kind.as_str(),
                     if kind == BrainKind::Direct {
                         ", or set brain.direct.model in the configuration file"
