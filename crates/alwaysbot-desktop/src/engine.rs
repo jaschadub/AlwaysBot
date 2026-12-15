@@ -1678,13 +1678,16 @@ pub struct Mind<'a> {
 }
 
 /// Runs until [`Command::Quit`], [`Command::Reload`] or until every sender
-/// is gone, then saves a summary of the chat.
+/// is gone, then saves a summary of the chat. `hint` is a one-time word
+/// about voice (`voicehint`), shown once the page is ready for it.
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     paths: &Paths,
     config: &Config,
     Mind { brain, gate }: Mind<'_>,
     memory: &Memory,
     mut voice: Option<VoiceLink>,
+    mut hint: Option<crate::voicehint::VoiceHint>,
     commands: &mut UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
 ) -> Ended {
@@ -1983,6 +1986,11 @@ pub async fn run(
             _ = ticker.tick() => {
                 presence.tick();
                 let now = presence.ticks();
+                // The page asks for the face once it listens; this is for a
+                // page that was already open, after a restart of the engine.
+                if now >= HINT_AFTER_TICKS && turn.is_none() && hearing.is_none() {
+                    show_hint(paths, hint.take(), &mut emit);
+                }
                 if let (Some(gate), true, None) = (gate, turn.is_some(), polling.as_ref()) {
                     if now >= next_poll {
                         polling = Some(Box::pin(gate.held()));
@@ -2686,6 +2694,9 @@ pub async fn run(
                 }
                 Some(Command::Refresh) => {
                     shown = None;
+                    if turn.is_none() && hearing.is_none() {
+                        show_hint(paths, hint.take(), &mut emit);
+                    }
                     for envelope in &carried {
                         emit(Update::Chat(envelope.event(true)));
                     }
@@ -3245,6 +3256,23 @@ pub async fn run(
 
 /// Shows the notes that were not shown at the last start and remembers
 /// these as the ones shown.
+/// How long after the engine starts a voice hint waits for the page to
+/// ask for the face before it is shown anyway.
+const HINT_AFTER_TICKS: u64 = 3 * TICKS_PER_SECOND;
+
+/// Shows a one-time voice hint in the bubble and the chat, never spoken,
+/// and remembers that it was shown.
+fn show_hint(
+    paths: &Paths,
+    hint: Option<crate::voicehint::VoiceHint>,
+    emit: &mut impl FnMut(Update),
+) {
+    let Some(hint) = hint else { return };
+    emit(Update::Chat(ChatEvent::Shown { text: hint.text }));
+    emit(Update::Chat(ChatEvent::Done));
+    crate::voicehint::mark_shown(paths, hint.key);
+}
+
 fn show_new_notes(notes: Vec<String>, shown: &mut Vec<String>, emit: &mut impl FnMut(Update)) {
     for note in notes.iter().filter(|note| !shown.contains(note)) {
         emit(Update::Chat(ChatEvent::Note { text: note.clone() }));
@@ -3297,10 +3325,15 @@ pub fn run_blocking(
         let brain = alwaysbot_brain::build(&config.brain);
         let gate = alwaysbot_brain::gatekeeper(&config.brain);
         // Voice joins in by itself once everything it needs is in place.
-        let voice = if with_voice && !config.voice.text_only && VoiceLink::ready(&paths, &config) {
+        let wants_voice = with_voice && !config.voice.text_only;
+        let mut voice_state = crate::voicehint::Voice::Off;
+        let voice = if wants_voice && VoiceLink::ready(&paths, &config) {
             match VoiceLink::open(&paths, &config) {
                 Ok(link) => {
                     show_new_notes(link.notes().to_vec(), &mut shown_notes, &mut emit);
+                    voice_state = crate::voicehint::Voice::On {
+                        hands_free: link.hands_free(),
+                    };
                     Some(link)
                 }
                 Err(e) => {
@@ -3309,13 +3342,19 @@ pub fn run_blocking(
                         &mut shown_notes,
                         &mut emit,
                     );
+                    voice_state = crate::voicehint::Voice::Failed;
                     None
                 }
             }
         } else {
             shown_notes.clear();
+            if wants_voice {
+                voice_state = crate::voicehint::Voice::CannotHear;
+            }
             None
         };
+        // Saying the bot's name does nothing without a wake word; say so once.
+        let hint = crate::voicehint::wanted(&paths, &config, voice_state);
         let ended = runtime.block_on(run(
             &paths,
             &config,
@@ -3325,6 +3364,7 @@ pub fn run_blocking(
             },
             &memory,
             voice,
+            hint,
             &mut commands,
             &mut emit,
         ));
@@ -3510,6 +3550,7 @@ mod tests {
             Mind { brain, gate },
             &bench.memory,
             voice,
+            None,
             &mut commands,
             |update| updates.push(update),
         );
@@ -3576,6 +3617,7 @@ mod tests {
             Mind { brain, gate: None },
             &bench.memory,
             voice,
+            None,
             &mut commands,
             |update| {
                 if let Update::Face(view) = &update {
@@ -5511,6 +5553,61 @@ mod tests {
         assert!(faces.iter().any(|f| f.dnd.is_some()));
         assert!(faces.last().unwrap().dnd.is_none());
         assert!(!dnd::DndSwitch::load(&bench.paths.dnd()).on);
+    }
+
+    #[tokio::test]
+    async fn a_missing_wake_word_is_said_once_when_the_page_asks() {
+        let bench = bench();
+        let hint = crate::voicehint::wanted(
+            &bench.paths,
+            &bench.config,
+            crate::voicehint::Voice::On { hands_free: false },
+        );
+        let text = hint.clone().unwrap().text;
+        let (send, mut commands) = unbounded_channel();
+        let mut updates = Vec::new();
+        let engine = run(
+            &bench.paths,
+            &bench.config,
+            Mind {
+                brain: &Stuck,
+                gate: None,
+            },
+            &bench.memory,
+            None,
+            hint,
+            &mut commands,
+            |update| updates.push(update),
+        );
+        let script = async move {
+            send.send(Command::Refresh).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Refresh).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        tokio::join!(engine, script);
+        let chat = chat(&updates);
+        let shown: Vec<_> = chat
+            .iter()
+            .filter(|event| matches!(event, ChatEvent::Shown { .. }))
+            .collect();
+        assert_eq!(shown, vec![&ChatEvent::Shown { text }]);
+        assert!(done_follows_shown(&chat));
+        // Never again, also after a restart.
+        assert_eq!(
+            crate::voicehint::wanted(
+                &bench.paths,
+                &bench.config,
+                crate::voicehint::Voice::On { hands_free: false },
+            ),
+            None
+        );
+    }
+
+    fn done_follows_shown(chat: &[ChatEvent]) -> bool {
+        chat.iter()
+            .position(|event| matches!(event, ChatEvent::Shown { .. }))
+            .is_some_and(|at| chat.get(at + 1) == Some(&ChatEvent::Done))
     }
 
     #[tokio::test]

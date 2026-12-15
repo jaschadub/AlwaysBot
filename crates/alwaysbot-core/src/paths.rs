@@ -46,6 +46,12 @@ impl Paths {
         self.home.join("mic.json")
     }
 
+    /// The one-time hints already shown, one name per line, so each is
+    /// shown once and never again.
+    pub fn hints_shown(&self) -> PathBuf {
+        self.home.join("hints-shown")
+    }
+
     /// The wake word built by `alwaysbot wake train`.
     pub fn wake_model(&self, config: &Config) -> PathBuf {
         config
