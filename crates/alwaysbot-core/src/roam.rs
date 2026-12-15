@@ -728,6 +728,11 @@ pub struct PetView {
     /// showing the pet should cover it until the stunt is over.
     #[serde(skip)]
     pub stage: Option<Rect>,
+    /// Off its feet or in the middle of a stunt: falling, floating down,
+    /// thrown, on its rope, riding a big stunt, or with a visitor. The
+    /// page holds a chat it is asked to open until this is over, since the
+    /// window has no room for it meanwhile and the chat would ride along.
+    pub aloft: bool,
 }
 
 impl PetView {
@@ -1288,6 +1293,12 @@ impl Pet {
                 _ => self.big_tilt(),
             },
         };
+        let stage = rope
+            .map(|rope| rope.stage)
+            .or(self
+                .stage
+                .filter(|_| matches!(self.act, Act::Parachute | Act::Slide) || self.act.big()))
+            .or(self.big_stage());
         PetView {
             x: self.x.round() as i32,
             y: self.y.round() as i32,
@@ -1351,12 +1362,12 @@ impl Pet {
             touch: self.touch.map(|(name, _)| name),
             parked: self.parked.map(Parked::name),
             size: self.size,
-            stage: rope
-                .map(|rope| rope.stage)
-                .or(self
-                    .stage
-                    .filter(|_| matches!(self.act, Act::Parachute | Act::Slide) || self.act.big()))
-                .or(self.big_stage()),
+            aloft: stage.is_some()
+                || matches!(self.act, Act::Fall | Act::Parachute)
+                || self.act.on_the_rope()
+                || self.act.thrown()
+                || self.act.big(),
+            stage,
         }
     }
 
@@ -3674,6 +3685,47 @@ mod tests {
                 .iter()
                 .all(|v| v.act != "parachute"));
         }
+    }
+
+    #[test]
+    fn off_its_feet_it_is_aloft_until_it_lands_and_a_chat_does_not_stop_the_float() {
+        let scene = screen(vec![]);
+        // Dropped or thrown, it is aloft all the way down and not once down.
+        for seed in 1..=20 {
+            let mut pet = carried_to(&scene, seed, 900.0, 150.0);
+            pet.let_go(if seed % 2 == 0 { 600.0 } else { 0.0 }, 0.0);
+            let views = until_down(&mut pet, &scene);
+            let (landed, flight) = views.split_last().unwrap();
+            assert!(
+                flight.iter().all(|v| v.aloft),
+                "{:?}",
+                flight.iter().find(|v| !v.aloft)
+            );
+            assert!(!landed.aloft, "{}", landed.act);
+        }
+        // The chat asked for halfway down waits: the pet floats on to the
+        // floor under its parachute, then stands to listen.
+        let floating = (1..=60).find_map(|seed| {
+            let mut pet = carried_to(&scene, seed, 900.0, 150.0);
+            pet.drop_down();
+            let view = run(&mut pet, &scene, Mind::Free, 2 * STEPS_PER_SECOND);
+            (view.act == "parachute").then_some(pet)
+        });
+        let mut pet = floating.expect("a parachute in 60 tries");
+        let mut acts = Vec::new();
+        for _ in 0..(20 * STEPS_PER_SECOND) {
+            let view = pet.step(&scene, Mind::Attending);
+            acts.push(view.act);
+            if !view.aloft {
+                assert_eq!(view.y, 1080, "on the floor");
+                break;
+            }
+        }
+        assert!(
+            acts[..acts.len() - 1].iter().all(|a| *a == "parachute"),
+            "{acts:?}"
+        );
+        assert!(!run(&mut pet, &scene, Mind::Attending, STEPS_PER_SECOND).aloft);
     }
 
     #[test]

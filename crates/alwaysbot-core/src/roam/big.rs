@@ -1590,6 +1590,51 @@ mod tests {
     }
 
     #[test]
+    fn every_big_stunt_is_aloft_until_it_is_over() {
+        let stunts = [
+            ("stairs", steps_scene(), 150.0, 5),
+            ("cannon", screen(vec![]), 300.0, 9),
+            ("zipline", zip_scene(), 400.0, 11),
+            (
+                "balloon",
+                screen(vec![window(1, 900.0, 200.0, 500.0, 300.0)]),
+                400.0,
+                13,
+            ),
+        ];
+        for (trick, scene, x, seed) in stunts {
+            let mut pet = landed(&scene, x, seed, 1.0);
+            let views = asked(&mut pet, &scene, trick, 40);
+            for view in &views {
+                let riding = matches!(
+                    view.act,
+                    "hop"
+                        | "roll"
+                        | "load"
+                        | "loaded"
+                        | "fired"
+                        | "rig"
+                        | "zip"
+                        | "inflate"
+                        | "rise"
+                        | "pop"
+                        | "parachute"
+                        | "fall"
+                );
+                assert!(!riding || view.aloft, "{trick}: {} is not aloft", view.act);
+            }
+            assert!(
+                views.iter().any(|v| v.aloft),
+                "{trick}: never left the ground"
+            );
+            assert!(
+                !views.last().unwrap().aloft,
+                "{trick}: still aloft once over"
+            );
+        }
+    }
+
+    #[test]
     fn it_floats_up_on_a_balloon_and_comes_down_by_parachute() {
         let scene = screen(vec![window(1, 900.0, 200.0, 500.0, 300.0)]);
         for scale in [0.75, 1.0, 1.5] {
