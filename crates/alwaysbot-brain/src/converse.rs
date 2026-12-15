@@ -180,6 +180,9 @@ pub async fn take_turn_full(
                 // Links pasted before the clear may no longer be opened.
                 if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
                     alwaysbot_core::links::forget_user_links(&paths);
+                    // A kept Claude Code conversation starts over too; the
+                    // old one stays in Claude Code's own list.
+                    alwaysbot_core::agent_session::drop(&paths);
                 }
                 memory.clear_conversation()?
             }

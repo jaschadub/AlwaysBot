@@ -6,6 +6,7 @@
 
 pub mod activity;
 pub mod agent_access;
+pub mod agent_session;
 pub mod approval;
 pub mod autostart;
 pub mod backup;

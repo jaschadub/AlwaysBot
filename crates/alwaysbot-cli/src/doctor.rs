@@ -353,6 +353,16 @@ fn check_agent_access(report: &mut Report, agent: &CliAgentConfig, kind: BrainKi
         report.warn("could not find the home folder the agent starts in");
         return;
     };
+    if kind == BrainKind::ClaudeCode && agent.keep_session {
+        report.note(&format!(
+            "keeps one conversation; `claude --resume` in {} opens it",
+            folder.display()
+        ));
+        if agent.folder.is_none() && !folder.is_dir() {
+            report.note("its folder is made with the first message");
+            return;
+        }
+    }
     if !folder.is_dir() {
         report.problem(&format!(
             "the agent's folder {} does not exist (set `folder` under [brain.{}])",

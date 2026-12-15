@@ -370,6 +370,23 @@
               hidden
             />
             <p class="hint">Haiku answers fastest, which suits chatting and talking. Sonnet and Opus think harder and take longer.</p>
+            <label class="check">
+              <input id="claude_code_keep_session" type="checkbox" /> Keep one ongoing
+              conversation that I can open in Claude Code
+            </label>
+            <p class="hint">
+              Off: every message is a fresh run and nothing is kept in Claude Code. On: the bot
+              continues one saved conversation, which you can see and pick up with
+              <code>claude --resume</code> in its folder (it is named AlwaysBot). While you have it
+              open there, the bot answers on a copy so nothing is lost. <code>/clear</code> starts
+              a new one.
+            </p>
+            <label for="claude_code_folder">Folder Claude Code runs in</label>
+            <input id="claude_code_folder" type="text" spellcheck="false" placeholder="default" />
+            <p class="hint" id="claude_code_folder_hint">
+              Empty: your home folder, or AlwaysBot's own claude-code folder while it keeps a
+              conversation. Claude Code uses its own settings for that folder.
+            </p>
             <ul class="notes">
               <li data-note="agent_privacy"></li>
               <li data-note="agent_cost"></li>

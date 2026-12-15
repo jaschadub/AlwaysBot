@@ -545,6 +545,16 @@ enum BrainAction {
         #[arg(long)]
         agent_default: bool,
     },
+    /// Keep one Claude Code conversation that you can open yourself with
+    /// `claude --resume` in its folder, instead of a fresh run per message.
+    /// Off by default. Without on or off, says how it is set
+    KeepSession {
+        state: Option<OnOff>,
+        /// The folder Claude Code runs in; AlwaysBot's own `claude-code`
+        /// folder when no folder is set
+        #[arg(long)]
+        folder: Option<PathBuf>,
+    },
 }
 
 /// What `brain set` takes: a brain, or a personal agent the `direct`
@@ -1520,6 +1530,18 @@ async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result
             config.save(&paths.config())?;
             changed_model = Some(kind);
         }
+        BrainAction::KeepSession { state, folder } => {
+            let agent = &mut config.brain.claude_code;
+            if let Some(folder) = folder {
+                agent.folder = Some(folder);
+            }
+            if let Some(state) = state {
+                agent.keep_session = state == OnOff::On;
+            }
+            config.save(&paths.config())?;
+            println!("{}", keep_session_line(&config.brain.claude_code));
+            return Ok(());
+        }
     }
     let brain = &config.brain;
     println!(
@@ -1577,6 +1599,29 @@ async fn brain(paths: &Paths, mut config: Config, action: BrainAction) -> Result
         println!("{} model: {}", kind.as_str(), model_label(&config, kind));
     }
     Ok(())
+}
+
+/// Whether Claude Code keeps a conversation, and how to open it.
+fn keep_session_line(agent: &alwaysbot_core::config::CliAgentConfig) -> String {
+    let folder = agent
+        .working_folder()
+        .map(|folder| match alwaysbot_core::paths::tilde(&folder) {
+            home if home == "~" => "your home folder".to_string(),
+            folder => folder,
+        })
+        .unwrap_or_else(|| "the current folder".to_string());
+    if agent.keep_session {
+        format!(
+            "Claude Code keeps one conversation in {folder}. To see or continue it, run \
+             `claude --resume` there and pick \"AlwaysBot\". While you have it open, the bot \
+             answers on a copy so nothing is lost. /clear starts a new one."
+        )
+    } else {
+        format!(
+            "Claude Code starts fresh for every message, in {folder}, and keeps nothing \
+             (the default). `alwaysbot brain keep-session on` keeps one conversation."
+        )
+    }
 }
 
 /// The cloud-fallback choice, and whether it applies to the brains chosen.

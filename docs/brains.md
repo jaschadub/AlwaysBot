@@ -212,7 +212,39 @@ Each answer is saved as a session in opencode, like any `opencode run`.
 
 Each question starts the agent once, so a quick model is better than a
 clever one. Claude Code answers as your bot, not as a coding assistant,
-and its chats stay out of your `claude --resume` list.
+and by default its chats stay out of your `claude --resume` list.
+
+### Keeping one Claude Code conversation
+
+Off by default. Turn it on to have Claude Code continue one saved
+conversation instead of starting fresh for every message, so you can see
+it, or pick it up yourself, in Claude Code:
+
+```sh
+alwaysbot brain keep-session on                   # in AlwaysBot's own claude-code folder
+alwaysbot brain keep-session on --folder ~/bot    # or in a folder you pick
+alwaysbot brain keep-session                      # says where it is
+alwaysbot brain keep-session off                  # back to a fresh run per message
+```
+
+Or tick "Keep one ongoing conversation" under Claude Code on the settings
+window's Brain tab. Then, in that folder, `claude --resume` lists the
+conversation as "AlwaysBot". Without a folder of your own it is AlwaysBot's
+`claude-code` folder (`~/.config/alwaysbot/claude-code`); Claude Code only
+lists a session in the folder it was started in.
+
+- The first message starts the conversation with what was said so far;
+  later ones send only the new message, since Claude Code already holds
+  the rest. What the bot remembers about you is still sent every time, as
+  part of its instructions.
+- Claude Code can lose messages when one conversation is used by two
+  programs at once. While you have it open (`claude agents` lists it), the
+  bot answers on an unsaved copy, so neither side loses anything; those
+  answers do not appear in the saved conversation.
+- `/clear` starts a new conversation. Older ones stay in Claude Code's
+  list; delete them there. The bot's journal entries never go into it.
+- Messages you type in Claude Code yourself become part of the
+  conversation the bot continues, though not of the bot's own memory.
 
 ### What a coding agent may do
 

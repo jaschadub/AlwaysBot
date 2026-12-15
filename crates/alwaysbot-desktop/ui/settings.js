@@ -22,6 +22,7 @@
     "server_url",
     "server_model",
     "agent_model",
+    "claude_code_folder",
     "voice_engine",
     "voice_name",
     "piper_voice",
@@ -68,6 +69,7 @@
   };
   const OTHER = "-other"; // no model name starts with -
   const CHECKS = [
+    "claude_code_keep_session",
     "easter_eggs",
     "follow_up",
     "echo_cancel",

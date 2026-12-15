@@ -41,6 +41,9 @@ pub struct Finish {
     pub refused: Vec<String>,
     /// How long the model itself took, as the agent counts it.
     pub api_ms: Option<u64>,
+    /// The conversation to continue was not found (Claude Code's
+    /// `resume_target_not_found`).
+    pub no_such_session: bool,
 }
 
 /// Turns output lines into [`Piece`]s, keeping what it needs between them.
@@ -199,10 +202,37 @@ fn finish(value: &Value) -> Finish {
         result: (!failed).then(|| text.clone()).flatten(),
         error: failed.then(|| {
             text.filter(|t| !t.trim().is_empty())
+                .or_else(|| {
+                    let errors: Vec<&str> = value["errors"]
+                        .as_array()
+                        .map(|errors| errors.iter().filter_map(Value::as_str).collect())
+                        .unwrap_or_default();
+                    (!errors.is_empty()).then(|| errors.join("; "))
+                })
                 .unwrap_or_else(|| format!("the run ended with {}", value["subtype"]))
         }),
         refused,
         api_ms: value["duration_api_ms"].as_u64(),
+        no_such_session: value["startup_failure_reason"] == "resume_target_not_found",
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_conversation_is_told_apart() {
+        let line = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: 9"],"startup_failure_reason":"resume_target_not_found"}"#;
+        let pieces = StreamReader::default().read(line);
+        let [Piece::Done(done)] = pieces.as_slice() else {
+            panic!("{pieces:?}")
+        };
+        assert!(done.no_such_session);
+        assert_eq!(
+            done.error.as_deref(),
+            Some("No conversation found with session ID: 9")
+        );
     }
 }
 
@@ -297,6 +327,7 @@ mod tests {
                 error: None,
                 refused: vec!["WebSearch".into()],
                 api_ms: Some(812),
+                no_such_session: false,
             })]
         );
         let bad =

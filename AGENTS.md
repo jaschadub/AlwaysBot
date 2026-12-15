@@ -389,7 +389,15 @@ Check current model listings before changing the default; they move fast.
   Symbiont": they get no permission flags from AlwaysBot and act with the
   user's own settings for that agent, starting in `[brain.<agent>] folder`
   (home by default, `CliAgentConfig::working_folder`). Nobody answers
-  their prompts, so anything that would ask is refused.
+  their prompts, so anything that would ask is refused. Claude Code's
+  opt-in `keep_session` continues one saved conversation instead of a
+  fresh run (`cli_agent.rs`, `Plan`; its id in `claude-code-session.json`,
+  `alwaysbot-core/src/agent_session.rs`): `--session-id` on the first
+  message with the history, `--resume` with only the new message after,
+  `--system-prompt-snapshot off` so the instructions stay current, and an
+  unsaved `--fork-session` copy while `claude agents --json` lists it as
+  open. Only requests with `self_report` (conversation turns) use it;
+  `/clear` drops it.
   `alwaysbot_brain::abilities` tells them to search before answering
   anything that may have changed and to act only on the user's clear
   request; `alwaysbot-core/src/agent_access.rs` reads (never writes) their

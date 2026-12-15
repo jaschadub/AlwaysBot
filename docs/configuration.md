@@ -36,11 +36,14 @@ send_memory = false     # true also sends what the bot remembers and matching no
 [brain.claude_code]
 model = "haiku"         # "" leaves it to the agent; a command may place it with {model}
 folder = "~"            # where the agent starts; it uses your own permissions for that folder
+keep_session = false    # true: continue one conversation you can open with `claude --resume`
 ```
 
 A coding agent acts with the permissions you gave it yourself, read from
-its settings for `folder` (your home folder when left out); see
-[What a coding agent may do](brains.md#what-a-coding-agent-may-do).
+its settings for `folder` (your home folder when left out, or AlwaysBot's
+own `claude-code` folder while `keep_session` is on); see
+[What a coding agent may do](brains.md#what-a-coding-agent-may-do) and
+[Keeping one Claude Code conversation](brains.md#keeping-one-claude-code-conversation).
 
 While `[brain.agent]` is on, the `direct` brain answers with the agent;
 otherwise, while `[brain.server]` is on, with your server, and the model in
