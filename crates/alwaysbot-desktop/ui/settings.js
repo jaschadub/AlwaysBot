@@ -1009,6 +1009,13 @@
     fillServerModels([], settings.server_model);
     for (const id of TEXT) byId(id).value = settings[id];
     for (const id of CHECKS) byId(id).checked = settings[id];
+    if (/Mac/.test(navigator.userAgent)) {
+      // macOS does not let AlwaysBot watch notifications yet: shown off and
+      // greyed out, with the reason beside it, and saved as off.
+      byId("notifications").checked = false;
+      byId("notifications").disabled = true;
+      byId("notification_ignore").disabled = true;
+    }
     threshold.value = settings.wake_threshold;
     pause.value = settings.pause_seconds;
     followUp.value = settings.follow_up_seconds ?? 8;

@@ -902,6 +902,15 @@ async fn preview_voice(
     if let Some(why) = voicepreview::refusal(&paths, &settings, which) {
         return Err(why);
     }
+    // Speakers picked by name may not be the default output this checks.
+    if settings.speakers.trim().is_empty() {
+        if let Some(why) = alwaysbot_audio::silence::output_silenced() {
+            return Err(format!(
+                "The computer's sound is {why}, so the voice cannot be heard. \
+                 Turn the sound up and try again."
+            ));
+        }
+    }
     let (config, line) = voicepreview::planned(&config, &settings, which)?;
     let audio = tauri::async_runtime::spawn_blocking(move || {
         voicepreview::make(&paths, &config, which, &line)

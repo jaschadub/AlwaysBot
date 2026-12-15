@@ -49,7 +49,7 @@ tooltip keeps saying so.
 2. A voice: start a [Kokoro speech server](#which-voice), or install Piper
    and a voice:
    ```sh
-   pipx install piper-tts         # Ubuntu/Debian: sudo apt install pipx first; Mac: brew install pipx
+   pipx install piper-tts         # Ubuntu/Debian: sudo apt install pipx first; Mac: brew install pipx, or without Homebrew: python3 -m pip install --user pipx && python3 -m pipx install piper-tts
    cd ~/.config/alwaysbot/models
    curl -L -o voice.onnx https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx
    curl -L -o voice.onnx.json https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json

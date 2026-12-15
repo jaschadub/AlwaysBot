@@ -212,6 +212,7 @@ enum Command {
     /// Put AlwaysBot in the desktop's app menu, for a copy no package
     /// installed (a release tarball or your own build). Without on or off,
     /// says whether it is there
+    #[cfg_attr(not(target_os = "linux"), command(hide = true))]
     Launcher {
         #[arg(value_parser = ["on", "off", "status"])]
         state: Option<String>,
@@ -876,7 +877,15 @@ const MENU_ICON: &[u8] = include_bytes!("../../alwaysbot-desktop/icons/128x128.p
 fn launcher(state: Option<&str>) -> Result<()> {
     use alwaysbot_core::launcher;
     if !cfg!(target_os = "linux") {
-        bail!("the app menu entry is for Linux; on a Mac, AlwaysBot.app is in Applications");
+        const ELSEWHERE: &str = "the app menu entry is for Linux";
+        // Asking how things stand is answered; only a change is refused.
+        if matches!(state, None | Some("status")) {
+            println!(
+                "Nothing to do here: {ELSEWHERE}; on a Mac, AlwaysBot.app is in Applications."
+            );
+            return Ok(());
+        }
+        bail!("{ELSEWHERE}; on a Mac, AlwaysBot.app is in Applications");
     }
     let data_home = launcher::data_home()
         .context("neither XDG_DATA_HOME nor HOME is set, so there is no app menu folder")?;

@@ -93,8 +93,15 @@ fn speech_engine_with(
 /// like any other.
 pub fn piper_install() -> &'static str {
     if cfg!(target_os = "macos") {
-        // On a Mac, pipx itself comes from Homebrew.
-        "brew install pipx && pipx install piper-tts"
+        if program_found("brew") {
+            "brew install pipx && pipx install piper-tts"
+        } else {
+            // Not every Mac has Homebrew. The Python of Apple's command
+            // line tools installs pipx; pipx puts `piper` in ~/.local/bin,
+            // which the app adds to its PATH (`user_path`). Homebrew's own
+            // Python refuses `pip install --user`, hence the split.
+            "python3 -m pip install --user pipx && python3 -m pipx install piper-tts"
+        }
     } else {
         "pipx install piper-tts"
     }

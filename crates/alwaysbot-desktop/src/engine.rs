@@ -1852,7 +1852,7 @@ pub async fn run(
         board: Board::default(),
         asked: 0,
     };
-    let mut notice_watcher = crate::notices::NoticeWatcher::wanted(config);
+    let mut notice_watcher = crate::notices::NoticeWatcher::wanted(config, paths);
     // The song under the pet's chat, and the brain's line about it.
     let mut song_watcher = (config.voice.now_playing || config.voice.share_now_playing)
         .then(|| SongWatcher::start(config));
