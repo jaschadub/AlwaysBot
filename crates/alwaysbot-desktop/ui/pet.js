@@ -81,6 +81,10 @@
   }
   let stoppable = false;
   let chatOpen = false;
+  // The chat was asked for while the pet was in the air or mid-stunt: it
+  // opens once the pet is back on its feet. Until then the window is the
+  // stunt's and has no room for it, and it would ride along.
+  let chatWaits = false;
   let speaking = false;
   let bubbleTimer = null;
   // The reply's text is all in; the bubble waits only for the voice.
@@ -257,6 +261,7 @@
     showVisitor(next.hidden ? null : next.visitor);
     if (next.magic) playMagic(next.magic, next);
     placePanel();
+    if (chatWaits && !next.aloft && next.act !== "held") openChat();
   }
 
   // ---- Puffs of smoke. The pet appears in one when it starts and
@@ -704,6 +709,14 @@
 
   function openChat() {
     if (chatOpen) return;
+    if (view?.aloft) {
+      // Rust hears of it now, so the pet starts no new stunt and a visitor
+      // heads off; the chat itself shows once the pet has landed.
+      if (!chatWaits) call("pet_chat", { open: true });
+      chatWaits = true;
+      return;
+    }
+    chatWaits = false;
     chatOpen = true;
     clearTimeout(bubbleTimer);
     call("pet_chat", { open: true });
@@ -718,6 +731,11 @@
   }
 
   function closeChat() {
+    if (chatWaits) {
+      chatWaits = false;
+      call("pet_chat", { open: false });
+      return;
+    }
     if (!chatOpen) return;
     chatOpen = false;
     call("pet_chat", { open: false });
@@ -1291,7 +1309,8 @@
     if (stoppable && !chatOpen) {
       // A click while it talks stops it; the next click opens the chat.
       call("cancel");
-    } else if (chatOpen) {
+    } else if (chatOpen || chatWaits) {
+      // A second click while the chat waits for the landing calls it off.
       closeChat();
     } else {
       openChat();
