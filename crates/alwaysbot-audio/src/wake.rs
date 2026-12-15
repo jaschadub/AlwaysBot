@@ -281,7 +281,8 @@ pub fn train_with(
     Ok(calibration)
 }
 
-/// The best score a saved wake word reaches in `audio`, for the benchmark.
+/// The best score a saved wake word reaches in `audio`, on the scale of
+/// the threshold: for the benchmark and the settings window's try.
 pub fn score(path: &Path, audio: &[f32]) -> Result<f32, AudioError> {
     let path_text = path
         .to_str()

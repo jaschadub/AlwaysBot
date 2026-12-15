@@ -30,6 +30,10 @@ Voice comes in steps, and each works without the ones after it:
   program is installed; until then Settings shows the install command.
 - **Teach it "hey <name>"** records you five times and picks how strict
   to be from those recordings.
+- **Try the wake word** (once one is taught) records you saying it once and
+  shows its score next to the strictness: at or over it wakes the bot.
+  "Nothing heard" points at the microphone, a low score at the wake word,
+  which teaching it again usually fixes.
 
 Each takes effect at once. `alwaysbot doctor` and the Voice tab show what
 works and what is missing. Until the wake word is taught, saying the bot's
