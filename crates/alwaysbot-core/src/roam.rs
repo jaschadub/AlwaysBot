@@ -824,6 +824,11 @@ pub struct Pet {
     shown_strain: Strain,
     /// Do not disturb: no knocking, no sweating.
     quiet: bool,
+    /// Whether the user is away from the keyboard and mouse (`None` when
+    /// the desktop does not say) and whether anything plays, as last told
+    /// (see [`Pet::set_desktop`]); kept to say what holds tricks back.
+    desk_idle: Option<bool>,
+    desk_playing: bool,
     /// A big stunt the user asked for; it starts at the next chance.
     wanted: Option<Big>,
     /// The big stunt under way was asked for: it goes on while the user
@@ -904,6 +909,8 @@ impl Pet {
             sweat_pause: 0,
             shown_strain: Strain::Calm,
             quiet: false,
+            desk_idle: None,
+            desk_playing: false,
             wanted: None,
             asked: false,
             asking: false,
@@ -1093,6 +1100,51 @@ impl Pet {
         self.extras.sweat && !self.quiet && self.strain != Strain::Calm
     }
 
+    /// What keeps it from doing tricks by itself right now, in a few words
+    /// each; empty when nothing does. For finding out why a pet does no
+    /// tricks (`ALWAYSBOT_PET_DEBUG=1`).
+    pub fn held_back(&self, mind: Mind) -> Vec<&'static str> {
+        let mut why = Vec::new();
+        if !self.extras.surprises && !self.extras.stunts {
+            why.push("little surprises and big stunts are both off");
+        } else if !self.extras.surprises {
+            why.push("little surprises are off");
+        } else if !self.extras.stunts {
+            why.push("big stunts are off");
+        }
+        if self.liveliness.level() == Liveliness::CALMEST {
+            why.push("activity is at its calmest: almost no tricks");
+        }
+        if self.parked.is_some() {
+            why.push("put away by a flick or tuck: it stays until the chat opens");
+        }
+        match mind {
+            Mind::Attending => why.push("attending: no tricks"),
+            Mind::Sleepy if self.quiet => why.push("do not disturb is on: it sleeps"),
+            Mind::Sleepy => why.push("the bot is asleep (no chat for 5 minutes): it sleeps"),
+            Mind::Free => {}
+        }
+        if self.video {
+            why.push("a video plays: it sits and watches, no tricks");
+        }
+        match self.felt_strain() {
+            Strain::Extreme => why.push("the computer is close to full: it sits and pants"),
+            _ if self.under_load() => {
+                why.push("the computer is busy: no big stunts, knocks or laps")
+            }
+            _ => {}
+        }
+        if self.extras.stunts {
+            if self.desk_idle == Some(false) {
+                why.push("keyboard or mouse used in the last 30 seconds: big stunts wait");
+            }
+            if self.desk_playing {
+                why.push("something plays: big stunts wait");
+            }
+        }
+        why
+    }
+
     /// While the load stays up, sweating comes and goes: a bout of it, then
     /// a pause of carrying on as usual, then another bout. The first bout
     /// starts as soon as the load is up; once it is down, the next time
@@ -1149,6 +1201,8 @@ impl Pet {
     /// walking up to is dropped and a visitor heads off.
     pub fn set_desktop(&mut self, idle: Option<bool>, playing: bool) {
         self.desk_free = idle.unwrap_or(true) && !playing;
+        self.desk_idle = idle;
+        self.desk_playing = playing;
     }
 
     /// Makes the pet calmer or livelier from its next choice on.
@@ -2836,6 +2890,32 @@ mod tests {
         });
         pet.grab(500.0, 500.0);
         assert!(!pet.shaken());
+    }
+
+    #[test]
+    fn it_says_what_holds_its_tricks_back() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 3);
+        run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+        assert!(pet.held_back(Mind::Free).is_empty());
+        pet.set_desktop(Some(false), false);
+        assert_eq!(pet.held_back(Mind::Free).len(), 1);
+        pet.set_desktop(Some(true), true);
+        assert!(pet.held_back(Mind::Free)[0].contains("plays"));
+        pet.set_desktop(None, false);
+        assert!(pet.held_back(Mind::Sleepy)[0].contains("asleep"));
+        pet.set_quiet(true);
+        assert!(pet.held_back(Mind::Sleepy)[0].contains("do not disturb"));
+        pet.set_quiet(false);
+        pet.set_strain(Strain::Hot);
+        run(&mut pet, &scene, Mind::Free, STEPS_PER_SECOND);
+        assert!(pet.held_back(Mind::Free).iter().any(|w| w.contains("busy")));
+        assert!(pet.held_back(Mind::Attending)[0].contains("attending"));
+        pet.set_media(false, true);
+        assert!(pet
+            .held_back(Mind::Free)
+            .iter()
+            .any(|w| w.contains("video")));
     }
 
     #[test]
