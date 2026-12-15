@@ -718,6 +718,13 @@ fn wake_record(link: State<'_, Link>, first: bool) {
     link.tell(Command::WakeRecord { first });
 }
 
+/// Records the wake phrase once and scores it against the saved wake
+/// word; `mic-heard` gives the score.
+#[tauri::command]
+fn wake_try(link: State<'_, Link>) {
+    link.tell(Command::WakeTry);
+}
+
 /// Builds and saves the wake word from the recordings; `mic-heard` says
 /// how it went.
 #[tauri::command]
@@ -1890,6 +1897,7 @@ fn main() {
             voice_download,
             voice_download_stop,
             wake_record,
+            wake_try,
             wake_finish,
             preview_voice,
             server_test,

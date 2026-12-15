@@ -124,6 +124,11 @@ pub enum Command {
     /// Build the wake word from the recordings so far, save it and start
     /// over with it.
     WakeFinish,
+    /// Record the user saying the wake phrase once and score it against
+    /// the saved wake word ([`mictest::Outcome::WakeScore`]), so a weak
+    /// wake word can be told apart from a microphone that hears nothing.
+    /// Stopped like the microphone test.
+    WakeTry,
     /// Play a voice sample from the settings window; answered with
     /// [`Update::VoicePreview`].
     PreviewVoice(alwaysbot_audio::Pcm),
@@ -463,6 +468,51 @@ fn check_alone(
         let _ = tx.send(report);
     });
     rx
+}
+
+/// What the microphone test records for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MicFor {
+    /// The words, made out by speech recognition.
+    Test,
+    /// One recording for teaching the wake word.
+    WakeTake,
+    /// A try of the saved wake word.
+    WakeTry,
+}
+
+/// A recording made for the wake word: kept for teaching it, or scored
+/// against the saved one.
+fn for_wake(
+    mic_for: MicFor,
+    takes: &mut Vec<Vec<f32>>,
+    samples: Vec<f32>,
+    paths: &Paths,
+    config: &Config,
+) -> mictest::Outcome {
+    match mic_for {
+        MicFor::WakeTry => try_wake(&paths.wake_model(config), &samples),
+        _ => take_for_wake(takes, samples),
+    }
+}
+
+/// How close `samples` come to the saved wake word.
+fn try_wake(model: &std::path::Path, samples: &[f32]) -> mictest::Outcome {
+    if !model.exists() {
+        return mictest::Outcome::Failed {
+            error: "no wake word is saved yet; teach it first".to_string(),
+        };
+    }
+    let trimmed = alwaysbot_audio::wake::trim(samples);
+    match alwaysbot_audio::wake::score(model, &trimmed) {
+        // Rounded as the strictness slider is shown.
+        Ok(score) => mictest::Outcome::WakeScore {
+            score: (score * 100.0).round() / 100.0,
+        },
+        Err(e) => mictest::Outcome::Failed {
+            error: format!("the wake word could not be checked: {e}"),
+        },
+    }
 }
 
 /// Keeps one recording of the wake phrase and says how many there are.
@@ -1740,7 +1790,7 @@ pub async fn run(
     let mut mic_heard_talking = false;
     // Whether the recording running now teaches the wake word, and the
     // recordings of the wake phrase so far.
-    let mut mic_for_wake = false;
+    let mut mic_for = MicFor::Test;
     let mut wake_takes: Vec<Vec<f32>> = Vec::new();
     // What the user said before a pause, when it sounded unfinished, and
     // how often the bot has listened on for the rest.
@@ -2328,8 +2378,8 @@ pub async fn run(
                         }
                         CheckEvent::Heard(samples) => {
                             emit(Update::MicLevel(mictest::Level::QUIET));
-                            if mic_for_wake {
-                                emit(Update::MicHeard(take_for_wake(&mut wake_takes, samples)));
+                            if mic_for != MicFor::Test {
+                                emit(Update::MicHeard(for_wake(mic_for, &mut wake_takes, samples, paths, config)));
                             } else {
                                 mic_hearing = Some(link.transcribe(samples));
                             }
@@ -2559,8 +2609,8 @@ pub async fn run(
                     mic_alone = None;
                     mic_stop = None;
                     emit(Update::MicLevel(mictest::Level::QUIET));
-                    let outcome = if mic_for_wake {
-                        take_for_wake(&mut wake_takes, samples)
+                    let outcome = if mic_for != MicFor::Test {
+                        for_wake(mic_for, &mut wake_takes, samples, paths, config)
                     } else {
                         mictest::Outcome::unrecognized(samples.len())
                     };
@@ -2596,8 +2646,12 @@ pub async fn run(
                     };
                     emit(Update::VoicePreview(refused.map(str::to_string)));
                 }
-                Some(command @ (Command::MicTest(true) | Command::WakeRecord { .. })) => {
-                    mic_for_wake = matches!(command, Command::WakeRecord { .. });
+                Some(command @ (Command::MicTest(true) | Command::WakeRecord { .. } | Command::WakeTry)) => {
+                    mic_for = match command {
+                        Command::WakeRecord { .. } => MicFor::WakeTake,
+                        Command::WakeTry => MicFor::WakeTry,
+                        _ => MicFor::Test,
+                    };
                     if matches!(command, Command::WakeRecord { first: true }) {
                         wake_takes.clear();
                     }
@@ -2622,7 +2676,7 @@ pub async fn run(
                         None => {
                             let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                             mic_alone =
-                                Some(check_alone(paths, config, stop.clone(), !mic_for_wake));
+                                Some(check_alone(paths, config, stop.clone(), mic_for == MicFor::Test));
                             mic_stop = Some(stop);
                         }
                     }
@@ -2641,8 +2695,8 @@ pub async fn run(
                         continue;
                     }
                     match voice.as_mut().and_then(VoiceLink::stop_mic_check) {
-                        Some(Ok(samples)) if mic_for_wake => {
-                            emit(Update::MicHeard(take_for_wake(&mut wake_takes, samples)));
+                        Some(Ok(samples)) if mic_for != MicFor::Test => {
+                            emit(Update::MicHeard(for_wake(mic_for, &mut wake_takes, samples, paths, config)));
                         }
                         Some(Ok(samples)) => {
                             if let Some(link) = voice.as_ref() {
@@ -3386,6 +3440,44 @@ pub fn run_blocking(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A made-up "word": three tones in a row, a little different each time.
+    fn tones(variation: f32) -> Vec<f32> {
+        let rate = alwaysbot_audio::SAMPLE_RATE as f32;
+        let mut samples = vec![0.0; 1600];
+        for pitch in [440.0f32, 880.0, 660.0] {
+            let pitch = pitch * (1.0 + variation * 0.01);
+            for n in 0..4000 {
+                let t = n as f32 / rate;
+                let fade = (n as f32 / 4000.0 * std::f32::consts::PI).sin();
+                samples.push(0.25 * fade * (t * pitch * std::f32::consts::TAU).sin());
+            }
+        }
+        samples.extend(vec![0.0; 1600]);
+        samples
+    }
+
+    #[test]
+    fn trying_the_wake_word_scores_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let model = dir.path().join("wake.rpw");
+        assert!(matches!(
+            try_wake(&model, &tones(0.0)),
+            mictest::Outcome::Failed { .. }
+        ));
+        let takes: Vec<Vec<f32>> = (0..5).map(|i| tones(i as f32)).collect();
+        alwaysbot_audio::wake::train("test", &takes, &model).unwrap();
+        let mictest::Outcome::WakeScore { score: same } = try_wake(&model, &tones(1.5)) else {
+            panic!("no score");
+        };
+        let noise: Vec<f32> = (0..16_000)
+            .map(|i| ((i * 7919) % 200) as f32 / 1000.0 - 0.1)
+            .collect();
+        let mictest::Outcome::WakeScore { score: other } = try_wake(&model, &noise) else {
+            panic!("no score");
+        };
+        assert!(same > other, "{same} vs {other}");
+    }
     use alwaysbot_audio::testing::{
         spoken_request, FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth, FRAME,
     };
