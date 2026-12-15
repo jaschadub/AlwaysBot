@@ -1286,9 +1286,26 @@
     return { vx: (dx / ms) * 1000, vy: (dy / ms) * 1000 };
   }
 
+  // Carried hard into the side of the screen, the pointer stops there while
+  // the hand still pushes, and no more moves come. Let go a moment later,
+  // the pet is thrown into the side as fast as the pointer got there.
+  const PRESS_MS = 400;
+  const AT_THE_SIDE = 2;
+
+  function pressedIntoSide(trail, now) {
+    const last = trail.at(-1);
+    const width = window.screen?.width ?? 0;
+    if (!last || width <= 0 || now - last.t > PRESS_MS) return null;
+    const sign = last.x <= AT_THE_SIDE ? -1 : last.x >= width - 1 - AT_THE_SIDE ? 1 : 0;
+    if (!sign) return null;
+    const speed = speedAtEnd(trail, last.t);
+    return speed.vx * sign > 0 ? { ...speed, pressed: true } : null;
+  }
+
   function letGo(event) {
     const moved = press.moved;
-    const speed = speedAtEnd(press.trail, event?.timeStamp ?? performance.now());
+    const now = event?.timeStamp ?? performance.now();
+    const speed = pressedIntoSide(press.trail, now) ?? speedAtEnd(press.trail, now);
     if (moved) note(`let go at ${Math.round(press.last.x)},${Math.round(press.last.y)}, window ${window.innerWidth}x${window.innerHeight}, speed ${Math.round(speed.vx)},${Math.round(speed.vy)}`);
     press = null;
     carryTo = null;

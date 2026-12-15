@@ -122,7 +122,8 @@ A few things you can set off yourself:
 
 - **Parachute:** carry it near the top of the screen and let go gently.
 - **Throw:** let go while moving the mouse. Thrown hard into a side, it
-  smacks flat against it and slides down, dazed.
+  smacks flat against it and slides down, dazed. Carrying it fast right
+  up to the side of the screen and letting go there does the same.
 - **Dizzy:** shake it while carrying it.
 
 It also knocks on the glass from the inside once in a while, appears and
@@ -136,7 +137,7 @@ computer works hard (below).
 | Stroke it (move the pointer back and forth over it) | It purrs and glows. Nothing is sent anywhere. |
 | Poke it (a quick click) | It opens its newest envelope, or says what it is busy with. |
 | Shake it while it talks, answers or listens | Stop, like the stop button |
-| Flick it hard to one side | It hides at that side, with do-not-disturb on |
+| Flick it hard to one side, from well away from that side | It hides at that side, with do-not-disturb on |
 | Set it down gently in a bottom corner | Do-not-disturb on; it curls up and sleeps |
 | Drop a file or text on it | See [Hand it things](#hand-it-things) |
 

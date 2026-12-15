@@ -197,7 +197,7 @@ const MAX_THROW: f64 = 2600.0;
 const AIR_DRAG: f64 = 0.99;
 /// Hitting the side of the screen at least this fast, the pet smacks into
 /// it and sticks; slower, it bounces off.
-const SMACK_SPEED: f64 = 450.0;
+pub const SMACK_SPEED: f64 = 450.0;
 /// What is left of the sideways speed after a bounce off a side.
 const BOUNCE: f64 = 0.35;
 /// How fast the pet slides down the side it smacked into.

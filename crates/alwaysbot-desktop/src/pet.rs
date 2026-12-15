@@ -22,7 +22,7 @@ use alwaysbot_core::moves::Repertoire;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::roam::{
     Extras, Guest, Liveliness, Mind, Parked, Pet, PetSize, PetView, Rect, Scene, Shake, Size,
-    STEPS_PER_SECOND,
+    SMACK_SPEED, STEPS_PER_SECOND,
 };
 use alwaysbot_core::strain::{self, LoadSample, LoadWatch};
 use alwaysbot_core::touch::{self, Stroke};
@@ -293,9 +293,12 @@ pub enum Input {
         x: f64,
         y: f64,
     },
-    /// Let go, the pointer moving this fast, in pixels a second.
+    /// Let go, the pointer moving this fast, in pixels a second. `pressed`:
+    /// the page saw the pointer run into the side of the screen and stop
+    /// there, and `speed` is how fast it arrived.
     Drop {
         speed: (f64, f64),
+        pressed: bool,
     },
     /// The pet's window did not grow to the screen when the pet was picked
     /// up: carry it in its small window from now on.
@@ -689,19 +692,26 @@ impl Roaming {
                     pet.carry(x, y);
                 }
             }
-            Input::Drop { speed } => {
+            Input::Drop { speed, pressed } => {
                 self.follow_pointer();
                 // The desktop's own pointer tells how fast it was going far
                 // better than the page's guesses.
                 let page = speed;
-                let speed = if self.follows_pointer {
-                    throw_speed(&self.trail)
+                let (speed, pressed) = if self.follows_pointer {
+                    match pressed_into_side(&self.trail, self.scene.width) {
+                        Some(arrived) => (arrived, true),
+                        None => (throw_speed(&self.trail), false),
+                    }
                 } else {
-                    page
+                    (page, pressed)
                 };
+                // Carried hard into the side of the screen, the pointer stops
+                // there while the hand still pushes: let go, the pet hits the
+                // side as fast as it got there. Not a flick or a tuck.
+                let pressed = pressed && speed.0.abs() >= SMACK_SPEED;
                 if debugging() {
                     eprintln!(
-                        "Pet mode debug: let go at {:.0},{:.0} px/s{} (the page said {:.0},{:.0})",
+                        "Pet mode debug: let go at {:.0},{:.0} px/s{}{} (the page said {:.0},{:.0})",
                         speed.0,
                         speed.1,
                         if self.follows_pointer {
@@ -709,6 +719,7 @@ impl Roaming {
                         } else {
                             ""
                         },
+                        if pressed { ", pressed into the side" } else { "" },
                         page.0,
                         page.1
                     );
@@ -719,7 +730,9 @@ impl Roaming {
                 if let Some(pet) = &mut self.pet {
                     let view = pet.view();
                     let size = pet.size();
-                    let flick = touch::flick(speed.0, speed.1).filter(|_| gestures);
+                    let gestures = gestures && !pressed;
+                    let flick = touch::flick(f64::from(view.x), scene.width, size.width, speed)
+                        .filter(|_| gestures);
                     let tuck = touch::tuck(
                         (f64::from(view.x), f64::from(view.y)),
                         speed,
@@ -1237,6 +1250,48 @@ fn throw_speed(trail: &std::collections::VecDeque<(Instant, f64, f64)>) -> (f64,
     (dx / seconds, dy / seconds)
 }
 
+/// How long after the pointer ran into the side of the screen letting go
+/// still throws the pet into it. Longer, and it was set down there.
+const PRESS_WINDOW: Duration = Duration::from_millis(400);
+/// How near the side of the screen, in pixels, the pointer stops.
+const AT_THE_SIDE: f64 = 2.0;
+
+/// The pointer was carried into a side of a screen `width` wide and is
+/// still held there: how fast it was going as it got there, in pixels a
+/// second. The desktop stops the pointer at the side, so the last moment
+/// before letting go shows no movement, however hard the hand pushes on.
+/// Nothing if it is not at a side, came there slowly, or has rested there
+/// a while.
+fn pressed_into_side(
+    trail: &std::collections::VecDeque<(Instant, f64, f64)>,
+    width: f64,
+) -> Option<(f64, f64)> {
+    let &(last, x, _) = trail.back()?;
+    let right = width - 1.0 - AT_THE_SIDE;
+    let sign = if x <= AT_THE_SIDE {
+        -1.0
+    } else if x >= right && width > 0.0 {
+        1.0
+    } else {
+        return None;
+    };
+    let at_side = |x: f64| {
+        if sign < 0.0 {
+            x <= AT_THE_SIDE
+        } else {
+            x >= right
+        }
+    };
+    // The first sample of the stay at the side.
+    let arrived = trail.iter().rposition(|&(_, x, _)| !at_side(x))? + 1;
+    if last.duration_since(trail[arrived].0) > PRESS_WINDOW {
+        return None;
+    }
+    let before: std::collections::VecDeque<_> = trail.iter().take(arrived + 1).copied().collect();
+    let speed = throw_speed(&before);
+    (speed.0 * sign > 0.0).then_some(speed)
+}
+
 /// The strip between the pet and its chat. Without it the pointer crosses
 /// a gap on its way to the chat, and a desktop where focus follows the mouse
 /// hands the keyboard to the window underneath.
@@ -1742,9 +1797,12 @@ pub fn pet_carry(link: State<'_, PetLink>, x: f64, y: f64) {
 }
 
 #[tauri::command]
-pub fn pet_drop(link: State<'_, PetLink>, vx: Option<f64>, vy: Option<f64>) {
+pub fn pet_drop(link: State<'_, PetLink>, vx: Option<f64>, vy: Option<f64>, pressed: Option<bool>) {
     let speed = (vx.unwrap_or(0.0), vy.unwrap_or(0.0));
-    link.tell(Input::Drop { speed });
+    link.tell(Input::Drop {
+        speed,
+        pressed: pressed.unwrap_or(false),
+    });
 }
 
 /// The page found that the window did not grow to the screen for a
@@ -2293,6 +2351,7 @@ mod tests {
         grab(&mut roaming, 960.0, 500.0);
         roaming.hear(Input::Drop {
             speed: (2600.0, -100.0),
+            pressed: false,
         });
         let asked = roaming.take_requests();
         assert!(
@@ -2318,7 +2377,10 @@ mod tests {
         for (gestures, speed) in [(true, (900.0, -100.0)), (false, (2600.0, -100.0))] {
             let mut roaming = touchable(gestures, false);
             grab(&mut roaming, 960.0, 500.0);
-            roaming.hear(Input::Drop { speed });
+            roaming.hear(Input::Drop {
+                speed,
+                pressed: false,
+            });
             assert!(roaming.take_requests().is_empty());
             assert_eq!(roaming.step().unwrap().pet.act, "thrown");
         }
@@ -2334,7 +2396,10 @@ mod tests {
             y: 1070.0,
             grip: Some((0.0, 0.0)),
         });
-        roaming.hear(Input::Drop { speed: (0.0, 0.0) });
+        roaming.hear(Input::Drop {
+            speed: (0.0, 0.0),
+            pressed: false,
+        });
         assert_eq!(
             roaming.pet.as_ref().and_then(Pet::parked),
             Some(Parked::Corner(touch::Side::Left))
@@ -2368,6 +2433,91 @@ mod tests {
         }
         assert!(roaming.take_requests().is_empty(), "a stroke sends nothing");
         assert_eq!(roaming.step().unwrap().pet.touch, Some("purr"));
+    }
+
+    #[test]
+    fn carried_hard_into_the_side_it_smacks_into_it_instead_of_hiding() {
+        // Thrown hard at the side it is next to, or pressed into the side
+        // (the page saw the pointer stop there), gestures on, near the
+        // bottom corner: a splat, no do-not-disturb, not put away.
+        for (x, speed, pressed) in [
+            (1700.0, (2600.0, 0.0), false),
+            (1900.0, (2600.0, 0.0), true),
+            (1900.0, (900.0, 0.0), true),
+            (20.0, (-2000.0, 50.0), true),
+        ] {
+            let mut roaming = touchable(true, false);
+            // Held by the feet.
+            roaming.hear(Input::Grab {
+                x,
+                y: 1050.0,
+                grip: Some((0.0, 0.0)),
+            });
+            roaming.hear(Input::Drop { speed, pressed });
+            let asked = roaming.take_requests();
+            assert!(asked.is_empty(), "{x} {speed:?} {asked:?}");
+            assert_eq!(roaming.pet.as_ref().and_then(Pet::parked), None);
+            let acts: Vec<&str> = (0..STEPS_PER_SECOND)
+                .filter_map(|_| roaming.step().map(|update| update.pet.act))
+                .collect();
+            assert!(acts.contains(&"splat"), "{x} {speed:?} {acts:?}");
+        }
+        // Pressed in only gently, it is set down there: a tuck.
+        let mut roaming = touchable(true, false);
+        roaming.hear(Input::Grab {
+            x: 1900.0,
+            y: 1050.0,
+            grip: Some((0.0, 0.0)),
+        });
+        roaming.hear(Input::Drop {
+            speed: (200.0, 0.0),
+            pressed: true,
+        });
+        assert!(roaming.pet.as_ref().and_then(Pet::parked).is_some());
+    }
+
+    #[test]
+    fn a_pointer_pressed_into_the_side_keeps_the_speed_it_arrived_with() {
+        let start = Instant::now();
+        let at = |ms: u64, x: f64| (start + Duration::from_millis(ms), x, 500.0);
+        // Right at 2000 px/s, every 8 ms, until the side of a 1920 wide
+        // screen stops it at 1919; then 200 ms more pushing on.
+        let mut trail: std::collections::VecDeque<_> = std::collections::VecDeque::new();
+        let mut x = 1400.0;
+        let mut ms = 0;
+        while ms <= 480 {
+            trail.push_back(at(ms, x));
+            x = f64::min(x + 16.0, 1919.0);
+            ms += 8;
+            if trail.len() > THROW_SAMPLES {
+                trail.pop_front();
+            }
+        }
+        assert_eq!(
+            throw_speed(&trail),
+            (0.0, 0.0),
+            "the end alone shows nothing"
+        );
+        let (vx, _) = pressed_into_side(&trail, 1920.0).unwrap();
+        assert!((vx - 2000.0).abs() < 200.0, "{vx}");
+        // Held there for longer than a moment: set down, not thrown.
+        let mut rested = trail.clone();
+        for i in 1..=60 {
+            rested.push_back(at(480 + i * 8, 1919.0));
+            rested.pop_front();
+        }
+        assert_eq!(pressed_into_side(&rested, 1920.0), None);
+        // Not at a side.
+        let middle: std::collections::VecDeque<_> = (0..30)
+            .map(|i| at(i * 8, 900.0 + f64::from(i as u32) * 16.0))
+            .collect();
+        assert_eq!(pressed_into_side(&middle, 1920.0), None);
+        // At the left side, having come there moving left.
+        let left: std::collections::VecDeque<_> = (0..40)
+            .map(|i| at(i * 8, f64::max(400.0 - f64::from(i as u32) * 16.0, 0.0)))
+            .collect();
+        let (vx, _) = pressed_into_side(&left, 1920.0).unwrap();
+        assert!((vx + 2000.0).abs() < 200.0, "{vx}");
     }
 
     #[test]
