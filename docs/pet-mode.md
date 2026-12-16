@@ -10,6 +10,16 @@ Voice works just as with the window.
   <img src="images/pet-dance.gif" width="720" alt="The robot, Ferris the crab and the black kitten doing their dance with music notes">
 </p>
 
+Left alone, it pulls stunts of its own: a zip line, a cannon, a balloon
+ride and a rope swing.
+
+<p align="center">
+  <img src="images/desktop-pet.gif" width="960" alt="A desktop with a terminal and a browser showing the AlwaysBot GitHub page. Left alone, the robot pet rides a zip line and fires itself out of a cannon, then vanishes; Ferris the crab floats up on a balloon and drifts down under a parachute, then rides a zip line; Gopher swings on a rope">
+</p>
+<p align="center">
+  <img src="images/ferris-time.png" width="286" alt="Ferris the crab standing on the edge of a terminal window on a real desktop, with a speech bubble saying &quot;It is 9:50 AM right now.&quot;">
+</p>
+
 ## Turning it on
 
 - The paw button (🐾) in the row under the face, which shows when the
