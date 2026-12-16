@@ -253,6 +253,12 @@ whenever that changes (such as "tricks held back: keyboard or mouse used
 in the last 30 seconds: big stunts wait"), and every ten minutes how it
 spent its time and which tricks it started.
 
+When nobody has talked to the bot for five minutes the bot falls asleep,
+and the pet naps too, but not for good: it gets up after a few minutes,
+carries on as usual (tricks included) and naps again by turns. How long
+each lasts follows the activity setting. In do-not-disturb it sleeps
+throughout.
+
 ## Characters
 
 AlwaysBot comes with three: the robot (the default), Ferris the Rust crab,
