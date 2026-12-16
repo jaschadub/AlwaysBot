@@ -819,11 +819,13 @@ mod tests {
     /// A stand-in for Claude Code: logs each run's arguments, lists the
     /// sessions in `agents.json`, says a conversation is gone while a file
     /// `gone` exists and refuses the newer options while `old` exists.
+    #[cfg(unix)]
     struct FakeClaude {
         dir: tempfile::TempDir,
         brain: CliAgentBrain,
     }
 
+    #[cfg(unix)]
     impl FakeClaude {
         fn new() -> Self {
             use std::os::unix::fs::PermissionsExt;
@@ -884,6 +886,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         }
     }
 
+    #[cfg(unix)]
     fn conversation() -> BrainRequest {
         BrainRequest {
             history: vec![alwaysbot_core::memory::Turn {
@@ -896,6 +899,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         }
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_kept_conversation_starts_once_and_continues() {
         let fake = FakeClaude::new();
@@ -917,6 +921,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert_eq!(fake.kept(), Some(id));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_open_conversation_is_answered_on_a_copy() {
         let fake = FakeClaude::new();
@@ -936,6 +941,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert_eq!(fake.kept(), Some(id));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_deleted_conversation_is_started_again() {
         let fake = FakeClaude::new();
@@ -951,6 +957,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert!(runs[2].contains("earlier words"));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_older_claude_code_is_asked_without_the_new_options() {
         let fake = FakeClaude::new();
@@ -964,6 +971,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert!(fake.kept().is_some());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn housekeeping_stays_out_of_the_kept_conversation() {
         let fake = FakeClaude::new();
