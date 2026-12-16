@@ -737,6 +737,7 @@
             computer, on your own server and in the cloud). Only text, and only to answer that one
             question. <span data-os="linux">Needs <code>sudo apt install wl-clipboard</code>.</span>
             <span data-os="mac" hidden>Uses the Mac's own clipboard; nothing to install.</span>
+            <span data-os="windows" hidden>Not available on Windows yet.</span>
           </p>
           <p class="notice" id="clipboard_missing" hidden></p>
           <div id="clipboard_standing_row" hidden>
@@ -752,6 +753,7 @@
             <span data-os="mac" hidden>The first time, macOS asks you to allow AlwaysBot under System
             Settings &gt; Privacy &amp; Security &gt; Screen Recording. For brains that cannot see
             pictures, <code>brew install tesseract</code>.</span>
+            <span data-os="windows" hidden>Not available on Windows yet.</span>
           </p>
           <label for="vision_model">Model for pictures</label>
           <input id="vision_model" type="text" maxlength="120" placeholder="the brain's own model" />
@@ -762,6 +764,7 @@
             latest. Held while you are busy and offered after as one envelope. Kept in memory only and
             forgotten after half an hour; a brain sees them only when you ask it about one.
             <span data-os="mac" hidden>Not available on a Mac yet: macOS does not let AlwaysBot see notifications, so this stays off.</span>
+            <span data-os="windows" hidden>Not available on Windows yet.</span>
           </p>
           <label for="notification_ignore">Never look at notifications from</label>
           <input id="notification_ignore" type="text" placeholder="Spotify, Steam" />

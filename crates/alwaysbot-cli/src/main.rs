@@ -1132,12 +1132,7 @@ fn only_one(paths: &Paths, who: &str) -> Result<alwaysbot_core::instance::Runnin
 /// Hands a one-word request to the desktop face that is running, the way
 /// `alwaysbot-desktop --talk` does. False when no face answers.
 fn tell_desktop(paths: &Paths, word: &str) -> bool {
-    let socket = paths.home.join("desktop.sock");
-    let Ok(mut stream) = std::os::unix::net::UnixStream::connect(socket) else {
-        return false;
-    };
-    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
-    writeln!(stream, "{word}").is_ok()
+    alwaysbot_core::control_channel::send_line(&paths.home.join("desktop.sock"), word).is_ok()
 }
 
 fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {

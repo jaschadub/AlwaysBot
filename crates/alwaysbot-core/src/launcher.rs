@@ -195,6 +195,7 @@ mod tests {
         assert!(installed_by_package(&[dir.path().to_path_buf()]).is_some());
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_data_folder_follows_xdg_data_home() {
         let home = Path::new("/home/pat");

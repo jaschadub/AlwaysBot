@@ -559,9 +559,10 @@ Check current model listings before changing the default; they move fast.
   as `--accent`, `--on-accent`, `--you` and `--glow` (the eyes' rest
   color). Style sheets use those variables, never a fixed accent. The
   amber "left this computer" label is never tinted.
-- `control.rs` is a Unix socket in AlwaysBot's folder: `alwaysbot-desktop
-  --talk` and friends reach the running face, and a second start shows the
-  first. Only one AlwaysBot runs at a time: the desktop app (before any
+- `control.rs` is a Unix socket in AlwaysBot's folder (a named pipe made
+  from the same path on Windows, `alwaysbot-core/src/control_channel.rs`):
+  `alwaysbot-desktop --talk` and friends reach the running face, and a
+  second start shows the first. Only one AlwaysBot runs at a time: the desktop app (before any
   window), `alwaysbot face` and `alwaysbot listen` take an advisory lock on
   `running.lock` (`alwaysbot-core/src/instance.rs`), which the system drops
   when the process ends, crash or not. The socket's own "still answers"
@@ -778,4 +779,11 @@ Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbi
 support (experimental, Apple silicon, unsigned) is in main: Mac-only code
 sits behind `cfg(target_os = "macos")`, native calls live in
 `alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the
-`macOS` workflow checks it on every push (see `docs/macos.md`).
+`macOS` workflow checks it on every push (see `docs/macos.md`). Windows
+support (experimental, Windows 11 x64, unsigned installer, not in releases
+yet) is in main too (`docs/windows.md`, the `Windows` workflow on every
+push): Windows-only code sits behind `cfg(windows)`;
+click-through shares the Mac's pointer watcher (`native/watched.rs`);
+programs are looked up with `alwaysbot_core::program`, which tries the
+`PATHEXT` endings there, so never test for a program with a bare
+`dir.join(name).is_file()`.

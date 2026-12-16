@@ -96,12 +96,17 @@ pub fn pick_program(appimage: Option<&str>, exe: &Path, found_on_path: bool) -> 
 }
 
 /// Where `name` is found on `PATH`, if anywhere.
+/// Folders given relative to the current one are skipped. On Windows the
+/// name is tried with `.exe` and the other `PATHEXT` endings.
 pub fn on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
+    let absolute: Vec<PathBuf> = std::env::split_paths(&path)
         .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
+        .collect();
+    let path = std::env::join_paths(absolute).ok()?;
+    let pathext = std::env::var("PATHEXT").ok();
+    let endings = crate::program::endings_for(cfg!(windows), pathext.as_deref());
+    crate::program::find_in(name, &path, &endings)
 }
 
 /// The program the entry should start for the desktop program at `exe`,
@@ -586,6 +591,7 @@ mod tests {
             .contains("/a/b&amp;c"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_folder_follows_xdg_config_home() {
         let home = Path::new("/home/pat");
@@ -602,6 +608,7 @@ mod tests {
         assert_eq!(folder_from(None, None), None);
     }
 
+    #[cfg(unix)]
     #[test]
     fn the_program_is_the_appimage_the_name_on_path_or_the_full_path() {
         let exe = Path::new("/usr/bin/alwaysbot-desktop");

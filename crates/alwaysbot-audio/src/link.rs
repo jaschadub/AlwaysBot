@@ -148,11 +148,7 @@ pub const VOICE_DOCS: &str = "https://docs.alwaysbot.org/voice/";
 /// PATH. Piper is run by name, so a missing program would otherwise only
 /// show up as a reply that is never spoken.
 pub fn program_found(program: &str) -> bool {
-    if program.contains('/') {
-        return Path::new(program).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    alwaysbot_core::program::found(program)
 }
 
 /// Builds the engine [`speech_engine`] picks.

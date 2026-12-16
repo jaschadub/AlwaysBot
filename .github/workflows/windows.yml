@@ -1,0 +1,105 @@
+name: Windows
+
+# Builds and tests AlwaysBot on Windows (x64), and builds an unsigned
+# installer for trying it out. Windows support is experimental and the
+# installer is not in releases yet (see docs/windows.md).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TAURI_CLI_VERSION: "2.13.0"
+  # whisper-rs generates its bindings on Windows with the runner's LLVM.
+  LIBCLANG_PATH: C:\Program Files\LLVM\bin
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Check and test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The repository's cargo settings tell whisper-rs to use the bindings
+      # it ships, which are made for Linux and macOS; Windows needs its own.
+      - name: Let whisper-rs make bindings for Windows
+        run: rm .cargo/config.toml
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      # The sound system on its own first, so a crash in it is named.
+      - run: cargo test --locked -p alwaysbot-audio --lib listing_the_devices -- --nocapture
+        continue-on-error: true
+      - run: cargo test --locked --workspace --exclude alwaysbot-desktop --no-fail-fast
+      # One at a time, so a crash names the test that caused it.
+      - run: cargo test --locked -p alwaysbot-desktop -- --test-threads=1 --nocapture
+
+  app:
+    name: Build the installer (unsigned)
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Let whisper-rs make bindings for Windows
+        run: rm .cargo/config.toml
+      - name: Build AlwaysBot's installer
+        working-directory: crates/alwaysbot-desktop
+        env:
+          # As in the release build: speech recognition not tuned to this
+          # runner's processor.
+          CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
+        # The command line program goes into the installer beside the app
+        # (packaging/windows/bundle-cli.conf.json); it is built first by
+        # beforeBuildCommand.
+        run: |
+          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+            --config ../../packaging/windows/bundle-cli.conf.json \
+            -- --locked
+      - name: Install it for this user, without questions
+        run: |
+          setup=$(ls target/release/bundle/nsis/*-setup.exe | head -n1)
+          echo "Installer: $setup"
+          "$setup" //S
+          sleep 10
+          ls -la "$LOCALAPPDATA/AlwaysBot"
+      - name: The installed command line program runs
+        run: |
+          "$LOCALAPPDATA/AlwaysBot/alwaysbot.exe" --version
+          ALWAYSBOT_HOME="$RUNNER_TEMP/alwaysbot-home" "$LOCALAPPDATA/AlwaysBot/alwaysbot.exe" doctor || true
+      - name: The app starts and keeps running
+        shell: pwsh
+        run: |
+          $env:ALWAYSBOT_HOME = Join-Path $env:RUNNER_TEMP "alwaysbot-app-home"
+          $app = Get-ChildItem "$env:LOCALAPPDATA\AlwaysBot\*.exe" |
+            Where-Object { $_.Name -notmatch '^(alwaysbot|uninstall)\.exe$' } |
+            Select-Object -First 1
+          Write-Host "Starting $($app.FullName)"
+          $process = Start-Process -FilePath $app.FullName -PassThru
+          Start-Sleep -Seconds 30
+          if ($process.HasExited) {
+            throw "AlwaysBot quit within 30 seconds (exit code $($process.ExitCode))"
+          }
+          Write-Host "Still running after 30 seconds"
+          Stop-Process -Id $process.Id -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: alwaysbot-windows-x64
+          path: target/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error

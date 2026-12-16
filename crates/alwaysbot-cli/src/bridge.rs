@@ -168,9 +168,8 @@ pub fn prepare_project(project: &Path) -> Result<()> {
 /// 24 random bytes as hex.
 fn secret() -> Result<String> {
     let mut bytes = [0u8; 24];
-    fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut bytes))
-        .context("could not read random bytes for a token")?;
+    getrandom::fill(&mut bytes)
+        .map_err(|e| anyhow::anyhow!("could not read random bytes for a token: {e}"))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 

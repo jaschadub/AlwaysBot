@@ -66,6 +66,7 @@ Everything else lives at **[docs.alwaysbot.org](https://docs.alwaysbot.org/)**
 [the face](https://docs.alwaysbot.org/desktop/),
 [Wayland and Hyprland](https://docs.alwaysbot.org/wayland/),
 [macOS](docs/macos.md),
+[Windows (experimental, unsigned)](docs/windows.md),
 [permissions](https://docs.alwaysbot.org/permissions/),
 [tools and web search](https://docs.alwaysbot.org/tools/),
 [memory and notes](https://docs.alwaysbot.org/memory/),

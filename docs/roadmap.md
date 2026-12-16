@@ -308,8 +308,10 @@ Proposed, not built.
 - Voice polish: in-process speech output.
 - Votes for the store's Popular order: the sorting is built, and counting
   starts once each character has its vote issue.
-- Windows, later. macOS has an experimental, unsigned build with every
-  release ([Mac notes](macos.md)).
+- Windows: an experimental, unsigned Windows 11 x64 build is in main and
+  built by CI on every push ([Windows notes](windows.md)); next are trying
+  it on real PCs and adding it to releases. macOS has an experimental,
+  unsigned build with every release ([Mac notes](macos.md)).
 
 ## On hold
 

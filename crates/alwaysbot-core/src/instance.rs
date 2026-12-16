@@ -118,6 +118,8 @@ mod tests {
             Err(Taken::ByOther(Some(who))) => {
                 assert!(who.starts_with("the desktop app (process "), "{who}");
             }
+            // Windows locks keep other handles from reading the holder's name.
+            Err(Taken::ByOther(None)) if cfg!(windows) => {}
             other => panic!("expected the lock to be taken, got {other:?}"),
         }
         drop(first);

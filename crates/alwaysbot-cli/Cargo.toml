@@ -22,6 +22,8 @@ chrono.workspace = true
 clap.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
+# Random bytes for tokens, from the system on every platform.
+getrandom = "0.4"
 ratatui.workspace = true
 reqwest.workspace = true
 tokio = { workspace = true, features = ["signal"] }

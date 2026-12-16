@@ -128,7 +128,9 @@ mod tests {
         let refused = refusal(Part::Voice, &config).unwrap();
         assert!(refused.contains("pipx install piper-tts"), "{refused}");
         assert_eq!(refusal(Part::Hearing, &config), None);
-        std::fs::write(dir.path().join("piper"), b"").unwrap();
+        // Windows finds `piper.exe` for `piper`.
+        let file = if cfg!(windows) { "piper.exe" } else { "piper" };
+        std::fs::write(dir.path().join(file), b"").unwrap();
         assert_eq!(refusal(Part::Voice, &config), None);
     }
 

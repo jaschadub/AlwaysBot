@@ -1135,6 +1135,7 @@ mod tests {
         assert_eq!(found.shelf.recent, ["New"]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn vaults_become_read_only_sandbox_roots_with_their_own_names() {
         let vaults = [

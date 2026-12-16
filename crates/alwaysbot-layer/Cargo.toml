@@ -22,6 +22,10 @@ objc2-core-foundation = { version = "0.3", default-features = false, features = 
 objc2 = "0.6"
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGWindow", "CGEvent", "CGEventSource", "CGEventTypes"] }
 
+# Idle time on Windows, from Win32.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_SystemInformation"] }
+
 # The one crate that may use `unsafe`: it calls into the gtk-layer-shell C
 # library, which has no Rust binding for this GTK version, and reads Core
 # Graphics' window list on a Mac. Everything else in the workspace forbids it.

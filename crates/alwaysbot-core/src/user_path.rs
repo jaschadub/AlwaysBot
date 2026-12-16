@@ -40,11 +40,11 @@ pub fn with_user_folders(current: &OsStr, home: &Path) -> Option<OsString> {
     std::env::join_paths(folders).ok()
 }
 
-#[cfg(test)]
+// The test uses Unix paths.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
     fn user_folders_are_added_once_at_the_end() {
         let home = Path::new("/home/sam");

@@ -23,8 +23,37 @@ fn quietly<T>(work: impl FnOnce() -> T) -> T {
     if std::env::var_os("ALWAYSBOT_AUDIO_DEBUG").is_some_and(|v| !v.is_empty()) {
         return work();
     }
+    #[cfg(windows)]
+    keep_device_list_alive();
+    // Only ALSA writes its complaints to stderr. Windows gains nothing from
+    // swapping the stderr handle under a running program.
+    #[cfg(not(windows))]
     let _silence = gag::Gag::stderr().ok();
     work()
+}
+
+/// The sound library keeps one Windows device enumerator for the whole
+/// program, made on whichever thread asks first. Windows takes it away when
+/// that thread ends, and the next caller then crashes. So a thread that
+/// never ends makes it, before anyone else asks.
+#[cfg(windows)]
+fn keep_device_list_alive() {
+    static MADE: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+    MADE.get_or_init(|| {
+        let (made, wait) = std::sync::mpsc::channel();
+        let keeper = std::thread::Builder::new()
+            .name("sound-devices".to_string())
+            .spawn(move || {
+                let _ = cpal::default_host().devices().map(Iterator::count);
+                let _ = made.send(());
+                loop {
+                    std::thread::park();
+                }
+            });
+        if keeper.is_ok() {
+            let _ = wait.recv();
+        }
+    });
 }
 
 /// A microphone or a set of speakers the user can pick.
@@ -169,15 +198,15 @@ fn choices(direction: Direction, any_raw: bool) -> Vec<AudioDevice> {
 /// entry: the server holds the cards, and which one is used is chosen in
 /// the desktop's sound settings.
 pub fn list() -> Devices {
-    #[cfg(target_os = "macos")]
-    let devices = core_audio_list();
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(target_os = "macos", windows))]
+    let devices = named_list();
+    #[cfg(not(any(target_os = "macos", windows)))]
     let devices = alsa_list();
     devices
 }
 
 /// The devices as ALSA and the sound server see them.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn alsa_list() -> Devices {
     let sound_server = sound_server();
     let default_only = |found: Vec<AudioDevice>| -> Vec<AudioDevice> {
@@ -206,10 +235,11 @@ fn alsa_list() -> Devices {
     }
 }
 
-/// On a Mac every program can share every device, and Core Audio already
-/// names them the way people know them, so each one is offered as it is.
-#[cfg(target_os = "macos")]
-fn core_audio_list() -> Devices {
+/// On a Mac and on Windows every program can share every device, and Core
+/// Audio and WASAPI already name them the way people know them, so each one
+/// is offered as it is.
+#[cfg(any(target_os = "macos", windows))]
+fn named_list() -> Devices {
     let with_default = |names: Vec<String>| -> Vec<AudioDevice> {
         if names.is_empty() {
             return Vec::new();
@@ -617,6 +647,19 @@ pub use crate::speech::chime;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Asks the real sound system, whatever this machine has.
+    #[test]
+    fn listing_the_devices_on_this_machine_works() {
+        // From threads that end, one after the other, as tests and the
+        // settings window ask.
+        for _ in 0..3 {
+            let found = std::thread::spawn(list).join().unwrap();
+            for device in found.inputs.iter().chain(&found.outputs) {
+                assert!(!device.label.is_empty());
+            }
+        }
+    }
 
     #[test]
     fn card_names_are_recognised() {

@@ -4,11 +4,9 @@
 //! This is what makes a key in the desktop's own shortcut settings work
 //! where an app may not register global hotkeys itself, as on Wayland.
 
-use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
+use alwaysbot_core::control_channel;
 use alwaysbot_core::paths::Paths;
 
 /// What the running face can be asked to do.
@@ -160,9 +158,7 @@ pub fn socket_path(paths: &Paths) -> PathBuf {
 
 /// Hands `signal` to the running face. An error means no face is running.
 pub fn send(socket: &Path, signal: Signal) -> std::io::Result<()> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    writeln!(stream, "{}", signal.word())
+    control_channel::send_line(socket, signal.word())
 }
 
 /// Starts listening for requests and calls `on_signal` for each, on a
@@ -171,47 +167,28 @@ pub fn send(socket: &Path, signal: Signal) -> std::io::Result<()> {
 /// listen to the microphone. Faces of this version are already kept to one
 /// by `alwaysbot_core::instance` before they get here; this check still
 /// catches an older AlwaysBot, which does not take that lock.
-pub fn serve(socket: &Path, on_signal: impl Fn(Signal) + Send + 'static) -> std::io::Result<()> {
-    if UnixStream::connect(socket).is_ok() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AddrInUse,
-            "AlwaysBot's face is already running",
-        ));
-    }
-    let _ = std::fs::remove_file(socket);
-    if let Some(folder) = socket.parent() {
-        std::fs::create_dir_all(folder)?;
-    }
-    let listener = UnixListener::bind(socket)?;
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            // A caller that sends nothing must not hold up the next one.
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-            let mut line = String::new();
-            if BufReader::new(stream).read_line(&mut line).is_ok() {
-                if let Some(signal) = Signal::from_word(line.trim()) {
-                    on_signal(signal);
-                }
-            }
+pub fn serve(
+    socket: &Path,
+    on_signal: impl Fn(Signal) + Send + Sync + 'static,
+) -> std::io::Result<()> {
+    control_channel::serve(socket, move |line| {
+        if let Some(signal) = Signal::from_word(line) {
+            on_signal(signal);
         }
-    });
-    Ok(())
+    })
 }
 
 /// Removes the socket when the face quits, so no stale file is left in
 /// AlwaysBot's folder. Only a socket is removed, never another kind of
 /// file that happens to have its name.
 pub fn remove(socket: &Path) {
-    use std::os::unix::fs::FileTypeExt;
-    let is_socket = std::fs::symlink_metadata(socket).is_ok_and(|m| m.file_type().is_socket());
-    if is_socket {
-        let _ = std::fs::remove_file(socket);
-    }
+    control_channel::remove(socket)
 }
 
 /// Quits the app the normal way when the system asks it to stop (SIGTERM,
 /// SIGINT, SIGHUP), so that what runs on exit, such as removing the
 /// socket, runs then too.
+#[cfg(unix)]
 pub fn quit_on_signals(app: tauri::AppHandle) {
     use tokio::signal::unix::{signal, SignalKind};
     tauri::async_runtime::spawn(async move {
@@ -229,6 +206,17 @@ pub fn quit_on_signals(app: tauri::AppHandle) {
             _ = hangup.recv() => {}
         }
         app.exit(0);
+    });
+}
+
+/// Quits the app the normal way on Ctrl+C in its console. Windows asks
+/// windows to close through the window system, which Tauri handles.
+#[cfg(windows)]
+pub fn quit_on_signals(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        if tokio::signal::ctrl_c().await.is_ok() {
+            app.exit(0);
+        }
     });
 }
 
@@ -280,12 +268,16 @@ pub fn use_xwayland() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::net::{UnixListener, UnixStream};
     use std::sync::mpsc::channel;
+    use std::time::Duration;
 
     fn args(list: &[&str]) -> Result<Invocation, String> {
         parse_args(list.iter().map(|arg| arg.to_string()))
     }
 
+    #[cfg(unix)]
     #[test]
     fn only_a_socket_is_removed() {
         let folder = tempfile::tempdir().unwrap();
@@ -350,14 +342,21 @@ mod tests {
         send(&socket, Signal::Talk).unwrap();
         send(&socket, Signal::Chat).unwrap();
         let wait = Duration::from_secs(5);
-        assert_eq!(signals.recv_timeout(wait), Ok(Signal::Talk));
-        assert_eq!(signals.recv_timeout(wait), Ok(Signal::Chat));
+        // On Windows each caller is read on a thread of its own, so two
+        // requests sent at once may arrive in either order.
+        let mut got = [
+            signals.recv_timeout(wait).unwrap(),
+            signals.recv_timeout(wait).unwrap(),
+        ];
+        got.sort_by_key(|signal| signal.word());
+        assert_eq!(got, [Signal::Chat, Signal::Talk]);
 
         // A second face is turned away while the first one answers.
         let error = serve(&socket, |_| {}).unwrap_err();
         assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_socket_left_behind_is_replaced() {
         let folder = tempfile::tempdir().unwrap();

@@ -352,21 +352,21 @@ fn calendars(home: &Path, found: &mut Vec<Suggestion>) {
 
 /// Whether `program` is in a folder of `PATH`.
 pub fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|path| {
-        std::env::split_paths(&path).any(|folder| folder.join(program).is_file())
-    })
+    crate::program::found(program)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn maildir(path: &Path) {
         for sub in ["cur", "new", "tmp"] {
             std::fs::create_dir_all(path.join(sub)).unwrap();
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_mail_and_calendars_where_the_usual_programs_keep_them() {
         let dir = tempfile::tempdir().unwrap();

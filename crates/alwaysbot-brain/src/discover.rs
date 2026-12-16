@@ -4,7 +4,6 @@
 //! servers listen on, so nothing leaves the machine. Each server is asked
 //! for its models with one short GET; nothing is sent to a model.
 
-use std::path::Path;
 use std::time::Duration;
 
 use alwaysbot_core::config::DirectConfig;
@@ -155,11 +154,7 @@ pub fn total_memory() -> Option<u64> {
 
 /// Whether a program can be found on `PATH`.
 pub fn on_path(program: &str) -> bool {
-    if program.contains('/') {
-        return Path::new(program).is_file();
-    }
-    std::env::var_os("PATH")
-        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+    alwaysbot_core::program::found(program)
 }
 
 /// Whether a model is for chatting. Servers also list models that only turn
@@ -281,11 +276,15 @@ pub fn next_step(
 }
 
 /// The command that installs Ollama, from its own site.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub const OLLAMA_INSTALL: &str = "curl -fsSL https://ollama.com/install.sh | sh";
 /// On a Mac Ollama comes from Homebrew, or as an app from ollama.com.
 #[cfg(target_os = "macos")]
 pub const OLLAMA_INSTALL: &str = "brew install ollama";
+/// On Windows from winget, which Windows 10 and 11 have, or the installer
+/// on ollama.com.
+#[cfg(windows)]
+pub const OLLAMA_INSTALL: &str = "winget install Ollama.Ollama";
 
 /// The terminal command that installs Ollama here, if there is one: on a
 /// Mac only when Homebrew is installed. Without one, Ollama comes from
@@ -298,7 +297,7 @@ pub fn ollama_install_command() -> Option<&'static str> {
         let brew = on_path("brew")
             || ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"]
                 .iter()
-                .any(|path| Path::new(path).is_file());
+                .any(|path| std::path::Path::new(path).is_file());
         brew.then_some(OLLAMA_INSTALL)
     }
     #[cfg(not(target_os = "macos"))]
@@ -308,14 +307,16 @@ pub fn ollama_install_command() -> Option<&'static str> {
 }
 
 /// How to start an Ollama that is installed but not running.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub const OLLAMA_START: &str = "`systemctl start ollama` (or `ollama serve`)";
 #[cfg(target_os = "macos")]
 pub const OLLAMA_START: &str = "open the Ollama app, or run `ollama serve`";
+#[cfg(windows)]
+pub const OLLAMA_START: &str = "open Ollama from the Start menu, or run `ollama serve`";
 /// The command alone, for the welcome window.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub const OLLAMA_START_COMMAND: &str = "systemctl start ollama";
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 pub const OLLAMA_START_COMMAND: &str = "ollama serve";
 
 /// Ollama's download page, where the Mac app and the Windows installer are.
@@ -339,6 +340,10 @@ fn ollama_programs() -> Vec<std::path::PathBuf> {
         places.push(home.join(".local/bin/ollama"));
         places.push(home.join("Applications/Ollama.app/Contents/Resources/ollama"));
     }
+    // Where Ollama's Windows installer puts it for one user.
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        places.push(std::path::PathBuf::from(local).join(r"Programs\Ollama\ollama.exe"));
+    }
     places
 }
 
@@ -356,13 +361,8 @@ fn ollama_app() -> Option<std::path::PathBuf> {
 
 /// The `ollama` program, from `PATH` or the usual places.
 fn ollama_program() -> Option<std::path::PathBuf> {
-    if let Some(path) = std::env::var_os("PATH") {
-        if let Some(found) = std::env::split_paths(&path)
-            .map(|dir| dir.join("ollama"))
-            .find(|p| p.is_file())
-        {
-            return Some(found);
-        }
+    if let Some(found) = alwaysbot_core::program::find("ollama") {
+        return Some(found);
     }
     ollama_programs().into_iter().find(|p| p.is_file())
 }
@@ -384,6 +384,13 @@ pub fn start_ollama() -> Result<(), String> {
         let program = ollama_program().ok_or("Ollama is not installed yet")?;
         let mut serve = Command::new(program);
         serve.arg("serve");
+        // No console window for the server on Windows.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            serve.creation_flags(CREATE_NO_WINDOW);
+        }
         serve
     };
     command

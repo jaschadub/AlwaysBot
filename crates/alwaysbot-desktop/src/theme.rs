@@ -153,7 +153,8 @@ pub fn watch(_app: &AppHandle, changed: impl Fn(Theme) + 'static) -> Theme {
 
 /// The system's appearance now, and calls `changed` whenever it changes.
 /// The main window hears about changes; without it the face stays dark.
-#[cfg(target_os = "macos")]
+/// The same on Windows, where the window follows the system's app mode.
+#[cfg(any(target_os = "macos", windows))]
 pub fn watch(app: &AppHandle, changed: impl Fn(Theme) + Send + Sync + 'static) -> Theme {
     use tauri::{Manager, WindowEvent};
 
@@ -175,7 +176,7 @@ pub fn watch(app: &AppHandle, changed: impl Fn(Theme) + Send + Sync + 'static) -
     now
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", windows))]
 fn from_system(theme: Option<tauri::Theme>) -> Theme {
     match theme {
         Some(tauri::Theme::Light) => Theme::Light,

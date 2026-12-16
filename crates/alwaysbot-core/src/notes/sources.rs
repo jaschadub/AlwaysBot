@@ -80,9 +80,17 @@ fn path_bytes(path: &Path) -> Vec<u8> {
     path.as_os_str().as_bytes().to_vec()
 }
 
+/// On Windows a full path starts with its drive (`C:\\Users`), which a
+/// `file://` address writes as `/C:/Users`.
 #[cfg(not(unix))]
 fn path_bytes(path: &Path) -> Vec<u8> {
-    path.to_string_lossy().replace('\\', "/").into_bytes()
+    let text = path.to_string_lossy().replace('\\', "/");
+    let drive = text.as_bytes().get(1) == Some(&b':') && text.as_bytes()[0].is_ascii_alphabetic();
+    if drive {
+        format!("/{text}").into_bytes()
+    } else {
+        text.into_bytes()
+    }
 }
 
 #[cfg(unix)]
@@ -93,7 +101,10 @@ fn bytes_path(bytes: Vec<u8>) -> PathBuf {
 
 #[cfg(not(unix))]
 fn bytes_path(bytes: Vec<u8>) -> PathBuf {
-    PathBuf::from(String::from_utf8_lossy(&bytes).into_owned())
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let b = text.as_bytes();
+    let drive = b.len() >= 3 && b[0] == b'/' && b[1].is_ascii_alphabetic() && b[2] == b':';
+    PathBuf::from(if drive { &text[1..] } else { &text[..] })
 }
 
 /// Whether the vault is an Obsidian vault.
@@ -113,7 +124,11 @@ pub fn note_link(excerpt: &Excerpt) -> String {
         ),
         None => format!(
             "file://{}",
-            encode(&path_bytes(&excerpt.vault.join(&excerpt.path)), b"/")
+            encode(
+                &path_bytes(&excerpt.vault.join(&excerpt.path)),
+                // A Windows drive keeps its colon (`/C:/Users`).
+                if cfg!(windows) { b"/:" } else { b"/" }
+            )
         ),
     }
 }
@@ -356,7 +371,7 @@ mod tests {
         let link = note_link(&found);
         assert!(link.starts_with("file:///"));
         let opened = open_target(&link, &vaults).unwrap();
-        assert!(opened.ends_with("Sub/A b.md"));
+        assert!(Path::new(&opened).ends_with(Path::new("Sub").join("A b.md")));
         let outside = format!("file://{}", dir.path().join("outside.md").display());
         assert!(open_target(&outside, &vaults).is_err());
         let escape = format!("file://{}/../outside.md", root.display());
