@@ -220,6 +220,35 @@ capability, as `alwaysbot tools add-api --local` writes today), so each
 step stays tied to the one Home Assistant you name. The same shape could
 later cover other local services, such as Frigate cameras or Jellyfin.
 
+### Proton Drive and Proton Mail
+
+Proposed, not built. Proton offers an official
+[Proton Drive command line tool](https://proton.me/support/drive-cli)
+for Linux, Mac and Windows. You sign in once through your browser
+(`proton-drive auth login`), and it can list, upload, download and share
+files, with `--json` output for scripts. It does not sync or mount a
+folder. The plan:
+
+1. **A `drive` tool wrapping that program**, run as a Symbiont tool.
+   Listing and downloading work by default; uploading and sharing ask
+   first every time. The bot never sees your Proton sign-in, only the
+   program's output.
+2. **File contents stay local.** What the bot reads from Drive goes only
+   to a brain on this computer, unless you allow your own server or the
+   cloud for it, as with `cloud_fallback` today.
+3. **A simpler start that needs no new code:** copy a Drive folder to
+   disk on a timer (a systemd timer running `proton-drive filesystem
+   download`) and point the notes vault at it, so "what did I write
+   about the move?" searches it like any other note.
+
+Proton Mail already works for the morning brief through
+[Proton Mail Bridge](https://proton.me/mail/bridge) (paid plans), which
+serves your mail as IMAP on this computer: set the brief's IMAP server to
+`127.0.0.1:1143` with the user name and password that Bridge shows
+([Calendar and mail](brief.md#calendar-and-mail)). Not yet tried with a
+real Proton account. Mail in chat follows the plan for local mail apps
+(Thunderbird, Mailspring) through `alwaysbot mcp`.
+
 ### Music and video, further
 
 The pet already dances to music and settles down for a video
