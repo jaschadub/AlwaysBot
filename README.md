@@ -86,8 +86,7 @@ describes.
 
 Made by [Jascha Wanger](https://jascha.me), including the built-in robot,
 cat and Ferris characters. The original Ferris is by Karen Rustad Tölva
-([rustacean.net](https://rustacean.net), CC0). Inspired by
-[desktop-ai-buddy](https://github.com/gtradigo/desktop-ai-buddy).
+([rustacean.net](https://rustacean.net), CC0).
 
 Copyright 2026 Jascha Wanger and AlwaysBot contributors. Licensed under the
 [Apache License 2.0](LICENSE); built-in character art is under the license
