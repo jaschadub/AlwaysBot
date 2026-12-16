@@ -496,6 +496,12 @@ mod tests {
         );
         assert_eq!(Compositor::from_desktop("sway"), Some(Compositor::Sway));
         assert_eq!(Compositor::from_desktop("ubuntu:GNOME"), None);
+    }
+
+    /// Hyprland and Sway run only where these are absolute paths.
+    #[cfg(unix)]
+    #[test]
+    fn compositor_files_are_found_under_the_config_folder() {
         assert_eq!(
             Compositor::Hyprland.config_from(None, Some(Path::new("/home/pat"))),
             Some(PathBuf::from("/home/pat/.config/hypr/hyprland.conf"))
