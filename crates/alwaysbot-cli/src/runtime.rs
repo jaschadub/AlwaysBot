@@ -4,7 +4,6 @@
 //! `symbi up` reads by itself and AlwaysBot reads when its own environment
 //! does not set them, so nothing has to be exported or typed twice.
 
-#[cfg(any(unix, test))]
 use std::fs;
 use std::net::TcpListener;
 use std::path::Path;
