@@ -248,7 +248,10 @@ sides.
 
 Without a graphics card doing the drawing, the pet uses about a third of a
 CPU core. Start the app with `ALWAYSBOT_PET_DEBUG=1` to see in the terminal
-what the pet recognizes.
+what the pet recognizes. It also prints what holds its tricks back
+whenever that changes (such as "tricks held back: keyboard or mouse used
+in the last 30 seconds: big stunts wait"), and every ten minutes how it
+spent its time and which tricks it started.
 
 ## Characters
 

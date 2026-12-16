@@ -508,6 +508,10 @@ struct Roaming {
     /// How hard the computer works, from looks at /proc, and the last
     /// processor reading with its time.
     load: LoadWatch,
+    /// For the debug lines on tricks: what held them back at the last
+    /// step, and a tally of what it did since the last summary.
+    held_back: Vec<String>,
+    tally: Tally,
     cpu_before: Option<((u64, u64), Instant)>,
     /// Do not disturb is on.
     quiet: bool,
@@ -1025,6 +1029,49 @@ impl Roaming {
         });
         pet.set_desktop(idle, playing);
         let view = pet.step(scene, mind);
+        if debugging() {
+            let mut why: Vec<String> = Vec::new();
+            if view.hidden {
+                why.push(if self.away {
+                    "hidden: it is away (another workspace or monitor)".into()
+                } else {
+                    "hidden: something is full screen".into()
+                });
+            }
+            if mind == Mind::Attending {
+                let mut who = Vec::new();
+                if self.chat {
+                    who.push("the chat is open");
+                }
+                if self.busy {
+                    who.push("the bot is busy (listening, thinking, talking or a reply under way)");
+                }
+                if self.catching {
+                    who.push("something is being dropped on it");
+                }
+                if self.asking {
+                    who.push("a permission question is open");
+                }
+                why.push(format!("attending: {}", who.join(", ")));
+            }
+            why.extend(
+                pet.held_back(mind)
+                    .into_iter()
+                    .filter(|w| !w.starts_with("attending"))
+                    .map(String::from),
+            );
+            if why != self.held_back {
+                if why.is_empty() {
+                    eprintln!("Pet mode debug: tricks: nothing holds them back");
+                } else {
+                    eprintln!("Pet mode debug: tricks held back: {}", why.join("; "));
+                }
+                self.held_back = why;
+            }
+            if let Some(summary) = self.tally.count(view.act, Instant::now()) {
+                eprintln!("Pet mode debug: last 10 minutes: {summary}");
+            }
+        }
         let screen = (scene.width, scene.height);
         // While the user drags the chat's edge the window is as tall as the
         // chat can get and stays so; only the panel inside it changes. A
@@ -1831,6 +1878,59 @@ pub fn pet_log(text: Option<String>) -> bool {
 
 /// `ALWAYSBOT_PET_DEBUG=1` prints where the pet's window goes and what the
 /// page sees while the pet is carried.
+/// What the pet did over the last while, for a debug line every ten
+/// minutes: the share of time in each act and how many tricks it started.
+#[derive(Default)]
+struct Tally {
+    since: Option<Instant>,
+    steps: std::collections::BTreeMap<&'static str, u32>,
+    started: std::collections::BTreeMap<&'static str, u32>,
+    last: &'static str,
+}
+
+impl Tally {
+    const EVERY: Duration = Duration::from_secs(600);
+    /// Acts that are not tricks: counted for time only.
+    const PLAIN: [&'static str; 10] = [
+        "stand", "walk", "sit", "sleep", "fall", "land", "climb", "attend", "held", "hide",
+    ];
+
+    /// Counts one step; returns the summary once ten minutes are up.
+    fn count(&mut self, act: &'static str, now: Instant) -> Option<String> {
+        let since = *self.since.get_or_insert(now);
+        *self.steps.entry(act).or_default() += 1;
+        if act != self.last && !Self::PLAIN.contains(&act) {
+            *self.started.entry(act).or_default() += 1;
+        }
+        self.last = act;
+        if now.saturating_duration_since(since) < Self::EVERY {
+            return None;
+        }
+        let total: u32 = self.steps.values().sum::<u32>().max(1);
+        let mut shares: Vec<(&str, u32)> = self.steps.iter().map(|(a, n)| (*a, *n)).collect();
+        shares.sort_by_key(|share| std::cmp::Reverse(share.1));
+        let time = shares
+            .iter()
+            .map(|(act, n)| format!("{act} {}%", n * 100 / total))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let tricks = if self.started.is_empty() {
+            "none".to_string()
+        } else {
+            self.started
+                .iter()
+                .map(|(act, n)| format!("{act} x{n}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        *self = Self {
+            last: act,
+            ..Self::default()
+        };
+        Some(format!("time: {time}; tricks started: {tricks}"))
+    }
+}
+
 fn debugging() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("ALWAYSBOT_PET_DEBUG").is_some_and(|v| v != "0"))
@@ -1952,6 +2052,23 @@ pub fn remembered_on_xwayland(home: &std::path::Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn the_tally_sums_up_ten_minutes() {
+        let start = Instant::now();
+        let mut tally = Tally::default();
+        assert_eq!(tally.count("walk", start), None);
+        assert_eq!(tally.count("perform", start), None);
+        assert_eq!(tally.count("perform", start), None);
+        assert_eq!(tally.count("sit", start), None);
+        let summary = tally.count("knock", start + Tally::EVERY).unwrap();
+        assert!(summary.contains("perform 40%"), "{summary}");
+        assert!(
+            summary.contains("tricks started: knock x1, perform x1"),
+            "{summary}"
+        );
+        assert_eq!(tally.count("walk", start + Tally::EVERY), None);
+    }
     use super::*;
 
     const SCREEN: (f64, f64) = (1920.0, 1080.0);
