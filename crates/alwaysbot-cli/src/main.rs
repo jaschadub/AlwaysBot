@@ -1763,7 +1763,8 @@ fn keep_session_line(agent: &alwaysbot_core::config::CliAgentConfig) -> String {
     if agent.keep_session {
         format!(
             "Claude Code keeps one conversation in {folder}. To see or continue it, run \
-             `claude --resume` there and pick \"AlwaysBot\". While you have it open, the bot \
+             `claude --resume` there and pick \"AlwaysBot\" (the folder itself stays empty; Claude Code saves the \
+             conversation under ~/.claude/projects). While you have it open, the bot \
              answers on a copy so nothing is lost. /clear starts a new one."
         )
     } else {

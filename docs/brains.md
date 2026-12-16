@@ -241,7 +241,12 @@ Or tick "Keep one ongoing conversation" under Claude Code on the settings
 window's Brain tab. Then, in that folder, `claude --resume` lists the
 conversation as "AlwaysBot". Without a folder of your own it is AlwaysBot's
 `claude-code` folder (`~/.config/alwaysbot/claude-code`); Claude Code only
-lists a session in the folder it was started in.
+lists a session in the folder it was started in. The folder itself stays
+empty: Claude Code saves the conversation in its own
+`~/.claude/projects/<folder path with dashes>/` folder, and AlwaysBot keeps
+only the conversation's id, in `claude-code-session.json` in its own folder.
+Nothing is saved until the first message the bot answers with Claude Code
+after the setting is on.
 
 - The first message starts the conversation with what was said so far;
   later ones send only the new message, since Claude Code already holds

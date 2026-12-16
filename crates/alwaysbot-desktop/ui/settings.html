@@ -385,7 +385,10 @@
             <input id="claude_code_folder" type="text" spellcheck="false" placeholder="default" />
             <p class="hint" id="claude_code_folder_hint">
               Empty: your home folder, or AlwaysBot's own claude-code folder while it keeps a
-              conversation. Claude Code uses its own settings for that folder.
+              conversation. Claude Code uses its own settings for that folder. The folder stays
+              empty: Claude Code saves the conversation itself, under
+              <code>~/.claude/projects</code>, and lists it when you run
+              <code>claude --resume</code> in this folder.
             </p>
             <ul class="notes">
               <li data-note="agent_privacy"></li>
