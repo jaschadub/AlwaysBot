@@ -710,6 +710,25 @@
           </div>
         </fieldset>
         <fieldset>
+          <legend>Memory</legend>
+          <label for="memory_tidy">Tidy my memory while I am away</label>
+          <select id="memory_tidy">
+            <option value="local">Only with a brain on this computer or my server</option>
+            <option value="always">With any brain, the cloud too</option>
+            <option value="off">Never on its own</option>
+          </select>
+          <label class="check"
+            ><input id="memory_tidy_ask" type="checkbox" /> Ask me before anything is taken out</label
+          >
+          <p class="hint">
+            About once a day, after you have been away for a while, the bot looks over a batch of
+            what it remembers and finds repeats, facts your own words do not back up and facts a
+            newer one replaced. With "Ask me" on, these wait in "What I know about you" for you to
+            take out or keep; with it off they go on their own. Facts you changed, pinned or kept
+            are never touched. What goes is kept 30 days to put back.
+          </p>
+        </fieldset>
+        <fieldset>
           <legend>What the bot may look at</legend>
           <label class="check"><input id="clipboard_help" type="checkbox" /> Help with what I copied</label>
           <p class="hint">

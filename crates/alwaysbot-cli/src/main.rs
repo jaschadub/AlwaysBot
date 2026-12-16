@@ -467,6 +467,37 @@ enum MemoryAction {
         #[arg(required = true)]
         text: Vec<String>,
     },
+    /// Keep a fact in every message to the brain (12 or f12), even once
+    /// there are too many facts to send them all
+    Pin { id: String },
+    /// Stop keeping a fact in every message; it is then looked up when a
+    /// message matches it
+    Unpin { id: String },
+    /// Search earlier conversations for some words, as the bot does when
+    /// you ask about one
+    Search {
+        #[arg(required = true)]
+        words: Vec<String>,
+    },
+    /// Tidy memory now: find repeated facts, facts your own words do not
+    /// back up and facts a newer one replaced. With memory.tidy_ask on
+    /// (the default) they are only suggested; `memory accept` takes them
+    /// out
+    Tidy {
+        /// Only say what would be taken out
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List what tidy-ups suggest taking out and what they took out in
+    /// the last 30 days, to put back
+    Tidied,
+    /// Take out what a tidy-up suggested, by the number `memory tidied`
+    /// prints (t3 or 3), or all of them
+    Accept { id: String },
+    /// Put back something a tidy-up took out, or keep a fact it suggested
+    /// taking out, by the number `memory tidied` prints (t3 or 3); no
+    /// tidy-up suggests that fact again
+    Restore { id: String },
     /// Turn the private conversation on or off, or say whether it is on.
     /// While it is on nothing new is saved
     Private {
@@ -1169,7 +1200,7 @@ fn dnd(paths: &Paths, config: &Config, action: DndAction) -> Result<()> {
     Ok(())
 }
 
-fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
+async fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
     let memory = Memory::open(&paths.memory())?;
     match action {
         MemoryAction::Show => {
@@ -1260,6 +1291,121 @@ fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<()> {
             if dry_run {
                 println!("Run it again without --dry-run to forget it.");
             }
+        }
+        MemoryAction::Pin { id } => {
+            let said = alwaysbot_core::known::pin(&memory, paths, &id, true)?;
+            println!("{}.", term::clean(&said));
+        }
+        MemoryAction::Unpin { id } => {
+            let said = alwaysbot_core::known::pin(&memory, paths, &id, false)?;
+            println!("{}.", term::clean(&said));
+        }
+        MemoryAction::Search { words } => {
+            let found = alwaysbot_core::lookup::past_exchanges(&memory, &words.join(" "), 0, 10)?;
+            if found.is_empty() {
+                println!("Nothing in the saved conversation matches.");
+            }
+            for exchange in found {
+                let day = exchange
+                    .at
+                    .with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M");
+                println!("{day}  you: {}", term::clean(&exchange.user));
+                if let Some(bot) = exchange.bot {
+                    println!(
+                        "{:16}  {}: {}",
+                        "",
+                        term::clean(&config.bot.name),
+                        term::clean(&bot)
+                    );
+                }
+            }
+        }
+        MemoryAction::Tidy { dry_run } => {
+            if let Err(why) = alwaysbot_brain::tidy::allowed(config, true) {
+                bail!("not tidying: {why}");
+            }
+            let brain = alwaysbot_brain::build(&config.brain);
+            println!("Asking the brain to look over what I remember…");
+            let out = alwaysbot_brain::tidy::tidy_memory(brain.as_ref(), &memory, config, dry_run)
+                .await?;
+            if out.plan.too_much {
+                println!("{}.", out.describe());
+                return Ok(());
+            }
+            if out.plan.removals.is_empty() {
+                println!("Nothing needed tidying.");
+            } else {
+                println!(
+                    "{}",
+                    if dry_run && out.suggested {
+                        "This would suggest taking out:"
+                    } else if dry_run {
+                        "This would take out:"
+                    } else if out.suggested {
+                        "Suggested taking out (nothing has gone yet):"
+                    } else {
+                        "Took out:"
+                    }
+                );
+                for removal in &out.plan.removals {
+                    println!(
+                        "  “{}” ({})",
+                        term::clean(removal.text()),
+                        term::clean(removal.reason())
+                    );
+                }
+                if !dry_run && out.suggested {
+                    println!("`alwaysbot memory tidied` numbers them; `alwaysbot memory accept <n|all>` takes one out, `alwaysbot memory restore <n>` keeps it.");
+                } else if !dry_run {
+                    println!("`alwaysbot memory tidied` lists them; `alwaysbot memory restore <n>` puts one back.");
+                }
+            }
+        }
+        MemoryAction::Tidied => {
+            let rows = memory.tidied()?;
+            if rows.is_empty() {
+                println!(
+                    "No tidy-up suggestions, and nothing was tidied away in the last {} days.",
+                    alwaysbot_core::tidy::KEEP_DAYS
+                );
+            }
+            for row in rows {
+                let kind = if row.lesson { "lesson" } else { "fact" };
+                let state = if row.proposed {
+                    "suggested"
+                } else {
+                    "taken out"
+                };
+                println!(
+                    "t{}  {state} {kind}: “{}” ({})",
+                    row.id,
+                    term::clean(&row.fact.text),
+                    term::clean(&row.reason)
+                );
+            }
+        }
+        MemoryAction::Accept { id } => {
+            let ids: Vec<String> = if id.trim() == "all" {
+                alwaysbot_core::tidy::waiting(&memory)?
+                    .iter()
+                    .map(|row| format!("t{}", row.id))
+                    .collect()
+            } else {
+                vec![format!("t{}", id.trim_start_matches('t'))]
+            };
+            if ids.is_empty() {
+                println!("No tidy-up suggestions are waiting.");
+            }
+            for id in ids {
+                let said = alwaysbot_core::known::accept(&memory, paths, config, &id)?;
+                println!("{}.", term::clean(&said));
+            }
+        }
+        MemoryAction::Restore { id } => {
+            let id = format!("t{}", id.trim_start_matches('t'));
+            let said = alwaysbot_core::known::restore(&memory, paths, config, &id)?;
+            println!("{}.", term::clean(&said));
         }
         MemoryAction::Private { state } => {
             match state.as_deref() {
@@ -2062,7 +2208,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Autostart { state } => autostart(state.as_deref())?,
         Command::Launcher { state } => launcher(state.as_deref())?,
         Command::Dnd { action } => dnd(&paths, &config, action)?,
-        Command::Memory { action } => memory(&paths, &config, action)?,
+        Command::Memory { action } => memory(&paths, &config, action).await?,
         Command::Notes { action } => notes_command(&paths, config, action)?,
         Command::Brain { action } => brain(&paths, config, action).await?,
         Command::Server { action } => match action {

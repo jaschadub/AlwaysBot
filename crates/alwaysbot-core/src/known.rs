@@ -55,6 +55,8 @@ pub enum Group {
     Summary,
     Standing,
     Setting,
+    Suggested,
+    Tidied,
 }
 
 impl Group {
@@ -70,11 +72,14 @@ impl Group {
             Group::Summary => "Journal: older summaries",
             Group::Standing => "Standing answers for tools",
             Group::Setting => "Set in settings",
+            Group::Suggested => "Tidy-up suggestions (nothing goes until you say so)",
+            Group::Tidied => "Tidied away (can be put back)",
         }
     }
 
     /// The order of the lists.
-    pub const ALL: [Group; 9] = [
+    pub const ALL: [Group; 11] = [
+        Group::Suggested,
         Group::Fact,
         Group::Learned,
         Group::Open,
@@ -84,6 +89,7 @@ impl Group {
         Group::Summary,
         Group::Standing,
         Group::Setting,
+        Group::Tidied,
     ];
 
     fn of(kind: Option<Kind>) -> Group {
@@ -114,8 +120,12 @@ pub struct Item {
     pub source: String,
     /// Other places a copy is kept, such as a notes file.
     pub copies: Vec<String>,
-    /// What an edit takes: free text, or "always"/"never".
+    /// What an edit takes: free text, "always"/"never", or "none" for
+    /// an item that cannot be changed (one a tidy-up took out).
     pub edit_hint: &'static str,
+    /// For a fact: whether it goes with every message (pinned by you, or
+    /// a core fact such as your name). `None` for anything else.
+    pub pinned: Option<bool>,
 }
 
 fn when(at: DateTime<Utc>) -> String {
@@ -162,6 +172,7 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             .filter(|vault| notes::mirror_has_fact(vault, &fact.text))
             .map(|vault| notes::mirror_file(vault).display().to_string())
             .collect();
+        let pinned = Some(crate::lookup::is_pinned(&fact));
         items.push(Item {
             id: format!("f{}", fact.id),
             group: Group::Fact,
@@ -170,6 +181,7 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             source,
             copies,
             edit_hint: "text",
+            pinned,
         });
     }
 
@@ -206,6 +218,7 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             source,
             copies: journal_copies.clone(),
             edit_hint: "text",
+            pinned: None,
         });
     }
 
@@ -235,6 +248,7 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             source,
             copies: vec![paths.standing_answers().display().to_string()],
             edit_hint: "always-never",
+            pinned: None,
         });
     }
 
@@ -248,6 +262,50 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
                 .to_string(),
             copies: vec![paths.config().display().to_string()],
             edit_hint: "text",
+            pinned: None,
+        });
+    }
+
+    for row in memory.tidied()?.into_iter().filter(|r| r.proposed) {
+        let text = journal::split(&row.fact.text)
+            .map_or(row.fact.text.clone(), |(_, text)| text.to_string());
+        let what = if row.lesson { "lesson" } else { "fact" };
+        items.push(Item {
+            id: format!("t{}", row.id),
+            group: Group::Suggested,
+            heading: Group::Suggested.heading(),
+            text,
+            source: format!(
+                "a tidy-up suggests taking this {what} out: {}. Take out, or keep it and \
+                 no tidy-up suggests it again",
+                row.reason
+            ),
+            copies: Vec::new(),
+            edit_hint: "suggested",
+            pinned: None,
+        });
+    }
+
+    for row in memory.tidied()?.into_iter().filter(|r| !r.proposed) {
+        let what = if row.lesson { "a lesson" } else { "a fact" };
+        let taken = DateTime::parse_from_rfc3339(&row.run)
+            .map(|at| when(at.with_timezone(&Utc)))
+            .unwrap_or_default();
+        let text = journal::split(&row.fact.text)
+            .map_or(row.fact.text.clone(), |(_, text)| text.to_string());
+        items.push(Item {
+            id: format!("t{}", row.id),
+            group: Group::Tidied,
+            heading: Group::Tidied.heading(),
+            text,
+            source: format!(
+                "{what} a tidy-up took out {taken}: {}; kept {} days to put back",
+                row.reason,
+                crate::tidy::KEEP_DAYS
+            ),
+            copies: Vec::new(),
+            edit_hint: "none",
+            pinned: None,
         });
     }
 
@@ -261,6 +319,7 @@ enum Id<'a> {
     Journal(i64),
     Standing(&'a str),
     Location,
+    Tidied(i64),
 }
 
 fn parse_id(id: &str) -> Result<Id<'_>, KnownError> {
@@ -272,6 +331,8 @@ fn parse_id(id: &str) -> Result<Id<'_>, KnownError> {
         Some(Id::Fact(n))
     } else if let Some(n) = id.strip_prefix('j').and_then(number) {
         Some(Id::Journal(n))
+    } else if let Some(n) = id.strip_prefix('t').and_then(number) {
+        Some(Id::Tidied(n))
     } else if let Some(tool) = id.strip_prefix("a:").filter(|t| !t.is_empty()) {
         Some(Id::Standing(tool))
     } else if id == "location" {
@@ -282,7 +343,7 @@ fn parse_id(id: &str) -> Result<Id<'_>, KnownError> {
     found.ok_or_else(|| {
         KnownError::Refused(format!(
             "“{id}” names nothing; use a number from `alwaysbot memory show` (12, j7, \
-             a:weather or location)"
+             a:weather, location or t3)"
         ))
     })
 }
@@ -414,6 +475,9 @@ pub fn edit(
                 }
             ))
         }
+        Id::Tidied(n) => Err(KnownError::Refused(format!(
+            "t{n} was tidied away; put it back first, then change it"
+        ))),
         Id::Location => {
             let text = checked(text)?;
             set_location(paths, &text)?;
@@ -487,10 +551,125 @@ pub fn delete(
                 "deleted the standing answer for {tool}; I will ask again"
             ))
         }
+        Id::Tidied(n) => {
+            if memory.drop_tidied(|row| row.id == n)? == 0 {
+                return Err(KnownError::Refused(format!(
+                    "there is nothing numbered t{n}"
+                )));
+            }
+            logged(
+                paths,
+                "deleted a tidied copy for good",
+                &format!("tidied {n}"),
+            );
+            Ok(format!("deleted t{n} for good"))
+        }
         Id::Location => {
             set_location(paths, "")?;
             logged(paths, "deleted where you are", "location");
             Ok("deleted where you are; it is no longer sent with your messages".to_string())
+        }
+    }
+}
+
+/// Pins a fact so it goes with every message, or unpins it.
+pub fn pin(memory: &Memory, paths: &Paths, id: &str, on: bool) -> Result<String, KnownError> {
+    let Id::Fact(n) = parse_id(id)? else {
+        return Err(KnownError::Refused(
+            "only remembered facts can be pinned".to_string(),
+        ));
+    };
+    let fact = memory
+        .fact(n)?
+        .ok_or_else(|| KnownError::Refused(format!("there is no fact number {n}")))?;
+    memory.set_pinned(n, on)?;
+    logged(
+        paths,
+        if on {
+            "pinned a remembered fact"
+        } else {
+            "unpinned a remembered fact"
+        },
+        &format!("fact {n}"),
+    );
+    Ok(if on {
+        format!("“{}” now goes with every message", fact.text)
+    } else {
+        format!(
+            "“{}” is now looked up only when a message matches it",
+            fact.text
+        )
+    })
+}
+
+fn tidied_number(id: &str) -> Result<i64, KnownError> {
+    match parse_id(id)? {
+        Id::Tidied(n) => Ok(n),
+        _ => Err(KnownError::Refused(format!(
+            "“{id}” is not from a tidy-up; use a t-number such as t3"
+        ))),
+    }
+}
+
+/// Puts back something a tidy-up took out (`t3`), or keeps a fact a
+/// tidy-up suggested taking out. Either way no tidy-up suggests that fact
+/// again.
+pub fn restore(
+    memory: &Memory,
+    paths: &Paths,
+    config: &Config,
+    id: &str,
+) -> Result<String, KnownError> {
+    let n = tidied_number(id)?;
+    let Some(row) = crate::tidy::restore(memory, &config.memory.vaults, n)? else {
+        return Err(KnownError::Refused(format!(
+            "there is nothing numbered t{n}"
+        )));
+    };
+    if row.proposed {
+        logged(
+            paths,
+            "kept something a tidy-up suggested taking out",
+            &format!("tidied {n}"),
+        );
+        Ok(format!("kept “{}”", row.fact.text))
+    } else {
+        logged(
+            paths,
+            "put back something a tidy-up took out",
+            &format!("tidied {n}"),
+        );
+        Ok(format!("put “{}” back", row.fact.text))
+    }
+}
+
+/// Takes out what a tidy-up suggested (`t3`), the user having said yes.
+/// It can still be put back for [`crate::tidy::KEEP_DAYS`] days.
+pub fn accept(
+    memory: &Memory,
+    paths: &Paths,
+    config: &Config,
+    id: &str,
+) -> Result<String, KnownError> {
+    let n = tidied_number(id)?;
+    match crate::tidy::accept(memory, &config.memory.vaults, n, Utc::now())? {
+        None => Err(KnownError::Refused(format!(
+            "there is no tidy-up suggestion numbered t{n}"
+        ))),
+        Some(crate::memory::Accepted::Changed) => Ok(format!(
+            "left t{n} alone: it changed since the tidy-up looked at it"
+        )),
+        Some(crate::memory::Accepted::Taken(row)) => {
+            logged(
+                paths,
+                "took out something a tidy-up suggested",
+                &format!("tidied {n}"),
+            );
+            Ok(format!(
+                "took out “{}”; it can be put back for {} days",
+                row.fact.text,
+                crate::tidy::KEEP_DAYS
+            ))
         }
     }
 }
@@ -507,7 +686,12 @@ pub fn render(items: &[Item]) -> String {
             heading = item.heading;
             out.push_str(&format!("\n{heading}:\n"));
         }
-        out.push_str(&format!("  {:>6}  {}\n", item.id, item.text));
+        let pin = if item.pinned == Some(true) {
+            "  [pinned]"
+        } else {
+            ""
+        };
+        out.push_str(&format!("  {:>6}  {}{pin}\n", item.id, item.text));
         out.push_str(&format!("          {}\n", item.source));
         for copy in &item.copies {
             out.push_str(&format!("          also in {copy}\n"));

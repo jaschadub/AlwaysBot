@@ -311,6 +311,38 @@ Check current model listings before changing the default; they move fast.
   (`keys::save_secret`); `brief_find.rs` suggests what is on this computer; the desktop's `brief.rs` runs the clock and the
   engine hands it over or carries it as an envelope (`Carried::Brief`).
   Calendar and mail must never reach a brain.
+- Facts per message (`alwaysbot-core/src/lookup.rs`): while there are no
+  more than `memory.max_facts`, all go in the system prompt. Past that the
+  system prompt holds pinned facts (`facts.pinned`: 1 by the user, 0
+  unpinned, NULL means `lookup::is_core` decides) and the newest
+  `RECENT_FACTS`, plus `lookup::MORE_FACTS`; facts matching the message go
+  in the turn context (`lookup::context`), never the system prompt.
+- Earlier conversations: `turns_fts` (FTS5, external content on `turns`,
+  kept in step by triggers, so redacting, `/clear` and `wipe` update it;
+  `private_turns` has no index). `lookup::reaches_back` decides from cue
+  words whether a message gets `lookup::past_exchanges` (older than the
+  recent history) in its turn context. Memory opens with
+  `PRAGMA secure_delete`, and the index has FTS5 `secure-delete` on, so
+  forgotten words do not stay in index segments.
+- Tidying memory: `alwaysbot-core/src/tidy.rs` reads a batch of
+  `MAX_FACTS` facts (rotating by the `tidy_cursor` meta key, sized for a
+  4k-token Ollama window) with the user's words they came from and the bot
+  line before them, plus lessons (`Sheet`); the brain proposes
+  (`Same:`/`Wrong:`/`Replaced:`/`Lesson:`); `tidy::plan` decides: never
+  `locked` facts (edited, pinned, `facts.kept` or from settings); `Same`
+  only when `covers(keep, drop)`; never both sides of a pair; `Wrong` only
+  with the whole source message; nothing at all past `MOST_FACTS` /
+  `MOST_LESSONS`. With `memory.tidy_ask` (default) `propose` saves rows in
+  `tidied` with `proposed = 1` and `accept`/`restore` act on them later;
+  otherwise `apply` takes them out. Every step re-reads the fact, so a
+  change made while the brain thought wins. `restore` sets `facts.kept`
+  and rewrites the `Memory.md` line when `tidied.mirrored`. The runner is
+  `alwaysbot-brain/src/tidy.rs`; `tidy::allowed` keeps it to a brain at
+  home unless `memory.tidy = "always"`, and the request has no plain
+  version, so a cloud fallback never gets it. The desktop engine starts it
+  after `TIDY_AWAY_TICKS` away once `tidy::due` and drops it (cancelling
+  the request) when the user is back. Forgetting also deletes matching
+  `tidied` rows, suggestions included.
 - "What I know about you" is `alwaysbot-core/src/known.rs`: facts (with
   `facts.origin`, how each was learned: typed, spoken, journal, a handed
   file; `Memory::set_learning` before a turn), journal entries, standing
@@ -687,6 +719,7 @@ the system-specific part as small as it can be, in one place.
 | `doctor --fix` | `layer_shell_missing` in `alwaysbot-cli/src/doctor_fix.rs` (libgtk-layer-shell, apt hint) | Homebrew hints (`brew install ollama`, `cosign`, `tesseract`). Microphone, Screen Recording and Accessibility permissions are granted in System Settings and belong under "Still up to you", never fixed by the program. |
 | Follow-up listening, voice preview, second language | none: they go through the audio engine and the settings window | Nothing beyond the audio engine itself. |
 | Activity log, backup, "what I know" | none | Nothing; the log file is 0600 through `cfg(unix)`. |
+| Fact lookup, conversation search, memory tidy-up | none: SQLite and the engine's idle clock | Nothing. The desktop engine's idle hook uses the same touch clock on every system. |
 
 ## Packaging and releases
 
