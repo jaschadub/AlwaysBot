@@ -4,6 +4,16 @@ AlwaysBot is the body: name, face, voice, memory and moods. The brain that
 writes its replies is yours to pick, and you can switch it any time under
 **Brain** in Settings or with `alwaysbot init --brain <kind>`.
 
+```
+you ─► AlwaysBot (wake word, ears, voice, face, memory, moods)
+            │
+            ▼
+         a brain ──► Symbiont agent ──► model (local or API)
+            │              └─► tools, gated by your policies and audited
+            ├──────► any OpenAI-compatible endpoint (Ollama, LM Studio, cloud)
+            └──────► a coding agent: Claude Code, Codex, Cursor or opencode
+```
+
 | Brain | What answers | Tools |
 |---|---|---|
 | `direct` (default) | A local model (Ollama, LM Studio, …), [your own server](#your-own-server) or a [cloud API](#a-cloud-api) | None |
