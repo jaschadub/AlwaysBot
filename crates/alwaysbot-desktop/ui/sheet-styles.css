@@ -1,0 +1,450 @@
+/* The Info Sheet's other styles, on top of sheet.css, whose rolled paper
+   is the "paper" style. Rust picks the style (the user's choice in the
+   settings, else the character's `sheet.toml`, else plain) and theme.js
+   sets it as data-sheet on the root. Each style is CSS alone over the same
+   markup, and keeps code readable: syntax colors come from sheet.css's
+   light and dark token variables, and the Copy buttons stay. */
+
+/* ───────────────────────── 1. Plain ───────────────────────── */
+:root[data-sheet="plain"] {
+  --paper: #ffffff;
+  --ink: #1d2129;
+  --faint: #667085;
+  --rule: #e6e8ec;
+  --code-bg: #f6f7f9;
+  --code-head: #eceef2;
+  --code-edge: #dfe2e7;
+  --code-faint: #5b6372;
+}
+:root[data-sheet="plain"][data-theme="dark"] {
+  --paper: #1b1e25;
+  --ink: #e6e8ee;
+  --faint: #9aa3b2;
+  --rule: #2c313b;
+  --code-bg: #13161c;
+  --code-head: #1f232b;
+  --code-edge: #2c313b;
+  color-scheme: dark;
+}
+[data-sheet="plain"] .roll {
+  display: none;
+}
+[data-sheet="plain"] #sheet {
+  border-radius: 12px;
+  border-top: 4px solid var(--accent);
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 8%),
+    0 10px 30px rgb(0 0 0 / 28%);
+}
+[data-sheet="plain"] #bar {
+  padding-top: 12px;
+}
+[data-sheet="plain"] #actions button {
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--ink);
+}
+[data-sheet="plain"] #actions button:hover {
+  background: var(--code-head);
+}
+[data-sheet="plain"] #page code {
+  border-color: var(--code-edge);
+  background: var(--code-bg);
+}
+[data-sheet="plain"] #page .code-block {
+  border-left-width: 1px;
+}
+[data-sheet="plain"] #grip {
+  --roll-edge: var(--faint);
+}
+
+/* ─────────────────────── 2. Terminal (Ferris) ─────────────────────── */
+:root[data-sheet="terminal"] {
+  --paper: #fbf8f2;
+  --ink: #2b2a27;
+  --faint: #6f6b63;
+  --rule: #e3ddd1;
+  --code-bg: #f1ece2;
+  --code-head: #e8e2d5;
+  --code-edge: #d6cebd;
+  --tbar: #ece6da;
+}
+:root[data-sheet="terminal"][data-theme="dark"] {
+  --paper: #0f1115;
+  --ink: #d9dde4;
+  --faint: #8b93a1;
+  --rule: #252a33;
+  --code-bg: #171a20;
+  --code-head: #1d2129;
+  --code-edge: #2a303a;
+  --tbar: #1a1d23;
+  color-scheme: dark;
+}
+[data-sheet="terminal"] body,
+[data-sheet="terminal"] #actions button {
+  font-family: "JetBrains Mono", "Ubuntu Mono", "SF Mono", Menlo, monospace;
+}
+[data-sheet="terminal"] .roll {
+  display: none;
+}
+[data-sheet="terminal"] #sheet {
+  border-radius: 9px;
+  overflow: hidden;
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 22%),
+    0 10px 30px rgb(0 0 0 / 40%);
+}
+[data-sheet="terminal"] #bar {
+  padding: 8px 10px 8px 12px;
+  background: var(--tbar);
+  border-bottom: 1px solid var(--rule);
+}
+[data-sheet="terminal"] #bar::before {
+  content: "";
+  width: 46px;
+  height: 12px;
+  flex: none;
+  background:
+    radial-gradient(circle at 6px 6px, #ff5f57 5px, transparent 5.5px),
+    radial-gradient(circle at 23px 6px, #febc2e 5px, transparent 5.5px),
+    radial-gradient(circle at 40px 6px, #28c840 5px, transparent 5.5px);
+}
+[data-sheet="terminal"] #title {
+  font-size: 13px;
+  font-weight: 600;
+}
+[data-sheet="terminal"] #title::before {
+  content: "❯ ";
+  color: var(--accent);
+}
+[data-sheet="terminal"] #actions button {
+  border: 0;
+  background: none;
+  color: var(--faint);
+  padding: 3px 4px;
+}
+[data-sheet="terminal"] #actions button:hover {
+  color: var(--accent);
+}
+[data-sheet="terminal"] #copy::before,
+[data-sheet="terminal"] #save::before {
+  content: "[";
+}
+[data-sheet="terminal"] #copy::after,
+[data-sheet="terminal"] #save::after {
+  content: "]";
+}
+[data-sheet="terminal"] #page {
+  font-size: 13px;
+  line-height: 1.6;
+  padding-top: 14px;
+}
+[data-sheet="terminal"] #page :is(h2, h3, h4)::before {
+  content: "## ";
+  color: var(--accent);
+}
+[data-sheet="terminal"] #page ul li::marker {
+  content: "› ";
+  color: var(--accent);
+}
+[data-sheet="terminal"] #page blockquote {
+  border-left: 0;
+  padding-left: 0;
+}
+[data-sheet="terminal"] #page blockquote::before {
+  content: "// ";
+  color: var(--accent);
+  float: left;
+  margin-right: 0.2em;
+}
+[data-sheet="terminal"] #page code {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  padding: 0;
+  font-size: 1em;
+}
+[data-sheet="terminal"] #page pre code {
+  color: var(--code-ink);
+}
+[data-sheet="terminal"] #page .code-block {
+  border: 1px dashed var(--code-edge);
+  border-radius: 4px;
+}
+[data-sheet="terminal"] #page .code-lang::before {
+  content: "── ";
+}
+[data-sheet="terminal"] #page .code-lang {
+  text-transform: lowercase;
+}
+[data-sheet="terminal"] #sheet:not(.writing) #content::after {
+  content: "$ ▌";
+  display: block;
+  margin-top: 0.6em;
+  color: var(--accent);
+  font-weight: 700;
+}
+[data-sheet="terminal"] #grip {
+  --roll-edge: var(--faint);
+}
+
+/* ─────────────────── 3. Parchment note (Professor Hoot) ─────────────────── */
+:root[data-sheet="parchment"] {
+  --paper: #f3e4bf;
+  --paper-edge: #d9bd83;
+  --ink: #3a2914;
+  --faint: #765d3c;
+  --rule: #d4b97f;
+  --code-bg: #f8eed6;
+  --code-head: #ecdcb3;
+  --code-edge: #cfb27a;
+  --code-faint: #6d5534;
+  --seal: #8e2a2a;
+}
+:root[data-sheet="parchment"][data-theme="dark"] {
+  --paper: #2e2419;
+  --paper-edge: #17110a;
+  --ink: #efdfbd;
+  --faint: #bfa77e;
+  --rule: #4c3c27;
+  --code-bg: #1a140d;
+  --code-head: #241c12;
+  --code-edge: #4c3c27;
+  --code-faint: #bfa77e;
+  --seal: #a8373a;
+  color-scheme: dark;
+}
+[data-sheet="parchment"] body {
+  font-family: "Charter", "Bitstream Charter", "P052", "Palatino Linotype", Georgia, serif;
+}
+[data-sheet="parchment"] .roll {
+  display: none;
+}
+[data-sheet="parchment"] #sheet {
+  border-radius: 3px 7px 4px 8px;
+  background:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/><feColorMatrix values='0 0 0 0 .35 0 0 0 0 .25 0 0 0 0 .1 0 0 0 .09 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    radial-gradient(ellipse at 50% 40%, var(--paper) 55%, var(--paper-edge) 120%);
+  box-shadow:
+    inset 0 0 28px color-mix(in srgb, var(--paper-edge) 80%, #5a3a10),
+    0 0 0 1px rgb(60 35 5 / 25%),
+    0 8px 24px rgb(0 0 0 / 38%);
+}
+[data-sheet="parchment"] #bar {
+  padding: 18px 14px 10px 18px;
+  border-bottom: 0;
+  background: linear-gradient(var(--rule), var(--rule)) 18px 100% / calc(100% - 36px) 1px no-repeat;
+}
+[data-sheet="parchment"] #bar::before {
+  content: "✒";
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 46% 54% 50% 50%;
+  background: radial-gradient(circle at 38% 34%, color-mix(in srgb, var(--seal) 70%, #fff), var(--seal) 55%, color-mix(in srgb, var(--seal) 70%, #000));
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--seal) 85%, #000),
+    0 2px 4px rgb(0 0 0 / 35%);
+  color: #f6dede;
+  font-size: 14px;
+}
+[data-sheet="parchment"] #title {
+  font-size: 17px;
+  font-weight: 700;
+  font-variant: small-caps;
+  letter-spacing: 0.02em;
+}
+[data-sheet="parchment"] #actions button {
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+}
+[data-sheet="parchment"] #actions button:hover {
+  background: color-mix(in srgb, var(--paper-edge) 35%, transparent);
+}
+[data-sheet="parchment"] #page {
+  font-size: 15px;
+  line-height: 1.6;
+}
+[data-sheet="parchment"] #page :is(h2, h3, h4) {
+  font-variant: small-caps;
+  font-size: 16px;
+  letter-spacing: 0.03em;
+}
+[data-sheet="parchment"] #page :is(h2, h3, h4)::before {
+  content: "❦ ";
+  color: var(--seal);
+}
+[data-sheet="parchment"] #page blockquote {
+  font-style: italic;
+  border-left-color: var(--rule);
+}
+[data-sheet="parchment"] #page code {
+  border-color: var(--code-edge);
+  background: var(--code-bg);
+}
+[data-sheet="parchment"] #page .code-block {
+  border-left-width: 1px;
+  border-radius: 3px;
+  box-shadow: 0 1px 0 rgb(255 255 255 / 25%);
+}
+[data-sheet="parchment"] #page .code-lang {
+  font-family: "Charter", "Bitstream Charter", Georgia, serif;
+  font-style: italic;
+  font-weight: 600;
+}
+[data-sheet="parchment"] #page .link {
+  color: var(--seal);
+  text-decoration-style: dotted;
+}
+[data-sheet="parchment"][data-theme="dark"] #page .link {
+  color: #e8a87c;
+}
+[data-sheet="parchment"] #grip {
+  --roll-edge: var(--faint);
+}
+
+/* ─────────────────── 4. Hanging scroll (Tobi) ─────────────────── */
+:root[data-sheet="scroll"] {
+  --paper: #fbf6e8;
+  --ink: #26221c;
+  --faint: #6b6253;
+  --rule: #e4dac2;
+  --silk: #7a1f24;
+  --silk-2: #5e171b;
+  --gold: #c9a24a;
+  --wood: #3a2618;
+  --wood-hi: #6b4a30;
+  --code-bg: #f3ecd9;
+  --code-head: #e9e0c8;
+  --code-edge: #d8ccad;
+}
+:root[data-sheet="scroll"][data-theme="dark"] {
+  --paper: #22201c;
+  --ink: #ece5d3;
+  --faint: #a99f8b;
+  --rule: #3a362e;
+  --silk: #2b2f4a;
+  --silk-2: #1e2136;
+  --gold: #b8954a;
+  --code-bg: #15140f;
+  --code-head: #1e1c17;
+  --code-edge: #3a362e;
+  color-scheme: dark;
+}
+/* Room above for the cord and beside for the rods' ends. */
+[data-sheet="scroll"] body {
+  padding: 24px 22px 18px;
+}
+[data-sheet="scroll"] #sheet {
+  border-radius: 0;
+  padding: 0 14px 14px;
+  background:
+    repeating-linear-gradient(45deg, transparent 0 6px, rgb(255 255 255 / 5%) 6px 7px),
+    repeating-linear-gradient(-45deg, transparent 0 6px, rgb(0 0 0 / 12%) 6px 7px),
+    linear-gradient(90deg, var(--silk-2), var(--silk) 12%, var(--silk) 88%, var(--silk-2));
+  box-shadow:
+    0 0 0 1px rgb(0 0 0 / 30%),
+    0 8px 24px rgb(0 0 0 / 40%);
+}
+/* Hanging cord above the top rod. */
+[data-sheet="scroll"] #sheet::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: -21px;
+  width: 64px;
+  height: 18px;
+  translate: -50% 0;
+  background:
+    linear-gradient(to top right, transparent calc(50% - 1.5px), var(--gold) calc(50% - 1.5px) calc(50% + 1.5px), transparent calc(50% + 1.5px)) left / 50% 100% no-repeat,
+    linear-gradient(to top left, transparent calc(50% - 1.5px), var(--gold) calc(50% - 1.5px) calc(50% + 1.5px), transparent calc(50% + 1.5px)) right / 50% 100% no-repeat;
+}
+[data-sheet="scroll"] .roll {
+  left: -12px;
+  right: -12px;
+  height: 16px;
+  border-radius: 3px;
+  background: linear-gradient(to bottom, var(--wood-hi), var(--wood) 45%, #1d130b);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 40%);
+}
+[data-sheet="scroll"] .roll::before,
+[data-sheet="scroll"] .roll::after {
+  content: "";
+  position: absolute;
+  top: -3px;
+  width: 12px;
+  height: 22px;
+  border-radius: 4px;
+  background: linear-gradient(to bottom, #f1d58a, var(--gold) 45%, #7d6125);
+}
+[data-sheet="scroll"] .roll::before {
+  left: -8px;
+}
+[data-sheet="scroll"] .roll::after {
+  right: -8px;
+}
+[data-sheet="scroll"] .roll.top {
+  top: -6px;
+}
+[data-sheet="scroll"] .roll.bottom {
+  bottom: -6px;
+}
+[data-sheet="scroll"] #bar {
+  margin-top: 22px;
+  padding: 14px 12px 10px 14px;
+  background: var(--paper);
+  border-bottom: 2px solid var(--ink);
+  border-image: linear-gradient(90deg, transparent, var(--ink) 12%, var(--ink) 88%, transparent) 1;
+}
+[data-sheet="scroll"] #bar::before {
+  content: "道";
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border: 2px solid #b3262d;
+  border-radius: 3px;
+  color: #b3262d;
+  font-family: "Noto Serif CJK JP", "IPAGothic", serif;
+  font-size: 16px;
+  font-weight: 700;
+  rotate: -4deg;
+}
+[data-sheet="scroll"] #title {
+  font-family: "Charter", "Bitstream Charter", "P052", Georgia, serif;
+  font-size: 17px;
+  font-weight: 800;
+}
+[data-sheet="scroll"] #page {
+  background: var(--paper);
+}
+[data-sheet="scroll"] #actions button {
+  border-color: var(--rule);
+  background: transparent;
+  color: var(--ink);
+}
+[data-sheet="scroll"] #page :is(h2, h3, h4) {
+  border-left: 3px solid #b3262d;
+  padding-left: 8px;
+}
+[data-sheet="scroll"] #page code {
+  border-color: var(--code-edge);
+  background: var(--code-bg);
+}
+[data-sheet="scroll"] #page .code-block {
+  border-left-color: #b3262d;
+  border-radius: 2px;
+}
+[data-sheet="scroll"][data-theme="dark"] #page .link {
+  color: #f0a08a;
+}
+[data-sheet="scroll"] #grip {
+  right: 18px;
+  bottom: 18px;
+  --roll-edge: var(--faint);
+}

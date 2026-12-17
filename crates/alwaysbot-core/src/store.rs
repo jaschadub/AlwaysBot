@@ -244,11 +244,18 @@ fn sha_ok(text: &str) -> bool {
             .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
 }
 
+/// Pack files newer than the index format, which travel in `extras.json`
+/// so released AlwaysBots still read `index.json`.
+fn later_file(name: &str) -> bool {
+    name == crate::lines::LINES || name == crate::sheet_style::SHEET
+}
+
 fn file_name_ok(name: &str) -> bool {
     name == MANIFEST
         || name == crate::moves::MOVES
         || name == crate::states::STATES
         || name == crate::lines::LINES
+        || name == crate::sheet_style::SHEET
         || character::picture_name_ok(name)
 }
 
@@ -347,7 +354,7 @@ impl Index {
                 // Only files this AlwaysBot expects there, checked like the
                 // index's own; anything else is left out.
                 for file in &more.files {
-                    let fits = file.name == crate::lines::LINES
+                    let fits = later_file(&file.name)
                         && file.bytes <= MAX_FILE_BYTES
                         && sha_ok(&file.sha256)
                         && !entry.files.iter().any(|known| known.name == file.name);
@@ -635,11 +642,12 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
-            "files the manifest does not use: {} (only {}, {}, {}, README, LICENSE and {PREVIEW} may sit beside it)",
+            "files the manifest does not use: {} (only {}, {}, {}, {}, README, LICENSE and {PREVIEW} may sit beside it)",
             unused.join(", "),
             crate::moves::MOVES,
             crate::states::STATES,
-            crate::lines::LINES
+            crate::lines::LINES,
+            crate::sheet_style::SHEET
         ));
     }
     // Only one preview name, so the store's list knows where to look.
@@ -659,7 +667,7 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let mut files = vec![file_ref(MANIFEST, &manifest_bytes)];
     let mut more_files = Vec::new();
     for (name, bytes) in pack.pictures() {
-        if name == crate::lines::LINES {
+        if later_file(name) {
             more_files.push(file_ref(name, bytes));
         } else {
             files.push(file_ref(name, bytes));
@@ -1001,6 +1009,39 @@ mod tests {
         let mut again = Index::parse(published.as_bytes()).expect("parse");
         again.apply_extras(sneaky.as_bytes());
         assert!(!again.packs[0].files.iter().any(|f| f.name == "notes.toml"));
+    }
+
+    /// The sheet style is as new as the lines, so it travels the same way.
+    #[test]
+    fn the_sheet_style_travels_in_extras_and_still_installs() {
+        let store = store_with_kitten();
+        let kitten = store.path().join("kitten");
+        fs::write(
+            kitten.join(crate::sheet_style::SHEET),
+            "style = \"parchment\"\n",
+        )
+        .expect("sheet");
+        let index = build_index(store.path()).expect("index");
+        let published = index.to_json();
+        assert!(
+            !published.contains(crate::sheet_style::SHEET),
+            "{published}"
+        );
+        let mut read = Index::parse(published.as_bytes()).expect("parse");
+        read.apply_extras(index.extras_json().as_bytes());
+        let entry = &read.packs[0];
+        let pack = entry
+            .verify(&download(store.path(), entry))
+            .expect("verified");
+        assert_eq!(pack.sheet_style(), Some("parchment"));
+    }
+
+    #[test]
+    fn the_store_refuses_a_style_it_does_not_know() {
+        let store = store_with_kitten();
+        let kitten = store.path().join("kitten");
+        fs::write(kitten.join(crate::sheet_style::SHEET), "style = \"neon\"\n").expect("sheet");
+        assert!(build_index(store.path()).is_err());
     }
 
     #[test]

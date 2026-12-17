@@ -267,6 +267,23 @@ Each line is at most 80 characters of plain text: no brackets, angle
 brackets, backticks or braces other than `{move}`. Lines are spoken aloud
 as well as shown, so keep them short, in the character's own voice.
 
+### Its Info Sheet (optional)
+
+Long answers open on the Info Sheet. A character can pick the sheet's
+style that suits it, in `sheet.toml`, which versions of AlwaysBot from
+before sheet styles ignore:
+
+```toml
+# sheet.toml
+style = "parchment"   # plain, paper, terminal, parchment or scroll
+```
+
+`plain` is a clean card, `paper` rolled paper, `terminal` a terminal
+window, `parchment` an old letter with a wax seal and `scroll` a hanging
+scroll with wooden rods. Without the file the sheet is plain. The sheet
+also takes the character's accent color. Users can pick another style in
+the settings, so the choice is only the character's default.
+
 ## 7. Show what the bot is doing (required)
 
 Someone glancing at the pet must know, without reading anything, whether

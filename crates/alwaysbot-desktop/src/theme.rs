@@ -78,12 +78,14 @@ fn read(settings: &gio::Settings, schema: &gio::SettingsSchema) -> Theme {
     )
 }
 
-/// What the pages need to look right: light or dark now, and both themes'
-/// tints, so a change of theme needs no new colors.
+/// What the pages need to look right: light or dark now, both themes'
+/// tints, so a change of theme needs no new colors, and the Info Sheet's
+/// style.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Look {
     pub theme: Theme,
     pub palette: Palette,
+    pub sheet: &'static str,
 }
 
 /// What decides the look: the desktop's own theme and the user's choices.
@@ -92,14 +94,18 @@ pub struct LookState {
     pub desktop: Theme,
     pub choice: ThemeChoice,
     pub palette: Palette,
+    /// The Info Sheet's style, already worked out from the user's choice
+    /// and the character's (`alwaysbot_core::sheet_style::resolve`).
+    pub sheet: &'static str,
 }
 
 impl LookState {
-    pub fn new(desktop: Theme, choice: ThemeChoice, palette: Palette) -> Self {
+    pub fn new(desktop: Theme, choice: ThemeChoice, palette: Palette, sheet: &'static str) -> Self {
         Self {
             desktop,
             choice,
             palette,
+            sheet,
         }
     }
 
@@ -107,6 +113,7 @@ impl LookState {
         Look {
             theme: resolve(self.choice, self.desktop),
             palette: self.palette.clone(),
+            sheet: self.sheet,
         }
     }
 }

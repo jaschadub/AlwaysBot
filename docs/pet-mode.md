@@ -300,8 +300,8 @@ AlwaysBot never reports which characters you add.
 A character is a folder with a `character.toml` and one picture per moving
 part. AlwaysBot moves the parts and draws the face, so every mood and trick
 works. Optional files add its own looks while it listens, speaks and works
-(`states.toml`), its own moves (`moves.toml`) and what it says as it starts
-one (`lines.toml`). Packs are pictures and settings only; nothing in one
+(`states.toml`), its own moves (`moves.toml`), what it says as it starts
+one (`lines.toml`) and the style of its Info Sheet (`sheet.toml`). Packs are pictures and settings only; nothing in one
 is ever run.
 
 ```sh

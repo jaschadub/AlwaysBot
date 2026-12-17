@@ -1,7 +1,8 @@
-// Light or dark, and the accent's colors. Rust works out both (the
-// desktop's theme, the user's choices, tints that stay readable) and says
-// when they change; this sets data-theme and the color variables, and the
-// style sheets do the rest. The settings window also calls
+// Light or dark, the accent's colors and the Info Sheet's style. Rust works
+// them out (the desktop's theme, the user's choices, the character's own,
+// tints that stay readable) and says when they change; this sets
+// data-theme, data-sheet and the color variables, and the style sheets do
+// the rest. The settings window also calls
 // window.alwaysbotLook(look) to show a choice before it is saved.
 
 (() => {
@@ -12,6 +13,7 @@
   const apply = (look) => {
     if (!look) return;
     root.dataset.theme = look.theme;
+    if (look.sheet) root.dataset.sheet = look.sheet;
     const tints = look.palette?.[look.theme];
     if (!tints) return;
     root.style.setProperty("--accent", tints.accent);

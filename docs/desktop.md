@@ -59,7 +59,7 @@ forward. `alwaysbot chat` and other commands work alongside it.
 | Tab | What is there |
 |---|---|
 | **Bot** | Name, [personality](personality.md#writing-a-good-personality), easter eggs, start at login |
-| **Look** | Light or dark, the accent color |
+| **Look** | Light or dark, the accent color, the Info Sheet's style |
 | **Pet** | Character, size, how active, surprises and stunts ([Pet mode](pet-mode.md#settings)) |
 | **Brain** | [Who answers](brains.md), the fallback, models |
 | **Voice** | Downloads, wake word, microphone test, voice, talking over, hotkeys ([Voice](voice.md)) |
@@ -79,6 +79,12 @@ The **accent color** tints your side of the chat, buttons and the face's
 glow. Pick teal, blue, violet, pink, orange or green, or keep **the
 character's color** (Ferris is orange, the cat pink). Every choice keeps
 text readable, and the amber "left this computer" label is never tinted.
+
+The **Info Sheet** (long answers) comes in five styles: plain, rolled
+paper, a terminal, a parchment note and a hanging scroll. Keep **the
+character's style** (Ferris brings the terminal; a character without one
+gets plain), or pick one under **Look** (`sheet` under `[bot]`). Code
+keeps its colors and its Copy button in every style.
 
 ### Ask about selected text
 
