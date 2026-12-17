@@ -219,6 +219,139 @@ pub fn note_title(text: &str) -> String {
     }
 }
 
+/// A button for the user's music player, asked for in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Music {
+    Next,
+    Previous,
+    Pause,
+    Play,
+}
+
+/// What a music button is called after a verb: "skip *this song*".
+const SONG: [&str; 14] = [
+    "song",
+    "the song",
+    "this song",
+    "track",
+    "the track",
+    "this track",
+    "this one",
+    "it",
+    "music",
+    "the music",
+    "playback",
+    "the playback",
+    "the player",
+    "the tune",
+];
+
+/// "next song", "skip this one", "play the previous track", "go back a
+/// song", "pause the music", "resume", "play some music". Steers the
+/// user's music player without a model, so it works with every brain.
+/// `None` when the message is not one of these.
+pub fn music(text: &str) -> Option<Music> {
+    let lower = text.trim().to_lowercase();
+    let lower = lower.trim_end_matches(['.', '!', '?']).trim();
+    let words = strip_opening(lower);
+    let words = words
+        .strip_suffix(" for me")
+        .unwrap_or(words)
+        .trim_end_matches(" now")
+        .trim();
+    let after = |verb: &str| {
+        words
+            .strip_prefix(verb)
+            .is_some_and(|rest| SONG.contains(&rest.trim()))
+    };
+    let one_of = |prefixes: &[&str], things: &[&str]| {
+        prefixes.iter().any(|p| {
+            things
+                .iter()
+                .any(|t| words == format!("{p}{t}").trim_start())
+        })
+    };
+    const NEXT: [&str; 4] = ["next song", "next track", "next one", "next tune"];
+    const PREVIOUS: [&str; 8] = [
+        "previous song",
+        "previous track",
+        "previous one",
+        "last song",
+        "last track",
+        "song before",
+        "song before this one",
+        "song before that",
+    ];
+    if after("skip ")
+        || matches!(words, "skip" | "skip ahead" | "skip forward")
+        || one_of(
+            &[
+                "",
+                "play the ",
+                "play ",
+                "go to the ",
+                "skip to the ",
+                "on to the ",
+                "play me the ",
+            ],
+            &NEXT,
+        )
+    {
+        return Some(Music::Next);
+    }
+    if one_of(
+        &[
+            "",
+            "play the ",
+            "go back to the ",
+            "go to the ",
+            "back to the ",
+        ],
+        &PREVIOUS,
+    ) || matches!(
+        words,
+        "go back a song"
+            | "go back one song"
+            | "go back a track"
+            | "back a song"
+            | "back one song"
+            | "play the last song again"
+            | "play the previous song again"
+    ) {
+        return Some(Music::Previous);
+    }
+    // "stop it" and "stop this one" are said to the bot itself, so a
+    // stop has to name the music.
+    let stop_music = words
+        .strip_prefix("stop ")
+        .is_some_and(|rest| SONG[..6].contains(&rest) || rest.contains("music"));
+    if words == "pause" || after("pause ") || stop_music || words == "stop playing" {
+        return Some(Music::Pause);
+    }
+    if matches!(
+        words,
+        "resume"
+            | "unpause"
+            | "play music"
+            | "play some music"
+            | "keep playing"
+            | "continue playing"
+            | "resume playing"
+            | "start playing"
+            | "start the music"
+            | "start music"
+            | "put the music back on"
+            | "put some music on"
+    ) || after("resume ")
+        || after("unpause ")
+        || after("continue ")
+        || after("play the ")
+    {
+        return Some(Music::Play);
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +454,52 @@ mod tests {
             "one two three four five six seven eight"
         );
         assert_eq!(note_title(""), "Note");
+    }
+
+    #[test]
+    fn music_buttons_in_words() {
+        for (said, want) in [
+            ("Play the next song.", Music::Next),
+            ("next song please", Music::Next),
+            ("Hey Pixel, skip this one", Music::Next),
+            ("skip", Music::Next),
+            ("can you skip this song", Music::Next),
+            ("play the next track for me", Music::Next),
+            ("go to the next song", Music::Next),
+            ("previous song", Music::Previous),
+            ("play the previous track", Music::Previous),
+            ("go back a song", Music::Previous),
+            ("pause", Music::Pause),
+            ("pause the music", Music::Pause),
+            ("stop the music!", Music::Pause),
+            ("please pause it", Music::Pause),
+            ("resume", Music::Play),
+            ("resume the music", Music::Play),
+            ("unpause", Music::Play),
+            ("play some music", Music::Play),
+            ("play the music", Music::Play),
+            ("continue playing", Music::Play),
+        ] {
+            assert_eq!(music(said), Some(want), "{said}");
+        }
+    }
+
+    #[test]
+    fn not_every_play_or_stop_is_music() {
+        for said in [
+            "play a game with me",
+            "what was the last song you heard",
+            "stop the timer",
+            "pause the reminder",
+            "play the next level",
+            "next",
+            "skip the intro and tell me the answer",
+            "why can't you play the next song",
+            "mute",
+            "stop it",
+            "stop this one",
+        ] {
+            assert_eq!(music(said), None, "{said}");
+        }
     }
 }

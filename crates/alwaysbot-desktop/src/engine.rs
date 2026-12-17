@@ -1000,6 +1000,66 @@ fn about_chores(
     true
 }
 
+/// "Next song", "pause the music" and the like: sent to the music player
+/// here, the same way as the buttons under the pet's chat, so it works
+/// with every brain. Returns false when the message is not about music.
+#[allow(clippy::too_many_arguments)]
+fn about_music(
+    text: &str,
+    shown: &str,
+    config: &Config,
+    hush: &mut MusicHush,
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    use alwaysbot_core::chores::{self, Music};
+    let Some(asked) = chores::music(text) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: shown.to_string(),
+    }));
+    let button = match asked {
+        Music::Next => player::Control::Next,
+        Music::Previous => player::Control::Previous,
+        Music::Pause => player::Control::Pause,
+        Music::Play => player::Control::Play,
+    };
+    let bus = PLAYER_BUS
+        .lock()
+        .ok()
+        .and_then(|bus| bus.clone())
+        .or_else(|| {
+            player::now_playing(&media::Ignore::new(&config.voice.media_ignore)).map(|s| s.bus)
+        });
+    let line = match bus {
+        _ if cfg!(not(target_os = "linux")) => {
+            "I can only steer music on Linux for now.".to_string()
+        }
+        None => "I don't see a music player I can steer.".to_string(),
+        Some(bus) => match player::control(&bus, button) {
+            Ok(()) => {
+                if asked == Music::Pause {
+                    // Paused for the question too: do not play it again after.
+                    hush.keep_paused();
+                }
+                match asked {
+                    Music::Next => "Skipping.",
+                    Music::Previous => "Going back.",
+                    Music::Pause => "Paused.",
+                    Music::Play => "Playing.",
+                }
+                .to_string()
+            }
+            Err(e) => format!("{}.", capitalized(&e)),
+        },
+    };
+    local_reply(name, presence, voice, &[ReplyEvent::Sentence(line)], emit);
+    true
+}
+
 /// A screen question asked from the tray, the pet's menu or `/screen`:
 /// the usual question, or why screenshot questions cannot be asked.
 fn screen_asked(config: &Config) -> Understood {
@@ -1379,6 +1439,23 @@ impl MusicHush {
             self.hushing = Some(tokio::task::spawn_blocking(move || player::hush(&ignore)));
         } else if self.hushing.is_some() && !engaged {
             self.release();
+        }
+    }
+
+    /// The user asked to pause the music: it stays paused after the answer.
+    /// Streams that were only turned down are still turned back up.
+    fn keep_paused(&mut self) {
+        if let Some(hushing) = self.hushing.take() {
+            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                runtime.spawn(async move {
+                    if let Ok(mut hushed) = hushing.await {
+                        hushed.paused.clear();
+                        if !hushed.is_empty() {
+                            drop(tokio::task::spawn_blocking(move || player::restore(hushed)));
+                        }
+                    }
+                });
+            }
         }
     }
 
@@ -2566,7 +2643,16 @@ pub async fn run(
                             continue;
                         }
                         if holding.is_none()
-                            && (about_reminders(
+                            && (about_music(
+                                &text,
+                                &text,
+                                config,
+                                &mut music_hush,
+                                &name,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            ) || about_reminders(
                                 &text,
                                 &text,
                                 paths,
@@ -3192,7 +3278,16 @@ pub async fn run(
                     let words = meant.as_deref().unwrap_or(&text);
                     if (command.is_none() || meant.is_some())
                         && holding.is_none()
-                        && (about_reminders(
+                        && (about_music(
+                            words,
+                            &text,
+                            config,
+                            &mut music_hush,
+                            &name,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        ) || about_reminders(
                             words,
                             &text,
                             paths,
@@ -4163,6 +4258,32 @@ mod tests {
         let kept = Reminders::load(&bench.paths.reminders());
         assert_eq!(kept.waiting.len(), 1);
         assert_eq!(kept.waiting[0].text, "stretch");
+    }
+
+    #[tokio::test]
+    async fn music_buttons_are_pressed_here_without_the_brain() {
+        let bench = bench();
+        let brain = Scripted(&["[sad] I can't control your music player."]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("Play the next song.".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::You {
+            text: "Play the next song.".to_string()
+        }));
+        // No player runs here, so the bot says so itself, briefly.
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+                if text.starts_with("I don't see a music player")
+                    || text.starts_with("I can only steer music"))),
+            "{chat:?}"
+        );
+        assert!(!chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+            if text.contains("control your music player"))));
     }
 
     #[tokio::test]

@@ -83,7 +83,10 @@ pub fn system_prompt(
          coding tool, but you are {name}: do not mention that program, its commands \
          or its tools unless the user asks. If they ask which model or program powers \
          you, answer truthfully from the line about what powers you right now. Messages that start with a slash, like /clear, are \
-         handled before they reach you.",
+         handled before they reach you. So are \"next song\", \"previous song\", \"pause \
+         the music\" and \"resume the music\": AlwaysBot presses those buttons on their \
+         music player itself. If they ask for that in other words, tell them to say one \
+         of those; never say music cannot be controlled.",
         name = bot.name,
         personality = bot.personality.trim(),
         moods = moods.join(", "),
