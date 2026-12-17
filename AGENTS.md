@@ -463,6 +463,15 @@ Check current model listings before changing the default; they move fast.
   3.0 gives command tools no network under `[outbound]`, which is why the
   reader and the `agent` provider go through the helper. Check manifests with `symbi tools validate` (as a
   non-root user; root fails Symbiont's Landlock check).
+- Source pages (`alwaysbot-core/src/source_page.rs`): a tool may declare
+  the web page its answer came from in `tools/<tool>.page.toml` beside its
+  manifest (Symbiont reads only `*.clad.toml`). The page must be on the
+  manifest's own `[http] url` origin, placeholders only after the address,
+  values percent-encoded whole. `SymbiontBrain` builds it from the
+  `tool_runs` that ran (`toolclad:` names) into `Origin::page`; the desktop
+  engine sends `ChatEvent::SheetSource` before `Done`, only a sheet still
+  filling takes it, and `sheet_open_source` opens the address Rust kept,
+  never one from the page. Pages never open inside AlwaysBot.
 - Asking first: Symbiont holds a tool call whose manifest has
   `human_approval = true` and serves the waiting calls at
   `/api/v1/approvals` on its runtime API. `alwaysbot-core/src/permissions.rs`

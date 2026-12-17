@@ -18,6 +18,7 @@
   const pinButton = document.getElementById("pin");
   const copyButton = document.getElementById("copy");
   const saveButton = document.getElementById("save");
+  const sourceButton = document.getElementById("source");
   const ask = document.getElementById("ask");
   const askUrl = document.getElementById("ask-url");
 
@@ -161,6 +162,7 @@
     const fresh = next.number !== doc.number;
     doc = { ...next };
     title.textContent = doc.title;
+    showSource(doc.source);
     document.title = `Info Sheet: ${doc.title}`;
     if (fresh) {
       page.scrollTop = 0;
@@ -290,6 +292,18 @@
   copyButton.addEventListener("click", async () => {
     const text = `# ${doc.title}\n\n${doc.text.trim()}\n`;
     say((await copy(text)) ? "Copied." : "Could not copy here; select the text instead.", false);
+  });
+
+  // The page the sheet's content came from, as the tool that fetched it
+  // declares it. Rust keeps the address and opens it; the page only asks.
+  function showSource(source) {
+    sourceButton.hidden = !source;
+    if (!source) return;
+    sourceButton.textContent = `Open in ${source.label}`;
+    sourceButton.title = `Open ${source.url} in your default browser`;
+  }
+  sourceButton.addEventListener("click", () => {
+    call("sheet_open_source").catch((error) => say(String(error), true));
   });
 
   saveButton.addEventListener("click", () => {

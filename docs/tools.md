@@ -61,6 +61,35 @@ How it is kept tight:
 - [Permissions](permissions.md) decide on top whether a tool may run at
   all.
 
+### Open the page an answer came from
+
+When an answer on the Info Sheet came from one of your tools, the sheet
+can offer a button that opens the real page in your default browser, such
+as the recipe in Mealie with its photo and cook mode. The tool declares
+that page in a file beside its manifest in the Symbiont project,
+`tools/<tool>.page.toml`:
+
+```toml
+# tools/mealie_get_recipe.page.toml
+url = "http://192.168.1.50:9925/g/home/r/{slug}"
+label = "Mealie"
+```
+
+The button then reads "Open in Mealie". `{slug}` is filled in from the
+arguments the tool was called with; `label` defaults to the host.
+
+- The page must be on the same address (scheme, host and port) as the
+  tool's own `[http] url`, and placeholders may only stand in its path or
+  query. A page file that breaks these rules is ignored, and
+  `alwaysbot tools list` says why.
+- Each value is percent-encoded whole, so it can never change where the
+  link leads.
+- Only a tool that really ran counts, and the last one with a page wins.
+- The page opens in your own browser after you click, never inside
+  AlwaysBot, so it uses the sign-in you already have there.
+- Symbiont reads only `*.clad.toml` files, so the page file never reaches
+  the model. `alwaysbot tools remove` deletes it with the tool.
+
 ## Looking things up on the web
 
 With the `symbiont` brain, the bot can search the web and read pages. Both

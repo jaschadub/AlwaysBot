@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use alwaysbot_core::notes::{self, Vault};
 use alwaysbot_core::permissions::{self, Preset};
+use alwaysbot_core::source_page;
 use alwaysbot_core::symbiont_setup::Readiness;
 use anyhow::{bail, Context, Result};
 use toml_edit::{value, Array, DocumentMut, Item, Table};
@@ -645,7 +646,8 @@ pub fn install_local(project: &Path, tool: &LocalTool) -> Result<()> {
     Ok(())
 }
 
-/// Removes a tool: its manifest, its capability and its key reference.
+/// Removes a tool: its manifest, its page file, its capability and its key
+/// reference.
 /// Returns whether there was anything to remove.
 pub fn remove(project: &Path, name: &str) -> Result<bool> {
     if !is_identifier(name, 40) {
@@ -656,6 +658,11 @@ pub fn remove(project: &Path, name: &str) -> Result<bool> {
     if manifest.exists() {
         fs::remove_file(&manifest)
             .with_context(|| format!("could not remove {}", manifest.display()))?;
+        found = true;
+    }
+    let page = source_page::page_file(&project.join("tools"), name);
+    if page.exists() {
+        fs::remove_file(&page).with_context(|| format!("could not remove {}", page.display()))?;
         found = true;
     }
     let mut document = read_project(project)?;
@@ -764,6 +771,20 @@ pub fn list(project: &Path) -> Result<Vec<Listed>> {
         } else {
             "a program on this computer (see its manifest)".to_string()
         };
+        let mut reach = reach;
+        match source_page::PageRule::load(&project.join("tools"), &name) {
+            Some(Ok(rule)) => {
+                let _ = write!(
+                    reach,
+                    "; the Info Sheet offers \"Open in {}\"",
+                    rule.label()
+                );
+            }
+            Some(Err(why)) => {
+                let _ = write!(reach, "; its page file is ignored: {why}");
+            }
+            None => {}
+        }
         let asks = tool
             .and_then(|tool| tool.get("human_approval"))
             .and_then(Item::as_bool)

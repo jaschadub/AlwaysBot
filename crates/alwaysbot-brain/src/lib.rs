@@ -169,6 +169,9 @@ pub struct Origin {
     /// `None` when it does not (a coding agent, an agent server). A plain
     /// model with no tools gives an empty list.
     pub tools_ran: Option<Vec<String>>,
+    /// The web page the answer came from, when a tool that ran declares one
+    /// (`alwaysbot_core::source_page`): the Info Sheet offers to open it.
+    pub page: Option<alwaysbot_core::source_page::SourcePage>,
 }
 
 impl Origin {
@@ -249,6 +252,7 @@ pub trait Brain: Send + Sync {
                 asides: Vec::new(),
                 looked_up: false,
                 tools_ran: (!self.may_use_tools()).then(Vec::new),
+                page: None,
             },
         })
     }
@@ -650,6 +654,7 @@ mod tests {
             question_only: false,
             looked_up: false,
             tools_ran: None,
+            page: None,
             asides: Vec::new(),
         };
         assert!(!origin.left_this_computer());

@@ -1763,6 +1763,9 @@ fn main() {
                             engine::ChatEvent::SheetText { text } => {
                                 sheet::append(&handle, text);
                             }
+                            engine::ChatEvent::SheetSource { label, url } => {
+                                sheet::source(&handle, label, url);
+                            }
                             engine::ChatEvent::Sheet { title } => {
                                 sheet::start(&handle, title);
                                 let _ = handle.emit("chat", event);
@@ -1882,6 +1885,7 @@ fn main() {
             clipboard::clipboard_missing,
             sheet::sheet_save,
             sheet::sheet_open_link,
+            sheet::sheet_open_source,
             sheet::open_note_link,
             chat_commands,
             answer,

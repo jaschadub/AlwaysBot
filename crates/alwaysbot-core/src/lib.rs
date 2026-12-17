@@ -63,6 +63,7 @@ pub mod reply;
 pub mod roam;
 pub mod saved;
 pub mod screenshot;
+pub mod source_page;
 pub mod state;
 pub mod states;
 pub mod store;
