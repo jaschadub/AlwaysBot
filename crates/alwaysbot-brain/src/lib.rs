@@ -9,6 +9,7 @@
 //! * [`CliAgentBrain`]: a coding agent's command line (Claude Code, Codex,
 //!   Cursor, opencode).
 
+pub mod addressed;
 mod agent_stream;
 pub mod approvals;
 pub mod brief;

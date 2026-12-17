@@ -74,6 +74,11 @@ pub struct VoiceCore {
     /// a listening window, going on after an unfinished request): until
     /// the user starts talking, the wake word still wakes the bot.
     quiet_window: bool,
+    /// The recording running now, or the one that ended last, was asked
+    /// for: the wake word or push-to-talk opened it. False for one the bot
+    /// opened by itself (the follow-up window after a reply) or that
+    /// talking over it started, which can be someone else in the room.
+    asked: bool,
 }
 
 /// The short pause after which a clearly whole request is recognized
@@ -108,7 +113,16 @@ impl VoiceCore {
             pending: None,
             checks: 0,
             quiet_window: false,
+            asked: false,
         }
+    }
+
+    /// Whether the last recording was asked for with the wake word or
+    /// push-to-talk; false when the bot listened on its own after a reply,
+    /// or someone talked over it. Going on after an unfinished request
+    /// keeps what the first part was.
+    pub fn asked(&self) -> bool {
+        self.asked
     }
 
     /// Checks each wake word with speech recognition before waking (see
@@ -332,6 +346,7 @@ impl VoiceCore {
             eprintln!("talk-over: heard you, stopping");
         }
         let out = self.event(Event::TalkOver);
+        self.asked = false;
         if let Some(recorder) = self.recorder.as_mut() {
             // What the user already said starts the recording.
             recorder.push(&heard);
@@ -450,6 +465,13 @@ impl VoiceCore {
         self.pending = None;
         let effects = self.machine.on(event);
         self.idle_samples = 0;
+        if effects.contains(&Effect::StartCapture) {
+            match event {
+                Event::WakeWord | Event::PushToTalk => self.asked = true,
+                Event::ReplyFinished => self.asked = false,
+                _ => {}
+            }
+        }
         // After the bot's own reply the user gets a shorter window to go on.
         let follow_up = event == Event::ReplyFinished;
         self.apply(effects, follow_up)
@@ -484,6 +506,9 @@ impl VoiceCore {
         let out = self.event(Event::TalkOver);
         self.next_wait = None;
         self.next_level = None;
+        if !out.is_empty() {
+            self.asked = false;
+        }
         out
     }
 
@@ -826,6 +851,42 @@ mod tests {
             .feed(&wake_word())
             .iter()
             .all(|out| !matches!(out, CoreOutput::Effect(Effect::Chime))));
+    }
+
+    #[test]
+    fn only_the_wake_word_and_push_to_talk_count_as_asked() {
+        let mut core = core(false);
+        core.feed(&wake_word());
+        assert!(core.asked());
+        speak(&mut core);
+        core.event(Event::ReplyStarted);
+        core.event(Event::ReplyFinished);
+        // The bot opens the window itself: whoever talks may not mean it.
+        core.listen_window(0.5);
+        assert!(!core.asked());
+        speak(&mut core);
+        // Going on after an unfinished part keeps how the part came.
+        core.listen_on(0.5);
+        assert!(!core.asked());
+        core.event(Event::Cancel);
+        core.event(Event::PushToTalk);
+        assert!(core.asked());
+        // The wake word during a follow-up window counts as asked.
+        let mut core = core_with_follow_up();
+        assert!(!core.asked());
+        assert_eq!(core.machine().state(), State::Listening);
+        core.feed(&wake_word());
+        assert!(core.asked());
+    }
+
+    /// A core in the follow-up window after a spoken reply.
+    fn core_with_follow_up() -> VoiceCore {
+        let mut core = core(true);
+        core.feed(&wake_word());
+        speak(&mut core);
+        core.event(Event::ReplyStarted);
+        core.event(Event::ReplyFinished);
+        core
     }
 
     #[test]

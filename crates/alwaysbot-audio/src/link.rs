@@ -669,6 +669,14 @@ impl VoiceLink {
     }
 
     /// Whether the bot is recording what the user says right now.
+    /// Whether the utterance just handed out was asked for with the wake
+    /// word or push-to-talk. False for one heard in the follow-up window
+    /// after a reply, or by talking over the bot: that can be someone else
+    /// in the room (see [`alwaysbot_core::addressed`]).
+    pub fn asked(&self) -> bool {
+        self.core.asked()
+    }
+
     pub fn listening(&self) -> bool {
         self.core.machine().state() == State::Listening
     }
