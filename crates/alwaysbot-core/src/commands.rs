@@ -145,9 +145,9 @@ pub const COMMANDS: [CommandInfo; 17] = [
     CommandInfo {
         name: "/watches",
         aliases: &["/watch", "/alerts"],
-        takes: "[a name, or stop and a name]",
+        takes: "[a name, calendar, or stop and a name]",
         what: "lists what I watch for you; /watch Dana tells you when mail from Dana \
-               arrives, and /watches stop Dana ends that",
+               arrives, /watch calendar before each event, and /watches stop Dana ends that",
     },
     CommandInfo {
         name: "/brief",
@@ -320,6 +320,9 @@ pub fn as_words(command: &Command, dnd_on: bool) -> Option<String> {
             Some(match lower.as_str() {
                 "" | "list" | "show" => "what are you watching".to_string(),
                 "clear" | "stop" | "off" | "none" => "stop all watches".to_string(),
+                "calendar" | "meetings" | "events" => {
+                    "alert me 10 minutes before my meetings".to_string()
+                }
                 _ => match ["stop ", "remove ", "cancel ", "delete "]
                     .iter()
                     .find_map(|p| asked.get(p.len()..).filter(|_| lower.starts_with(p)))

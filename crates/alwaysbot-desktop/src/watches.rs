@@ -16,7 +16,8 @@ use alwaysbot_brain::watch::{self as calls, Bridge, Caller, MailTools};
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
-use alwaysbot_core::watches::{self, Alert, Person, Watch, Watches};
+use alwaysbot_core::watches::{self, Alert, Person, Upcoming, Watch, WatchKind, Watches};
+use chrono::TimeZone;
 
 /// How often the clock looks for due watches.
 const LOOK_EVERY: Duration = Duration::from_secs(30);
@@ -34,25 +35,48 @@ pub fn file(paths: &Paths) -> PathBuf {
     paths.home.join(watches::FILE)
 }
 
+/// Reads the calendar's coming events, for calendar watches.
+pub type ReadCalendar<'a> = &'a dyn Fn() -> Result<Vec<Upcoming>, String>;
+
 /// Looks at every due watch once, notes what it saw and returns what is
-/// new. The file is not held while the tools are called, so the chat can
-/// add or remove a watch meanwhile; a watch removed by then is left out.
-pub fn look_once(paths: &Paths, caller: &dyn Caller, now: i64, at: &str) -> Looked {
+/// new: tools are called, the calendar is read, and calendar events whose
+/// warning is due now are announced. The file is not held while the tools
+/// are called, so the chat can add or remove a watch meanwhile; a watch
+/// removed by then is left out.
+pub fn look_once(
+    paths: &Paths,
+    caller: &dyn Caller,
+    calendar: ReadCalendar,
+    now: i64,
+    at: &str,
+) -> Looked {
     let path = file(paths);
-    let due: Vec<Watch> = Watches::load(&path)
+    let saved = Watches::load(&path);
+    let is_calendar = |w: &Watch| matches!(w.kind, WatchKind::Calendar { .. });
+    let due: Vec<&Watch> = saved.watches.iter().filter(|w| w.due(now)).collect();
+    let starting = saved
         .watches
-        .into_iter()
-        .filter(|w| w.due(now))
-        .collect();
-    if due.is_empty() {
+        .iter()
+        .any(|w| !w.clone().starting(now).is_empty());
+    if due.is_empty() && !starting {
         return Looked::default();
     }
     let results: Vec<(u64, Result<Vec<watches::Item>, String>)> = due
         .iter()
+        .filter(|w| !is_calendar(w))
         .map(|watch| (watch.id, calls::look(caller, watch)))
         .collect();
+    let read = due.iter().any(|w| is_calendar(w)).then(calendar);
     let looked = Watches::update(&path, |saved| {
         let mut looked = Looked::default();
+        let failed = |watch: &mut Watch, why: &str, looked: &mut Looked| {
+            if watch.failed(why, now) {
+                looked.failing.push(format!(
+                    "the watch for {} could not look: {why}",
+                    watch.label
+                ));
+            }
+        };
         for (id, result) in results {
             let Some(watch) = saved.watches.iter_mut().find(|w| w.id == id) else {
                 continue;
@@ -62,14 +86,24 @@ pub fn look_once(paths: &Paths, caller: &dyn Caller, now: i64, at: &str) -> Look
                     let fresh = watch.take(&items, now);
                     looked.alerts.extend(watches::alerts(watch, &fresh, at));
                 }
-                Err(why) => {
-                    if watch.failed(&why, now) {
-                        looked.failing.push(format!(
-                            "the watch for {} could not look: {why}",
-                            watch.label
-                        ));
-                    }
-                }
+                Err(why) => failed(watch, &why, &mut looked),
+            }
+        }
+        for watch in saved.watches.iter_mut().filter(|w| is_calendar(w)) {
+            match &read {
+                Some(Ok(events)) if watch.due(now) => watch.plan(events.clone(), now),
+                Some(Err(why)) if watch.due(now) => failed(watch, why, &mut looked),
+                _ => {}
+            }
+            for event in watch.starting(now) {
+                let start = chrono::Local
+                    .timestamp_opt(event.start, 0)
+                    .single()
+                    .map(|t| alwaysbot_core::hours::time(&t))
+                    .unwrap_or_default();
+                looked
+                    .alerts
+                    .push(watches::calendar_alert(watch, &event, now, &start));
             }
         }
         looked
@@ -100,7 +134,14 @@ pub fn watch(tell: impl Fn(crate::engine::Command) + Send + 'static) {
             if file(&paths).exists() {
                 let now = chrono::Local::now();
                 let at = alwaysbot_core::hours::time(&now);
-                let looked = look_once(&paths, &Bridge::new(&paths.home), now.timestamp(), &at);
+                let read = || read_calendar(&paths, chrono::Local::now());
+                let looked = look_once(
+                    &paths,
+                    &Bridge::new(&paths.home),
+                    &read,
+                    now.timestamp(),
+                    &at,
+                );
                 if !looked.alerts.is_empty() || !looked.failing.is_empty() {
                     tell(crate::engine::Command::Watched(looked));
                 }
@@ -108,6 +149,39 @@ pub fn watch(tell: impl Fn(crate::engine::Command) + Send + 'static) {
         }
         std::thread::sleep(LOOK_EVERY);
     });
+}
+
+/// The calendar's coming events, read the way the morning brief reads
+/// them, on a small runtime of its own (this runs on the clock's thread).
+fn read_calendar(
+    paths: &Paths,
+    now: chrono::DateTime<chrono::Local>,
+) -> Result<Vec<Upcoming>, String> {
+    let config = alwaysbot_core::Config::load(&paths.config()).map_err(|e| e.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let sources = alwaysbot_brain::brief::Live::new(&paths.home);
+    runtime.block_on(calls::calendar_ahead(&config, &sources, now))
+}
+
+/// Saves a calendar watch warning `lead` minutes before each event, if a
+/// calendar is set up, and says so in a sentence.
+pub fn save_calendar(
+    paths: &Paths,
+    config: &alwaysbot_core::Config,
+    lead: u32,
+    out_loud: bool,
+) -> String {
+    let sources = alwaysbot_brain::brief::Live::new(&paths.home);
+    let config = config.with_live_changes(&paths.config());
+    if let Err(why) = calls::calendar_ready(&config, &sources) {
+        return why;
+    }
+    let mut watch = Watch::calendar(lead, chrono::Utc::now().timestamp());
+    watch.out_loud = out_loud;
+    save(paths, watch)
 }
 
 /// Who a new mail watch may be for, once looked up.
@@ -221,13 +295,15 @@ impl Asking {
         };
         Some(match watches::reply(text, choices) {
             watches::Reply::No => Settled::Dropped,
-            watches::Reply::Address(address) => Settled::Save(self.watch(None, &address)),
+            watches::Reply::Address(address) => Settled::Save(Box::new(self.watch(None, &address))),
             watches::Reply::Pick(n) => {
                 let person = &self.people[n];
-                Settled::Save(self.watch(person.name.as_deref(), &person.address))
+                Settled::Save(Box::new(
+                    self.watch(person.name.as_deref(), &person.address),
+                ))
             }
             watches::Reply::Yes => match self.people.as_slice() {
-                [one] => Settled::Save(self.watch(one.name.as_deref(), &one.address)),
+                [one] => Settled::Save(Box::new(self.watch(one.name.as_deref(), &one.address))),
                 [] => Settled::Again("What's their address?".to_string()),
                 _ => Settled::Again("Which one? Say the number.".to_string()),
             },
@@ -248,7 +324,7 @@ impl Asking {
 /// What an answer to the question settles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Settled {
-    Save(Watch),
+    Save(Box<Watch>),
     Dropped,
     /// Ask again, with these words.
     Again(String),
@@ -265,12 +341,22 @@ pub fn save(paths: &Paths, watch: Watch) -> String {
                     .allowed_by(AllowedBy::YouAsked)
                     .reach(Reach::ThisComputer),
             );
-            let sender = watch.sender().unwrap_or(watch.label.clone());
             let loud = if watch.out_loud { " out loud" } else { "" };
-            format!(
-                "Okay. I'll tell you{loud} when mail comes from {sender}. I look every {} minutes.",
-                watch.every_minutes
-            )
+            match (&watch.kind, watch.sender()) {
+                (WatchKind::Calendar { lead_minutes }, _) => format!(
+                    "Okay. I'll tell you{loud} {lead_minutes} minutes before each event on \
+                     your calendar."
+                ),
+                (_, Some(sender)) => format!(
+                    "Okay. I'll tell you{loud} when mail comes from {sender}. I look every {} \
+                     minutes.",
+                    watch.every_minutes
+                ),
+                (_, None) => format!(
+                    "Okay. I'll tell you{loud} when {} has something new.",
+                    watch.label
+                ),
+            }
         }
         Ok(Err(why)) => format!("{}.", capitalized(&why)),
         Err(e) => format!("I couldn't save the watch: {e}."),
@@ -366,6 +452,37 @@ mod tests {
         }
     }
 
+    fn no_calendar() -> Result<Vec<Upcoming>, String> {
+        Err("no calendar here".into())
+    }
+
+    #[test]
+    fn calendar_events_are_announced_at_their_time() {
+        let (_dir, paths) = paths();
+        let mail = Mail {
+            threads: RefCell::new(Vec::new()),
+            fail: RefCell::new(false),
+        };
+        save(&paths, Watch::calendar(10, 0));
+        let read = || Ok(vec![Upcoming::new("Standup", 10_000, None)]);
+        // The first round reads the calendar; nothing is due yet.
+        assert_eq!(
+            look_once(&paths, &mail, &read, 9_000, "x"),
+            Looked::default()
+        );
+        // Between reads, the clock still brings it on time, once.
+        let looked = look_once(&paths, &mail, &no_calendar, 9_400, "x");
+        assert_eq!(looked.alerts.len(), 1);
+        assert_eq!(looked.alerts[0].spoken, "Standup starts in 10 minutes.");
+        assert!(look_once(&paths, &mail, &no_calendar, 9_430, "x")
+            .alerts
+            .is_empty());
+        // A failing read is said once.
+        let looked = look_once(&paths, &mail, &no_calendar, 9_700, "x");
+        assert_eq!(looked.failing.len(), 1);
+        assert!(looked.failing[0].contains("no calendar here"));
+    }
+
     fn paths() -> (tempfile::TempDir, Paths) {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths {
@@ -391,28 +508,36 @@ mod tests {
         let Some(Settled::Save(watch)) = asking.answer("yes") else {
             panic!("saved on yes");
         };
-        let said = save(&paths, watch);
+        let said = save(&paths, *watch);
         assert!(said.starts_with("Okay. I'll tell you when mail comes from dana@example.com"));
 
         // The first look learns what is there.
-        assert_eq!(look_once(&paths, &mail, 100, "1:00 PM"), Looked::default());
+        assert_eq!(
+            look_once(&paths, &mail, &no_calendar, 100, "1:00 PM"),
+            Looked::default()
+        );
         // Not due again yet.
         mail.threads
             .borrow_mut()
             .push(("t2".into(), 2, "Hello".into()));
-        assert_eq!(look_once(&paths, &mail, 200, "1:01 PM"), Looked::default());
-        let looked = look_once(&paths, &mail, 400, "1:05 PM");
+        assert_eq!(
+            look_once(&paths, &mail, &no_calendar, 200, "1:01 PM"),
+            Looked::default()
+        );
+        let looked = look_once(&paths, &mail, &no_calendar, 400, "1:05 PM");
         assert_eq!(looked.alerts.len(), 1);
         assert_eq!(looked.alerts[0].label, "Mail from dana@example.com");
         assert_eq!(looked.alerts[0].small, "1:05 PM");
         assert_eq!(looked.alerts[0].titles, ["Hello"]);
 
         *mail.fail.borrow_mut() = true;
-        let looked = look_once(&paths, &mail, 800, "now");
+        let looked = look_once(&paths, &mail, &no_calendar, 800, "now");
         assert_eq!(looked.failing.len(), 1);
         assert!(looked.failing[0].contains("connection refused"));
         assert!(
-            look_once(&paths, &mail, 1200, "now").failing.is_empty(),
+            look_once(&paths, &mail, &no_calendar, 1200, "now")
+                .failing
+                .is_empty(),
             "once"
         );
 

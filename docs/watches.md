@@ -1,7 +1,7 @@
 # Watches
 
 A watch tells you when something new turns up, such as mail from one
-person. Say it once:
+person, or when an event on your calendar is about to start. Say it once:
 
 > Alert me when a new email arrives from Dana.
 
@@ -55,20 +55,41 @@ files (khard, vdirsyncer and similar, under `~/.contacts`,
 - If a look fails (Mailspring closed, the tool turned off), the chat says
   so once, and the watch keeps trying.
 
+## Before calendar events
+
+> Alert me 10 minutes before my meetings.
+
+The bot then tells you before each event on your calendar: an envelope
+marked "Starts in 10 minutes" with the event's time, and its title and
+place when you open it. Say a different lead ("half an hour before", "5
+minutes before", up to two hours); 10 minutes is the default. All-day
+events are left out. Add "out loud" and it also says "Standup starts in 10
+minutes", title included this time, but never during do-not-disturb, a
+call, while muted or in text-only chat.
+
+It reads the same calendar as the [morning brief](brief.md): .ics files, a
+private link, or a calendar tool. Set it up there (Settings, Bot tab,
+Morning brief); the brief itself can stay off. The calendar is read every
+10 minutes, and each alert comes on time from what was read. A private
+link is fetched from its server each time, so that server sees a request
+every 10 minutes. Only one calendar watch is kept; ask again with another
+lead after stopping it ("stop watching my meetings").
+
 ## Listing and stopping
 
 > What are you watching?
 >
 > Stop watching mail from Dana.
 
-`/watches` lists them, `/watch Dana` starts one and `/watches stop Dana`
-ends one.
+`/watches` lists them, `/watch Dana` starts one, `/watch calendar` warns
+before events and `/watches stop Dana` ends one.
 
 From the terminal:
 
 ```sh
 alwaysbot watch list
 alwaysbot watch mail Dana [--out-loud] [--every 10]
+alwaysbot watch calendar [--before 15] [--out-loud]
 alwaysbot watch remove 1          # a number from the list, a name, or all
 alwaysbot watch check             # look once now and print what each sees
 ```
