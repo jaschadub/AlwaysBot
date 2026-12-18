@@ -219,6 +219,68 @@ fn empty_line(kind: Kind, text: &str) -> bool {
         || (kind == Kind::Learned && holds(text, NOT_LEARNED))
 }
 
+/// Words in a Learned line that claim a liking or an interest. A model
+/// often turns one question ("what is the hot dog eating record?") into
+/// "the user is interested in hot dog eating contests"; such a line is
+/// kept only when the user said so themselves (see [`backed`]).
+const LIKING_CLAIMS: &[&str] = &[
+    "interested in",
+    "interest in",
+    "is into",
+    "are into",
+    "fan of",
+    "enjoys",
+    "enjoy",
+    "loves",
+    "likes",
+    "passionate about",
+    "fascinated by",
+    "hobby",
+    "hobbies",
+    "keen on",
+    "follows",
+];
+
+/// How a user says a liking or an interest of their own.
+const LIKING_SAID: &[&str] = &[
+    "i like",
+    "i love",
+    "i enjoy",
+    "i'm into",
+    "i am into",
+    "i'm interested",
+    "i am interested",
+    "i'm a fan",
+    "i am a fan",
+    "i'm a big fan",
+    "i am a big fan",
+    "i'm passionate",
+    "i'm fascinated",
+    "i'm keen",
+    "my hobby",
+    "my hobbies",
+    "my favorite",
+    "my favourite",
+    "i follow",
+    "i'm obsessed",
+    "i adore",
+    "i really like",
+    "i really love",
+    "i really enjoy",
+];
+
+/// Whether a Learned line rests on what the user said. A line that
+/// claims a liking or an interest needs the user to have said one of
+/// their own somewhere in `user_words` (their messages in the
+/// conversation); asking about a thing is not liking it. Other lines and
+/// other kinds always pass.
+pub fn backed(item: &Item, user_words: &[&str]) -> bool {
+    if item.kind != Kind::Learned || !holds(&item.text, LIKING_CLAIMS) {
+        return true;
+    }
+    user_words.iter().any(|words| holds(words, LIKING_SAID))
+}
+
 /// Words a fact can carry without saying anything about what it is about.
 /// Negations are not among them: "does not like tea" is news next to
 /// "likes tea".
@@ -701,5 +763,33 @@ mod tests {
         let text = transcript("Pixel", &many);
         assert!(text.contains("User: 99 "));
         assert!(!text.contains("User: 0 "));
+    }
+
+    #[test]
+    fn an_interest_needs_the_users_own_words() {
+        let hot_dogs = Item {
+            kind: Kind::Learned,
+            text: "The user is interested in hot dog eating contests and the Guinness record."
+                .to_string(),
+        };
+        let asked = [
+            "What is the Guinness record for eating hot dogs?",
+            "wow, ok",
+        ];
+        assert!(!backed(&hot_dogs, &asked));
+        let said = ["I love watching hot dog eating contests, what's the record?"];
+        assert!(backed(&hot_dogs, &said));
+        let curly = ["I’m into competitive eating"];
+        assert!(backed(&hot_dogs, &curly));
+        let name = Item {
+            kind: Kind::Learned,
+            text: "The user's name is Sam.".to_string(),
+        };
+        assert!(backed(&name, &asked));
+        let topic = Item {
+            kind: Kind::Topic,
+            text: "The user enjoys planning a trip to Lisbon.".to_string(),
+        };
+        assert!(backed(&topic, &asked));
     }
 }

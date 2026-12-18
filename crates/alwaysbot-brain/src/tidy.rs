@@ -277,6 +277,6 @@ mod tests {
         assert_eq!(out.plan.removals.len(), 1);
         assert_eq!(memory.facts(10).unwrap().len(), 4, "nothing taken out");
         assert_eq!(tidy::waiting(&memory).unwrap().len(), 1);
-        assert!(out.describe().contains("nothing goes until you say so"));
+        assert!(out.describe().contains("Nothing goes unless you say so"));
     }
 }

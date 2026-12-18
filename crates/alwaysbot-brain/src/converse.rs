@@ -690,7 +690,15 @@ pub async fn summarise_session(
     };
     let (sink, _chunks) = unbounded_channel();
     let reply = brain.reply(&request, &sink).await?;
-    let items = journal::parse(&reply, &earlier.open_texts());
+    let user_words: Vec<&str> = history
+        .iter()
+        .filter(|turn| turn.role == Role::User)
+        .map(|turn| turn.text.as_str())
+        .collect();
+    let items: Vec<_> = journal::parse(&reply, &earlier.open_texts())
+        .into_iter()
+        .filter(|item| journal::backed(item, &user_words))
+        .collect();
     if items.is_empty() {
         return Ok(false);
     }
