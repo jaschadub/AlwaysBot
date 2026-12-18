@@ -309,10 +309,12 @@ pub async fn listen(
     }
     let hands_free = readiness.wake.is_ok();
     let wake: Box<dyn WakeDetector> = if hands_free {
-        Box::new(RustpotterWake::load(
-            &paths.wake_model(config),
-            voice.wake_threshold,
-        )?)
+        let mut notes = Vec::new();
+        let threshold = alwaysbot_audio::wake::upgraded_threshold(paths, config, &mut notes);
+        for note in notes {
+            println!("{note}.");
+        }
+        Box::new(RustpotterWake::load(&paths.wake_model(config), threshold)?)
     } else {
         Box::new(NoWake)
     };
@@ -514,7 +516,7 @@ pub fn train_wake_word(paths: &Paths, config: &Config, recordings: usize) -> Res
     let path = paths.wake_model(config);
     let calibration = wake::train(&phrase, &taken, &path)?;
     // Matches the settings slider, which moves in steps of 0.05.
-    let threshold = (calibration.threshold * 20.0).round() / 20.0;
+    let threshold = wake::slider_threshold(calibration.threshold);
     let mut saved = Config::load(&paths.config())?;
     saved.voice.wake_threshold = threshold;
     saved.save(&paths.config())?;

@@ -41,8 +41,8 @@ symbiont init` to make new tokens. API keys you keep in your shell's
 environment are never part of a backup.
 
 Also left out: speech models and voices (download them again), the trained
-wake word (`wake.rpw`, a recording of your voice; train it again with
-`alwaysbot wake train`), and your notes, which are your own files.
+wake word (`wake.rpw` and its takes in `wake.takes/`, recordings of your
+voice; train it again with `alwaysbot wake train`), and your notes, which are your own files.
 
 The file is written readable only by you, and never over an existing file.
 It holds your memory: keep it as private as your notes.

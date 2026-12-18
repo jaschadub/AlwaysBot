@@ -4612,8 +4612,8 @@ dependencies = [
 
 [[package]]
 name = "rustpotter-ng"
-version = "3.1.0"
-source = "git+https://github.com/jaschadub/rustpotter-ng?rev=3fea3eeea37dd23e65e2c67c4c97d74bcc8ff4a4#3fea3eeea37dd23e65e2c67c4c97d74bcc8ff4a4"
+version = "3.2.0"
+source = "git+https://github.com/jaschadub/rustpotter-ng?rev=994c7d5e65601bec5e4809e236d600c74d308fc9#994c7d5e65601bec5e4809e236d600c74d308fc9"
 dependencies = [
  "ciborium",
  "hound",

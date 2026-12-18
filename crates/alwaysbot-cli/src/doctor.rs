@@ -1082,6 +1082,16 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
             "hands-free: wake word for \"{}\"",
             config.bot.wake_phrase()
         ));
+        let model = paths.wake_model(config);
+        if alwaysbot_audio::wake::is_older(&model)
+            && !alwaysbot_audio::wake::takes_dir(&model).exists()
+        {
+            report.note(
+                "the wake word was taught before AlwaysBot kept its recordings, so it uses the \
+                 older sound features; teaching it again (Settings, Voice, or `alwaysbot wake \
+                 train`) makes it wake more reliably",
+            );
+        }
     } else {
         report.gap(&format!(
             "hands-free: no wake word yet, so saying \"{}\" does nothing; teach it in \
