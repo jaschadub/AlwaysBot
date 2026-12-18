@@ -161,6 +161,33 @@ pub fn changes_things(manifest: &DocumentMut) -> bool {
     writes || risky
 }
 
+/// Whether calling `tool` again does no harm: its manifest in `project`
+/// reads, it neither changes things nor asks first. Used to try a reply
+/// once more after the model stopped without answering. Any doubt (a
+/// missing or unreadable manifest, an odd name) counts as not repeatable.
+pub fn repeatable(project: &Path, tool: &str) -> bool {
+    if tool.is_empty()
+        || !tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    {
+        return false;
+    }
+    let Ok(text) = fs::read_to_string(project.join("tools").join(format!("{tool}.clad.toml")))
+    else {
+        return false;
+    };
+    let Ok(manifest) = text.parse::<DocumentMut>() else {
+        return false;
+    };
+    let asks = manifest
+        .get("tool")
+        .and_then(|tool| tool.get("human_approval"))
+        .and_then(Item::as_bool)
+        .unwrap_or(false);
+    !asks && !changes_things(&manifest)
+}
+
 /// Sets `human_approval` in one manifest's text: on when `ask_all` is set or
 /// the tool changes things, absent otherwise. Returns the new text when it
 /// differs.
@@ -250,6 +277,31 @@ mod tests {
             .get("human_approval")
             .and_then(Item::as_bool)
             .unwrap_or(false)
+    }
+
+    #[test]
+    fn only_tools_that_read_and_never_ask_are_repeatable() {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("tools");
+        fs::create_dir_all(&tools).unwrap();
+        let write = |name: &str, text: &str| {
+            fs::write(tools.join(format!("{name}.clad.toml")), text).unwrap();
+        };
+        write(
+            "look",
+            "[tool]\nname = \"look\"\nrisk_tier = \"medium\"\n[http]\nmethod = \"GET\"\n",
+        );
+        write(
+            "post",
+            "[tool]\nname = \"post\"\n[http]\nmethod = \"POST\"\n",
+        );
+        write("send", "[tool]\nname = \"send\"\nrisk_tier = \"high\"\n");
+        write("held", "[tool]\nname = \"held\"\nhuman_approval = true\n");
+        write("broken", "not toml [");
+        assert!(repeatable(dir.path(), "look"));
+        for tool in ["post", "send", "held", "broken", "missing", "../look", ""] {
+            assert!(!repeatable(dir.path(), tool), "{tool}");
+        }
     }
 
     #[test]
