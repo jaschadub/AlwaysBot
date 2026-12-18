@@ -52,6 +52,10 @@ pub enum Command {
     /// List reminders; with `clear`, cancel them; with other words, set
     /// one. Answered as the same request in words is, see [`as_words`].
     Reminders(Option<String>),
+    /// List watches; with `stop` and words, stop one; with a name or
+    /// address, watch for mail from them. Answered as the same request in
+    /// words is, see [`as_words`].
+    Watches(Option<String>),
     /// Ask about a part of the screen. Desktop only.
     Screen,
     /// Open the settings window. Desktop only.
@@ -78,7 +82,7 @@ pub struct CommandInfo {
 /// Every chat command, in the order `/help` and the suggestion list show
 /// them. `parse`, `/help` and the chats' completion all read this list, so
 /// a new command only needs adding here (and a `Command` for it).
-pub const COMMANDS: [CommandInfo; 16] = [
+pub const COMMANDS: [CommandInfo; 17] = [
     CommandInfo {
         name: "/clear",
         aliases: &["/reset", "/new"],
@@ -137,6 +141,13 @@ pub const COMMANDS: [CommandInfo; 16] = [
         takes: "[clear, or a new one]",
         what: "lists your reminders; /reminders clear cancels them, and /remind 5pm call \
                Sam sets one",
+    },
+    CommandInfo {
+        name: "/watches",
+        aliases: &["/watch", "/alerts"],
+        takes: "[a name, or stop and a name]",
+        what: "lists what I watch for you; /watch Dana tells you when mail from Dana \
+               arrives, and /watches stop Dana ends that",
     },
     CommandInfo {
         name: "/brief",
@@ -222,6 +233,7 @@ pub fn parse(text: &str) -> Option<Command> {
             "/character" => Some(Command::Character(Some(rest.to_string()))),
             "/forget" => Some(Command::Forget(Some(rest.to_string()))),
             "/reminders" => Some(Command::Reminders(Some(rest.to_string()))),
+            "/watches" => Some(Command::Watches(Some(rest.to_string()))),
             _ => None,
         };
     }
@@ -248,6 +260,7 @@ pub fn parse(text: &str) -> Option<Command> {
         Some("/character") => Command::Character(None),
         Some("/forget") => Command::Forget(None),
         Some("/reminders") => Command::Reminders(None),
+        Some("/watches") => Command::Watches(None),
         Some("/screen") => Command::Screen,
         Some("/settings") => Command::Settings,
         _ => Command::Unknown(word.to_ascii_lowercase()),
@@ -299,6 +312,21 @@ pub fn as_words(command: &Command, dnd_on: bool) -> Option<String> {
                     "cancel all reminders".to_string()
                 }
                 _ => format!("remind me {asked}"),
+            })
+        }
+        Command::Watches(asked) => {
+            let asked = asked.as_deref().unwrap_or("").trim();
+            let lower = asked.to_lowercase();
+            Some(match lower.as_str() {
+                "" | "list" | "show" => "what are you watching".to_string(),
+                "clear" | "stop" | "off" | "none" => "stop all watches".to_string(),
+                _ => match ["stop ", "remove ", "cancel ", "delete "]
+                    .iter()
+                    .find_map(|p| asked.get(p.len()..).filter(|_| lower.starts_with(p)))
+                {
+                    Some(which) => format!("stop watching {}", which.trim()),
+                    None => format!("alert me when mail arrives from {asked}"),
+                },
             })
         }
         _ => None,
@@ -457,6 +485,9 @@ pub fn reply(command: &Command, count: usize) -> String {
             .to_string(),
         Command::Reminders(_) => "[confused] I didn't get that. Try /reminders, /reminders \
              clear or /remind 5pm call Sam."
+            .to_string(),
+        Command::Watches(_) => "[neutral] Watches run in the desktop app. Here, \
+             `alwaysbot watch list` shows them and `alwaysbot watch mail <name>` adds one."
             .to_string(),
         Command::Pet => {
             "[neutral] The pet lives in the desktop app; /pet switches to it there.".to_string()

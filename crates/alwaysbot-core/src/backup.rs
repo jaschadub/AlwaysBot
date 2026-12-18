@@ -51,6 +51,7 @@ const FILES: &[&str] = &[
     "config.toml",
     "memory.db",
     "reminders.json",
+    "watches.json",
     "brief.json",
     "standing-answers.json",
     "symbiont/symbiont.toml",

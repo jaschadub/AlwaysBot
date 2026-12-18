@@ -1478,7 +1478,7 @@ fn list_in<'a>(answer: &'a Value, keys: &[&str]) -> Option<&'a Vec<Value>> {
 /// An MCP tool's answer (the result of `tools/call`): its text parts
 /// joined, and its JSON, from `structuredContent` or the text itself.
 /// A tool that says it failed is an error.
-fn tool_answer(result: &Value) -> Result<(String, Option<Value>), String> {
+pub fn tool_answer(result: &Value) -> Result<(String, Option<Value>), String> {
     let text = result
         .get("content")
         .and_then(Value::as_array)

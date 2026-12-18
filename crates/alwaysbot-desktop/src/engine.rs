@@ -163,6 +163,9 @@ pub enum Command {
     /// The user is at the computer (the pointer moved while a brief
     /// waits); only counts as a touch.
     Around,
+    /// The watches found something new, or one started failing
+    /// (`watches.rs`).
+    Watched(crate::watches::Looked),
     Quit,
 }
 
@@ -662,6 +665,8 @@ enum Carried {
     },
     /// The morning brief, put together while the user was away or busy.
     Brief(Box<crate::brief::Ready>),
+    /// Something new a watch found, such as mail from someone.
+    Watch(alwaysbot_core::watches::Alert),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -678,6 +683,7 @@ impl Envelope {
             Carried::Notices(_) => "notifications",
             Carried::Update { .. } => "update",
             Carried::Brief(_) => "brief",
+            Carried::Watch(_) => "watch",
         }
     }
 
@@ -706,6 +712,7 @@ impl Envelope {
                 "the release notes are inside".to_string(),
             ),
             Carried::Brief(ready) => ready.label(),
+            Carried::Watch(alert) => (alert.label.clone(), alert.small.clone()),
         };
         ChatEvent::Envelope {
             id: self.id.clone(),
@@ -1207,7 +1214,98 @@ fn open_envelope(
     } else if let Carried::Brief(ready) = &envelope.carried {
         crate::brief::WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
         local_reply(name, presence, voice, &ready.events(), emit);
+    } else if let Carried::Watch(alert) = &envelope.carried {
+        local_reply(name, presence, voice, &watch_events(alert), emit);
     }
+    true
+}
+
+/// What an opened watch envelope shows: who, said; the subjects only
+/// shown, never said.
+fn watch_events(alert: &alwaysbot_core::watches::Alert) -> Vec<ReplyEvent> {
+    let mut events = vec![ReplyEvent::Sentence(alert.spoken.clone())];
+    events.extend(alert.titles.iter().map(|t| ReplyEvent::Shown(t.clone())));
+    if alert.titles.is_empty() && alert.sentence != alert.spoken {
+        events.push(ReplyEvent::Shown(alert.sentence.clone()));
+    }
+    events
+}
+
+/// Answers a message about watches here, without the brain: starts
+/// looking someone up for a mail watch, takes the answer to the question
+/// about a new one, lists them or stops them. Returns false when the
+/// message is none of these.
+#[allow(clippy::too_many_arguments)]
+fn about_watches(
+    text: &str,
+    shown: &str,
+    paths: &Paths,
+    name: &str,
+    asking: &mut Option<crate::watches::Asking>,
+    finding: &mut Option<crate::watches::Finding>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    use alwaysbot_core::watches::{self, Asked};
+    let now = chrono::Utc::now().timestamp();
+    let waiting = asking.take().filter(|a| a.until >= now);
+    let asked = watches::understand(text);
+    let settled = match (&asked, &waiting) {
+        (None, Some(waiting)) => waiting.answer(text),
+        _ => None,
+    };
+    if asked.is_none() && settled.is_none() {
+        return false;
+    }
+    emit(Update::Chat(ChatEvent::You {
+        text: shown.to_string(),
+    }));
+    let mut lines: Vec<ReplyEvent> = Vec::new();
+    match (asked, settled) {
+        (_, Some(crate::watches::Settled::Save(watch))) => {
+            lines.push(ReplyEvent::Sentence(crate::watches::save(paths, watch)));
+        }
+        (_, Some(crate::watches::Settled::Dropped)) => {
+            lines.push(ReplyEvent::Sentence("Okay, no watch then.".to_string()));
+        }
+        (_, Some(crate::watches::Settled::Again(question))) => {
+            *asking = waiting.map(|mut a| {
+                a.until = now + watches::ASK_SECONDS;
+                a
+            });
+            lines.push(ReplyEvent::Sentence(question));
+        }
+        (Some(Asked::MailFrom { who, out_loud }), None) => {
+            lines.push(ReplyEvent::Note(format!(
+                "looking for {who} in your contacts and mail, on this computer"
+            )));
+            *finding = Some(crate::watches::find(paths, &who, out_loud));
+            for line in &lines {
+                deliver(name, presence, voice, line, emit);
+            }
+            return true;
+        }
+        (Some(Asked::List), None) => {
+            let list = crate::watches::list(paths);
+            let has = !list.first().is_some_and(|l| l.starts_with("No watches"));
+            if has {
+                lines.push(ReplyEvent::Sentence(format!(
+                    "I'm watching {} {}.",
+                    list.len(),
+                    if list.len() == 1 { "thing" } else { "things" }
+                )));
+                lines.extend(list.into_iter().map(ReplyEvent::Shown));
+            } else {
+                lines.extend(list.into_iter().map(ReplyEvent::Sentence));
+            }
+        }
+        (Some(Asked::Stop(which)), None) => {
+            lines.push(ReplyEvent::Sentence(crate::watches::stop(paths, &which)));
+        }
+        (None, None) => return false,
+    }
+    local_reply(name, presence, voice, &lines, emit);
     true
 }
 
@@ -1892,6 +1990,10 @@ pub async fn run(
     let mut briefing: Option<crate::brief::Briefing<'_>> = None;
     let mut brief_asked = false;
     let mut brief_brought = true;
+    // A mail watch's person being looked up, and a new watch waiting for
+    // the user's answer.
+    let mut finding: Option<crate::watches::Finding> = None;
+    let mut watch_asking: Option<crate::watches::Asking> = None;
     // A memory tidy-up running while the user is away, and the tick before
     // which none starts (after one could not reach the brain).
     let mut tidying: Option<Tidying<'_>> = None;
@@ -2248,6 +2350,13 @@ pub async fn run(
                     carried.push(envelope);
                 }
             }
+            found = settled(&mut finding) => {
+                finding = None;
+                let now = chrono::Utc::now().timestamp();
+                let (question, asking) = crate::watches::Asking::after(found, now);
+                watch_asking = asking;
+                local_reply(&name, &mut presence, &mut voice, &[ReplyEvent::Sentence(question)], &mut emit);
+            }
             song = song_change(&mut song_watcher) => {
                 on_song(config, song, &mut emit);
             }
@@ -2566,7 +2675,17 @@ pub async fn run(
                             continue;
                         }
                         if holding.is_none()
-                            && (about_reminders(
+                            && (about_watches(
+                                &text,
+                                &text,
+                                paths,
+                                &name,
+                                &mut watch_asking,
+                                &mut finding,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            ) || about_reminders(
                                 &text,
                                 &text,
                                 paths,
@@ -2683,7 +2802,7 @@ pub async fn run(
                 };
                 if !matches!(
                     command,
-                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Quit)
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Watched(_) | Command::Quit)
                 ) {
                     last_touch = presence.ticks();
                 }
@@ -2787,6 +2906,34 @@ pub async fn run(
                     }
                 }
                 Some(Command::Around) => {}
+                Some(Command::Watched(looked)) => {
+                    for why in looked.failing {
+                        emit(Update::Chat(ChatEvent::Note { text: why }));
+                    }
+                    let busy = peek::busy(
+                        dnd.is_some(),
+                        call.is_some(),
+                        voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                    );
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    let mut said = false;
+                    let stamp = chrono::Utc::now().timestamp_millis();
+                    for (n, alert) in looked.alerts.into_iter().enumerate() {
+                        let id = format!("watch-{}-{stamp}-{n}", alert.watch);
+                        // Said out loud only when asked for, nothing keeps
+                        // the bot quiet and no reply is running.
+                        if alert.out_loud && !quiet && !busy && turn.is_none() && !said {
+                            said = true;
+                            local_reply(&name, &mut presence, &mut voice, &[ReplyEvent::Sentence(alert.spoken.clone())], &mut emit);
+                        }
+                        let envelope = Envelope {
+                            id,
+                            carried: Carried::Watch(alert),
+                        };
+                        emit(Update::Chat(envelope.event(quiet)));
+                        carried.push(envelope);
+                    }
+                }
                 Some(Command::UpdateOut { version, page }) => {
                     let id = format!("update-{version}");
                     if !carried.iter().any(|e| e.id == id) {
@@ -3192,7 +3339,17 @@ pub async fn run(
                     let words = meant.as_deref().unwrap_or(&text);
                     if (command.is_none() || meant.is_some())
                         && holding.is_none()
-                        && (about_reminders(
+                        && (about_watches(
+                            words,
+                            &text,
+                            paths,
+                            &name,
+                            &mut watch_asking,
+                            &mut finding,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        ) || about_reminders(
                             words,
                             &text,
                             paths,
@@ -4472,6 +4629,119 @@ mod tests {
         let log = activity::read_in(&bench.paths.home);
         assert!(log.iter().any(|r| r.entry.kind == activity::Kind::Brief
             && r.entry.allowed_by == AllowedBy::Setting("brief".to_string())));
+    }
+
+    fn mail_alert() -> alwaysbot_core::watches::Alert {
+        alwaysbot_core::watches::Alert {
+            watch: 1,
+            label: "Mail from Dana".into(),
+            small: "3:05 PM".into(),
+            sentence: "New mail from Dana: Lunch?".into(),
+            titles: vec!["Lunch?".into()],
+            out_loud: true,
+            spoken: "New mail from Dana.".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_watch_alert_waits_quietly_and_opens_without_saying_the_subject() {
+        let bench = bench();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Dnd(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Watched(crate::watches::Looked {
+                alerts: vec![mail_alert()],
+                failing: vec!["the watch for mail from Sam could not look: refused".into()],
+            }))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let envelope = chat
+            .iter()
+            .position(|e| {
+                matches!(e, ChatEvent::Envelope { what, label, quiet: true, .. }
+                    if what == "watch" && label == "Mail from Dana")
+            })
+            .expect("carried quietly");
+        assert!(
+            !chat[..envelope]
+                .iter()
+                .any(|e| matches!(e, ChatEvent::Bot { .. })),
+            "not said in do-not-disturb: {chat:?}"
+        );
+        let said = chat
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Bot { text } if text == "New mail from Dana."))
+            .expect("said once opened");
+        assert!(envelope < said);
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Shown { text } if text == "Lunch?")));
+        assert!(!chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Bot { text } if text.contains("Lunch"))));
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Note { text } if text.contains("could not look"))));
+    }
+
+    #[tokio::test]
+    async fn watches_are_listed_and_stopped_without_a_brain() {
+        let bench = bench();
+        alwaysbot_core::watches::Watches::update(
+            &bench.paths.home.join(alwaysbot_core::watches::FILE),
+            |w| {
+                w.add(alwaysbot_core::watches::Watch::mail(
+                    Some("Dana"),
+                    "d@x.com",
+                    "t",
+                    0,
+                ))
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what are you watching?".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send("stop watching mail from Dana".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send(
+                "alert me when an email arrives from Sam".into(),
+            ))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Shown { text }
+            if text == "1. mail from Dana (d@x.com), every 5 min")),
+            "{chat:?}"
+        );
+        assert!(chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+            if text == "Okay, I stopped watching for mail from Dana.")));
+        // No mail program is set up here, so it says how.
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+            if text.contains("alwaysbot mcp add"))),
+            "{chat:?}"
+        );
+        assert!(alwaysbot_core::watches::Watches::load(
+            &bench.paths.home.join(alwaysbot_core::watches::FILE)
+        )
+        .watches
+        .is_empty());
     }
 
     #[tokio::test]

@@ -27,6 +27,7 @@ mod trust;
 mod update;
 mod voice;
 mod wakebench;
+mod watch;
 
 use std::io::{IsTerminal, Write};
 use std::path::PathBuf;
@@ -256,6 +257,12 @@ enum Command {
     Search {
         #[command(subcommand)]
         action: SearchAction,
+    },
+    /// Watches: be told when something new turns up, such as mail from
+    /// someone. The desktop app looks at them every few minutes
+    Watch {
+        #[command(subcommand)]
+        action: watch::WatchAction,
     },
     /// Programs on this computer that speak MCP: add them, turn tools on
     Mcp {
@@ -2259,6 +2266,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 lookup::serve(&paths, &config, with_parent).await?
             }
         },
+        Command::Watch { action } => watch::run(&paths, action)?,
         Command::Mcp { action } => {
             let symbiont = &config.brain.symbiont;
             let reserved = [

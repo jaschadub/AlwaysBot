@@ -37,7 +37,7 @@ your own machine, with nothing sent anywhere.
 - **Voice first:** a wake word trained on your voice, whisper.cpp ears, Kokoro or Piper voice, echo canceling so you can interrupt it.
 - **Any brain:** a local model, your own server, a cloud API, a personal agent, or a coding agent you already use (Claude Code, Codex, Cursor, opencode).
 - **A face or a pet:** a small window with moods, or a character roaming your screen. Pick one from the [character store](https://characters.alwaysbot.org/) or [make your own](characters/SKILL.md).
-- **Everyday jobs:** reminders, timers, notes by voice, web search and a morning brief.
+- **Everyday jobs:** reminders, timers, notes by voice, web search, a morning brief and alerts when mail arrives from someone.
 - **You stay in charge:** tools run inside [Symbiont](https://symbiont.dev) under your policy, changes ask first, and you can see, edit and back up what it remembers.
 
 > **Status:** 0.4.0-rc.1 for Linux and Mac (the Mac app is experimental and unsigned). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc1).

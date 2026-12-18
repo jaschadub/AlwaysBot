@@ -35,6 +35,7 @@ mod updates;
 mod voicehint;
 mod voicepreview;
 mod voicesetup;
+mod watches;
 
 use alwaysbot_core::instance;
 use alwaysbot_core::paths::Paths;
@@ -1714,6 +1715,8 @@ fn main() {
             updates::watch(app.handle().clone());
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
+            let handle = app.handle().clone();
+            watches::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(SettingsUnsaved::default());
             app.manage(voicesetup::Downloading::default());
