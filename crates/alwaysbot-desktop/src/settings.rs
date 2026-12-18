@@ -19,6 +19,7 @@ use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::persona::Persona;
 use alwaysbot_core::roam::PetSize;
+use alwaysbot_core::sheet_style;
 use alwaysbot_core::units::{self, UnitsChoice};
 use serde::{Deserialize, Serialize};
 
@@ -193,6 +194,9 @@ pub struct Settings {
     /// The chat's accent: a preset's name or `character`.
     #[serde(default = "character_accent")]
     pub accent: String,
+    /// The Info Sheet's style: a style's name or `character`.
+    #[serde(default = "character_accent")]
+    pub sheet: String,
     /// Clipboard help ("explain what I copied"); it asks before reading.
     #[serde(default = "on")]
     pub clipboard_help: bool,
@@ -413,6 +417,17 @@ fn accent_choices() -> Vec<AccentChoice> {
     choices
 }
 
+/// The Info Sheet styles: the character's own first, then each style.
+fn sheet_choices() -> Vec<Choice> {
+    let mut choices = vec![Choice::new(sheet_style::CHARACTER, "The character's style")];
+    choices.extend(
+        sheet_style::STYLES
+            .iter()
+            .map(|style| Choice::new(style.id, style.label)),
+    );
+    choices
+}
+
 /// What the window's pickers offer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Choices {
@@ -420,6 +435,8 @@ pub struct Choices {
     pub themes: Vec<Choice>,
     pub pet_sizes: Vec<Choice>,
     pub accents: Vec<AccentChoice>,
+    /// Info Sheet styles: the character's own first, then each style.
+    pub sheets: Vec<Choice>,
     /// What can answer: the brains, then the user's own server and the
     /// personal agents, which the `direct` brain talks to.
     pub main_brains: Vec<&'static str>,
@@ -978,6 +995,7 @@ impl Choices {
                 Choice::new("dark", "Dark"),
             ],
             accents: accent_choices(),
+            sheets: sheet_choices(),
             main_brains: main_brains(config),
             brains: offered_brains(config),
             claude_code_models: model_choices(BrainKind::ClaudeCode),
@@ -1179,6 +1197,7 @@ impl Settings {
             pet_size: config.bot.pet_size.as_str().to_string(),
             theme: config.bot.theme.as_str().to_string(),
             accent: config.bot.accent.clone(),
+            sheet: config.bot.sheet.clone(),
             clipboard_help: config.clipboard.enabled,
             screen_questions: config.screenshot.enabled,
             vision_model: config.screenshot.vision_model.clone(),
@@ -1417,6 +1436,11 @@ impl Settings {
             return Err(format!("'{accent}' is not one of the accent colors"));
         }
         next.bot.accent = accent.to_string();
+        let sheet = self.sheet.trim();
+        if !sheet_style::choice_ok(sheet) && sheet != config.bot.sheet {
+            return Err(format!("'{sheet}' is not one of the Info Sheet styles"));
+        }
+        next.bot.sheet = sheet.to_string();
 
         next.clipboard.enabled = self.clipboard_help;
         next.screenshot.enabled = self.screen_questions;
@@ -2257,6 +2281,32 @@ mod tests {
         // Saving other settings leaves a hand-edited policy alone.
         assert!(!apply_permissions(&paths, CUSTOM_PERMISSIONS).unwrap());
         assert!(apply_permissions(&paths, "everything").is_err());
+    }
+
+    #[test]
+    fn the_sheet_style_is_saved_and_checked() {
+        let mut config = Config::default();
+        let mut settings = Settings::from_config(&config);
+        assert_eq!(settings.sheet, "character");
+        settings.sheet = "terminal".into();
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.bot.sheet, "terminal");
+
+        let mut settings = Settings::from_config(&config);
+        settings.sheet = "neon".into();
+        let before = config.clone();
+        assert!(settings.apply(&mut config).is_err());
+        assert_eq!(config, before);
+
+        // A style a newer version saved is kept while the user leaves it.
+        config.bot.sheet = "neon".into();
+        let settings = Settings::from_config(&config);
+        settings.apply(&mut config).unwrap();
+        assert_eq!(config.bot.sheet, "neon");
+
+        let offered: Vec<String> = sheet_choices().into_iter().map(|c| c.value).collect();
+        assert_eq!(offered[0], "character");
+        assert!(offered.iter().any(|v| v == "paper") && offered.len() == 6);
     }
 
     #[test]

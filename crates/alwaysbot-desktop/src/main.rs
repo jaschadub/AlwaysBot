@@ -518,12 +518,20 @@ fn preview_look(
     theme: String,
     accent: String,
     character: String,
+    sheet: Option<String>,
 ) -> Result<theme::Look, String> {
     let paths = Paths::discover().map_err(|e| e.to_string())?;
     let desktop = look.0.lock().unwrap_or_else(|e| e.into_inner()).desktop;
     let choice = alwaysbot_core::look::ThemeChoice::parse(&theme).unwrap_or_default();
-    let palette = alwaysbot_core::character::chosen(&paths, &character).palette(&accent);
-    Ok(theme::LookState::new(desktop, choice, palette).look())
+    let pack = alwaysbot_core::character::chosen(&paths, &character);
+    let palette = pack.palette(&accent);
+    let sheet = alwaysbot_core::sheet_style::resolve(
+        sheet
+            .as_deref()
+            .unwrap_or(alwaysbot_core::sheet_style::CHARACTER),
+        pack.sheet_style(),
+    );
+    Ok(theme::LookState::new(desktop, choice, palette, sheet).look())
 }
 
 /// What "Automatic" units would be for `location`, for the settings
@@ -572,16 +580,32 @@ pub(crate) fn frame_theme(app: &AppHandle) -> Option<tauri::Theme> {
     Some(theme.frame())
 }
 
-/// The palette and theme choice `config` asks for.
+/// The theme choice, palette and Info Sheet style `config` asks for.
 fn configured_look(
     paths: &Paths,
     config: &Config,
 ) -> (
     alwaysbot_core::look::ThemeChoice,
     alwaysbot_core::look::Palette,
+    &'static str,
 ) {
     let pack = alwaysbot_core::character::chosen(paths, &config.bot.character);
-    (config.bot.theme, pack.palette(&config.bot.accent))
+    look_of(&pack, config)
+}
+
+fn look_of(
+    pack: &alwaysbot_core::character::Pack,
+    config: &Config,
+) -> (
+    alwaysbot_core::look::ThemeChoice,
+    alwaysbot_core::look::Palette,
+    &'static str,
+) {
+    (
+        config.bot.theme,
+        pack.palette(&config.bot.accent),
+        alwaysbot_core::sheet_style::resolve(&config.bot.sheet, pack.sheet_style()),
+    )
 }
 
 /// What this desktop does not let the app do, in words for the user.
@@ -815,10 +839,11 @@ fn save_settings(
     if new_character {
         pet::show_character(&app, &paths, &config.bot.character, config.bot.pet_size);
     }
-    let (choice, palette) = configured_look(&paths, &config);
+    let (choice, palette, sheet) = configured_look(&paths, &config);
     change_look(&app, |look| {
         look.choice = choice;
         look.palette = palette;
+        look.sheet = sheet;
     });
     app.state::<PetLink>()
         .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
@@ -956,10 +981,11 @@ fn character_chosen(app: &AppHandle) {
     };
     app.state::<Link>().tell(Command::Reload);
     pet::show_character(app, &paths, &config.bot.character, config.bot.pet_size);
-    let (choice, palette) = configured_look(&paths, &config);
+    let (choice, palette, sheet) = configured_look(&paths, &config);
     change_look(app, |look| {
         look.choice = choice;
         look.palette = palette;
+        look.sheet = sheet;
     });
 }
 
@@ -1724,7 +1750,7 @@ fn main() {
             app.manage(pet::spawn(app.handle().clone()));
             let start_as_pet = pet::remembered(&paths.home);
             let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
-            let configured = (config.bot.theme, pack.palette(&config.bot.accent));
+            let configured = look_of(&pack, &config);
             app.state::<PetLink>()
                 .tell(pet::told(&pack, config.bot.pet_size));
             app.state::<PetLink>()
@@ -1850,8 +1876,8 @@ fn main() {
             let desktop = theme::watch(app.handle(), move |theme| {
                 change_look(&handle, |look| look.desktop = theme);
             });
-            let (choice, palette) = configured;
-            let state = theme::LookState::new(desktop, choice, palette);
+            let (choice, palette, sheet) = configured;
+            let state = theme::LookState::new(desktop, choice, palette, sheet);
             tray_icon(app.handle(), state.look().theme);
             app.manage(CurrentLook(std::sync::Mutex::new(state)));
             if start_as_pet {

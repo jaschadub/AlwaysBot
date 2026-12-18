@@ -29,6 +29,7 @@ use crate::lines::{self, LinesFile, LINES};
 use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
 use crate::roam::Size;
+use crate::sheet_style::{self, SheetFile, SHEET};
 use crate::states::{self, StatesFile, StatesSpec, STATES};
 
 /// The version of the format this program reads. A pack's own moves and
@@ -267,6 +268,8 @@ pub struct Pack {
     pub states: StatesFile,
     /// What it says in its own words, from `lines.toml`; empty without one.
     pub lines: LinesFile,
+    /// How its Info Sheet looks, from `sheet.toml`; none without one.
+    pub sheet: SheetFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -389,6 +392,21 @@ impl Pack {
                 Err(error) => problems.push(format!("{LINES}: {error}")),
             }
         }
+        let mut own_sheet = SheetFile::default();
+        if let Some(bytes) = files.get(SHEET) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<SheetFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    sheet_style::check_file(&parsed, &mut problems);
+                    own_sheet = parsed;
+                }
+                Err(error) => problems.push(format!("{SHEET}: {error}")),
+            }
+        }
         let mut own_states = StatesFile::default();
         if let Some(bytes) = files.get(STATES) {
             total += bytes.len() as u64;
@@ -440,6 +458,7 @@ impl Pack {
                 moves: own_moves,
                 states: own_states,
                 lines: own_lines,
+                sheet: own_sheet,
                 files,
             })
         } else {
@@ -481,7 +500,7 @@ impl Pack {
             }
         }
         // The pack's own moves and state looks, if it has any.
-        for extra in [MOVES, STATES, LINES] {
+        for extra in [MOVES, STATES, LINES, SHEET] {
             if fs::symlink_metadata(folder.join(extra)).is_ok() {
                 match read_small(&folder.join(extra), extra) {
                     Ok(bytes) => {
@@ -541,6 +560,7 @@ impl Pack {
                 || name == MOVES
                 || name == STATES
                 || name == LINES
+                || name == SHEET
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -562,6 +582,15 @@ impl Pack {
         let dark = colors.named.get(crate::look::PACK_COLOR)?;
         let light = colors.light.get(crate::look::PACK_COLOR);
         Some((dark.as_str(), light.map(String::as_str)))
+    }
+
+    /// The Info Sheet style the pack names, if it names one this version
+    /// knows.
+    pub fn sheet_style(&self) -> Option<&str> {
+        self.sheet
+            .style
+            .as_deref()
+            .filter(|style| sheet_style::known(style))
     }
 
     /// Both themes' tints for the chat with this pack and the user's accent
@@ -1242,6 +1271,19 @@ radius = "50%"
 
     fn problems(result: Result<Pack, Problems>) -> String {
         result.expect_err("should be refused").to_string()
+    }
+
+    #[test]
+    fn ferris_brings_the_terminal_sheet_and_the_others_none() {
+        let packs = built_in();
+        let style = |id: &str| {
+            packs
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.sheet_style())
+        };
+        assert_eq!(style("ferris"), Some("terminal"));
+        assert_eq!(style("robot"), None);
     }
 
     #[test]

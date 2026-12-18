@@ -40,6 +40,7 @@
     "permissions",
     "character",
     "theme",
+    "sheet",
     "vision_model",
     "notification_ignore",
     "pet_monitor",
@@ -956,18 +957,27 @@
     }
   }
 
+  // "The character's style" says which style that is for the character
+  // picked above.
+  let sheetLabels = {};
+  function nameCharacterSheet(style) {
+    const option = byId("sheet").querySelector('option[value="character"]');
+    if (option && sheetLabels[style]) option.textContent = `The character's style (${sheetLabels[style]})`;
+  }
+
   async function previewLook() {
     const character = byId("character").value;
     const theme = byId("theme").value || "system";
     try {
       const [look, own] = await Promise.all([
-        invoke("preview_look", { theme, accent: readAccent(), character }),
-        invoke("preview_look", { theme, accent: "character", character }),
+        invoke("preview_look", { theme, accent: readAccent(), character, sheet: byId("sheet").value || null }),
+        invoke("preview_look", { theme, accent: "character", character, sheet: null }),
       ]);
       window.alwaysbotPreviewing = true;
       window.alwaysbotLook(look);
       sendGlow();
       paintSwatches(look.theme, own.palette[look.theme]);
+      nameCharacterSheet(own.sheet);
     } catch (error) {
       console.error("preview_look", error);
     }
@@ -978,6 +988,8 @@
     personas = page.choices.personas;
     addChoices(byId("theme"), page.choices.themes);
     fillAccents(page.choices.accents);
+    addChoices(byId("sheet"), page.choices.sheets);
+    sheetLabels = Object.fromEntries(page.choices.sheets.map((c) => [c.value, c.label]));
     fillServices(page);
     addOptions(byId("brain"), page.choices.main_brains ?? page.choices.brains, BRAINS);
     addOptions(byId("fallback"), page.choices.brains, {
@@ -1097,6 +1109,12 @@
   function showValues(settings) {
     fillServerModels([], settings.server_model);
     for (const id of TEXT) byId(id).value = settings[id];
+    // A style from a newer version: kept, under its own name, until the
+    // user picks another.
+    if (settings.sheet && byId("sheet").value !== settings.sheet) {
+      addChoices(byId("sheet"), [{ value: settings.sheet, label: settings.sheet }]);
+      byId("sheet").value = settings.sheet;
+    }
     for (const id of CHECKS) byId(id).checked = settings[id];
     if (/Mac/.test(navigator.userAgent)) {
       // macOS does not let AlwaysBot watch notifications yet: shown off and
@@ -1341,6 +1359,7 @@
   byId("clock").addEventListener("change", showClock);
   byId("location").addEventListener("input", showUnits);
   byId("accents").addEventListener("change", previewLook);
+  byId("sheet").addEventListener("change", previewLook);
   byId("text_only").addEventListener("change", showTextOnly);
   for (const id of ["brain", "fallback"]) {
     byId(id).addEventListener("change", () => {

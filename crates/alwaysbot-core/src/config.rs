@@ -174,6 +174,12 @@ pub struct BotConfig {
     /// out of the file while it is "character".
     #[serde(skip_serializing_if = "is_character")]
     pub accent: String,
+    /// How the Info Sheet looks: a style from
+    /// [`crate::sheet_style::STYLES`] or "character" for the character's
+    /// own. A name this build does not know counts as "character". Left
+    /// out of the file while it is "character".
+    #[serde(skip_serializing_if = "is_character")]
+    pub sheet: String,
 }
 
 fn is_system(value: &ThemeChoice) -> bool {
@@ -251,6 +257,7 @@ impl Default for BotConfig {
             move_lines: Vec::new(),
             theme: ThemeChoice::System,
             accent: crate::look::CHARACTER.to_string(),
+            sheet: crate::sheet_style::CHARACTER.to_string(),
         }
     }
 }
@@ -2033,6 +2040,7 @@ mod tests {
         assert_eq!(config.bot.accent, "character");
         let text = toml::to_string_pretty(&config).unwrap();
         assert!(!text.contains("theme") && !text.contains("accent"));
+        assert!(!text.contains("sheet ="));
 
         let mut config = config;
         config.bot.theme = crate::look::ThemeChoice::Dark;
