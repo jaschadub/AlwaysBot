@@ -86,7 +86,8 @@ pub fn system_prompt(
          handled before they reach you. So are \"next song\", \"previous song\", \"pause \
          the music\" and \"resume the music\": AlwaysBot presses those buttons on their \
          music player itself. If they ask for that in other words, tell them to say one \
-         of those; never say music cannot be controlled.",
+         of those. You cannot press these buttons yourself, so never say you did or \
+         will, and never say music cannot be controlled.",
         name = bot.name,
         personality = bot.personality.trim(),
         moods = moods.join(", "),

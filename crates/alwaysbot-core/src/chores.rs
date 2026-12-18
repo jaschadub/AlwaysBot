@@ -246,6 +246,48 @@ const SONG: [&str; 14] = [
     "the tune",
 ];
 
+/// Words a music request is made of, for mending a one-letter slip.
+const MUSIC_WORDS: [&str; 12] = [
+    "play", "next", "skip", "song", "track", "music", "pause", "resume", "previous", "unpause",
+    "playing", "continue",
+];
+
+/// A word one letter off from a music word (missing, extra, wrong or two
+/// swapped letters) becomes that word. Short words are left alone, and so
+/// are words that are music words already.
+fn mend(word: &str) -> &str {
+    if word.chars().count() < 3 || MUSIC_WORDS.contains(&word) {
+        return word;
+    }
+    MUSIC_WORDS
+        .iter()
+        .find(|known| one_slip(word, known))
+        .copied()
+        .unwrap_or(word)
+}
+
+/// Whether `a` and `b` differ by one inserted, removed or changed letter,
+/// or two neighboring letters swapped.
+fn one_slip(a: &str, b: &str) -> bool {
+    let a: Vec<char> = a.chars().collect();
+    let b: Vec<char> = b.chars().collect();
+    let start = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let (ra, rb) = (&a[start..], &b[start..]);
+    let same_tail = |x: &[char], y: &[char]| x == y;
+    match (ra.len() as isize) - (rb.len() as isize) {
+        0 => {
+            (!ra.is_empty() && same_tail(&ra[1..], &rb[1..]))
+                || (ra.len() >= 2
+                    && ra[0] == rb[1]
+                    && ra[1] == rb[0]
+                    && same_tail(&ra[2..], &rb[2..]))
+        }
+        1 => same_tail(&ra[1..], rb),
+        -1 => same_tail(ra, &rb[1..]),
+        _ => false,
+    }
+}
+
 /// "next song", "skip this one", "play the previous track", "go back a
 /// song", "pause the music", "resume", "play some music". Steers the
 /// user's music player without a model, so it works with every brain.
@@ -253,7 +295,13 @@ const SONG: [&str; 14] = [
 pub fn music(text: &str) -> Option<Music> {
     let lower = text.trim().to_lowercase();
     let lower = lower.trim_end_matches(['.', '!', '?']).trim();
-    let words = strip_opening(lower);
+    // Typed in a hurry: "pla next track", "skp this song".
+    let mended = lower
+        .split_whitespace()
+        .map(mend)
+        .collect::<Vec<_>>()
+        .join(" ");
+    let words = strip_opening(&mended);
     let words = words
         .strip_suffix(" for me")
         .unwrap_or(words)
@@ -479,6 +527,13 @@ mod tests {
             ("play some music", Music::Play),
             ("play the music", Music::Play),
             ("continue playing", Music::Play),
+            ("pla next track", Music::Next),
+            ("play the next track", Music::Next),
+            ("next trak", Music::Next),
+            ("plya the nxet song", Music::Next),
+            ("skp this song", Music::Next),
+            ("puase the music", Music::Pause),
+            ("previos track", Music::Previous),
         ] {
             assert_eq!(music(said), Some(want), "{said}");
         }
@@ -498,6 +553,9 @@ mod tests {
             "mute",
             "stop it",
             "stop this one",
+            "plan the next trip",
+            "play the next text",
+            "next steps",
         ] {
             assert_eq!(music(said), None, "{said}");
         }
