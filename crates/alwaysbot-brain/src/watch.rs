@@ -108,11 +108,35 @@ impl Caller for Bridge {
                  that read"
             ));
         }
-        let arguments = crate::brief::tool_arguments(&enabled.args, arguments)
+        let arguments = direct_arguments(&enabled.args, arguments)
             .map_err(|e| format!("the arguments do not fit `{tool}`: {e}"))?;
         mcp::call_within(server, &enabled.tool, arguments, self.timeout)
             .map_err(|e| mcp::clean(&format!("{e:#}"), 160))
     }
+}
+
+/// The fixed arguments as the tool's own schema names them. A watch
+/// calls the tool itself, with no model, so arguments the bridge leaves
+/// out for models (such as Mailspring's structured `filter`) are passed
+/// as written; a key that is a typed argument's id gets its schema name.
+pub fn direct_arguments(args: &mcp::Args, fixed: &str) -> Result<Value, String> {
+    let fixed = alwaysbot_core::brief::fixed_arguments(fixed)?;
+    let specs: &[mcp::ArgSpec] = match args {
+        mcp::Args::Typed(specs) => specs,
+        mcp::Args::Json => &[],
+    };
+    Ok(Value::Object(
+        fixed
+            .into_iter()
+            .map(|(key, value)| {
+                let name = specs
+                    .iter()
+                    .find(|spec| spec.id == key)
+                    .map_or(key, |spec| spec.name.clone());
+                (name, value)
+            })
+            .collect(),
+    ))
 }
 
 /// The mail tools a mail watch can use: Mailspring's names, turned on and
@@ -363,6 +387,24 @@ mod tests {
         assert_eq!(items[0].key, "t1@5");
         let calls = caller.calls.borrow();
         assert_eq!(calls[0].1["filter"]["and"][0]["from"], "dana@example.com");
+    }
+
+    #[test]
+    fn direct_arguments_keep_what_models_do_not_get() {
+        // search_mail as the bridge plans it now: typed, filter left out.
+        let args = mcp::Args::Typed(vec![mcp::ArgSpec {
+            id: "account_id".into(),
+            name: "accountId".into(),
+            kind: mcp::Kind::Text,
+            required: false,
+        }]);
+        let fixed = alwaysbot_core::watches::mail_arguments("d@x.com", 0);
+        let value = direct_arguments(&args, &fixed).unwrap();
+        assert_eq!(value["filter"]["and"][0]["from"], "d@x.com");
+        assert_eq!(value["limit"], alwaysbot_core::watches::MAIL_LIMIT);
+        let value = direct_arguments(&args, r#"{"account_id": "a1"}"#).unwrap();
+        assert_eq!(value["accountId"], "a1");
+        assert!(direct_arguments(&mcp::Args::Json, "[1]").is_err());
     }
 
     #[test]
