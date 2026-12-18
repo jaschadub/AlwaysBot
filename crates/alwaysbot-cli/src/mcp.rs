@@ -76,6 +76,9 @@ pub enum McpAction {
     Tools { name: String },
     /// Turn one of a server's tools on for the bot
     Enable { name: String, tool: String },
+    /// Check a server's turned-on tools again: whether they ask first,
+    /// their arguments and descriptions. Run it after upgrading AlwaysBot
+    Refresh { name: String },
     /// Turn a tool off again
     Disable { name: String, tool: String },
     /// Forget a server and turn all its tools off
@@ -483,12 +486,20 @@ pub fn plan_args(schema: &Value) -> Args {
         .map(|items| items.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
     let mut specs: Vec<ArgSpec> = Vec::new();
+    let mut skipped = false;
     for (name, property) in properties {
         let kind = match property.get("type").and_then(Value::as_str) {
             Some("string") => Kind::Text,
             Some("integer") => Kind::Integer,
             Some("number") => Kind::Number,
             Some("boolean") => Kind::Boolean,
+            // An optional argument that is not a plain value is left out,
+            // so the model gets plain arguments instead of having to write
+            // one JSON object (which small local models often get wrong).
+            _ if !required.contains(&name.as_str()) => {
+                skipped = true;
+                continue;
+            }
             _ => return Args::Json,
         };
         let Some(id) = arg_id(name) else {
@@ -504,8 +515,30 @@ pub fn plan_args(schema: &Value) -> Args {
             required: required.contains(&name.as_str()),
         });
     }
+    if skipped && specs.is_empty() {
+        return Args::Json;
+    }
     specs.sort_by_key(|spec| !spec.required);
     Args::Typed(specs)
+}
+
+/// The schema's arguments that `args` leaves out (optional ones that are
+/// not plain values), by name.
+pub fn left_out_args(schema: &Value, args: &Args) -> Vec<String> {
+    let Args::Typed(specs) = args else {
+        return Vec::new();
+    };
+    schema
+        .get("properties")
+        .and_then(Value::as_object)
+        .map(|properties| {
+            properties
+                .keys()
+                .filter(|name| !specs.iter().any(|spec| &spec.name == *name))
+                .map(|name| clean(name, 64))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn toml_string(text: &str) -> String {
@@ -690,6 +723,43 @@ pub fn manifest(
 
 /// A tool's answer as the model gets it: its text parts, capped, marked as
 /// coming from another program.
+/// Most entries of a list a tool answers with that the model gets.
+const MAX_ITEMS: usize = 20;
+
+/// A text part that is JSON, made small for the model: written without
+/// indentation, and a long list cut to whole entries (at most `MAX_ITEMS`,
+/// within `budget` bytes) with a note saying how many were left out. A mail
+/// search answers with 150 pretty-printed threads by default; cut in the
+/// middle, that is broken JSON small local models lose the thread on.
+fn shape_json_text(text: &str, budget: usize) -> (String, Option<String>) {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return (text.to_string(), None);
+    };
+    let Value::Array(items) = value else {
+        return (value.to_string(), None);
+    };
+    let total = items.len();
+    let mut kept = Vec::new();
+    let mut used = 2;
+    for item in items.into_iter().take(MAX_ITEMS) {
+        let size = item.to_string().len() + 1;
+        if used + size > budget && !kept.is_empty() {
+            break;
+        }
+        used += size;
+        kept.push(item);
+    }
+    let shown = kept.len();
+    let text = Value::Array(kept).to_string();
+    let note = (shown < total).then(|| {
+        format!(
+            "[the first {shown} of {total} entries are shown; to see others, ask for fewer \
+             with a narrower search or page with an offset if the tool has one]"
+        )
+    });
+    (text, note)
+}
+
 pub fn shape_result(server: &str, result: &Value) -> Value {
     let mut budget = MAX_RESULT;
     let mut parts = Vec::new();
@@ -712,9 +782,13 @@ pub fn shape_result(server: &str, result: &Value) -> Value {
             parts.push(Value::String("[more left out]".into()));
             break;
         }
+        let (part, note) = shape_json_text(&part, budget);
         let cut: String = part.chars().take(budget).collect();
         budget = budget.saturating_sub(cut.len());
         parts.push(Value::String(cut));
+        if let Some(note) = note {
+            parts.push(Value::String(note));
+        }
     }
     let mut shaped = json!({
         "source": format!("the program \"{server}\" on this computer"),
@@ -835,15 +909,37 @@ pub fn command(
                 if server.tools.is_empty() {
                     println!("  no tools turned on");
                 }
+                let mut stale = false;
                 for (tool_name, enabled) in &server.tools {
                     let asks = if enabled.risky {
                         ", always asks first"
                     } else {
                         ""
                     };
+                    // Classed by an earlier, stricter rule: only the server's
+                    // own hints (checked again by `refresh`) can still make it ask.
+                    let older = enabled.risky
+                        && !looks_risky(&ToolInfo {
+                            name: enabled.tool.clone(),
+                            description: enabled.description.clone(),
+                            input_schema: Value::Null,
+                            annotations: json!({}),
+                        });
+                    stale |= older;
                     println!(
-                        "  {} as the bot's tool {tool_name}{asks}",
-                        clean(&enabled.tool, 64)
+                        "  {} as the bot's tool {tool_name}{asks}{}",
+                        clean(&enabled.tool, 64),
+                        if older {
+                            " (classed by an older rule)"
+                        } else {
+                            ""
+                        }
+                    );
+                }
+                if stale {
+                    println!(
+                        "  `alwaysbot mcp refresh {name}` checks these tools again; a tool that \
+                         only reads may then stop asking."
                     );
                 }
             }
@@ -887,70 +983,79 @@ pub fn command(
             let Some(info) = tools.into_iter().find(|t| t.name == tool) else {
                 bail!("{name} has no tool called {tool}; `alwaysbot mcp tools {name}` lists them");
             };
-            let existing = server
-                .tools
-                .iter()
-                .find(|(_, e)| e.tool == tool)
-                .map(|(n, _)| n.clone());
-            let taken: Vec<String> = settings
-                .servers
-                .values()
-                .flat_map(|s| s.tools.keys().cloned())
-                .filter(|n| Some(n) != existing.as_ref())
-                .chain(builtin_names(project))
-                .collect();
-            let tool_name = existing.unwrap_or_else(|| tool_name(&name, &tool, &taken));
-            let args = plan_args(&info.input_schema);
-            let risky = looks_risky(&info);
-            // The morning brief reads `bridge.json` and calls the tool
-            // itself; only the bot's chat needs it in the Symbiont project.
-            let for_chat = has_project(project);
-            if for_chat {
-                let manifest = manifest(&tool_name, &name, &info, &args, risky, settings.port);
-                bridge::prepare_project(project)?;
-                tools::install_local(
-                    project,
-                    &tools::LocalTool {
-                        name: tool_name.clone(),
-                        manifest: manifest.text,
-                        origin: format!("http://127.0.0.1:{}", settings.port),
-                        path_prefix: manifest.path,
-                        query_keys: manifest.query_keys,
-                        key_env: bridge::TOKEN_ENV.to_string(),
-                    },
-                )?;
-            }
-            settings
-                .servers
-                .get_mut(&name)
-                .expect("server was found above")
-                .tools
-                .insert(
-                    tool_name.clone(),
-                    Enabled {
-                        tool: info.name.clone(),
-                        description: info.description.clone(),
-                        risky,
-                        args: args.clone(),
-                    },
-                );
-            settings.save(paths)?;
+            let on = turn_on(paths, project, &mut settings, &name, &info)?;
             println!(
-                "Turned on {tool} from {name} as the bot's tool {tool_name}.\n  {}",
+                "Turned on {tool} from {name} as the bot's tool {}.\n  {}",
+                on.tool_name,
                 clean(&info.description, 600)
             );
-            if risky {
+            if on.risky {
                 println!(
                     "It may send, change or delete something, so it asks you before every call."
                 );
             }
-            if args == Args::Json {
+            if on.args == Args::Json {
                 println!("Its arguments are passed as one JSON object (its schema is not flat).");
             }
-            if for_chat {
+            if !on.left_out.is_empty() {
+                println!(
+                    "Left out its optional arguments {} (not plain values; the tool works \
+                     without them).",
+                    on.left_out.join(", ")
+                );
+            }
+            if on.for_chat {
                 println!("{RESTART}");
             } else {
-                println!("{}", brief_only_note(&tool_name, Readiness::here()));
+                println!("{}", brief_only_note(&on.tool_name, Readiness::here()));
+            }
+        }
+        McpAction::Refresh { name } => {
+            let server = find(&settings, &name)?.clone();
+            if server.tools.is_empty() {
+                println!("{name} has no tools turned on.");
+                return Ok(());
+            }
+            let tools = list_tools(&server)?;
+            let mut changed = false;
+            let mut for_chat = false;
+            for (tool_name, before) in &server.tools {
+                let Some(info) = tools.iter().find(|t| t.name == before.tool) else {
+                    println!(
+                        "{} is gone from {name}; `alwaysbot mcp disable {name} {tool_name}` \
+                         turns it off.",
+                        clean(&before.tool, 64)
+                    );
+                    continue;
+                };
+                let on = turn_on(paths, project, &mut settings, &name, info)?;
+                for_chat |= on.for_chat;
+                let mut notes = Vec::new();
+                match (before.risky, on.risky) {
+                    (true, false) => notes.push("no longer asks first"),
+                    (false, true) => notes.push("now asks first"),
+                    _ => {}
+                }
+                if before.args != on.args {
+                    notes.push("arguments updated");
+                }
+                if clean(&before.description, 2000) != clean(&info.description, 2000) {
+                    notes.push("description changed");
+                }
+                changed |= !notes.is_empty();
+                println!(
+                    "  {} as {}: {}",
+                    clean(&info.name, 64),
+                    on.tool_name,
+                    if notes.is_empty() {
+                        "unchanged".to_string()
+                    } else {
+                        notes.join(", ")
+                    }
+                );
+            }
+            if changed && for_chat {
+                println!("{RESTART}");
             }
         }
         McpAction::Disable { name, tool } => {
@@ -1039,6 +1144,83 @@ pub fn command(
         }
     }
     Ok(())
+}
+
+/// What turning a tool on decided.
+struct TurnedOn {
+    tool_name: String,
+    risky: bool,
+    args: Args,
+    left_out: Vec<String>,
+    for_chat: bool,
+}
+
+/// Turns one of a server's tools on (or checks it again when it is on):
+/// classes it, writes its manifest when there is a Symbiont project, and
+/// saves it in the settings.
+fn turn_on(
+    paths: &Paths,
+    project: &Path,
+    settings: &mut Settings,
+    name: &str,
+    info: &ToolInfo,
+) -> Result<TurnedOn> {
+    let server = find(settings, name)?;
+    let existing = server
+        .tools
+        .iter()
+        .find(|(_, e)| e.tool == info.name)
+        .map(|(n, _)| n.clone());
+    let taken: Vec<String> = settings
+        .servers
+        .values()
+        .flat_map(|s| s.tools.keys().cloned())
+        .filter(|n| Some(n) != existing.as_ref())
+        .chain(builtin_names(project))
+        .collect();
+    let tool_name = existing.unwrap_or_else(|| tool_name(name, &info.name, &taken));
+    let args = plan_args(&info.input_schema);
+    let risky = looks_risky(info);
+    // The morning brief reads `bridge.json` and calls the tool itself; only
+    // the bot's chat needs it in the Symbiont project.
+    let for_chat = has_project(project);
+    if for_chat {
+        let manifest = manifest(&tool_name, name, info, &args, risky, settings.port);
+        bridge::prepare_project(project)?;
+        tools::install_local(
+            project,
+            &tools::LocalTool {
+                name: tool_name.clone(),
+                manifest: manifest.text,
+                origin: format!("http://127.0.0.1:{}", settings.port),
+                path_prefix: manifest.path,
+                query_keys: manifest.query_keys,
+                key_env: bridge::TOKEN_ENV.to_string(),
+            },
+        )?;
+    }
+    settings
+        .servers
+        .get_mut(name)
+        .expect("server was found above")
+        .tools
+        .insert(
+            tool_name.clone(),
+            Enabled {
+                tool: info.name.clone(),
+                description: info.description.clone(),
+                risky,
+                args: args.clone(),
+            },
+        );
+    settings.save(paths)?;
+    Ok(TurnedOn {
+        left_out: left_out_args(&info.input_schema, &args),
+        tool_name,
+        risky,
+        args,
+        for_chat,
+    })
 }
 
 fn has_project(project: &Path) -> bool {
@@ -1328,9 +1510,75 @@ mod tests {
     }
 
     #[test]
+    fn optional_nested_arguments_are_left_out() {
+        // Shaped like a mail search: plain query and paging, plus an
+        // optional structured filter that would otherwise force one JSON
+        // object (whose long schema hid `query` from small models).
+        let schema = json!({"type": "object", "properties": {
+            "query": {"type": "string"},
+            "filter": {"type": "object", "additionalProperties": {}},
+            "accountId": {"type": "string"},
+            "limit": {"type": "number", "default": 150},
+            "offset": {"type": "number", "default": 0},
+        }});
+        let args = plan_args(&schema);
+        let Args::Typed(specs) = &args else {
+            panic!("expected typed arguments, got {args:?}");
+        };
+        let mut names: Vec<&str> = specs.iter().map(|s| s.name.as_str()).collect();
+        names.sort();
+        assert_eq!(names, ["accountId", "limit", "offset", "query"]);
+        assert_eq!(left_out_args(&schema, &args), ["filter"]);
+        // A required nested argument still needs the JSON object, and so
+        // does a tool whose only arguments are nested.
+        let schema = json!({"properties": {"filter": {"type": "object"}, "q": {"type": "string"}},
+                            "required": ["filter"]});
+        assert_eq!(plan_args(&schema), Args::Json);
+        assert!(left_out_args(&schema, &Args::Json).is_empty());
+    }
+
+    #[test]
+    fn long_json_lists_are_cut_to_whole_entries() {
+        let threads: Vec<Value> = (0..150)
+            .map(|i| json!({"id": format!("t{i}"), "subject": "Invoice", "snippet": "x".repeat(300)}))
+            .collect();
+        let pretty = serde_json::to_string_pretty(&threads).unwrap();
+        let result = json!({"content": [{"type": "text", "text": pretty},
+                                        {"type": "text", "text": "Account b was not fully searched."}]});
+        let shaped = shape_result("mailspring", &result);
+        let list: Vec<Value> = serde_json::from_str(shaped["content"][0].as_str().unwrap())
+            .expect("the cut list is still valid JSON");
+        assert_eq!(list.len(), MAX_ITEMS);
+        assert_eq!(list[0]["id"], "t0");
+        assert!(shaped["content"][1]
+            .as_str()
+            .unwrap()
+            .contains(&format!("first {MAX_ITEMS} of 150")));
+        assert_eq!(shaped["content"][2], "Account b was not fully searched.");
+        // Entries too big for the budget: whole ones that fit, never half.
+        let big: Vec<Value> = (0..5)
+            .map(|i| json!({"i": i, "body": "y".repeat(MAX_RESULT / 3)}))
+            .collect();
+        let shaped = shape_result(
+            "m",
+            &json!({"content": [{"type": "text", "text": Value::Array(big).to_string()}]}),
+        );
+        let list: Vec<Value> =
+            serde_json::from_str(shaped["content"][0].as_str().unwrap()).unwrap();
+        assert_eq!(list.len(), 2);
+        // Short answers and plain text pass through (JSON only loses its indentation).
+        let shaped = shape_result(
+            "m",
+            &json!({"content": [{"type": "text", "text": "[\n  1,\n  2\n]"},
+                                                           {"type": "text", "text": "plain words"}]}),
+        );
+        assert_eq!(shaped["content"], json!(["[1,2]", "plain words"]));
+    }
+
+    #[test]
     fn nested_schemas_take_one_json_object() {
         let schema = json!({"properties": {"filter": {"type": "object"}}});
-        assert_eq!(plan_args(&schema), Args::Json);
+        assert_eq!(plan_args(&schema), Args::Json, "only nested arguments");
         let schema = json!({"properties": {"a b": {"type": "string"}, "a_b": {"type": "string"}}});
         assert_eq!(plan_args(&schema), Args::Json, "names that collide");
         let info = tool(
@@ -1859,6 +2107,46 @@ mod tests {
         assert!(Settings::load(&paths).unwrap().servers["cal"]
             .tools
             .is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refresh_reclasses_tools_turned_on_by_an_older_rule() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+        };
+        let project = dir.path().join("symbiont");
+        let script = calendar_server(dir.path());
+        let mut settings = Settings::default();
+        let mut server = Server {
+            command: vec![script.to_string_lossy().into_owned()],
+            ..Server::default()
+        };
+        // As an earlier version saved it: asking first, one JSON argument.
+        server.tools.insert(
+            "mcp_cal_today".into(),
+            Enabled {
+                tool: "today".into(),
+                description: "Lists the events of the day.".into(),
+                risky: true,
+                args: Args::Json,
+            },
+        );
+        settings.servers.insert("cal".into(), server);
+        settings.save(&paths).unwrap();
+
+        command(
+            &paths,
+            &project,
+            &[],
+            McpAction::Refresh { name: "cal".into() },
+        )
+        .unwrap();
+        let saved = Settings::load(&paths).unwrap();
+        let today = &saved.servers["cal"].tools["mcp_cal_today"];
+        assert!(!today.risky);
+        assert!(matches!(today.args, Args::Typed(ref specs) if specs.len() == 1));
     }
 
     #[test]
