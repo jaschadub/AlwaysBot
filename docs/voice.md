@@ -220,6 +220,9 @@ The desktop app notices when music or a video plays:
   for a video.
 - The pet's chat shows what is playing, with previous, play/pause and next.
 - Music pauses while you talk to the bot, then plays again.
+- Say or type "next song", "skip this one", "previous song", "pause the
+  music" or "resume the music" and the bot presses that button on your
+  player itself, whichever brain you use. On Linux only for now.
 
 It asks your media players whether they are playing (MPRIS, as your
 desktop's media keys do), and guesses music or video from the player and
