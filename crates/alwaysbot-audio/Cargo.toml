@@ -27,7 +27,7 @@ cpal = { version = "0.15", optional = true }
 gag = { version = "1", optional = true }
 # The wake word engine (github.com/jaschadub/rustpotter-ng), pinned to a
 # commit so builds are repeatable.
-rustpotter-ng = { git = "https://github.com/jaschadub/rustpotter-ng", rev = "3fea3eeea37dd23e65e2c67c4c97d74bcc8ff4a4", optional = true, default-features = false }
+rustpotter-ng = { git = "https://github.com/jaschadub/rustpotter-ng", rev = "994c7d5e65601bec5e4809e236d600c74d308fc9", optional = true, default-features = false }
 reqwest = { workspace = true, features = ["blocking"] }
 serde.workspace = true
 serde_json.workspace = true

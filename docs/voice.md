@@ -65,7 +65,11 @@ tooltip keeps saying so.
    alwaysbot wake train
    ```
    It records you five times, then sets `wake_threshold` from how alike
-   the takes are.
+   the takes are. The takes are kept in `wake.takes/` beside `wake.rpw`.
+   When a newer AlwaysBot brings better wake word features, it rebuilds
+   your wake word from them on start, sets a new `wake_threshold`, and
+   says so once. A wake word taught before AlwaysBot kept the takes keeps
+   working as it is; teach it again to get the better features.
 
 Then press the microphone button on the face, Ctrl+L in the terminal face,
 or a key bound to `alwaysbot-desktop --talk` (the way to go on

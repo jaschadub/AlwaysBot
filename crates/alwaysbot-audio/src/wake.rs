@@ -9,9 +9,14 @@
 //! wake word also picks the threshold from the recordings themselves.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use rustpotter_ng::{Rustpotter, RustpotterConfig, WakewordLoad, WakewordRef, WakewordSave};
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::Config;
+use rustpotter_ng::{
+    Rustpotter, RustpotterConfig, WakewordLoad, WakewordRef, WakewordRefBuildFromBuffers,
+    WakewordSave,
+};
 
 use crate::vad::VoiceDetector;
 use crate::{AudioError, WakeDetector, WakeHeard, SAMPLE_RATE};
@@ -241,13 +246,20 @@ pub fn trim(recording: &[f32]) -> Vec<f32> {
 }
 
 /// Builds a wake word from recordings (mono, 16 kHz) of the user saying it,
-/// saves it to `path`, and says which threshold suits it.
+/// saves it to `path`, and says which threshold suits it. The recordings
+/// are kept beside it (see [`takes_dir`]), so a later engine with better
+/// features can rebuild the wake word without asking for them again.
 pub fn train(name: &str, recordings: &[Vec<f32>], path: &Path) -> Result<Calibration, AudioError> {
-    train_with(name, recordings, path, true)
+    let calibration = train_with(name, recordings, path, true)?;
+    if let Err(e) = save_takes(path, recordings) {
+        eprintln!("The wake word recordings could not be kept: {e}");
+    }
+    Ok(calibration)
 }
 
-/// [`train`], optionally without trimming the recordings, as AlwaysBot
-/// built wake words before rustpotter-ng (for the comparison).
+/// [`train`] without keeping the recordings, optionally untrimmed and with
+/// rustpotter's classic features, as AlwaysBot built wake words before
+/// rustpotter-ng (for the comparison).
 pub fn train_with(
     name: &str,
     recordings: &[Vec<f32>],
@@ -266,8 +278,24 @@ pub fn train_with(
             recordings.len()
         )));
     }
-    let wakeword =
-        rustpotter_ng::build_reference(name, recordings, MFCC_SIZE).map_err(AudioError::Wake)?;
+    let wakeword = if trimmed {
+        rustpotter_ng::build_reference(name, recordings, MFCC_SIZE)
+    } else {
+        let samples = recordings
+            .iter()
+            .enumerate()
+            .map(|(i, r)| (format!("{i}.wav"), crate::wav::encode(r, SAMPLE_RATE)))
+            .collect();
+        WakewordRef::new_from_sample_buffers_with_features(
+            name.to_string(),
+            None,
+            None,
+            samples,
+            MFCC_SIZE,
+            rustpotter_ng::FEATURES_CLASSIC,
+        )
+    }
+    .map_err(AudioError::Wake)?;
     let calibration =
         rustpotter_ng::calibrate(recordings, &[], MFCC_SIZE).map_err(AudioError::Wake)?;
 
@@ -279,6 +307,125 @@ pub fn train_with(
         .ok_or_else(|| AudioError::Wake(format!("{} is not a usable path", path.display())))?;
     wakeword.save_to_file(path_text).map_err(AudioError::Wake)?;
     Ok(calibration)
+}
+
+/// Where the recordings a wake word was built from are kept: a folder named
+/// after the wake word file, `wake.takes` beside `wake.rpw`.
+pub fn takes_dir(model: &Path) -> PathBuf {
+    model.with_extension("takes")
+}
+
+/// Keeps the recordings as `take1.wav`, `take2.wav`, ... in
+/// [`takes_dir`], replacing any from an earlier teaching.
+fn save_takes(model: &Path, recordings: &[Vec<f32>]) -> std::io::Result<()> {
+    let dir = takes_dir(model);
+    if dir.exists() {
+        std::fs::remove_dir_all(&dir)?;
+    }
+    std::fs::create_dir_all(&dir)?;
+    for (i, recording) in recordings.iter().enumerate() {
+        std::fs::write(
+            dir.join(format!("take{}.wav", i + 1)),
+            crate::wav::encode(recording, SAMPLE_RATE),
+        )?;
+    }
+    Ok(())
+}
+
+/// The recordings kept by [`train`], in order.
+fn load_takes(model: &Path) -> Vec<Vec<f32>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(takes_dir(model))
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|x| x == "wav"))
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort_by_key(|p| {
+        p.file_stem()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.trim_start_matches("take").parse::<usize>().ok())
+            .unwrap_or(usize::MAX)
+    });
+    files
+        .iter()
+        .filter_map(|p| std::fs::File::open(p).ok())
+        .filter_map(|f| crate::wav::read(f).ok())
+        .filter(|(_, rate)| *rate == SAMPLE_RATE)
+        .map(|(samples, _)| samples)
+        .collect()
+}
+
+/// Whether the saved wake word was built with the engine's older features.
+/// It still works; [`upgrade`] rebuilds it when its recordings were kept,
+/// and otherwise teaching it again gives the better features.
+pub fn is_older(model: &Path) -> bool {
+    model
+        .to_str()
+        .and_then(|p| WakewordRef::load_from_file(p).ok())
+        .is_some_and(|w| !w.has_current_features())
+}
+
+/// Rebuilds a wake word made with older features from its kept recordings,
+/// and saves the strictness picked for it. Returns the new strictness, or
+/// `None` when there was nothing to do (already current, or no recordings
+/// kept, in which case the old wake word keeps working).
+pub fn upgrade(paths: &Paths, config: &Config) -> Result<Option<f32>, AudioError> {
+    let model = paths.wake_model(config);
+    let Some(text) = model.to_str() else {
+        return Ok(None);
+    };
+    let Ok(old) = WakewordRef::load_from_file(text) else {
+        return Ok(None);
+    };
+    if old.has_current_features() {
+        return Ok(None);
+    }
+    let takes = load_takes(&model);
+    if takes.len() < MIN_RECORDINGS {
+        return Ok(None);
+    }
+    // Built beside the old file and moved over it, so a failure halfway
+    // leaves the old wake word as it was.
+    let fresh = model.with_extension("rpw.new");
+    let calibration = train_with(&old.name, &takes, &fresh, true)?;
+    std::fs::rename(&fresh, &model)?;
+    let threshold = slider_threshold(calibration.threshold);
+    let mut saved = Config::load(&paths.config()).map_err(|e| AudioError::Wake(e.to_string()))?;
+    saved.voice.wake_threshold = threshold;
+    saved
+        .save(&paths.config())
+        .map_err(|e| AudioError::Wake(e.to_string()))?;
+    Ok(Some(threshold))
+}
+
+/// The wake word strictness to use: the configured one, or the one picked
+/// when a wake word made with older features was just rebuilt from its kept
+/// recordings (which also saves it to the configuration).
+pub fn upgraded_threshold(paths: &Paths, config: &Config, notes: &mut Vec<String>) -> f32 {
+    match upgrade(paths, config) {
+        Ok(Some(threshold)) => {
+            notes.push(format!(
+                "I rebuilt your wake word with the newer, more accurate sound features from \
+                 your recordings; its strictness is now {threshold:.2}"
+            ));
+            threshold
+        }
+        Ok(None) => config.voice.wake_threshold,
+        Err(e) => {
+            notes.push(format!(
+                "your wake word could not be rebuilt with the newer features, so it works as \
+                 before: {e}"
+            ));
+            config.voice.wake_threshold
+        }
+    }
+}
+
+/// A calibrated threshold rounded to the settings slider's steps of 0.05.
+pub fn slider_threshold(threshold: f32) -> f32 {
+    (threshold * 20.0).round() / 20.0
 }
 
 /// The best score a saved wake word reaches in `audio`, on the scale of
@@ -391,6 +538,45 @@ mod tests {
         feed(&mut classic, &noise(SAMPLE_RATE as usize * 3));
         assert_eq!(classic.compared_share(), 1.0);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_older_wake_word_is_rebuilt_from_its_kept_recordings() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let config = Config::default();
+        config.save(&paths.config()).unwrap();
+        let model = paths.wake_model(&config);
+        let recordings: Vec<_> = [-1.0, 0.0, 1.0, 0.5].into_iter().map(word).collect();
+
+        // Taught today: current features, recordings kept, nothing to do.
+        train("hey pixel", &recordings, &model).unwrap();
+        assert!(!is_older(&model));
+        assert_eq!(load_takes(&model).len(), recordings.len());
+        assert_eq!(upgrade(&paths, &config).unwrap(), None);
+
+        // A wake word from before, with its recordings kept: rebuilt, and
+        // its strictness saved.
+        train_with("hey pixel", &recordings, &model, false).unwrap();
+        assert!(is_older(&model));
+        let threshold = upgrade(&paths, &config).unwrap().expect("rebuilt");
+        assert!(!is_older(&model));
+        assert!(!model.with_extension("rpw.new").exists());
+        let saved = Config::load(&paths.config()).unwrap();
+        assert_eq!(saved.voice.wake_threshold, threshold);
+        let name = WakewordRef::load_from_file(model.to_str().unwrap())
+            .unwrap()
+            .name;
+        assert_eq!(name, "hey pixel");
+
+        // Without kept recordings it stays as it is and keeps working.
+        train_with("hey pixel", &recordings, &model, false).unwrap();
+        std::fs::remove_dir_all(takes_dir(&model)).unwrap();
+        assert_eq!(upgrade(&paths, &config).unwrap(), None);
+        assert!(is_older(&model));
+        assert!(RustpotterWake::load(&model, 0.5).is_ok());
     }
 
     #[test]

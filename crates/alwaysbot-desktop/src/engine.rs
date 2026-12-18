@@ -628,7 +628,7 @@ fn train_wake(paths: &Paths, config: &Config, takes: &[Vec<f32>]) -> mictest::Ou
     match alwaysbot_audio::wake::train(&phrase, takes, &paths.wake_model(config)) {
         Ok(calibration) => {
             // The settings slider moves in steps of 0.05.
-            let threshold = (calibration.threshold * 20.0).round() / 20.0;
+            let threshold = alwaysbot_audio::wake::slider_threshold(calibration.threshold);
             let saved = Config::load(&paths.config()).and_then(|mut next| {
                 next.voice.wake_threshold = threshold;
                 next.save(&paths.config())

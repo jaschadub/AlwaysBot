@@ -43,7 +43,10 @@ starts listen on `127.0.0.1` only.
   into your meeting ([On a call](voice.md#on-a-call)).
 - Speech is turned into text on your computer and the audio is not saved.
   The only recordings kept are the wake word samples you make with
-  `alwaysbot wake train`. [Text-only chat](voice.md#text-only-chat) turns
+  `alwaysbot wake train` or in Settings: the wake word itself (`wake.rpw`)
+  and the takes it was built from (`wake.takes/`), so a newer engine can
+  rebuild it without asking you to record again. Deleting `wake.takes/` is
+  safe; the wake word keeps working. [Text-only chat](voice.md#text-only-chat) turns
   audio off both ways.
 
 ## Memory

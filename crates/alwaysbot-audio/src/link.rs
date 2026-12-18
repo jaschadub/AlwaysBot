@@ -535,16 +535,19 @@ impl VoiceLink {
         if let Err(missing) = &readiness.hearing {
             return Err(AudioError::Missing(missing.clone()));
         }
+        let mut notes = Vec::new();
         let wake: Box<dyn WakeDetector> = match readiness.wake {
-            Ok(()) => Box::new(crate::wake::RustpotterWake::load(
-                &paths.wake_model(config),
-                voice.wake_threshold,
-            )?),
+            Ok(()) => {
+                let threshold = crate::wake::upgraded_threshold(paths, config, &mut notes);
+                Box::new(crate::wake::RustpotterWake::load(
+                    &paths.wake_model(config),
+                    threshold,
+                )?)
+            }
             Err(_) => Box::new(NoWake),
         };
         let hands_free = readiness.wake.is_ok();
         let transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
-        let mut notes = Vec::new();
         // A voice that fails to start leaves the bot hearing, not deaf, and
         // the link keeps looking for one, so starting the speech server
         // later brings the voice back without a restart.
