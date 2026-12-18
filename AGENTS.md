@@ -311,6 +311,22 @@ Check current model listings before changing the default; they move fast.
   (`keys::save_secret`); `brief_find.rs` suggests what is on this computer; the desktop's `brief.rs` runs the clock and the
   engine hands it over or carries it as an envelope (`Carried::Brief`).
   Calendar and mail must never reach a brain.
+- Watches (`alwaysbot-core/src/watches.rs`, `watches.json`): saved rules
+  that call one read-only MCP tool on a clock and report what is new,
+  with no model. Core holds the file (changed under a lock through
+  `Watches::update`), `understand` for "alert me when mail arrives from
+  Dana", the answers to the confirming question, people from vCard files
+  and a mail tool's sender counts, `items` (keys from id plus last-change
+  time, else a digest) and the alert words. `alwaysbot-brain/src/watch.rs`
+  makes the calls through `bridge.json` and refuses risky tools; mail
+  watches use Mailspring's `search_mail` with a structured filter (local
+  search, no server round trip), `count_mail` and `get_thread` to find an
+  address. The desktop's `watches.rs` runs the clock on its own thread
+  (`Command::Watched`) and the engine carries each alert as
+  `Carried::Watch`; `about_watches` answers set up, list and stop before
+  any brain. Subjects are only `Shown`, never spoken, stored or logged;
+  an alert is spoken (sender only) when the watch says `out_loud` and
+  nothing keeps the bot quiet. `alwaysbot watch` is the CLI.
 - Facts per message (`alwaysbot-core/src/lookup.rs`): while there are no
   more than `memory.max_facts`, all go in the system prompt. Past that the
   system prompt holds pinned facts (`facts.pinned`: 1 by the user, 0
@@ -771,7 +787,7 @@ behind that approval, the voice loop itself (all voice is little tested
 on real hardware), pet mode with its characters, stunts and the character
 store, reminders and timers, notes commands, the notes search index, web
 search and the page reader, the local MCP bridge, your own server and
-personal agent brains, the morning brief, the activity log, "What I know
+personal agent brains, the morning brief, watches, the activity log, "What I know
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 

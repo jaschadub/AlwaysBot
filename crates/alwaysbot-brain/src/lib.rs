@@ -26,6 +26,7 @@ pub mod store;
 mod symbiont;
 pub mod tidy;
 pub mod update;
+pub mod watch;
 
 use std::time::Duration;
 

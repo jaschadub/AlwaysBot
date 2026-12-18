@@ -35,6 +35,7 @@ nav = [
     { "Activity log" = "activity.md" },
     { "Clipboard, screen and notifications" = "context.md" },
     { "Morning brief" = "brief.md" },
+    { "Watches" = "watches.md" },
     { "Time, weather and web APIs" = "tools.md" },
     { "Security" = "security.md" },
   ] },

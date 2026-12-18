@@ -97,6 +97,8 @@ pub enum Kind {
     Notification,
     /// A morning brief was put together.
     Brief,
+    /// A watch was started or stopped, or found something new.
+    Watch,
     /// A backup was made or restored.
     Backup,
     /// AlwaysBot's own setup changed: an update was downloaded, or
@@ -108,7 +110,7 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 14] = [
+    pub const ALL: [Kind; 15] = [
         Kind::Search,
         Kind::Read,
         Kind::Sent,
@@ -121,6 +123,7 @@ impl Kind {
         Kind::Screen,
         Kind::Notification,
         Kind::Brief,
+        Kind::Watch,
         Kind::Backup,
         Kind::Setup,
     ];
@@ -140,6 +143,7 @@ impl Kind {
             Kind::Screen => "Screen",
             Kind::Notification => "Notifications",
             Kind::Brief => "Brief",
+            Kind::Watch => "Watch",
             Kind::Backup => "Backup",
             Kind::Setup => "Setup",
             Kind::Other => "Other",

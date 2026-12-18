@@ -100,7 +100,37 @@ impl SymbiontBrain {
         }
     }
 
+    /// Asks the runtime, and once more when the model stopped without a
+    /// word after looking things up (a "no-progress turn", which small
+    /// local models do now and then) and every tool it ran only reads, so
+    /// running them again does no harm.
     async fn call(&self, request: &BrainRequest) -> Result<Called, BrainError> {
+        match self.call_once(request, false).await {
+            Err(Failure { again: true, .. }) => self
+                .call_once(request, true)
+                .await
+                .map_err(|failure| failure.error),
+            other => other.map_err(|failure| failure.error),
+        }
+    }
+
+    /// Whether every tool the runtime ran for `body` can run again.
+    fn repeatable(&self, body: &Value) -> bool {
+        tool_runs(body).iter().all(|run| match run {
+            ToolRun::Refused(_) => true,
+            ToolRun::Ran(tool) => self
+                .project
+                .as_deref()
+                .is_some_and(|project| alwaysbot_core::permissions::repeatable(project, tool)),
+        })
+    }
+
+    async fn call_once(&self, request: &BrainRequest, retry: bool) -> Result<Called, Failure> {
+        let mut body = Self::body(request);
+        if retry {
+            let prompt = body["prompt"].as_str().unwrap_or_default().to_string();
+            body["prompt"] = Value::String(format!("{prompt}{RETRY_NOTE}"));
+        }
         let token = match &self.project {
             Some(dir) => symbiont_env::lookup_in(dir, &self.token_env, &self.token_env),
             None => std::env::var(&self.token_env)
@@ -112,7 +142,7 @@ impl SymbiontBrain {
             .client
             .post(&self.url)
             .header("Idempotency-Key", Uuid::new_v4().to_string())
-            .json(&Self::body(request));
+            .json(&body);
         if let Some(token) = &token {
             http = http.bearer_auth(token);
         }
@@ -148,11 +178,19 @@ impl SymbiontBrain {
                     self.token_env
                 )
             };
-            return Err(BrainError::failed(NAME, format!("{status}: {hint}")));
+            return Err(BrainError::failed(NAME, format!("{status}: {hint}")).into());
         }
         if !status.is_success() {
             let detail = failure_detail(&body, &text);
-            return Err(BrainError::failed(NAME, format!("{status}: {detail}")));
+            let again = !retry && no_progress(&body) && self.repeatable(&body);
+            if again {
+                // Those tools really ran; the log shows them.
+                self.record_tools(&body);
+            }
+            return Err(Failure {
+                error: BrainError::failed(NAME, format!("{status}: {detail}")),
+                again,
+            });
         }
 
         self.record_tools(&body);
@@ -162,12 +200,42 @@ impl SymbiontBrain {
                 looked_up: looked_up(&body["tool_runs"]),
                 ran: ran_tools(&body),
             }),
-            _ => Err(BrainError::failed(
-                NAME,
-                "the runtime returned no response text",
-            )),
+            _ => Err(BrainError::failed(NAME, "the runtime returned no response text").into()),
         }
     }
+}
+
+/// Added to the prompt when a reply is tried once more.
+const RETRY_NOTE: &str = "\n\n(Your last try looked things up but stopped without a reply. \
+                          Now answer exactly what was asked, in one or two short sentences.)";
+
+/// A call that did not answer, and whether trying once more is safe.
+struct Failure {
+    error: BrainError,
+    again: bool,
+}
+
+impl From<BrainError> for Failure {
+    fn from(error: BrainError) -> Self {
+        Failure {
+            error,
+            again: false,
+        }
+    }
+}
+
+/// Whether the runtime stopped because the model gave neither text nor a
+/// tool call.
+fn no_progress(body: &Value) -> bool {
+    let reason = &body["termination_reason"];
+    [
+        reason["Error"]["message"].as_str(),
+        body["error"].as_str(),
+        reason.as_str(),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|text| text.contains("no-progress"))
 }
 
 /// Why the runtime did not answer, in words: its own error, else why its
@@ -581,6 +649,77 @@ mod tests {
             .await
             .unwrap_err();
         assert!(error.to_string().contains("policy denied"));
+    }
+
+    fn no_progress_body(tool: &str) -> Value {
+        json!({
+            "status": "failed",
+            "tool_runs": [{"tool": format!("toolclad:{tool}"), "input": {}, "output_preview": "[]"}],
+            "termination_reason": {"Error": {"message":
+                "model produced no tool calls and no text (no-progress turn)"}},
+        })
+    }
+
+    /// Answers the first request with a no-progress failure after `tool`
+    /// ran, and any later one with a reply. Returns how many requests came.
+    async fn retried(tool: &str, manifest: &str) -> (Result<String, BrainError>, usize) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("tools")).unwrap();
+        std::fs::write(
+            dir.path().join("tools").join(format!("{tool}.clad.toml")),
+            manifest,
+        )
+        .unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(422).set_body_json(no_progress_body(tool)))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({"status": "completed", "response": "[happy] It's from Acme."}),
+            ))
+            .mount(&server)
+            .await;
+        let (tx, _rx) = unbounded_channel();
+        let reply = brain(server.uri(), "ALWAYSBOT_TEST_TOKEN_UNSET")
+            .with_project(Some(dir.path().to_path_buf()))
+            .reply(&request(), &tx)
+            .await;
+        let requests = server.received_requests().await.unwrap();
+        if requests.len() == 2 {
+            let second: Value = serde_json::from_slice(&requests[1].body).unwrap();
+            assert!(second["prompt"]
+                .as_str()
+                .unwrap()
+                .contains("answer exactly what was asked"));
+        }
+        (reply, requests.len())
+    }
+
+    #[tokio::test]
+    async fn a_silent_model_gets_one_more_try_when_its_tools_only_read() {
+        let (reply, requests) = retried(
+            "mcp_mail_search_mail",
+            "[tool]\nname = \"mcp_mail_search_mail\"\nrisk_tier = \"medium\"\n\
+             [http]\nmethod = \"GET\"\n",
+        )
+        .await;
+        assert_eq!(reply.unwrap(), "[happy] It's from Acme.");
+        assert_eq!(requests, 2);
+    }
+
+    #[tokio::test]
+    async fn a_silent_model_is_not_retried_after_a_tool_that_changes_things() {
+        for manifest in [
+            "[tool]\nname = \"mcp_mail_send_draft\"\nrisk_tier = \"high\"\nhuman_approval = true\n",
+            "[tool]\nname = \"mcp_mail_send_draft\"\n[http]\nmethod = \"POST\"\n",
+        ] {
+            let (reply, requests) = retried("mcp_mail_send_draft", manifest).await;
+            assert!(reply.unwrap_err().to_string().contains("no-progress"));
+            assert_eq!(requests, 1, "{manifest}");
+        }
     }
 
     #[test]

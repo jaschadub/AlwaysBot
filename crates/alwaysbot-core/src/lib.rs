@@ -77,6 +77,7 @@ pub mod unfinished;
 pub mod units;
 pub mod update;
 pub mod user_path;
+pub mod watches;
 pub mod web;
 
 pub use config::Config;
