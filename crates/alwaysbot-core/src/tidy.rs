@@ -451,7 +451,7 @@ pub fn plan(sheet: &Sheet, proposals: &[Proposal]) -> Plan {
                 lessons_from_brain += 1;
                 plan.removals.push(Removal::Lesson {
                     entry: entry.clone(),
-                    reason: "repeated another lesson or was too vague".to_string(),
+                    reason: "it repeats another note or is too vague to help".to_string(),
                 });
                 continue;
             }
@@ -692,15 +692,33 @@ pub fn describe(plan: &Plan) -> String {
     )
 }
 
-/// The line for a tidy-up that only suggested, such as "my memory
-/// tidy-up suggests taking out 2 facts".
+/// The line for a tidy-up that only suggested. One suggestion is named
+/// with its words and reason, so the user can tell what it means without
+/// opening anything; several are counted. The chat shows notes in
+/// parentheses, so this line has none of its own.
 pub fn describe_suggested(plan: &Plan) -> String {
     if plan.too_much || plan.removals.is_empty() {
         return describe(plan);
     }
+    if let [one] = plan.removals.as_slice() {
+        let (what, text) = match one {
+            Removal::Fact { fact, .. } => ("this fact about you", fact.text.clone()),
+            Removal::Lesson { entry, .. } => (
+                "this note I wrote for myself",
+                journal::split(&entry.text)
+                    .map_or(entry.text.clone(), |(_, text)| text.to_string()),
+            ),
+        };
+        let (text, _) = shorten(&text, QUOTE_CHARS);
+        return format!(
+            "memory tidy-up: I could drop {what}, “{text}”: {}. Nothing goes \
+             unless you say so; type /known to drop it or keep it",
+            one.reason()
+        );
+    }
     format!(
-        "my memory tidy-up suggests taking out {}; nothing goes until you say so \
-         (Settings > What I know about you, or /known)",
+        "memory tidy-up: I could drop {}. Nothing goes unless you say so; type \
+         /known to see each one and drop it or keep it",
         counted(plan)
     )
 }
@@ -841,6 +859,19 @@ mod tests {
         assert!(p.too_much);
         assert!(p.removals.is_empty());
         assert!(describe(&p).contains("nothing changed"));
+    }
+
+    #[test]
+    fn a_single_suggestion_is_named_without_parentheses() {
+        let memory = Memory::in_memory().unwrap();
+        memory.add_summary("s1", "Lesson: Ask first.").unwrap();
+        memory.add_summary("s1", "Lesson: ask first").unwrap();
+        let s = Sheet::read(&memory).unwrap();
+        let line = describe_suggested(&plan(&s, &[Proposal::DropLesson(2)]));
+        assert!(line.contains("note I wrote for myself"), "{line}");
+        assert!(line.contains("“ask first”"), "{line}");
+        assert!(line.contains("/known"), "{line}");
+        assert!(!line.contains('(') && !line.contains("Lesson:"), "{line}");
     }
 
     #[test]

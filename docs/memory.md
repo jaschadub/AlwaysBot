@@ -130,7 +130,8 @@ AlwaysBot checks each proposal and finds:
 
 By default nothing goes on its own. What a tidy-up finds waits at the top
 of "What I know about you" under **Tidy-up suggestions**, each with **Take
-out** and **Keep**, and the chat says how many there are. A fact you keep
+out** and **Keep**, and the chat names it (or says how many when there
+are several). A fact you keep
 is never suggested again. Turn off **Ask me before anything is taken out**
 (under Privacy) or set `tidy_ask = false` to let tidy-ups take things out
 themselves.
@@ -175,7 +176,7 @@ label:
 | `Lesson:` | something that went wrong and what to do next time, such as a guess given as fact or a reminder that never came | the five newest go with every message, so the bot acts on them |
 | `Open:` | something not finished: a reminder asked for, a promise, an unanswered question | goes with every message for two weeks, or until a later conversation marks it `Done:` |
 | `Done:` | an open item that was finished or dropped | closes it |
-| `Learned:` | a lasting fact you told it about yourself, or a preference; never a guess from what you asked about | also saved as a remembered fact |
+| `Learned:` | a lasting fact you told it about yourself, or a preference; never a guess from what you asked about (a line saying you like or are interested in something is dropped unless you said so yourself) | also saved as a remembered fact |
 | `Topic:` | a subject you work on or want to come back to | the three newest go with every message |
 
 Greetings, small talk and quick questions such as the time are left out, so a
