@@ -33,6 +33,7 @@ mod theme;
 mod trust;
 mod updates;
 mod voicehint;
+mod voicenews;
 mod voicepreview;
 mod voicesetup;
 mod watches;

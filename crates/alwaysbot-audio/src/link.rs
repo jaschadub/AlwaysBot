@@ -12,12 +12,27 @@ use alwaysbot_core::Config;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
-use crate::speech::chime;
+use crate::speech::{chime, VoiceFinder};
 use crate::system::SystemVoice;
 use crate::{
     AudioError, CoreOutput, Player, SpeechEvent, SpeechQueue, Synth, Transcriber, VoiceCore,
     WakeDetector, SAMPLE_RATE,
 };
+
+/// How often a voice that stopped working is looked for again.
+const VOICE_RETRY: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// A change in whether the bot can speak, for the front end to tell the
+/// user once: replies that are suddenly only shown are otherwise a mystery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VoiceNews {
+    /// Nothing can speak; why, and how to fix it.
+    Lost(String),
+    /// The usual voice failed and this other one speaks for now.
+    StandIn { why: String, voice: String },
+    /// A voice speaks again; its name.
+    Back(String),
+}
 
 /// Microphone audio ignored after the chime, so the bot does not record its
 /// own "I'm listening" sound.
@@ -153,7 +168,81 @@ pub fn program_found(program: &str) -> bool {
 
 /// Builds the engine [`speech_engine`] picks.
 pub fn open_synth(paths: &Paths, config: &Config) -> Result<Box<dyn Synth>, AudioError> {
-    match speech_engine(paths, config).map_err(AudioError::Missing)? {
+    open_engine(
+        speech_engine(paths, config).map_err(AudioError::Missing)?,
+        paths,
+        config,
+    )
+}
+
+/// A name for the engine, as the user knows it.
+pub fn engine_name(engine: SpeechEngine) -> String {
+    match engine {
+        SpeechEngine::Server => "the speech server".to_string(),
+        SpeechEngine::Piper => "Piper".to_string(),
+        SpeechEngine::System(voice) => voice.name().to_string(),
+    }
+}
+
+/// The voice that should speak now and its name, the way the link starts
+/// one, for looking again after it stopped working. A speech server picked
+/// by name (`voice.engine = "server"`) counts only once it answers.
+fn find_voice(paths: &Paths, config: &Config) -> Result<(Box<dyn Synth>, String), String> {
+    let engine = speech_engine(paths, config)?;
+    if engine == SpeechEngine::Server && !crate::server::reachable(&config.voice.server) {
+        return Err(server_down(config));
+    }
+    let synth = open_engine(engine, paths, config).map_err(|e| e.to_string())?;
+    Ok((
+        crate::bilingual::with_second_voice(paths, config, synth),
+        engine_name(engine),
+    ))
+}
+
+/// Why a speech server picked by name does not speak.
+fn server_down(config: &Config) -> String {
+    format!(
+        "No speech server answers at {}. Start it again, or set voice.engine to auto \
+         or piper. See {VOICE_DOCS}.",
+        config.voice.server.url
+    )
+}
+
+/// Whether the user set a voice up, so its absence is worth a word at
+/// start: a voice picked by name, a Piper voice downloaded, or a speech
+/// server of their own. Someone who never set one up is not told at every
+/// start; Settings and `alwaysbot doctor` say what is missing.
+fn voice_expected(paths: &Paths, config: &Config) -> bool {
+    let voice = &config.voice;
+    voice.engine != VoiceEngine::Auto
+        || paths.voice_model(config).exists()
+        || voice.server.url != alwaysbot_core::config::SpeechServerConfig::default().url
+}
+
+/// What to tell the user when nothing can speak: `why`, the command that
+/// starts a stopped Kokoro container when there is one, and that the bot
+/// will speak again by itself.
+fn lost_voice_text(why: &str, server: &alwaysbot_core::config::SpeechServerConfig) -> String {
+    let mut text = format!(
+        "I can't speak right now, so my replies are text only. {}",
+        why.trim()
+    );
+    if let Some(command) = crate::server::start_command(server) {
+        text.push_str(&format!(
+            " The Kokoro speech server is stopped: start it with `{command}`."
+        ));
+    }
+    text.push_str(" I'll talk again by myself once a voice works.");
+    text
+}
+
+/// Builds one engine.
+fn open_engine(
+    engine: SpeechEngine,
+    paths: &Paths,
+    config: &Config,
+) -> Result<Box<dyn Synth>, AudioError> {
+    match engine {
         SpeechEngine::Server => Ok(Box::new(crate::server::ServerSynth::new(
             &config.voice.server,
         )?)),
@@ -282,8 +371,15 @@ pub struct VoiceLink {
     check: Option<crate::miccheck::MicCheck>,
     /// What the test found since the front end last asked.
     check_events: Vec<crate::miccheck::CheckEvent>,
-    /// Whether there is a voice to say replies with.
+    /// Whether there is a voice to say replies with. It can go away and
+    /// come back while the link runs (see [`VoiceNews`]).
     voiced: bool,
+    /// Whether talking over the bot may interrupt it once it has a voice.
+    talk_over_ok: bool,
+    /// Changes in whether the bot can speak, for the front end.
+    voice_news: Vec<VoiceNews>,
+    /// The speech server, for the words that say how to start it again.
+    speech_server: alwaysbot_core::config::SpeechServerConfig,
     /// Whether a wake word can start listening.
     hands_free: bool,
     /// Things the user should be told about how voice came up, such as a
@@ -399,6 +495,20 @@ impl VoiceLink {
         self.hands_free
     }
 
+    /// Changes in whether the bot can speak since the last call, oldest
+    /// first, for the front end to tell the user.
+    pub fn take_voice_news(&mut self) -> Vec<VoiceNews> {
+        std::mem::take(&mut self.voice_news)
+    }
+
+    /// The voice went away or came back.
+    fn set_voiced(&mut self, voiced: bool) {
+        self.set_abilities(self.hands_free, voiced);
+        if voiced {
+            self.core.set_talk_over(self.talk_over_ok);
+        }
+    }
+
     /// Says which parts of voice this link has. A link without a voice
     /// never speaks and cannot be talked over; one without a wake word
     /// only listens when asked to.
@@ -435,21 +545,30 @@ impl VoiceLink {
         let hands_free = readiness.wake.is_ok();
         let transcriber = crate::whisper::WhisperTranscriber::for_config(paths, config)?;
         let mut notes = Vec::new();
-        // A voice that fails to start leaves the bot hearing, not deaf.
-        let synth: Option<Box<dyn Synth>> = match &readiness.speaking {
-            Ok(_) => match open_synth(paths, config) {
+        // A voice that fails to start leaves the bot hearing, not deaf, and
+        // the link keeps looking for one, so starting the speech server
+        // later brings the voice back without a restart.
+        let mut lost = None;
+        let synth: Option<(Box<dyn Synth>, String)> = match &readiness.speaking {
+            Ok(engine) => match open_engine(*engine, paths, config) {
                 Ok(synth) => {
                     if let Some(Err(e)) = crate::bilingual::second_synth(paths, config) {
                         notes.push(e.to_string());
                     }
-                    Some(crate::bilingual::with_second_voice(paths, config, synth))
+                    Some((
+                        crate::bilingual::with_second_voice(paths, config, synth),
+                        engine_name(*engine),
+                    ))
                 }
                 Err(e) => {
-                    notes.push(format!("Replies are not spoken: {e}"));
+                    lost = Some(e.to_string());
                     None
                 }
             },
-            Err(_) => None,
+            Err(why) => {
+                lost = voice_expected(paths, config).then(|| why.clone());
+                None
+            }
         };
         let voiced = synth.is_some();
         // Without a voice there is no echo to cancel and nothing to talk over.
@@ -458,11 +577,9 @@ impl VoiceLink {
         } else {
             None
         };
-        let (talk_over, talk_over_note) = if voiced {
-            talk_over_allowed(voice, canceller.is_some())
-        } else {
-            (false, None)
-        };
+        // Worked out even without a voice now, for when one comes back.
+        let (talk_over, talk_over_note) = talk_over_allowed(voice, canceller.is_some());
+        let talk_over_note = talk_over_note.filter(|_| voiced);
         let tap = crate::EchoTap::new();
         let mut player = SpeakerPlayer::new(voice.output_device.clone())?;
         if canceller.is_some() {
@@ -470,13 +587,23 @@ impl VoiceLink {
         }
         notes.extend(player.note.clone());
         notes.extend(talk_over_note);
-        let (mut link, inputs) = Self::from_parts(
+        let finder: VoiceFinder = {
+            let paths = paths.clone();
+            let config = config.clone();
+            Box::new(move || find_voice(&paths, &config))
+        };
+        let player: Box<dyn Player> = Box::new(player);
+        let (mut link, inputs) = Self::assemble(
             wake,
             Box::new(transcriber),
-            synth.unwrap_or_else(|| Box::new(NoVoice)),
-            Box::new(player),
+            move |events| SpeechQueue::start_recovering(synth, finder, VOICE_RETRY, player, events),
             config,
         );
+        link.talk_over_ok = talk_over;
+        if let Some(why) = lost {
+            link.voice_news
+                .push(VoiceNews::Lost(lost_voice_text(&why, &voice.server)));
+        }
         link.set_abilities(hands_free, voiced);
         // `echo_cancel` off means a headset, or a desktop that cancels the
         // echo itself.
@@ -529,9 +656,24 @@ impl VoiceLink {
         player: Box<dyn Player>,
         config: &Config,
     ) -> (Self, UnboundedSender<VoiceInput>) {
+        Self::assemble(
+            wake,
+            transcriber,
+            move |events| SpeechQueue::start(synth, player, events),
+            config,
+        )
+    }
+
+    /// Builds the link around the speech queue `speech` starts.
+    fn assemble(
+        wake: Box<dyn WakeDetector>,
+        transcriber: Box<dyn Transcriber>,
+        speech: impl FnOnce(std::sync::mpsc::Sender<SpeechEvent>) -> SpeechQueue,
+        config: &Config,
+    ) -> (Self, UnboundedSender<VoiceInput>) {
         let (inputs_tx, inputs) = unbounded_channel();
         let (speech_tx, speech_rx) = channel();
-        let speech = SpeechQueue::start(synth, player, speech_tx);
+        let speech = speech(speech_tx);
         let forward = inputs_tx.clone();
         std::thread::spawn(move || {
             for event in speech_rx {
@@ -563,6 +705,9 @@ impl VoiceLink {
             check: None,
             check_events: Vec::new(),
             voiced: true,
+            talk_over_ok: true,
+            voice_news: Vec::new(),
+            speech_server: config.voice.server.clone(),
             hands_free: true,
             notes: Vec::new(),
             opener: None,
@@ -859,7 +1004,28 @@ impl VoiceLink {
                 }
                 outputs
             }
-            VoiceInput::Speech(SpeechEvent::Failed(_)) => Vec::new(),
+            VoiceInput::Speech(SpeechEvent::Failed(why)) => {
+                eprintln!("A sentence was not spoken: {why}");
+                Vec::new()
+            }
+            VoiceInput::Speech(SpeechEvent::VoiceLost(why)) => {
+                eprintln!("The voice stopped working: {why}");
+                let text = lost_voice_text(&why, &self.speech_server);
+                self.voice_news.push(VoiceNews::Lost(text));
+                self.set_voiced(false);
+                Vec::new()
+            }
+            VoiceInput::Speech(SpeechEvent::VoiceStandIn { why, voice }) => {
+                eprintln!("The voice stopped working ({why}); {voice} speaks instead");
+                self.voice_news.push(VoiceNews::StandIn { why, voice });
+                Vec::new()
+            }
+            VoiceInput::Speech(SpeechEvent::VoiceBack(name)) => {
+                eprintln!("The voice works again: {name}");
+                self.voice_news.push(VoiceNews::Back(name));
+                self.set_voiced(true);
+                Vec::new()
+            }
             VoiceInput::WakeChecked { id, heard } => self.core.wake_checked(id, heard),
         };
         self.apply(outputs)
@@ -1667,6 +1833,62 @@ mod tests {
         );
         link.set_abilities(hands_free, voiced);
         (link, synth)
+    }
+
+    #[test]
+    fn a_voice_that_goes_and_comes_back_is_news_once_each_way() {
+        let (mut link, _synth) = link(true, true);
+        assert!(link.voiced());
+        link.feed(VoiceInput::Speech(SpeechEvent::VoiceLost(
+            "No speech server answers at http://127.0.0.1:8880/v1/audio/speech.".to_string(),
+        )));
+        assert!(!link.voiced(), "replies are shown, not queued for a voice");
+        let news = link.take_voice_news();
+        assert!(
+            matches!(&news[..], [VoiceNews::Lost(text)] if text.contains("8880")
+                && text.contains("talk again by myself")),
+            "{news:?}"
+        );
+        assert!(link.take_voice_news().is_empty(), "said once");
+
+        link.feed(VoiceInput::Speech(SpeechEvent::VoiceBack(
+            "Piper".to_string(),
+        )));
+        assert!(link.voiced());
+        assert_eq!(
+            link.take_voice_news(),
+            [VoiceNews::Back("Piper".to_string())]
+        );
+    }
+
+    #[test]
+    fn nobody_is_told_about_a_voice_they_never_set_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        assert!(!voice_expected(&paths, &config));
+        config.voice.engine = VoiceEngine::Server;
+        assert!(voice_expected(&paths, &config));
+        config.voice.engine = VoiceEngine::Auto;
+        let voice = paths.voice_model(&config);
+        std::fs::create_dir_all(voice.parent().unwrap()).unwrap();
+        std::fs::write(&voice, b"").unwrap();
+        assert!(voice_expected(&paths, &config), "a downloaded Piper voice");
+    }
+
+    #[test]
+    fn a_speech_server_picked_by_name_counts_only_when_it_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.voice.engine = VoiceEngine::Server;
+        config.voice.server.url = "http://127.0.0.1:1/v1/audio/speech".to_string();
+        let why = find_voice(&paths, &config).err().unwrap();
+        assert!(why.contains("127.0.0.1:1"), "{why}");
     }
 
     /// Asks something by the talk key and has it answered: out loud when

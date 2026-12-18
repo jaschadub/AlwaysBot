@@ -447,6 +447,14 @@ Check current model listings before changing the default; they move fast.
   which is asked for WAV audio and played through the bot's own speakers,
   never left to play by itself, so echo canceling and talking over work.
   A Piper voice is offered for download only once `piper` is installed.
+  The desktop's speech queue can lose and find its voice
+  (`SpeechQueue::start_recovering`, `link::find_voice`): a failed sentence
+  tries a fresh voice once, then `SpeechEvent::VoiceLost` turns spoken
+  replies off and the queue looks again every `VOICE_RETRY`
+  (`VoiceBack` turns them on). `VoiceLink::take_voice_news` hands the
+  changes to the engine, and `alwaysbot-desktop/src/voicenews.rs` shows
+  each once, in the bubble and chat, never spoken. A stopped Kokoro
+  container is found by `server::stopped_container` (doctor, `--fix`).
 - The clock (`alwaysbot-core/src/clock.rs`) goes into every prompt. Time
   and date never need a tool. Each user message sent to a brain, including
   those in the history, starts with when it was sent (`sent_mark`), so the

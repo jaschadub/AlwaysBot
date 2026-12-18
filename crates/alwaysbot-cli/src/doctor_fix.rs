@@ -46,6 +46,9 @@ pub enum Action {
     SymbiontTokens,
     /// `ollama pull <model>`.
     OllamaPull(String),
+    /// Start the stopped container that holds the speech server:
+    /// `<runtime> start <name>`.
+    StartContainer { runtime: String, name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -83,6 +86,9 @@ pub struct Facts {
     /// The system's own voice speaks when Piper cannot (`say` on a Mac,
     /// `espeak-ng` on Linux).
     pub system_voice: bool,
+    /// The speech server does not answer and its Kokoro container is
+    /// stopped: the program that runs containers and the container's name.
+    pub stopped_speech_server: Option<(String, String)>,
 }
 
 fn add(plan: &mut Plan, what: String, action: Action) {
@@ -232,6 +238,21 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
                 .to_string(),
         );
     }
+    if let Some((runtime, name)) = &facts.stopped_speech_server {
+        if !config.voice.text_only {
+            add(
+                &mut plan,
+                format!(
+                    "the speech server that speaks replies (Kokoro) is stopped; start it with \
+                     `{runtime} start {name}`"
+                ),
+                Action::StartContainer {
+                    runtime: runtime.clone(),
+                    name: name.clone(),
+                },
+            );
+        }
+    }
     if !config.voice.text_only {
         let stt = paths.stt_model(config);
         if !stt.exists() {
@@ -245,7 +266,7 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
                 .push("hands-free voice needs a wake word: `alwaysbot wake train`".to_string());
         }
         let voice_file = paths.voice_model(config).exists();
-        if !facts.piper_installed && !facts.system_voice {
+        if !facts.piper_installed && !facts.system_voice && facts.stopped_speech_server.is_none() {
             plan.needs_you.push(if voice_file {
                 format!(
                     "spoken replies: the Piper voice is downloaded, but the `piper` program \
@@ -387,6 +408,22 @@ pub fn apply(fix: &Fix, paths: &Paths, config: &Config) -> Result<String> {
             anyhow::ensure!(status.success(), "`ollama pull {model}` did not finish");
             Ok(format!("downloaded {model}"))
         }
+        Action::StartContainer { runtime, name } => {
+            anyhow::ensure!(
+                matches!(runtime.as_str(), "docker" | "podman"),
+                "only docker or podman start containers here"
+            );
+            let status = Command::new(runtime)
+                .args(["start", "--", name])
+                .stdout(Stdio::null())
+                .status()
+                .with_context(|| format!("could not run {runtime}"))?;
+            anyhow::ensure!(status.success(), "`{runtime} start {name}` did not finish");
+            Ok(format!(
+                "started the speech server ({name}); a running AlwaysBot speaks again \
+                 within a few seconds"
+            ))
+        }
     }
 }
 
@@ -459,6 +496,10 @@ pub async fn gather(config: &Config) -> Facts {
         system_voice: config.voice.system_voice
             && config.voice.engine == alwaysbot_core::config::VoiceEngine::Auto
             && alwaysbot_audio::SystemVoice::find().is_some(),
+        stopped_speech_server: (config.voice.engine != alwaysbot_core::config::VoiceEngine::Piper
+            && !alwaysbot_audio::server::reachable(&config.voice.server))
+        .then(|| alwaysbot_audio::server::stopped_container(&config.voice.server))
+        .flatten(),
     }
 }
 
