@@ -28,6 +28,17 @@ pub struct Doc {
     pub done: bool,
     /// Counts sheets, so the page knows a new one from more of the same.
     pub number: u64,
+    /// The page the sheet's content came from, when the tool that fetched
+    /// it declares one: the sheet offers "Open in {label}".
+    pub source: Option<Source>,
+}
+
+/// A page to open in the browser, from a tool's own declaration
+/// (`alwaysbot_core::source_page`), never from the model's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Source {
+    pub label: String,
+    pub url: String,
 }
 
 /// The last sheet, kept so it can be opened again from the chat, and the
@@ -85,6 +96,7 @@ pub fn start(app: &AppHandle, title: &str) {
             text: String::new(),
             done: false,
             number: doc.number + 1,
+            source: None,
         };
         doc.clone()
     };
@@ -103,6 +115,23 @@ pub fn append(app: &AppHandle, text: &str) {
         doc.number
     };
     let _ = app.emit_to(LABEL, "sheet-text", (number, text));
+}
+
+/// The page the sheet still filling came from. A finished sheet (an
+/// earlier reply's) keeps what it had.
+pub fn source(app: &AppHandle, label: &str, url: &str) {
+    let now = {
+        let mut doc = doc(app);
+        if doc.done || doc.number == 0 || !openable(url) {
+            return;
+        }
+        doc.source = Some(Source {
+            label: label.to_string(),
+            url: url.to_string(),
+        });
+        doc.clone()
+    };
+    let _ = app.emit_to(LABEL, "sheet", now);
 }
 
 /// The reply is over; a sheet that was still filling is complete.
@@ -360,6 +389,21 @@ pub fn openable(url: &str) -> bool {
     (lower.starts_with("https://") || lower.starts_with("http://"))
         && !url.chars().any(|c| c.is_whitespace() || c.is_control())
         && url.len() <= 2048
+}
+
+/// Opens the page the sheet came from in the default browser. The address
+/// is the one kept with the sheet, never one sent by the page.
+#[tauri::command]
+pub fn sheet_open_source(sheet: State<'_, Sheet>) -> Result<(), String> {
+    let url = sheet
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .source
+        .as_ref()
+        .map(|source| source.url.clone())
+        .ok_or("This sheet has no page to open.")?;
+    sheet_open_link(url)
 }
 
 /// Opens a web link in the default browser: from the sheet (which asked

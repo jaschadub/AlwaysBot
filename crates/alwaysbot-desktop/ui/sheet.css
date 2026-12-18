@@ -473,3 +473,11 @@ button:focus-visible {
 #sheet.rolling-up #grip {
   display: none;
 }
+
+/* "Open in …": the page the sheet's content came from. */
+#source {
+  max-width: 14em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

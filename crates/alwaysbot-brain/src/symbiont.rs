@@ -11,6 +11,7 @@ use std::time::Duration;
 use alwaysbot_core::activity;
 use alwaysbot_core::config::SymbiontConfig;
 use alwaysbot_core::paths::Paths;
+use alwaysbot_core::source_page::{self, SourcePage};
 use alwaysbot_core::symbiont_env;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -199,6 +200,7 @@ impl SymbiontBrain {
                 text: reply.to_string(),
                 looked_up: looked_up(&body["tool_runs"]),
                 ran: ran_tools(&body),
+                page: self.source_page(&body),
             }),
             _ => Err(BrainError::failed(NAME, "the runtime returned no response text").into()),
         }
@@ -296,6 +298,7 @@ struct Called {
     text: String,
     looked_up: bool,
     ran: Vec<String>,
+    page: Option<SourcePage>,
 }
 
 /// The tools that really ran for a reply (refused calls left out).
@@ -370,6 +373,22 @@ fn looked_up(tool_runs: &Value) -> bool {
 }
 
 impl SymbiontBrain {
+    /// The page the reply came from: that of the last tool that ran and
+    /// declares one in the project's `tools/<name>.page.toml`.
+    fn source_page(&self, body: &Value) -> Option<SourcePage> {
+        let tools = self.project.as_ref()?.join("tools");
+        let runs = body["tool_runs"].as_array()?;
+        source_page::for_runs(
+            &tools,
+            runs.iter().filter_map(|run| {
+                // Only a run that reached the tool counts: Symbiont names
+                // those `toolclad:<name>`, refused ones by the bare name.
+                let tool = run["tool"].as_str()?.strip_prefix("toolclad:")?;
+                Some((tool, &run["input"]))
+            }),
+        )
+    }
+
     async fn timed(&self, request: &BrainRequest) -> Result<Called, BrainError> {
         tokio::time::timeout(self.timeout, self.call(request))
             .await
@@ -405,6 +424,7 @@ impl Brain for SymbiontBrain {
             text,
             looked_up,
             ran,
+            page,
         } = self.timed(request).await?;
         let _ = sink.send(text.clone());
         Ok(Answer {
@@ -416,6 +436,7 @@ impl Brain for SymbiontBrain {
                 looked_up,
                 asides: Vec::new(),
                 tools_ran: Some(ran),
+                page,
             },
         })
     }
@@ -489,6 +510,45 @@ mod tests {
         assert_eq!(log[0].entry.what, "ran weather");
         // The arguments the model chose are not kept.
         assert!(!log[0].line().contains("Lisbon"));
+    }
+
+    #[tokio::test]
+    async fn a_tool_with_a_page_gives_the_answer_its_page() {
+        let project = tempfile::tempdir().unwrap();
+        let tools = project.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(
+            tools.join("recipe.clad.toml"),
+            "[tool]\nname = \"recipe\"\n[http]\nurl = \"http://192.168.0.121:9925/api/recipes/{slug}\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            tools.join("recipe.page.toml"),
+            "url = \"http://192.168.0.121:9925/g/home/r/{slug}\"\nlabel = \"Mealie\"\n",
+        )
+        .unwrap();
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "response": "[sheet: Pad thai] Here it is.",
+                "tool_runs": [
+                    {"tool": "toolclad:recipe", "input": {"slug": "pad-thai"}},
+                    // Refused: it never ran, so its page is not offered.
+                    {"tool": "recipe", "input": {"slug": "other"}},
+                ],
+            })))
+            .mount(&server)
+            .await;
+        let brain = brain(
+            format!("{}/webhook", server.uri()),
+            "ALWAYSBOT_TEST_TOKEN_NONE",
+        )
+        .with_project(Some(project.path().to_path_buf()));
+        let (tx, _rx) = unbounded_channel();
+        let answer = brain.answer(&request(), &tx).await.unwrap();
+        let page = answer.origin.page.unwrap();
+        assert_eq!(page.label, "Mealie");
+        assert_eq!(page.url, "http://192.168.0.121:9925/g/home/r/pad-thai");
     }
 
     #[test]

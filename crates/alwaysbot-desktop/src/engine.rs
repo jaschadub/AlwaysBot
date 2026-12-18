@@ -280,6 +280,12 @@ pub enum ChatEvent {
     SheetText {
         text: String,
     },
+    /// The page this reply's Info Sheet came from, offered as "Open in
+    /// {label}". Only a sheet still filling takes it.
+    SheetSource {
+        label: String,
+        url: String,
+    },
     /// The bot caught something dropped on it and holds it up, offering
     /// these choices. A question typed or said next is about it.
     Caught {
@@ -2673,6 +2679,12 @@ pub async fn run(
                 match result {
                     Ok(origin) => {
                         exchanges += 1;
+                        if let Some(page) = origin.as_ref().and_then(|o| o.page.clone()) {
+                            emit(Update::Chat(ChatEvent::SheetSource {
+                                label: page.label,
+                                url: page.url,
+                            }));
+                        }
                         if let Some(origin) = origin {
                             emit(Update::Chat(ChatEvent::Answered {
                                 by: origin.label(),
@@ -4009,6 +4021,79 @@ mod tests {
             }
             Ok(self.0.concat())
         }
+    }
+
+    /// A brain whose answer came from a tool with a page.
+    struct WithPage;
+
+    #[async_trait::async_trait]
+    impl Brain for WithPage {
+        fn name(&self) -> &str {
+            "paged"
+        }
+
+        fn reach(&self) -> alwaysbot_core::reach::Reach {
+            alwaysbot_core::reach::Reach::ThisComputer
+        }
+
+        async fn reply(
+            &self,
+            _request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            let text = "[sheet: Pad thai] # Pad thai\n\n- noodles\n";
+            let _ = sink.send(text.to_string());
+            Ok(text.to_string())
+        }
+
+        async fn answer(
+            &self,
+            request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<alwaysbot_brain::Answer, BrainError> {
+            let text = self.reply(request, sink).await?;
+            Ok(alwaysbot_brain::Answer {
+                text,
+                origin: alwaysbot_brain::Origin {
+                    brain: "paged".to_string(),
+                    reach: alwaysbot_core::reach::Reach::ThisComputer,
+                    question_only: false,
+                    asides: Vec::new(),
+                    looked_up: false,
+                    tools_ran: Some(vec!["recipe".to_string()]),
+                    page: Some(alwaysbot_core::source_page::SourcePage {
+                        label: "Mealie".to_string(),
+                        url: "http://192.168.0.121:9925/g/home/r/pad-thai".to_string(),
+                    }),
+                },
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sheet_from_a_tool_with_a_page_offers_it_before_done() {
+        let bench = bench();
+        let updates = play(&bench, &WithPage, |send| async move {
+            send.send(Command::Send("pad thai recipe".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let source = chat
+            .iter()
+            .position(|e| {
+                matches!(e, ChatEvent::SheetSource { label, url }
+                if label == "Mealie" && url.ends_with("/r/pad-thai"))
+            })
+            .expect("the page is offered");
+        let sheet = chat
+            .iter()
+            .position(|e| matches!(e, ChatEvent::Sheet { .. }))
+            .unwrap();
+        let done = chat.iter().position(|e| *e == ChatEvent::Done).unwrap();
+        assert!(sheet < source && source < done);
     }
 
     /// A brain that never answers.
