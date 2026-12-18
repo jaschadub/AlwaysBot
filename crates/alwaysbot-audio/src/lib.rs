@@ -51,11 +51,11 @@ pub use crate::core::{CoreOutput, VoiceCore, QUICK_PAUSE_SECONDS};
 pub use echo::{echo_canceller, EchoCanceller, EchoStats, EchoTap};
 pub use link::{
     open_synth, piper_install, program_found, speech_engine, talk_over_allowed, NoVoice, NoWake,
-    SpeechEngine, VoiceInput, VoiceLink,
+    SpeechEngine, VoiceInput, VoiceLink, VoiceNews,
 };
 pub use ready::{FeatureStatus, VoiceFeature, VoiceReadiness};
 pub use resample::Resampler;
-pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth};
+pub use speech::{chime, Pcm, Player, SpeechEvent, SpeechQueue, Synth, VoiceFinder};
 pub use system::SystemVoice;
 pub use vad::{rms, Recorder, RecorderSettings, RecorderStatus};
 

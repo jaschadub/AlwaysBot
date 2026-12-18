@@ -72,6 +72,76 @@ pub fn reachable(config: &SpeechServerConfig) -> bool {
     addresses.any(|address| TcpStream::connect_timeout(&address, PROBE_TIMEOUT).is_ok())
 }
 
+/// How long `docker ps` may take before it is given up on.
+const CONTAINER_LIST_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// A container that holds a Kokoro speech server and does not run, for a
+/// speech server on this machine that does not answer: the program that
+/// runs containers (`docker` or `podman`) and the container's name. Most
+/// people run Kokoro this way (see the voice docs), and a container that
+/// was stopped, or did not come back after a restart, is the usual reason
+/// it stops answering.
+pub fn stopped_container(config: &SpeechServerConfig) -> Option<(String, String)> {
+    if !is_local(&config.url) {
+        return None;
+    }
+    ["docker", "podman"].into_iter().find_map(|runtime| {
+        if !alwaysbot_core::program::found(runtime) {
+            return None;
+        }
+        let listed = list_containers(runtime)?;
+        stopped_kokoro(&listed).map(|name| (runtime.to_string(), name))
+    })
+}
+
+/// What to run to start the speech server again, when that is known.
+pub fn start_command(config: &SpeechServerConfig) -> Option<String> {
+    stopped_container(config).map(|(runtime, name)| format!("{runtime} start {name}"))
+}
+
+/// Every container with its image and state, one per line, or `None` when
+/// the program cannot list them (no permission, no daemon).
+fn list_containers(runtime: &str) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+
+    let mut child = Command::new(runtime)
+        .args(["ps", "-a", "--format", "{{.Names}}\t{{.Image}}\t{{.State}}"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait().ok()? {
+            break status;
+        }
+        if started.elapsed() > CONTAINER_LIST_TIMEOUT {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut listed = String::new();
+    child.stdout.take()?.read_to_string(&mut listed).ok()?;
+    status.success().then_some(listed)
+}
+
+/// The first container in `docker ps` lines (name, image, state) whose
+/// image is a Kokoro server and that does not run.
+fn stopped_kokoro(listed: &str) -> Option<String> {
+    listed.lines().find_map(|line| {
+        let mut parts = line.split('\t');
+        let name = parts.next()?.trim();
+        let image = parts.next()?.to_ascii_lowercase();
+        let state = parts.next()?.trim().to_ascii_lowercase();
+        (!name.is_empty() && image.contains("kokoro") && state != "running")
+            .then(|| name.to_string())
+    })
+}
+
 /// Where a server with a speech endpoint at `speech_url` lists its voices:
 /// `/v1/audio/voices` next to `/v1/audio/speech`.
 fn voices_url(speech_url: &str) -> Option<String> {
@@ -250,6 +320,25 @@ mod tests {
             url,
             ..SpeechServerConfig::default()
         }
+    }
+
+    #[test]
+    fn a_stopped_kokoro_container_is_found_by_its_image() {
+        let listed = "web\tnginx:latest\texited\n\
+                      kokoro\tghcr.io/remsky/kokoro-fastapi-cpu:latest\texited\n";
+        assert_eq!(stopped_kokoro(listed).as_deref(), Some("kokoro"));
+        let running = "tts\tghcr.io/remsky/kokoro-fastapi-gpu:latest\trunning\n";
+        assert_eq!(stopped_kokoro(running), None);
+        assert_eq!(stopped_kokoro(""), None);
+    }
+
+    #[test]
+    fn a_speech_server_elsewhere_is_not_looked_for_in_containers() {
+        let config = SpeechServerConfig {
+            url: "https://tts.example.com/v1/audio/speech".to_string(),
+            ..SpeechServerConfig::default()
+        };
+        assert_eq!(stopped_container(&config), None);
     }
 
     #[test]

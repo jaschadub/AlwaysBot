@@ -114,6 +114,12 @@ What the lines usually point to:
 
 ## The bot is silent
 
+- When the voice stops working, or there is none at start although you set
+  one up, the bot says so once in its bubble and the chat, with why and how
+  to fix it, and shows its replies as text. It looks for a voice again every
+  15 seconds: start the speech server again (a stopped Kokoro container:
+  `docker start kokoro`, or `alwaysbot doctor --fix`) and it speaks again
+  without a restart, and says so.
 - `doctor` says which voice will speak. With `voice.engine = "auto"` the bot
   uses Kokoro when the speech server answers, Piper otherwise, and then the
   system voice (always there on a Mac, `espeak-ng` on Linux when

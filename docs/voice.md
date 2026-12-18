@@ -144,7 +144,10 @@ docker run -d --restart unless-stopped --name kokoro \
 ```
 
 The image is a few GB. `127.0.0.1:` keeps it reachable from this computer
-only. The defaults under `[voice.server]` match it; any server with an
+only. If the speech server stops while the bot runs, the bot says so
+once, shows its replies as text, and speaks again by itself once the server
+answers (`docker start kokoro`; `alwaysbot doctor --fix` offers to start a
+stopped Kokoro container). The defaults under `[voice.server]` match it; any server with an
 OpenAI-style `/v1/audio/speech` endpoint works too. Pick a voice in
 Settings ("Preview this voice" plays it first) or set `voice =
 "am_michael"`.

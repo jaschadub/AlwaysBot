@@ -279,6 +279,12 @@ impl Session<'_> {
                 eprintln!("  could not speak: {why}");
                 Vec::new()
             }
+            // Only a queue that looks for its voice again sends these.
+            Input::Speech(SpeechEvent::VoiceLost(why) | SpeechEvent::VoiceStandIn { why, .. }) => {
+                eprintln!("  could not speak: {why}");
+                Vec::new()
+            }
+            Input::Speech(SpeechEvent::VoiceBack(_)) => Vec::new(),
             Input::PushToTalk => self.core.event(Event::PushToTalk),
             Input::Tick => {
                 let on = dnd_active(self.paths, self.config);

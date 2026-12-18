@@ -1744,6 +1744,7 @@ pub async fn run(
     memory: &Memory,
     mut voice: Option<VoiceLink>,
     mut hint: Option<crate::voicehint::VoiceHint>,
+    told: &mut crate::voicenews::Told,
     commands: &mut UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
 ) -> Ended {
@@ -1755,6 +1756,8 @@ pub async fn run(
     let mut polling: Option<Polling<'_>> = None;
     let mut deciding: Option<Deciding<'_>> = None;
     let mut next_poll = 0;
+    // The last tick a reply, a recording or the voice was going on.
+    let mut busy_at = 0;
     let mut asking: Option<Asking> = None;
     // Held calls already answered or turned down, so they are not asked twice.
     let mut answered: HashSet<String> = HashSet::new();
@@ -1977,6 +1980,9 @@ pub async fn run(
         if let Some(trouble) = voice.as_mut().and_then(VoiceLink::take_mic_trouble) {
             emit(Update::Chat(ChatEvent::Note { text: trouble }));
         }
+        if let Some(link) = voice.as_mut() {
+            told.hear(link.take_voice_news());
+        }
         let voice_view = voice.as_ref().map(VoiceLink::view);
         let hands_free = voice.as_ref().is_some_and(VoiceLink::hands_free);
         let voiced = voice.as_ref().is_some_and(VoiceLink::voiced);
@@ -2050,6 +2056,17 @@ pub async fn run(
                 // page that was already open, after a restart of the engine.
                 if now >= HINT_AFTER_TICKS && turn.is_none() && hearing.is_none() {
                     show_hint(paths, hint.take(), &mut emit);
+                }
+                // Word about the voice waits until nothing else is going
+                // on, so it does not push a reply out of the bubble.
+                if turn.is_some() || hearing.is_some() || voice_busy {
+                    busy_at = now;
+                }
+                if now >= VOICE_NEWS_AFTER_TICKS && now - busy_at >= VOICE_NEWS_QUIET_TICKS {
+                    if let Some(text) = told.next_line() {
+                        emit(Update::Chat(ChatEvent::Shown { text }));
+                        emit(Update::Chat(ChatEvent::Done));
+                    }
                 }
                 if let (Some(gate), true, None) = (gate, turn.is_some(), polling.as_ref()) {
                     if now >= next_poll {
@@ -3367,6 +3384,12 @@ pub async fn run(
 /// ask for the face before it is shown anyway.
 const HINT_AFTER_TICKS: u64 = 3 * TICKS_PER_SECOND;
 
+/// A word about the voice going or coming back waits this long after the
+/// engine starts, so a voice hint shown at start is read first ...
+const VOICE_NEWS_AFTER_TICKS: u64 = 8 * TICKS_PER_SECOND;
+/// ... and this long after the last reply, recording or speech.
+const VOICE_NEWS_QUIET_TICKS: u64 = 4 * TICKS_PER_SECOND;
+
 /// Shows a one-time voice hint in the bubble and the chat, never spoken,
 /// and remembers that it was shown.
 fn show_hint(
@@ -3418,6 +3441,9 @@ pub fn run_blocking(
     // repeats only the ones that changed, so saving many times in a row does
     // not stack the same lines in the chat.
     let mut shown_notes: Vec<String> = Vec::new();
+    // What was said about the voice going or coming back, kept across
+    // restarts so a settings save does not say it again.
+    let mut told = crate::voicenews::Told::default();
     // The Symbiont runtime, started here when it is the brain; it stops
     // with the app.
     let mut symbiont = crate::symbiont_run::Keeper::default();
@@ -3441,6 +3467,9 @@ pub fn run_blocking(
                     voice_state = crate::voicehint::Voice::On {
                         hands_free: link.hands_free(),
                     };
+                    if link.voiced() {
+                        told.speaking();
+                    }
                     Some(link)
                 }
                 Err(e) => {
@@ -3472,6 +3501,7 @@ pub fn run_blocking(
             &memory,
             voice,
             hint,
+            &mut told,
             &mut commands,
             &mut emit,
         ));
@@ -3689,6 +3719,7 @@ mod tests {
     {
         let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
+        let mut told = crate::voicenews::Told::default();
         let engine = run(
             &bench.paths,
             &bench.config,
@@ -3696,6 +3727,7 @@ mod tests {
             &bench.memory,
             voice,
             None,
+            &mut told,
             &mut commands,
             |update| updates.push(update),
         );
@@ -3756,6 +3788,7 @@ mod tests {
     {
         let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
+        let mut told = crate::voicenews::Told::default();
         let engine = run(
             &bench.paths,
             &bench.config,
@@ -3763,6 +3796,7 @@ mod tests {
             &bench.memory,
             voice,
             None,
+            &mut told,
             &mut commands,
             |update| {
                 if let Update::Face(view) = &update {
@@ -5711,6 +5745,7 @@ mod tests {
         let text = hint.clone().unwrap().text;
         let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
+        let mut told = crate::voicenews::Told::default();
         let engine = run(
             &bench.paths,
             &bench.config,
@@ -5721,6 +5756,7 @@ mod tests {
             &bench.memory,
             None,
             hint,
+            &mut told,
             &mut commands,
             |update| updates.push(update),
         );

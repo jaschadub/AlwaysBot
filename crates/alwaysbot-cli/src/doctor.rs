@@ -798,6 +798,13 @@ fn check_speech_with(
         }
         return true;
     }
+    // A stopped Kokoro container is the usual reason; say how to start it.
+    if let Some(command) = alwaysbot_audio::server::start_command(server) {
+        report.note(&format!(
+            "the speech server (Kokoro) is stopped; start it with `{command}`, or run \
+             `alwaysbot doctor --fix`"
+        ));
+    }
     if voice.engine == VoiceEngine::Server {
         report.gap(&format!(
             "spoken replies: no speech server answers at {}; start it \
