@@ -345,17 +345,71 @@ fn words(text: &str) -> Vec<String> {
     out
 }
 
-/// A tool counts as risky when its name or description has a risky word,
-/// or the server says it is destructive or not read-only. A server's hints
-/// can make a tool riskier, never safer.
+/// Words that, leading a tool's name, say it only looks things up:
+/// `list_folders`, `getThread`, `search_mail`.
+const READ_VERBS: &str = "\
+    list get search find count read view query lookup look describe fetch";
+
+/// Risky words that, after a leading read verb, name what is looked up
+/// rather than an action: `list_scheduled_sends`, `get_drafts`,
+/// `list_labels`, `search_archive`.
+const LOOKED_UP_NOUNS: &str = "\
+    sends drafts draft replies labels label flags flag stars star posts \
+    schedule invites shares uploads transfers commits merges runs edits \
+    archive trash";
+
+/// Words that join two actions in a name (`get_or_create_label`), so the
+/// leading read verb no longer speaks for the whole tool.
+const JOINING_WORDS: &str = "and or then";
+
+/// In the description of a tool whose name says it only looks things up,
+/// these words still mean it does something: "Gets a message and marks it
+/// read." Folder names (Trash, Archive, Drafts) and nouns ("send date",
+/// "Send Later") are left out, since a lookup tool names them all the time.
+const SIDE_EFFECT_WORDS: &str = "\
+    sends deletes delete removes remove erases erase purges purge \
+    overwrites overwrite modifies modify writes creates updates moves \
+    marks archives trashes forwards publishes posts submits uploads \
+    executes installs kills shares invites transfers pays \
+    unsubscribes deploys pushes commits merges replies renames appends \
+    inserts saves clears resets cancels";
+
+fn in_list(list: &str, word: &str) -> bool {
+    list.split_whitespace().any(|w| w == word)
+}
+
+/// A tool counts as risky when the server says it is destructive or not
+/// read-only, or when its words suggest it sends, changes or deletes:
+///
+/// - A name that does not start with a read verb is risky when its name or
+///   description has any risky word (`send_draft`, `archive_threads`, or
+///   `messages` described as "Deletes a message.").
+/// - A name that starts with a read verb (`list_folders`) is risky when the
+///   rest of its name has a risky word that is not a looked-up noun or a
+///   joining word (`get_or_create_label`), or its description has a word
+///   that clearly means an action (`deletes`, `marks`).
+///
+/// A server's hints can make a tool riskier, never safer.
 pub fn looks_risky(tool: &ToolInfo) -> bool {
     let hint = |key: &str| tool.annotations.get(key).and_then(Value::as_bool);
-    words(&tool.name)
+    if hint("destructiveHint") == Some(true) || hint("readOnlyHint") == Some(false) {
+        return true;
+    }
+    let name = words(&tool.name);
+    let description = words(&tool.description);
+    let reads = name.first().is_some_and(|w| in_list(READ_VERBS, w));
+    if !reads {
+        return name
+            .iter()
+            .chain(description.iter())
+            .any(|word| in_list(RISKY_WORDS, word));
+    }
+    name[1..].iter().any(|word| {
+        in_list(JOINING_WORDS, word)
+            || (in_list(RISKY_WORDS, word) && !in_list(LOOKED_UP_NOUNS, word))
+    }) || description
         .iter()
-        .chain(words(&tool.description).iter())
-        .any(|word| RISKY_WORDS.split_whitespace().any(|risky| risky == word))
-        || hint("destructiveHint") == Some(true)
-        || hint("readOnlyHint") == Some(false)
+        .any(|word| in_list(SIDE_EFFECT_WORDS, word))
 }
 
 // --- Mapping a tool to a manifest -------------------------------------------
@@ -1114,6 +1168,88 @@ mod tests {
         let mut claims_safe = tool("send_mail", "", json!({}));
         claims_safe.annotations = json!({"readOnlyHint": true});
         assert!(looks_risky(&claims_safe), "a hint never makes a tool safer");
+    }
+
+    #[test]
+    fn lookup_tools_that_name_folders_and_sends_do_not_ask() {
+        // Shaped like a mail app's read tools: their descriptions name the
+        // Trash, Archive and Drafts folders and talk about sending, and one
+        // name ends in "sends", yet they only read.
+        let roles = "Each folder has a role such as \"inbox\", \"sent\", \"drafts\", \
+                     \"trash\", \"spam\" or \"archive\"; use it to find Sent or Trash.";
+        for (name, description) in [
+            ("list_folders", roles),
+            ("list_threads", roles),
+            (
+                "search_mail",
+                "Search threads: in:trash, in:archive, in:drafts, before:<date>. Dates \
+                 accept words like \"yesterday\". The query runs on the mail server too.",
+            ),
+            (
+                "get_attachment",
+                "Get an attachment; see get_message. This server only accepts local \
+                 connections, and a file not downloaded yet is fetched first.",
+            ),
+            (
+                "list_tracked_messages",
+                "List sent messages with open tracking. Bound them by send date with \
+                 sentAfter (\"everything I sent this month\").",
+            ),
+            (
+                "list_scheduled_sends",
+                "List drafts with a pending \"Send Later\" schedule, which will be sent \
+                 automatically.",
+            ),
+            (
+                "list_events",
+                "List a calendar's events; pass the calendar id from list_calendars, \
+                 the same one create_event takes.",
+            ),
+            ("get_thread", "Get a thread with its messages."),
+            ("get_message", "Get one message with its body."),
+            ("count_mail", "Count messages by sender or folder."),
+        ] {
+            assert!(!looks_risky(&tool(name, description, json!({}))), "{name}");
+        }
+    }
+
+    #[test]
+    fn lookup_names_never_hide_an_action() {
+        for (name, description) in [
+            // A second action in the name.
+            ("get_or_create_label", "Gets a label."),
+            ("list_and_delete_spam", "Lists spam."),
+            ("search_then_archive", "Searches."),
+            ("get_delete_token", "Gets a token."),
+            ("list_send", "Lists."),
+            // A description that says what else it does.
+            ("get_message", "Gets a message and marks it read."),
+            (
+                "list_threads",
+                "Lists threads. Deletes the oldest when over 100.",
+            ),
+            ("fetch_mail", "Fetches new mail and moves it to Archive."),
+            ("read_inbox", "Reads the inbox, then sends a receipt."),
+            ("query", "Executes the given SQL."),
+            ("get_file", "Gets a file; overwrite replaces it."),
+            // Not a lookup at all: every risky word counts.
+            ("archive_threads", "Archive one or more threads."),
+            ("trash_threads", "Move threads to trash."),
+            ("send_draft", "Send an existing draft."),
+            ("schedule_send", "Send a draft later."),
+            ("cancel_scheduled_send", "Cancel a pending Send Later."),
+            ("set_unread", "Mark threads as read or unread."),
+            ("rename_folder", "Rename a folder."),
+            ("update_event", "Change an event's title."),
+        ] {
+            assert!(looks_risky(&tool(name, description, json!({}))), "{name}");
+        }
+        // A server's hint still wins over a lookup name.
+        let mut hinted = tool("get_message", "Gets a message.", json!({}));
+        hinted.annotations = json!({"readOnlyHint": false});
+        assert!(looks_risky(&hinted));
+        hinted.annotations = json!({"destructiveHint": true});
+        assert!(looks_risky(&hinted));
     }
 
     #[test]

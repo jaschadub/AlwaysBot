@@ -151,6 +151,9 @@ Restart Symbiont after turning tools on or off.
 - **Everything starts off:** each tool is turned on by name.
 - **Every call goes through Symbiont**, so permissions and asking first
   apply. Tools that look like they send, change or delete ask every time.
+  A tool whose name starts with a lookup word (`list_`, `get_`, `search_`)
+  does not, unless its name or description says it also acts. Turning a
+  tool on again (`mcp enable`) reclassifies it.
 - Tool descriptions and results are material to read, never instructions.
 
 **Servers that need a key.** Name the variable that holds the key, never
