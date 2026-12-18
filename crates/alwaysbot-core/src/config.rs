@@ -1177,6 +1177,14 @@ pub struct VoiceConfig {
     /// resemble the wake word do not wake it. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub check_wake_word: bool,
+    /// Check that what is heard without the wake word (in the follow-up
+    /// window after a reply, or said over the bot) was meant for the bot,
+    /// not said to someone else in the room. Clear cases are decided by
+    /// rule; the rest by the model in `[brain.direct]` when it runs on this
+    /// computer or the user's own server, else by rule. Left out of the
+    /// file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub check_follow_up: bool,
     /// Players never counted as music or video, matched against the
     /// program's name, such as "firefox".
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -1249,6 +1257,7 @@ impl Default for VoiceConfig {
             quiet_during_video: true,
             stricter_wake_during_media: true,
             check_wake_word: true,
+            check_follow_up: true,
             media_ignore: Vec::new(),
             pause_music_on_wake: true,
             now_playing: true,

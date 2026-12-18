@@ -233,6 +233,18 @@ Check current model listings before changing the default; they move fast.
   wants speech above the talk-over bar). No window after a typed or unspoken
   answer, muted, on a call, in do-not-disturb or while music or a video
   plays (`VoiceLink::set_media_playing`).
+- Overheard talk: a recording the wake word or push-to-talk did not ask
+  for (the follow-up window, talking over the bot; `VoiceCore::asked`) is
+  checked before it reaches the brain (`voice.check_follow_up`).
+  `alwaysbot-core/src/addressed.rs` holds the rules (`quick` for clear
+  cases, `by_rule` when there is no model) and the yes/no question;
+  `alwaysbot-brain/src/addressed.rs` asks the `[brain.direct]` model, only
+  when it is not in the cloud, with only the last reply and the heard line,
+  within `CHECK_SECONDS`. The desktop engine wraps the transcription
+  (`checked_hearing`) so a line not for the bot comes out empty, and loads
+  the model while a wake-word request is answered. The rest of an
+  unfinished request, answers to an offer and yes/no to ask-first are not
+  checked.
 - Not speech: `Recorder` forgets a sound with under `MIN_VOICE_SECONDS` of
   voice and goes on waiting, and `VoiceLink::transcribe` drops a transcript
   that `alwaysbot_core::hearing::not_speech` judges made out of noise

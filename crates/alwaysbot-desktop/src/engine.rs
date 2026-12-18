@@ -403,6 +403,88 @@ struct Asking {
 
 type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
 
+/// How long a loaded model is taken to stay loaded: Ollama unloads one
+/// after five idle minutes unless told otherwise.
+const CHECKER_WARM_AGAIN: Duration = Duration::from_secs(4 * 60);
+
+/// What it takes to check that a line heard without the wake word (the
+/// follow-up window, talking over the bot) was said to it and not to
+/// someone else in the room (`alwaysbot_core::addressed`).
+struct FollowUpCheck {
+    checker: Option<alwaysbot_brain::addressed::Checker>,
+    bot: String,
+    last_reply: Option<String>,
+}
+
+impl FollowUpCheck {
+    fn new(
+        checker: Option<&alwaysbot_brain::addressed::Checker>,
+        bot: &str,
+        memory: &Memory,
+    ) -> Self {
+        let last_reply = memory.recent_turns(1).ok().and_then(|turns| {
+            turns
+                .into_iter()
+                .rev()
+                .find(|turn| turn.role == alwaysbot_core::memory::Role::Bot)
+                .map(|turn| turn.text)
+        });
+        Self {
+            checker: checker.cloned(),
+            bot: bot.to_string(),
+            last_reply,
+        }
+    }
+}
+
+/// Speech recognition, then, for a line heard without the wake word, the
+/// check that it was meant for the bot: a line said to someone else comes
+/// out empty, as if nothing was heard, so the bot goes quietly back to
+/// waiting for its wake word.
+fn checked_hearing(hearing: Hearing, check: Option<FollowUpCheck>) -> Hearing {
+    let Some(check) = check else {
+        return hearing;
+    };
+    tokio::spawn(async move {
+        let text = hearing
+            .await
+            .map_err(|e| alwaysbot_audio::AudioError::Transcribe(e.to_string()))??;
+        if text.trim().is_empty() {
+            return Ok(text);
+        }
+        let checked = alwaysbot_brain::addressed::check(
+            check.checker.as_ref(),
+            &check.bot,
+            check.last_reply.as_deref(),
+            &text,
+        )
+        .await;
+        let (kept, why) = match checked.verdict {
+            alwaysbot_core::addressed::Verdict::ForMe(why) => (true, why),
+            alwaysbot_core::addressed::Verdict::NotForMe(why) => (false, why),
+            alwaysbot_core::addressed::Verdict::Unsure => (true, "unsure"),
+        };
+        alwaysbot_core::timing::mark(&format!(
+            "checked it was said to the bot ({}, {:.2} s)",
+            if checked.by_model { "model" } else { "rules" },
+            checked.seconds
+        ));
+        if std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0") {
+            eprintln!(
+                "heard without the wake word: {text:?} {} ({why}; {} in {:.2} s)",
+                if kept {
+                    "is for the bot"
+                } else {
+                    "is not for the bot, dropped"
+                },
+                if checked.by_model { "model" } else { "rules" },
+                checked.seconds
+            );
+        }
+        Ok(if kept { text } else { String::new() })
+    })
+}
+
 /// What a microphone test that opened its own stream reports. It runs
 /// when the face has no voice of its own, so nothing else holds the
 /// microphone.
@@ -1981,6 +2063,14 @@ pub async fn run(
     // The Info Sheet title the next reply goes under, such as a summary.
     let mut sheet_for: Option<String> = None;
     let mut listened_on = 0u8;
+    // The model that tells talk meant for the bot from talk in the room,
+    // and when it was last asked to load.
+    let follow_up_checker = config
+        .voice
+        .check_follow_up
+        .then(|| alwaysbot_brain::addressed::Checker::for_config(&config.brain))
+        .flatten();
+    let mut checker_warmed: Option<std::time::Instant> = None;
     let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
@@ -2641,7 +2731,35 @@ pub async fn run(
                         // One reply at a time, however the question arrives.
                         link.not_understood();
                     } else {
-                        hearing = Some(link.transcribe(samples));
+                        // Heard without the wake word: maybe said to
+                        // someone else. The rest of an unfinished request,
+                        // an answer to an offer and yes or no to a question
+                        // are not checked.
+                        let check = (config.voice.check_follow_up
+                            && !link.asked()
+                            && said_so_far.is_none()
+                            && holding.is_none()
+                            && peeks.pending.is_none())
+                        .then(|| FollowUpCheck::new(follow_up_checker.as_ref(), &name, memory));
+                        if link.asked() {
+                            // Load the model while the reply is worked out
+                            // and said, so the follow-up check is quick.
+                            if let Some(checker) = follow_up_checker.as_ref() {
+                                let now = std::time::Instant::now();
+                                if checker_warmed.is_none_or(|at| now - at > CHECKER_WARM_AGAIN) {
+                                    checker_warmed = Some(now);
+                                    let checker = checker.clone();
+                                    tokio::spawn(async move {
+                                        if let Err(e) = checker.warm().await {
+                                            if std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some() {
+                                                eprintln!("follow-up check: could not load {}: {e}", checker.model());
+                                            }
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                        hearing = Some(checked_hearing(link.transcribe(samples), check));
                     }
                 }
             }
@@ -3897,6 +4015,8 @@ mod tests {
         config.bot.name = "Pixel".to_string();
         // Tests send calls themselves; never look at the machine's own.
         config.voice.mute_during_calls = false;
+        // Nor at a model server on it: the follow-up check uses its rules.
+        config.brain.direct.base_url = "http://127.0.0.1:9/v1".to_string();
         Bench {
             _home: home,
             paths,
@@ -5037,6 +5157,87 @@ mod tests {
         assert!(faces.iter().any(|f| f.mood == "thinking"));
         assert!(faces.last().unwrap().voice.as_ref().unwrap().muted);
         assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+    }
+
+    /// Understands each utterance as the next of its lines.
+    struct Lines(std::sync::Arc<std::sync::Mutex<std::collections::VecDeque<&'static str>>>);
+
+    impl alwaysbot_audio::Transcriber for Lines {
+        fn transcribe(&mut self, _: &[f32]) -> Result<String, alwaysbot_audio::AudioError> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default()
+                .to_string())
+        }
+    }
+
+    /// Asks out loud with the wake word, then says `then` in the follow-up
+    /// window without it; returns what reached the chat as the user's.
+    async fn ask_then_say(then: &'static str, check: bool) -> Vec<String> {
+        let mut bench = bench();
+        bench.config.voice.silence_seconds = 0.2;
+        bench.config.voice.check_follow_up = check;
+        let lines = ["what's the weather tomorrow", then];
+        let (link, microphone) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(Lines(std::sync::Arc::new(std::sync::Mutex::new(
+                lines.into(),
+            )))),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(Duration::ZERO)),
+            &bench.config,
+        );
+        let brain = Scripted(&["[happy] Sunny tomorrow in Lisbon, about 18 degrees."]);
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for frame in spoken_request() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            // The follow-up window: speech, no wake word.
+            let mut said = vec![vec![0.0; FRAME]; 4];
+            said.extend(std::iter::repeat_n(vec![0.5; FRAME], 5));
+            said.extend(std::iter::repeat_n(vec![0.0; FRAME], 5));
+            for frame in said {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(800)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        chat(&updates)
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::You { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn talk_to_someone_else_after_a_reply_is_not_answered() {
+        let heard = ask_then_say("Honey, where did you put my keys?", true).await;
+        assert_eq!(heard, ["what's the weather tomorrow"]);
+        // Turned off, the window takes whatever is said, as before.
+        let heard = ask_then_say("Honey, where did you put my keys?", false).await;
+        assert_eq!(
+            heard,
+            [
+                "what's the weather tomorrow",
+                "Honey, where did you put my keys?"
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_follow_up_for_the_bot_is_still_answered() {
+        let heard = ask_then_say("What about Saturday?", true).await;
+        assert_eq!(
+            heard,
+            ["what's the weather tomorrow", "What about Saturday?"]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

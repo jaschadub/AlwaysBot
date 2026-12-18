@@ -5,6 +5,7 @@
 //! tested headless and reused by any front end.
 
 pub mod activity;
+pub mod addressed;
 pub mod agent_access;
 pub mod agent_session;
 pub mod approval;

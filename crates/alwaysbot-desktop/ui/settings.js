@@ -81,6 +81,7 @@
     "quiet_during_video",
     "stricter_wake_during_media",
     "check_wake_word",
+    "check_follow_up",
     "pause_music_on_wake",
     "now_playing",
     "share_now_playing",
