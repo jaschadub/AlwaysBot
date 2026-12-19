@@ -70,6 +70,29 @@ pub fn write_tool(project: &Path, plan: &ToolPlan) -> Result<()> {
     Ok(())
 }
 
+/// Brings an older search manifest's description up to the current one,
+/// which tells the model when to search; everything else in it stays as
+/// it is. Returns whether it changed.
+pub fn refresh_description(project: &Path) -> Result<bool> {
+    let manifest = tools::manifest_path(project, SEARCH_TOOL);
+    let Ok(text) = std::fs::read_to_string(&manifest) else {
+        return Ok(false);
+    };
+    let mut document = text
+        .parse::<toml_edit::DocumentMut>()
+        .with_context(|| format!("{} is not valid TOML", manifest.display()))?;
+    let Some(tool) = document.get_mut("tool").and_then(Item::as_table_mut) else {
+        return Ok(false);
+    };
+    if tool.get("description").and_then(Item::as_str) == Some(web::SEARCH_DESCRIPTION) {
+        return Ok(false);
+    }
+    tool["description"] = value(web::SEARCH_DESCRIPTION);
+    std::fs::write(&manifest, document.to_string())
+        .with_context(|| format!("could not write {}", manifest.display()))?;
+    Ok(true)
+}
+
 /// Makes sure the helper's token is in the project's `.env`.
 fn ensure_token(project: &Path) -> Result<()> {
     let token = crate::runtime::secret()?;
@@ -404,6 +427,15 @@ async fn check_searxng(url: &str) -> (Level, String) {
         Ok(response) if response.status().is_success() => {
             let json = response.json::<serde_json::Value>().await;
             match json {
+                Ok(json) if json["results"].as_array().is_some_and(|r| r.is_empty()) => (
+                    Level::Warn,
+                    format!(
+                        "SearXNG answers at {origin} but found nothing for \"weather\", so \
+                         every search comes back empty{}; turn on other engines in its \
+                         settings.yml or try again later",
+                        failing_engines(&json)
+                    ),
+                ),
                 Ok(json) if json.get("results").is_some() => {
                     (Level::Ok, format!("SearXNG answers at {origin}"))
                 }
@@ -423,6 +455,27 @@ async fn check_searxng(url: &str) -> (Level, String) {
                 "SearXNG does not answer at {origin}; start it (https://docs.alwaysbot.org/tools/)"
             ),
         ),
+    }
+}
+
+/// The engines SearXNG says did not answer, as " (google: CAPTCHA, ...)".
+fn failing_engines(json: &serde_json::Value) -> String {
+    let engines: Vec<String> = json["unresponsive_engines"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|engine| {
+            let pair = engine.as_array()?;
+            let name = pair.first()?.as_str()?;
+            let why = pair.get(1).and_then(|w| w.as_str()).unwrap_or("no answer");
+            Some(format!("{name}: {why}"))
+        })
+        .take(5)
+        .collect();
+    if engines.is_empty() {
+        String::new()
+    } else {
+        format!(" (engines that failed: {})", engines.join(", "))
     }
 }
 
@@ -456,6 +509,45 @@ mod tests {
     fn capabilities(dir: &Path) -> toml::Value {
         let text = fs::read_to_string(dir.join("symbiont.toml")).unwrap();
         toml::from_str::<toml::Value>(&text).unwrap()["outbound"].clone()
+    }
+
+    #[test]
+    fn failing_searxng_engines_are_named() {
+        let json = serde_json::json!({"results": [], "unresponsive_engines": [
+            ["google", "CAPTCHA"], ["duckduckgo", "timeout"]]});
+        assert_eq!(
+            failing_engines(&json),
+            " (engines that failed: google: CAPTCHA, duckduckgo: timeout)"
+        );
+        assert_eq!(failing_engines(&serde_json::json!({"results": []})), "");
+    }
+
+    #[test]
+    fn an_old_search_description_is_brought_up_to_date() {
+        let dir = project();
+        let search = web::SearchConfig {
+            provider: Provider::Searxng,
+            ..Default::default()
+        };
+        write_tool(dir.path(), &web::search_tool(&search).unwrap().unwrap()).unwrap();
+        assert!(!refresh_description(dir.path()).unwrap());
+        let manifest = tools::manifest_path(dir.path(), SEARCH_TOOL);
+        let text = fs::read_to_string(&manifest).unwrap();
+        let start = text.find("description = ").unwrap();
+        let end = start + text[start..].find('\n').unwrap();
+        let old = format!(
+            "{}description = \"Search the web. Do not use it for general knowledge.\"{}",
+            &text[..start],
+            &text[end..]
+        );
+        fs::write(&manifest, &old).unwrap();
+        assert!(refresh_description(dir.path()).unwrap());
+        let now = fs::read_to_string(&manifest).unwrap();
+        assert!(now.contains("look something up online"));
+        assert!(now.contains("[http]"));
+        assert!(!refresh_description(dir.path()).unwrap());
+        // No search tool, nothing to do.
+        assert!(!refresh_description(project().path()).unwrap());
     }
 
     #[test]

@@ -13,6 +13,7 @@ use alwaysbot_core::config::SymbiontConfig;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::source_page::{self, SourcePage};
 use alwaysbot_core::symbiont_env;
+use alwaysbot_core::web;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -105,13 +106,59 @@ impl SymbiontBrain {
     /// word after looking things up (a "no-progress turn", which small
     /// local models do now and then) and every tool it ran only reads, so
     /// running them again does no harm.
+    ///
+    /// When the user asks for the web ("find online"), the prompt says to
+    /// use the search tool now, and an answer given without any search is
+    /// asked for once more: small local models otherwise reach for the
+    /// user's own tools again, or say they searched when they did not.
     async fn call(&self, request: &BrainRequest) -> Result<Called, BrainError> {
-        match self.call_once(request, false).await {
-            Err(Failure { again: true, .. }) => self
-                .call_once(request, true)
-                .await
-                .map_err(|failure| failure.error),
-            other => other.map_err(|failure| failure.error),
+        let note = self.web_note(request);
+        let first = match self.call_once(request, false, note).await {
+            Err(Failure { again: true, .. }) => {
+                return self
+                    .call_once(request, true, &format!("{note}{RETRY_NOTE}"))
+                    .await
+                    .map_err(|failure| failure.error)
+            }
+            other => other.map_err(|failure| failure.error)?,
+        };
+        let repeatable = first.ran.iter().all(|tool| {
+            self.project
+                .as_deref()
+                .is_some_and(|project| alwaysbot_core::permissions::repeatable(project, tool))
+        });
+        if note != web::WEB_ASKED_NOTE || first.looked_up || !repeatable {
+            return Ok(first);
+        }
+        match self
+            .call_once(
+                request,
+                true,
+                &format!("{note}{}", web::WEB_NOT_SEARCHED_NOTE),
+            )
+            .await
+        {
+            Ok(second) if second.looked_up => Ok(second),
+            _ => Ok(first),
+        }
+    }
+
+    /// What the prompt gets when the user asks for the web: use the search
+    /// tool, or say there is none. Empty otherwise.
+    fn web_note(&self, request: &BrainRequest) -> &'static str {
+        if !web::asks_for_web(&request.user) {
+            return "";
+        }
+        let has_search = self.project.as_deref().is_some_and(|project| {
+            project
+                .join("tools")
+                .join(format!("{}.clad.toml", web::SEARCH_TOOL))
+                .exists()
+        });
+        if has_search {
+            web::WEB_ASKED_NOTE
+        } else {
+            web::NO_SEARCH_NOTE
         }
     }
 
@@ -126,11 +173,16 @@ impl SymbiontBrain {
         })
     }
 
-    async fn call_once(&self, request: &BrainRequest, retry: bool) -> Result<Called, Failure> {
+    async fn call_once(
+        &self,
+        request: &BrainRequest,
+        retry: bool,
+        note: &str,
+    ) -> Result<Called, Failure> {
         let mut body = Self::body(request);
-        if retry {
+        if !note.is_empty() {
             let prompt = body["prompt"].as_str().unwrap_or_default().to_string();
-            body["prompt"] = Value::String(format!("{prompt}{RETRY_NOTE}"));
+            body["prompt"] = Value::String(format!("{prompt}{note}"));
         }
         let token = match &self.project {
             Some(dir) => symbiont_env::lookup_in(dir, &self.token_env, &self.token_env),
@@ -756,6 +808,95 @@ mod tests {
                 .contains("answer exactly what was asked"));
         }
         (reply, requests.len())
+    }
+
+    /// A project with a recipe tool and, when `search` is set, the search
+    /// tool; and a runtime whose first answer used only the recipe tool and
+    /// whose second searched.
+    async fn asked_for_the_web(search: bool, user: &str) -> (Answer, Vec<Value>) {
+        let dir = tempfile::tempdir().unwrap();
+        let tools = dir.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        std::fs::write(
+            tools.join("mealie_search.clad.toml"),
+            "[tool]\nname = \"mealie_search\"\n[http]\nmethod = \"GET\"\n",
+        )
+        .unwrap();
+        if search {
+            std::fs::write(
+                tools.join("search.clad.toml"),
+                "[tool]\nname = \"search\"\n[http]\nmethod = \"GET\"\n",
+            )
+            .unwrap();
+        }
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "response": "I found Sesame Beef.",
+                "tool_runs": [{"tool": "toolclad:mealie_search", "input": {"q": "beef stew"}}],
+            })))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "response": "Brown the beef, then simmer it with carrots for two hours.",
+                "tool_runs": [{"tool": "toolclad:search", "input": {"query": "beef stew recipe"}}],
+            })))
+            .mount(&server)
+            .await;
+        let request = BrainRequest {
+            user: user.to_string(),
+            ..request()
+        };
+        let (tx, _rx) = unbounded_channel();
+        let answer = brain(server.uri(), "ALWAYSBOT_TEST_TOKEN_UNSET")
+            .with_project(Some(dir.path().to_path_buf()))
+            .answer(&request, &tx)
+            .await
+            .unwrap();
+        let prompts = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| serde_json::from_slice::<Value>(&r.body).unwrap()["prompt"].clone())
+            .collect();
+        (answer, prompts)
+    }
+
+    #[tokio::test]
+    async fn asked_for_the_web_it_searches_even_after_using_its_own_tools() {
+        let (answer, prompts) = asked_for_the_web(true, "search online for beef stew recipe").await;
+        assert_eq!(prompts.len(), 2);
+        assert!(prompts[0]
+            .as_str()
+            .unwrap()
+            .contains("Call the search tool now"));
+        assert!(prompts[1]
+            .as_str()
+            .unwrap()
+            .contains("You answered without using the search tool"));
+        assert!(answer.text.contains("simmer"));
+        assert!(answer.origin.looked_up);
+    }
+
+    #[tokio::test]
+    async fn without_a_request_for_the_web_nothing_is_added() {
+        let (answer, prompts) = asked_for_the_web(true, "find me a recipe for beef stew").await;
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0], "find me a recipe for beef stew");
+        assert_eq!(answer.text, "I found Sesame Beef.");
+    }
+
+    #[tokio::test]
+    async fn asked_for_the_web_without_a_search_tool_it_says_so() {
+        let (_, prompts) = asked_for_the_web(false, "find online").await;
+        assert_eq!(prompts.len(), 1);
+        assert!(prompts[0]
+            .as_str()
+            .unwrap()
+            .contains("web search is not set up"));
     }
 
     #[tokio::test]

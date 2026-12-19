@@ -247,6 +247,12 @@ pub fn prepare(dir: &Path, config: &Config) -> Result<Prepared> {
             .push("made .symbiont/ private, as Symbiont's scheduler needs".to_string());
     }
 
+    if crate::search::refresh_description(dir)? {
+        prepared
+            .lines
+            .push("updated when the search tool is used (tools/search.clad.toml)".to_string());
+    }
+
     let symbiont = &config.brain.symbiont;
     let mut entries = vec![
         (symbiont_env::API_TOKEN, secret()?),

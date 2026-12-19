@@ -101,7 +101,11 @@ alwaysbot search reader on       # the page reader
 alwaysbot search status          # what is set up and whether it answers
 ```
 
-Restart Symbiont after a change. Answers that used the web are labeled
+Restart Symbiont after a change. Say "online" or "on the web" ("find a beef
+stew recipe online", or just "find it online" after asking) and the bot
+searches the web instead of your own tools, such as a recipe collection.
+When your own tools have only near matches, it says so and offers the web
+instead of offering something else. Answers that used the web are labeled
 "looked up on the web" and count as having left this computer. The pages
 used are listed under the answer and never read out.
 

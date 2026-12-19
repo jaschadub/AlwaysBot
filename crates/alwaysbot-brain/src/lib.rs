@@ -420,9 +420,12 @@ pub fn abilities(kind: BrainKind) -> String {
         BrainKind::Cursor => "Cursor",
         BrainKind::OpenCode => "opencode",
         BrainKind::Symbiont => {
-            return alwaysbot_core::paths::Paths::discover()
+            let web = alwaysbot_core::paths::Paths::discover()
                 .map(|paths| web_abilities(&paths.symbiont()))
-                .unwrap_or_default()
+                .unwrap_or_default();
+            return format!("{}\n\n{web}", alwaysbot_core::web::NEAR_MATCHES)
+                .trim_end()
+                .to_string();
         }
         BrainKind::Direct => return String::new(),
     };
