@@ -48,6 +48,16 @@ pub enum WatchAction {
         #[arg(long, default_value_t = watches::DEFAULT_MINUTES)]
         every: u32,
     },
+    /// Be told before each event on your calendar (the one the morning
+    /// brief reads)
+    Calendar {
+        /// Minutes before the event
+        #[arg(long, default_value_t = watches::DEFAULT_LEAD)]
+        before: u32,
+        /// Say it out loud too, with the event's title
+        #[arg(long)]
+        out_loud: bool,
+    },
     /// Stop a watch: its number in the list, a name, or `all`
     Remove { which: Vec<String> },
     /// Look at every watch once now and print what it holds (nothing is
@@ -55,7 +65,7 @@ pub enum WatchAction {
     Check,
 }
 
-pub fn run(paths: &Paths, action: WatchAction) -> Result<()> {
+pub async fn run(paths: &Paths, action: WatchAction) -> Result<()> {
     let file = paths.home.join(watches::FILE);
     match action {
         WatchAction::List => {
@@ -171,7 +181,18 @@ pub fn run(paths: &Paths, action: WatchAction) -> Result<()> {
                 primed: false,
                 seen: Vec::new(),
                 failing: None,
+                upcoming: Vec::new(),
             };
+            save(paths, watch)?;
+        }
+        WatchAction::Calendar { before, out_loud } => {
+            let config = alwaysbot_core::Config::load(&paths.config())?;
+            let sources = alwaysbot_brain::brief::Live::new(&paths.home);
+            if let Err(why) = calls::calendar_ready(&config, &sources) {
+                bail!("{why}");
+            }
+            let mut watch = Watch::calendar(before, chrono::Utc::now().timestamp());
+            watch.out_loud = out_loud;
             save(paths, watch)?;
         }
         WatchAction::Remove { which } => {
@@ -195,6 +216,29 @@ pub fn run(paths: &Paths, action: WatchAction) -> Result<()> {
             }
             let bridge = Bridge::new(&paths.home);
             for watch in &saved.watches {
+                if let WatchKind::Calendar { .. } = watch.kind {
+                    let config = alwaysbot_core::Config::load(&paths.config())?;
+                    let sources = alwaysbot_brain::brief::Live::new(&paths.home);
+                    let ahead =
+                        calls::calendar_ahead(&config, &sources, chrono::Local::now()).await;
+                    match ahead {
+                        Ok(events) => {
+                            println!("{}: {} event(s) still to come", watch.label, events.len());
+                            for event in events.iter().take(10) {
+                                let at = chrono::DateTime::from_timestamp(event.start, 0)
+                                    .map(|t| {
+                                        alwaysbot_core::hours::time(
+                                            &t.with_timezone(&chrono::Local),
+                                        )
+                                    })
+                                    .unwrap_or_default();
+                                println!("  {at} {}", event.title);
+                            }
+                        }
+                        Err(why) => println!("{}: could not read the calendar: {why}", watch.label),
+                    }
+                    continue;
+                }
                 match calls::look(&bridge, watch) {
                     Ok(items) => {
                         println!("{}: {} item(s)", watch.label, items.len());
@@ -259,6 +303,10 @@ pub fn answer_here(text: &str) -> Option<String> {
             "Watches run in the desktop app, so none was set here. Ask the face or pet there, \
              or run `alwaysbot watch mail {who}`."
         ),
+        Asked::Calendar { lead, .. } => format!(
+            "Watches run in the desktop app, so none was set here. Ask the face or pet there, \
+             or run `alwaysbot watch calendar --before {lead}`."
+        ),
         Asked::Stop(_) => "Watches are stopped in the desktop app or with `alwaysbot watch \
                            remove`; nothing was changed here."
             .to_string(),
@@ -274,5 +322,7 @@ mod tests {
         let line = answer_here("alert me when mail arrives from Dana").unwrap();
         assert!(line.contains("alwaysbot watch mail Dana"), "{line}");
         assert!(answer_here("what's the weather").is_none());
+        let line = answer_here("alert me 15 minutes before my meetings").unwrap();
+        assert!(line.contains("--before 15"), "{line}");
     }
 }

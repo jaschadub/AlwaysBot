@@ -338,7 +338,12 @@ Check current model listings before changing the default; they move fast.
   `Carried::Watch`; `about_watches` answers set up, list and stop before
   any brain. Subjects are only `Shown`, never spoken, stored or logged;
   an alert is spoken (sender only) when the watch says `out_loud` and
-  nothing keeps the bot quiet. `alwaysbot watch` is the CLI.
+  nothing keeps the bot quiet. `alwaysbot watch` is the CLI. A calendar
+  watch (`WatchKind::Calendar`) reads the brief's calendar source every
+  `CALENDAR_MINUTES` (`alwaysbot-brain/src/watch.rs`, `calendar_ahead`),
+  keeps the coming events in `Watch::upcoming`, and the clock announces
+  each `lead_minutes` before it starts (`Watch::starting`), on time
+  between reads.
 - Facts per message (`alwaysbot-core/src/lookup.rs`): while there are no
   more than `memory.max_facts`, all go in the system prompt. Past that the
   system prompt holds pinned facts (`facts.pinned`: 1 by the user, 0

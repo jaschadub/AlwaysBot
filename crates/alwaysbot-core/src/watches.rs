@@ -61,6 +61,52 @@ pub enum WatchKind {
     },
     /// Anything new in what a tool returns.
     Tool,
+    /// Events on the calendar the morning brief reads, `lead_minutes`
+    /// before each starts.
+    Calendar { lead_minutes: u32 },
+}
+
+/// The calendar watch's default warning, in minutes before an event.
+pub const DEFAULT_LEAD: u32 = 10;
+/// The longest warning, in minutes.
+pub const MAX_LEAD: u32 = 120;
+/// How often the calendar is read, in minutes; the alerts themselves come
+/// on time from what was read.
+pub const CALENDAR_MINUTES: u32 = 10;
+/// An event that started this long ago is still announced, in seconds
+/// (the computer was asleep, or the calendar was read late).
+const LATE_SECONDS: i64 = 5 * 60;
+
+/// An event coming up, as the last read of the calendar found it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Upcoming {
+    /// Tells it apart: day, time and title.
+    pub key: String,
+    pub title: String,
+    /// When it starts, in seconds since 1970.
+    pub start: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
+}
+
+impl Upcoming {
+    /// An event from the calendar starting at `start`.
+    pub fn new(title: &str, start: i64, location: Option<&str>) -> Self {
+        let title = card::plain(title, 120);
+        let title = if title.is_empty() {
+            "An event".to_string()
+        } else {
+            title
+        };
+        Self {
+            key: format!("{start}#{:016x}", digest(&title)),
+            title,
+            start,
+            location: location
+                .map(|l| card::plain(l, 80))
+                .filter(|l| !l.is_empty()),
+        }
+    }
 }
 
 /// One saved watch.
@@ -94,6 +140,9 @@ pub struct Watch {
     /// Why the last look failed, until one works again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failing: Option<String>,
+    /// For a calendar watch: the events coming up, from the last read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub upcoming: Vec<Upcoming>,
 }
 
 fn default_minutes() -> u32 {
@@ -125,14 +174,70 @@ impl Watch {
             primed: false,
             seen: Vec::new(),
             failing: None,
+            upcoming: Vec::new(),
         }
+    }
+
+    /// A calendar watch warning `lead` minutes before each event.
+    pub fn calendar(lead: u32, now: i64) -> Self {
+        let lead = lead.clamp(1, MAX_LEAD);
+        Self {
+            id: 0,
+            label: format!("calendar events, {lead} min before"),
+            kind: WatchKind::Calendar { lead_minutes: lead },
+            tool: String::new(),
+            arguments: String::new(),
+            every_minutes: CALENDAR_MINUTES,
+            out_loud: false,
+            created: now,
+            checked: None,
+            primed: true,
+            seen: Vec::new(),
+            failing: None,
+            upcoming: Vec::new(),
+        }
+    }
+
+    /// Takes in what a read of the calendar found: the events still to
+    /// come, or just begun.
+    pub fn plan(&mut self, mut events: Vec<Upcoming>, now: i64) {
+        self.checked = Some(now);
+        self.failing = None;
+        events.retain(|e| e.start + LATE_SECONDS > now);
+        events.sort_by_key(|e| e.start);
+        events.dedup_by(|a, b| a.key == b.key);
+        self.upcoming = events;
+    }
+
+    /// The events whose warning is due at `now`, each once. Not for a
+    /// watch of another kind.
+    pub fn starting(&mut self, now: i64) -> Vec<Upcoming> {
+        let WatchKind::Calendar { lead_minutes } = self.kind else {
+            return Vec::new();
+        };
+        let lead = i64::from(lead_minutes) * 60;
+        let due: Vec<Upcoming> = self
+            .upcoming
+            .iter()
+            .filter(|e| e.start - lead <= now && now < e.start + LATE_SECONDS)
+            .filter(|e| !self.seen.contains(&e.key))
+            .cloned()
+            .collect();
+        for event in &due {
+            self.seen.push(event.key.clone());
+        }
+        if self.seen.len() > MAX_SEEN {
+            let extra = self.seen.len() - MAX_SEEN;
+            self.seen.drain(..extra);
+        }
+        due
     }
 
     /// Who the mail comes from, as the alert names them.
     pub fn sender(&self) -> Option<String> {
         match &self.kind {
             WatchKind::Mail { name, address } => Some(name.clone().unwrap_or(address.clone())),
-            WatchKind::Tool => None,
+            WatchKind::Tool | WatchKind::Calendar { .. } => None,
         }
     }
 
@@ -158,7 +263,9 @@ impl Watch {
         {
             line.push_str(&format!(" ({address})"));
         }
-        line.push_str(&format!(", every {} min", self.every_minutes));
+        if !matches!(self.kind, WatchKind::Calendar { .. }) {
+            line.push_str(&format!(", every {} min", self.every_minutes));
+        }
         if self.out_loud {
             line.push_str(", out loud");
         }
@@ -306,9 +413,15 @@ impl Watches {
                     .iter()
                     .filter(|w| {
                         let mut hay = w.label.to_lowercase();
-                        if let WatchKind::Mail { address, .. } = &w.kind {
-                            hay.push(' ');
-                            hay.push_str(address);
+                        match &w.kind {
+                            WatchKind::Mail { address, .. } => {
+                                hay.push(' ');
+                                hay.push_str(address);
+                            }
+                            WatchKind::Calendar { .. } => {
+                                hay.push_str(" meetings events appointments schedule");
+                            }
+                            WatchKind::Tool => {}
                         }
                         hay.contains(&words) || name_fits(&hay, &words)
                     })
@@ -334,6 +447,7 @@ fn same_target(a: &Watch, b: &Watch) -> bool {
     match (&a.kind, &b.kind) {
         (WatchKind::Mail { address: x, .. }, WatchKind::Mail { address: y, .. }) => x == y,
         (WatchKind::Tool, WatchKind::Tool) => a.tool == b.tool && a.arguments == b.arguments,
+        (WatchKind::Calendar { .. }, WatchKind::Calendar { .. }) => true,
         _ => false,
     }
 }
@@ -377,6 +491,8 @@ impl Which {
 pub enum Asked {
     /// Watch for mail from someone, a name or an address.
     MailFrom { who: String, out_loud: bool },
+    /// Warn `lead` minutes before each calendar event.
+    Calendar { lead: u32, out_loud: bool },
     /// List the watches.
     List,
     /// Stop some.
@@ -460,6 +576,9 @@ pub fn understand(text: &str) -> Option<Asked> {
             return Some(Asked::Stop(Which::parse(rest)));
         }
     }
+    if let Some(asked) = calendar_ask(&lower) {
+        return Some(asked);
+    }
     if !ASKS.iter().any(|ask| lower.contains(ask)) {
         return None;
     }
@@ -471,6 +590,103 @@ pub fn understand(text: &str) -> Option<Asked> {
         .any(|w| lower.contains(w));
     let who = mail_sender(&lower, text)?;
     Some(Asked::MailFrom { who, out_loud })
+}
+
+const EVENT_WORDS: [&str; 10] = [
+    "meeting",
+    "meetings",
+    "event",
+    "events",
+    "appointment",
+    "appointments",
+    "calendar",
+    "call",
+    "calls",
+    "schedule",
+];
+
+/// "Alert me 10 minutes before my meetings", "remind me before calendar
+/// events", "tell me when a meeting is about to start".
+fn calendar_ask(lower: &str) -> Option<Asked> {
+    let asking = ASKS.iter().any(|ask| lower.contains(ask))
+        || lower.contains("remind me")
+        || lower.contains("warn me");
+    if !asking || MAIL_WORDS.iter().any(|w| has_word(lower, w)) {
+        return None;
+    }
+    let mentions_event = EVENT_WORDS.iter().any(|w| has_word(lower, w))
+        && (lower.contains("my ")
+            || lower.contains("calendar")
+            || lower.contains("each ")
+            || lower.contains("every ")
+            || lower.contains("all ")
+            || lower.contains(" a meeting")
+            || lower.contains(" an event"));
+    let when = lower.contains("before")
+        || lower.contains("about to start")
+        || lower.contains("starts")
+        || lower.contains("start soon")
+        || lower.contains("coming up");
+    if !mentions_event || !when {
+        return None;
+    }
+    // "before my 3pm meeting" is one reminder, not a watch.
+    let before = lower.split("before").nth(1).unwrap_or("");
+    if before.chars().any(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let out_loud = ["out loud", "aloud", "say it", "speak it"]
+        .iter()
+        .any(|w| lower.contains(w));
+    Some(Asked::Calendar {
+        lead: lead_in(lower).unwrap_or(DEFAULT_LEAD),
+        out_loud,
+    })
+}
+
+/// The minutes in "10 minutes before", "half an hour before", "an hour
+/// before", "5 min before".
+fn lead_in(lower: &str) -> Option<u32> {
+    let head = lower.split("before").next()?;
+    let words: Vec<&str> = head.split_whitespace().collect();
+    if head.contains("half an hour") || head.contains("half hour") {
+        return Some(30);
+    }
+    if head.contains("quarter of an hour") || head.contains("quarter hour") {
+        return Some(15);
+    }
+    for (i, word) in words.iter().enumerate().rev() {
+        let unit = |w: &str| {
+            if w.starts_with("min") {
+                Some(1)
+            } else if w.starts_with("hour") || w == "hr" || w == "hrs" {
+                Some(60)
+            } else {
+                None
+            }
+        };
+        if let Some(per) = unit(word) {
+            let amount = words.get(i.wrapping_sub(1)).and_then(|n| match *n {
+                "a" | "an" | "one" => Some(1),
+                "two" => Some(2),
+                "five" => Some(5),
+                "ten" => Some(10),
+                "fifteen" => Some(15),
+                "twenty" => Some(20),
+                "thirty" => Some(30),
+                n => n.parse::<u32>().ok(),
+            })?;
+            return Some((amount * per).clamp(1, MAX_LEAD));
+        }
+        if let Some(n) = word
+            .strip_suffix("min")
+            .or_else(|| word.strip_suffix('m'))
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            return Some(n.clamp(1, MAX_LEAD));
+        }
+    }
+    None
 }
 
 /// The person in "... mail from Dana ..." or "when Dana emails me".
@@ -1097,6 +1313,37 @@ pub fn alerts(watch: &Watch, fresh: &[Item], at: &str) -> Vec<Alert> {
     }
 }
 
+/// The alert for a calendar event coming up; `at` is its start as the
+/// clock shows times, `now` decides "in 10 minutes" or "now".
+pub fn calendar_alert(watch: &Watch, event: &Upcoming, now: i64, at: &str) -> Alert {
+    let minutes = (event.start - now + 59).max(0) / 60;
+    let soon = if minutes == 0 {
+        "now".to_string()
+    } else if minutes == 1 {
+        "in 1 minute".to_string()
+    } else {
+        format!("in {minutes} minutes")
+    };
+    let spoken = format!("{} starts {soon}.", event.title);
+    let mut titles = vec![event.title.clone()];
+    if let Some(place) = &event.location {
+        titles.push(place.clone());
+    }
+    Alert {
+        watch: watch.id,
+        label: if minutes == 0 {
+            "Starting now".to_string()
+        } else {
+            format!("Starts {soon}")
+        },
+        small: format!("at {at}"),
+        sentence: spoken.clone(),
+        titles,
+        out_loud: watch.out_loud,
+        spoken,
+    }
+}
+
 // ---- Tests ------------------------------------------------------------------------
 
 #[cfg(test)]
@@ -1435,6 +1682,78 @@ mod tests {
         assert!(!watch.failed("no answer", 1300), "said once");
         watch.take(&[], 1600);
         assert!(watch.failing.is_none());
+    }
+
+    #[test]
+    fn calendar_watches_are_understood() {
+        let cal = |lead, out_loud| Some(Asked::Calendar { lead, out_loud });
+        assert_eq!(
+            understand("Alert me 10 minutes before my meetings"),
+            cal(10, false)
+        );
+        assert_eq!(
+            understand("remind me before calendar events"),
+            cal(DEFAULT_LEAD, false)
+        );
+        assert_eq!(
+            understand("let me know half an hour before each appointment"),
+            cal(30, false)
+        );
+        assert_eq!(
+            understand("warn me an hour before my events, out loud"),
+            cal(60, true)
+        );
+        assert_eq!(
+            understand("tell me when a meeting is about to start"),
+            cal(DEFAULT_LEAD, false)
+        );
+        assert_eq!(understand("alert me 5m before my calls"), cal(5, false));
+        // One reminder, or mail, is not a calendar watch.
+        assert_eq!(
+            understand("remind me 10 minutes before my 3pm meeting"),
+            None
+        );
+        assert!(matches!(
+            understand("alert me when mail arrives from my meeting planner"),
+            Some(Asked::MailFrom { .. })
+        ));
+        assert_eq!(understand("remind me to call mom"), None);
+        // Stopping finds it by these words too.
+        let mut saved = Watches::default();
+        saved.add(Watch::calendar(10, 0)).unwrap();
+        assert_eq!(saved.find(&Which::Words("meetings".into())).len(), 1);
+        assert_eq!(saved.lines(), ["1. calendar events, 10 min before"]);
+        assert!(
+            saved.add(Watch::calendar(5, 0)).is_err(),
+            "one calendar watch"
+        );
+    }
+
+    #[test]
+    fn calendar_events_are_announced_once_at_their_lead() {
+        let mut watch = Watch::calendar(10, 0);
+        let standup = Upcoming::new("Standup", 10_000, Some("Room 2"));
+        let lunch = Upcoming::new("Lunch", 20_000, None);
+        let past = Upcoming::new("Done", 1_000, None);
+        watch.plan(vec![lunch.clone(), standup.clone(), past], 9_000);
+        assert_eq!(watch.upcoming, [standup.clone(), lunch.clone()]);
+        assert!(watch.starting(9_000).is_empty(), "too early");
+        let due = watch.starting(9_400);
+        assert_eq!(due, std::slice::from_ref(&standup));
+        assert!(watch.starting(9_500).is_empty(), "once");
+        // Read again: the same event is not announced twice.
+        watch.plan(vec![standup.clone(), lunch.clone()], 9_600);
+        assert!(watch.starting(9_700).is_empty());
+        // A late look still catches an event that just began.
+        assert_eq!(watch.starting(20_200), std::slice::from_ref(&lunch));
+        let alert = calendar_alert(&watch, &standup, 9_400, "2:46 AM");
+        assert_eq!(alert.label, "Starts in 10 minutes");
+        assert_eq!(alert.spoken, "Standup starts in 10 minutes.");
+        assert_eq!(alert.titles, ["Standup", "Room 2"]);
+        assert_eq!(
+            calendar_alert(&watch, &lunch, 20_200, "x").label,
+            "Starting now"
+        );
     }
 
     #[test]

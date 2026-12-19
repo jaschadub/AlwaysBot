@@ -14,7 +14,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use alwaysbot_core::brief::tool_answer;
-use alwaysbot_core::watches::{self, Item, Person, Watch};
+use alwaysbot_core::brief::{Found, Got};
+use alwaysbot_core::watches::{self, Item, Person, Upcoming, Watch, WatchKind};
+use chrono::{DateTime, Local, TimeZone, Timelike};
+
+use crate::brief::{read_calendar, Sources};
 use serde_json::Value;
 
 use crate::mcp;
@@ -266,9 +270,72 @@ fn quoted(who: &str) -> String {
 
 /// One look: calls the watch's tool and returns what it holds now.
 pub fn look(caller: &dyn Caller, watch: &Watch) -> Result<Vec<Item>, String> {
+    if let WatchKind::Calendar { .. } = watch.kind {
+        return Err("a calendar watch reads the calendar, not a tool".to_string());
+    }
     let result = caller.call(&watch.tool, &watch.arguments)?;
     let (text, json) = answer(&result)?;
     Ok(watches::items(json.as_ref(), &text))
+}
+
+/// Whether a calendar is set up for the brief (and so for calendar
+/// watches); how to set one up when it is not.
+pub fn calendar_ready(
+    config: &alwaysbot_core::config::Config,
+    sources: &dyn Sources,
+) -> Result<(), String> {
+    let link = sources.secret(alwaysbot_core::brief::CALENDAR_LINK_VAR);
+    match config.brief.calendar_source(link.is_some()) {
+        Some(_) => Ok(()),
+        None => Err(
+            "I don't know your calendar yet. Pick where it comes from in the \
+                     settings (Bot tab, Morning brief), the same place the morning brief \
+                     reads it."
+                .to_string(),
+        ),
+    }
+}
+
+/// The events coming up from `now`, read from the calendar the morning
+/// brief uses (its .ics files, private link or calendar tool): today's,
+/// and after 8 PM tomorrow's too. All-day events are left out.
+pub async fn calendar_ahead(
+    config: &alwaysbot_core::config::Config,
+    sources: &dyn Sources,
+    now: DateTime<Local>,
+) -> Result<Vec<Upcoming>, String> {
+    calendar_ready(config, sources)?;
+    let today = now.date_naive();
+    let mut days = vec![today];
+    if now.hour() >= 20 {
+        days.extend(today.succ_opt());
+    }
+    let mut ahead = Vec::new();
+    for day in days {
+        let mut called = Vec::new();
+        let events = match read_calendar(&config.brief, sources, day, &mut called).await {
+            Got::Read(Found::Known(events)) => events,
+            Got::Read(Found::Text(_)) => {
+                return Err("the calendar tool's answer has no times I can read".to_string())
+            }
+            Got::Off => Vec::new(),
+            Got::Missing(why) | Got::Failed(why) => return Err(why),
+        };
+        for event in events {
+            let Some(start) = event.start else {
+                continue;
+            };
+            let Some(at) = Local.from_local_datetime(&day.and_time(start)).earliest() else {
+                continue;
+            };
+            ahead.push(Upcoming::new(
+                &event.title,
+                at.timestamp(),
+                event.location.as_deref(),
+            ));
+        }
+    }
+    Ok(ahead)
 }
 
 #[cfg(test)]
@@ -405,6 +472,46 @@ mod tests {
         let value = direct_arguments(&args, r#"{"account_id": "a1"}"#).unwrap();
         assert_eq!(value["accountId"], "a1");
         assert!(direct_arguments(&mcp::Args::Json, "[1]").is_err());
+    }
+
+    /// Calendar files only; no tools, no weather.
+    struct Files;
+
+    #[async_trait::async_trait]
+    impl Sources for Files {
+        async fn call_tool(&self, _: &'static str, _: &str, _: &str) -> crate::brief::ToolCall {
+            unreachable!()
+        }
+        async fn weather(&self, _: &str) -> Got<alwaysbot_core::brief::Weather> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn calendar_events_ahead_come_from_the_brief_calendar() {
+        let mut config = alwaysbot_core::config::Config::default();
+        let refused = calendar_ahead(&config, &Files, Local::now())
+            .await
+            .unwrap_err();
+        assert!(refused.contains("Morning brief"), "{refused}");
+        let dir = tempfile::tempdir().unwrap();
+        let now = Local::now();
+        let day = now.date_naive().format("%Y%m%d");
+        std::fs::write(
+            dir.path().join("cal.ics"),
+            format!(
+                "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:a\r\nSUMMARY:Standup\r\n\
+                 LOCATION:Room 2\r\nDTSTART:{day}T235800\r\nDTEND:{day}T235900\r\n\
+                 END:VEVENT\r\nBEGIN:VEVENT\r\nUID:b\r\nSUMMARY:Holiday\r\n\
+                 DTSTART;VALUE=DATE:{day}\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+            ),
+        )
+        .unwrap();
+        config.brief.calendar_files = dir.path().join("cal.ics").display().to_string();
+        let ahead = calendar_ahead(&config, &Files, now).await.unwrap();
+        assert_eq!(ahead.len(), 1, "all-day left out: {ahead:?}");
+        assert_eq!(ahead[0].title, "Standup");
+        assert_eq!(ahead[0].location.as_deref(), Some("Room 2"));
     }
 
     #[test]

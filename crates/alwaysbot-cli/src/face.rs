@@ -786,8 +786,8 @@ where
             // answered here. Notes and muting are done here, as there.
             let meant = crate::chores::meant(&text);
             let words = meant.as_deref().unwrap_or(&text);
-            if let Some(line) = crate::remind::answer_here(words)
-                .or_else(|| crate::watch::answer_here(words))
+            if let Some(line) = crate::watch::answer_here(words)
+                .or_else(|| crate::remind::answer_here(words))
                 .or_else(|| crate::chores::answer_here(words, memory))
             {
                 let _ = sink.send(ReplyEvent::Sentence(line));

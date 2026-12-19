@@ -1388,6 +1388,7 @@ fn about_watches(
     text: &str,
     shown: &str,
     paths: &Paths,
+    config: &Config,
     name: &str,
     asking: &mut Option<crate::watches::Asking>,
     finding: &mut Option<crate::watches::Finding>,
@@ -1412,7 +1413,7 @@ fn about_watches(
     let mut lines: Vec<ReplyEvent> = Vec::new();
     match (asked, settled) {
         (_, Some(crate::watches::Settled::Save(watch))) => {
-            lines.push(ReplyEvent::Sentence(crate::watches::save(paths, watch)));
+            lines.push(ReplyEvent::Sentence(crate::watches::save(paths, *watch)));
         }
         (_, Some(crate::watches::Settled::Dropped)) => {
             lines.push(ReplyEvent::Sentence("Okay, no watch then.".to_string()));
@@ -1433,6 +1434,11 @@ fn about_watches(
                 deliver(name, presence, voice, line, emit);
             }
             return true;
+        }
+        (Some(Asked::Calendar { lead, out_loud }), None) => {
+            lines.push(ReplyEvent::Sentence(crate::watches::save_calendar(
+                paths, config, lead, out_loud,
+            )));
         }
         (Some(Asked::List), None) => {
             let list = crate::watches::list(paths);
@@ -2912,6 +2918,7 @@ pub async fn run(
                                 &text,
                                 &text,
                                 paths,
+                                config,
                                 &name,
                                 &mut watch_asking,
                                 &mut finding,
@@ -3585,6 +3592,7 @@ pub async fn run(
                             words,
                             &text,
                             paths,
+                            config,
                             &name,
                             &mut watch_asking,
                             &mut finding,
@@ -5080,6 +5088,11 @@ mod tests {
             ))
             .unwrap();
             tokio::time::sleep(Duration::from_millis(600)).await;
+            send.send(Command::Send(
+                "alert me 10 minutes before my meetings".into(),
+            ))
+            .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
             send.send(Command::Quit).unwrap();
         })
         .await;
@@ -5091,6 +5104,12 @@ mod tests {
         );
         assert!(chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
             if text == "Okay, I stopped watching for mail from Dana.")));
+        // No calendar is set up here.
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+            if text.contains("I don't know your calendar yet"))),
+            "{chat:?}"
+        );
         // No mail program is set up here, so it says how.
         assert!(
             chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }

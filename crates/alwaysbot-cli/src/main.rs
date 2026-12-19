@@ -2266,7 +2266,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 lookup::serve(&paths, &config, with_parent).await?
             }
         },
-        Command::Watch { action } => watch::run(&paths, action)?,
+        Command::Watch { action } => watch::run(&paths, action).await?,
         Command::Mcp { action } => {
             let symbiont = &config.brain.symbiont;
             let reserved = [
