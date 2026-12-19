@@ -1200,7 +1200,7 @@
       : "https://… or webcal://…";
     byId("brief_link_state").textContent = linkSaved
       ? "A link is saved."
-      : "In your calendar's settings, copy the secret or private address in iCal format.";
+      : "The calendar's secret or private iCal address, not its web page. Pick your calendar below for the steps.";
     byId("brief_link_forget").hidden = !linkSaved;
     byId("brief_imap_password").placeholder = passwordSaved
       ? "saved; type a new one to replace it"
@@ -1211,6 +1211,124 @@
     byId("brief_password_forget").hidden = !passwordSaved;
     showBriefParts();
   }
+  // Where each calendar service keeps the link to paste, step by step.
+  // Text between ** is shown bold: the names as they appear on screen.
+  const LINK_STEPS = {
+    google: {
+      open: ["Open Google Calendar's settings", "https://calendar.google.com/calendar/r/settings"],
+      steps: [
+        "Open Google Calendar in a browser on a computer. The phone app does not have this setting.",
+        "Click the gear icon at the top right, then **Settings**.",
+        "On the left, under **Settings for my calendars**, click the calendar you want (usually your own name).",
+        "Click **Integrate calendar**.",
+        "Copy **Secret address in iCal format** (it ends in basic.ics) and paste it above.",
+      ],
+      notes: [
+        "Not the \"Public address\" or \"Public URL\" on the same page: those work only for public calendars.",
+        "Missing on a work or school account? The organization's admin can turn it off.",
+        "Anyone with this address can see the calendar. If it leaks, click **Reset** next to it and paste the new one here.",
+      ],
+    },
+    outlook: {
+      open: ["Open Outlook's calendar", "https://outlook.live.com/calendar/"],
+      steps: [
+        "Open Outlook on the web and go to the calendar.",
+        "Open **Settings**, then **Calendar**, then **Shared calendars**.",
+        "Under **Publish a calendar**, pick the calendar and **Can view all details**, then click **Publish**.",
+        "Copy the **ICS** link (not the HTML one) and paste it above.",
+      ],
+      notes: [
+        "Work accounts may not allow publishing; the admin decides.",
+        "Anyone with the link can see the calendar. Unpublish there to stop it.",
+      ],
+    },
+    icloud: {
+      open: ["Open iCloud Calendar", "https://www.icloud.com/calendar/"],
+      steps: [
+        "Open iCloud.com/calendar on a computer and sign in.",
+        "Point at the calendar in the sidebar and click its info button.",
+        "Turn on **Public Calendar**.",
+        "Click **Copy** and paste the link above (it starts with webcal://, which works).",
+      ],
+      notes: ["Anyone with the link can see the calendar. Turn Public Calendar off to stop it."],
+    },
+    proton: {
+      open: ["Open Proton Calendar", "https://calendar.proton.me/"],
+      steps: [
+        "Open calendar.proton.me in a browser (the phone apps cannot do this).",
+        "Open **Settings**, **All settings**, **Calendars**, and pick the calendar.",
+        "Under **Share with anyone**, click **Create link** and pick **Full view**.",
+        "Click **Copy link** and paste it above.",
+      ],
+      notes: ["Sharing by link needs a paid Proton plan. Anyone with the link can see the calendar."],
+    },
+    fastmail: {
+      open: ["Open Fastmail", "https://app.fastmail.com/"],
+      steps: [
+        "In Fastmail, open **Settings**, then **Calendars**, and click the calendar to edit it.",
+        "Under **Publish**, turn on **Full event details**.",
+        "Copy the address that appears, click **Save**, and paste it above.",
+      ],
+      notes: ["Anyone with the link can see the calendar. **Reset URL** there makes a new one."],
+    },
+    other: {
+      steps: [
+        "Look in your calendar's settings for sharing, publishing or \"integrate\".",
+        "Copy the address marked iCal, ICS or subscribe. It usually ends in .ics or starts with webcal://.",
+        "Paste it above. A link to the calendar's web page will not work.",
+      ],
+      notes: [
+        "Calendars that sync to this computer (vdirsyncer, khal, Evolution, Thunderbird exports) need no link: pick \"Calendar files on this computer\" instead.",
+      ],
+    },
+  };
+  function withBold(parent, text) {
+    text.split("**").forEach((part, i) => {
+      if (!part) return;
+      if (i % 2) {
+        const strong = document.createElement("strong");
+        strong.textContent = part;
+        parent.append(strong);
+      } else {
+        parent.append(part);
+      }
+    });
+  }
+  function showLinkSteps() {
+    const box = byId("brief_link_steps");
+    const help = LINK_STEPS[byId("brief_link_service").value];
+    box.replaceChildren();
+    box.hidden = !help;
+    if (!help) return;
+    const list = document.createElement("ol");
+    for (const step of help.steps) {
+      const item = document.createElement("li");
+      withBold(item, step);
+      list.append(item);
+    }
+    box.append(list);
+    for (const note of help.notes) {
+      const line = document.createElement("p");
+      withBold(line, note);
+      box.append(line);
+    }
+    if (help.open) {
+      const [label, url] = help.open;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "link";
+      button.textContent = label;
+      button.addEventListener("click", () => {
+        invoke("sheet_open_link", { url }).catch((error) => {
+          byId("brief_link_state").textContent = String(error);
+        });
+      });
+      const line = document.createElement("p");
+      line.append(button);
+      box.append(line);
+    }
+  }
+  byId("brief_link_service").addEventListener("change", showLinkSteps);
   byId("brief_calendar_from").addEventListener("change", showBriefSources);
   byId("brief_mail_from").addEventListener("change", showBriefSources);
 

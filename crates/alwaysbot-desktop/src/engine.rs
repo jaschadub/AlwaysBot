@@ -2170,6 +2170,7 @@ pub async fn run(
     // The morning brief being put together, whether the user asked for it
     // meanwhile, and whether a carried one was brought to the user.
     let mut briefing: Option<crate::brief::Briefing<'_>> = None;
+    let mut answering: Option<crate::agenda::Answering<'_>> = None;
     let mut brief_asked = false;
     let mut brief_brought = true;
     // A mail watch's person being looked up, and a new watch waiting for
@@ -2510,6 +2511,10 @@ pub async fn run(
                         tidy_after = presence.ticks() + 3600 * TICKS_PER_SECOND;
                     }
                 }
+            }
+            said = settled(&mut answering) => {
+                answering = None;
+                local_reply(&name, &mut presence, &mut voice, &said, &mut emit);
             }
             ready = settled(&mut briefing) => {
                 briefing = None;
@@ -2901,6 +2906,13 @@ pub async fn run(
                                 briefing = Some(crate::brief::start(paths, config, true));
                             } else {
                                 brief_asked = true;
+                            }
+                            continue;
+                        }
+                        if let Some(ask) = crate::agenda::wanted(&text).filter(|_| holding.is_none()) {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            if answering.is_none() {
+                                answering = Some(crate::agenda::start(paths, config, ask));
                             }
                             continue;
                         }
@@ -3573,6 +3585,15 @@ pub async fn run(
                             briefing = Some(crate::brief::start(paths, config, true));
                         } else {
                             brief_asked = true;
+                        }
+                        continue;
+                    }
+                    if let Some(ask) = crate::agenda::wanted(&text)
+                        .filter(|_| holding.is_none() && command.is_none())
+                    {
+                        emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                        if answering.is_none() {
+                            answering = Some(crate::agenda::start(paths, config, ask));
                         }
                         continue;
                     }
@@ -5057,6 +5078,55 @@ mod tests {
         assert!(chat
             .iter()
             .any(|e| matches!(e, ChatEvent::Note { text } if text.contains("could not look"))));
+    }
+
+    #[tokio::test]
+    async fn calendar_questions_are_answered_without_a_brain() {
+        let mut bench = bench();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what my next cal event".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let said = chat(&updates);
+        assert!(
+            said.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+            if text.contains("I don't know your calendar yet"))),
+            "{said:?}"
+        );
+
+        let file = bench.paths.home.join("cal.ics");
+        let today = chrono::Local::now().date_naive();
+        std::fs::write(
+            &file,
+            format!(
+                "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:a\r\n\
+                 DTSTART;VALUE=DATE:{}\r\nSUMMARY:Holiday\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n",
+                today.format("%Y%m%d")
+            ),
+        )
+        .unwrap();
+        bench.config.brief.calendar_from = alwaysbot_core::brief::CalendarFrom::Files;
+        bench.config.brief.calendar_files = file.display().to_string();
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Send("what's on my calendar today?".into()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(
+            chat.iter().any(|e| matches!(e, ChatEvent::Bot { text }
+            if text == "You have 1 event today.")),
+            "{chat:?}"
+        );
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Shown { text } if text == "All day: Holiday")));
     }
 
     #[tokio::test]

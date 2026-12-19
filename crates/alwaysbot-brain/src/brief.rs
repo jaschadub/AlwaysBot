@@ -321,8 +321,9 @@ pub async fn fetch_calendar(link: &url::Url) -> Result<String, String> {
         .map_err(|e| format!("{host} could not be reached{}", why_short(&e)))?;
     if !response.status().is_success() {
         return Err(format!(
-            "{host} answered {} (is the private link still valid?)",
-            response.status()
+            "{host} answered {} ({})",
+            response.status(),
+            brief::link_refused_hint(link)
         ));
     }
     let mut bytes = Vec::new();
@@ -339,7 +340,8 @@ pub async fn fetch_calendar(link: &url::Url) -> Result<String, String> {
     let text = String::from_utf8_lossy(&bytes).into_owned();
     if !ics::looks_like_calendar(&text) {
         return Err(format!(
-            "{host} did not send a calendar (use the private iCal or .ics address)"
+            "{host} did not send a calendar (use the secret or private address in iCal \
+             format, usually ending in .ics)"
         ));
     }
     Ok(text)

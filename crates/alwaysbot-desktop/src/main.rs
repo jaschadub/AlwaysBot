@@ -5,6 +5,7 @@
 // started from a terminal.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod agenda;
 mod brief;
 mod clipboard;
 mod control;

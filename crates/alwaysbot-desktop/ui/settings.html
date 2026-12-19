@@ -93,6 +93,17 @@
             <label for="brief_calendar_link">Private link</label>
             <input id="brief_calendar_link" type="password" spellcheck="false" autocomplete="off" />
             <p class="hint"><span id="brief_link_state"></span> <button id="brief_link_forget" type="button" class="link" hidden>Remove it</button></p>
+            <label for="brief_link_service">Where to find it</label>
+            <select id="brief_link_service">
+              <option value="">Pick your calendar for the steps</option>
+              <option value="google">Google Calendar</option>
+              <option value="outlook">Outlook.com or Microsoft 365</option>
+              <option value="icloud">iCloud (Apple Calendar)</option>
+              <option value="proton">Proton Calendar</option>
+              <option value="fastmail">Fastmail</option>
+              <option value="other">Something else</option>
+            </select>
+            <div id="brief_link_steps" class="link-steps" hidden></div>
           </div>
           <div id="brief_calendar_tool_row" class="brief-source">
             <label for="brief_calendar_tool">Calendar tool</label>
