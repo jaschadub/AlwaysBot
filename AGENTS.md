@@ -322,7 +322,13 @@ Check current model listings before changing the default; they move fast.
   Open-Meteo). The link and IMAP password live only in `keys.env`
   (`keys::save_secret`); `brief_find.rs` suggests what is on this computer; the desktop's `brief.rs` runs the clock and the
   engine hands it over or carries it as an envelope (`Carried::Brief`).
-  Calendar and mail must never reach a brain.
+  Calendar and mail must never reach a brain. Calendar questions in chat
+  ("what's my next meeting?", `alwaysbot-core/src/agenda.rs`) are
+  answered by the desktop engine before any brain (`agenda.rs` there,
+  `calendar_days` in `alwaysbot-brain/src/watch.rs`), in fixed sentences.
+  The settings window's "Where to find it" steps per calendar service
+  (`LINK_STEPS` in `ui/settings.js`) match `docs/brief.md`; keep both
+  in step.
 - Watches (`alwaysbot-core/src/watches.rs`, `watches.json`): saved rules
   that call one read-only MCP tool on a clock and report what is new,
   with no model. Core holds the file (changed under a lock through

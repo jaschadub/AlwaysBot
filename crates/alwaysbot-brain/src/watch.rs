@@ -290,10 +290,47 @@ pub fn calendar_ready(
         None => Err(
             "I don't know your calendar yet. Pick where it comes from in the \
                      settings (Bot tab, Morning brief), the same place the morning brief \
-                     reads it."
+                     reads it. For Google Calendar or another online calendar, pick \
+                     \"A private calendar link\": the window shows where to find it."
                 .to_string(),
         ),
     }
+}
+
+/// A day's events for a question asked in chat.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Days {
+    /// Today's and tomorrow's events.
+    Known {
+        today: Vec<alwaysbot_core::brief::Event>,
+        tomorrow: Vec<alwaysbot_core::brief::Event>,
+    },
+    /// A calendar tool's answer that has no times to read: shown as it is.
+    Text(String),
+}
+
+/// Today's and tomorrow's events from the calendar the morning brief
+/// reads, for a question in chat. `called` gets each source read, for the
+/// activity log.
+pub async fn calendar_days(
+    config: &alwaysbot_core::config::Config,
+    sources: &dyn Sources,
+    today: chrono::NaiveDate,
+    called: &mut Vec<alwaysbot_core::brief::Called>,
+) -> Result<Days, String> {
+    calendar_ready(config, sources)?;
+    let mut days = Vec::new();
+    for day in [Some(today), today.succ_opt()].into_iter().flatten() {
+        match read_calendar(&config.brief, sources, day, called).await {
+            Got::Read(Found::Known(events)) => days.push(events),
+            Got::Read(Found::Text(text)) => return Ok(Days::Text(text)),
+            Got::Off => days.push(Vec::new()),
+            Got::Missing(why) | Got::Failed(why) => return Err(why),
+        }
+    }
+    let tomorrow = days.pop().unwrap_or_default();
+    let today = days.pop().unwrap_or_default();
+    Ok(Days::Known { today, tomorrow })
 }
 
 /// The events coming up from `now`, read from the calendar the morning

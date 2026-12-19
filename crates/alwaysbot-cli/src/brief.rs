@@ -25,7 +25,10 @@ pub fn find() {
     if found.is_empty() {
         println!(
             "No calendar files or mail folders found in the usual places. A private calendar \
-             link or a mail server (IMAP) can be set in the settings (Bot tab, Morning brief)."
+             link or a mail server (IMAP) can be set in the settings (Bot tab, Morning brief).\n\
+             For Google Calendar, the link is {}.\n\
+             Other calendars: https://docs.alwaysbot.org/brief/#private-calendar-links",
+            alwaysbot_core::brief::GOOGLE_STEPS
         );
         return;
     }

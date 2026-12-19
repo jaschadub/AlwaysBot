@@ -97,7 +97,7 @@ computer are listed under "Found on this computer"; click one to use it.
 | Source | What to give | Notes |
 |---|---|---|
 | Calendar files | an .ics file, or a folder of them | vdirsyncer and khal folders (one folder per calendar), Evolution's local calendar, exports |
-| Private link | the secret iCal address from your calendar's settings | Google, Outlook, Proton, Fastmail, iCloud, Nextcloud; `webcal://` works too |
+| Private link | the secret iCal address from your calendar's settings | Google, Outlook, Proton, Fastmail, iCloud, Nextcloud; `webcal://` works too. Where to find it: [Private calendar links](#private-calendar-links) |
 | Mail folder | a Maildir, or the folder holding its INBOX | as mbsync, offlineimap or getmail keep it for neomutt, mutt or aerc |
 | notmuch | nothing, or a query | runs `notmuch count` and `notmuch search`; default `tag:inbox and tag:unread` |
 | IMAP | server, user name, app password | read only (EXAMINE and BODY.PEEK): nothing is marked as read; TLS on port 993, or plain on this computer for a mail bridge |
@@ -113,6 +113,86 @@ your local time.
 
 From the command line, `alwaysbot brief --find` lists what is on this
 computer.
+
+#### Private calendar links
+
+The link to paste is the calendar's **iCal address** (also called ICS,
+secret or subscribe address): it usually ends in `.ics` or starts with
+`webcal://`. A link to the calendar's web page, or a "share" link meant
+for other people's accounts, does not work. In the settings window, the
+**Where to find it** list under **Private link** shows these same steps.
+
+Anyone who has this address can read the calendar, so treat it like a
+password. AlwaysBot keeps it in `keys.env` and never shows it again.
+
+To add it to AlwaysBot, once you have copied it:
+
+1. Open the settings window (tray menu, **Settings**) and go to the
+   **Bot** tab, **Morning brief**.
+2. Set **Calendar from** to **A private calendar link**.
+3. Paste the address into **Private link**.
+4. Click **Test**. It should say how many events it found today (or that
+   the calendar is empty today).
+5. Click **Save**. The brief does not need to be on for meeting alerts or
+   calendar questions in chat.
+
+| Calendar | Where the link is | Looks like |
+|---|---|---|
+| Google | Settings, your calendar, Integrate calendar, **Secret address in iCal format** (computer only) | `https://calendar.google.com/calendar/ical/…/private-…/basic.ics` |
+| Outlook.com, Microsoft 365 | Settings, Calendar, Shared calendars, **Publish a calendar**, ICS link | `https://outlook.live.com/owa/calendar/…/calendar.ics` (or `outlook.office365.com`) |
+| iCloud | iCloud.com/calendar, calendar's info button, **Public Calendar** | `webcal://p…-caldav.icloud.com/published/…` |
+| Proton | Settings, Calendars, **Share with anyone**, Create link, Full view | an `https://` link |
+| Fastmail | Settings, Calendars, the calendar, **Publish**, Full event details | an `https://` link |
+
+The steps for each one follow.
+
+**Google Calendar.** Only on a computer, in a browser: the phone app does
+not have this setting.
+
+1. Open [Google Calendar's settings](https://calendar.google.com/calendar/r/settings)
+   (or click the gear icon at the top right, then **Settings**).
+2. On the left, under **Settings for my calendars**, click the calendar
+   you want (usually your own name).
+3. Click **Integrate calendar**.
+4. Copy **Secret address in iCal format**. It ends in `basic.ics`.
+
+Use the *secret* address, not **Public address in iCal format** or
+**Public URL to this calendar** on the same page: those work only for
+calendars made public. If the secret address is missing on a work or
+school account, the organization's admin has turned it off; ask them, or
+use a calendar that syncs to this computer instead. If the address leaks,
+click **Reset** next to it, and paste the new one into AlwaysBot. Google
+has the same steps in its help:
+[Sync your calendar with computer programs](https://support.google.com/calendar/answer/37648).
+
+**Outlook.com and Microsoft 365.** In Outlook on the web, open
+**Settings**, **Calendar**, **Shared calendars**. Under **Publish a
+calendar**, pick the calendar and **Can view all details**, click
+**Publish**, then copy the **ICS** link (the HTML link opens a web page
+and does not work). Work accounts may have publishing turned off.
+
+**iCloud.** On [iCloud.com/calendar](https://www.icloud.com/calendar/) on a
+computer, point at the calendar in the sidebar, click its info button,
+turn on **Public Calendar** and click **Copy**. The `webcal://` link works
+as it is.
+
+**Proton Calendar.** At [calendar.proton.me](https://calendar.proton.me/),
+open **Settings**, **All settings**, **Calendars**, pick the calendar,
+then under **Share with anyone** click **Create link**, choose **Full
+view** and **Copy link**. This needs a paid Proton plan and the web app.
+
+**Fastmail.** Open **Settings**, **Calendars**, click the calendar, turn on
+**Full event details** under **Publish**, copy the address and click
+**Save**.
+
+**Nextcloud and others.** Look in the calendar's sharing or "integrate"
+options for an address marked iCal, ICS or subscribe. A calendar that
+already syncs to this computer (vdirsyncer, khal, Evolution) needs no
+link: pick **Calendar files on this computer** instead.
+
+When **Test** says the server "did not send a calendar", the link is a
+web page rather than the iCal address. When it says the server answered
+404 or 403, the link has been reset or turned off: copy it again.
 
 #### Advanced: a tool through MCP
 
@@ -210,6 +290,24 @@ password, a program that does not answer) is left out too, and the brief
 says so once in the chat. The sheet always says which parts could not
 be read. A part that fails on a given morning is left out of that brief
 only.
+
+## Asking about your calendar
+
+Once a calendar is set up (any source above), you can ask in chat or out
+loud:
+
+> What's my next meeting?
+>
+> What's on my calendar today?
+>
+> Do I have anything tomorrow?
+
+AlwaysBot reads the calendar right then and answers on this computer in
+fixed sentences, like the brief: "Next is Standup at 9:30 AM." or "You
+have 3 events today.", with the events listed in the chat (only the first
+sentence is spoken). The question never goes to the brain, so the
+calendar reaches no model, whichever brain answers the rest. Each read is
+in the activity log. With no calendar set up it says where to set one up.
 
 ## What is kept
 

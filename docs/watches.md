@@ -69,7 +69,9 @@ call, while muted or in text-only chat.
 
 It reads the same calendar as the [morning brief](brief.md): .ics files, a
 private link, or a calendar tool. Set it up there (Settings, Bot tab,
-Morning brief); the brief itself can stay off. The calendar is read every
+Morning brief); the brief itself can stay off. For Google Calendar and
+other online calendars, see [Private calendar
+links](brief.md#private-calendar-links) for where to find the link. The calendar is read every
 10 minutes, and each alert comes on time from what was read. A private
 link is fetched from its server each time, so that server sees a request
 every 10 minutes. Only one calendar watch is kept; ask again with another

@@ -193,6 +193,49 @@ impl MailFrom {
     }
 }
 
+/// Where Google Calendar keeps the link to paste, for messages.
+pub const GOOGLE_STEPS: &str = "in Google Calendar on a computer (not the phone app): \
+     gear icon, Settings, your calendar under \"Settings for my calendars\", \
+     Integrate calendar, then copy \"Secret address in iCal format\"";
+
+/// Links people often copy instead of the calendar's iCal address: pages
+/// meant for a browser, which never send a calendar. Says which link to
+/// use instead.
+fn wrong_kind_of_link(url: &url::Url) -> Option<String> {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    let path = url.path().to_ascii_lowercase();
+    if host == "calendar.google.com" && !path.starts_with("/calendar/ical/") {
+        return Some(format!(
+            "that is a Google Calendar page, not its iCal address. Get the one ending in \
+             basic.ics {GOOGLE_STEPS}"
+        ));
+    }
+    let outlook = host.starts_with("outlook.") || host.ends_with(".outlook.com");
+    if outlook && path.ends_with(".html") {
+        return Some(
+            "that is the HTML link, which opens in a browser. Use the ICS link (ending in \
+             calendar.ics) shown next to it"
+                .to_string(),
+        );
+    }
+    None
+}
+
+/// Why a calendar link answered with an error, for the person: a Google
+/// public address only works for calendars made public.
+pub fn link_refused_hint(url: &url::Url) -> &'static str {
+    let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+    if host == "calendar.google.com" && url.path().contains("/public/") {
+        "that is Google's public address, which works only for public calendars. \
+         Use \"Secret address in iCal format\" from the same page instead"
+    } else if host == "calendar.google.com" {
+        "is the secret address still valid? It changes when it is reset in Google \
+         Calendar's settings"
+    } else {
+        "is the private link still valid?"
+    }
+}
+
 /// A calendar's private link, checked: https, or webcal (the same over
 /// https), with a host. Returned as the https address to fetch.
 pub fn calendar_link(text: &str) -> Result<url::Url, String> {
@@ -211,6 +254,9 @@ pub fn calendar_link(text: &str) -> Result<url::Url, String> {
     }
     if url.host_str().is_none_or(str::is_empty) || !url.username().is_empty() {
         return Err("the link needs a server name and no user name in it".to_string());
+    }
+    if let Some(why) = wrong_kind_of_link(&url) {
+        return Err(why.to_string());
     }
     Ok(url)
 }
@@ -2270,6 +2316,23 @@ mod tests {
         );
         assert!(calendar_link("https://user:pw@example.com/x.ics").is_err());
         assert!(calendar_link("file:///etc/passwd").is_err());
+        let embed = calendar_link("https://calendar.google.com/calendar/embed?src=me%40gmail.com")
+            .unwrap_err();
+        assert!(embed.contains("Secret address in iCal format"), "{embed}");
+        assert!(calendar_link("https://calendar.google.com/calendar/u/0?cid=abc").is_err());
+        assert!(
+            calendar_link("https://calendar.google.com/calendar/ical/x/public/basic.ics").is_ok(),
+            "public calendars have a working public address"
+        );
+        let html = calendar_link(
+            "https://outlook.live.com/owa/calendar/00000000-0000/abc/cid-1/calendar.html",
+        )
+        .unwrap_err();
+        assert!(html.contains("calendar.ics"), "{html}");
+        assert!(calendar_link(
+            "https://outlook.office365.com/owa/calendar/abc@example.com/def/calendar.ics"
+        )
+        .is_ok());
         assert_eq!(
             imap_address("IMAP.Fastmail.com"),
             Ok(("imap.fastmail.com".to_string(), 993))
