@@ -104,6 +104,9 @@ before answering ("Only answer what is said to it" in Settings,
 `check_follow_up` under `[voice]`, on by default). Talk that isn't for it
 is dropped silently and the bot goes back to waiting for its name.
 
+- **Dropped at once:** only the start of a sentence ("And...", "So,
+  um"), and a start that nobody finishes. Said with the wake word, an
+  unfinished start is still answered as it is.
 - **Decided at once:** its name at the start or end ("Nova, and
   Saturday?"), a word for it ("stop", "thanks", "say that again"), or a
   short answer when it just asked you something.

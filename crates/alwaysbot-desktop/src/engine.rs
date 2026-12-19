@@ -413,6 +413,11 @@ type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioErro
 /// after five idle minutes unless told otherwise.
 const CHECKER_WARM_AGAIN: Duration = Duration::from_secs(4 * 60);
 
+/// Whether `ALWAYSBOT_VOICE_DEBUG` asks for what the voice loop hears.
+fn voice_debug() -> bool {
+    std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0")
+}
+
 /// What it takes to check that a line heard without the wake word (the
 /// follow-up window, talking over the bot) was said to it and not to
 /// someone else in the room (`alwaysbot_core::addressed`).
@@ -420,6 +425,9 @@ struct FollowUpCheck {
     checker: Option<alwaysbot_brain::addressed::Checker>,
     bot: String,
     last_reply: Option<String>,
+    /// What came before, when this goes on after a part that sounded
+    /// unfinished: the two are checked together.
+    before: Option<String>,
 }
 
 impl FollowUpCheck {
@@ -427,6 +435,7 @@ impl FollowUpCheck {
         checker: Option<&alwaysbot_brain::addressed::Checker>,
         bot: &str,
         memory: &Memory,
+        before: Option<&str>,
     ) -> Self {
         let last_reply = memory.recent_turns(1).ok().and_then(|turns| {
             turns
@@ -439,6 +448,7 @@ impl FollowUpCheck {
             checker: checker.cloned(),
             bot: bot.to_string(),
             last_reply,
+            before: before.map(str::to_string),
         }
     }
 }
@@ -458,11 +468,15 @@ fn checked_hearing(hearing: Hearing, check: Option<FollowUpCheck>) -> Hearing {
         if text.trim().is_empty() {
             return Ok(text);
         }
+        let whole = match &check.before {
+            Some(before) => unfinished::joined(before, &text),
+            None => text.clone(),
+        };
         let checked = alwaysbot_brain::addressed::check(
             check.checker.as_ref(),
             &check.bot,
             check.last_reply.as_deref(),
-            &text,
+            &whole,
         )
         .await;
         let (kept, why) = match checked.verdict {
@@ -477,7 +491,7 @@ fn checked_hearing(hearing: Hearing, check: Option<FollowUpCheck>) -> Hearing {
         ));
         if std::env::var_os("ALWAYSBOT_VOICE_DEBUG").is_some_and(|v| !v.is_empty() && v != "0") {
             eprintln!(
-                "heard without the wake word: {text:?} {} ({why}; {} in {:.2} s)",
+                "heard without the wake word: {whole:?} {} ({why}; {} in {:.2} s)",
                 if kept {
                     "is for the bot"
                 } else {
@@ -2073,6 +2087,8 @@ pub async fn run(
     // What the user said before a pause, when it sounded unfinished, and
     // how often the bot has listened on for the rest.
     let mut said_so_far: Option<String> = None;
+    // Whether that start was heard without the wake word.
+    let mut fragment_unasked = false;
     // Something dropped on the bot that it holds until told what to do.
     let mut holding: Option<Handed> = None;
     // The Info Sheet title the next reply goes under, such as a summary.
@@ -2226,7 +2242,13 @@ pub async fn run(
         {
             let text = said_so_far.take().unwrap_or_default();
             listened_on = 0;
-            if !text.is_empty() {
+            // Only the start of a sentence, heard without the wake word
+            // ("And..."): someone in the room, not a request. Dropped.
+            let overheard = fragment_unasked && config.voice.check_follow_up;
+            if overheard && voice_debug() {
+                eprintln!("heard without the wake word: {text:?} and nothing more, dropped");
+            }
+            if !text.is_empty() && !overheard {
                 let (shown, sent) = match holding.take() {
                     Some(item) => match use_held(
                         &item,
@@ -2767,15 +2789,21 @@ pub async fn run(
                         link.not_understood();
                     } else {
                         // Heard without the wake word: maybe said to
-                        // someone else. The rest of an unfinished request,
-                        // an answer to an offer and yes or no to a question
-                        // are not checked.
+                        // someone else. The rest of an unfinished part is
+                        // checked together with it. An answer to an offer
+                        // and yes or no to a question are not checked.
                         let check = (config.voice.check_follow_up
                             && !link.asked()
-                            && said_so_far.is_none()
                             && holding.is_none()
                             && peeks.pending.is_none())
-                        .then(|| FollowUpCheck::new(follow_up_checker.as_ref(), &name, memory));
+                        .then(|| {
+                            FollowUpCheck::new(
+                                follow_up_checker.as_ref(),
+                                &name,
+                                memory,
+                                said_so_far.as_deref(),
+                            )
+                        });
                         if link.asked() {
                             // Load the model while the reply is worked out
                             // and said, so the follow-up check is quick.
@@ -2862,6 +2890,11 @@ pub async fn run(
                     continue;
                 }
                 let heard = heard.map(|text| match said_so_far.take() {
+                    // Heard without the wake word and the rest was not for
+                    // the bot (or nothing came): the start is not either.
+                    Some(_) if fragment_unasked && config.voice.check_follow_up && text.trim().is_empty() => {
+                        String::new()
+                    }
                     Some(before) => unfinished::joined(&before, &text),
                     None => text,
                 });
@@ -2880,6 +2913,7 @@ pub async fn run(
                     {
                         listened_on += 1;
                         said_so_far = Some(text.trim().to_string());
+                        fragment_unasked = !link.asked();
                         alwaysbot_core::timing::mark(&format!(
                             "sounds unfinished; listening up to {LISTEN_ON_SECONDS} s more"
                         ));
@@ -5315,6 +5349,10 @@ mod tests {
     /// Asks out loud with the wake word, then says `then` in the follow-up
     /// window without it; returns what reached the chat as the user's.
     async fn ask_then_say(then: &'static str, check: bool) -> Vec<String> {
+        ask_then_say_waiting(then, check, Duration::from_millis(800)).await
+    }
+
+    async fn ask_then_say_waiting(then: &'static str, check: bool, wait: Duration) -> Vec<String> {
         let mut bench = bench();
         bench.config.voice.silence_seconds = 0.2;
         bench.config.voice.check_follow_up = check;
@@ -5341,7 +5379,15 @@ mod tests {
             for frame in said {
                 microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
             }
-            tokio::time::sleep(Duration::from_millis(800)).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            // Three seconds of quiet: nobody finishes a fragment.
+            for _ in 0..31 {
+                microphone
+                    .send(VoiceInput::Frame(vec![0.0; FRAME]))
+                    .ok()
+                    .unwrap();
+            }
+            tokio::time::sleep(wait).await;
             send.send(Command::Quit).unwrap();
         })
         .await;
@@ -5367,6 +5413,20 @@ mod tests {
                 "Honey, where did you put my keys?"
             ]
         );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_start_of_a_sentence_heard_without_the_wake_word_is_not_answered() {
+        // "And..." on its own, as overheard.
+        let heard = ask_then_say("And...", true).await;
+        assert_eq!(heard, ["what's the weather tomorrow"]);
+        // A start that passed the check but was never finished.
+        let wait = Duration::from_millis(800);
+        let heard = ask_then_say_waiting("Can you...", true, wait).await;
+        assert_eq!(heard, ["what's the weather tomorrow"]);
+        // Turned off, it is answered as before.
+        let heard = ask_then_say_waiting("Can you...", false, wait).await;
+        assert_eq!(heard, ["what's the weather tomorrow", "Can you..."]);
     }
 
     #[tokio::test(flavor = "multi_thread")]
