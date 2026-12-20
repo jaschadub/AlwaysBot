@@ -688,6 +688,19 @@ Check current model listings before changing the default; they move fast.
   them. Those that sit on the face go inside the part that carries it,
   with `--face-*` measured in that part's box, so they move with the head
   in every act and move; only the glass smudge stays on the pet's box.
+- Props and scenes: a pack's optional `props.toml`
+  (`alwaysbot-core/src/props.rs`) holds pictures that come into the scene
+  and short scenes with them, posed like moves (props may be named in
+  `parts`). `idle` scenes join the repertoire as `Signature { props: true }`:
+  roaming starts them by itself only on a free desktop and never as a
+  dance, and the page plays them from `play` like a move. The `sleep`
+  scene is the page's alone (`sleepScene` in `ui/character.js`, driven by
+  `act-sleep`): in and held, a loop on top, then played backward on
+  waking, while roaming holds the pet still for `Repertoire::wake_seconds`.
+  Props are drawn in `.props` layers beside the rig, so a scene can move
+  the body without them. The store sends `props.toml` and pictures only
+  props use in `extras.json`, so released versions install the pack
+  without them.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute) and a rare
   visit from another of the user's characters (`Pet::set_guests`, sent by

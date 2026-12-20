@@ -284,6 +284,85 @@ scroll with wooden rods. Without the file the sheet is plain. The sheet
 also takes the character's accent color. Users can pick another style in
 the settings, so the choice is only the character's default.
 
+### Props and scenes (optional)
+
+A character can bring things into the scene for a moment: a locker it
+climbs into to sleep, a tent it zips shut, a ball it bats about while
+nobody is at the computer. Props and the short **scenes** it plays with
+them go in `props.toml`, which versions of AlwaysBot from before props
+ignore (the character then simply has no scenes there).
+
+```toml
+# props.toml
+[[props]]                       # up to 8, listed back to front like parts
+name = "locker"                 # lowercase, not the name of a part
+image = "locker.svg"            # a picture in the pack folder
+layer = "back"                  # behind the character, or "front" (default)
+x = -6                          # its box, in the pet's box: it may reach 100
+y = -32                         #   past the sides, 120 above the top and 10
+width = 96                      #   below the feet (the pet window's room)
+height = 124
+# pivot = [48, 62]              # what it turns about; its middle by default
+# parent = "locker"             # sit inside an earlier prop and move with it
+# flip = true                   # mirror the picture
+
+[[props]]
+name = "door"
+image = "door.svg"
+x = 1
+y = -25
+width = 82
+height = 112
+pivot = [0, 56]                 # the hinge
+
+[[scenes]]                      # up to 6
+name = "locker-nap"             # like a move's name; not one of its moves
+when = "sleep"                  # "sleep" or "idle"
+seconds = 3.4                   # sleep: settling in; idle: all of it (0.3 to 10)
+wake_seconds = 1.8              # sleep only: coming out (default: seconds)
+props = ["locker", "door"]      # the props that show (with props inside them)
+
+[[scenes.poses]]                # as in moves.toml; parts may name props too
+at = 0
+parts.locker = { move = [-150, 0] }          # slides in from the side
+parts.door = { move = [-150, 0], scale = [-0.62, 1] }   # swung open
+
+[[scenes.poses]]
+at = 1                          # a sleep scene ends with a pose at 1
+body = { move = [0, -8], scale = [0.84, 0.84] }         # inside, door shut
+
+[scenes.sleeping]               # sleep only: a loop while it sleeps
+seconds = 6
+[[scenes.sleeping.poses]]
+at = 0.3
+parts.door = { scale = [1, 0.98] }
+```
+
+How scenes play:
+
+- **sleep**: when the pet falls asleep the props show, the poses play once
+  and the last one holds for as long as it sleeps. The `sleeping` loop then
+  takes over the parts and props it names (eyes blinking in a vent, a "z"
+  drifting up); give each of them its held shift where it should keep it.
+  When the pet wakes, the poses play backward over `wake_seconds` and the
+  props go; the pet stays put until it is out. A pack has at most one.
+- **idle**: like a move, but with props, and it starts by itself only while
+  nobody uses the computer and nothing plays (never as a dance to music).
+  The user can ask for it like a move (`/move hide-and-seek`). The props
+  show for the scene, then go.
+- Props fade in at the start and out at the end by themselves; to have one
+  slide or drop in, start it moved away or scaled to 0. A prop left out of
+  a pose is at rest in it, just like a part, so repeat what should hold.
+  A prop can be shifted up to 160 pixels either way; parts and the body
+  keep the limits of moves.
+- Props turn with the pet: facing left, the scene is the mirror image.
+- Prop pictures follow the rules for parts (section 4) and count toward the
+  pack's size. A prop no scene shows is refused.
+- Keep scenes short and calm. Nothing may be tied to switching desktops.
+
+The Blobby pack in the character store is a worked example: its locker,
+door, the eyes in the vent and a sleepy "z" are all props.
+
 ## 7. Show what the bot is doing (required)
 
 Someone glancing at the pet must know, without reading anything, whether
@@ -400,7 +479,10 @@ pictures with a query, for example
 the animations that many milliseconds in. Walking is clearest at `at=10`
 and `at=260`. The pack's own moves are at the end of the Trick list
 (`preview.html?trick=kick&at=500`); the page plays them over and over, and
-the settings window's preview plays each once after the usual acts.
+the settings window's preview plays each once after the usual acts. Scenes
+with props come after the moves: an idle scene plays like a move, the sleep
+scene plays in, holds and plays out (`preview.html?trick=locker-nap&at=3400`
+shows it settled in). A pack with props gets a bigger stage so they fit.
 
 Look for: parts that come apart at the joints when they swing (move the
 pivot to the joint, or let the body cover it), a face that sits off the

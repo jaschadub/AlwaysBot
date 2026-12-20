@@ -2061,8 +2061,15 @@ impl Pet {
             }
             Mind::Sleepy | Mind::Free => {
                 if matches!(self.act, Act::Attend | Act::Sleep) {
+                    // Out of a sleep scene (a locker, a tent), it stays put
+                    // until it is all the way out.
+                    let waking = if self.act == Act::Sleep {
+                        (self.repertoire.wake_seconds * f64::from(STEPS_PER_SECOND)).ceil() as u32
+                    } else {
+                        0
+                    };
                     self.act = Act::Stand;
-                    self.left = STEPS_PER_SECOND;
+                    self.left = STEPS_PER_SECOND.max(waking + STEPS_PER_SECOND / 4);
                 }
             }
         }
@@ -2347,11 +2354,13 @@ impl Pet {
         }
         // A character with moves of its own shows off a little at the
         // middle setting too.
+        // Scenes with props only come on while nobody uses the computer.
+        let desk_free = self.desk_free;
         let own: Vec<String> = self
             .repertoire
             .moves
             .iter()
-            .filter(|m| m.idle)
+            .filter(|m| m.idle && (desk_free || !m.props))
             .map(|m| m.name.clone())
             .collect();
         let usual = if own.is_empty() {
@@ -2420,11 +2429,12 @@ impl Pet {
     /// it rests from dancing for a good while, so it never dances all the
     /// time.
     fn groove(&mut self) {
+        // Not a scene with props: those are for quiet moments.
         let own: Vec<String> = self
             .repertoire
             .moves
             .iter()
-            .filter(|m| m.idle)
+            .filter(|m| m.idle && !m.props)
             .map(|m| m.name.clone())
             .collect();
         let roll = self.between(0, 99);
@@ -3603,11 +3613,76 @@ mod tests {
                 seconds: 1.0,
                 idle: true,
                 moods: vec![Mood::Happy],
+                props: false,
             }],
             traits: Traits {
                 walk_speed: 0.5,
                 show_off: 1.0,
             },
+            wake_seconds: 0.0,
+        }
+    }
+
+    /// A character with props: one idle scene, and a sleep scene that
+    /// takes three seconds to come out of.
+    fn locker_owner() -> Repertoire {
+        use crate::moves::{Signature, Traits};
+        Repertoire {
+            moves: vec![Signature {
+                name: "hide-and-seek".into(),
+                seconds: 2.0,
+                idle: true,
+                moods: Vec::new(),
+                props: true,
+            }],
+            traits: Traits::default(),
+            wake_seconds: 3.0,
+        }
+    }
+
+    #[test]
+    fn scenes_with_props_wait_for_a_free_desktop() {
+        let scene = screen(vec![]);
+        let played = |away: bool| {
+            let mut pet = Pet::new(&scene, 11);
+            pet.set_repertoire(locker_owner());
+            pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
+            pet.set_desktop(Some(away), false);
+            let mut seen = 0;
+            for _ in 0..(20 * 60 * STEPS_PER_SECOND) {
+                if pet.step(&scene, Mind::Free).signature.is_some() {
+                    seen += 1;
+                }
+            }
+            seen
+        };
+        assert_eq!(played(false), 0, "not while the user is at the computer");
+        assert!(played(true) > 0, "now and then while they are away");
+        // Asked for, it plays whatever the desktop is doing.
+        let mut pet = Pet::new(&scene, 11);
+        pet.set_repertoire(locker_owner());
+        pet.set_desktop(Some(false), false);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert!(pet.perform_move("hide-and-seek"));
+    }
+
+    #[test]
+    fn it_stays_put_while_it_comes_out_of_its_sleep_scene() {
+        let scene = screen(vec![]);
+        let mut pet = Pet::new(&scene, 5);
+        pet.set_repertoire(locker_owner());
+        pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
+        pet.set_quiet(true);
+        assert_eq!(
+            run(&mut pet, &scene, Mind::Sleepy, 4 * STEPS_PER_SECOND).act,
+            "sleep"
+        );
+        pet.set_quiet(false);
+        let woke = pet.step(&scene, Mind::Free);
+        assert_eq!(woke.act, "stand");
+        for _ in 0..(3 * STEPS_PER_SECOND) {
+            let view = pet.step(&scene, Mind::Free);
+            assert_eq!((view.act, view.x), ("stand", woke.x), "still coming out");
         }
     }
 

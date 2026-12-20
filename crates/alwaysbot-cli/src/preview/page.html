@@ -45,7 +45,9 @@
       </div>
     </div>
     <p id="help">
-      Pick an act and mood to see the pack as AlwaysBot draws it. For a still
+      Pick an act and mood to see the pack as AlwaysBot draws it. Scenes with
+      props (<code>props.toml</code>) are at the end of the Trick list; the
+      sleep scene plays in, holds and plays out over and over. For a still
       picture, open this page with a query such as
       <code>?act=walk&amp;mood=happy&amp;theme=light&amp;at=250</code>: <code>at</code>
       pauses every animation that many milliseconds in. The pack's own moves
@@ -75,11 +77,13 @@
         const TRICKS = ["", "dance", "spin", "bounce", "wiggle", "wink"];
         // The pack's own moves come after the tricks every pack has.
         const MOVES = (window.SPEC.moves ?? []).map((m) => m.name);
+        // Then its scenes with props (props.toml).
+        const SCENES = window.SPEC.props?.scenes ?? [];
         const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
         const byId = (id) => document.getElementById(id);
         const pet = byId("pet");
         const face = byId("face");
-        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", [...TRICKS, ...MOVES]]]) {
+        for (const [id, values] of [["act", ACTS], ["mood", MOODS], ["trick", [...TRICKS, ...MOVES, ...SCENES.map((s) => s.name)]]]) {
           for (const value of values) {
             const option = document.createElement("option");
             option.value = value;
@@ -99,16 +103,25 @@
         const spec = window.SPEC;
         const packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
         const stage = byId("stage");
-        pet.style.transform = `translate(${(240 - spec.width) / 2}px, ${200 - spec.height - 10}px)`;
+        // Room for props beside and above the pet, as in the pet window.
+        const roomy = (spec.props?.props ?? []).length > 0;
+        const [stageWidth, stageHeight] = roomy ? [340, 260] : [240, 200];
+        stage.style.width = `${stageWidth}px`;
+        stage.style.height = `${stageHeight}px`;
+        pet.style.transform = `translate(${(stageWidth - spec.width) / 2}px, ${stageHeight - spec.height - 10}px)`;
+        let sleepTimer = null;
         function draw() {
           document.documentElement.dataset.theme = byId("theme").value;
           const act = byId("act").value;
           // As the pet window shows it: no sleepy face while walking.
           const mood = window.AlwaysBotCharacter.moodFor(act, byId("mood").value);
           const trick = byId("trick").value;
-          const own = MOVES.includes(trick);
-          const classes = [`act-${own ? "perform" : act}`, byId("facing").value, `mood-${mood}`];
-          if (trick) classes.push(own ? "trick-move" : `trick-${trick}`);
+          const scene = SCENES.find((s) => s.name === trick);
+          const sleeping = scene?.when === "sleep";
+          const own = MOVES.includes(trick) || (scene && !sleeping);
+          const shownAct = sleeping ? "sleep" : own ? "perform" : act;
+          const classes = [`act-${shownAct}`, byId("facing").value, `mood-${sleeping ? "asleep" : mood}`];
+          if (trick && !sleeping) classes.push(own ? "trick-move" : `trick-${trick}`);
           if (byId("box").checked) classes.push("outline");
           if (byId("muted").checked) classes.push("gear-phones");
           if (byId("dnd").checked) classes.push("gear-mask");
@@ -119,8 +132,22 @@
           const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, byId("talking").checked);
           window.AlwaysBotCharacter.showState(pet, face, spec, state);
           byId("extra").textContent = EXTRAS[mood] ?? "";
-          if (own) {
-            const left = byId("facing").value === "left";
+          // The sleep scene: in, asleep for a while, out, and again.
+          clearTimeout(sleepTimer);
+          const left = byId("facing").value === "left";
+          window.AlwaysBotCharacter.sleepScene(pet, spec, false, left);
+          if (sleeping) {
+            face.className = "mood-asleep";
+            const cycle = () => {
+              window.AlwaysBotCharacter.sleepScene(pet, spec, true, left);
+              if (query.has("at")) return;
+              sleepTimer = setTimeout(() => {
+                window.AlwaysBotCharacter.sleepScene(pet, spec, false, left);
+                sleepTimer = setTimeout(cycle, scene.wake_seconds * 1000 + 1500);
+              }, (scene.seconds + 4) * 1000);
+            };
+            cycle();
+          } else if (own) {
             for (const animation of window.AlwaysBotCharacter.play(pet, spec, trick, left)) {
               // Over and over, with a breath between, so it can be watched.
               animation.effect.updateTiming({ iterations: Infinity, endDelay: 600 });
