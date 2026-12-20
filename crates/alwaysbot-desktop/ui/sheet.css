@@ -96,8 +96,7 @@ body {
   display: flex;
   gap: 4px;
 }
-#actions button,
-#ask button {
+#actions button {
   padding: 3px 8px;
   border: 1px solid #d8d1bb;
   border-radius: 6px;
@@ -107,8 +106,7 @@ body {
   font-size: 12px;
   cursor: pointer;
 }
-#actions button:hover,
-#ask button:hover {
+#actions button:hover {
   background: #ebe4cf;
 }
 #pin[aria-pressed="true"] {
@@ -412,32 +410,61 @@ button:focus-visible {
   display: none;
 }
 
+/* The "open this link?" box. Its colors come from the sheet's own paper
+   and ink, so it reads as well on a dark sheet as on a light one. */
 #ask {
   position: absolute;
   left: 16px;
   right: 16px;
   top: 60px;
   padding: 12px 14px;
+  border: 1px solid var(--code-edge, var(--rule));
   border-radius: 8px;
-  background: #fff;
-  box-shadow:
-    0 0 0 1px rgb(0 0 0 / 12%),
-    0 6px 18px rgb(0 0 0 / 30%);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 45%);
   font-size: 13px;
 }
 #ask p {
   margin: 0 0 6px;
+}
+#ask-question {
+  font-weight: 650;
 }
 #ask-url {
   font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
   font-size: 12px;
   color: var(--faint);
   overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
 }
 #ask .choices {
   display: flex;
   gap: 8px;
   justify-content: flex-end;
+  margin-top: 10px;
+}
+#ask button {
+  padding: 4px 12px;
+  border: 1px solid var(--code-edge, var(--rule));
+  border-radius: 6px;
+  background: var(--code-head, var(--rule));
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+#ask button:hover {
+  filter: brightness(1.08);
+}
+#ask #ask-yes {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 650;
 }
 
 @media (prefers-reduced-motion: reduce) {
