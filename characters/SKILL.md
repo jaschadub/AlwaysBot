@@ -30,6 +30,10 @@ From the reference image or description, decide:
 - **Where the face goes**: a flat, calm area of the body where two eyes
   and a mouth fit. If the reference has eyes, put the face where they are
   and leave them out of the drawing; AlwaysBot draws them.
+- **What it belongs with**: a thing it lives in, carries or plays with
+  (a locker, a tent, a ball) can come in as a prop for its sleep or for a
+  short scene now and then (see "Props and scenes"). Draw it apart from
+  the body.
 - **How it moves**: does it turn round when it walks the other way
   (`mirror = true`), or walk sideways like a crab (`mirror = false`)? Does
   it sit with legs forward (`sit = "legs-forward"`) or crouch
@@ -463,7 +467,8 @@ alwaysbot character check path/to/pack
 ```
 
 It runs the same checks as loading and prints every problem with what to
-change. Fix them all; it also lists files the manifest does not use.
+change. Fix them all; it also lists files the manifest does not use, and
+names its moves, scenes with props and state looks.
 
 ## 9. Look at it
 
