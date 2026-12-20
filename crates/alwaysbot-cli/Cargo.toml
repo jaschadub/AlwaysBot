@@ -1,6 +1,6 @@
 [package]
 name = "alwaysbot"
-description = "A local, always-on desktop AI buddy that runs inside Symbiont"
+description = "A desktop buddy you talk to, not type at: wake word, local voice, any brain, all able to run on your own machine"
 version.workspace = true
 authors.workspace = true
 edition.workspace = true

@@ -1,8 +1,12 @@
 # AlwaysBot documentation
 
 AlwaysBot is a desktop buddy you talk to, not type at. Give it a name, say
-"hey Pixel" and it looks up, listens and answers out loud. The wake word,
-the ears, the voice and the brain can all run on your own machine.
+"hey Pixel" and it looks up, listens and answers out loud; talk over it and
+it stops to listen. It can live in a small face window or roam your screen
+as one of 19 characters, take notes and reminders, brief you in the
+morning, catch files you drop on it, and keep quiet during your calls. The
+wake word, the ears, the voice and any brain you choose, from a local model
+to the coding agent you already use, can all run on your own machine.
 
 ![AlwaysBot's face window in the dark and light looks, and the bot as a desktop pet: the robot, Ferris the crab and the black kitten](images/hero.png)
 
