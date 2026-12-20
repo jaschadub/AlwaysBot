@@ -431,12 +431,91 @@ pub fn notmuch_threads(json: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// Why a request to Open-Meteo failed, in a few plain words and never
+/// with the address (which holds the user's coordinates). reqwest's own
+/// text is only "error sending request for url (...)"; the real reason is
+/// further down its chain of causes.
+pub fn weather_why(error: &reqwest::Error) -> String {
+    if error.is_timeout() {
+        return format!("it took longer than {WEATHER_SECONDS} s");
+    }
+    let said = causes(error).to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    if has(&[
+        "dns error",
+        "failed to lookup address",
+        "name or service not known",
+        "temporary failure in name resolution",
+        "no address associated",
+    ]) {
+        "its name could not be looked up, so this computer may be offline".to_string()
+    } else if has(&[
+        "network is unreachable",
+        "no route to host",
+        "host is unreachable",
+    ]) {
+        "this computer has no network right now".to_string()
+    } else if has(&["tunnel error", "proxy"]) {
+        "the proxy set for this computer did not let it through".to_string()
+    } else if has(&[
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "connection aborted",
+    ]) {
+        "the connection was refused; a firewall or proxy may be in the way".to_string()
+    } else if has(&["timed out", "deadline has elapsed"]) {
+        format!("it took longer than {WEATHER_SECONDS} s")
+    } else if has(&["certificate", "tls", "handshake", "invalidcertificate"]) {
+        "its secure connection could not be checked; check that this computer's clock is right"
+            .to_string()
+    } else if error.is_connect() {
+        "no connection".to_string()
+    } else {
+        "the request did not go through".to_string()
+    }
+}
+
+/// reqwest's chain of causes, below its own text (which names the URL).
+fn causes(error: &reqwest::Error) -> String {
+    let mut chain = Vec::new();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        chain.push(cause.to_string());
+        source = cause.source();
+    }
+    chain.join(": ")
+}
+
+/// Whether trying again soon may help: the network is not up yet, as
+/// just after the computer wakes, when the brief is often due.
+fn worth_retrying(error: &reqwest::Error) -> bool {
+    !error.is_timeout() && (error.is_connect() || error.is_request())
+}
+
+/// Pauses before the second and third try.
+const WEATHER_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
+
 async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, String> {
-    let response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|e| format!("Open-Meteo could not be reached: {e}"))?;
+    let mut pauses = WEATHER_RETRIES.iter();
+    let response = loop {
+        match client.get(url.clone()).send().await {
+            Ok(response) => break response,
+            Err(e) => {
+                // The full reason goes to the log, without the address.
+                eprintln!("Open-Meteo could not be reached: {}", causes(&e));
+                match pauses.next() {
+                    Some(pause) if worth_retrying(&e) => tokio::time::sleep(*pause).await,
+                    _ => {
+                        return Err(format!(
+                            "Open-Meteo could not be reached: {}",
+                            weather_why(&e)
+                        ))
+                    }
+                }
+            }
+        }
+    };
     if !response.status().is_success() {
         return Err(format!("Open-Meteo answered {}", response.status()));
     }
@@ -1219,5 +1298,33 @@ mod tests {
 
         let unknown = live.weather("Atlantis").await;
         assert!(matches!(unknown, Got::Failed(_)), "{unknown:?}");
+    }
+
+    #[tokio::test]
+    async fn a_weather_failure_is_short_and_keeps_the_place_private() {
+        // Nothing listens on port 9 here: the connection is refused.
+        let live = Live {
+            forecast_url: "http://127.0.0.1:9/v1/forecast".to_string(),
+            ..Live::new(Path::new("/nonexistent"))
+        };
+        let started = std::time::Instant::now();
+        let got = live.weather("38.72, -9.14").await;
+        let Got::Failed(why) = got else {
+            panic!("{got:?}")
+        };
+        assert!(
+            why.starts_with("Open-Meteo could not be reached: "),
+            "{why}"
+        );
+        for secret in ["http", "latitude", "38.72", "url"] {
+            assert!(!why.contains(secret), "{why}");
+        }
+        assert!(why.len() < 120, "{why}");
+        // Tried again twice before giving up, as just after a wake.
+        assert!(
+            started.elapsed() >= Duration::from_secs(7),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
