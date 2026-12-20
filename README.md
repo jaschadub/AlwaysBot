@@ -29,16 +29,20 @@
   <img src="docs/images/desktop-pet.gif" width="960" alt="A desktop with a terminal and a browser showing the AlwaysBot GitHub page. Left alone, the robot pet rides a zip line and fires itself out of a cannon, then vanishes; Ferris the crab floats up on a balloon and drifts down under a parachute, then rides a zip line; Gopher swings on a rope">
 </p>
 
-Give it a name, say "hey Pixel" and it looks up, listens and answers out
-loud. Talk over it and it stops to listen, right through your laptop
-speakers. The wake word, the ears, the voice and the brain can all run on
-your own machine, with nothing sent anywhere.
+Give it a name and say "hey Pixel." It looks up, listens and answers out
+loud, and if you talk over it, it stops and listens. Leave it alone and it
+gets up to things: it rides a zip line across your windows, fires itself out
+of a cannon, floats off on a balloon and dances when your music plays. The
+wake word, the ears, the voice and the brain can all run on your own
+computer, with nothing sent anywhere.
 
-- **Voice first:** a wake word trained on your voice, whisper.cpp ears, Kokoro or Piper voice, echo canceling so you can interrupt it.
-- **Any brain:** a local model, your own server, a cloud API, a personal agent, or a coding agent you already use (Claude Code, Codex, Cursor, opencode).
-- **A face or a pet:** a small window with moods, or a character roaming your screen. Pick one from the [character store](https://characters.alwaysbot.org/) or [make your own](characters/SKILL.md).
-- **Everyday jobs:** reminders, timers, notes by voice, web search, a morning brief and alerts when mail arrives from someone.
-- **You stay in charge:** tools run inside [Symbiont](https://symbiont.dev) under your policy, changes ask first, and you can see, edit and back up what it remembers.
+- **It hears you:** a wake word taught with your own voice and double-checked before it wakes, whisper.cpp ears, a Kokoro or Piper voice, and echo canceling so you can cut in mid-sentence, right through your laptop speakers. Spoken answers stay short; links and details land on a card beside it.
+- **Bring any brain:** a local model (Ollama, LM Studio, llama.cpp), the GPU box in your closet, an OpenAI, Anthropic or OpenRouter key, a personal agent (OpenClaw, Hermes Agent), or the coding agent you already use (Claude Code, Codex, Cursor, opencode). It always says which model really answered, and whether that was this computer, your server or the cloud.
+- **A buddy with a body:** a small face with moods, or a character that walks your screen, sits on your windows, gets dizzy when you shake it and sweats when your computer works hard. Choose from 19 characters in the [character store](https://characters.alwaysbot.org/) or [make your own](characters/SKILL.md) with their own signature moves.
+- **Hand it things:** drop a file, a link or selected text on it to get a summary, a note or a question answered. Ask about what you copied, what is on your screen or a notification you missed, and it reads your Obsidian or other notes folder too.
+- **Handles the small stuff:** repeating reminders, timers, "take a note," web search, a morning brief of your day, a heads-up before meetings or when mail arrives from someone, and "next song" or "pause the music."
+- **Knows when to be quiet:** it mutes itself during Zoom, Meet or Discord calls, keeps quiet over a film, waits while a full-screen window is up, respects quiet hours, and mute really closes the microphone. Text-only works too.
+- **You stay in charge:** tools run inside [Symbiont](https://symbiont.dev) under your policy, changes ask first, an activity log shows what it did and reached, and you can see, edit, forget and back up everything it remembers.
 
 > **Status:** 0.4.0-rc.1 for Linux and Mac (the Mac app is experimental and unsigned). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc1).
 
