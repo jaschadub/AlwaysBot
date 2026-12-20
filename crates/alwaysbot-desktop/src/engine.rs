@@ -4160,7 +4160,10 @@ mod tests {
         // Tests send calls themselves; never look at the machine's own.
         config.voice.mute_during_calls = false;
         // Nor at a model server on it: the follow-up check uses its rules.
+        // No model at all, not just a closed port: Windows takes about two
+        // seconds to give up on one, longer than the tests wait.
         config.brain.direct.base_url = "http://127.0.0.1:9/v1".to_string();
+        config.brain.direct.model = String::new();
         Bench {
             _home: home,
             paths,
