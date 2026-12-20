@@ -44,7 +44,16 @@
       3000,
     ]);
     const own = (spec?.moves ?? []).map((m) => ["perform", "excited", m, m.seconds * 1000 + 600]);
-    return [...SHOW, ...states, ...own];
+    // Scenes with props: idle ones like moves, the sleep scene in and out.
+    const scenes = (spec?.props?.scenes ?? []).flatMap((s) =>
+      s.when === "sleep"
+        ? [
+            ["sleep", "asleep", s, (s.seconds + 3) * 1000],
+            ["stand", "neutral", null, s.wake_seconds * 1000 + 800],
+          ]
+        : [["perform", "excited", s, s.seconds * 1000 + 600]],
+    );
+    return [...SHOW, ...states, ...own, ...scenes];
   }
 
   function show() {
@@ -53,7 +62,7 @@
     step += 1;
     const own = typeof picked === "object" && picked !== null;
     const talking = picked === "talking";
-    const trick = own ? "move" : talking ? null : picked;
+    const trick = own ? (picked.when === "sleep" ? null : "move") : talking ? null : picked;
     window.AlwaysBotCharacter.stop(pet);
     const tricks = trick ? ` trick-${trick}` : "";
     pet.className = `act-${act} right mood-${mood}${tricks} ${packClasses}`.trim();
@@ -61,7 +70,8 @@
     const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, talking);
     window.AlwaysBotCharacter.showState(pet, face, spec, state);
     extra.textContent = EXTRAS[mood] ?? "";
-    if (own) window.AlwaysBotCharacter.play(pet, spec, picked.name, false);
+    window.AlwaysBotCharacter.sleepScene(pet, spec, own && picked.when === "sleep", false);
+    if (own && picked.when !== "sleep") window.AlwaysBotCharacter.play(pet, spec, picked.name, false);
     timer = setTimeout(show, lasts);
   }
 

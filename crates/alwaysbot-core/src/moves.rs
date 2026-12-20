@@ -53,13 +53,13 @@ pub const MAX_POSES: usize = 16;
 pub const SHORTEST: f64 = 0.3;
 pub const LONGEST: f64 = 6.0;
 /// How far the whole body may turn (two full spins), and a part.
-const BODY_TURN: f64 = 720.0;
-const PART_TURN: f64 = 360.0;
+pub(crate) const BODY_TURN: f64 = 720.0;
+pub(crate) const PART_TURN: f64 = 360.0;
 /// How far the whole body may shift: sideways either way, up (negative y)
 /// and a little down. It stays inside the pet's window.
-const BODY_SIDEWAYS: f64 = 80.0;
-const BODY_UP: f64 = -100.0;
-const BODY_DOWN: f64 = 10.0;
+pub(crate) const BODY_SIDEWAYS: f64 = 80.0;
+pub(crate) const BODY_UP: f64 = -100.0;
+pub(crate) const BODY_DOWN: f64 = 10.0;
 /// How far a part may shift either way.
 const PART_SHIFT: f64 = 60.0;
 /// How much anything may grow; a negative scale flips it, so going from
@@ -187,6 +187,9 @@ pub struct MoveSpec {
 pub struct Repertoire {
     pub moves: Vec<Signature>,
     pub traits: Traits,
+    /// How long it takes to come out of its sleep scene, in seconds; 0
+    /// without one. The pet stays put that long after waking.
+    pub wake_seconds: f64,
 }
 
 /// One move, as roaming sees it: how long it takes and when it is done.
@@ -196,6 +199,9 @@ pub struct Signature {
     pub seconds: f64,
     pub idle: bool,
     pub moods: Vec<Mood>,
+    /// A scene with props (see [`crate::props`]): it only starts by
+    /// itself while nobody uses the computer, and never as a dance.
+    pub props: bool,
 }
 
 impl Repertoire {
@@ -222,9 +228,11 @@ pub fn repertoire(moves: &[Move], traits: Option<Traits>) -> Repertoire {
                     .iter()
                     .filter_map(|mood| mood.parse().ok())
                     .collect(),
+                props: false,
             })
             .collect(),
         traits: traits.unwrap_or_default(),
+        wake_seconds: 0.0,
     }
 }
 
@@ -348,7 +356,7 @@ pub fn check_poses(label: &str, poses: &[Pose], parts: &[&str], problems: &mut V
     }
 }
 
-fn check_shift(
+pub(crate) fn check_shift(
     label: &str,
     shift: &Shift,
     turn: f64,

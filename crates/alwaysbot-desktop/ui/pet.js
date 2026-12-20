@@ -1032,6 +1032,10 @@
       // Not in its sleep, where nothing is going on.
       const state = view.act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(bot?.mood, bot?.talking);
       if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
+      // A pack's sleep scene (props.toml): into its locker or tent as it
+      // falls asleep, back out as it wakes. Roaming keeps it still while
+      // it comes out.
+      if (spec) window.AlwaysBotCharacter.sleepScene(pet, spec, view.act === "sleep", view.facing === "left");
     }
     extra.textContent = EXTRAS[mood] ?? "";
   }

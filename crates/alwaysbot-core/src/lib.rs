@@ -58,6 +58,7 @@ pub mod presence;
 pub mod private;
 pub mod program;
 pub mod prompt;
+pub mod props;
 pub mod reach;
 pub mod readable;
 pub mod reminders;

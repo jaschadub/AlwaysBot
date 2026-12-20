@@ -247,7 +247,7 @@ fn sha_ok(text: &str) -> bool {
 /// Pack files newer than the index format, which travel in `extras.json`
 /// so released AlwaysBots still read `index.json`.
 fn later_file(name: &str) -> bool {
-    name == crate::lines::LINES || name == crate::sheet_style::SHEET
+    name == crate::lines::LINES || name == crate::sheet_style::SHEET || name == crate::props::PROPS
 }
 
 fn file_name_ok(name: &str) -> bool {
@@ -256,6 +256,7 @@ fn file_name_ok(name: &str) -> bool {
         || name == crate::states::STATES
         || name == crate::lines::LINES
         || name == crate::sheet_style::SHEET
+        || name == crate::props::PROPS
         || character::picture_name_ok(name)
 }
 
@@ -354,7 +355,10 @@ impl Index {
                 // Only files this AlwaysBot expects there, checked like the
                 // index's own; anything else is left out.
                 for file in &more.files {
-                    let fits = later_file(&file.name)
+                    // Pictures here are those only a pack's props show,
+                    // which versions from before props would refuse as
+                    // unused; `verify` still wants every one used.
+                    let fits = (later_file(&file.name) || character::picture_name_ok(&file.name))
                         && file.bytes <= MAX_FILE_BYTES
                         && sha_ok(&file.sha256)
                         && !entry.files.iter().any(|known| known.name == file.name);
@@ -642,12 +646,13 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
-            "files the manifest does not use: {} (only {}, {}, {}, {}, README, LICENSE and {PREVIEW} may sit beside it)",
+            "files the manifest does not use: {} (only {}, {}, {}, {}, {}, the pictures it names, README, LICENSE and {PREVIEW} may sit beside it)",
             unused.join(", "),
             crate::moves::MOVES,
             crate::states::STATES,
             crate::lines::LINES,
-            crate::sheet_style::SHEET
+            crate::sheet_style::SHEET,
+            crate::props::PROPS
         ));
     }
     // Only one preview name, so the store's list knows where to look.
@@ -666,8 +671,9 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
         fs::read(folder.join(MANIFEST)).map_err(|error| vec![error.to_string()])?;
     let mut files = vec![file_ref(MANIFEST, &manifest_bytes)];
     let mut more_files = Vec::new();
+    let prop_only = pack.prop_only_pictures();
     for (name, bytes) in pack.pictures() {
-        if later_file(name) {
+        if later_file(name) || prop_only.contains(&name.as_str()) {
             more_files.push(file_ref(name, bytes));
         } else {
             files.push(file_ref(name, bytes));
@@ -1034,6 +1040,51 @@ mod tests {
             .verify(&download(store.path(), entry))
             .expect("verified");
         assert_eq!(pack.sheet_style(), Some("parchment"));
+    }
+
+    /// Props are newer still: `props.toml` and the pictures only props
+    /// show travel in `extras.json`, so a released AlwaysBot installs the
+    /// pack without them (and finds no unused file), and this one with.
+    #[test]
+    fn props_and_their_pictures_travel_in_extras() {
+        let store = store_with_kitten();
+        let kitten = store.path().join("kitten");
+        fs::write(
+            kitten.join("box.svg"),
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#8fedb9"/></svg>"##,
+        )
+        .expect("picture");
+        fs::write(
+            kitten.join(crate::props::PROPS),
+            "[[props]]\nname = \"box\"\nimage = \"box.svg\"\nx = -20\ny = 10\nwidth = 30\nheight = 30\n\n[[scenes]]\nname = \"box-hop\"\nwhen = \"idle\"\nseconds = 2\nprops = [\"box\"]\n[[scenes.poses]]\nat = 0.5\nparts.box = { move = [-40, 0] }\n",
+        )
+        .expect("props");
+        let index = build_index(store.path()).expect("index");
+        let published = index.to_json();
+        assert!(!published.contains("box.svg"), "{published}");
+        assert!(!published.contains(crate::props::PROPS), "{published}");
+        let extras = index.extras_json();
+        assert!(extras.contains("box.svg") && extras.contains(crate::props::PROPS));
+
+        // As a version from before props sees it: the index alone.
+        let old = Index::parse(published.as_bytes()).expect("parse");
+        let entry = &old.packs[0];
+        let pack = entry
+            .verify(&download(store.path(), entry))
+            .expect("installs without props");
+        assert!(pack.props.scenes.is_empty());
+
+        let mut read = Index::parse(published.as_bytes()).expect("parse");
+        read.apply_extras(extras.as_bytes());
+        let entry = &read.packs[0];
+        let pack = entry
+            .verify(&download(store.path(), entry))
+            .expect("installs with props");
+        assert_eq!(
+            pack.repertoire().get("box-hop").map(|m| m.props),
+            Some(true)
+        );
+        assert_eq!(pack.spec().props.props.len(), 1);
     }
 
     #[test]

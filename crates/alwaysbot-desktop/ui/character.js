@@ -67,11 +67,58 @@
     return `${across.toFixed(2)}px / ${down.toFixed(2)}px`;
   }
 
+  // A prop (alwaysbot_core::props): a picture the character brings into
+  // the scene, placed in the pet's box like a part. Hidden until one of its
+  // scenes shows it.
+  function makeProp(prop) {
+    const element = document.createElement("div");
+    element.className = "prop";
+    element.dataset.prop = prop.name;
+    const style = element.style;
+    style.left = px(prop.x);
+    style.top = px(prop.y);
+    style.width = px(prop.width);
+    style.height = px(prop.height);
+    style.transformOrigin = `${prop.pivot[0]}px ${prop.pivot[1]}px`;
+    const art = document.createElement("div");
+    art.className = "art";
+    art.style.backgroundImage = `url("${prop.image}")`;
+    if (prop.flip) art.classList.add("flip");
+    element.append(art);
+    return element;
+  }
+
+  // The pack's props, in two layers of their own: one behind the body and
+  // one in front of it. They sit beside the rig, not in it, so a scene can
+  // move the character without its props, and they turn with the way the
+  // pet faces as a whole (pet.css).
+  function placeProps(pet, spec, rig) {
+    pet.querySelectorAll(":scope > .props").forEach((layer) => layer.remove());
+    const props = spec.props?.props ?? [];
+    if (!props.length) return;
+    const back = document.createElement("div");
+    back.className = "props back";
+    const front = document.createElement("div");
+    front.className = "props front";
+    for (const layer of [back, front]) layer.setAttribute("aria-hidden", "true");
+    const made = new Map();
+    for (const prop of props) {
+      const element = makeProp(prop);
+      made.set(prop.name, element);
+      const parent = prop.parent ? made.get(prop.parent) : null;
+      if (parent) parent.append(element);
+      else (prop.layer === "back" ? back : front).append(element);
+    }
+    rig.before(back);
+    rig.after(front);
+  }
+
   // Puts the pack's body into `pet` (the #pet element), moving the existing
   // face element into the part that carries it.
   function build(pet, face, spec) {
     pet.querySelector(".rig")?.remove();
     delete pet.dataset.state;
+    delete pet.dataset.sleepScene;
     face.style.removeProperty("--eye");
     const rig = document.createElement("div");
     rig.className = "rig";
@@ -138,6 +185,7 @@
       pet.style.removeProperty("--float-seconds");
     }
     pet.prepend(rig);
+    placeProps(pet, spec, rig);
     // After the body is in place: the fan goes into a hand.
     placeCues(pet, spec, holder);
     placeGear(spec, made);
@@ -481,11 +529,15 @@
   // Plays the move called `name` on the pet built from `spec`; `left` says
   // the pet faces left. Returns the animations, or none when the pack has
   // no such move. Parts outside the mirrored body (the head and what sits
-  // in it) and the body as a whole are turned the other way by hand.
+  // in it) and the body as a whole are turned the other way by hand. An
+  // idle scene with props plays the same way, its props showing meanwhile.
   function play(pet, spec, name, left) {
     stop(pet);
     const found = (spec.moves ?? []).find((m) => m.name === name);
-    if (!found) return [];
+    if (!found) {
+      const scene = (spec.props?.scenes ?? []).find((s) => s.name === name && s.when === "idle");
+      return scene ? playScene(pet, spec, scene, left) : [];
+    }
     const mirrored = left && spec.mirror;
     const timing = { duration: found.seconds * 1000, fill: "none" };
     const running = [];
@@ -506,11 +558,163 @@
     return running;
   }
 
-  // Stops any move under way.
+  // Stops any move under way, and puts away the props of an idle scene.
   function stop(pet) {
     for (const animation of pet.getAnimations({ subtree: true })) {
       if (animation.id === "signature") animation.cancel();
     }
+    showProps(pet, [], "on-move");
+  }
+
+  // ---- Scenes with props (alwaysbot_core::props). The poses are those of
+  // moves, and may also name props. A prop shows only while one of its
+  // scenes plays: `cls` says which kind shows it (on-move for an idle
+  // scene, on-sleep for the sleep scene), so ending one never hides the
+  // other's. A prop shown brings the props inside it along.
+  const propNamed = (pet, name) =>
+    [...pet.querySelectorAll(":scope > .props .prop")].find((e) => e.dataset.prop === name);
+
+  function showProps(pet, names, cls) {
+    for (const element of pet.querySelectorAll(`:scope > .props .prop.${cls}`)) {
+      element.classList.remove(cls);
+    }
+    for (const name of names) {
+      const element = propNamed(pet, name);
+      if (!element) continue;
+      element.classList.add(cls);
+      for (const inner of element.querySelectorAll(".prop")) inner.classList.add(cls);
+    }
+  }
+
+  // The props that come and go: those shown whose parent is not shown too.
+  function outerProps(pet, names) {
+    return names
+      .map((name) => propNamed(pet, name))
+      .filter((element) => element && !names.includes(element.parentElement?.dataset.prop));
+  }
+
+  // Animations for a scene's poses: the body and the pack's parts as in a
+  // move, the props in their own layer, which pet.css already mirrors.
+  function sceneAnimations(pet, spec, poses, left, timing) {
+    const mirrored = left && spec.mirror;
+    const running = [];
+    const rig = pet.querySelector(".rig");
+    if (rig && poses.some((pose) => pose.body)) {
+      running.push(rig.animate(keyframes(poses, (pose) => pose.body, mirrored ? -1 : 1), timing));
+    }
+    const named = new Set(poses.flatMap((pose) => Object.keys(pose.parts ?? {})));
+    for (const name of named) {
+      const prop = propNamed(pet, name);
+      const element = prop ?? partNamed(pet, name);
+      if (!element) continue;
+      const flip = !prop && mirrored && !element.closest(".body") ? -1 : 1;
+      running.push(element.animate(keyframes(poses, (pose) => pose.parts?.[name], flip), timing));
+    }
+    return running;
+  }
+
+  // How long props take to fade in or out, as a share of `seconds`.
+  function fadeShare(seconds) {
+    return Math.min(0.2, 0.15 / Math.max(seconds, 0.3));
+  }
+
+  // An idle scene: the props show, fade in, play their part and fade out
+  // again; the scene ends at rest, like a move.
+  function playScene(pet, spec, scene, left) {
+    const timing = { duration: scene.seconds * 1000, fill: "none" };
+    showProps(pet, scene.props, "on-move");
+    const running = sceneAnimations(pet, spec, scene.poses, left, timing);
+    const fade = fadeShare(scene.seconds);
+    for (const element of outerProps(pet, scene.props)) {
+      running.push(
+        element.animate(
+          [
+            { opacity: 0, offset: 0 },
+            { opacity: 1, offset: fade },
+            { opacity: 1, offset: 1 - fade },
+            { opacity: 0, offset: 1 },
+          ],
+          timing,
+        ),
+      );
+    }
+    for (const animation of running) animation.id = "signature";
+    // A move started meanwhile cancels these (stop), so a finish means the
+    // scene ran to its end.
+    running[0]?.addEventListener("finish", () => showProps(pet, [], "on-move"));
+    return running;
+  }
+
+  // The sleep scene: while `asleep`, the props come in and the poses play
+  // once and hold, then the scene's sleeping loop takes over the parts and
+  // props it names; once awake, the
+  // same animations run backward from wherever they are and the props go.
+  // Returns the animations started, if any.
+  function sleepScene(pet, spec, asleep, left) {
+    const scene = (spec?.props?.scenes ?? []).find((s) => s.when === "sleep");
+    if (!scene) return [];
+    const now = pet.dataset.sleepScene ?? "";
+    const ours = (id) => pet.getAnimations({ subtree: true }).filter((a) => a.id === id);
+    if (asleep && now !== "in") {
+      for (const animation of [...ours("sleep"), ...ours("sleep-loop")]) animation.cancel();
+      stop(pet);
+      pet.dataset.sleepScene = "in";
+      showProps(pet, scene.props, "on-sleep");
+      const timing = { duration: scene.seconds * 1000, fill: "both" };
+      const running = sceneAnimations(pet, spec, scene.poses, left, timing);
+      const fade = fadeShare(scene.seconds);
+      for (const element of outerProps(pet, scene.props)) {
+        running.push(
+          element.animate(
+            [
+              { opacity: 0, offset: 0 },
+              { opacity: 1, offset: fade },
+              { opacity: 1, offset: 1 },
+            ],
+            timing,
+          ),
+        );
+      }
+      for (const animation of running) animation.id = "sleep";
+      const loop = scene.sleeping;
+      if (loop?.poses?.length) {
+        Promise.all(running.map((a) => a.finished))
+          .then(() => {
+            if (pet.dataset.sleepScene !== "in") return;
+            const looping = sceneAnimations(pet, spec, loop.poses, left, {
+              duration: loop.seconds * 1000,
+              iterations: Infinity,
+            });
+            for (const animation of looping) animation.id = "sleep-loop";
+          })
+          .catch(() => {});
+      }
+      return running;
+    }
+    if (!asleep && now === "in") {
+      pet.dataset.sleepScene = "out";
+      for (const animation of ours("sleep-loop")) animation.cancel();
+      const running = ours("sleep");
+      const rate = -(scene.seconds / Math.max(scene.wake_seconds || scene.seconds, 0.1));
+      for (const animation of running) {
+        animation.playbackRate = rate;
+        animation.play();
+      }
+      Promise.all(running.map((a) => a.finished))
+        .then(() => {
+          if (pet.dataset.sleepScene !== "out") return;
+          for (const animation of ours("sleep")) animation.cancel();
+          showProps(pet, [], "on-sleep");
+          delete pet.dataset.sleepScene;
+        })
+        .catch(() => {});
+      if (!running.length) {
+        showProps(pet, [], "on-sleep");
+        delete pet.dataset.sleepScene;
+      }
+      return running;
+    }
+    return [];
   }
 
   const partNamed = (pet, name) =>
@@ -573,5 +777,5 @@
     return animatePoses(pet, look.poses, 1, timing, "state");
   }
 
-  window.AlwaysBotCharacter = { build, moodFor, play, stop, stateFor, showState, wear };
+  window.AlwaysBotCharacter = { build, moodFor, play, sleepScene, stop, stateFor, showState, wear };
 })();

@@ -28,6 +28,7 @@ use serde::{Deserialize, Serialize};
 use crate::lines::{self, LinesFile, LINES};
 use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
+use crate::props::{self, PropsFile, PropsSpec, PROPS};
 use crate::roam::Size;
 use crate::sheet_style::{self, SheetFile, SHEET};
 use crate::states::{self, StatesFile, StatesSpec, STATES};
@@ -270,6 +271,9 @@ pub struct Pack {
     pub lines: LinesFile,
     /// How its Info Sheet looks, from `sheet.toml`; none without one.
     pub sheet: SheetFile,
+    /// Its props and the scenes it plays with them, from `props.toml`;
+    /// none without one.
+    pub props: PropsFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -302,6 +306,8 @@ pub struct Spec {
     pub traits: Traits,
     /// Its looks while listening, speaking and working, and floating.
     pub states: StatesSpec,
+    /// Its props and scenes.
+    pub props: PropsSpec,
     /// How much bigger than the sizes above the page draws the pet: 1 as
     /// the pack is, more or less for the user's pet size. Every size and
     /// place above stays in the pack's own units.
@@ -429,6 +435,50 @@ impl Pack {
                 Err(error) => problems.push(format!("{STATES}: {error}")),
             }
         }
+        let mut own_props = PropsFile::default();
+        if let Some(bytes) = files.get(PROPS) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<PropsFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let parts: Vec<&str> = manifest.parts.iter().map(|p| p.name.as_str()).collect();
+                    let moves: Vec<&str> =
+                        own_moves.moves.iter().map(|m| m.name.as_str()).collect();
+                    let fit = props::Fit {
+                        width: manifest.width,
+                        height: manifest.height,
+                        parts: &parts,
+                        moves: &moves,
+                    };
+                    props::check_file(&parsed, &fit, &mut problems);
+                    let named: BTreeSet<&str> = manifest
+                        .parts
+                        .iter()
+                        .filter_map(|p| p.image.as_deref())
+                        .collect();
+                    for image in parsed.pictures() {
+                        // A picture a part uses too is counted with the parts.
+                        if named.contains(image) || !picture_name_ok(image) {
+                            continue;
+                        }
+                        match files.get(image) {
+                            None => {
+                                problems.push(format!("{PROPS}: the picture {image} is missing"))
+                            }
+                            Some(bytes) => {
+                                total += bytes.len() as u64;
+                                check_picture(image, bytes, &mut problems);
+                            }
+                        }
+                    }
+                    own_props = parsed;
+                }
+                Err(error) => problems.push(format!("{PROPS}: {error}")),
+            }
+        }
         for part in &manifest.parts {
             let Some(image) = &part.image else { continue };
             match files.get(image) {
@@ -459,6 +509,7 @@ impl Pack {
                 states: own_states,
                 lines: own_lines,
                 sheet: own_sheet,
+                props: own_props,
                 files,
             })
         } else {
@@ -500,7 +551,7 @@ impl Pack {
             }
         }
         // The pack's own moves and state looks, if it has any.
-        for extra in [MOVES, STATES, LINES, SHEET] {
+        for extra in [MOVES, STATES, LINES, SHEET, PROPS] {
             if fs::symlink_metadata(folder.join(extra)).is_ok() {
                 match read_small(&folder.join(extra), extra) {
                     Ok(bytes) => {
@@ -508,6 +559,26 @@ impl Pack {
                     }
                     Err(Problems(found)) => problems.extend(found),
                 }
+            }
+        }
+        // The pictures its props show, once its props can be read.
+        let props = files
+            .get(PROPS)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| toml::from_str::<PropsFile>(text).ok());
+        for name in props.iter().flat_map(|file| file.pictures()) {
+            if !picture_name_ok(name) || files.contains_key(name) {
+                continue;
+            }
+            // A missing picture is reported by `parse`.
+            if fs::symlink_metadata(folder.join(name)).is_err() {
+                continue;
+            }
+            match read_small(&folder.join(name), name) {
+                Ok(bytes) => {
+                    files.insert(name.to_string(), bytes);
+                }
+                Err(Problems(found)) => problems.extend(found),
             }
         }
         match Self::parse(&id, &text, files, false) {
@@ -561,6 +632,7 @@ impl Pack {
                 || name == STATES
                 || name == LINES
                 || name == SHEET
+                || name == PROPS
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -677,6 +749,14 @@ impl Pack {
             moves: moves::specs(&self.moves.moves),
             traits: self.moves.traits.unwrap_or_default(),
             states: self.states.spec(&fills),
+            props: self.props.spec(|name| {
+                let bytes = self.files.get(name)?;
+                Some(format!(
+                    "data:{};base64,{}",
+                    media_type(name),
+                    base64(bytes)
+                ))
+            }),
             scale: 1.0,
         }
     }
@@ -689,7 +769,30 @@ impl Pack {
 
     /// What the pet's roaming needs: its moves and traits.
     pub fn repertoire(&self) -> Repertoire {
-        moves::repertoire(&self.moves.moves, self.moves.traits)
+        let mut repertoire = moves::repertoire(&self.moves.moves, self.moves.traits);
+        repertoire.moves.extend(self.props.signatures());
+        repertoire.wake_seconds = self
+            .props
+            .sleep_scene()
+            .map_or(0.0, props::Scene::wake_seconds);
+        repertoire
+    }
+
+    /// Pictures only its props use. Versions of AlwaysBot from before props
+    /// would count them as files the pack does not use, so the store sends
+    /// them apart from the rest (see [`crate::store`]).
+    pub fn prop_only_pictures(&self) -> Vec<&str> {
+        let named: BTreeSet<&str> = self
+            .manifest
+            .parts
+            .iter()
+            .filter_map(|p| p.image.as_deref())
+            .collect();
+        self.props
+            .pictures()
+            .into_iter()
+            .filter(|name| !named.contains(name) && self.files.contains_key(*name))
+            .collect()
     }
 }
 

@@ -108,6 +108,17 @@ pub fn check(folder: &Path) -> bool {
                 let names: Vec<_> = pack.moves.moves.iter().map(|m| m.name.as_str()).collect();
                 println!("Its own moves: {}.", names.join(", "));
             }
+            for scene in &pack.props.scenes {
+                let when = match scene.when {
+                    alwaysbot_core::props::When::Sleep => "as it goes to sleep",
+                    alwaysbot_core::props::When::Idle => "now and then while you are away",
+                };
+                println!(
+                    "Scene \"{}\" with {}, {when}.",
+                    scene.name,
+                    scene.props.join(", ")
+                );
+            }
             let looks: Vec<_> = pack.states.looks().map(|(name, _)| name).collect();
             if !looks.is_empty() {
                 println!("Its own looks while {}.", looks.join(", "));

@@ -255,6 +255,36 @@ body.pet-page {
   }
 }
 
+/* A pack's props (props.toml): pictures a scene brings in, in a layer
+   behind the body and one in front of it (character.js placeProps). They
+   show only while a scene shows them, and turn with the way the pet faces
+   as a whole, so a scene played facing left is the mirror image. */
+:is(#pet, #visitor) > .props {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+:is(#pet, #visitor).left:not(.no-mirror) > .props {
+  scale: -1 1;
+}
+:is(#pet, #visitor) .prop {
+  position: absolute;
+  display: none;
+}
+:is(#pet, #visitor) .prop:is(.on-move, .on-sleep) {
+  display: block;
+}
+:is(#pet, #visitor) .prop > .art {
+  position: absolute;
+  inset: 0;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+}
+:is(#pet, #visitor) .prop > .art.flip {
+  transform: scaleX(-1);
+}
+
 /* A part: placed, sized and colored by its pack. */
 :is(#pet, #visitor) .part {
   position: absolute;
