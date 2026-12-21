@@ -821,36 +821,19 @@ mod tests {
     /// A stand-in for Claude Code: logs each run's arguments, lists the
     /// sessions in `agents.json`, says a conversation is gone while a file
     /// `gone` exists and refuses the newer options while `old` exists.
-    #[cfg(unix)]
     struct FakeClaude {
         dir: tempfile::TempDir,
         brain: CliAgentBrain,
     }
 
-    #[cfg(unix)]
     impl FakeClaude {
         fn new() -> Self {
-            use std::os::unix::fs::PermissionsExt;
             let dir = tempfile::tempdir().unwrap();
-            let d = dir.path().display();
-            let script = format!(
-                r#"#!/bin/sh
-if [ "$1" = agents ]; then cat "{d}/agents.json" 2>/dev/null || echo '[]'; exit 0; fi
-printf '%s\n<<END>>\n' "$*" >> "{d}/log"
-case "$*" in *--resume*) if [ -e "{d}/gone" ]; then
-  echo '{{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found"],"startup_failure_reason":"resume_target_not_found"}}'; exit 1; fi;; esac
-case "$*" in *--system-prompt-snapshot*) if [ -e "{d}/old" ]; then
-  echo "error: unknown option '--system-prompt-snapshot'" >&2; exit 1; fi;; esac
-echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
-"#
-            );
-            let program = dir.path().join("claude");
-            std::fs::write(&program, script).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
             let work = dir.path().join("work");
             std::fs::create_dir(&work).unwrap();
             let mut config = CliAgentConfig::claude_code();
-            config.command[0] = program.display().to_string();
+            config.command[0] = program().into();
+            config.command.insert(1, "claude".into());
             config.folder = Some(work);
             config.keep_session = true;
             let paths = Paths {
@@ -862,7 +845,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         }
 
         fn touch(&self, name: &str, text: &str) {
-            std::fs::write(self.dir.path().join(name), text).unwrap();
+            std::fs::write(self.dir.path().join("work").join(name), text).unwrap();
         }
 
         fn kept(&self) -> Option<String> {
@@ -874,7 +857,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
 
         /// The arguments of every run so far, one text each.
         fn runs(&self) -> Vec<String> {
-            std::fs::read_to_string(self.dir.path().join("log"))
+            std::fs::read_to_string(self.dir.path().join("work/log"))
                 .unwrap_or_default()
                 .split("\n<<END>>\n")
                 .filter(|run| !run.is_empty())
@@ -888,7 +871,6 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         }
     }
 
-    #[cfg(unix)]
     fn conversation() -> BrainRequest {
         BrainRequest {
             history: vec![alwaysbot_core::memory::Turn {
@@ -901,7 +883,6 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         }
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_kept_conversation_starts_once_and_continues() {
         let fake = FakeClaude::new();
@@ -923,7 +904,6 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert_eq!(fake.kept(), Some(id));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn an_open_conversation_is_answered_on_a_copy() {
         let fake = FakeClaude::new();
@@ -943,7 +923,6 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert_eq!(fake.kept(), Some(id));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn a_deleted_conversation_is_started_again() {
         let fake = FakeClaude::new();
@@ -959,7 +938,6 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert!(runs[2].contains("earlier words"));
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn an_older_claude_code_is_asked_without_the_new_options() {
         let fake = FakeClaude::new();
@@ -973,7 +951,6 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}'
         assert!(fake.kept().is_some());
     }
 
-    #[cfg(unix)]
     #[tokio::test]
     async fn housekeeping_stays_out_of_the_kept_conversation() {
         let fake = FakeClaude::new();
