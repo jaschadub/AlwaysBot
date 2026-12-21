@@ -327,14 +327,22 @@
     byId("piper_missing_tail").textContent = ", then open the settings again." +
       (setup.system_voice ? ` Until then the bot speaks with ${setup.system_voice}.` : "");
     byId("teach_wake_row").hidden = false;
-    byId("try_wake").hidden = !setup.wake_saved;
-    byId("teach_wake").textContent = setup.wake_saved
+    // A wake word taught for an old name: offered as a new one to teach,
+    // since the saved one listens for the old name.
+    const renamed = Boolean(setup.wake_taught_as);
+    byId("try_wake").hidden = !setup.wake_saved || renamed;
+    byId("teach_wake").textContent = setup.wake_saved && !renamed
       ? `Teach “${setup.wake_phrase}” again`
       : `Teach it “${setup.wake_phrase}”`;
-    byId("teach_wake_hint").textContent = setup.wake_saved
-      ? "A wake word is saved. Teach it again after renaming the bot or if it often misses you."
-      : `Say “${setup.wake_phrase}” five times, the way you normally would, and the bot ` +
-        "wakes to your voice without a button.";
+    const hint = byId("teach_wake_hint");
+    hint.classList.toggle("bad", renamed);
+    hint.textContent = renamed
+      ? `The saved wake word is “${setup.wake_taught_as}”, from before the bot was renamed. ` +
+        `Teach it “${setup.wake_phrase}” so it wakes to its new name.`
+      : setup.wake_saved
+        ? "A wake word is saved. Teach it again if it often misses you."
+        : `Say “${setup.wake_phrase}” five times, the way you normally would, and the bot ` +
+          "wakes to your voice without a button.";
   }
 
   async function refreshVoice() {
@@ -1526,6 +1534,9 @@
     }
     showValues(values);
     loaded = page.settings;
+    // A new name is a new wake phrase: the Voice tab's teach button and
+    // its hint say the new one. Not while it is being taught.
+    if (!wake.running) showVoiceSetup(page.voice_setup);
   }
 
   // The desktop turned light or dark: show the window's choice in the new

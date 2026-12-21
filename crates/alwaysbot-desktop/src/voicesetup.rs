@@ -32,6 +32,10 @@ pub struct VoiceSetup {
     pub wake_phrase: String,
     /// Whether a wake word is saved.
     pub wake_saved: bool,
+    /// The phrase the saved wake word was taught as, when it is not the
+    /// wake phrase any more because the bot was renamed (taught as "hey
+    /// buddy", now "hey nova"). `None` when it fits or nothing is saved.
+    pub wake_taught_as: Option<String>,
 }
 
 impl VoiceSetup {
@@ -48,8 +52,17 @@ impl VoiceSetup {
                 .map(alwaysbot_audio::SystemVoice::name),
             wake_phrase: config.bot.wake_phrase(),
             wake_saved: paths.wake_model(config).exists(),
+            wake_taught_as: wake_taught_as(paths, config),
         }
     }
+}
+
+/// The phrase the saved wake word was taught as, when it no longer fits
+/// the bot's wake phrase.
+pub fn wake_taught_as(paths: &Paths, config: &Config) -> Option<String> {
+    let wake_phrase = config.bot.wake_phrase();
+    alwaysbot_audio::wake::taught_phrase(&paths.wake_model(config))
+        .filter(|taught| !alwaysbot_audio::wake::fits_phrase(taught, &wake_phrase))
 }
 
 /// Why a download is not started: a Piper voice is no use without the
@@ -118,6 +131,33 @@ mod tests {
         std::fs::create_dir_all(dir.path().join("models")).unwrap();
         std::fs::write(paths.stt_model(&config), b"x").unwrap();
         assert_eq!(VoiceSetup::read(&paths, &config).hearing_mb, 0);
+    }
+
+    #[test]
+    fn renaming_the_bot_asks_for_the_wake_word_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        assert_eq!(VoiceSetup::read(&paths, &config).wake_taught_as, None);
+        let takes: Vec<Vec<f32>> = (0..5)
+            .map(|take| {
+                (0..12_000)
+                    .map(|i| (i as f32 * (0.05 + take as f32 * 0.002)).sin() * 0.3)
+                    .collect()
+            })
+            .collect();
+        let phrase = config.bot.wake_phrase();
+        alwaysbot_audio::wake::train(&phrase, &takes, &paths.wake_model(&config)).unwrap();
+        let setup = VoiceSetup::read(&paths, &config);
+        assert!(setup.wake_saved);
+        assert_eq!(setup.wake_taught_as, None);
+
+        config.bot.name = "Nova".to_string();
+        let setup = VoiceSetup::read(&paths, &config);
+        assert_eq!(setup.wake_phrase, "hey nova");
+        assert_eq!(setup.wake_taught_as.as_deref(), Some("hey buddy"));
     }
 
     #[test]

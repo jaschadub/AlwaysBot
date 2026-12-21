@@ -1078,11 +1078,20 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     }
     let speaks = check_speech(&mut report, paths, config);
     if readiness.wake.is_ok() {
+        let model = paths.wake_model(config);
+        let renamed = alwaysbot_audio::wake::taught_phrase(&model)
+            .filter(|old| !alwaysbot_audio::wake::fits_phrase(old, &config.bot.wake_phrase()));
         report.ok(&format!(
             "hands-free: wake word for \"{}\"",
-            config.bot.wake_phrase()
+            renamed.clone().unwrap_or_else(|| config.bot.wake_phrase())
         ));
-        let model = paths.wake_model(config);
+        if let Some(old) = renamed {
+            report.note(&format!(
+                "the wake word was taught as \"{old}\", before the bot was renamed, so \"{old}\" \
+                 still wakes it; teach \"{}\" in Settings, Voice, or run `alwaysbot wake train`",
+                config.bot.wake_phrase()
+            ));
+        }
         if alwaysbot_audio::wake::is_older(&model)
             && !alwaysbot_audio::wake::takes_dir(&model).exists()
         {

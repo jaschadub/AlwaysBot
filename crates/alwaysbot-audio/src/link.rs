@@ -603,6 +603,18 @@ impl VoiceLink {
             config,
         );
         link.talk_over_ok = talk_over;
+        // A wake word taught before the bot was renamed still listens for
+        // the old name, so the name check looks for that one too, and
+        // saying the old name keeps waking the bot until the new one is
+        // taught. Without this neither name would wake it.
+        if hands_free {
+            if let Some(taught) = crate::wake::taught_phrase(&paths.wake_model(config))
+                .filter(|taught| !crate::wake::fits_phrase(taught, &config.bot.wake_phrase()))
+            {
+                link.wake_phrase = taught;
+                link.bot_name = String::new();
+            }
+        }
         if let Some(why) = lost {
             link.voice_news
                 .push(VoiceNews::Lost(lost_voice_text(&why, &voice.server)));
@@ -1126,6 +1138,13 @@ impl VoiceLink {
         self.core
             .set_quick_pause(on.then_some(crate::core::QUICK_PAUSE_SECONDS));
         self.quick_finish = on && quick_finish;
+    }
+
+    /// What wakes the bot hands-free: the configured wake phrase, or the
+    /// phrase the saved wake word was taught as when the bot was renamed
+    /// since.
+    pub fn wake_phrase(&self) -> &str {
+        &self.wake_phrase
     }
 
     /// Recognizes the wake word's audio on its own thread and tells the

@@ -357,6 +357,28 @@ fn load_takes(model: &Path) -> Vec<Vec<f32>> {
         .collect()
 }
 
+/// The phrase a saved wake word was taught as, such as "hey buddy". After
+/// the bot is renamed it no longer matches the configured wake phrase, and
+/// the wake word must be taught again for the new name.
+pub fn taught_phrase(model: &Path) -> Option<String> {
+    model
+        .to_str()
+        .and_then(|p| WakewordRef::load_from_file(p).ok())
+        .map(|w| w.name)
+}
+
+/// Whether a wake word taught as `taught` still fits `wake_phrase`.
+/// Spelling, case and spaces do not count: "Hey  Nova!" fits "hey nova".
+pub fn fits_phrase(taught: &str, wake_phrase: &str) -> bool {
+    let plain = |text: &str| {
+        text.split(|c: char| !c.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>()
+    };
+    plain(taught) == plain(wake_phrase)
+}
+
 /// Whether the saved wake word was built with the engine's older features.
 /// It still works; [`upgrade`] rebuilds it when its recordings were kept,
 /// and otherwise teaching it again gives the better features.
@@ -570,6 +592,7 @@ mod tests {
             .unwrap()
             .name;
         assert_eq!(name, "hey pixel");
+        assert_eq!(taught_phrase(&model).as_deref(), Some("hey pixel"));
 
         // Without kept recordings it stays as it is and keeps working.
         train_with("hey pixel", &recordings, &model, false).unwrap();
@@ -585,5 +608,13 @@ mod tests {
         assert!(train("x", &[word(0.0), word(1.0)], &path).is_err());
         assert!(!path.exists());
         assert!(RustpotterWake::load(Path::new("/no/such/wake.rpw"), 0.5).is_err());
+    }
+
+    #[test]
+    fn a_renamed_bot_no_longer_fits_its_wake_word() {
+        assert!(fits_phrase("hey buddy", "hey buddy"));
+        assert!(fits_phrase("Hey  Buddy!", "hey buddy"));
+        assert!(!fits_phrase("hey buddy", "hey nova"));
+        assert_eq!(taught_phrase(Path::new("/no/such/wake.rpw")), None);
     }
 }
