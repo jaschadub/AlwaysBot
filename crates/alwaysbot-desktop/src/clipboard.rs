@@ -272,15 +272,18 @@ async fn write_to(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_program::program;
 
     #[tokio::test]
     async fn output_is_capped_and_slow_programs_are_given_up() {
-        let ran = run("printf", &["hello world"], 5, WAIT).await.unwrap();
+        let ran = run(program(), &["print", "hello world"], 5, WAIT)
+            .await
+            .unwrap();
         assert_eq!(ran.out, b"hello");
         assert!(ran.ok);
-        let ran = run("printf", &["hi"], 64, WAIT).await.unwrap();
+        let ran = run(program(), &["print", "hi"], 64, WAIT).await.unwrap();
         assert_eq!(ran.out, b"hi");
-        let slow = run("sleep", &["5"], 64, Duration::from_millis(200)).await;
+        let slow = run(program(), &["sleep"], 64, Duration::from_millis(200)).await;
         assert!(slow.err().unwrap().contains("too long"));
         let missing = run("no-such-program-here", &[], 64, WAIT).await;
         assert!(missing.err().unwrap().contains("not installed"));
@@ -290,10 +293,9 @@ mod tests {
     async fn text_goes_to_the_program_on_its_input() {
         let folder = tempfile::tempdir().unwrap();
         let out = folder.path().join("out");
-        let script = format!("cat > '{}'", out.display());
         write_to(
-            "sh",
-            &["-c", &script],
+            program(),
+            &["copy", out.to_str().unwrap()],
             "fn main() {}\n  $HOME `x`".as_bytes(),
             WAIT,
         )
@@ -303,7 +305,7 @@ mod tests {
             std::fs::read_to_string(&out).unwrap(),
             "fn main() {}\n  $HOME `x`"
         );
-        assert!(write_to("false", &[], b"x", WAIT).await.is_err());
+        assert!(write_to(program(), &["fail"], b"x", WAIT).await.is_err());
         let missing = write_to("no-such-program-here", &[], b"x", WAIT).await;
         assert!(missing.err().unwrap().contains("not installed"));
     }

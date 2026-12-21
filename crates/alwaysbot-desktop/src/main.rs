@@ -5,6 +5,10 @@
 // started from a terminal.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(test)]
+#[path = "../../test-support/program.rs"]
+mod test_program;
+
 mod agenda;
 mod brief;
 mod clipboard;

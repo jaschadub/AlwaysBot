@@ -10,6 +10,10 @@
 //!   Cursor, opencode).
 
 pub mod addressed;
+#[cfg(test)]
+#[path = "../../test-support/program.rs"]
+mod test_program;
+
 mod agent_stream;
 pub mod approvals;
 pub mod brief;
