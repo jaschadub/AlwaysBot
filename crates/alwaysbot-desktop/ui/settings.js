@@ -1006,6 +1006,7 @@
     addChoices(byId("second_voice"), page.choices.second_voices);
     addChoices(byId("permissions"), page.choices.permissions);
     fillCharacters(page.choices);
+    byId("autostart_box").hidden = !page.choices.autostart_supported;
     byId("tools_box").hidden = page.choices.permissions.length === 0;
     fillSizes(page.choices.pet_sizes);
     byId("voice_hint").textContent = page.choices.voices_from_server

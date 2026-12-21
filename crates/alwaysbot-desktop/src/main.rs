@@ -990,8 +990,10 @@ fn character_chosen(app: &AppHandle) {
     });
 }
 
+// Creating a WebView2 window from a synchronous command can deadlock
+// the Windows UI thread. Keep both window-opening commands async.
 #[tauri::command]
-fn open_settings(app: AppHandle) -> Result<(), String> {
+async fn open_settings(app: AppHandle) -> Result<(), String> {
     show_settings(&app).map_err(|e| e.to_string())
 }
 
@@ -1001,12 +1003,19 @@ fn show_settings(app: &AppHandle) -> tauri::Result<()> {
         return window.set_focus();
     }
     let window =
-        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()))
-            .title("AlwaysBot settings")
-            .theme(frame_theme(app))
-            .inner_size(480.0, 700.0)
-            .min_inner_size(380.0, 420.0)
-            .build()?;
+        WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("settings.html".into()));
+    // Keep the floating face and its chat from covering the form.
+    #[cfg(windows)]
+    let window = match main_window(app) {
+        Some(face) => window.owner(&face)?,
+        None => window,
+    };
+    let window = window
+        .title("AlwaysBot settings")
+        .theme(frame_theme(app))
+        .inner_size(480.0, 700.0)
+        .min_inner_size(380.0, 420.0)
+        .build()?;
     // Closing with changes not saved asks first, in the window, instead of
     // dropping them without a word.
     let handle = app.clone();
@@ -1118,7 +1127,7 @@ fn setup_finish(app: AppHandle, choice: setup::SetupChoice) -> Result<(), String
 }
 
 #[tauri::command]
-fn open_setup(app: AppHandle) -> Result<(), String> {
+async fn open_setup(app: AppHandle) -> Result<(), String> {
     show_setup(&app).map_err(|e| e.to_string())
 }
 
@@ -1128,6 +1137,11 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         return window.set_focus();
     }
     let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()));
+    #[cfg(windows)]
+    let window = match main_window(app) {
+        Some(face) => window.owner(&face)?,
+        None => window,
+    };
     // Opened again later (tray, Change who answers), it is no welcome.
     let window = if app.state::<FirstRun>().0 {
         window.title("Welcome to AlwaysBot")

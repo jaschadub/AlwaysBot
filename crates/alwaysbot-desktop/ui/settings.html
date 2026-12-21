@@ -42,12 +42,14 @@
             it says the whole answer and it stays in the chat.
           </p>
 
-          <label class="check"><input id="autostart" type="checkbox" /> Start at login</label>
-          <p class="hint">
-            Starts AlwaysBot when you log in: an entry in <code>~/.config/autostart</code> on GNOME,
-            KDE Plasma, Xfce and most others, or one marked line in <code>hyprland.conf</code> or the
-            Sway config on those. Turning it off takes the line out again.
-          </p>
+          <div id="autostart_box" hidden>
+            <label class="check"><input id="autostart" type="checkbox" /> Start at login</label>
+            <p class="hint">
+              Starts AlwaysBot when you log in: an entry in <code>~/.config/autostart</code> on GNOME,
+              KDE Plasma, Xfce and most others, or one marked line in <code>hyprland.conf</code> or the
+              Sway config on those. Turning it off takes the line out again.
+            </p>
+          </div>
         </fieldset>
         <fieldset id="brief_box">
           <legend>Morning brief</legend>
