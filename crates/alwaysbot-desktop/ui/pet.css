@@ -1845,13 +1845,19 @@ body.pet-page {
   stroke: rgb(0 0 0 / 30%);
   stroke-width: 1;
 }
+/* Each line is a tan cord on a dark edge, like the rope, so it shows
+   over a white window as well as a dark one, whatever the app's theme. */
+#chute .shade,
 #chute .cord {
-  stroke: rgb(235 235 235 / 75%);
-  stroke-width: 1.2;
   stroke-linecap: round;
 }
-:root[data-theme="light"] #chute .cord {
-  stroke: rgb(40 40 40 / 75%);
+#chute .shade {
+  stroke: rgb(0 0 0 / 55%);
+  stroke-width: 3;
+}
+#chute .cord {
+  stroke: #d9b26f;
+  stroke-width: 1.5;
 }
 /* Folded away once the pet is down. */
 #chute.folding .canopy {

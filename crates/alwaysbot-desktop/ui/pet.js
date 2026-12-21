@@ -371,11 +371,12 @@
     };
     for (const [name, d] of Object.entries(parts)) chute.querySelector(`.${name}`).setAttribute("d", d);
     for (const [side, end] of [["left", left], ["right", right]]) {
-      const cord = chute.querySelector(`.cord.${side}`);
-      cord.setAttribute("x1", end);
-      cord.setAttribute("y1", y);
-      cord.setAttribute("x2", open.harness_x);
-      cord.setAttribute("y2", open.harness_y);
+      for (const line of chute.querySelectorAll(`.${side}`)) {
+        line.setAttribute("x1", end);
+        line.setAttribute("y1", y);
+        line.setAttribute("x2", open.harness_x);
+        line.setAttribute("y2", open.harness_y);
+      }
     }
     // The canopy tips the other way from the pet, a little, about its
     // middle; the lines stay on the pet.
