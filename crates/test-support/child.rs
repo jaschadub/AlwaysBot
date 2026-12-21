@@ -1,9 +1,14 @@
 //! Stand-in for external programs used by the brain and desktop tests.
-use std::{env, io, process, thread, time::Duration};
+use std::{env, fs, io, io::Write, path::Path, process, thread, time::Duration};
 
 fn main() {
     let mut args = env::args().skip(1);
     match args.next().unwrap().as_str() {
+        "agents" => print!(
+            "{}",
+            fs::read_to_string("agents.json").unwrap_or_else(|_| "[]".into())
+        ),
+        "claude" => claude(args.collect()),
         "print" => print!("{}", args.next().unwrap()),
         "copy" => {
             let mut file = std::fs::File::create(args.next().unwrap()).unwrap();
@@ -17,4 +22,26 @@ fn main() {
         }
         mode => panic!("unknown test mode {mode}", mode = mode),
     }
+}
+
+// Each conversation test runs in its own working directory. Reuse the
+// compiled child instead of writing and immediately executing a shell script.
+fn claude(args: Vec<String>) {
+    let mut log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open("log")
+        .unwrap();
+    writeln!(log, "{}\n<<END>>", args.join(" ")).unwrap();
+    if args.iter().any(|a| a == "--resume") && Path::new("gone").exists() {
+        println!(
+            r#"{{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found"],"startup_failure_reason":"resume_target_not_found"}}"#
+        );
+        process::exit(1);
+    }
+    if args.iter().any(|a| a == "--system-prompt-snapshot") && Path::new("old").exists() {
+        eprintln!("error: unknown option '--system-prompt-snapshot'");
+        process::exit(1);
+    }
+    println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"ok"}}"#);
 }
