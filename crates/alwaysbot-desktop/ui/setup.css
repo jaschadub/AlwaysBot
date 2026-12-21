@@ -114,6 +114,7 @@ pre {
   gap: 6px;
 }
 
+.source[hidden],
 .part[hidden],
 #agent_row[hidden],
 .buttons button[hidden] {

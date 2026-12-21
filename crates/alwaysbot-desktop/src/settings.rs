@@ -431,6 +431,7 @@ fn sheet_choices() -> Vec<Choice> {
 /// What the window's pickers offer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Choices {
+    pub autostart_supported: bool,
     /// Light, dark or as the desktop is set.
     pub themes: Vec<Choice>,
     pub pet_sizes: Vec<Choice>,
@@ -820,6 +821,15 @@ pub fn apply_autostart_in(folder: &Path, wanted: bool, program: &Path) -> Result
 /// [`apply_autostart_in`] for this user, starting this program (or the
 /// AppImage it runs from).
 pub fn apply_autostart(wanted: bool) -> Result<bool, String> {
+    // Saving unrelated preferences visits this switch too. There is nothing
+    // to remove where we cannot install a login entry.
+    if let Some(reason) = alwaysbot_core::autostart::unsupported() {
+        return if wanted {
+            Err(reason.into())
+        } else {
+            Ok(false)
+        };
+    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let program = alwaysbot_core::autostart::program_for(&exe);
     // Hyprland and Sway start what their own configuration says.
@@ -989,6 +999,7 @@ impl Choices {
                 Choice::new("medium", "Medium"),
                 Choice::new("large", "Large"),
             ],
+            autostart_supported: alwaysbot_core::autostart::unsupported().is_none(),
             themes: vec![
                 Choice::new("system", "As the desktop is set"),
                 Choice::new("light", "Light"),
@@ -2230,6 +2241,13 @@ mod tests {
         assert_eq!(choices.voices.len(), USUAL_VOICES.len());
         assert_eq!(choices.piper_voices.len(), 1);
         assert_eq!(choices.microphones[0].label, "System default");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn saving_other_settings_does_not_require_windows_autostart() {
+        assert_eq!(apply_autostart(false), Ok(false));
+        assert!(apply_autostart(true).is_err());
     }
 
     #[test]
