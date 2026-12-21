@@ -23,8 +23,6 @@ stt-whisper = ["dep:whisper-rs"]
 [dependencies]
 alwaysbot-core = { path = "../alwaysbot-core" }
 cpal = { version = "0.15", optional = true }
-# Keeps the audio libraries' own chatter off the terminal.
-gag = { version = "1", optional = true }
 # The wake word engine (github.com/jaschadub/rustpotter-ng), pinned to a
 # commit so builds are repeatable.
 rustpotter-ng = { git = "https://github.com/jaschadub/rustpotter-ng", rev = "994c7d5e65601bec5e4809e236d600c74d308fc9", optional = true, default-features = false }
@@ -39,6 +37,10 @@ thiserror.workspace = true
 tokio.workspace = true
 whisper-rs = { version = "0.14", optional = true }
 earshot = "2"
+
+# Only non-Windows builds redirect the audio libraries' stderr.
+[target.'cfg(not(windows))'.dependencies]
+gag = { version = "1", optional = true }
 
 # Which other programs use the microphone or play, for noticing calls and
 # music on a Mac.
