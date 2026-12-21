@@ -445,6 +445,20 @@ impl Memory {
         Ok((table == "turns").then(|| self.db.last_insert_rowid()))
     }
 
+    /// Only accept a follow-up to the very last reply, in this session.
+    pub fn just_asked(&self, session: &str, question: &str) -> Result<bool, MemoryError> {
+        if self.private()? {
+            return Ok(false);
+        }
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM turns WHERE id = (SELECT max(id) FROM turns)
+             AND session = ?1 AND role = 'bot' AND text = ?2
+             AND datetime(at) BETWEEN datetime('now','-5 minutes') AND datetime('now'))",
+            params![session, question],
+            |row| row.get(0),
+        )?)
+    }
+
     fn query_turns(&self, sql: &str, limit: i64) -> Result<Vec<StoredTurn>, MemoryError> {
         let mut stmt = self.db.prepare(sql)?;
         let turns = stmt

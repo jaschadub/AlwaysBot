@@ -204,7 +204,7 @@ impl Sources for Live {
         if place.trim().is_empty() {
             return Got::Missing(PLACE_HINT.to_string());
         }
-        match open_meteo(self, place).await {
+        match open_meteo(self, place, brief::search_name(place)).await {
             Ok(weather) => Got::Read(weather),
             Err(why) => Got::Failed(why),
         }
@@ -527,7 +527,7 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
 
 /// The place's coordinates (looked up by name unless given), then the
 /// forecast for today.
-async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
+pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<Weather, String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(WEATHER_SECONDS))
         .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
@@ -538,11 +538,7 @@ async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
         None => {
             let url = url::Url::parse_with_params(
                 &live.geocoding_url,
-                [
-                    ("name", brief::search_name(place)),
-                    ("count", "1"),
-                    ("format", "json"),
-                ],
+                [("name", query), ("count", "1"), ("format", "json")],
             )
             .map_err(|e| e.to_string())?;
             let found = get_json(&client, url).await?;
@@ -551,7 +547,12 @@ async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
                 (Some(lat), Some(lon)) => (
                     lat,
                     lon,
-                    first["name"].as_str().unwrap_or(place).to_string(),
+                    match (query.contains(','), first["admin1"].as_str()) {
+                        (true, Some(region)) => {
+                            format!("{}, {region}", first["name"].as_str().unwrap_or(place))
+                        }
+                        _ => first["name"].as_str().unwrap_or(place).to_string(),
+                    },
                 ),
                 _ => return Err(format!("Open-Meteo does not know the place \"{place}\"")),
             }
@@ -1261,6 +1262,41 @@ mod tests {
             "{call:?}"
         );
         assert!(started.elapsed() < Duration::from_secs(4));
+    }
+
+    #[tokio::test]
+    async fn chat_weather_sends_the_region_and_uses_the_matching_coordinates() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/v1/search"))
+            .and(query_param("name", "pasadena, ca"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "results": [{"name": "Pasadena", "admin1": "California",
+                            "latitude": 34.15, "longitude": -118.14}]
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/v1/forecast"))
+            .and(query_param("latitude", "34.15"))
+            .and(query_param("longitude", "-118.14"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "current": {"temperature_2m": 19.2, "weather_code": 2}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let live = Live {
+            geocoding_url: format!("{}/v1/search", server.uri()),
+            forecast_url: format!("{}/v1/forecast", server.uri()),
+            ..Live::new(Path::new("/nonexistent"))
+        };
+        let w = open_meteo(&live, "pasadena, ca", "pasadena, ca")
+            .await
+            .unwrap();
+        assert_eq!(w.place, "Pasadena, California");
+        assert_eq!(w.code_now, 2);
     }
 
     #[tokio::test]
