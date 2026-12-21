@@ -804,6 +804,8 @@ pub struct Pet {
     mood_rest: u32,
     /// Sideways speed while thrown, in pixels a second.
     drift: f64,
+    /// For desktops where a hard throw always slides after impact.
+    slide_on_hit: bool,
     /// Just let go, slowly: it may open a parachute at the next step.
     released: bool,
     chute: Option<Chute>,
@@ -912,6 +914,7 @@ impl Pet {
             take: 0,
             mood_rest: 0,
             drift: 0.0,
+            slide_on_hit: false,
             released: false,
             chute: None,
             dazed: 0,
@@ -1633,9 +1636,19 @@ impl Pet {
     /// pet is thrown and flies on; otherwise it drops, and if that is high
     /// up it may open a parachute.
     pub fn let_go(&mut self, vx: f64, vy: f64) {
+        self.release(vx, vy, false);
+    }
+
+    /// Like let_go, but a hard wall impact always leads to a slide.
+    pub fn let_go_and_slide(&mut self, vx: f64, vy: f64) {
+        self.release(vx, vy, true);
+    }
+
+    fn release(&mut self, vx: f64, vy: f64, slide_on_hit: bool) {
         if self.act != Act::Held {
             return;
         }
+        self.slide_on_hit = slide_on_hit;
         // Carried up against the top of the screen, it may have been held
         // partly above it.
         self.y = self.y.max(self.size.height);
@@ -1882,7 +1895,7 @@ impl Pet {
         if self.act == Act::Smack {
             self.left = self.left.saturating_sub(1);
             if self.left == 0 {
-                if self.chance(50) {
+                if self.slide_on_hit || self.chance(50) {
                     self.act = Act::Slide;
                 } else {
                     self.peel_off();
