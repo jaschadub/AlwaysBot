@@ -1359,6 +1359,38 @@ fn seed() -> u64 {
         .map_or(1, |d| d.as_nanos() as u64)
 }
 
+// CSS only animates the contents of the webview. On Windows spread the
+// window's short horizontal strides over the same 50 ms physics tick.
+#[cfg(windows)]
+fn walk_frames(
+    last: Option<Frame>,
+    target: Frame,
+    act: &str,
+    end: Instant,
+) -> Vec<(Instant, Frame)> {
+    let Some(from) = last else { return Vec::new() };
+    let dx = target.left - from.left;
+    if act != "walk"
+        || !(2..=8).contains(&dx.abs())
+        || (Frame {
+            left: target.left,
+            ..from
+        }) != target
+    {
+        return Vec::new();
+    }
+    let count = dx.abs().min(3);
+    (1..=count)
+        .map(|i| {
+            let left = from.left + (dx * i + dx.signum() * (count / 2)) / count;
+            (
+                end - STEP * (count + 1 - i) as u32 / count as u32,
+                Frame { left, ..target },
+            )
+        })
+        .collect()
+}
+
 fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: Sender<Input>) {
     let mut roaming = Roaming {
         leaving: Some(leaving),
@@ -1368,6 +1400,8 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
     let mut next_step = Instant::now();
     let mut next_look = Instant::now();
     let mut next_load = Instant::now();
+    #[cfg(windows)]
+    let mut stride = Vec::<(Instant, Frame)>::new();
     // On X11, where the window last went after a change of size, and when
     // to send it there once more (see `settle_after_resize`).
     let mut settle: Option<(Instant, Frame)> = None;
@@ -1376,7 +1410,10 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
         // is a little arithmetic; the window only hears of it when the pet
         // looks different.
         let input = if roaming.active {
-            match inputs.recv_timeout(next_step.saturating_duration_since(Instant::now())) {
+            let wake = next_step;
+            #[cfg(windows)]
+            let wake = stride.first().map_or(wake, |&(due, _)| due.min(wake));
+            match inputs.recv_timeout(wake.saturating_duration_since(Instant::now())) {
                 Ok(input) => Some(input),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -1400,6 +1437,10 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
                     | Input::HoldSmall
                     | Input::ChatHeight { .. }
             );
+            #[cfg(windows)]
+            if carried || matches!(input, Input::Desktop(_) | Input::Lost) {
+                stride.clear();
+            }
             roaming.hear(input);
             tell_app(&app, roaming.take_requests());
             if !carried {
@@ -1407,6 +1448,19 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
             }
         } else {
             let now = Instant::now();
+            #[cfg(windows)]
+            if !stride.is_empty() {
+                // Skip missed frames if the desktop was busy.
+                let ready = stride.partition_point(|&(due, _)| due <= now);
+                if let Some((_, frame)) = stride.drain(..ready).next_back() {
+                    if let Some(window) = app.get_webview_window(LABEL) {
+                        move_window(&window, frame);
+                    }
+                }
+                if now < next_step {
+                    continue;
+                }
+            }
             if now >= next_look {
                 roaming.look();
                 next_look = now + LOOK_EVERY;
@@ -1465,7 +1519,17 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
                     roaming.scene.height,
                 );
             }
-            place(&window, last_frame, shown.frame);
+            let frame = shown.frame;
+            #[cfg(windows)]
+            let frame = {
+                stride = walk_frames(last_frame, frame, shown.pet.act, next_step);
+                if stride.is_empty() {
+                    frame
+                } else {
+                    stride.remove(0).1
+                }
+            };
+            place(&window, last_frame, frame);
             if settle_after_resize(last_frame, shown.frame) {
                 settle = Some((Instant::now() + SETTLE, shown.frame));
             }
@@ -2072,6 +2136,34 @@ mod tests {
     use super::*;
 
     const SCREEN: (f64, f64) = (1920.0, 1080.0);
+
+    #[cfg(windows)]
+    #[test]
+    fn short_walks_keep_their_deadline_and_finish_at_the_exact_pixel() {
+        let end = Instant::now() + STEP;
+        let start = Frame::around(500, 1032, Size::ROBOT.height, SCREEN, None);
+        for dx in [-4, -3, -2, 2, 3, 4] {
+            let target = Frame {
+                left: start.left + dx,
+                ..start
+            };
+            let frames = walk_frames(Some(start), target, "walk", end);
+            assert_eq!(frames[0].0, end - STEP);
+            assert_eq!(frames.last().unwrap().1, target);
+            let mut left = start.left;
+            for (time, frame) in frames {
+                assert!(time < end);
+                assert!((1..=2).contains(&((frame.left - left) * dx.signum())));
+                left = frame.left;
+            }
+            assert!(walk_frames(Some(start), target, "held", end).is_empty());
+            let moved = Frame {
+                top: start.top - 1,
+                ..target
+            };
+            assert!(walk_frames(Some(start), moved, "walk", end).is_empty());
+        }
+    }
 
     /// A pet on a screen, with puffs on, and no desktop to ask.
     fn roaming_with_puffs() -> Roaming {
