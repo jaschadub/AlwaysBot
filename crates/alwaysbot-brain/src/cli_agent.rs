@@ -530,6 +530,7 @@ fn lists_session(json: &[u8], id: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_program::program;
     use tokio::sync::mpsc::unbounded_channel;
 
     fn brain(command: &[&str]) -> CliAgentBrain {
@@ -622,7 +623,7 @@ mod tests {
     #[tokio::test]
     async fn returns_stdout_without_shell_expansion() {
         let (tx, mut rx) = unbounded_channel();
-        let reply = brain(&["echo", "{prompt}"])
+        let reply = brain(&[program(), "print", "{prompt}"])
             .reply(&request(), &tx)
             .await
             .unwrap();
@@ -643,7 +644,7 @@ mod tests {
     #[tokio::test]
     async fn a_failing_program_reports_its_error_output() {
         let (tx, _rx) = unbounded_channel();
-        let error = brain(&["sh", "-c", "echo boom >&2; exit 3", "{prompt}"])
+        let error = brain(&[program(), "fail", "{prompt}"])
             .reply(&request(), &tx)
             .await
             .unwrap_err();
@@ -653,15 +654,15 @@ mod tests {
 
     #[tokio::test]
     async fn a_streaming_agent_is_passed_on_as_it_writes() {
-        let script = r#"printf '%s\n' \
-'{"type":"system","subtype":"init"}' \
-'{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"[happy] It is "}}}' \
-'{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"sunny."}}}' \
-'{"type":"result","subtype":"success","is_error":false,"result":"[happy] It is sunny."}'"#;
+        let events = r#"{"type":"system","subtype":"init"}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"[happy] It is "}}}
+{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"sunny."}}}
+{"type":"result","subtype":"success","is_error":false,"result":"[happy] It is sunny."}
+"#;
         let brain = brain(&[
-            "sh",
-            "-c",
-            script,
+            program(),
+            "print",
+            events,
             "{prompt}",
             "--output-format",
             "stream-json",
@@ -755,11 +756,12 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_streaming_run_is_an_error() {
-        let script = r#"printf '%s\n' '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}'"#;
+        let events = r#"{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}
+"#;
         let brain = brain(&[
-            "sh",
-            "-c",
-            script,
+            program(),
+            "print",
+            events,
             "{prompt}",
             "--output-format",
             "stream-json",
@@ -802,7 +804,7 @@ mod tests {
     #[tokio::test]
     async fn a_slow_program_times_out() {
         let config = CliAgentConfig {
-            command: vec!["sleep".to_string(), "5".to_string()],
+            command: vec![program().into(), "sleep".into()],
             model: None,
             reach: None,
             folder: None,

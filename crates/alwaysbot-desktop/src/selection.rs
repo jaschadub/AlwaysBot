@@ -192,11 +192,13 @@ pub fn read(wayland: bool) -> Result<String, Failed> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const SH: &str = "sh";
+    use crate::test_program::program;
 
     fn reader(args: &'static [&'static str]) -> Reader {
-        Reader { program: SH, args }
+        Reader {
+            program: program(),
+            args,
+        }
     }
 
     #[test]
@@ -222,12 +224,7 @@ mod tests {
 
     #[test]
     fn a_long_selection_is_cut_at_the_limit() {
-        let found = read_with(
-            &[reader(&["-c", "yes selected | head -c 100000"])],
-            1000,
-            Duration::from_secs(5),
-        )
-        .unwrap();
+        let found = read_with(&[reader(&["selection"])], 1000, Duration::from_secs(5)).unwrap();
         assert_eq!(found.len(), 1000);
         assert!(found.starts_with("selected\n"));
     }
@@ -235,11 +232,7 @@ mod tests {
     #[test]
     fn a_program_that_hangs_is_stopped() {
         let started = std::time::Instant::now();
-        let found = read_with(
-            &[reader(&["-c", "sleep 30"])],
-            1000,
-            Duration::from_millis(200),
-        );
+        let found = read_with(&[reader(&["sleep"])], 1000, Duration::from_millis(200));
         assert_eq!(found, Err(Failed::TimedOut));
         assert!(started.elapsed() < Duration::from_secs(10));
     }
@@ -252,7 +245,7 @@ mod tests {
             args: &[],
         };
         let found = read_with(
-            &[missing, reader(&["-c", "printf 'the gate code'"])],
+            &[missing, reader(&["print", "the gate code"])],
             1000,
             Duration::from_secs(5),
         );
@@ -266,7 +259,7 @@ mod tests {
 
     #[test]
     fn a_failing_program_with_nothing_printed_means_nothing_selected() {
-        let found = read_with(&[reader(&["-c", "exit 1"])], 1000, Duration::from_secs(5));
+        let found = read_with(&[reader(&["fail"])], 1000, Duration::from_secs(5));
         assert_eq!(found, Err(Failed::Empty));
     }
 }
