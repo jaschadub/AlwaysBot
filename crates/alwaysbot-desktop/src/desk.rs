@@ -1,7 +1,7 @@
 //! Where the other windows are, so the pet can walk on them. Each desktop
 //! says so in its own way: Hyprland through its control socket, X11 through
-//! the window manager's properties. Elsewhere the pet only has the screen's
-//! edges and floor. A Mac lists its windows through Core Graphics.
+//! the window manager's properties, macOS through Core Graphics and
+//! Windows through Win32 and the Desktop Window Manager.
 
 // The Linux desktops' code is built everywhere, so its tests run on a Mac
 // and on Windows too, but only Linux uses it.
@@ -51,6 +51,9 @@ impl Write for UnixStream {
 
 use alwaysbot_core::roam::{Rect, Window};
 use serde_json::Value;
+
+#[cfg(windows)]
+mod windows;
 
 /// Whether the pet last saw a full-screen window. Due reminders wait while
 /// it is set, so a film or a presentation is not interrupted; they arrive
@@ -132,8 +135,16 @@ pub fn find(_on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
     }
 }
 
+#[cfg(windows)]
+pub fn find(_on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
+    match screen {
+        Some(screen) => Box::new(windows::Desktop(screen)),
+        None => Box::new(Blind),
+    }
+}
+
 /// Picks the way to see windows on this desktop.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub fn find(on_wayland: bool, screen: Option<X11Screen>) -> Box<dyn Desk> {
     if let Some(hyprland) = Hyprland::find() {
         return Box::new(hyprland);
@@ -630,8 +641,7 @@ pub struct X11Screen {
     pub width: f64,
     pub height: f64,
     /// Room at the bottom the desktop keeps for itself, in logical pixels,
-    /// such as a Mac's Dock. Only the Mac fills it in; X11 asks its window
-    /// manager instead.
+    /// such as the Dock or taskbar. X11 asks its window manager instead.
     pub floor_margin: f64,
 }
 
