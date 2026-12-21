@@ -62,6 +62,8 @@ const DAY_NAMES: [(&str, Weekday); 7] = [
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BriefConfig {
+    /// Direct chat may send a city and forecast coordinates to Open-Meteo.
+    pub chat_weather: bool,
     /// Give the brief by itself at `time` on `days`. Off by default: it
     /// reads the calendar and mail.
     pub enabled: bool,
@@ -323,6 +325,7 @@ impl Default for BriefSources {
 impl Default for BriefConfig {
     fn default() -> Self {
         Self {
+            chat_weather: false,
             enabled: false,
             time: "08:00".to_string(),
             days: ["mon", "tue", "wed", "thu", "fri"]
