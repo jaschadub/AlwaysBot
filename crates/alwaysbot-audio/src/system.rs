@@ -166,16 +166,18 @@ impl SystemSynth {
     }
 
     fn windows(&self, text: &str) -> Result<Vec<u8>, AudioError> {
-        // Like `say`, Windows writes to a private file removed on return.
+        // SetOutputToWaveFile opens the file exclusively. Close our handle
+        // first, keeping the TempPath so the file is removed on return.
         let file = tempfile::Builder::new()
             .prefix("alwaysbot-say-")
             .suffix(".wav")
-            .tempfile()?;
+            .tempfile()?
+            .into_temp_path();
         let mut command = Command::new(&self.program);
         command
             .args(["-NoLogo", "-NoProfile", "-NonInteractive"])
             .args(["-ExecutionPolicy", "Bypass", "-Command", WINDOWS_SCRIPT])
-            .env("ALWAYSBOT_WAV", file.path())
+            .env("ALWAYSBOT_WAV", &file)
             .env("ALWAYSBOT_RATE", SAY_SAMPLE_RATE.to_string())
             .env(
                 "ALWAYSBOT_LANG",
@@ -183,7 +185,7 @@ impl SystemSynth {
             );
         no_window(&mut command);
         self.run(&mut command, text)?;
-        Ok(std::fs::read(file.path())?)
+        Ok(std::fs::read(&file)?)
     }
 
     fn espeak(&self, text: &str) -> Result<Vec<u8>, AudioError> {
@@ -280,6 +282,16 @@ mod tests {
         // else from outside but the file, rate and language variables.
         assert!(WINDOWS_SCRIPT.contains("[Console]::In.ReadToEnd()"));
         assert!(WINDOWS_SCRIPT.contains("$env:ALWAYSBOT_WAV"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "requires an installed Windows speech voice"]
+    fn windows_voice_returns_audio_without_playing_it() {
+        let voice = SystemVoice::Windows;
+        let mut synth = SystemSynth::with_program(voice, &voice.program(), "en");
+        let audio = synth.synthesise("Hello from Windows.").unwrap();
+        assert!(audio.samples.iter().any(|&sample| sample != 0));
     }
 
     #[test]
