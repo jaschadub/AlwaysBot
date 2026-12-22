@@ -60,7 +60,8 @@ television, could have said it. An always or never is kept per tool in `standing
 folder, and the next held call of that tool is answered the same way without
 asking, with a line in the chat saying so. Symbiont still holds the call and
 journals the answer; AlwaysBot only answers for you. Settings lists every
-kept answer under Tools with an **Ask again** button that drops it. Under
+kept answer under Tools with an **Ask again** button that drops it. An
+always also ends when the tool changes or is turned off. Under
 `locked` nothing is allowed, whatever was said before.
 
 Every answer, and every tool that ran, goes into the

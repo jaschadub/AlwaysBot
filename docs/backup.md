@@ -61,7 +61,9 @@ anything is off:
   above;
 - size limits keep a crafted file from filling the disk.
 
-Then it lists what it replaces and what it adds, and asks (`--yes` skips the
+Then it lists what it replaces and what it adds, and what changes about the
+programs, addresses, standing answers and policies in use (restore only a
+backup you made), and asks (`--yes` skips the
 question). Before it writes anything it saves what is there now, secrets and
 activity log included, to `backups/before-restore-<date-time>.zip` in
 AlwaysBot's folder, and prints how to undo. Each file is written next to its

@@ -173,7 +173,7 @@ alwaysbot mcp add mail --url http://127.0.0.1:2525/mcp    # it already listens h
 alwaysbot mcp tools mail                 # what it offers, with descriptions
 alwaysbot mcp enable mail search_emails  # turn one tool on
 alwaysbot mcp disable mail search_emails
-alwaysbot mcp refresh mail               # check turned-on tools again (after upgrading)
+alwaysbot mcp refresh mail               # check turned-on tools again (may ask more, never less)
 alwaysbot mcp list
 alwaysbot mcp remove mail
 ```
