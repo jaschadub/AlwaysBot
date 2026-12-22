@@ -49,8 +49,10 @@ const LEG_STEPS: u32 = 5 * STEPS_PER_SECOND;
 const ROTOR_UP: f64 = 1.36;
 /// Stuck to the top of the screen, before it drops.
 const BONK_STEPS: u32 = STEPS_PER_SECOND * 4 / 5;
-/// The most of the screen's width it flies about in.
-const MAX_COPTER_STAGE: f64 = 2560.0;
+/// How much of the screen, in square pixels, it flies about in at most. The
+/// pet's window covers all of that for the whole flight, and what it costs to
+/// show goes by its size.
+const COPTER_STAGE: f64 = 1_500_000.0;
 /// How long the pieces of the backpack fly about (pet.js, WRECK_SECONDS).
 const WRECK_STEPS: u32 = STEPS_PER_SECOND * 7 / 2;
 const WAVE_STEPS: u32 = STEPS_PER_SECOND * 5 / 2;
@@ -1179,16 +1181,25 @@ impl Pet {
         let (w, h) = (self.size.width, self.size.height);
         let span = (0.8 * h).max(0.7 * w);
         let up = ROTOR_UP * h;
-        // Not the whole of a very wide screen, but always one side of it.
-        let wide = scene.width.min(MAX_COPTER_STAGE.max(0.6 * scene.width));
-        let low = if self.x < scene.width / 2.0 {
+        // Clear of the edges, leaning included, until it crashes.
+        let aside = span + 0.4 * up + 10.0;
+        // Not the whole of a big screen, but up to the nearer side of it if
+        // that is not too far off.
+        let wide = (COPTER_STAGE / scene.height.max(1.0))
+            .max(2.0 * aside + 5.0 * w)
+            .min(scene.width);
+        let nearer = if self.x < scene.width / 2.0 {
             0.0
         } else {
             scene.width - wide
         };
+        let low =
+            if self.x - aside >= nearer && self.x + aside <= nearer + wide || wide >= scene.width {
+                nearer
+            } else {
+                (self.x - wide / 2.0).clamp(0.0, scene.width - wide)
+            };
         let stage = Rect::new(low, 0.0, wide, scene.height);
-        // Clear of the edges, leaning included, until it crashes.
-        let aside = span + 0.4 * up + 10.0;
         let above = up + 30.0;
         let below = scene.floor(self.size) - 0.3 * h;
         let room = Rect::new(
@@ -2010,7 +2021,10 @@ mod tests {
                     assert!((6..=16).contains(&seconds), "{case}: {seconds} s");
                     let xs = flight.iter().map(|v| v.x);
                     let across = xs.clone().max().unwrap() - xs.min().unwrap();
-                    assert!(f64::from(across) > 0.3 * width.min(2560.0), "{case}");
+                    assert!(
+                        f64::from(across) > 0.3 * width.min(1.5e6 / height),
+                        "{case}"
+                    );
                     // The rotor stays clear of the edges until the crash.
                     for view in &flight {
                         let prop = view.props.iter().find(|p| p.kind == "copter").unwrap();
@@ -2037,7 +2051,8 @@ mod tests {
                         })
                         .map(|v| v.stage)
                         .collect();
-                    assert!(stages[0].is_some(), "{case}");
+                    let stage = stages[0].expect("a stage");
+                    assert!(stage.width * stage.height <= 1.65e6, "{case}: {stage:?}");
                     assert!(stages.windows(2).all(|w| w[0] == w[1]), "{case}");
                     stays_in_view(&views, &scene);
                 }

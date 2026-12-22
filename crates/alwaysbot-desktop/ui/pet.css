@@ -3007,21 +3007,35 @@ body.pet-page {
   stroke: #ffd34d;
   stroke-width: 2.5;
 }
-/* Worn, the helicopter backpack glides from step to step like the pet. */
+/* Worn, the helicopter backpack glides from step to step like the pet,
+   and leans about its feet. Moved and leaned whole, it is not drawn again
+   for that; the rotor, which is, has a layer of its own. */
 #gadget {
   position: absolute;
   left: 0;
   top: 0;
-  overflow: visible;
   pointer-events: none;
-  transition: transform 50ms linear;
 }
-#gadget[hidden] {
+#gadget[hidden],
+#gadget [hidden] {
   display: none;
+}
+#gadget,
+#gadget .lean {
+  will-change: transform;
+  transition: transform 50ms linear;
 }
 #gadget .lean {
   transform-origin: 0 0;
-  transition: rotate 50ms linear;
+}
+#gadget svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+}
+#gadget svg.rotor {
+  will-change: transform;
 }
 #gadget :is(line, path) {
   stroke-linecap: round;
@@ -3070,7 +3084,7 @@ body.pet-page {
 :is(#gadget, #props .copter) .stripe {
   fill: #ffd34d;
 }
-:is(#gadget, #props .copter) .smoke {
+#gadget .puff {
   fill: #6d7480;
 }
 :is(#gadget, #props .copter) .pow {

@@ -651,46 +651,51 @@
   // behind its head with the rotor on top, and a handle on a bent arm
   // coming down into each hand. Everything leans with the pet, about its
   // feet. The rotor sits ROTOR_UP pet heights up, as Rust has it.
+  //
+  // It is worn for many seconds, so a step in flight changes as little as
+  // it can: where it is and how it leans (moved whole, not drawn again),
+  // the three paths of the rotor and, near the end, the smoke.
+  const lean = gadget.querySelector(".lean");
+  const [smoke, frame, rotor] = ["smoke", "frame", "rotor"].map((name) => gadget.querySelector(`svg.${name}`));
+  const [blur, shades, blades, tips] = ["blur", "shade", "blade", "tip"].map((name) => rotor.querySelector(`.${name}`));
+  let frameDrawn = "";
+  let smoking = false;
+
   function drawCopter(prop) {
     const [fx, fy] = prop.points[0];
-    const { t, u, size: span, scale } = prop;
+    gadget.style.transform = `translate(${fx}px, ${fy}px)`;
+    lean.style.transform = `rotate(${prop.angle.toFixed(2)}deg)`;
+    const turned = view?.facing === "left" && Boolean(spec?.mirror);
+    const wanted = [prop.t, turned, spec?.id, petScale, prop.size].join();
+    if (wanted !== frameDrawn) {
+      frameDrawn = wanted;
+      drawFrame(prop, turned);
+    }
+    drawRotor(prop);
+    drawSmoke(prop.u);
+  }
+
+  // The parts that keep still in flight; drawn again while they unfold and
+  // when the pet turns round.
+  function drawFrame({ t, size: span, scale }, turned) {
     const h = petHeight;
     const w = petWidth;
     const top = -ROTOR_UP * h;
-    gadget.style.transform = `translate(${fx}px, ${fy}px)`;
-    const all = gadget.querySelector(".lean");
-    all.style.rotate = `${prop.angle}deg`;
-    all.replaceChildren();
-
-    // Out of control: smoke streams off the pods.
-    if (u > 0) {
-      for (let i = 0; i < 6; i += 1) {
-        const age = (i + ((rotorTurn * 0.35) % 1)) / 6;
-        shape(all, "circle", {
-          class: "smoke",
-          cx: Math.sin(i * 2.4) * 0.3 * w * (1 + age),
-          cy: -0.3 * h + age * 0.55 * h,
-          r: (0.06 + 0.13 * age) * h,
-          opacity: String(((1 - age) * 0.75 * u).toFixed(2)),
-        });
-      }
-    }
-
+    frame.replaceChildren();
     const mast = between(t, 0.2, 0.42);
     if (mast > 0) {
       const tip = -0.5 * h + (top + 0.5 * h) * mast;
-      shape(all, "line", { class: "shade", x1: 0, y1: -0.5 * h, x2: 0, y2: tip, "stroke-width": 0.075 * h });
-      shape(all, "line", { class: "mast", x1: 0, y1: -0.5 * h, x2: 0, y2: tip, "stroke-width": 0.045 * h });
+      shape(frame, "line", { class: "shade", x1: 0, y1: -0.5 * h, x2: 0, y2: tip, "stroke-width": 0.075 * h });
+      shape(frame, "line", { class: "mast", x1: 0, y1: -0.5 * h, x2: 0, y2: tip, "stroke-width": 0.045 * h });
     }
 
     // The pods pop out from behind the pet, a little too far at first.
     const out = between(t, 0, 0.12) * (1 + 0.18 * Math.sin(Math.PI * between(t, 0.08, 0.22)));
-    copterPods(all, 0, -0.36 * h, w, h, out);
+    copterPods(frame, 0, -0.36 * h, w, h, out);
 
     // The handles swing down from under the rotor.
     const down = between(t, 0.55, 0.78);
     if (down > 0) {
-      const turned = view?.facing === "left" && spec?.mirror;
       const spots = turned ? hands.map(([x, y]) => [-x, y]).reverse() : hands;
       const from = top + 0.1 * h;
       for (const [side, spot] of [[-1, spots[0]], [1, spots[1]]]) {
@@ -703,37 +708,71 @@
         const bow = side * Math.max(Math.abs(x), (0.1 + 0.48 * down) * w);
         const mid = from + (y - from) * 0.5;
         const d = `M0,${from} Q${bow},${from} ${bow},${mid} Q${bow},${y} ${x},${y}`;
-        shape(all, "path", { class: "shade", d, "stroke-width": 0.055 * h });
-        shape(all, "path", { class: "tube", d, "stroke-width": 0.03 * h });
+        shape(frame, "path", { class: "shade", d, "stroke-width": 0.055 * h });
+        shape(frame, "path", { class: "tube", d, "stroke-width": 0.03 * h });
         const grip = 0.075 * h;
-        shape(all, "line", { class: "shade", x1: x - 0.4 * side * grip, y1: y, x2: x + 1.6 * side * grip, y2: y, "stroke-width": 0.085 * h });
-        shape(all, "line", { class: "grip", x1: x - 0.4 * side * grip, y1: y, x2: x + 1.6 * side * grip, y2: y, "stroke-width": 0.06 * h });
+        shape(frame, "line", { class: "shade", x1: x - 0.4 * side * grip, y1: y, x2: x + 1.6 * side * grip, y2: y, "stroke-width": 0.085 * h });
+        shape(frame, "line", { class: "grip", x1: x - 0.4 * side * grip, y1: y, x2: x + 1.6 * side * grip, y2: y, "stroke-width": 0.06 * h });
       }
     }
 
-    // The blades fold out, then spin up to a blur.
+    // What of the rotor does not change as it turns.
+    rotor.toggleAttribute("hidden", t <= 0.4);
+    rotor.style.top = `${top}px`;
+    blur.setAttribute("rx", span);
+    blur.setAttribute("ry", 0.13 * span);
+    blur.setAttribute("opacity", 0.9 * between(t, 0.72, 1));
+    shades.setAttribute("stroke-width", 0.07 * h);
+    blades.setAttribute("stroke-width", 0.045 * h);
+    tips.setAttribute("stroke-width", 0.045 * h);
+    rotor.querySelector(".hub").setAttribute("r", 0.055 * h);
+    const nut = rotor.querySelector(".nut");
+    nut.setAttribute("cy", -0.045 * h);
+    nut.setAttribute("r", 1.5 + 1.2 * scale);
+  }
+
+  // The blades fold out, then spin up to a blur.
+  function drawRotor({ t, u, size: span }) {
     const open = between(t, 0.4, 0.58);
     if (open <= 0) return;
     const spin = between(t, 0.72, 1);
     rotorTurn += spin * (u > 0 ? 0.75 + 0.35 * Math.sin(rotorTurn * 3) : 1.1);
-    const flat = 0.13 * span;
-    if (spin > 0) {
-      shape(all, "ellipse", { class: "blur", cx: 0, cy: top, rx: span, ry: flat, opacity: String((0.9 * spin).toFixed(2)) });
+    // Folded blades hang down along the mast.
+    const droop = (1 - open) * 0.4 * petHeight;
+    let whole = "";
+    let ends = "";
+    for (let i = 0; i < 4; i += 1) {
+      const turn = rotorTurn + (i * Math.PI) / 2;
+      const x = Math.cos(turn) * span * open;
+      const y = Math.sin(turn) * 0.13 * span * open + droop;
+      whole += `M0,0L${x.toFixed(1)},${y.toFixed(1)}`;
+      ends += `M${(0.84 * x).toFixed(1)},${(0.84 * y).toFixed(1)}L${x.toFixed(1)},${y.toFixed(1)}`;
     }
-    for (const turn of [rotorTurn, rotorTurn + Math.PI / 2]) {
-      const bx = Math.cos(turn) * span * open;
-      const by = Math.sin(turn) * flat * open;
-      // Folded blades hang down along the mast.
-      const droop = (1 - open) * 0.4 * h;
-      for (const way of [1, -1]) {
-        const [x, y] = [way * bx, top + way * by + droop];
-        shape(all, "line", { class: "shade", x1: 0, y1: top, x2: x, y2: y, "stroke-width": 0.07 * h });
-        shape(all, "line", { class: "blade", x1: 0, y1: top, x2: x, y2: y, "stroke-width": 0.045 * h });
-        shape(all, "line", { class: "tip", x1: x * 0.84, y1: top + (y - top) * 0.84, x2: x, y2: y, "stroke-width": 0.045 * h });
-      }
+    shades.setAttribute("d", whole);
+    blades.setAttribute("d", whole);
+    tips.setAttribute("d", ends);
+  }
+
+  // Out of control: smoke streams off the pods.
+  function drawSmoke(u) {
+    if (u <= 0) {
+      if (smoking) smoke.replaceChildren();
+      smoking = false;
+      return;
     }
-    shape(all, "circle", { class: "hub", cx: 0, cy: top, r: 0.055 * h });
-    shape(all, "circle", { class: "nut", cx: 0, cy: top - 0.045 * h, r: 1.5 + 1.2 * scale });
+    const h = petHeight;
+    if (!smoking) {
+      smoking = true;
+      smoke.replaceChildren();
+      for (let i = 0; i < 6; i += 1) shape(smoke, "circle", { class: "puff" });
+    }
+    for (const [i, puff] of [...smoke.children].entries()) {
+      const age = (i + ((rotorTurn * 0.35) % 1)) / 6;
+      puff.setAttribute("cx", (Math.sin(i * 2.4) * 0.3 * petWidth * (1 + age)).toFixed(1));
+      puff.setAttribute("cy", (-0.3 * h + age * 0.55 * h).toFixed(1));
+      puff.setAttribute("r", ((0.06 + 0.13 * age) * h).toFixed(1));
+      puff.setAttribute("opacity", ((1 - age) * 0.75 * u).toFixed(2));
+    }
   }
 
   // The two pods of the helicopter backpack with the pack between them,

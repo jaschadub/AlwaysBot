@@ -711,7 +711,9 @@ Check current model listings before changing the default; they move fast.
   every pack, and says how much room it needs so the window holds still
   over it. The visitor is built by `character.js` like the pet; `pet.css`
   styles both through `:is(#pet, #visitor)`. The backpack, while worn, has
-  its own element (`#gadget`) that glides with the pet, and `raisedHands`
+  its own element (`#gadget`) that glides with the pet and is drawn once,
+  only its rotor changing in flight, over a stage of at most
+  `COPTER_STAGE`, and `raisedHands`
   works out from the pack where its handles go. Nothing here may be tied to
   switching desktops: a desktop switch is always instant.
   Started by the pet itself, these, the rope swing, laps and visits wait
