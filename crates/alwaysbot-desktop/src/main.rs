@@ -2067,4 +2067,67 @@ mod tests {
             ["windows on top".to_string()]
         );
     }
+
+    /// Each window may call exactly what its page's scripts name.
+    #[test]
+    fn every_window_may_call_what_its_page_uses_and_no_more() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |path: String| {
+            std::fs::read_to_string(root.join(&path)).unwrap_or_else(|e| panic!("{path}: {e}"))
+        };
+        let commands = read("commands.txt".to_string());
+        let source = read("src/main.rs".to_string());
+        let handler = source
+            .split_once("generate_handler![")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .expect("the handler")
+            .0;
+        let handled: Vec<&str> = handler
+            .split(',')
+            .map(|name| name.trim().rsplit("::").next().unwrap_or_default())
+            .filter(|name| !name.is_empty())
+            .collect();
+        assert_eq!(commands.lines().collect::<Vec<_>>(), handled);
+
+        for (window, page) in [
+            ("main", "index"),
+            ("pet", "pet"),
+            ("settings", "settings"),
+            ("setup", "setup"),
+            ("sheet", "sheet"),
+            ("trust", "trust"),
+        ] {
+            let html = read(format!("ui/{page}.html"));
+            let scripts: String = html
+                .split("<script src=\"")
+                .skip(1)
+                .filter_map(|rest| rest.split_once('"'))
+                .map(|(name, _)| read(format!("ui/{name}")))
+                .collect();
+            let wanted: Vec<String> = handled
+                .iter()
+                .filter(|name| {
+                    ['"', '\'', '`']
+                        .iter()
+                        .any(|quote| scripts.contains(&format!("{quote}{name}{quote}")))
+                })
+                .map(|name| format!("allow-{}", name.replace('_', "-")))
+                .collect();
+            let capability: serde_json::Value =
+                serde_json::from_str(&read(format!("capabilities/{window}.json"))).unwrap();
+            assert_eq!(capability["windows"], serde_json::json!([window]));
+            let mut allowed: Vec<String> = capability["permissions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|name| name.as_str())
+                .filter(|name| name.starts_with("allow-"))
+                .map(str::to_string)
+                .collect();
+            let mut wanted = wanted;
+            allowed.sort();
+            wanted.sort();
+            assert_eq!(allowed, wanted, "capabilities/{window}.json");
+        }
+    }
 }

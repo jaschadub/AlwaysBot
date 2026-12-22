@@ -75,6 +75,9 @@ pub enum Found {
     Settle(Settled),
 }
 
+/// A question with more lines than this may not fit the screen.
+const LONG_QUESTION: usize = 10;
+
 /// The question being asked, and the calls already dealt with.
 #[derive(Debug)]
 pub struct Asker {
@@ -125,9 +128,14 @@ impl Asker {
                 notes: vec![note],
             })),
             FirstStep::Ask => {
+                let question = approval::question(&self.rules.bot, &held);
+                let above = if question.lines().count() > LONG_QUESTION || question.len() > 800 {
+                    " It is long: scroll up to read all of it first."
+                } else {
+                    ""
+                };
                 let question = format!(
-                    "{} It reaches {}. [{}]",
-                    approval::question(&self.rules.bot, &held),
+                    "{question} It reaches {}.{above} [{}]",
                     approval::destination(&self.rules.project, &held.tool),
                     approval::KEYS_HINT
                 );
@@ -141,6 +149,7 @@ impl Asker {
     /// "never" is kept for the tool.
     pub fn answer(&mut self, said: Said) -> Option<Settled> {
         let (held, _) = self.asking.take()?;
+        let said = approval::counted(&held, said);
         let mut notes = Vec::new();
         notes.extend(approval::keep(&self.rules.standing, &held, said));
         Some(Settled {

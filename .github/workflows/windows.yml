@@ -15,7 +15,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TAURI_CLI_VERSION: "2.13.0"
   # whisper-rs generates its bindings on Windows with the runner's LLVM.
   LIBCLANG_PATH: C:\Program Files\LLVM\bin
 
@@ -28,13 +27,14 @@ jobs:
     name: Check and test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # The repository's cargo settings tell whisper-rs to use the bindings
       # it ships, which are made for Linux and macOS; Windows needs its own.
       - name: Let whisper-rs make bindings for Windows
@@ -52,13 +52,18 @@ jobs:
     needs: check
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Let whisper-rs make bindings for Windows
         run: rm .cargo/config.toml
+      # The exact versions and checksums in its package-lock.json.
+      - name: Get the packaging tool
+        run: npm ci --ignore-scripts --prefix packaging/tauri-cli
       - name: Build AlwaysBot's installer
         working-directory: crates/alwaysbot-desktop
         env:
@@ -69,7 +74,7 @@ jobs:
         # (packaging/windows/bundle-cli.conf.json); it is built first by
         # beforeBuildCommand.
         run: |
-          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+          ../../packaging/tauri-cli/node_modules/.bin/tauri build --ci \
             --config ../../packaging/windows/bundle-cli.conf.json \
             -- --locked
       - name: Install it for this user, without questions
@@ -98,7 +103,7 @@ jobs:
           }
           Write-Host "Still running after 30 seconds"
           Stop-Process -Id $process.Id -Force
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: alwaysbot-windows-x64
           path: target/release/bundle/nsis/*-setup.exe

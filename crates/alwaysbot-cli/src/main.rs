@@ -1881,6 +1881,7 @@ fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<
         }
         ToolsAction::Remove { name } => {
             if tools::remove(&dir, &name)? {
+                alwaysbot_core::approval::forget_tool(paths, &name)?;
                 println!("Removed the tool {name}. {RESTART}");
             } else {
                 bail!("there is no tool called {name}; `alwaysbot tools list` shows them");
@@ -2040,6 +2041,9 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
         SymbiontAction::Up => {
             // Without a project `runtime::up` says what to do; no bridge then.
             if dir.join("symbiont.toml").exists() {
+                for note in mcp::tighten(paths, &dir)? {
+                    println!("  {note}");
+                }
                 bridge::start_beside_runtime(paths)?;
             }
             runtime::up(&dir, config).await?

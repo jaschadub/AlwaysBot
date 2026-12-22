@@ -81,6 +81,10 @@ pub struct UpdatesConfig {
     pub check: bool,
     /// Betas too, or stable releases only.
     pub channel: Channel,
+    /// Keep a download only when cosign checked its signature. Without
+    /// cosign nothing is downloaded. Off: the checksum alone will do.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub require_signature: bool,
 }
 
 impl Default for UpdatesConfig {
@@ -88,6 +92,7 @@ impl Default for UpdatesConfig {
         Self {
             check: true,
             channel: Channel::default(),
+            require_signature: false,
         }
     }
 }
@@ -480,6 +485,24 @@ pub fn cosign_args(file: &Path, bundle: &Path, version: &Version) -> Vec<String>
         bundle.display().to_string(),
         "--certificate-identity".to_string(),
         certificate_identity(version),
+        "--certificate-oidc-issuer".to_string(),
+        OIDC_ISSUER.to_string(),
+        file.display().to_string(),
+    ]
+}
+
+/// The cosign command that checks a file of the character store with its
+/// bundle: signed by the store's own workflow on its main branch.
+pub fn store_cosign_args(file: &Path, bundle: &Path) -> Vec<String> {
+    vec![
+        "verify-blob".to_string(),
+        "--bundle".to_string(),
+        bundle.display().to_string(),
+        "--certificate-identity".to_string(),
+        format!(
+            "{}/.github/workflows/store.yml@refs/heads/main",
+            crate::store::STORE_PAGE
+        ),
         "--certificate-oidc-issuer".to_string(),
         OIDC_ISSUER.to_string(),
         file.display().to_string(),

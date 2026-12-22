@@ -135,6 +135,7 @@ fn ask_event(
         title: Some(title),
         line: Some(line),
         offer: Some(offer.to_vec()),
+        details: Vec::new(),
     }
 }
 
@@ -186,7 +187,7 @@ pub fn begin(
                         format!("Just the text, for {brain} ({})", reach.label()),
                         &["once", "always", "no"],
                     ),
-                    spoken: format!("May I read your clipboard?{cloud} Say yes, no or always."),
+                    spoken: format!("May I read your clipboard?{cloud} Say yes or no."),
                 },
             }
         }

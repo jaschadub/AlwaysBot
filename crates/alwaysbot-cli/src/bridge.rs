@@ -120,17 +120,9 @@ impl Settings {
 
     pub fn save(&self, paths: &Paths) -> Result<()> {
         let path = Self::path(paths);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let text = serde_json::to_string_pretty(&self.to_json())? + "\n";
-        fs::write(&path, text).with_context(|| format!("could not write {}", path.display()))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
-        }
-        Ok(())
+        alwaysbot_core::private::write(&path, text)
+            .with_context(|| format!("could not write {}", path.display()))
     }
 
     /// Whether the bridge has anything to serve.
@@ -501,6 +493,7 @@ mod tests {
                 tool: "search".into(),
                 description: String::new(),
                 risky: false,
+                vouched: false,
                 args: mcp::plan_args(
                     &json!({"properties": {"q": {"type": "string"}}, "required": ["q"]}),
                 ),

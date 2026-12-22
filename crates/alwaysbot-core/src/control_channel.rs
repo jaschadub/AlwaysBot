@@ -16,6 +16,9 @@ use std::time::Duration;
 #[cfg_attr(windows, allow(dead_code))]
 const WAIT: Duration = Duration::from_secs(2);
 
+/// The longest request read, in bytes.
+const MAX_LINE: u64 = 4096;
+
 /// Writes `line` to whoever listens at `path`. An error means nobody does.
 pub fn send_line(path: &Path, line: &str) -> std::io::Result<()> {
     platform::send_line(path, line)
@@ -48,7 +51,9 @@ pub fn remove(path: &Path) {
 /// Reads one line from `stream` and hands it on, trimmed.
 fn read_request(stream: impl std::io::Read, on_line: &impl Fn(&str)) {
     let mut line = String::new();
-    if BufReader::new(stream).read_line(&mut line).is_ok() {
+    // Requests are a word or two; a longer line is cut there and dropped.
+    let stream = std::io::Read::take(stream, MAX_LINE);
+    if BufReader::new(stream).read_line(&mut line).is_ok() && (line.len() as u64) < MAX_LINE {
         let line = line.trim();
         if !line.is_empty() {
             on_line(line);
@@ -192,5 +197,14 @@ mod tests {
         ));
         assert_ne!(a, b);
         assert_eq!(a, c);
+    }
+
+    #[test]
+    fn an_endless_line_is_dropped() {
+        let heard = std::cell::RefCell::new(Vec::new());
+        let hear = |line: &str| heard.borrow_mut().push(line.to_string());
+        read_request(std::io::repeat(b'a'), &hear);
+        read_request(&b"talk\nmore"[..], &hear);
+        assert_eq!(*heard.borrow(), ["talk"]);
     }
 }

@@ -352,11 +352,11 @@ impl Watches {
     /// Writes beside the file, then renames, so a reader never sees half.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::private::create_folder(dir)?;
         }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         let part = path.with_extension("json.part");
-        std::fs::write(&part, text)?;
+        crate::private::write(&part, text)?;
         std::fs::rename(&part, path)
     }
 

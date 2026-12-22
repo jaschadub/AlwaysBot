@@ -84,9 +84,15 @@ pub async fn download(paths: &Paths, config: &Config) -> Result<()> {
     let Some(folder) = update::downloads_dir() else {
         bail!("could not find your Downloads folder");
     };
-    let done = fetch::download_and_verify(&release, &install, &folder, |step| println!("{step}"))
-        .await
-        .map_err(anyhow::Error::msg)?;
+    let done = fetch::download_and_verify(
+        &release,
+        &install,
+        &folder,
+        config.updates.require_signature,
+        |step| println!("{step}"),
+    )
+    .await
+    .map_err(anyhow::Error::msg)?;
     println!("Saved {}", done.file.display());
     alwaysbot_core::activity::record(
         paths,

@@ -60,7 +60,9 @@ erase. See [Memory and notes](memory.md).
 A [backup](backup.md) leaves the Symbiont project's tokens and keys out
 unless you ask, is readable only by you, and is checked whole (no paths
 out of AlwaysBot's folder, no links, checksums) before a restore writes
-anything.
+anything. It also says what the backup changes about the programs, addresses,
+standing answers and policies in use, since a backup from someone else could
+change those.
 
 ## Tools and permissions
 
@@ -76,12 +78,23 @@ Tools run only with the Symbiont brain, inside a local
 - File tools see only the folders you share in `[sandbox.roots]`.
 - Web APIs are added one at a time, each with its own address and method
   ([Time, weather and web APIs](tools.md)).
+- An "always" holds only while the tool stays the same. When its manifest or
+  the program behind it changes, or it was turned off and on again, it asks
+  once more.
 - Every tool call is written to Symbiont's audit journal.
 - AlwaysBot keeps its own [activity log](activity.md) in plain words: each
   tool that ran, each ask-first answer, each file handed to it, each
   message that went to a brain off this computer, and which permission
   allowed it. It keeps short labels only, never what was said, and only
   the kind of thing in a private conversation.
+
+**Private things and the web together.** Under the `open` preset, tools that
+only read run without asking. That covers your shared files and also web
+calls that only look something up. A web call still carries what the model
+puts in it, and a page or a file the bot read may try to talk it into sending
+something you did not want to send. If the bot can read things you would not
+want to leave the computer, use `alwaysbot symbiont permissions ask`, where
+every call asks and shows what it sends, or share fewer folders.
 
 The `direct` and API brains get no tools at all. A coding-agent brain
 (Claude Code, Codex, Cursor, opencode) runs as its own program, signed in as you,
@@ -92,7 +105,10 @@ editing files, the bot can do too, also from a spoken request. Since
 nobody answers the agent's own questions, anything it would ask about is
 refused. Allow only what you want the bot to do
 ([What a coding agent may do](brains.md#what-a-coding-agent-may-do)).
-AlwaysBot hands it the prompt as a plain argument, never through a shell.
+AlwaysBot never starts it through a shell. Claude Code and Codex read the
+prompt on standard input, so other users of the computer cannot see it in
+the list of running programs. Cursor, opencode and an agent with a command
+line of your own get it as an argument, which they can.
 
 ## Character packs
 
@@ -100,12 +116,17 @@ A [character pack](pet-mode.md#characters) is data only. AlwaysBot never
 runs anything from a pack:
 
 - the manifest is read into fixed fields and checked;
-- pictures are shown as images, and SVG files with scripts, event
-  attributes or links outside the picture are refused;
+- pictures are shown as images, and an SVG file may hold only drawing
+  elements: scripts, event attributes, links outside the picture and
+  anything unknown are refused;
 - files are kept small (256 KB each, 1 MB a pack);
 - the animations belong to AlwaysBot, so a pack only draws.
 
 `alwaysbot character check <folder>` runs the same checks as loading.
+The store's list of packs is signed by the store's own workflow. Where
+[cosign](https://docs.sigstore.dev/) is installed, AlwaysBot checks that
+signature and uses no list that fails; every file is checked against the list
+either way.
 
 ## Checking a download
 

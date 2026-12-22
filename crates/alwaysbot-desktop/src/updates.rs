@@ -157,9 +157,15 @@ pub async fn update_download(app: AppHandle) -> Result<Downloaded, String> {
         });
     }
     let folder = update::downloads_dir().ok_or("Could not find your Downloads folder.")?;
-    let done = fetch::download_and_verify(&release, &install, &folder, |step| {
-        let _ = app.emit_to("settings", "update-step", step.to_string());
-    })
+    let done = fetch::download_and_verify(
+        &release,
+        &install,
+        &folder,
+        config.updates.require_signature,
+        |step| {
+            let _ = app.emit_to("settings", "update-step", step.to_string());
+        },
+    )
     .await?;
     alwaysbot_core::activity::record(
         &paths,

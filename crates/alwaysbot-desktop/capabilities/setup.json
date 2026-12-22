@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "setup",
+  "description": "What the welcome window may do",
+  "windows": [
+    "setup"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-hide",
+    "allow-setup-scan",
+    "allow-setup-download",
+    "allow-setup-hello",
+    "allow-check-service-key",
+    "allow-setup-start-ollama",
+    "allow-open-known-page",
+    "allow-setup-finish",
+    "allow-current-look"
+  ]
+}

@@ -16,7 +16,6 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TAURI_CLI_VERSION: "2.13.0"
 
 jobs:
   build:
@@ -24,7 +23,7 @@ jobs:
     # The oldest supported runner, so the packages run on older glibc too.
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -37,7 +36,9 @@ jobs:
             exit 1
           fi
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
 
       - name: Install build dependencies
         # The runner's Microsoft package source is not needed here and
@@ -49,6 +50,10 @@ jobs:
           libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
           patchelf libfuse2 rpm file
 
+      # The exact versions and checksums in its package-lock.json.
+      - name: Get the packaging tool
+        run: npm ci --ignore-scripts --prefix packaging/tauri-cli
+
       # No build cache here on purpose: release files are built from a clean
       # state only.
       - name: Build the packages
@@ -59,7 +64,7 @@ jobs:
           CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
         # The command line program is built first (beforeBuildCommand in
         # tauri.conf.json) and goes into the .deb and .rpm as well.
-        run: npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci -- --locked
+        run: ../../packaging/tauri-cli/node_modules/.bin/tauri build --ci -- --locked
 
       - name: Collect the files
         run: |
@@ -87,7 +92,7 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-packages
           path: dist/
@@ -97,7 +102,7 @@ jobs:
     name: Build the experimental Mac app
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -107,7 +112,13 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "ALWAYSBOT_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      # The exact versions and checksums in its package-lock.json.
+      - name: Get the packaging tool
+        run: npm ci --ignore-scripts --prefix packaging/tauri-cli
 
       # No build cache, as for the Linux packages.
       - name: Build AlwaysBot.app and the disk image
@@ -120,7 +131,7 @@ jobs:
         # builds of one version can be told apart in Finder's Get Info.
         run: |
           build="${VERSION}+${ALWAYSBOT_COMMIT:0:10}"
-          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+          ../../packaging/tauri-cli/node_modules/.bin/tauri build --ci \
             --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
             -- --locked
 
@@ -137,7 +148,7 @@ jobs:
             "macdist/AlwaysBot_${VERSION}_aarch64_EXPERIMENTAL-unsigned.dmg"
           ls -l macdist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-packages
           path: macdist/
@@ -157,7 +168,7 @@ jobs:
           base-devel git rust clang cmake
           alsa-lib gtk3 webkit2gtk-4.1 libayatana-appindicator librsvg xdotool
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
 
@@ -179,7 +190,7 @@ jobs:
           pacman -U --noconfirm archdist/*.pkg.tar.zst
           alwaysbot --version
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: arch-packages
           path: archdist/
@@ -199,7 +210,7 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: "*-packages"
           merge-multiple: true
@@ -238,7 +249,7 @@ jobs:
               --certificate-oidc-issuer https://token.actions.githubusercontent.com
           done
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: linux-packages-signed
           path: dist/

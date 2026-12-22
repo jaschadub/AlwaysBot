@@ -171,6 +171,7 @@ keep_minutes = 30       # kept in memory only, this long
 [updates]
 check = true            # look for a newer release once a day
 channel = "beta"        # "beta" includes pre-releases; "stable" only stable releases
+require_signature = false  # true: no download without a signature check by cosign
 ```
 
 With `check` on, AlwaysBot contacts **api.github.com** at most once a day:
@@ -180,7 +181,9 @@ newest version it saw, in `update.json` in its folder. Set `check = false`
 (or untick "Look for a newer version once a day" on the settings window's
 Privacy tab) and it never looks by itself; `alwaysbot update check` still
 looks when you ask. `channel` defaults to `beta` on a beta build and
-`stable` on a stable one. See [Updates](install.md#updates).
+`stable` on a stable one. With `require_signature = true` a download whose
+signature cosign could not check is deleted, also when cosign is not installed.
+See [Updates](install.md#updates).
 
 ## Morning brief
 

@@ -914,6 +914,11 @@ textarea:focus-visible {
   border: 1px solid #c9a227;
   background: #3a3322;
 }
+/* One line for each thing a call sends; a long call scrolls. */
+#log li.ask {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 #log li.ask .answers {
   display: flex;
   gap: 8px;
@@ -1172,6 +1177,16 @@ textarea:focus-visible {
 .answer-card.ask-card .card-big {
   font-size: 14px;
   white-space: normal;
+}
+/* What the call sends: all of it, scrolling when it is long. */
+.answer-card.ask-card .card-details {
+  grid-column: 1 / -1;
+  max-height: 84px;
+  margin-top: 4px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  text-align: left;
 }
 .answer-card.ask-card .answers {
   grid-column: 1 / -1;

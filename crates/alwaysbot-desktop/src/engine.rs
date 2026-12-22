@@ -259,6 +259,9 @@ pub enum ChatEvent {
         /// them when `None`.
         #[serde(skip_serializing_if = "Option::is_none")]
         offer: Option<Vec<&'static str>>,
+        /// What the call sends, one line for each value, for the card.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        details: Vec<String>,
     },
     /// The question with this id is settled; its buttons go away.
     Asked {
@@ -1819,6 +1822,7 @@ fn on_call(
 /// Settles a held call as the user said. An "always" or "never" is kept for
 /// the tool, so it is not asked about again, and the chat says so.
 fn settle(paths: &Paths, held: &Held, said: Said, emit: &mut impl FnMut(Update)) {
+    let said = approval::counted(held, said);
     emit(Update::Chat(ChatEvent::Asked {
         id: held.id.clone(),
     }));
@@ -2614,6 +2618,17 @@ pub async fn run(
                                 activity::permission(paths, &held.tool, allow, by);
                                 deciding = Some(decide(held.id, Verdict::from_allow(allow)));
                             } else if asks {
+                                let mut shown = approval::details(&held);
+                                let whole = shown.left_out == 0;
+                                if !whole {
+                                    shown.lines.insert(
+                                        0,
+                                        format!(
+                                            "NOT SHOWN: {} characters; the call is too long",
+                                            shown.left_out
+                                        ),
+                                    );
+                                }
                                 emit(Update::Chat(ChatEvent::Ask {
                                     id: held.id.clone(),
                                     text: approval::question(&name, &held),
@@ -2621,7 +2636,8 @@ pub async fn run(
                                     to: approval::destination(&paths.symbiont(), &held.tool),
                                     title: None,
                                     line: None,
-                                    offer: None,
+                                    offer: (!whole).then(|| vec!["once", "no", "never"]),
+                                    details: shown.lines,
                                 }));
                                 if let Some(link) = voice.as_mut() {
                                     link.ask(&approval::spoken_question(&held));
@@ -2815,8 +2831,13 @@ pub async fn run(
                     if !text.is_empty() {
                         emit(Update::Chat(ChatEvent::You { text: text.to_string() }));
                     }
-                    match approval::answer_said(text) {
+                    match approval::heard_said(text) {
                         Some(said) => {
+                            if approval::answer_said(text) == Some(Said::Always) {
+                                emit(Update::Chat(ChatEvent::Note {
+                                    text: approval::ALWAYS_BY_HAND.to_string(),
+                                }));
+                            }
                             if let Some(job) = peek_answer(
                                 said, &mut peeks, &name, paths, config, &mut presence, &mut voice,
                                 &mut emit,
@@ -2845,8 +2866,13 @@ pub async fn run(
                     if !text.is_empty() {
                         emit(Update::Chat(ChatEvent::You { text: text.to_string() }));
                     }
-                    match approval::answer_said(text) {
+                    match approval::heard_said(text) {
                         Some(said) if deciding.is_none() => {
+                            if approval::answer_said(text) == Some(Said::Always) {
+                                emit(Update::Chat(ChatEvent::Note {
+                                    text: approval::ALWAYS_BY_HAND.to_string(),
+                                }));
+                            }
                             let held = asking.take().map(|a| a.held).expect("asking");
                             settle(paths, &held, said, &mut emit);
                             if !said.allows() {
@@ -6683,7 +6709,7 @@ mod tests {
 
         assert_eq!(
             asked(&updates).unwrap(),
-            "Pixel wants to use set_light (state: on). Allow it?"
+            "Pixel wants to use set_light with:\n  state: on\nAllow it?"
         );
         assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
         let chat = chat(&updates);
@@ -6848,13 +6874,57 @@ mod tests {
         .await;
 
         assert!(asked(&updates).is_some());
-        assert_eq!(
-            synth.said()[0],
-            "May I use set light? Say yes, no, always or never."
-        );
+        assert_eq!(synth.said()[0], "May I use set light? Say yes or no.");
         assert_eq!(desk.decisions(), [("h-1".to_string(), true)]);
         assert!(chat(&updates).contains(&ChatEvent::You {
             text: "Yes, go ahead.".to_string()
         }));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_spoken_always_allows_one_call_and_talk_allows_none() {
+        for (words, decisions) in [
+            (" Yes, always. ", vec![("h-1".to_string(), true)]),
+            (" Okay, he always says that. ", Vec::new()),
+        ] {
+            let mut bench = bench();
+            bench.config.bot.follow_up = false;
+            bench.config.voice.silence_seconds = 0.2;
+            let (link, microphone, _synth) = link(&bench, words, Duration::ZERO);
+            let desk = Desk::default();
+            let answered = std::sync::Mutex::new(Vec::new());
+            let (seen, desk_now) = (&answered, &desk);
+            let updates = play_gated(
+                &bench,
+                &Waits(&desk),
+                Some(&desk),
+                Some(link),
+                |send| async move {
+                    send.send(Command::Send("light on".to_string())).unwrap();
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    for frame in spoken_request()
+                        .into_iter()
+                        .skip_while(|frame| frame.iter().any(|s| *s > 1.5))
+                    {
+                        microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+                    }
+                    tokio::time::sleep(Duration::from_millis(1500)).await;
+                    // Before quitting, which turns a waiting call down.
+                    *seen.lock().unwrap() = desk_now.decisions();
+                    send.send(Command::Quit).unwrap();
+                },
+            )
+            .await;
+            assert!(asked(&updates).is_some());
+            assert!(
+                chat(&updates).contains(&ChatEvent::You {
+                    text: words.trim().to_string()
+                }),
+                "{words}"
+            );
+            assert_eq!(*answered.lock().unwrap(), decisions, "{words}");
+            let standing = Standing::load(&bench.paths.standing_answers());
+            assert_eq!(standing.get("set_light"), None, "{words}");
+        }
     }
 }

@@ -1240,76 +1240,244 @@ fn check_png(name: &str, bytes: &[u8], problems: &mut Vec<String>) {
     }
 }
 
+/// What a picture in a pack may be drawn with. Everything else is refused,
+/// so nothing slips in under a name nobody thought of.
+const SVG_ELEMENTS: &[&str] = &[
+    "svg",
+    "g",
+    "defs",
+    "symbol",
+    "use",
+    "title",
+    "desc",
+    "metadata",
+    "style",
+    "path",
+    "rect",
+    "circle",
+    "ellipse",
+    "line",
+    "polyline",
+    "polygon",
+    "text",
+    "tspan",
+    "textPath",
+    "linearGradient",
+    "radialGradient",
+    "stop",
+    "pattern",
+    "clipPath",
+    "mask",
+    "marker",
+    "image",
+    "switch",
+    "view",
+    "filter",
+    "feBlend",
+    "feColorMatrix",
+    "feComponentTransfer",
+    "feComposite",
+    "feConvolveMatrix",
+    "feDiffuseLighting",
+    "feDisplacementMap",
+    "feDistantLight",
+    "feDropShadow",
+    "feFlood",
+    "feFuncA",
+    "feFuncB",
+    "feFuncG",
+    "feFuncR",
+    "feGaussianBlur",
+    "feMerge",
+    "feMergeNode",
+    "feMorphology",
+    "feOffset",
+    "fePointLight",
+    "feSpecularLighting",
+    "feSpotLight",
+    "feTile",
+    "feTurbulence",
+    "animate",
+    "animateMotion",
+    "animateTransform",
+    "mpath",
+];
+
 /// SVG pictures are shown as images, where scripts never run, but a pack
-/// that people share should not even look like it tries.
+/// that people share should not even look like it tries. The picture is read
+/// as XML, so another way of writing the same thing is still seen.
 fn check_svg(name: &str, bytes: &[u8], problems: &mut Vec<String>) {
     let Ok(text) = std::str::from_utf8(bytes) else {
         problems.push(format!("{name} is not UTF-8 text"));
         return;
     };
-    let lower = text.to_ascii_lowercase();
-    if !lower.contains("<svg") {
-        problems.push(format!("{name} is not an SVG picture"));
-        return;
-    }
-    let banned = [
-        ("<script", "a script"),
-        ("<foreignobject", "foreignObject"),
-        ("<!doctype", "a DOCTYPE"),
-        ("<!entity", "an entity"),
-        ("<?xml-stylesheet", "a style sheet link"),
-        ("@import", "@import"),
-        ("javascript:", "javascript:"),
-        ("<iframe", "an iframe"),
-        ("<embed", "embed"),
-        ("<object", "object"),
-        ("<a ", "a link"),
-    ];
-    for (needle, what) in banned {
-        if lower.contains(needle) {
-            problems.push(format!(
-                "{name} has {what}; pictures must be plain drawings"
-            ));
-        }
-    }
-    if has_event_attribute(&lower) {
-        problems.push(format!(
-            "{name} has an on... event attribute; pictures must be plain drawings"
-        ));
-    }
-    // Links may only point inside the picture (#id), never to a file or the web.
-    for marker in ["href=\"", "href='", "url(\"", "url('", "url("] {
-        let mut rest = lower.as_str();
-        while let Some(at) = rest.find(marker) {
-            rest = &rest[at + marker.len()..];
-            if !rest.trim_start().starts_with('#') {
-                problems.push(format!(
-                    "{name} links to something outside the picture; only #id links inside it are allowed"
-                ));
-                break;
-            }
+    let mut found = Vec::new();
+    match read_svg(text, &mut found) {
+        Err(why) => problems.push(format!("{name} is not an SVG picture ({why})")),
+        Ok(()) => {
+            found.sort();
+            found.dedup();
+            problems.extend(found.into_iter().map(|what| format!("{name} {what}")));
         }
     }
 }
 
-fn has_event_attribute(lower: &str) -> bool {
-    let bytes = lower.as_bytes();
-    let mut at = 0;
-    while let Some(found) = lower[at..].find("on") {
-        let start = at + found;
-        at = start + 2;
-        let before = start.checked_sub(1).map(|i| bytes[i]);
-        if !matches!(before, Some(b' ' | b'\n' | b'\t' | b'\r' | b'/')) {
-            continue;
+/// Reads the picture and notes what a plain drawing does not have.
+fn read_svg(text: &str, found: &mut Vec<String>) -> Result<(), String> {
+    use quick_xml::events::Event;
+
+    const PLAIN: &str = "pictures must be plain drawings";
+    let mut reader = quick_xml::Reader::from_str(text);
+    let mut open: Vec<String> = Vec::new();
+    let mut any = false;
+    // Style text may come in pieces, so it is judged whole.
+    let mut style = String::new();
+    loop {
+        let event = reader.read_event().map_err(|e| e.to_string())?;
+        let (tag, empty) = match event {
+            Event::Eof => break,
+            Event::Start(tag) => (tag, false),
+            Event::Empty(tag) => (tag, true),
+            Event::End(_) => {
+                if open.pop().as_deref() == Some("style") {
+                    check_style(&style, found);
+                    style.clear();
+                }
+                continue;
+            }
+            Event::DocType(_) => {
+                found.push(format!("has a DOCTYPE; {PLAIN}"));
+                continue;
+            }
+            Event::PI(_) => {
+                found.push(format!(
+                    "has a style sheet link or other instruction; {PLAIN}"
+                ));
+                continue;
+            }
+            Event::Text(piece) => {
+                if open.last().is_some_and(|name| name == "style") {
+                    style.push_str(&piece);
+                }
+                continue;
+            }
+            Event::CData(piece) => {
+                if open.last().is_some_and(|name| name == "style") {
+                    style.push_str(&piece);
+                }
+                continue;
+            }
+            Event::GeneralRef(name) => {
+                let name = name.to_string();
+                let known = ["amp", "lt", "gt", "quot", "apos"].contains(&name.as_str());
+                if !known && !name.starts_with('#') {
+                    found.push(format!("has an entity; {PLAIN}"));
+                } else if open.last().is_some_and(|name| name == "style") {
+                    found.push(format!("has an escaped letter in its style; {PLAIN}"));
+                }
+                continue;
+            }
+            Event::Comment(_) | Event::Decl(_) => continue,
+        };
+        let element = tag.name().as_ref().to_string();
+        // Drawing programs leave notes of their own under a prefix, such as
+        // `sodipodi:namedview`; browsers do not draw them.
+        let own = element.strip_prefix("svg:").unwrap_or(&element);
+        let note = ["sodipodi:", "inkscape:", "rdf:", "cc:", "dc:"]
+            .iter()
+            .any(|prefix| element.starts_with(prefix));
+        if !any && own != "svg" {
+            return Err(format!("it starts with <{element}>"));
         }
-        let name_end = lower[at..]
-            .find(|c: char| !c.is_ascii_lowercase())
-            .map_or(lower.len(), |n| at + n);
-        if name_end > at && lower[name_end..].trim_start().starts_with('=') {
-            return true;
+        any = true;
+        if !note && !SVG_ELEMENTS.contains(&own) {
+            let what = if own.eq_ignore_ascii_case("script") {
+                "a script".to_string()
+            } else {
+                format!("<{}>", own.chars().take(40).collect::<String>())
+            };
+            found.push(format!("has {what}; {PLAIN}"));
+        }
+        for attribute in tag.attributes() {
+            let attribute = attribute.map_err(|e| e.to_string())?;
+            let key = attribute.key.as_ref().to_ascii_lowercase();
+            let Ok(value) = attribute.normalized_value(quick_xml::XmlVersion::Implicit1_0) else {
+                found.push(format!("has an entity; {PLAIN}"));
+                continue;
+            };
+            let local = key.rsplit(':').next().unwrap_or(&key);
+            if local.starts_with("on") {
+                found.push(format!("has an on... event attribute; {PLAIN}"));
+            } else if key.starts_with("xmlns") {
+                if note_prefix_taken(&key, &value) {
+                    found.push(format!("gives {key} another meaning; {PLAIN}"));
+                }
+            } else if ["href", "src"].contains(&local) {
+                if !value.trim().starts_with('#') {
+                    found.push(OUTSIDE.to_string());
+                }
+            } else if local == "base" {
+                found.push(OUTSIDE.to_string());
+            } else if local == "attributename" {
+                // An animation may move and color things, not set links.
+                let target = value.trim().to_ascii_lowercase();
+                if target.ends_with("href") || target.starts_with("on") {
+                    found.push(OUTSIDE.to_string());
+                }
+            } else {
+                check_style(&value, found);
+            }
+        }
+        if !empty {
+            open.push(own.to_string());
         }
     }
-    false
+    if !any {
+        return Err("it has no <svg>".to_string());
+    }
+    if !open.is_empty() {
+        return Err(format!("<{}> is not closed", open.join("><")));
+    }
+    Ok(())
+}
+
+const OUTSIDE: &str =
+    "links to something outside the picture; only #id links inside it are allowed";
+
+/// Whether a namespace line would make a drawing program's prefix, or the
+/// plain names, mean something else.
+fn note_prefix_taken(key: &str, value: &str) -> bool {
+    let value = value.trim();
+    match key {
+        "xmlns" | "xmlns:svg" => value != "http://www.w3.org/2000/svg",
+        _ => value == "http://www.w3.org/2000/svg" || value == "http://www.w3.org/1999/xhtml",
+    }
+}
+
+/// Checks a style, or an attribute that may hold one: no imports, no
+/// escapes that could hide one, and links only to #id.
+fn check_style(value: &str, found: &mut Vec<String>) {
+    let lower = value.to_ascii_lowercase();
+    if lower.contains("@import") || lower.contains("javascript:") {
+        found.push(OUTSIDE.to_string());
+    }
+    let mut rest = lower.as_str();
+    let mut links = false;
+    for marker in ["url(", "src(", "image("] {
+        while let Some(at) = rest.find(marker) {
+            links = true;
+            rest = &rest[at + marker.len()..];
+            let target = rest.trim_start().trim_start_matches(['"', '\'']);
+            if !target.trim_start().starts_with('#') {
+                found.push(OUTSIDE.to_string());
+                break;
+            }
+        }
+        rest = lower.as_str();
+    }
+    if lower.contains('\\') || (links && lower.contains("/*")) {
+        found.push("has an escape in its style; pictures must be plain drawings".to_string());
+    }
 }
 
 /// Standard base64, for data: addresses.
@@ -1616,6 +1784,29 @@ radius = "50%"
                 "outside",
             ),
             (r#"<!DOCTYPE svg [<!ENTITY x "y">]><svg></svg>"#, "DOCTYPE"),
+            (r#"<svg><svg:script>x()</svg:script></svg>"#, "script"),
+            (r#"<svg><set attributeName="fill"/></svg>"#, "<set>"),
+            (
+                r#"<svg><use href="&#104;ttps://example.com/a#b"/></svg>"#,
+                "outside",
+            ),
+            (
+                r#"<svg><use href = "https://example.com/a#b"/></svg>"#,
+                "outside",
+            ),
+            (
+                r#"<svg><rect style="fill:u\72l(//example.com)"/></svg>"#,
+                "escape",
+            ),
+            (
+                r#"<svg><style><![CDATA[@im]]><![CDATA[port "x";]]></style></svg>"#,
+                "outside",
+            ),
+            (r#"<svg><g></svg>"#, "not an SVG"),
+            (
+                r#"<svg xmlns:cc="http://www.w3.org/1999/xhtml"><cc:script/></svg>"#,
+                "another meaning",
+            ),
             (
                 r#"<svg><foreignObject></foreignObject></svg>"#,
                 "foreignObject",

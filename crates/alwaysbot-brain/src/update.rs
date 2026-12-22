@@ -210,13 +210,15 @@ pub const COSIGN_HINT: &str = "Install cosign to check signatures too: see \
 
 /// Downloads the file of `release` that fits `install` into `folder`,
 /// checks its SHA-256 against the release's `SHA256SUMS` and its signature
-/// with cosign when installed. The file is written as `<name>.part` and
+/// with cosign when installed (`require_signature` refuses to go without).
+/// The file is written as `<name>.part` and
 /// only renamed once it passed; a failed check deletes it. `say` hears
 /// each step.
 pub async fn download_and_verify(
     release: &Release,
     install: &Install,
     folder: &Path,
+    require_signature: bool,
     mut say: impl FnMut(&str),
 ) -> Result<Downloaded, String> {
     let asset = choose_asset(release, install, std::env::consts::ARCH).ok_or_else(|| {
@@ -287,8 +289,14 @@ pub async fn download_and_verify(
     }
 
     say("Checking the signature…");
-    let signature = match cosign(&part, &bundle_part, &release.version).await {
+    let signature = match cosign(update::cosign_args(&part, &bundle_part, &release.version)).await {
         Cosign::Verified => Signature::Verified,
+        Cosign::Missing if require_signature => {
+            return Err(discard(format!(
+                "the signature could not be checked, and `require_signature` is on, so the \
+                 download was deleted. {COSIGN_HINT}"
+            )))
+        }
         Cosign::Missing => Signature::NotChecked,
         Cosign::Failed(why) => {
             return Err(discard(format!(
@@ -312,15 +320,17 @@ pub async fn download_and_verify(
     })
 }
 
-enum Cosign {
+/// What cosign said.
+pub(crate) enum Cosign {
     Verified,
     Missing,
     Failed(String),
 }
 
-async fn cosign(file: &Path, bundle: &Path, version: &Version) -> Cosign {
+/// Runs cosign, when it is installed, with `arguments`.
+pub(crate) async fn cosign(arguments: Vec<String>) -> Cosign {
     let output = tokio::process::Command::new("cosign")
-        .args(update::cosign_args(file, bundle, version))
+        .args(arguments)
         .stdin(Stdio::null())
         .output()
         .await;
@@ -431,7 +441,7 @@ mod tests {
             assets: Vec::new(),
         };
         let dir = tempfile::tempdir().unwrap();
-        let error = download_and_verify(&release, &Install::Other, dir.path(), |_| {})
+        let error = download_and_verify(&release, &Install::Other, dir.path(), false, |_| {})
             .await
             .unwrap_err();
         assert!(error.contains(&release.page), "{error}");

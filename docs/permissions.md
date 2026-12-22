@@ -18,17 +18,23 @@ call lands in Symbiont's audit journal.
 
 **Asking first.** A tool that changes something (any web call but `GET`)
 always asks, whatever the preset, and so does a tool marked
-`risk_tier = "high"` (such as a program's MCP tool that may send or
-delete; see [tools](tools.md)). Under `ask` every tool does. Symbiont
+`risk_tier = "high"` (such as a program's MCP tool, unless it clearly only
+looks things up; see [tools](tools.md)). Under `ask` every tool does. Symbiont
 itself holds such a call until you answer, so the bot cannot skip the
 question: the tool's manifest carries `human_approval = true`, and the `ask`
 policy refuses any tool call that arrives without an approval, even one
 whose manifest was added by hand without the flag.
 
 The question shows in the desktop face's chat with **Allow** and **Deny**
-buttons, along with what the model wants to send:
+buttons, along with everything the model wants to send, one line for each
+value and where it goes first (addresses, files, links, amounts):
 
-> Pixel wants to use set_light (room: kitchen). Allow it?
+> Pixel wants to use set_light with:<br>
+> &nbsp;&nbsp;room: kitchen<br>
+> Allow it?
+
+A call too long to show in full (over 8,000 characters) says how much is
+missing and can only be allowed once.
 
 <p align="center">
   <img src="images/ask-first.png" width="560" alt="The chat in the dark and light look with a question from the bot, wanting to use set_light for the kitchen, and Allow and Deny buttons">
@@ -38,20 +44,24 @@ Answer with a button, by typing yes or no, or out loud: with a voice the bot
 says "May I use set light? Say yes or no." and listens once it has said it.
 It speaks only the tool's name, never what the model filled in, so a reply
 cannot make the bot say "yes" to itself. Anything that sounds like no is a
-no, an unclear answer is not taken, and no answer within a minute
+no. A yes counts only when it is all you said: "yes, please" is one, "ok,
+what's the weather?" is not, and the bot asks for a clear answer. No answer within a minute
 (`ask_seconds` under `[brain.symbiont]`) counts as no. Under `locked` held
 calls are turned down without asking.
 
 **Once, always, never.** In the desktop face and the pet the question comes
-up as a small card the bot holds, naming the tool and where it reaches
+up as a small card the bot holds, with what the call sends, the tool and
+where it reaches
 ("Reaches api.open-meteo.com", "your shared folders" or "this computer"),
-with four answers: **Yes, once**, **Always**, **No** and **Never**. Typed or
-spoken, "always" or "every time" means always and "never" means never. An
-always or never is kept per tool in `standing-answers.json` in AlwaysBot's
+with four answers: **Yes, once**, **Always**, **No** and **Never**. Typed,
+"always" or "every time" means always and "never" means never. A spoken
+"always" allows that one call only, since anyone in the room, or on the
+television, could have said it. An always or never is kept per tool in `standing-answers.json` in AlwaysBot's
 folder, and the next held call of that tool is answered the same way without
 asking, with a line in the chat saying so. Symbiont still holds the call and
 journals the answer; AlwaysBot only answers for you. Settings lists every
-kept answer under Tools with an **Ask again** button that drops it. Under
+kept answer under Tools with an **Ask again** button that drops it. An
+always also ends when the tool changes or is turned off. Under
 `locked` nothing is allowed, whatever was said before.
 
 Every answer, and every tool that ran, goes into the
@@ -65,7 +75,9 @@ asking, `locked` turns calls down, and no answer within `ask_seconds` is no.
 The question shows in the chat with where the tool reaches and the keys that
 answer it:
 
-> Pixel wants to use set_light (room: kitchen). Allow it? It reaches this computer. [y yes · a always · n no · N never]
+> Pixel wants to use set_light with:<br>
+> &nbsp;&nbsp;room: kitchen<br>
+> Allow it? It reaches this computer. [y yes · a always · n no · N never]
 
 Press `y` for yes this time, `a` for always, `n` for no and `N` (capital) for
 never. In the face the keys answer while the input line is empty; in

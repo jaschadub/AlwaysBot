@@ -60,6 +60,8 @@ pub struct Enabled {
     /// The description it had when it was turned on.
     pub description: String,
     pub risky: bool,
+    /// The user said it only reads, for a tool whose name does not tell.
+    pub vouched: bool,
     pub args: Args,
 }
 
@@ -135,11 +137,12 @@ impl Server {
                         })
                         .collect(),
                 };
-                (
-                    name.clone(),
-                    json!({"tool": enabled.tool, "description": enabled.description,
-                           "risky": enabled.risky, "args": args}),
-                )
+                let mut saved = json!({"tool": enabled.tool, "description": enabled.description,
+                                       "risky": enabled.risky, "args": args});
+                if enabled.vouched {
+                    saved["vouched"] = json!(true);
+                }
+                (name.clone(), saved)
             })
             .collect();
         let mut out = json!({"command": self.command, "url": self.url, "tools": tools});
@@ -209,6 +212,10 @@ impl Server {
                         .get("risky")
                         .and_then(Value::as_bool)
                         .unwrap_or(true),
+                    vouched: enabled
+                        .get("vouched")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                     args,
                 },
             );

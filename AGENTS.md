@@ -822,9 +822,18 @@ the system-specific part as small as it can be, in one place.
   needs the same change there. Keep it bash 3.2 compatible (macOS),
   shellcheck clean (CI runs it and a `--dry-run`), with every change to the
   system going through `run` or `as_root` so `--dry-run` stays honest.
-- Try a package build locally from `crates/alwaysbot-desktop` with
-  `npx @tauri-apps/cli@2 build --ci -- --locked` (also needs `patchelf`,
-  `libfuse2` and `rpm`); files land in `target/release/bundle/`.
+- Try a package build locally: `npm ci --ignore-scripts --prefix
+  packaging/tauri-cli`, then from `crates/alwaysbot-desktop`
+  `../../packaging/tauri-cli/node_modules/.bin/tauri build --ci -- --locked`
+  (also needs `patchelf`, `libfuse2` and `rpm`); files land in
+  `target/release/bundle/`.
+- A new Tauri command goes in `generate_handler!`, in the same place in
+  `crates/alwaysbot-desktop/commands.txt`, and as `allow-<name>` in the
+  `capabilities/` file of each window whose page calls it. A test compares
+  the three.
+- Workflows name every action by its full commit, with the version in a
+  comment, and the packaging tool comes from `packaging/tauri-cli`'s
+  lock file. To update one, change the commit or run `npm install` there.
 
 ## Status and roadmap
 

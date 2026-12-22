@@ -546,7 +546,7 @@ pub fn redact_in(
             }
         }
         if here > 0 && apply {
-            std::fs::write(&path, format!("{}\n", lines.join("\n")))?;
+            crate::private::write(&path, format!("{}\n", lines.join("\n")))?;
         }
         changed += here;
     }

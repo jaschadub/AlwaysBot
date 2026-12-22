@@ -215,6 +215,12 @@ pub fn restore(paths: &Paths, file: &std::path::Path, yes: bool) -> Result<()> {
     if plan.manifest.secrets {
         println!("It holds secrets: the Symbiont project's .env is replaced too.");
     }
+    if !plan.powers.is_empty() {
+        println!("It changes what AlwaysBot may run or reach; restore only a backup you made:");
+        for line in &plan.powers {
+            println!("  {}", crate::term::clean(line));
+        }
+    }
     println!("Files that are not in the backup stay as they are.");
     if alwaysbot_core::control_channel::answers(&paths.home.join("desktop.sock")) {
         println!(
