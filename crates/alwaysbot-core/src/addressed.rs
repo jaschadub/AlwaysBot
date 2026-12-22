@@ -72,6 +72,13 @@ const TO_THE_BOT: &[&str] = &[
     "resume",
 ];
 
+/// Words that join or fill but ask nothing. A line of only these ("And...",
+/// "So, um") is someone starting a sentence, never a request.
+const ONLY_JOINING: &[&str] = &[
+    "and", "but", "so", "or", "then", "because", "cause", "um", "uh", "er", "erm", "hmm", "mm",
+    "well", "like", "also", "anyway", "oh", "and then", "the", "a", "i", "i'm", "it's", "you",
+];
+
 /// How a line that goes on with the bot's last answer starts: asking it for
 /// something ("can you", "tell me") or building on what it said ("what
 /// about", "and how").
@@ -206,6 +213,12 @@ pub fn quick(heard: &str, bot_name: &str, last_reply: Option<&str>) -> Verdict {
         } else {
             Verdict::Unsure
         };
+    }
+    if said
+        .iter()
+        .all(|word| ONLY_JOINING.contains(&word.as_str()))
+    {
+        return Verdict::NotForMe("only joining words");
     }
     let joined = said.join(" ");
     if TO_THE_BOT.contains(&joined.as_str()) {
@@ -350,6 +363,25 @@ mod tests {
             quick("Yeah, totally.", "Nova", Some(WEATHER)),
             Verdict::Unsure
         );
+    }
+
+    #[test]
+    fn a_lone_joining_word_is_not_a_request() {
+        for heard in [
+            "And...",
+            "And",
+            "So, um...",
+            "But-",
+            "Well, I...",
+            "And then",
+        ] {
+            assert_eq!(
+                quick(heard, "Nova", Some(ASKED)),
+                Verdict::NotForMe("only joining words"),
+                "{heard}"
+            );
+        }
+        assert!(quick("Nova, and...", "Nova", Some(WEATHER)).for_me());
     }
 
     #[test]
