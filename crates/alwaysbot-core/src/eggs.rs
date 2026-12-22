@@ -36,7 +36,7 @@ impl EggContext<'_> {
 
 /// Lower-cases, drops punctuation and collapses spaces, then removes a leading
 /// "hey <name>" or "<name>" so "Hey Pixel, flip a coin!" matches "flip a coin".
-fn normalise(text: &str, bot_name: &str) -> String {
+pub(crate) fn normalise(text: &str, bot_name: &str) -> String {
     let clean = |t: &str| {
         t.chars()
             .map(|c| if c.is_alphanumeric() { c } else { ' ' })

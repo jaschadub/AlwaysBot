@@ -499,8 +499,10 @@ pub fn writer_prompt(name: &str, today: &str, earlier: &Recall) -> String {
          Lesson: something that went wrong and what to do next time, written as \
          advice: a reminder that did not come, a wrong or made-up answer, a guess \
          given as fact, a tool that was missing or not used, something the user \
-         corrected or was unhappy about. For example: \"Lesson: When nothing I have \
-         can check it live, say so plainly instead of guessing.\"\n\
+         corrected or was unhappy about. For example: \"Lesson: When no tool of \
+         mine can look up train times, say so plainly instead of guessing.\" Never \
+         write a lesson about not knowing the time or the date: {name} is always \
+         given both.\n\
          Topic: a subject or project the user is working on or wants to come back \
          to, with enough detail to pick it up again.\n\n\
          Leave out greetings, small talk and quick questions that were answered and \

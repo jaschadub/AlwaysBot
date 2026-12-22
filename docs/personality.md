@@ -76,7 +76,7 @@ without saying it must stay friendly.
 
 **Trying a change.** Save the settings, then type `/clear` in the chat so
 earlier replies in the old voice do not pull the new one back. Ask the same
-three things each time: a greeting, a quick fact ("what time is it?") and
+three things each time: a greeting, a quick fact ("how far is the moon?") and
 something longer ("how do I make cold brew?"). If the answers run long, say
 the length rule more firmly. If the style fades after a few turns, move the
 most important trait to the first sentence. With a local model, try the
