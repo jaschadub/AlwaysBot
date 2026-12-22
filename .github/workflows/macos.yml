@@ -14,20 +14,20 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TAURI_CLI_VERSION: "2.13.0"
 
 jobs:
   check:
     name: Check and test
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
 
@@ -36,11 +36,16 @@ jobs:
     needs: check
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # The exact versions and checksums in its package-lock.json.
+      - name: Get the packaging tool
+        run: npm ci --ignore-scripts --prefix packaging/tauri-cli
       - name: Build AlwaysBot.app and the disk image
         working-directory: crates/alwaysbot-desktop
         env:
@@ -54,7 +59,7 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' ../../Cargo.toml | head -n1)
           build="${version}+$(git rev-parse --short=10 HEAD)"
-          npx --yes "@tauri-apps/cli@${TAURI_CLI_VERSION}" build --ci \
+          ../../packaging/tauri-cli/node_modules/.bin/tauri build --ci \
             --config "{\"bundle\":{\"macOS\":{\"bundleVersion\":\"$build\"}}}" \
             -- --locked
       - name: Show the build number
@@ -65,7 +70,7 @@ jobs:
           codesign -d --entitlements - --xml target/release/bundle/macos/AlwaysBot.app > entitlements.xml
           cat entitlements.xml; echo
           grep -q com.apple.security.device.audio-input entitlements.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: alwaysbot-macos-arm64
           path: target/release/bundle/dmg/*.dmg

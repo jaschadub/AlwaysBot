@@ -5,3 +5,4 @@
 *.db-shm
 crates/alwaysbot-desktop/gen/
 /site
+/packaging/tauri-cli/node_modules

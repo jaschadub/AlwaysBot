@@ -1,0 +1,8 @@
+{
+  "name": "alwaysbot-packaging",
+  "description": "The tool that builds AlwaysBot's packages, at one checked version",
+  "private": true,
+  "devDependencies": {
+    "@tauri-apps/cli": "2.13.0"
+  }
+}
