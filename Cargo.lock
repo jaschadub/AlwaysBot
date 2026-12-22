@@ -159,6 +159,7 @@ dependencies = [
  "directories",
  "interprocess",
  "mailparse",
+ "quick-xml 0.42.0",
  "rrule",
  "rusqlite",
  "serde",
