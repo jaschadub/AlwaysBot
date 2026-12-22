@@ -173,7 +173,7 @@
     item.className = kind;
     if (text instanceof Node) item.append(text);
     else item.textContent = text;
-    log.append(item);
+    window.AlwaysBotStamp.append(log, item);
     logView.update();
     return item;
   }

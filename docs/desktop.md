@@ -25,6 +25,10 @@ window underneath.
 | Resize it | Drag the corner at the bottom right of the head, or Ctrl and the mouse wheel. With the chat open, the chat's corner sets its size. Double-click a corner for the usual size. |
 | Open Settings | The gear next to the message box, or the tray menu |
 
+Every line in the chat has its time under it, and the date stands above the
+first line of each day. Times follow your
+[time format](configuration.md#time-format).
+
 Short answers come on a card the face holds up; long ones open on the
 [Info Sheet](pet-mode.md#talking-to-it) beside it.
 

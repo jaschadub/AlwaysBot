@@ -10,6 +10,7 @@
 #[cfg(target_os = "linux")]
 use std::cell::RefCell;
 
+use alwaysbot_core::hours::Hours;
 use alwaysbot_core::look::{Palette, ThemeChoice};
 #[cfg(target_os = "linux")]
 use gtk::gio;
@@ -79,13 +80,15 @@ fn read(settings: &gio::Settings, schema: &gio::SettingsSchema) -> Theme {
 }
 
 /// What the pages need to look right: light or dark now, both themes'
-/// tints, so a change of theme needs no new colors, and the Info Sheet's
-/// style.
+/// tints, so a change of theme needs no new colors, the Info Sheet's style
+/// and how times are written.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Look {
     pub theme: Theme,
     pub palette: Palette,
     pub sheet: &'static str,
+    /// How the chat writes times: "12h" or "24h".
+    pub clock: &'static str,
 }
 
 /// What decides the look: the desktop's own theme and the user's choices.
@@ -97,15 +100,23 @@ pub struct LookState {
     /// The Info Sheet's style, already worked out from the user's choice
     /// and the character's (`alwaysbot_core::sheet_style::resolve`).
     pub sheet: &'static str,
+    pub hours: Hours,
 }
 
 impl LookState {
-    pub fn new(desktop: Theme, choice: ThemeChoice, palette: Palette, sheet: &'static str) -> Self {
+    pub fn new(
+        desktop: Theme,
+        choice: ThemeChoice,
+        palette: Palette,
+        sheet: &'static str,
+        hours: Hours,
+    ) -> Self {
         Self {
             desktop,
             choice,
             palette,
             sheet,
+            hours,
         }
     }
 
@@ -114,6 +125,10 @@ impl LookState {
             theme: resolve(self.choice, self.desktop),
             palette: self.palette.clone(),
             sheet: self.sheet,
+            clock: match self.hours {
+                Hours::Twelve => "12h",
+                Hours::TwentyFour => "24h",
+            },
         }
     }
 }
@@ -213,6 +228,22 @@ mod tests {
         assert_eq!(resolve(ThemeChoice::System, Theme::Light), Theme::Light);
         assert_eq!(resolve(ThemeChoice::Dark, Theme::Light), Theme::Dark);
         assert_eq!(resolve(ThemeChoice::Light, Theme::Dark), Theme::Light);
+    }
+
+    #[test]
+    fn a_new_time_format_changes_the_look() {
+        let mut state = LookState::new(
+            Theme::Dark,
+            ThemeChoice::System,
+            alwaysbot_core::look::palette("#35b8a6", "#35b8a6"),
+            "plain",
+            Hours::Twelve,
+        );
+        let before = state.look();
+        assert_eq!(before.clock, "12h");
+        state.hours = Hours::TwentyFour;
+        assert_eq!(state.look().clock, "24h");
+        assert_ne!(state.look(), before);
     }
 
     #[test]

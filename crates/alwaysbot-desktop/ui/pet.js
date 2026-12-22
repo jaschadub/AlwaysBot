@@ -782,8 +782,8 @@
     item.className = kind;
     if (text instanceof Node) item.append(text);
     else item.textContent = text;
-    log.append(item);
-    while (log.children.length > KEEP_LINES) log.firstElementChild.remove();
+    window.AlwaysBotStamp.append(log, item);
+    window.AlwaysBotStamp.trim(log, KEEP_LINES);
     logView.update();
     return item;
   }

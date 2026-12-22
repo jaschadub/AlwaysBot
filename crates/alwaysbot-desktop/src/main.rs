@@ -58,6 +58,7 @@ use crate::control::{Invocation, Signal};
 use crate::engine::{Command, Update};
 use crate::pet::{Input, PetLink};
 use crate::settings::{Choices, Settings};
+use alwaysbot_core::hours::{self, Hours};
 use alwaysbot_core::roam::{Extras, Liveliness};
 
 use crate::face_size::FaceSize;
@@ -536,7 +537,7 @@ fn preview_look(
             .unwrap_or(alwaysbot_core::sheet_style::CHARACTER),
         pack.sheet_style(),
     );
-    Ok(theme::LookState::new(desktop, choice, palette, sheet).look())
+    Ok(theme::LookState::new(desktop, choice, palette, sheet, hours::current()).look())
 }
 
 /// What "Automatic" units would be for `location`, for the settings
@@ -585,7 +586,7 @@ pub(crate) fn frame_theme(app: &AppHandle) -> Option<tauri::Theme> {
     Some(theme.frame())
 }
 
-/// The theme choice, palette and Info Sheet style `config` asks for.
+/// The theme choice, palette, Info Sheet style and time format `config` asks for.
 fn configured_look(
     paths: &Paths,
     config: &Config,
@@ -593,6 +594,7 @@ fn configured_look(
     alwaysbot_core::look::ThemeChoice,
     alwaysbot_core::look::Palette,
     &'static str,
+    Hours,
 ) {
     let pack = alwaysbot_core::character::chosen(paths, &config.bot.character);
     look_of(&pack, config)
@@ -605,11 +607,13 @@ fn look_of(
     alwaysbot_core::look::ThemeChoice,
     alwaysbot_core::look::Palette,
     &'static str,
+    Hours,
 ) {
     (
         config.bot.theme,
         pack.palette(&config.bot.accent),
         alwaysbot_core::sheet_style::resolve(&config.bot.sheet, pack.sheet_style()),
+        hours::for_config(config),
     )
 }
 
@@ -844,11 +848,12 @@ fn save_settings(
     if new_character {
         pet::show_character(&app, &paths, &config.bot.character, config.bot.pet_size);
     }
-    let (choice, palette, sheet) = configured_look(&paths, &config);
+    let (choice, palette, sheet, hours) = configured_look(&paths, &config);
     change_look(&app, |look| {
         look.choice = choice;
         look.palette = palette;
         look.sheet = sheet;
+        look.hours = hours;
     });
     app.state::<PetLink>()
         .tell(Input::Liveliness(Liveliness::new(config.bot.pet_activity)));
@@ -986,11 +991,12 @@ fn character_chosen(app: &AppHandle) {
     };
     app.state::<Link>().tell(Command::Reload);
     pet::show_character(app, &paths, &config.bot.character, config.bot.pet_size);
-    let (choice, palette, sheet) = configured_look(&paths, &config);
+    let (choice, palette, sheet, hours) = configured_look(&paths, &config);
     change_look(app, |look| {
         look.choice = choice;
         look.palette = palette;
         look.sheet = sheet;
+        look.hours = hours;
     });
 }
 
@@ -1898,8 +1904,8 @@ fn main() {
             let desktop = theme::watch(app.handle(), move |theme| {
                 change_look(&handle, |look| look.desktop = theme);
             });
-            let (choice, palette, sheet) = configured;
-            let state = theme::LookState::new(desktop, choice, palette, sheet);
+            let (choice, palette, sheet, hours) = configured;
+            let state = theme::LookState::new(desktop, choice, palette, sheet, hours);
             tray_icon(app.handle(), state.look().theme);
             app.manage(CurrentLook(std::sync::Mutex::new(state)));
             if start_as_pet {
