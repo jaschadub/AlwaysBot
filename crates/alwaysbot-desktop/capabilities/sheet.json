@@ -1,0 +1,24 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "sheet",
+  "description": "What the Info Sheet may do",
+  "windows": [
+    "sheet"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-sheet-now",
+    "allow-sheet-close",
+    "allow-sheet-pin",
+    "allow-sheet-pin-kind",
+    "allow-sheet-fit",
+    "allow-sheet-resize",
+    "allow-copy-text",
+    "allow-sheet-save",
+    "allow-sheet-open-link",
+    "allow-sheet-open-source",
+    "allow-open-note-link",
+    "allow-current-look"
+  ]
+}

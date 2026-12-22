@@ -1,7 +1,0 @@
-{
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "What the face's window may do",
-  "windows": ["main", "settings", "pet", "setup", "sheet", "trust"],
-  "permissions": ["core:default", "core:window:allow-start-dragging"]
-}

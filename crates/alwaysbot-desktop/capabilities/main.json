@@ -1,0 +1,43 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "What the face may do",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-send",
+    "allow-caught",
+    "allow-choose",
+    "allow-let-go",
+    "allow-open-envelope",
+    "allow-caught-bytes",
+    "allow-caught-path",
+    "allow-show-sheet",
+    "allow-sheet-open-link",
+    "allow-open-note-link",
+    "allow-chat-commands",
+    "allow-answer",
+    "allow-cancel",
+    "allow-talk",
+    "allow-toggle-mute",
+    "allow-toggle-dnd",
+    "allow-touch",
+    "allow-composing",
+    "allow-refresh",
+    "allow-set-expanded",
+    "allow-face-size",
+    "allow-resize-face",
+    "allow-zoom-face",
+    "allow-set-click-areas",
+    "allow-startup-notes",
+    "allow-hide",
+    "allow-open-settings",
+    "allow-set-pet",
+    "allow-restart-as-pet",
+    "allow-current-look",
+    "allow-open-trust"
+  ]
+}

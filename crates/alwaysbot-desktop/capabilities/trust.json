@@ -1,0 +1,21 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "trust",
+  "description": "What the window with the activity log and memory may do",
+  "windows": [
+    "trust"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-current-look",
+    "allow-activity-list",
+    "allow-activity-clear",
+    "allow-known-list",
+    "allow-known-edit",
+    "allow-known-delete",
+    "allow-known-pin",
+    "allow-known-restore",
+    "allow-known-accept"
+  ]
+}

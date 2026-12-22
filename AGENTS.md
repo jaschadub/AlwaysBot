@@ -827,6 +827,10 @@ the system-specific part as small as it can be, in one place.
   `../../packaging/tauri-cli/node_modules/.bin/tauri build --ci -- --locked`
   (also needs `patchelf`, `libfuse2` and `rpm`); files land in
   `target/release/bundle/`.
+- A new Tauri command goes in `generate_handler!`, in the same place in
+  `crates/alwaysbot-desktop/commands.txt`, and as `allow-<name>` in the
+  `capabilities/` file of each window whose page calls it. A test compares
+  the three.
 - Workflows name every action by its full commit, with the version in a
   comment, and the packaging tool comes from `packaging/tauri-cli`'s
   lock file. To update one, change the commit or run `npm install` there.
