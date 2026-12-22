@@ -4,12 +4,17 @@
 //! (`alwaysbot_core::store::STORE_BASE`). Redirects are not followed, every
 //! download has a size limit set before it starts, and files are checked
 //! against the index by `alwaysbot_core::store` before anything is written.
+//! The index itself is signed; cosign checks that where it is installed.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use alwaysbot_core::store::{self, Entry, FileRef, Index, MAX_INDEX_BYTES};
+use alwaysbot_core::update::store_cosign_args;
 use futures_util::StreamExt;
+
+use crate::update::{cosign, Cosign};
 
 /// Points the store somewhere else, for trying a store locally. Only
 /// HTTPS addresses, or plain HTTP on this computer, are taken.
@@ -33,6 +38,10 @@ fn base_ok(base: &str) -> bool {
         && url.password().is_none()
         && url.query().is_none()
         && (url.scheme() == "https" || (url.scheme() == "http" && local))
+}
+
+fn cosign_installed() -> bool {
+    alwaysbot_core::program::find("cosign").is_some()
 }
 
 impl StoreClient {
@@ -100,16 +109,60 @@ impl StoreClient {
     }
 
     /// The store's list of packs, checked, with what `extras.json` adds
-    /// when the store has it and it can be read.
+    /// when the store has it and it can be read. Where cosign is installed,
+    /// the official store's list must carry the signature of the store's
+    /// own workflow.
     pub async fn index(&self) -> Result<Index, String> {
         let url = format!("{}{}", self.base, store::INDEX);
         let bytes = self.get(&url, MAX_INDEX_BYTES).await?;
+        self.check_signature(store::INDEX, &bytes).await?;
         let mut index = Index::parse(&bytes).map_err(|problems| problems.to_string())?;
         let extras = format!("{}{}", self.base, store::EXTRAS);
         if let Ok(bytes) = self.get(&extras, MAX_INDEX_BYTES).await {
-            index.apply_extras(&bytes);
+            match self.check_signature(store::EXTRAS, &bytes).await {
+                Ok(()) => index.apply_extras(&bytes),
+                Err(why) => eprintln!("character store: {why}"),
+            }
         }
         Ok(index)
+    }
+
+    /// Checks the signature of one of the store's lists with cosign. Fine
+    /// without a check for another store, or when cosign is not installed.
+    /// What passed is not checked again while the program runs.
+    async fn check_signature(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        static PASSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+        if self.base != store::STORE_BASE || !cosign_installed() {
+            return Ok(());
+        }
+        let sum = store::sha256(bytes);
+        if PASSED.lock().is_ok_and(|passed| passed.contains(&sum)) {
+            return Ok(());
+        }
+        let bundle_url = format!("{}{name}.sigstore.json", self.base);
+        let bundle = self.get(&bundle_url, MAX_INDEX_BYTES).await?;
+        let folder = std::env::temp_dir().join(format!("alwaysbot-store-{}", uuid::Uuid::new_v4()));
+        let (file, signed) = (folder.join(name), folder.join("bundle.json"));
+        let written = alwaysbot_core::private::write(&file, bytes)
+            .and_then(|()| alwaysbot_core::private::write(&signed, &bundle));
+        let said = match written {
+            Ok(()) => cosign(store_cosign_args(&file, &signed)).await,
+            Err(error) => Cosign::Failed(error.to_string()),
+        };
+        let _ = std::fs::remove_dir_all(&folder);
+        match said {
+            Cosign::Verified => {
+                if let Ok(mut passed) = PASSED.lock() {
+                    passed.insert(sum);
+                }
+                Ok(())
+            }
+            Cosign::Missing => Ok(()),
+            Cosign::Failed(why) => Err(format!(
+                "the signature of the store's {name} did not check out; if the store just \
+                 changed, try again in a few minutes ({why})"
+            )),
+        }
     }
 
     async fn file(&self, entry: &Entry, file: &FileRef) -> Result<Vec<u8>, String> {
