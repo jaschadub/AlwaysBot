@@ -1459,8 +1459,11 @@ impl Pet {
                 Act::Pop | Act::Bonk => Some("surprised"),
                 Act::Land if self.dazed > 0 => Some("confused"),
                 Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
-                // Up between naps: awake, whatever the bot's sleepy face.
-                _ if matches!(self.doze, Doze::Up(_)) && !self.quiet => Some("neutral"),
+                // Up between naps: awake, whatever the bot's sleepy face,
+                // until it is off the wall it climbs and lies down.
+                act if self.doze != Doze::Awake && act != Act::Sleep && !self.quiet => {
+                    Some("neutral")
+                }
                 _ => None,
             },
             trick: (self.act == Act::Perform).then_some(self.trick).flatten(),
