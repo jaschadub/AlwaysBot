@@ -44,7 +44,7 @@ computer, with nothing sent anywhere.
 - **Knows when to be quiet:** it mutes itself during Zoom, Meet or Discord calls, keeps quiet over a film, waits while a full-screen window is up, respects quiet hours, and mute really closes the microphone. Text-only works too.
 - **You stay in charge:** tools run inside [Symbiont](https://symbiont.dev) under your policy, changes ask first, an activity log shows what it did and reached, and you can see, edit, forget and back up everything it remembers.
 
-> **Status:** 0.4.0-rc.1 for Linux and Mac (the Mac app is experimental and unsigned). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc1).
+> **Status:** 0.4.0-rc.2 for Linux and Mac (the Mac app is experimental and unsigned). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc2).
 
 ## Quick start
 
