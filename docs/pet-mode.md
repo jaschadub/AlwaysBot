@@ -147,7 +147,8 @@ computer works hard (below).
 | Stroke it (move the pointer back and forth over it) | It purrs and glows. Nothing is sent anywhere. |
 | Poke it (a quick click) | It opens its newest envelope, or says what it is busy with. |
 | Shake it while it talks, answers or listens | Stop, like the stop button |
-| Flick it hard to one side, from well away from that side | It hides at that side, with do-not-disturb on |
+| Throw it hard against a side on Windows with stunts on | It hits the side and slides down. Do-not-disturb stays unchanged. |
+| Flick it hard to one side from well away on Linux or macOS | It hides at that side with do-not-disturb on |
 | Set it down gently in a bottom corner | Do-not-disturb on; it curls up and sleeps |
 | Drop a file or text on it | See [Hand it things](#hand-it-things) |
 

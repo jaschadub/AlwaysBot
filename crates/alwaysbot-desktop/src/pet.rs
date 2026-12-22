@@ -736,7 +736,7 @@ impl Roaming {
                     let size = pet.size();
                     let gestures = gestures && !pressed;
                     let flick = touch::flick(f64::from(view.x), scene.width, size.width, speed)
-                        .filter(|_| gestures);
+                        .filter(|_| gestures && !cfg!(windows));
                     let tuck = touch::tuck(
                         (f64::from(view.x), f64::from(view.y)),
                         speed,
@@ -750,7 +750,9 @@ impl Roaming {
                         (None, Some(side)) => pet.tuck(side),
                         (None, None) => false,
                     };
-                    if !touched {
+                    if !touched && cfg!(windows) {
+                        pet.let_go_and_slide(speed.0, speed.1);
+                    } else if !touched {
                         pet.let_go(speed.0, speed.1);
                     } else if debugging() {
                         eprintln!("Pet mode debug: put away ({:?})", pet.parked());
@@ -2556,6 +2558,41 @@ mod tests {
         assert!(roaming.take_requests().is_empty());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn hard_throws_slide_down_either_wall_without_turning_on_do_not_disturb() {
+        for vx in [-2600.0, 2600.0] {
+            let mut roaming = touchable(true, false);
+            roaming.hear(Input::Grab {
+                x: 960.0,
+                y: 500.0,
+                grip: Some((0.0, 0.0)),
+            });
+            roaming.hear(Input::Drop {
+                speed: (vx, -100.0),
+                pressed: false,
+            });
+            let mut hit = false;
+            let mut slid = false;
+            for _ in 0..10 * STEPS_PER_SECOND {
+                let view = roaming.step().unwrap().pet;
+                match view.act {
+                    "splat" => hit = true,
+                    "slide" => {
+                        assert!(hit);
+                        slid = true;
+                    }
+                    "land" => break,
+                    _ => {}
+                }
+            }
+            assert!(slid);
+            assert_eq!(roaming.pet.as_ref().and_then(Pet::parked), None);
+            assert!(roaming.take_requests().is_empty());
+        }
+    }
+
+    #[cfg(not(windows))]
     #[test]
     fn a_flick_hides_it_with_do_not_disturb_until_it_is_picked_up() {
         let mut roaming = touchable(true, false);
@@ -2582,7 +2619,10 @@ mod tests {
             matches!(asked.as_slice(), [Command::Dnd(false)]),
             "{asked:?}"
         );
+    }
 
+    #[test]
+    fn ordinary_throws_and_fast_throws_with_gestures_off_still_fly() {
         // An ordinary throw is still a throw, and with gestures off a flick
         // is one too.
         for (gestures, speed) in [(true, (900.0, -100.0)), (false, (2600.0, -100.0))] {
@@ -2595,6 +2635,28 @@ mod tests {
             assert!(roaming.take_requests().is_empty());
             assert_eq!(roaming.step().unwrap().pet.act, "thrown");
         }
+    }
+
+    #[test]
+    fn gently_setting_it_in_a_corner_still_requests_do_not_disturb() {
+        let mut roaming = touchable(true, false);
+        roaming.hear(Input::Grab {
+            x: 30.0,
+            y: 1070.0,
+            grip: Some((0.0, 0.0)),
+        });
+        roaming.hear(Input::Drop {
+            speed: (10.0, 0.0),
+            pressed: false,
+        });
+        assert_eq!(
+            roaming.pet.as_ref().and_then(Pet::parked),
+            Some(Parked::Corner(touch::Side::Left))
+        );
+        assert!(matches!(
+            roaming.take_requests().as_slice(),
+            [Command::Dnd(true)]
+        ));
     }
 
     #[test]
