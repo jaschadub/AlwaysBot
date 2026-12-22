@@ -24,6 +24,7 @@
   const rope = document.getElementById("rope");
   const chute = document.getElementById("chute");
   const props = document.getElementById("props");
+  const shower = document.getElementById("shower");
   const visitor = document.getElementById("visitor");
   const visitorFace = document.getElementById("visitor-face");
   const puff = document.getElementById("puff");
@@ -216,6 +217,7 @@
   const TRAVELS = new Set([
     "shoot", "reel", "swing", "thrown", "slide", "parachute",
     "hop", "roll", "load", "loaded", "fired", "rig", "zip", "inflate", "rise", "pop",
+    "shower", "blowdry",
   ]);
 
   function place(next) {
@@ -406,6 +408,7 @@
 
   function drawProps(list) {
     props.replaceChildren();
+    drawShower(list.find((prop) => prop.kind === "shower"));
     for (const prop of list) {
       const layer = group(props, `prop ${prop.kind} phase-${prop.phase}`, {
         opacity: Math.max(0, Math.min(1, prop.fade)),
@@ -584,6 +587,327 @@
       shape(cloth, "circle", { class: "star", cx: tall * 0.55, cy: tall * 0.45, r: tall * 0.14 });
     },
   };
+
+  // ---- The binary shower. Rust says where the shower head, the dryer and
+  // the pet are and what runs; the digits are drawn from that here, as the
+  // pet's steps are too far apart for something that falls this fast. The
+  // window is a small one at the side of the screen for all of it, and the
+  // digits are two pictures copied about, so it costs little.
+  const spray = shower.querySelector(".spray");
+  const dryer = shower.querySelector(".dryer");
+  const rain = shower.querySelector("canvas");
+  const RAIN_GAP_MS = 28;
+  // Falling at once, stuck to the pet, and on the floor around it.
+  const FALLING = 34;
+  const STUCK_MOST = 60;
+  const FLOOR = 16;
+  // Seconds the pour takes to cover the pet.
+  const COVERED = 3;
+  // null, or what the shower under way needs from frame to frame.
+  let wash = null;
+
+  function drawShower(prop) {
+    shower.toggleAttribute("hidden", !prop);
+    if (!prop) {
+      if (wash) cancelAnimationFrame(wash.frame);
+      wash = null;
+      return;
+    }
+    if (!wash) startShower(prop);
+    if (prop.phase !== wash.prop.phase) wash.since[prop.phase] = performance.now();
+    wash.prop = prop;
+    // Slid in from the side; the head and the dryer end past it.
+    const side = prop.facing === "left" ? -1 : 1;
+    const [[hx, hy], [mx, my], [ex]] = prop.points;
+    const back = Math.abs(ex - hx) + 0.6 * prop.size;
+    spray.style.transform = `translate(${hx + side * back * (1 - prop.t)}px, ${hy}px)`;
+    dryer.style.transform = `translate(${mx + side * back * (1 - prop.u)}px, ${my}px)`;
+  }
+
+  function startShower(prop) {
+    const unit = prop.size;
+    const side = prop.facing === "left" ? -1 : 1;
+    const [[hx], [mx], [ex]] = prop.points;
+    wash = { prop, since: { [prop.phase]: performance.now() }, frame: 0, last: 0, coat: coatOf(unit), digits: digitsOf(unit) };
+    drawSpray(side, Math.abs(ex - hx), unit);
+    drawDryer(side, Math.abs(ex - mx), unit);
+    const tick = (now) => {
+      if (!wash) return;
+      if (now - wash.last >= RAIN_GAP_MS) {
+        wash.last = now;
+        drawRain();
+      }
+      wash.frame = requestAnimationFrame(tick);
+    };
+    wash.frame = requestAnimationFrame(tick);
+  }
+
+  // The shower head about the middle of its underside, on a pipe to the
+  // side of the screen `reach` away.
+  function drawSpray(side, reach, unit) {
+    spray.replaceChildren();
+    const art = group(spray, "art", { transform: `scale(${side} 1)` });
+    const r = 0.3 * unit;
+    const bend = 0.16 * unit;
+    const top = -0.42 * unit;
+    const pipe = `M0,${-0.16 * unit} L0,${top + bend} Q0,${top} ${bend},${top} L${reach + unit},${top}`;
+    shape(art, "path", { class: "edge", d: pipe, "stroke-width": 0.12 * unit + 3 });
+    shape(art, "path", { class: "pipe", d: pipe, "stroke-width": 0.12 * unit });
+    shape(art, "path", { class: "gleam", d: `M${bend},${top - 0.025 * unit} L${reach + unit},${top - 0.025 * unit}`, "stroke-width": 0.025 * unit });
+    shape(art, "path", {
+      class: "rose",
+      d: `M${-r},${-0.03 * unit} Q${-0.8 * r},${-0.2 * unit} 0,${-0.22 * unit} Q${0.8 * r},${-0.2 * unit} ${r},${-0.03 * unit} Z`,
+    });
+    shape(art, "rect", { class: "plate", x: -r, y: -0.06 * unit, width: 2 * r, height: 0.06 * unit, rx: 0.03 * unit });
+  }
+
+  // The end of a hair dryer about the middle of its mouth.
+  function drawDryer(side, reach, unit) {
+    dryer.replaceChildren();
+    const art = group(dryer, "art", { transform: `scale(${side} 1)` });
+    const far = reach + unit;
+    const [mouth, neck, wide] = [0.15 * unit, 0.13 * unit, 0.24 * unit];
+    shape(art, "path", {
+      class: "case",
+      d: `M${0.22 * unit},${-neck} Q${0.36 * unit},${-wide} ${0.6 * unit},${-wide} L${far},${-wide} L${far},${wide} L${0.6 * unit},${wide} Q${0.36 * unit},${wide} ${0.22 * unit},${neck} Z`,
+    });
+    shape(art, "path", { class: "gleam", d: `M${0.42 * unit},${-0.13 * unit} L${far},${-0.13 * unit}`, "stroke-width": 0.04 * unit });
+    shape(art, "path", {
+      class: "nozzle",
+      d: `M0,${-mouth} L${0.24 * unit},${-neck - 0.03 * unit} L${0.24 * unit},${neck + 0.03 * unit} L0,${mouth} Z`,
+    });
+    shape(art, "ellipse", { class: "mouth", cx: 0, cy: 0, rx: 0.035 * unit, ry: mouth });
+    shape(art, "rect", { class: "ring", x: 0.22 * unit, y: -neck - 0.045 * unit, width: 0.06 * unit, height: 2 * neck + 0.09 * unit, rx: 0.02 * unit });
+  }
+
+  // A number from 0 to 1 that is always the same for the same `n`.
+  function chance(n) {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return x - Math.floor(x);
+  }
+
+  // The oval that fills `share` of a box of the pack's, `box` in `part` (or
+  // the part's own), from the middle of the pet's feet.
+  function ovalOf(part, box, share) {
+    let [x, y] = [part.x + (box?.x ?? 0), part.y + (box?.y ?? 0)];
+    let root = part;
+    while (root.parent) {
+      const up = spec.parts.find((p) => p.name === root.parent);
+      if (!up) break;
+      x += up.x;
+      y += up.y;
+      root = up;
+    }
+    const { width, height } = box ?? part;
+    const cx = x + width / 2 - spec.width / 2;
+    // The head and what is on it stay as they are when the pet turns.
+    const turned = view?.facing === "left" && spec.mirror && !["head", "antenna"].includes(root.role);
+    return {
+      x: (turned ? -cx : cx) * petScale,
+      y: (y + height / 2 - spec.height) * petScale,
+      rx: (share / 2) * width * petScale,
+      ry: (share / 2) * height * petScale,
+    };
+  }
+
+  // What the pet's body looks like to the shower, by its pack's larger
+  // parts, and spots on it for digits to stick to: all over but its eyes.
+  function coatOf(unit) {
+    const parts = spec?.parts ?? [];
+    const ovals = parts
+      .filter((part) => ["head", "torso", "bulb"].includes(part.role))
+      .map((part) => ovalOf(part, null, 0.88));
+    const holder = parts.find((part) => part.name === spec.face.part);
+    const eyes = holder && ovalOf(holder, spec.face, 0.72);
+    if (!ovals.length) {
+      ovals.push({ x: 0, y: -0.5 * petHeight, rx: 0.38 * petWidth, ry: 0.42 * petHeight });
+    }
+    // Spread evenly: each takes the place farthest from the others of a few.
+    const area = ovals.reduce((sum, o) => sum + Math.PI * o.rx * o.ry, 0);
+    const count = Math.min(STUCK_MOST, Math.round(area / (0.0135 * unit * unit)));
+    const spots = [];
+    for (let i = 0; i < count; i += 1) {
+      let best = null;
+      for (let k = 0; k < 10; k += 1) {
+        const n = i * 40 + k * 4;
+        let pick = chance(n) * area;
+        const oval = ovals.find((o) => (pick -= Math.PI * o.rx * o.ry) <= 0) ?? ovals[0];
+        const turn = chance(n + 1) * Math.PI * 2;
+        const out = Math.sqrt(chance(n + 2));
+        const spot = { x: oval.x + Math.cos(turn) * out * oval.rx, y: oval.y + Math.sin(turn) * out * oval.ry };
+        if (eyes && Math.hypot((spot.x - eyes.x) / eyes.rx, (spot.y - eyes.y) / eyes.ry) < 1) continue;
+        spot.gap = Math.min(...spots.map((s) => Math.hypot(s.x - spot.x, s.y - spot.y)), 1e6);
+        if (!best || spot.gap > best.gap) best = spot;
+      }
+      if (best) spots.push(best);
+    }
+    // The highest point of the body over x, or null beside it.
+    const topAt = (x) => {
+      let top = null;
+      for (const o of ovals) {
+        const off = (x - o.x) / (1.1 * o.rx);
+        if (Math.abs(off) >= 1) continue;
+        const y = o.y - 1.1 * o.ry * Math.sqrt(1 - off * off);
+        if (top === null || y < top) top = y;
+      }
+      return top;
+    };
+    const half = Math.max(...ovals.map((o) => Math.abs(o.x) + o.rx));
+    return { spots, topAt, half };
+  }
+
+  // The digits' pictures: a one and a zero in two colors, outlined so that
+  // they show on any desktop.
+  function digitsOf(unit) {
+    const ratio = Math.min(2, window.devicePixelRatio || 1);
+    const size = Math.max(10, 0.155 * unit);
+    const cell = Math.ceil(size * 1.4 * ratio);
+    const sheet = document.createElement("canvas");
+    sheet.width = 4 * cell;
+    sheet.height = cell;
+    const pen = sheet.getContext("2d");
+    pen.font = `800 ${size * ratio}px ui-monospace, "DejaVu Sans Mono", monospace`;
+    pen.textAlign = "center";
+    pen.textBaseline = "middle";
+    pen.lineJoin = "round";
+    pen.lineWidth = 0.22 * size * ratio;
+    pen.strokeStyle = "#08322b";
+    for (let i = 0; i < 4; i += 1) {
+      pen.fillStyle = i < 2 ? "#4dffa6" : "#7fe9ff";
+      const at = (i + 0.5) * cell;
+      pen.strokeText(String(i % 2), at, cell / 2);
+      pen.fillText(String(i % 2), at, cell / 2);
+    }
+    return { sheet, cell, ratio, size };
+  }
+
+  function drawRain() {
+    const { prop, since, coat, digits } = wash;
+    const { ratio, cell, sheet, size } = digits;
+    const [wide, high] = [Math.round(window.innerWidth * ratio), Math.round(window.innerHeight * ratio)];
+    if (rain.width !== wide || rain.height !== high) {
+      rain.width = wide;
+      rain.height = high;
+    }
+    const pen = rain.getContext("2d");
+    pen.setTransform(1, 0, 0, 1, 0, 0);
+    pen.clearRect(0, 0, wide, high);
+    const now = performance.now();
+    const seconds = (phase) => (since[phase] === undefined ? 0 : (now - since[phase]) / 1000);
+    const unit = prop.size;
+    const side = prop.facing === "left" ? -1 : 1;
+    const [[hx, hy], [mx, my], [, ground]] = prop.points;
+    // Turned, stretched and faded copies of the pictures.
+    const digit = (which, x, y, alpha, turn = 0, stretch = 1) => {
+      if (alpha <= 0) return;
+      const [c, s] = [Math.cos(turn) * ratio, Math.sin(turn) * ratio];
+      pen.setTransform(c, s, -s * stretch, c * stretch, x * ratio, y * ratio);
+      pen.globalAlpha = Math.min(1, alpha);
+      const half = cell / ratio / 2;
+      pen.drawImage(sheet, (which % 4) * cell, 0, cell, cell, -half, -half, 2 * half, 2 * half);
+    };
+
+    const pouring = seconds("pour");
+    const stopped = since.drip === undefined ? Infinity : (since.drip - since.pour) / 1000;
+    const fall = 5.2 * unit;
+    const rest = ground - 0.42 * size;
+
+    // Pouring: each digit falls from the head, on to the pet or past it,
+    // bounces off a little, and starts over as another one.
+    if (since.pour !== undefined && pouring < stopped + 1) {
+      const PERIOD = 0.62;
+      for (let i = 0; i < FALLING; i += 1) {
+        const at = pouring - (i / FALLING) * PERIOD;
+        const round = Math.floor(at / PERIOD);
+        if (round < 0 || round * PERIOD + (i / FALLING) * PERIOD > stopped) continue;
+        const age = at - round * PERIOD;
+        const seed = i * 53 + round * 977;
+        const lane = 2 * chance(seed) - 1;
+        const x0 = hx + lane * 0.27 * unit;
+        const drift = lane * 0.42 * unit * (1 + coat.half / unit);
+        const which = Math.floor(chance(seed + 1) * 4);
+        // Where it comes down, by where it is halfway.
+        const mid = x0 + drift * 0.22;
+        const top = coat.topAt(mid - view.x);
+        const down = top === null ? rest : view.y + top;
+        const reach = Math.max(0, down - hy);
+        const lands = (-1.2 * unit + Math.sqrt(1.44 * unit * unit + 2 * fall * reach)) / fall;
+        if (age < lands) {
+          digit(which, x0 + drift * age, hy + 1.2 * unit * age + (fall * age * age) / 2, 1, 0, 1.15);
+        } else {
+          const after = age - lands;
+          const way = Math.sign(mid - view.x) || 1;
+          const hop = 0.9 * unit * after - 2.6 * unit * after * after;
+          digit(which, x0 + drift * lands + way * 0.75 * unit * after, down - hop, 1 - after / 0.26, way * after * 5);
+        }
+      }
+    }
+
+    // On the pet and on the floor, until the wind takes them, the ones
+    // nearest the dryer first.
+    const wind = seconds("blow");
+    const stand = hx;
+    const lean = ((view.tilt ?? 0) * Math.PI) / 180;
+    const [cos, sin] = [Math.cos(lean), Math.sin(lean)];
+    const gone = (n, which, x, y, turn, shown) => {
+      // How far inland of the dryer, 0 to 1 over the pet and past it.
+      const far = Math.max(0, (side * (mx - x)) / (2 * coat.half + 0.5 * unit));
+      const leaves = 0.1 + 1.15 * far + 0.45 * chance(n + 5);
+      const flown = since.blow === undefined ? 0 : wind - leaves;
+      if (flown <= 0) {
+        // Tugged at before it goes.
+        const tug = wind > 0 ? Math.sin(now / 28 + n) * 0.012 * unit : 0;
+        digit(which, x + tug, y, shown, turn);
+        return;
+      }
+      const speed = (1.6 + 1.4 * chance(n + 6)) * unit;
+      const away = speed * flown + 1.8 * unit * flown * flown;
+      const lift = (0.75 * chance(n + 7) - 0.15) * unit;
+      const wave = Math.sin(flown * 9 + n) * 0.07 * unit * Math.min(1, 4 * flown);
+      digit(which, x - side * away, Math.min(rest, y - lift * flown + wave), 1.25 - away / (2.7 * unit), turn - side * flown * (5 + 6 * chance(n + 8)));
+    };
+    if (since.pour !== undefined) {
+      const wet = Math.min(pouring, stopped);
+      coat.spots.forEach((spot, i) => {
+        const came = (i / coat.spots.length) * COVERED + 0.25;
+        if (wet < came) return;
+        const n = 5000 + i * 17;
+        const y = spot.y;
+        gone(n, i + (i >> 2), view.x + spot.x * cos - y * sin, view.y + spot.x * sin + y * cos, (chance(n) - 0.5) * 0.9 + lean, (wet - came) * 8);
+      });
+      for (let i = 0; i < FLOOR; i += 1) {
+        const came = (i / FLOOR) * COVERED + 0.5;
+        if (wet < came) continue;
+        const n = 9000 + i * 17;
+        const way = i % 2 ? 1 : -1;
+        const x = stand + way * coat.half * (0.35 + 0.95 * chance(n + 1));
+        gone(n, i, x, rest - (i % 3 === 0 ? 0.35 * size : 0), (chance(n) - 0.5) * 2.2, (wet - came) * 8);
+      }
+    }
+
+    // The wind itself: a few streaks out of the mouth.
+    if (prop.phase === "blow") {
+      pen.setTransform(ratio, 0, 0, ratio, 0, 0);
+      pen.lineCap = "round";
+      for (let i = 0; i < 7; i += 1) {
+        const run = (wind * 1.9 + i * 0.37) % 1;
+        const spread = ((i - 3) / 3) * (0.12 + 0.3 * run) * unit;
+        const x = mx - side * (0.08 + 2.3 * run) * unit;
+        const y = my + spread + Math.sin(run * 7 + i) * 0.03 * unit;
+        const long = side * (0.2 + 0.2 * Math.sin(Math.PI * run)) * unit;
+        pen.globalAlpha = 0.85 * Math.sin(Math.PI * Math.min(1, run + 0.08)) * Math.min(1, wind * 4);
+        for (const [color, width] of [["#2d5561", 4], ["#e9fbff", 2]]) {
+          pen.strokeStyle = color;
+          pen.lineWidth = (width * unit) / 104;
+          pen.beginPath();
+          pen.moveTo(x, y);
+          pen.quadraticCurveTo(x - long / 2, y + 0.03 * unit * Math.sin(i + 6 * run), x - long, y);
+          pen.stroke();
+        }
+      }
+    }
+    pen.globalAlpha = 1;
+  }
 
   // ---- A visitor: another of the user's characters, built from its own
   // pack (Rust checks it, as for the pet) at the pet's size.

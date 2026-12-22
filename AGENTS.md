@@ -702,13 +702,17 @@ Check current model listings before changing the default; they move fast.
   props use in `extras.json`, so released versions install the pack
   without them.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
-  the zip line, the balloon ride (ending under the parachute) and a rare
+  the zip line, the balloon ride (ending under the parachute), the binary
+  shower and hair dryer at a side of the screen, and a rare
   visit from another of the user's characters (`Pet::set_guests`, sent by
   `pet.rs` from `character::available`). Each describes its props as
   `PropView`s, which `ui/pet.js` (`drawProps`) draws in one SVG layer for
   every pack, and says how much room it needs so the window holds still
   over it. The visitor is built by `character.js` like the pet; `pet.css`
-  styles both through `:is(#pet, #visitor)`. Nothing here may be tied to
+  styles both through `:is(#pet, #visitor)`. The shower has its own
+  element in front of the pet (`#shower`): the head and the dryer are
+  drawn once and slid, and the digits are copied onto a canvas about 30
+  times a second, over a stage only a few pets wide. Nothing here may be tied to
   switching desktops: a desktop switch is always instant.
   Started by the pet itself, these, the rope swing, laps and visits wait
   for a free desktop (`Pet::set_desktop`): `alwaysbot-desktop/src/idle.rs`

@@ -15,7 +15,7 @@ use crate::touch::Side;
 
 mod big;
 
-use big::{Balloon, Big, Cannon, Flag, Hop, Leftover, Visit, Zip};
+use big::{Balloon, Big, Cannon, Flag, Hop, Leftover, Shower, Visit, Zip};
 pub use big::{Guest, PropView, VisitorView};
 
 /// The space the pet takes up, in the screen's logical pixels. Each
@@ -120,7 +120,7 @@ pub struct Extras {
     pub surprises: bool,
     /// Stunts that take the pet across the screen: the rope swing, being
     /// thrown into the side of the screen, hopping up windows that form steps to plant a flag, the cannon, the
-    /// zip line and the balloon ride.
+    /// zip line, the balloon ride and the binary shower.
     pub stunts: bool,
     /// Very rarely, another character from the user's collection walks in,
     /// they wave, and it walks off again.
@@ -465,6 +465,10 @@ enum Act {
     Rise,
     /// and the balloon pops near the top; the parachute takes it down.
     Pop,
+    /// The binary shower: it stands under a rain of ones and zeros,
+    Shower,
+    /// and a hair dryer blows them off it.
+    Blowdry,
     /// Another character is visiting: it watches it come and go,
     Greet,
     /// and they wave to each other.
@@ -510,6 +514,8 @@ impl Act {
             Act::Inflate => "inflate",
             Act::Rise => "rise",
             Act::Pop => "pop",
+            Act::Shower => "shower",
+            Act::Blowdry => "blowdry",
             Act::Greet => "stand",
             Act::Wave => "wave",
             Act::Hide => "hide",
@@ -538,6 +544,8 @@ impl Act {
                 | Act::Inflate
                 | Act::Rise
                 | Act::Pop
+                | Act::Shower
+                | Act::Blowdry
         )
     }
 
@@ -728,7 +736,8 @@ pub struct PetView {
     /// "extreme" (sitting, panting) or "relief" (wiping its brow).
     pub strain: Option<&'static str>,
     /// What the big stunts set up around the pet, drawn by the page the
-    /// same for every character: a cannon, a zip line, a balloon, a flag.
+    /// same for every character: a cannon, a zip line, a balloon, a
+    /// shower, a flag.
     pub props: Vec<PropView>,
     /// Another character visiting, if one is.
     pub visitor: Option<VisitorView>,
@@ -866,6 +875,7 @@ pub struct Pet {
     cannon: Option<Cannon>,
     zip: Option<Zip>,
     balloon: Option<Balloon>,
+    shower: Option<Shower>,
     /// The user's other characters, who may come to visit.
     guests: Vec<Guest>,
     visit: Option<Visit>,
@@ -946,6 +956,7 @@ impl Pet {
             cannon: None,
             zip: None,
             balloon: None,
+            shower: None,
             guests: Vec::new(),
             visit: None,
             leftover: None,
@@ -1438,6 +1449,7 @@ impl Pet {
                 Act::Hop | Act::Plant | Act::Rig | Act::Inflate | Act::Rise => Some("happy"),
                 Act::Greet | Act::Wave => Some("happy"),
                 Act::Pop => Some("surprised"),
+                Act::Shower | Act::Blowdry => self.shower_mood(),
                 Act::Land if self.dazed > 0 => Some("confused"),
                 Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
                 // Up between naps: awake, whatever the bot's sleepy face.

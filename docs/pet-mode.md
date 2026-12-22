@@ -123,6 +123,7 @@ or mouse for 30 seconds and nothing is playing, it may pull a big stunt:
 | Get fired from a cannon | "human cannonball", "fire the cannon" |
 | Ride a zip line to a lower window | "do a zip line" |
 | Float up on a balloon, parachute down | "balloon ride", "up, up and away" |
+| Shower in ones and zeros at a side of the screen, then get blown dry | "take a shower", "binary shower" |
 | A friend (another of your characters) drops by to wave | "invite a friend" |
 
 Come back mid-stunt and it finishes the one under way, then settles down.
@@ -196,7 +197,7 @@ All on the settings window's **Pet** tab, or under `[bot]` in
 | Size | Small, medium (the character's own size) or large | `pet_size` |
 | How active | From calm (mostly sits and naps, uses less CPU) to lively | `pet_activity` (1 to 5, default 3) |
 | Little surprises | Ta-da poses, laps, tricks of its own, parachute, dizzy, knocking on the glass | `pet_surprises` |
-| Big stunts | The rope swing, flag, cannon, zip line, balloon, throwing it into a side | `pet_stunts` |
+| Big stunts | The rope swing, flag, cannon, zip line, balloon, binary shower, throwing it into a side | `pet_stunts` |
 | Visitors | Another of your characters drops by now and then | `pet_visitors` |
 | Puff of smoke | Appearing and vanishing in a puff (also off with reduced motion) | `pet_puff` |
 | Sweating | Sweating while the computer works hard | `pet_sweat` |

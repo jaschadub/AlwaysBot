@@ -2778,6 +2778,172 @@ body.pet-page {
   transform: rotate(-130deg);
 }
 
+/* The binary shower: scrubbing its head with both hands, then dripping,
+   then leaning into the wind of the hair dryer with everything loose
+   blown back. */
+#pet.act-shower .arm.left {
+  animation: shower-scrub-left 0.32s ease-in-out infinite alternate;
+}
+#pet.act-shower .arm.right {
+  animation: shower-scrub-right 0.32s ease-in-out -0.32s infinite alternate;
+}
+@keyframes shower-scrub-left {
+  from {
+    transform: rotate(128deg);
+  }
+  to {
+    transform: rotate(158deg);
+  }
+}
+@keyframes shower-scrub-right {
+  from {
+    transform: rotate(-128deg);
+  }
+  to {
+    transform: rotate(-158deg);
+  }
+}
+#pet.act-shower .rig {
+  animation: shower-sway 0.64s ease-in-out infinite alternate;
+}
+@keyframes shower-sway {
+  from {
+    transform: rotate(-3deg);
+  }
+  to {
+    transform: rotate(3deg);
+  }
+}
+#pet.act-shower.mood-confused .rig {
+  animation: shower-drip 0.4s ease-out forwards;
+}
+@keyframes shower-drip {
+  to {
+    transform: scale(1.04, 0.93);
+  }
+}
+#pet.act-shower.mood-confused .arm.left {
+  animation: none;
+  transform: rotate(24deg);
+}
+#pet.act-shower.mood-confused .arm.right {
+  animation: none;
+  transform: rotate(-24deg);
+}
+/* The wind comes from the side it faces. */
+#pet.act-blowdry .rig {
+  --gust: 5deg;
+  transition-duration: 250ms;
+  animation: shower-gust 0.11s linear infinite alternate;
+}
+#pet.left.act-blowdry .rig {
+  --gust: -5deg;
+}
+#pet.act-blowdry.mood-happy .rig {
+  animation: none;
+}
+@keyframes shower-gust {
+  from {
+    transform: skewX(calc(0.5 * var(--gust)));
+  }
+  to {
+    transform: skewX(var(--gust));
+  }
+}
+#pet.act-blowdry .arm {
+  animation: shower-flap 0.16s ease-in-out calc(var(--phase, 0) * 0.16s) infinite alternate;
+}
+#pet.act-blowdry .arm.right {
+  animation-delay: -0.1s;
+}
+#pet.left.no-mirror.act-blowdry .arm {
+  animation-name: shower-flap-left;
+}
+#pet.act-blowdry.mood-happy .arm {
+  animation: none;
+}
+@keyframes shower-flap {
+  from {
+    transform: rotate(48deg);
+  }
+  to {
+    transform: rotate(72deg);
+  }
+}
+@keyframes shower-flap-left {
+  from {
+    transform: rotate(-48deg);
+  }
+  to {
+    transform: rotate(-72deg);
+  }
+}
+#pet.floats:is(.act-shower, .act-blowdry) :is(.float, .ground) {
+  animation: none;
+}
+/* Slid along whole from step to step, never drawn again. */
+#shower {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+#shower[hidden] {
+  display: none;
+}
+#shower svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  will-change: transform;
+  transition: transform 50ms linear;
+}
+#shower canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#shower path {
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+#shower :is(.edge, .pipe, .gleam) {
+  fill: none;
+}
+#shower .edge {
+  stroke: #1d2230;
+}
+#shower .pipe {
+  stroke: #aeb8c6;
+}
+#shower .gleam {
+  stroke: rgb(255 255 255 / 65%);
+}
+#shower :is(.rose, .plate, .case, .nozzle, .mouth, .ring) {
+  stroke: #1d2230;
+  stroke-width: 1.5;
+}
+#shower .rose {
+  fill: #c4ccd8;
+}
+#shower .plate {
+  fill: #7d8899;
+}
+#shower .case {
+  fill: #e2543e;
+}
+#shower .nozzle {
+  fill: #3c434f;
+}
+#shower .mouth {
+  fill: #ff9d4d;
+}
+#shower .ring {
+  fill: #ffd34d;
+}
+
 /* Waving to a visitor (and the visitor back): both arms wave overhead;
    a pack without arms rocks from side to side. */
 :is(#pet, #visitor).act-wave .arm.right {

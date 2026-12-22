@@ -137,6 +137,13 @@ pub fn local_reply(text: &str, ctx: &EggContext) -> Option<String> {
                 "[happy] [trick: balloon] Going up. Don't worry, I have a plan for coming down.",
             ])
             .to_string(),
+        "shower" | "take a shower" | "have a shower" | "binary shower" | "you need a shower"
+        | "wash up" | "clean yourself up" | "rinse off" => ctx
+            .pick(&[
+                "[happy] [trick: shower] Time to rinse off. Every last bit.",
+                "[happy] [trick: shower] Scrubbing up. Mind the ones and zeros.",
+            ])
+            .to_string(),
         "invite a friend" | "call a friend" | "have a visitor" | "visitor" | "bring a friend"
         | "who s visiting" => ctx
             .pick(&[
@@ -314,6 +321,8 @@ mod tests {
             ("Human cannonball!", "cannon"),
             ("do a zip line", "zipline"),
             ("up, up and away", "balloon"),
+            ("Take a shower!", "shower"),
+            ("binary shower", "shower"),
             ("hey Pixel, invite a friend", "visit"),
         ] {
             for entropy in [0, 1] {
@@ -326,6 +335,7 @@ mod tests {
             "hang on a second",
             "the stairs are slippery",
             "a balloon for her party",
+            "i am going to take a shower",
         ] {
             assert_eq!(local_reply(said, &ctx(0)), None, "{said}");
         }
