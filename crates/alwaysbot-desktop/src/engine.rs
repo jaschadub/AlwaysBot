@@ -2056,7 +2056,12 @@ pub async fn run(
     if let Some(link) = voice.as_mut() {
         link.set_dnd(dnd.is_some());
     }
-    let wake_phrase = config.bot.wake_phrase();
+    // What the talk button says wakes the bot: the old name's phrase while
+    // the wake word is still the one taught before a rename.
+    let wake_phrase = voice.as_ref().map_or_else(
+        || config.bot.wake_phrase(),
+        |link| link.wake_phrase().to_string(),
+    );
 
     let (events_in, mut events) = unbounded_channel::<ReplyEvent>();
     let mut turn: Option<Turn<'_>> = None;
@@ -3837,7 +3842,7 @@ fn show_hint(
     let Some(hint) = hint else { return };
     emit(Update::Chat(ChatEvent::Shown { text: hint.text }));
     emit(Update::Chat(ChatEvent::Done));
-    crate::voicehint::mark_shown(paths, hint.key);
+    crate::voicehint::mark_shown(paths, &hint.key);
 }
 
 fn show_new_notes(notes: Vec<String>, shown: &mut Vec<String>, emit: &mut impl FnMut(Update)) {

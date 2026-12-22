@@ -41,6 +41,11 @@ name does nothing: the microphone opens only when you press the talk
 button. The desktop app says so once, in its bubble, and the talk button's
 tooltip keeps saying so.
 
+The wake word is a recording of the name, so renaming the bot needs it
+taught again. Until then the old "hey <name>" keeps waking the bot. The
+Voice tab, `alwaysbot doctor` and a one-time bubble say which phrase is
+still saved and offer to teach the new one.
+
 **By hand:**
 
 1. Ears (about 150 MB; on a Mac the folder is
