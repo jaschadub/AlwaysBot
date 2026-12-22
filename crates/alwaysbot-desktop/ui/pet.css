@@ -2778,6 +2778,88 @@ body.pet-page {
   transform: rotate(-130deg);
 }
 
+/* The helicopter backpack: hands down until the handles come, then out on
+   them, legs dangling; squashed head first against the top of the screen
+   when it hits that. The angle is ARMS_OUT in pet.js. */
+#pet.act-strap .arm.left {
+  animation: copter-reach-left 2.4s ease-in-out forwards;
+}
+#pet.act-strap .arm.right {
+  animation: copter-reach-right 2.4s ease-in-out forwards;
+}
+@keyframes copter-reach-left {
+  0%,
+  55% {
+    transform: none;
+  }
+  76%,
+  100% {
+    transform: rotate(105deg);
+  }
+}
+@keyframes copter-reach-right {
+  0%,
+  55% {
+    transform: none;
+  }
+  76%,
+  100% {
+    transform: rotate(-105deg);
+  }
+}
+#pet.act-strap .rig {
+  animation: copter-strap 0.35s ease-out;
+}
+@keyframes copter-strap {
+  40% {
+    transform: scale(1.07, 0.9);
+  }
+}
+#pet.act-copter .arm.left {
+  transform: rotate(105deg);
+}
+#pet.act-copter .arm.right {
+  transform: rotate(-105deg);
+}
+#pet.act-copter .leg.left,
+#pet.act-copter .leg.right {
+  animation: flail 0.6s ease-in-out calc(var(--phase, 0) * 0.6s) infinite alternate;
+}
+#pet.act-copter.mood-surprised :is(.leg.left, .leg.right) {
+  animation-duration: 0.18s;
+}
+#pet.act-bonk .rig {
+  transform-origin: 50% 0%;
+  animation: copter-bonk 0.8s ease-out forwards;
+}
+@keyframes copter-bonk {
+  0% {
+    transform: none;
+  }
+  22% {
+    transform: scale(1.3, 0.55);
+  }
+  45% {
+    transform: scale(1.18, 0.72);
+  }
+  80%,
+  100% {
+    transform: scale(1.12, 0.8);
+  }
+}
+#pet.act-bonk .arm.left {
+  transform: rotate(110deg);
+}
+#pet.act-bonk .arm.right {
+  transform: rotate(-110deg);
+}
+#pet.floats:is(.act-strap, .act-copter, .act-bonk) :is(.float, .ground) {
+  animation: none;
+}
+#pet.floats:is(.act-copter, .act-bonk) .ground {
+  opacity: 0;
+}
+
 /* Waving to a visitor (and the visitor back): both arms wave overhead;
    a pack without arms rocks from side to side. */
 :is(#pet, #visitor).act-wave .arm.right {
@@ -2924,6 +3006,76 @@ body.pet-page {
 #props .balloon .pow {
   stroke: #ffd34d;
   stroke-width: 2.5;
+}
+/* Worn, the helicopter backpack glides from step to step like the pet. */
+#gadget {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+  transition: transform 50ms linear;
+}
+#gadget[hidden] {
+  display: none;
+}
+#gadget .lean {
+  transform-origin: 0 0;
+  transition: rotate 50ms linear;
+}
+#gadget :is(line, path) {
+  stroke-linecap: round;
+}
+:is(#gadget, #props .copter) :is(.shade, .tube) {
+  fill: none;
+}
+/* A dark edge under a lighter line shows on any desktop. */
+:is(#gadget, #props .copter) .shade {
+  stroke: #1d2230;
+}
+:is(#gadget, #props .copter) .mast,
+:is(#gadget, #props .copter) .tube {
+  stroke: #b9c1cd;
+}
+:is(#gadget, #props .copter) .blade {
+  stroke: #e9edf3;
+}
+:is(#gadget, #props .copter) .tip,
+:is(#gadget, #props .copter) .grip {
+  stroke: #ff7a2e;
+}
+:is(#gadget, #props .copter) .blur {
+  fill: rgb(170 182 200 / 40%);
+  stroke: rgb(29 34 48 / 45%);
+  stroke-width: 1.2;
+}
+:is(#gadget, #props .copter) .hub {
+  fill: #ff7a2e;
+  stroke: #1d2230;
+  stroke-width: 1.5;
+}
+:is(#gadget, #props .copter) .nut {
+  fill: #ffd34d;
+  stroke: #1d2230;
+  stroke-width: 1;
+}
+:is(#gadget, #props .copter) .case {
+  fill: #2b3345;
+}
+:is(#gadget, #props .copter) .pod {
+  fill: #2fa6a0;
+  stroke: #1d2230;
+  stroke-width: 1.5;
+}
+:is(#gadget, #props .copter) .stripe {
+  fill: #ffd34d;
+}
+:is(#gadget, #props .copter) .smoke {
+  fill: #6d7480;
+}
+:is(#gadget, #props .copter) .pow {
+  stroke: #ffd34d;
+  stroke-width: 3;
 }
 #props .flag .staff {
   stroke: #c9ced6;

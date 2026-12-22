@@ -15,7 +15,7 @@ use crate::touch::Side;
 
 mod big;
 
-use big::{Balloon, Big, Cannon, Flag, Hop, Leftover, Visit, Zip};
+use big::{Balloon, Big, Cannon, Copter, Flag, Hop, Leftover, Visit, Zip};
 pub use big::{Guest, PropView, VisitorView};
 
 /// The space the pet takes up, in the screen's logical pixels. Each
@@ -120,7 +120,7 @@ pub struct Extras {
     pub surprises: bool,
     /// Stunts that take the pet across the screen: the rope swing, being
     /// thrown into the side of the screen, hopping up windows that form steps to plant a flag, the cannon, the
-    /// zip line and the balloon ride.
+    /// zip line, the balloon ride and the helicopter backpack.
     pub stunts: bool,
     /// Very rarely, another character from the user's collection walks in,
     /// they wave, and it walks off again.
@@ -465,6 +465,12 @@ enum Act {
     Rise,
     /// and the balloon pops near the top; the parachute takes it down.
     Pop,
+    /// The helicopter backpack: it straps in while the rotor comes up,
+    Strap,
+    /// flies about on it until it hits a side of the screen, and splats,
+    Copter,
+    /// or the top, where it bumps its head and drops.
+    Bonk,
     /// Another character is visiting: it watches it come and go,
     Greet,
     /// and they wave to each other.
@@ -510,6 +516,9 @@ impl Act {
             Act::Inflate => "inflate",
             Act::Rise => "rise",
             Act::Pop => "pop",
+            Act::Strap => "strap",
+            Act::Copter => "copter",
+            Act::Bonk => "bonk",
             Act::Greet => "stand",
             Act::Wave => "wave",
             Act::Hide => "hide",
@@ -538,6 +547,9 @@ impl Act {
                 | Act::Inflate
                 | Act::Rise
                 | Act::Pop
+                | Act::Strap
+                | Act::Copter
+                | Act::Bonk
         )
     }
 
@@ -728,7 +740,8 @@ pub struct PetView {
     /// "extreme" (sitting, panting) or "relief" (wiping its brow).
     pub strain: Option<&'static str>,
     /// What the big stunts set up around the pet, drawn by the page the
-    /// same for every character: a cannon, a zip line, a balloon, a flag.
+    /// same for every character: a cannon, a zip line, a balloon, a
+    /// helicopter backpack, a flag.
     pub props: Vec<PropView>,
     /// Another character visiting, if one is.
     pub visitor: Option<VisitorView>,
@@ -866,6 +879,7 @@ pub struct Pet {
     cannon: Option<Cannon>,
     zip: Option<Zip>,
     balloon: Option<Balloon>,
+    copter: Option<Copter>,
     /// The user's other characters, who may come to visit.
     guests: Vec<Guest>,
     visit: Option<Visit>,
@@ -946,6 +960,7 @@ impl Pet {
             cannon: None,
             zip: None,
             balloon: None,
+            copter: None,
             guests: Vec::new(),
             visit: None,
             leftover: None,
@@ -1404,9 +1419,9 @@ impl Pet {
         };
         let stage = rope
             .map(|rope| rope.stage)
-            .or(self
-                .stage
-                .filter(|_| matches!(self.act, Act::Parachute | Act::Slide) || self.act.big()))
+            .or(self.stage.filter(|_| {
+                matches!(self.act, Act::Parachute) || self.act.thrown() || self.act.big()
+            }))
             .or(self.big_stage());
         PetView {
             x: self.x.round() as i32,
@@ -1435,9 +1450,13 @@ impl Pet {
                     _ => Some("surprised"),
                 },
                 Act::Roll | Act::Load | Act::Loaded | Act::Fired | Act::Zip => Some("excited"),
-                Act::Hop | Act::Plant | Act::Rig | Act::Inflate | Act::Rise => Some("happy"),
+                Act::Hop | Act::Plant | Act::Rig | Act::Inflate | Act::Rise | Act::Strap => {
+                    Some("happy")
+                }
                 Act::Greet | Act::Wave => Some("happy"),
-                Act::Pop => Some("surprised"),
+                Act::Copter if self.in_trouble() => Some("surprised"),
+                Act::Copter => Some("excited"),
+                Act::Pop | Act::Bonk => Some("surprised"),
                 Act::Land if self.dazed > 0 => Some("confused"),
                 Act::Stand | Act::Walk | Act::Sit | Act::Land if self.riding > 0 => Some("excited"),
                 // Up between naps: awake, whatever the bot's sleepy face.

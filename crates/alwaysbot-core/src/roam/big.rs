@@ -1,8 +1,8 @@
 //! The pet's big stunts, beyond the rope swing: hopping up windows that form steps to plant a flag on the
-//! highest, the cannon, the zip line and the balloon ride, and, very
-//! rarely, a visit from another character in the user's collection.
+//! highest, the cannon, the zip line, the balloon ride and the
+//! helicopter backpack, and, very rarely, a visit from another character in the user's collection.
 //!
-//! Each prop (cannon, line, balloon, flag) is described here and drawn by
+//! Each prop (cannon, line, balloon, backpack, flag) is described here and drawn by
 //! the page the same way for every character, at any size. A stunt that
 //! takes the pet across the screen says how much room it needs from start
 //! to end, so the pet's window is sized once for all of it.
@@ -35,6 +35,24 @@ const INFLATE_STEPS: u32 = STEPS_PER_SECOND * 8 / 5;
 const RISE_SPEED: f64 = 95.0;
 const POP_STEPS: u32 = STEPS_PER_SECOND * 2 / 5;
 const FADE_STEPS: u32 = STEPS_PER_SECOND * 3 / 5;
+// The helicopter backpack.
+/// Getting it on: the pack, its mast and blades, then the handles.
+const STRAP_STEPS: u32 = STEPS_PER_SECOND * 12 / 5;
+const COPTER_SPEED: f64 = 400.0;
+/// How fast it goes once it has lost control, on its way to the crash.
+const CRASH_SPEED: f64 = 640.0;
+/// How much of the way to the speed it wants it gets in one step.
+const COPTER_STEERING: f64 = 0.12;
+/// A leg of the flight that takes longer than this is over.
+const LEG_STEPS: u32 = 5 * STEPS_PER_SECOND;
+/// From its feet up to the rotor, in pet heights (pet.js draws it there).
+const ROTOR_UP: f64 = 1.36;
+/// Stuck to the top of the screen, before it drops.
+const BONK_STEPS: u32 = STEPS_PER_SECOND * 4 / 5;
+/// The most of the screen's width it flies about in.
+const MAX_COPTER_STAGE: f64 = 2560.0;
+/// How long the pieces of the backpack fly about (pet.js, WRECK_SECONDS).
+const WRECK_STEPS: u32 = STEPS_PER_SECOND * 7 / 2;
 const WAVE_STEPS: u32 = STEPS_PER_SECOND * 5 / 2;
 const VISITOR_SPEED: f64 = 90.0;
 
@@ -45,6 +63,7 @@ pub(super) enum Big {
     Cannon,
     Zip,
     Balloon,
+    Copter,
     Visit,
 }
 
@@ -56,6 +75,7 @@ impl Big {
             "cannon" => Big::Cannon,
             "zipline" => Big::Zip,
             "balloon" => Big::Balloon,
+            "copter" => Big::Copter,
             "visit" => Big::Visit,
             _ => return None,
         })
@@ -203,6 +223,35 @@ pub(super) struct Balloon {
     stage: Rect,
 }
 
+/// The flight on the helicopter backpack.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Copter {
+    /// Steps into the current part: strapping in, a leg, the crash.
+    steps: u32,
+    /// Steps since it started, for the wobble.
+    clock: u32,
+    /// Where it is headed.
+    target: (f64, f64),
+    /// Steps it flies before it loses control at the next turn.
+    fuel: u32,
+    crash: Option<Crash>,
+    velocity: (f64, f64),
+    /// Half the rotor's width.
+    span: f64,
+    /// Where the feet may go while all is well.
+    room: Rect,
+    /// The sides of the stage; one of them may be the screen's.
+    stage: Rect,
+}
+
+/// What it flies into in the end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Crash {
+    Top,
+    /// A side: -1 for the left, 1 for the right.
+    Side(f64),
+}
+
 /// Another character on a visit.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Visit {
@@ -239,6 +288,7 @@ pub struct Guest {
 pub(super) struct Leftover {
     prop: PropView,
     left: u32,
+    total: u32,
     stage: Rect,
 }
 
@@ -254,6 +304,12 @@ pub(super) struct Leftover {
 /// - `balloon`: the end of the string in the pet's hand, then the middle of
 ///   the balloon. `size` is its radius; `t` how far it is blown up, `u`
 ///   how far it has burst, 0 while whole.
+/// - `copter`: the pet's feet, then the middle of the rotor. `size` is half
+///   the rotor's width, `angle` the lean of the pet and its backpack about
+///   the feet, in degrees; `t` how far the backpack has unfolded. `phase`
+///   is strap, copter, or broken-top or broken-side by what it hit; `u` is
+///   how far it has lost control, and once broken, how far its pieces
+///   have flown.
 /// - `flag`: the foot of its pole. `size` is the pole's height, `t` how far
 ///   up the flag is.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -343,7 +399,7 @@ impl Pet {
     pub(super) fn end_big_stunts(&mut self) {
         let airborne = matches!(
             self.act,
-            Act::Hop | Act::Fired | Act::Zip | Act::Rise | Act::Pop
+            Act::Hop | Act::Fired | Act::Zip | Act::Rise | Act::Pop | Act::Copter | Act::Bonk
         );
         let busy = self.act.big() || self.act == Act::Plant;
         self.clear_big();
@@ -368,6 +424,7 @@ impl Pet {
         self.cannon = None;
         self.zip = None;
         self.balloon = None;
+        self.copter = None;
         self.leftover = None;
         self.asked = false;
         if self.act.big() {
@@ -397,6 +454,7 @@ impl Pet {
             None,
             Some(Big::Cannon),
             Some(Big::Balloon),
+            Some(Big::Copter),
             Some(Big::Zip),
             Some(Big::Stairs),
         ];
@@ -437,6 +495,7 @@ impl Pet {
             Big::Cannon => self.start_cannon(ledge, scene),
             Big::Zip => self.plan_zip(ledge, ledges, scene),
             Big::Balloon => self.start_balloon(scene),
+            Big::Copter => self.start_copter(scene),
             Big::Visit => false,
         };
         if !started {
@@ -1114,6 +1173,250 @@ impl Pet {
         }
     }
 
+    // ---- The helicopter backpack.
+
+    fn start_copter(&mut self, scene: &Scene) -> bool {
+        let (w, h) = (self.size.width, self.size.height);
+        let span = (0.8 * h).max(0.7 * w);
+        let up = ROTOR_UP * h;
+        // Not the whole of a very wide screen, but always one side of it.
+        let wide = scene.width.min(MAX_COPTER_STAGE.max(0.6 * scene.width));
+        let low = if self.x < scene.width / 2.0 {
+            0.0
+        } else {
+            scene.width - wide
+        };
+        let stage = Rect::new(low, 0.0, wide, scene.height);
+        // Clear of the edges, leaning included, until it crashes.
+        let aside = span + 0.4 * up + 10.0;
+        let above = up + 30.0;
+        let below = scene.floor(self.size) - 0.3 * h;
+        let room = Rect::new(
+            stage.x + aside,
+            above,
+            stage.width - 2.0 * aside,
+            below - above,
+        );
+        if room.width < 4.0 * w || room.height < 1.5 * h || self.y - up < 4.0 {
+            return false;
+        }
+        if self.x - span < stage.x || self.x + span > stage.right() {
+            return false;
+        }
+        self.copter = Some(Copter {
+            steps: 0,
+            clock: 0,
+            // Straight up first.
+            target: (self.x, (self.y - 0.35 * scene.height).max(room.y)),
+            fuel: self.between(6, 9) * STEPS_PER_SECOND,
+            crash: None,
+            velocity: (0.0, 0.0),
+            span,
+            room,
+            stage,
+        });
+        self.stage = Some(stage);
+        self.footing = None;
+        self.trick = None;
+        self.act = Act::Strap;
+        true
+    }
+
+    /// Lost control of the helicopter backpack, about to crash.
+    pub(super) fn in_trouble(&self) -> bool {
+        self.copter.is_some_and(|copter| copter.crash.is_some())
+    }
+
+    /// The next place to fly to: over to the other half of the screen, high
+    /// and low by turns; after the last one, into the top or a side.
+    fn next_leg(&mut self, copter: &mut Copter, scene: &Scene) {
+        copter.steps = 0;
+        let room = copter.room;
+        let share = |pick: u32| f64::from(pick) / 100.0;
+        if copter.fuel == 0 {
+            let to_left = self.x - copter.stage.x;
+            let to_right = copter.stage.right() - self.x;
+            let way = if to_right > to_left { 1.0 } else { -1.0 };
+            let wall = if way > 0.0 {
+                copter.stage.right()
+            } else {
+                copter.stage.x
+            };
+            let is_edge = wall <= 0.5 || wall >= scene.width - 0.5;
+            if is_edge && self.chance(50) {
+                let y = room.y + room.height * share(self.between(20, 50));
+                copter.crash = Some(Crash::Side(way));
+                copter.target = (wall + way * 2.0 * self.size.width, y);
+            } else {
+                let x = room.x + room.width * share(self.between(25, 75));
+                copter.crash = Some(Crash::Top);
+                copter.target = (x, -2.0 * self.size.height);
+            }
+            return;
+        }
+        let across = share(self.between(5, 35));
+        let across = if self.x < room.x + room.width / 2.0 {
+            1.0 - across
+        } else {
+            across
+        };
+        let down = share(self.between(5, 35));
+        let down = if self.y < room.y + room.height / 2.0 {
+            1.0 - down
+        } else {
+            down
+        };
+        copter.target = (room.x + room.width * across, room.y + room.height * down);
+    }
+
+    /// The middle of the rotor, above the pet as it leans.
+    fn rotor(&self) -> (f64, f64) {
+        let lean = f64::from(self.big_tilt()).to_radians();
+        let up = ROTOR_UP * self.size.height;
+        (self.x + up * lean.sin(), self.y - up * lean.cos())
+    }
+
+    fn copter_step(&mut self, scene: &Scene) {
+        let Some(mut copter) = self.copter else {
+            self.start_falling();
+            return;
+        };
+        copter.steps += 1;
+        copter.clock += 1;
+        match self.act {
+            Act::Strap => {
+                if copter.steps >= STRAP_STEPS {
+                    self.act = Act::Copter;
+                    copter.steps = 0;
+                }
+            }
+            Act::Copter => {
+                copter.fuel = copter.fuel.saturating_sub(1);
+                let scale = self.scale.clamp(0.9, 1.2);
+                let speed = scale
+                    * if copter.crash.is_some() {
+                        CRASH_SPEED
+                    } else {
+                        COPTER_SPEED
+                    };
+                let (dx, dy) = (copter.target.0 - self.x, copter.target.1 - self.y);
+                let far = dx.hypot(dy);
+                // It turns toward the next place a little before it is there.
+                let near = speed * STEP / COPTER_STEERING;
+                if copter.crash.is_none() && (far <= near || copter.steps > LEG_STEPS) {
+                    self.next_leg(&mut copter, scene);
+                } else {
+                    let far = far.max(1.0);
+                    let (vx, vy) = &mut copter.velocity;
+                    *vx += (dx / far * speed - *vx) * COPTER_STEERING;
+                    *vy += (dy / far * speed - *vy) * COPTER_STEERING;
+                }
+                let bob = 26.0 * scale * (f64::from(copter.clock) * 0.45).sin();
+                let before = (self.x, self.y);
+                self.x += copter.velocity.0 * STEP;
+                self.y += (copter.velocity.1 + bob) * STEP;
+                if copter.velocity.0.abs() > 60.0 {
+                    self.facing = copter.velocity.0.signum();
+                }
+                let room = copter.room;
+                match copter.crash {
+                    Some(Crash::Top) => self.x = self.x.clamp(room.x, room.right()),
+                    // Up or down the side, but not into the top as well.
+                    Some(Crash::Side(_)) => self.y = self.y.clamp(room.y, room.bottom()),
+                    // Started outside its room, on the floor or by a side,
+                    // it gets no further out.
+                    None => {
+                        self.x = self
+                            .x
+                            .clamp(room.x.min(before.0), room.right().max(before.0));
+                        self.y = self
+                            .y
+                            .clamp(room.y.min(before.1), room.bottom().max(before.1));
+                    }
+                }
+                self.copter = Some(copter);
+                let (x, y) = self.rotor();
+                let wall = |way: f64| {
+                    if way > 0.0 {
+                        copter.stage.right()
+                    } else {
+                        copter.stage.x
+                    }
+                };
+                match copter.crash {
+                    Some(Crash::Top) if y <= 4.0 => {
+                        self.wreck(copter);
+                        copter.steps = 0;
+                        self.act = Act::Bonk;
+                    }
+                    Some(Crash::Side(way)) if (x + way * copter.span - wall(way)) * way >= 0.0 => {
+                        // The rotor hits first and goes to pieces; the pet
+                        // flies on into the side, as if thrown there.
+                        self.wreck(copter);
+                        self.copter = None;
+                        self.asked = false;
+                        self.act = Act::Thrown;
+                        self.slide_on_hit = true;
+                        self.drop_from = self.y;
+                        self.drift = way * (CRASH_SPEED * scale).max(1.5 * SMACK_SPEED);
+                        self.fall_speed = -3.0 * GRAVITY * STEP;
+                        self.facing = way;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            _ => {
+                // On up into the top of the screen, head first.
+                self.y = (self.y - CRASH_SPEED * STEP).max(self.size.height);
+                if copter.steps >= BONK_STEPS {
+                    self.copter = None;
+                    self.asked = false;
+                    self.start_falling();
+                    self.dazed = DAZED_STEPS;
+                    return;
+                }
+            }
+        }
+        self.copter = Some(copter);
+    }
+
+    /// The backpack goes to pieces, which fly about and drop.
+    fn wreck(&mut self, copter: Copter) {
+        let mut prop = self.copter_view(copter);
+        prop.phase = match copter.crash {
+            Some(Crash::Side(_)) => "broken-side",
+            _ => "broken-top",
+        };
+        // Pieces start on the screen, however hard it hit.
+        prop.points[1][1] = prop.points[1][1].max(0);
+        self.leave(prop, WRECK_STEPS, copter.stage);
+    }
+
+    fn copter_view(&self, copter: Copter) -> PropView {
+        let strapping = self.act == Act::Strap;
+        PropView {
+            kind: "copter",
+            phase: self.act.name(),
+            points: vec![point((self.x, self.y)), point(self.rotor())],
+            size: copter.span.round() as i32,
+            angle: self.big_tilt(),
+            facing: facing(self.facing),
+            t: if strapping {
+                (f64::from(copter.steps) / f64::from(STRAP_STEPS)).min(1.0) as f32
+            } else {
+                1.0
+            },
+            u: if copter.crash.is_some() {
+                (f64::from(copter.steps) / f64::from(STEPS_PER_SECOND)).min(1.0) as f32
+            } else {
+                0.0
+            },
+            fade: 1.0,
+            scale: (self.size.height / Size::ROBOT.height) as f32,
+        }
+    }
+
     // ---- A visitor.
 
     pub(super) fn start_visit(&mut self, scene: &Scene, asked: bool) -> bool {
@@ -1248,6 +1551,7 @@ impl Pet {
         self.leftover = Some(Leftover {
             prop,
             left: steps,
+            total: steps,
             stage,
         });
     }
@@ -1273,6 +1577,7 @@ impl Pet {
             Act::Roll | Act::Load | Act::Loaded | Act::Fired => self.cannon_step(ledges, scene),
             Act::Rig | Act::Zip => self.zip_step(),
             Act::Inflate | Act::Rise | Act::Pop => self.balloon_step(),
+            Act::Strap | Act::Copter | Act::Bonk => self.copter_step(scene),
             _ => {}
         }
     }
@@ -1289,6 +1594,20 @@ impl Pet {
                     return 0.0;
                 };
                 (5.0 * balloon.phase.sin()) as f32
+            }
+            Act::Copter => {
+                let Some(copter) = self.copter else {
+                    return 0.0;
+                };
+                // Leaning the way it flies, and all over the place once it
+                // has lost control.
+                let lean = copter.velocity.0 / COPTER_SPEED * 14.0;
+                let shake = if copter.crash.is_some() {
+                    9.0 * (f64::from(copter.clock) * 0.9).sin()
+                } else {
+                    2.0 * (f64::from(copter.clock) * 0.3).sin()
+                };
+                (lean.clamp(-20.0, 20.0) + shake) as f32
             }
             _ => 0.0,
         }
@@ -1332,10 +1651,20 @@ impl Pet {
                 props.push(self.balloon_view(balloon));
             }
         }
+        if let Some(copter) = self.copter {
+            if matches!(self.act, Act::Strap | Act::Copter) {
+                props.push(self.copter_view(copter));
+            }
+        }
         if let Some(leftover) = &self.leftover {
             props.push(PropView {
                 fade: (f64::from(leftover.left) / f64::from(FADE_STEPS.max(TADA_STEPS))).min(1.0)
                     as f32,
+                u: if leftover.prop.kind == "copter" {
+                    1.0 - leftover.left as f32 / leftover.total.max(1) as f32
+                } else {
+                    leftover.prop.u
+                },
                 ..leftover.prop.clone()
             });
         }
@@ -1601,6 +1930,7 @@ mod tests {
                 400.0,
                 13,
             ),
+            ("copter", screen(vec![]), 400.0, 13),
         ];
         for (trick, scene, x, seed) in stunts {
             let mut pet = landed(&scene, x, seed, 1.0);
@@ -1618,6 +1948,12 @@ mod tests {
                         | "inflate"
                         | "rise"
                         | "pop"
+                        | "strap"
+                        | "copter"
+                        | "bonk"
+                        | "thrown"
+                        | "splat"
+                        | "slide"
                         | "parachute"
                         | "fall"
                 );
@@ -1632,6 +1968,91 @@ mod tests {
                 "{trick}: still aloft once over"
             );
         }
+    }
+
+    #[test]
+    fn it_flies_about_on_a_helicopter_backpack_until_it_crashes() {
+        let (mut sides, mut tops) = (0, 0);
+        for (width, height) in [(1920.0, 1080.0), (1280.0, 720.0), (3840.0, 1600.0)] {
+            let scene = Scene {
+                width,
+                height,
+                ..screen(vec![])
+            };
+            for scale in [0.75, 1.0, 1.5] {
+                for seed in 1..=12 {
+                    let x = if seed % 2 == 0 { 300.0 } else { width - 300.0 };
+                    let mut pet = landed(&scene, x, seed, scale);
+                    let views = asked(&mut pet, &scene, "copter", 60);
+                    let case = format!("{width} {scale} {seed}");
+                    let acts = acts(&views);
+                    let flown: Vec<_> =
+                        acts.iter().copied().skip_while(|a| *a != "strap").collect();
+                    if flown.contains(&"bonk") {
+                        tops += 1;
+                        assert_eq!(flown[..5], ["strap", "copter", "bonk", "fall", "land"]);
+                    } else {
+                        sides += 1;
+                        assert_eq!(
+                            flown[..5],
+                            ["strap", "copter", "thrown", "splat", "slide"],
+                            "{case}"
+                        );
+                        let hit = views.iter().find(|v| v.act == "splat").unwrap();
+                        let half = pet.size.width / 2.0;
+                        let from_side = f64::from(hit.x).min(width - f64::from(hit.x));
+                        assert!((from_side - half).abs() < 1.5, "{case}: {from_side}");
+                    }
+                    assert_eq!(pet.y, scene.floor(pet.size), "{case}");
+                    // About the desktop: far across and high up.
+                    let flight: Vec<_> = views.iter().filter(|v| v.act == "copter").collect();
+                    let seconds = flight.len() as u32 / STEPS_PER_SECOND;
+                    assert!((6..=16).contains(&seconds), "{case}: {seconds} s");
+                    let xs = flight.iter().map(|v| v.x);
+                    let across = xs.clone().max().unwrap() - xs.min().unwrap();
+                    assert!(f64::from(across) > 0.3 * width.min(2560.0), "{case}");
+                    // The rotor stays clear of the edges until the crash.
+                    for view in &flight {
+                        let prop = view.props.iter().find(|p| p.kind == "copter").unwrap();
+                        let [rx, ry] = prop.points[1];
+                        if prop.u == 0.0 {
+                            assert!(rx - prop.size >= 0, "{case} {view:?}");
+                            assert!(f64::from(rx + prop.size) <= width, "{case} {view:?}");
+                            assert!(ry > 0, "{case} {view:?}");
+                        }
+                    }
+                    // The pieces go on flying after the crash, then are gone.
+                    assert!(views.iter().any(|v| v
+                        .props
+                        .iter()
+                        .any(|p| p.phase.starts_with("broken") && p.u > 0.5)));
+                    // One window from strapping in until it is down.
+                    let stages: Vec<_> = views
+                        .iter()
+                        .filter(|v| {
+                            matches!(
+                                v.act,
+                                "strap" | "copter" | "bonk" | "thrown" | "splat" | "slide" | "fall"
+                            )
+                        })
+                        .map(|v| v.stage)
+                        .collect();
+                    assert!(stages[0].is_some(), "{case}");
+                    assert!(stages.windows(2).all(|w| w[0] == w[1]), "{case}");
+                    stays_in_view(&views, &scene);
+                }
+            }
+        }
+        assert!(sides >= 20 && tops >= 20, "{sides} sides, {tops} tops");
+    }
+
+    #[test]
+    fn without_headroom_for_the_rotor_it_stays_down() {
+        let scene = screen(vec![window(1, 300.0, 110.0, 900.0, 300.0)]);
+        let mut pet = landed(&scene, 600.0, 5, 1.0);
+        assert_eq!(pet.y, 110.0);
+        pet.perform("copter");
+        assert_eq!(pet.step(&scene, Mind::Free).trick, Some("bounce"));
     }
 
     #[test]
@@ -1745,7 +2166,12 @@ mod tests {
     #[test]
     fn picking_it_up_ends_any_stunt_and_the_visit() {
         let scene = zip_scene();
-        for (trick, x) in [("cannon", 1000.0), ("zipline", 400.0), ("balloon", 1000.0)] {
+        for (trick, x) in [
+            ("cannon", 1000.0),
+            ("zipline", 400.0),
+            ("balloon", 1000.0),
+            ("copter", 1000.0),
+        ] {
             let mut pet = landed(&scene, x, 23, 1.0);
             pet.perform(trick);
             let mut busy = false;
@@ -1770,7 +2196,7 @@ mod tests {
             assert!(
                 views
                     .iter()
-                    .all(|v| !matches!(v.act, "fired" | "zip" | "rise")),
+                    .all(|v| !matches!(v.act, "fired" | "zip" | "rise" | "copter")),
                 "{trick}"
             );
         }
