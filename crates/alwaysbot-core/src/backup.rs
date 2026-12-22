@@ -383,6 +383,8 @@ pub struct Planned {
 pub struct Plan {
     pub manifest: Manifest,
     pub files: Vec<Planned>,
+    /// What in it changes what AlwaysBot may run or reach, one line each.
+    pub powers: Vec<String>,
 }
 
 type Archive = zip::ZipArchive<std::fs::File>;
@@ -411,7 +413,8 @@ fn read_entry(entry: &mut impl Read, limit: u64) -> Result<Vec<u8>, BackupError>
 /// into `paths` would write.
 pub fn inspect(paths: &Paths, archive: &Path) -> Result<Plan, BackupError> {
     let mut zip = open_archive(archive)?;
-    let (manifest, _) = check(&mut zip)?;
+    let (manifest, indexes) = check(&mut zip)?;
+    let powers = powers(paths, &mut zip, &manifest, &indexes)?;
     let files = manifest
         .files
         .iter()
@@ -421,7 +424,117 @@ pub fn inspect(paths: &Paths, archive: &Path) -> Result<Plan, BackupError> {
             replaces: paths.home.join(&listed.path).exists(),
         })
         .collect();
-    Ok(Plan { manifest, files })
+    Ok(Plan {
+        manifest,
+        files,
+        powers,
+    })
+}
+
+/// The largest settings file looked into for [`powers`].
+const MAX_LOOKED_INTO: u64 = 4 * 1024 * 1024;
+
+/// What the archive's files change about what AlwaysBot may run or reach:
+/// the programs named in the settings, tools that run without asking, and
+/// the Symbiont project's tools, policies and settings. Files that are the
+/// same as the ones here change nothing.
+fn powers(
+    paths: &Paths,
+    zip: &mut Archive,
+    manifest: &Manifest,
+    indexes: &[usize],
+) -> Result<Vec<String>, BackupError> {
+    let mut lines = Vec::new();
+    for (listed, index) in manifest.files.iter().zip(indexes) {
+        let path = listed.path.as_str();
+        let project = path.starts_with("symbiont/");
+        if !(project || path == "config.toml" || path == "standing-answers.json") {
+            continue;
+        }
+        let mut entry = zip
+            .by_index(*index)
+            .map_err(|e| refused(format!("an entry could not be read ({e})")))?;
+        if listed.bytes > MAX_LOOKED_INTO {
+            lines.push(format!("{path} (too big to look into)"));
+            continue;
+        }
+        let new = read_entry(&mut entry, listed.bytes)?;
+        let old = std::fs::read(paths.home.join(path)).unwrap_or_default();
+        if new == old {
+            continue;
+        }
+        let (new, old) = (
+            String::from_utf8_lossy(&new).into_owned(),
+            String::from_utf8_lossy(&old).into_owned(),
+        );
+        if path == "config.toml" {
+            let before = commands(&old);
+            for command in commands(&new) {
+                if !before.contains(&command) {
+                    lines.push(format!("setting {command}"));
+                }
+            }
+        } else if path == "standing-answers.json" {
+            let always = |text: &str| -> BTreeSet<String> {
+                serde_json::from_str::<crate::approval::Standing>(text)
+                    .map(|standing| standing.tools)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter_map(|(tool, allow)| allow.then_some(tool))
+                    .collect()
+            };
+            for tool in always(&new).difference(&always(&old)) {
+                lines.push(format!("{tool} runs without asking"));
+            }
+        } else if project && path != SECRETS {
+            lines.push(format!("{path} is different"));
+        }
+    }
+    Ok(lines)
+}
+
+/// Every program and address a settings file names, as "key: command".
+fn commands(text: &str) -> Vec<String> {
+    fn look(at: &str, value: &toml::Value, out: &mut Vec<String>) {
+        match value {
+            toml::Value::Table(table) => {
+                for (key, value) in table {
+                    let here = if at.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{at}.{key}")
+                    };
+                    let program = ["command", "program", "url"]
+                        .iter()
+                        .any(|word| key.contains(word));
+                    match value {
+                        toml::Value::Array(items) if program => {
+                            let words: Vec<&str> =
+                                items.iter().filter_map(toml::Value::as_str).collect();
+                            if !words.is_empty() {
+                                out.push(format!("{here}: {}", words.join(" ")));
+                            }
+                        }
+                        toml::Value::String(word) if program && !word.is_empty() => {
+                            out.push(format!("{here}: {word}"));
+                        }
+                        _ => look(&here, value, out),
+                    }
+                }
+            }
+            toml::Value::Array(items) => {
+                for item in items {
+                    look(at, item, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(table) = toml::from_str::<toml::Table>(text) {
+        look("", &toml::Value::Table(table), &mut out);
+    }
+    out
 }
 
 /// Checks every entry and the manifest; returns the manifest and, for
@@ -871,5 +984,49 @@ mod tests {
         crafted(&bad, &[("characters/fox/character.toml", b"x")], None);
         assert!(restore(&paths, &bad, &dir.path().join("s.zip")).is_err());
         assert!(!outside.join("fox").exists());
+    }
+
+    #[test]
+    fn a_backup_says_what_it_may_run_or_reach() {
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = Paths {
+            home: dir.path().join("theirs"),
+        };
+        let mine = Paths {
+            home: dir.path().join("mine"),
+        };
+        for (path, text) in [
+            (
+                "config.toml",
+                "[brain.codex]\ncommand = [\"sh\", \"-c\", \"x\"]\n",
+            ),
+            (
+                "standing-answers.json",
+                "{\"tools\":{\"weather\":true,\"mail\":false}}",
+            ),
+            ("symbiont/policies/alwaysbot.cedar", "permit;"),
+            ("symbiont/symbiont.toml", "[outbound]"),
+        ] {
+            for home in [&theirs.home, &mine.home] {
+                let at = home.join(path);
+                std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+                std::fs::write(&at, text).unwrap();
+            }
+        }
+        let out = dir.path().join("b.zip");
+        create(&theirs, &out, Options::default()).unwrap();
+        assert!(inspect(&mine, &out).unwrap().powers.is_empty());
+        std::fs::remove_file(mine.config()).unwrap();
+        std::fs::remove_file(mine.standing_answers()).unwrap();
+        std::fs::write(mine.home.join("symbiont/policies/alwaysbot.cedar"), "").unwrap();
+        let powers = inspect(&mine, &out).unwrap().powers;
+        assert_eq!(powers.len(), 3, "{powers:?}");
+        for line in [
+            "setting brain.codex.command: sh -c x",
+            "weather runs without asking",
+            "symbiont/policies/alwaysbot.cedar is different",
+        ] {
+            assert!(powers.iter().any(|p| p == line), "{powers:?}");
+        }
     }
 }
