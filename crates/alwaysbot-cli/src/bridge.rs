@@ -501,6 +501,7 @@ mod tests {
                 tool: "search".into(),
                 description: String::new(),
                 risky: false,
+                vouched: false,
                 args: mcp::plan_args(
                     &json!({"properties": {"q": {"type": "string"}}, "required": ["q"]}),
                 ),

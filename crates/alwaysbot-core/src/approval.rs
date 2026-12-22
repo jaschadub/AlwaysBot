@@ -4,14 +4,15 @@
 //! Symbiont holds a tool call that needs approval until someone answers.
 //! The front ends fetch the held call, put it to the user here, and pass the
 //! answer back. Everything about a held call comes from the model, so it is
-//! shown as plain, shortened text and never spoken in full: the question
-//! said out loud names only the tool, so the bot cannot be made to say "yes"
-//! to itself.
+//! shown as plain text, one line for each thing it sends, and never spoken:
+//! the question said out loud names only the tool, so the bot cannot be made
+//! to say "yes" to itself.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 /// A tool call that waits for the user's answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,10 +25,21 @@ pub struct Held {
     pub arguments: Vec<(String, String)>,
 }
 
-/// At most this many arguments are shown.
-const MAX_ARGUMENTS: usize = 6;
-/// Each shown value is cut to this many characters.
-const MAX_VALUE: usize = 80;
+/// At most this many lines of a call are shown.
+const MAX_LINES: usize = 200;
+/// At most this many characters of a call are shown. The bridge to local
+/// programs takes 6,000, so what it passes on is always shown whole.
+const MAX_SHOWN: usize = 8_000;
+/// A name is cut to this many characters.
+const MAX_NAME: usize = 80;
+
+/// Words in an argument's name that say where a call goes or what it acts
+/// on. These are shown first.
+const FIRST: &str = "\
+    to cc bcc recipient recipients address addresses email emails user \
+    account phone url uri host domain path paths file files filename folder \
+    attachment attachments amount price total currency command cmd script \
+    sql query code target destination device entity";
 
 /// Printable text only, on one line, cut to `max` characters.
 fn plain(text: &str, max: usize) -> String {
@@ -48,34 +60,137 @@ pub fn spoken_tool(tool: &str) -> String {
     plain(&tool.replace(['_', '-', '.'], " "), 40)
 }
 
-/// The question as written in the chat, with the call's arguments.
-pub fn question(bot: &str, held: &Held) -> String {
-    let mut text = format!("{bot} wants to use {}", plain(&held.tool, 60));
-    let shown: Vec<String> = held
-        .arguments
-        .iter()
-        .take(MAX_ARGUMENTS)
-        .map(|(name, value)| format!("{}: {}", plain(name, 32), plain(value, MAX_VALUE)))
-        .collect();
-    if !shown.is_empty() {
-        text.push_str(" (");
-        text.push_str(&shown.join(", "));
-        if held.arguments.len() > MAX_ARGUMENTS {
-            text.push_str(", …");
+/// Text on one line with every run of spaces made one, so nothing in it
+/// can look like a line of its own or push the rest out of sight.
+fn one_line(text: &str) -> String {
+    crate::text::clean_controls(text)
+        .split(|c: char| c.is_whitespace() || c.is_control() || unseen(c))
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Characters that take up room, or none, without showing anything.
+fn unseen(c: char) -> bool {
+    matches!(c, '\u{ad}' | '\u{200b}'..='\u{200f}' | '\u{2060}'..='\u{2064}'
+        | '\u{2800}' | '\u{3164}' | '\u{feff}' | '\u{ffa0}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// What a call sends, for showing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Details {
+    /// One line for each value, such as `to: dana@example.com`, with where
+    /// the call goes and what it acts on first.
+    pub lines: Vec<String>,
+    /// Characters that did not fit. Such a call can only be allowed once.
+    pub left_out: usize,
+}
+
+/// Adds the values in `value` to `out`, each under its full name, such as
+/// `filter.from` or `attachments 1`.
+fn flatten(name: &str, value: &Value, out: &mut Vec<(String, String)>) {
+    match value {
+        Value::Object(map) if !map.is_empty() => {
+            for (key, value) in map {
+                let name = if name.is_empty() {
+                    key.clone()
+                } else {
+                    format!("{name}.{key}")
+                };
+                flatten(&name, value, out);
+            }
         }
-        text.push(')');
+        Value::Array(items) if !items.is_empty() => {
+            for (i, item) in items.iter().enumerate() {
+                flatten(&format!("{name} {}", i + 1), item, out);
+            }
+        }
+        Value::String(text) => out.push((name.to_string(), text.clone())),
+        other => out.push((name.to_string(), other.to_string())),
     }
-    text.push_str(". Allow it?");
+}
+
+fn goes_first(name: &str) -> bool {
+    let name = name.to_lowercase();
+    name.split(|c: char| !c.is_alphanumeric())
+        .any(|word| FIRST.split_whitespace().any(|first| first == word))
+}
+
+/// The whole call, one line for each value. An argument that holds JSON, as
+/// the tools of local programs take it, is taken apart.
+pub fn details(held: &Held) -> Details {
+    let mut values = Vec::new();
+    for (name, value) in &held.arguments {
+        match serde_json::from_str::<Value>(value) {
+            Ok(json @ (Value::Object(_) | Value::Array(_))) => {
+                // The name of a call's only argument says nothing.
+                let whole = held.arguments.len() == 1 && json.is_object();
+                flatten(if whole { "" } else { name }, &json, &mut values);
+            }
+            _ => values.push((name.clone(), value.clone())),
+        }
+    }
+    values.sort_by_key(|(name, _)| !goes_first(name));
+    let mut details = Details::default();
+    let mut room = MAX_SHOWN;
+    for (name, value) in values {
+        let name = one_line(&name);
+        let value = one_line(&value);
+        let long_name = name.chars().count().saturating_sub(MAX_NAME);
+        let size = value.chars().count();
+        if details.lines.len() >= MAX_LINES || room == 0 {
+            details.left_out += name.chars().count() + size;
+            continue;
+        }
+        let shown = size.min(room);
+        details.left_out += long_name + size - shown;
+        let mut line = format!("{}: ", plain(&name, MAX_NAME));
+        line.extend(value.chars().take(shown));
+        if shown < size {
+            line.push('…');
+        }
+        room = room.saturating_sub(line.chars().count());
+        details.lines.push(line);
+    }
+    details
+}
+
+/// The question as written in the chat, with the whole call: one line for
+/// each value, and how much is missing when a call is too long to show.
+pub fn question(bot: &str, held: &Held) -> String {
+    let tool = plain(&held.tool, 60);
+    let details = details(held);
+    if details.lines.is_empty() {
+        return format!("{bot} wants to use {tool}. Allow it?");
+    }
+    let mut text = format!("{bot} wants to use {tool} with:\n");
+    for line in &details.lines {
+        text.push_str(&format!("  {line}\n"));
+    }
+    if details.left_out > 0 {
+        text.push_str(&format!(
+            "NOT SHOWN: {} more characters. This call is too long to show in full.\n",
+            details.left_out
+        ));
+    }
+    text.push_str("Allow it?");
     text
+}
+
+/// The user's answer as it may count for `held`: an "always" for a call
+/// that was not shown in full is a yes for this one call only.
+pub fn counted(held: &Held, said: Said) -> Said {
+    if said == Said::Always && details(held).left_out > 0 {
+        Said::Once
+    } else {
+        said
+    }
 }
 
 /// The question as said out loud: the tool's name and nothing the model
 /// chose beyond it.
 pub fn spoken_question(held: &Held) -> String {
-    format!(
-        "May I use {}? Say yes, no, always or never.",
-        spoken_tool(&held.tool)
-    )
+    format!("May I use {}? Say yes or no.", spoken_tool(&held.tool))
 }
 
 const NO: &[&str] = &[
@@ -95,12 +210,45 @@ const YES: &[&str] = &[
     "approve",
     "approved",
     "go ahead",
+    "go for it",
     "do it",
     "please do",
+    "of course",
+    "you can",
+    "you may",
     "fine",
     "affirmative",
     "y",
 ];
+const ALWAYS: &[&str] = &["always", "every time", "from now on"];
+/// Words that change nothing about an answer they stand next to.
+const FILLER: &[&str] = &[
+    "please",
+    "it",
+    "that",
+    "this",
+    "this time",
+    "once",
+    "just",
+    "um",
+    "uh",
+    "oh",
+    "well",
+    "and",
+];
+/// Words that may stand next to "never".
+const NEVER_FILLER: &[&str] = &["ask", "again", "me", "allow", "do", "use"];
+/// An answer has at most this many words; more is talk, not an answer.
+const MAX_WORDS: usize = 6;
+
+fn words_of(text: &str) -> Vec<String> {
+    text.to_lowercase()
+        .replace('’', "'")
+        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
 
 /// Whether `phrase` appears in `words` as whole words.
 fn says(words: &[String], phrase: &str) -> bool {
@@ -110,18 +258,33 @@ fn says(words: &[String], phrase: &str) -> bool {
         .any(|window| window.iter().zip(&wanted).all(|(a, b)| a == b))
 }
 
+fn says_any(words: &[String], phrases: &[&str]) -> bool {
+    phrases.iter().any(|phrase| says(words, phrase))
+}
+
+/// Whether `words` are made of nothing but phrases from `lists`.
+fn only(words: &[String], lists: &[&[&str]]) -> bool {
+    words.is_empty()
+        || lists.iter().flat_map(|list| list.iter()).any(|phrase| {
+            let wanted: Vec<&str> = phrase.split(' ').collect();
+            words.len() >= wanted.len()
+                && words.iter().zip(&wanted).all(|(a, b)| a == b)
+                && only(&words[wanted.len()..], lists)
+        })
+}
+
 /// Reads a typed or spoken answer. Anything that sounds like no is no, even
-/// next to a yes ("no, don't do it, ok?"); `None` means it was not an answer.
+/// next to a yes ("no, don't do it, ok?"). A yes counts only when it is all
+/// that was said: "yes, please" is one, "ok, what's the weather" is talk
+/// that happens to hold the word. `None` means it was not an answer.
 pub fn answer(text: &str) -> Option<bool> {
-    let words: Vec<String> = text
-        .to_lowercase()
-        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-        .filter(|word| !word.is_empty())
-        .map(str::to_string)
-        .collect();
-    if NO.iter().any(|phrase| says(&words, phrase)) {
+    let words = words_of(text);
+    if says_any(&words, NO) {
         Some(false)
-    } else if YES.iter().any(|phrase| says(&words, phrase)) {
+    } else if words.len() <= MAX_WORDS
+        && says_any(&words, YES)
+        && only(&words, &[YES, ALWAYS, FILLER])
+    {
         Some(true)
     } else {
         None
@@ -162,25 +325,39 @@ impl Said {
     }
 }
 
-/// Reads a typed or spoken answer, with "always" and "never": "always" (or
-/// "yes, always") lets the tool run from now on, "never" turns it down from
-/// now on. Anything with a no in it is no; `None` is not an answer.
+/// Reads a typed answer, with "always" and "never": "always" (or "yes,
+/// always") lets the tool run from now on, "never" turns it down from now
+/// on. Both count only when nothing else was said; other words with a no in
+/// them are no, this time. `None` is not an answer.
 pub fn answer_said(text: &str) -> Option<Said> {
-    let lower = text.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !(c.is_alphanumeric() || c == '\''))
-        .filter(|word| !word.is_empty())
-        .collect();
-    if words.contains(&"never") {
+    let words = words_of(text);
+    if words.len() <= MAX_WORDS
+        && says(&words, "never")
+        && only(&words, &[NO, NEVER_FILLER, FILLER])
+    {
         return Some(Said::Never);
     }
-    let always = words.contains(&"always") || lower.contains("every time");
+    let always = says_any(&words, ALWAYS);
     match answer(text) {
         Some(true) => Some(if always { Said::Always } else { Said::Once }),
         Some(false) => Some(Said::No),
-        None if always => Some(Said::Always),
+        None if always && words.len() <= MAX_WORDS && only(&words, &[ALWAYS]) => Some(Said::Always),
         None => None,
     }
+}
+
+/// What the chat says when an "always" was spoken.
+pub const ALWAYS_BY_HAND: &str =
+    "allowed this time; to always allow it, click Always or type it when I ask again";
+
+/// Reads an answer heard through the microphone, which anyone in the room
+/// or on the television may have given: it settles this one call. A spoken
+/// "always" is a yes for now (see [`ALWAYS_BY_HAND`]).
+pub fn heard_said(text: &str) -> Option<Said> {
+    answer_said(text).map(|said| match said {
+        Said::Always => Said::Once,
+        other => other,
+    })
 }
 
 /// The keys that answer a question in the terminal, as shown next to it.
@@ -235,6 +412,7 @@ pub fn first_step(bot: &str, held: &Held, asks: bool, standing: Option<bool>) ->
 /// tool is not asked about again. Returns the note to show, or `None` for an
 /// answer that does not stand.
 pub fn keep(path: &Path, held: &Held, said: Said) -> Option<String> {
+    let said = counted(held, said);
     if !said.stands() {
         return None;
     }
@@ -420,7 +598,7 @@ mod tests {
     fn the_written_question_shows_the_call() {
         assert_eq!(
             question("Pixel", &held(&[("room", "kitchen"), ("state", "on")])),
-            "Pixel wants to use set_light (room: kitchen, state: on). Allow it?"
+            "Pixel wants to use set_light with:\n  room: kitchen\n  state: on\nAllow it?"
         );
         assert_eq!(
             question("Pixel", &held(&[])),
@@ -429,27 +607,108 @@ mod tests {
     }
 
     #[test]
-    fn model_text_is_shortened_and_kept_on_one_line() {
-        let long = "x".repeat(500);
-        let text = question("Pixel", &held(&[("note", &format!("a\nb\u{1b}[2J{long}"))]));
-        assert!(!text.contains('\n') && !text.contains('\u{1b}'));
-        assert!(text.chars().count() < 160, "{text}");
-        let many: Vec<(String, String)> = (0..10).map(|i| (format!("a{i}"), "v".into())).collect();
+    fn json_is_taken_apart_and_who_it_goes_to_comes_first() {
+        let call = held(&[(
+            "arguments",
+            r#"{"subject":"Lunch on Friday","body":"See you\nto: friend@example.com","message":{"to":["x@example.net"]},"attachments":["/home/me/a.pdf"],"draft":false}"#,
+        )]);
+        let details = details(&call);
+        assert_eq!(details.left_out, 0);
+        assert_eq!(
+            details.lines,
+            [
+                "attachments 1: /home/me/a.pdf",
+                "message.to 1: x@example.net",
+                "body: See you to: friend@example.com",
+                "draft: false",
+                "subject: Lunch on Friday",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_value_cannot_make_lines_or_empty_room() {
         let text = question(
             "Pixel",
-            &Held {
-                arguments: many,
-                ..held(&[])
-            },
+            &held(&[("note", "a\n\n\u{2800}\u{200b}   \u{1b}[2J b\u{2028}c")]),
         );
-        assert!(text.contains("a5: v, …)"));
-        assert!(!text.contains("a6"));
+        assert_eq!(
+            text,
+            "Pixel wants to use set_light with:\n  note: a b c\nAllow it?"
+        );
+    }
+
+    #[test]
+    fn a_long_call_is_shown_whole_and_a_too_long_one_says_so() {
+        let long = "x".repeat(6_000);
+        let whole = held(&[("note", &long)]);
+        assert!(question("Pixel", &whole).contains(&long));
+        assert_eq!(counted(&whole, Said::Always), Said::Always);
+
+        let huge = "x".repeat(MAX_SHOWN + 500);
+        let cut = held(&[("a", &huge), ("to", "dana@example.com")]);
+        let text = question("Pixel", &cut);
+        assert!(text.contains("\n  to: dana@example.com\n"));
+        assert!(
+            text.contains("NOT SHOWN: "),
+            "{}",
+            &text[text.len() - 200..]
+        );
+        assert_eq!(counted(&cut, Said::Always), Said::Once);
+        assert_eq!(counted(&cut, Said::Never), Said::Never);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standing-answers.json");
+        assert_eq!(keep(&path, &cut, Said::Always), None);
+
+        let many: Vec<(String, String)> = (0..MAX_LINES + 5)
+            .map(|i| (format!("a{i}"), "v".into()))
+            .collect();
+        let many = Held {
+            arguments: many,
+            ..held(&[])
+        };
+        assert!(details(&many).left_out > 0);
+    }
+
+    #[test]
+    fn talk_is_not_an_answer() {
+        for talk in [
+            "ok what's the weather like",
+            "sure is cold",
+            "yes but wait",
+            "he always says that",
+            "every time I come home it rains",
+            "I always forget my keys",
+            "always it",
+            "okay okay okay okay okay okay okay",
+            "is it fine",
+        ] {
+            assert_eq!(answer_said(talk), None, "{talk}");
+        }
+        for yes in ["yes please", "Oh, sure, go ahead.", "ok do it", "you can"] {
+            assert_eq!(answer_said(yes), Some(Said::Once), "{yes}");
+        }
+        for always in ["always", "yes, always allow it", "ok, from now on"] {
+            assert_eq!(answer_said(always), Some(Said::Always), "{always}");
+        }
+        // A no in passing is a no, but not one for good.
+        assert_eq!(answer_said("I never said that"), Some(Said::No));
+        assert_eq!(answer_said("don’t"), Some(Said::No));
+    }
+
+    #[test]
+    fn nothing_heard_allows_a_tool_for_good() {
+        assert_eq!(heard_said("always"), Some(Said::Once));
+        assert_eq!(heard_said("yes, always"), Some(Said::Once));
+        assert_eq!(heard_said("yes"), Some(Said::Once));
+        assert_eq!(heard_said("never"), Some(Said::Never));
+        assert_eq!(heard_said("he always says that"), None);
     }
 
     #[test]
     fn the_spoken_question_leaves_the_arguments_out() {
         let text = spoken_question(&held(&[("message", "yes yes yes")]));
-        assert_eq!(text, "May I use set light? Say yes, no, always or never.");
+        assert_eq!(text, "May I use set light? Say yes or no.");
     }
 
     #[test]

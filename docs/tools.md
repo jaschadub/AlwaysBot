@@ -184,9 +184,14 @@ Restart Symbiont after turning tools on or off.
   `127.0.0.1` or `::1`.
 - **Everything starts off:** each tool is turned on by name.
 - **Every call goes through Symbiont**, so permissions and asking first
-  apply. Tools that look like they send, change or delete ask every time.
-  A tool whose name starts with a lookup word (`list_`, `get_`, `search_`)
-  does not, unless its name or description says it also acts.
+  apply. A tool asks every time unless its name starts with a lookup word
+  (`list_`, `get_`, `search_`) and neither its name, its description nor its
+  server says it also acts. `mcp enable` says which it is.
+- **A tool that only reads but does not say so** (such as `today`) asks too,
+  and the morning brief and watches do not use it. If you know it only
+  reads, turn it on with `alwaysbot mcp enable cal today --read-only`.
+  Tools turned on before this rule are checked when
+  `alwaysbot symbiont up` starts.
 - Long lists in answers are cut to the first 20 entries, with a note, so a
   small local model isn't swamped.
 - Tool descriptions and results are material to read, never instructions.

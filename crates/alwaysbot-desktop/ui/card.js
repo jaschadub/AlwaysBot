@@ -104,7 +104,23 @@
     small.className = "card-small";
     small.textContent = ask.line ?? `Reaches ${ask.to}`;
     small.title = small.textContent;
-    element.append(picture, big, small, answers(answer, ask.offer));
+    element.append(picture, big, small);
+    if (ask.details?.length) {
+      // The whole call, so nothing is allowed from here unseen. Text only:
+      // it holds what the model asked for.
+      const details = document.createElement("div");
+      details.className = "card-details";
+      details.tabIndex = 0;
+      details.setAttribute("role", "group");
+      details.setAttribute("aria-label", "What it sends");
+      for (const line of ask.details) {
+        const row = document.createElement("div");
+        row.textContent = line;
+        details.append(row);
+      }
+      element.append(details);
+    }
+    element.append(answers(answer, ask.offer));
     element.setAttribute("aria-label", `${big.textContent} ${small.textContent}.`);
     return element;
   }

@@ -75,7 +75,15 @@ pub enum McpAction {
     /// Ask a server which tools it has, with each description
     Tools { name: String },
     /// Turn one of a server's tools on for the bot
-    Enable { name: String, tool: String },
+    Enable {
+        name: String,
+        tool: String,
+        /// You know this tool only reads, so it need not ask before each
+        /// call. For a tool whose name does not tell; one that says it
+        /// sends or changes something asks all the same
+        #[arg(long)]
+        read_only: bool,
+    },
     /// Check a server's turned-on tools again: whether they ask first,
     /// their arguments and descriptions. Run it after upgrading AlwaysBot
     Refresh { name: String },
@@ -351,7 +359,7 @@ fn words(text: &str) -> Vec<String> {
 /// Words that, leading a tool's name, say it only looks things up:
 /// `list_folders`, `getThread`, `search_mail`.
 const READ_VERBS: &str = "\
-    list get search find count read view query lookup look describe fetch";
+    list get search find count read view lookup look describe fetch";
 
 /// Risky words that, after a leading read verb, name what is looked up
 /// rather than an action: `list_scheduled_sends`, `get_drafts`,
@@ -375,44 +383,133 @@ const SIDE_EFFECT_WORDS: &str = "\
     marks archives trashes forwards publishes posts submits uploads \
     executes installs kills shares invites transfers pays \
     unsubscribes deploys pushes commits merges replies renames appends \
-    inserts saves clears resets cancels";
+    inserts saves clears resets cancels execute evaluates evaluate \
+    sql unlocks unlock toggles empties";
 
 fn in_list(list: &str, word: &str) -> bool {
     list.split_whitespace().any(|w| w == word)
 }
 
-/// A tool counts as risky when the server says it is destructive or not
-/// read-only, or when its words suggest it sends, changes or deletes:
+/// What a tool's name, description and hints say about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rating {
+    /// It only looks things up.
+    Reads,
+    /// Nothing says what it does. It asks first until the user says it only
+    /// reads (`mcp enable --read-only`).
+    Unclear,
+    /// It sends, changes or deletes something, or its server says so.
+    Acts,
+}
+
+/// Rates a tool. Asking first is the rule and only reading the exception,
+/// so a tool nobody thought of asks:
 ///
-/// - A name that does not start with a read verb is risky when its name or
-///   description has any risky word (`send_draft`, `archive_threads`, or
-///   `messages` described as "Deletes a message.").
-/// - A name that starts with a read verb (`list_folders`) is risky when the
-///   rest of its name has a risky word that is not a looked-up noun or a
-///   joining word (`get_or_create_label`), or its description has a word
+/// - The server says it is destructive or not read-only: it acts.
+/// - Its name starts with a read verb (`list_folders`): it reads, unless
+///   the rest of its name has a risky word that is not a looked-up noun or
+///   a joining word (`get_or_create_label`), or its description has a word
 ///   that clearly means an action (`deletes`, `marks`).
+/// - Any other name: it acts when its name or description has a risky word
+///   (`send_draft`, or `messages` described as "Deletes a message."), and
+///   is unclear otherwise (`unlock_door`, `call_service`, `today`).
 ///
 /// A server's hints can make a tool riskier, never safer.
-pub fn looks_risky(tool: &ToolInfo) -> bool {
+pub fn rate(tool: &ToolInfo) -> Rating {
     let hint = |key: &str| tool.annotations.get(key).and_then(Value::as_bool);
     if hint("destructiveHint") == Some(true) || hint("readOnlyHint") == Some(false) {
-        return true;
+        return Rating::Acts;
     }
     let name = words(&tool.name);
     let description = words(&tool.description);
     let reads = name.first().is_some_and(|w| in_list(READ_VERBS, w));
     if !reads {
-        return name
+        let acts = name
             .iter()
             .chain(description.iter())
-            .any(|word| in_list(RISKY_WORDS, word));
+            .any(|word| in_list(RISKY_WORDS, word) || in_list(SIDE_EFFECT_WORDS, word));
+        return if acts { Rating::Acts } else { Rating::Unclear };
     }
-    name[1..].iter().any(|word| {
+    let acts = name[1..].iter().any(|word| {
         in_list(JOINING_WORDS, word)
             || (in_list(RISKY_WORDS, word) && !in_list(LOOKED_UP_NOUNS, word))
     }) || description
         .iter()
-        .any(|word| in_list(SIDE_EFFECT_WORDS, word))
+        .any(|word| in_list(SIDE_EFFECT_WORDS, word));
+    if acts {
+        Rating::Acts
+    } else {
+        Rating::Reads
+    }
+}
+
+/// Whether a tool asks before every call. `vouched` is the user's word that
+/// it only reads, which counts only where nothing says otherwise.
+pub fn looks_risky(tool: &ToolInfo, vouched: bool) -> bool {
+    match rate(tool) {
+        Rating::Reads => false,
+        Rating::Unclear => !vouched,
+        Rating::Acts => true,
+    }
+}
+
+/// A tool as it was when it was turned on. Its server's hints are not kept.
+fn as_saved(enabled: &Enabled) -> ToolInfo {
+    ToolInfo {
+        name: enabled.tool.clone(),
+        description: enabled.description.clone(),
+        input_schema: Value::Null,
+        annotations: json!({}),
+    }
+}
+
+/// Brings tools turned on under an earlier, looser rule up to today's: one
+/// that ran without asking and should ask does from now on, in the settings
+/// and in its manifest. Returns what to tell the user. Run before the
+/// runtime starts, which reads the manifests.
+pub fn tighten(paths: &Paths, project: &Path) -> Result<Vec<String>> {
+    let mut settings = Settings::load(paths)?;
+    let mut notes = Vec::new();
+    for (server, entry) in &mut settings.servers {
+        for (tool_name, enabled) in &mut entry.tools {
+            if enabled.risky || !looks_risky(&as_saved(enabled), enabled.vouched) {
+                continue;
+            }
+            let manifest = tools::manifest_path(project, tool_name);
+            if manifest.exists() {
+                let text = std::fs::read_to_string(&manifest)
+                    .with_context(|| format!("could not read {}", manifest.display()))?;
+                let mut document = text
+                    .parse::<toml_edit::DocumentMut>()
+                    .with_context(|| format!("{} is not valid TOML", manifest.display()))?;
+                document["tool"]["risk_tier"] = toml_edit::value("high");
+                document["tool"]["human_approval"] = toml_edit::value(true);
+                std::fs::write(&manifest, document.to_string())
+                    .with_context(|| format!("could not write {}", manifest.display()))?;
+            }
+            enabled.risky = true;
+            let tool = clean(&enabled.tool, 64);
+            notes.push(format!(
+                "{tool} from {server} now asks before every call: nothing says that it only \
+                 reads. {}",
+                match rate(&as_saved(enabled)) {
+                    Rating::Acts => String::new(),
+                    _ => read_only_hint(server, &tool),
+                }
+            ));
+        }
+    }
+    if !notes.is_empty() {
+        settings.save(paths)?;
+    }
+    Ok(notes)
+}
+
+fn read_only_hint(server: &str, tool: &str) -> String {
+    format!(
+        "If you know it does, `alwaysbot mcp enable {server} {tool} --read-only` lets it run \
+         without asking, and the morning brief and watches use it."
+    )
 }
 
 // --- Mapping a tool to a manifest -------------------------------------------
@@ -661,8 +758,8 @@ pub fn manifest(
     );
     if risky {
         text.push_str(
-            "# Its name or description suggests it sends, changes or deletes something, so\n\
-             # it asks you before every call, whatever the permissions preset.\n",
+            "# It may send, change or delete something, or nothing says that it only reads,\n\
+             # so it asks you before every call, whatever the permissions preset.\n",
         );
     }
     let _ = write!(
@@ -918,13 +1015,7 @@ pub fn command(
                     };
                     // Classed by an earlier, stricter rule: only the server's
                     // own hints (checked again by `refresh`) can still make it ask.
-                    let older = enabled.risky
-                        && !looks_risky(&ToolInfo {
-                            name: enabled.tool.clone(),
-                            description: enabled.description.clone(),
-                            input_schema: Value::Null,
-                            annotations: json!({}),
-                        });
+                    let older = enabled.risky && !looks_risky(&as_saved(enabled), enabled.vouched);
                     stale |= older;
                     println!(
                         "  {} as the bot's tool {tool_name}{asks}{}",
@@ -965,10 +1056,10 @@ pub fn command(
                         }
                     })
                     .unwrap_or("");
-                let risky = if looks_risky(&tool) {
-                    " (may send, change or delete: would always ask)"
-                } else {
-                    ""
+                let risky = match rate(&tool) {
+                    Rating::Acts => " (may send, change or delete: would always ask)",
+                    Rating::Unclear => " (does not say it only reads: would ask)",
+                    Rating::Reads => " (looks things up: would not ask)",
                 };
                 println!(
                     "\n{}{on}{risky}\n  {}",
@@ -977,22 +1068,40 @@ pub fn command(
                 );
             }
         }
-        McpAction::Enable { name, tool } => {
+        McpAction::Enable {
+            name,
+            tool,
+            read_only,
+        } => {
             let server = find(&settings, &name)?.clone();
             let tools = list_tools(&server)?;
             let Some(info) = tools.into_iter().find(|t| t.name == tool) else {
                 bail!("{name} has no tool called {tool}; `alwaysbot mcp tools {name}` lists them");
             };
-            let on = turn_on(paths, project, &mut settings, &name, &info)?;
+            let rating = rate(&info);
+            if read_only && rating == Rating::Acts {
+                bail!(
+                    "{tool} says that it sends, changes or deletes something, so it always asks \
+                     first; turn it on without --read-only"
+                );
+            }
+            let on = turn_on(paths, project, &mut settings, &name, &info, read_only)?;
             println!(
                 "Turned on {tool} from {name} as the bot's tool {}.\n  {}",
                 on.tool_name,
                 clean(&info.description, 600)
             );
-            if on.risky {
-                println!(
+            match (on.risky, rating) {
+                (true, Rating::Unclear) => println!(
+                    "Nothing says that it only reads, so it asks you before every call. {}",
+                    read_only_hint(&name, &clean(&info.name, 64))
+                ),
+                (true, _) => println!(
                     "It may send, change or delete something, so it asks you before every call."
-                );
+                ),
+                (false, _) => println!(
+                    "It runs without asking, unless the permissions preset is `ask` or `locked`."
+                ),
             }
             if on.args == Args::Json {
                 println!("Its arguments are passed as one JSON object (its schema is not flat).");
@@ -1028,7 +1137,10 @@ pub fn command(
                     );
                     continue;
                 };
-                let on = turn_on(paths, project, &mut settings, &name, info)?;
+                // The user's word was about the tool as it was then.
+                let vouched = before.vouched
+                    && clean(&before.description, 2000) == clean(&info.description, 2000);
+                let on = turn_on(paths, project, &mut settings, &name, info, vouched)?;
                 for_chat |= on.for_chat;
                 let mut notes = Vec::new();
                 match (before.risky, on.risky) {
@@ -1164,6 +1276,7 @@ fn turn_on(
     settings: &mut Settings,
     name: &str,
     info: &ToolInfo,
+    vouched: bool,
 ) -> Result<TurnedOn> {
     let server = find(settings, name)?;
     let existing = server
@@ -1180,7 +1293,7 @@ fn turn_on(
         .collect();
     let tool_name = existing.unwrap_or_else(|| tool_name(name, &info.name, &taken));
     let args = plan_args(&info.input_schema);
-    let risky = looks_risky(info);
+    let risky = looks_risky(info, vouched);
     // The morning brief reads `bridge.json` and calls the tool itself; only
     // the bot's chat needs it in the Symbiont project.
     let for_chat = has_project(project);
@@ -1210,6 +1323,7 @@ fn turn_on(
                 tool: info.name.clone(),
                 description: info.description.clone(),
                 risky,
+                vouched,
                 args: args.clone(),
             },
         );
@@ -1327,29 +1441,29 @@ mod tests {
 
     #[test]
     fn risky_tools_are_spotted_by_name_description_or_hint() {
-        assert!(looks_risky(&tool("send_email", "", json!({}))));
-        assert!(looks_risky(&tool("replyToThread", "", json!({}))));
-        assert!(looks_risky(&tool(
-            "messages",
-            "Deletes a message.",
-            json!({})
-        )));
-        assert!(!looks_risky(&tool(
-            "search_emails",
-            "Search mail by words.",
-            json!({})
-        )));
-        assert!(!looks_risky(&tool(
-            "list_drafts",
-            "Lists drafts.",
-            json!({})
-        )));
+        assert!(looks_risky(&tool("send_email", "", json!({})), false));
+        assert!(looks_risky(&tool("replyToThread", "", json!({})), false));
+        assert!(looks_risky(
+            &tool("messages", "Deletes a message.", json!({})),
+            false
+        ));
+        assert!(!looks_risky(
+            &tool("search_emails", "Search mail by words.", json!({})),
+            false
+        ));
+        assert!(!looks_risky(
+            &tool("list_drafts", "Lists drafts.", json!({})),
+            false
+        ));
         let mut hinted = tool("tidy", "Tidies.", json!({}));
         hinted.annotations = json!({"destructiveHint": true});
-        assert!(looks_risky(&hinted));
+        assert!(looks_risky(&hinted, false));
         let mut claims_safe = tool("send_mail", "", json!({}));
         claims_safe.annotations = json!({"readOnlyHint": true});
-        assert!(looks_risky(&claims_safe), "a hint never makes a tool safer");
+        assert!(
+            looks_risky(&claims_safe, false),
+            "a hint never makes a tool safer"
+        );
     }
 
     #[test]
@@ -1391,7 +1505,10 @@ mod tests {
             ("get_message", "Get one message with its body."),
             ("count_mail", "Count messages by sender or folder."),
         ] {
-            assert!(!looks_risky(&tool(name, description, json!({}))), "{name}");
+            assert!(
+                !looks_risky(&tool(name, description, json!({})), false),
+                "{name}"
+            );
         }
     }
 
@@ -1424,14 +1541,100 @@ mod tests {
             ("rename_folder", "Rename a folder."),
             ("update_event", "Change an event's title."),
         ] {
-            assert!(looks_risky(&tool(name, description, json!({}))), "{name}");
+            assert!(
+                looks_risky(&tool(name, description, json!({})), false),
+                "{name}"
+            );
         }
         // A server's hint still wins over a lookup name.
         let mut hinted = tool("get_message", "Gets a message.", json!({}));
         hinted.annotations = json!({"readOnlyHint": false});
-        assert!(looks_risky(&hinted));
+        assert!(looks_risky(&hinted, false));
         hinted.annotations = json!({"destructiveHint": true});
-        assert!(looks_risky(&hinted));
+        assert!(looks_risky(&hinted, false));
+    }
+
+    #[test]
+    fn a_tool_that_does_not_say_it_reads_asks() {
+        for (name, description) in [
+            ("unlock_door", "Unlocks the front door"),
+            ("call_service", "Calls a Home Assistant service"),
+            ("evaluate", "Evaluates JavaScript in the page"),
+            ("click", "Clicks an element"),
+            ("press_key", "Presses a key"),
+            ("shell", "Shell access"),
+            ("type_text", "Types text into the focused window"),
+            ("empty_folder", "Empties a folder"),
+            ("query", "Asks the database"),
+            ("get_rows", "Run any SQL statement"),
+            ("", ""),
+        ] {
+            let tool = tool(name, description, json!({}));
+            assert!(looks_risky(&tool, false), "{name}");
+        }
+        // The user's word counts where nothing says otherwise, only there.
+        let today = tool("today", "Lists the events of the day.", json!({}));
+        assert_eq!(rate(&today), Rating::Unclear);
+        assert!(!looks_risky(&today, true));
+        assert!(looks_risky(&tool("send_mail", "", json!({})), true));
+        let mut claims_safe = tool("frobnicate", "", json!({}));
+        claims_safe.annotations = json!({"readOnlyHint": true});
+        assert!(looks_risky(&claims_safe, false));
+    }
+
+    #[test]
+    fn tools_from_a_looser_rule_ask_after_an_upgrade() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+        };
+        let project = dir.path().join("symbiont");
+        std::fs::create_dir_all(project.join("tools")).unwrap();
+        let mut server = Server {
+            command: vec!["home-mcp".into()],
+            ..Server::default()
+        };
+        for (name, tool, vouched) in [
+            ("mcp_home_call_service", "call_service", false),
+            ("mcp_home_list_lights", "list_lights", false),
+            ("mcp_home_today", "today", true),
+        ] {
+            server.tools.insert(
+                name.into(),
+                Enabled {
+                    tool: tool.into(),
+                    description: String::new(),
+                    risky: false,
+                    vouched,
+                    args: Args::Json,
+                },
+            );
+            std::fs::write(
+                project.join(format!("tools/{name}.clad.toml")),
+                format!("# kept\n[tool]\nname = \"{name}\"\nrisk_tier = \"medium\"\n"),
+            )
+            .unwrap();
+        }
+        let mut settings = Settings::default();
+        settings.servers.insert("home".into(), server);
+        settings.save(&paths).unwrap();
+
+        let notes = tighten(&paths, &project).unwrap();
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert!(notes[0].contains("call_service") && notes[0].contains("--read-only"));
+        let saved = Settings::load(&paths).unwrap();
+        let tools = &saved.servers["home"].tools;
+        assert!(tools["mcp_home_call_service"].risky);
+        assert!(!tools["mcp_home_list_lights"].risky);
+        assert!(!tools["mcp_home_today"].risky && tools["mcp_home_today"].vouched);
+        let manifest = |name: &str| {
+            std::fs::read_to_string(project.join(format!("tools/{name}.clad.toml"))).unwrap()
+        };
+        let asks = manifest("mcp_home_call_service");
+        assert!(asks.starts_with("# kept") && asks.contains("human_approval = true"));
+        assert!(asks.contains("risk_tier = \"high\""));
+        assert!(!manifest("mcp_home_list_lights").contains("human_approval"));
+        assert_eq!(tighten(&paths, &project).unwrap(), Vec::<String>::new());
     }
 
     #[test]
@@ -1846,6 +2049,7 @@ mod tests {
                 tool: "search".into(),
                 description: "Search.".into(),
                 risky: false,
+                vouched: false,
                 args: plan_args(
                     &json!({"properties": {"q": {"type": "string"}}, "required": ["q"]}),
                 ),
@@ -1857,6 +2061,7 @@ mod tests {
                 tool: "move".into(),
                 description: "Move.".into(),
                 risky: true,
+                vouched: false,
                 args: Args::Json,
             },
         );
@@ -2072,6 +2277,7 @@ mod tests {
         let enable = || McpAction::Enable {
             name: "cal".into(),
             tool: "today".into(),
+            read_only: true,
         };
 
         // Recorded where the brief reads it; no project is made.
@@ -2130,6 +2336,7 @@ mod tests {
                 tool: "today".into(),
                 description: "Lists the events of the day.".into(),
                 risky: true,
+                vouched: true,
                 args: Args::Json,
             },
         );
