@@ -35,9 +35,8 @@ pub fn load(paths: &Paths, folder: &Path) -> Option<KeptSession> {
 }
 
 pub fn save(paths: &Paths, kept: &KeptSession) -> std::io::Result<()> {
-    std::fs::create_dir_all(&paths.home)?;
     let text = serde_json::to_string_pretty(kept).map_err(std::io::Error::other)?;
-    std::fs::write(file(paths), text + "\n")
+    crate::private::write(&file(paths), text + "\n")
 }
 
 /// Lets go of the kept conversation, so the next message starts a new one

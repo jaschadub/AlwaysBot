@@ -549,11 +549,11 @@ impl BriefState {
     }
 
     pub fn save(&self, home: &Path) -> std::io::Result<()> {
-        std::fs::create_dir_all(home)?;
+        crate::private::create_folder(home)?;
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         let path = Self::path(home);
         let partial = path.with_extension("json.partial");
-        std::fs::write(&partial, text)?;
+        crate::private::write(&partial, text)?;
         std::fs::rename(&partial, path)
     }
 }
