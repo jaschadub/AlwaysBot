@@ -101,11 +101,12 @@ fn default_threads() -> i32 {
 const ENCODER_FRAMES_PER_SECOND: f32 = 50.0;
 
 /// The encoder window for `samples`: their length plus a margin, rounded
-/// up to whole seconds, and never under 3 seconds, which short words
-/// need to be recognized reliably. 0 means the full 30 seconds.
+/// up to whole seconds. With only three seconds of context, base.en can
+/// drop the end of a short request or repeat it. Keep at least five
+/// seconds even for a wake phrase. 0 means the full 30 seconds.
 pub fn audio_context(samples: usize) -> i32 {
     let seconds = samples as f32 / SAMPLE_RATE as f32;
-    let fitted = ((seconds + 1.0).ceil().max(3.0) * ENCODER_FRAMES_PER_SECOND) as i32;
+    let fitted = ((seconds + 1.0).ceil().max(5.0) * ENCODER_FRAMES_PER_SECOND) as i32;
     if fitted >= 1500 {
         0
     } else {
@@ -348,9 +349,10 @@ mod tests {
     #[test]
     fn the_encoder_window_fits_the_recording() {
         let second = SAMPLE_RATE as usize;
-        // Short requests get three seconds.
-        assert_eq!(audio_context(second / 2), 150);
-        assert_eq!(audio_context(2 * second), 150);
+        // The wake word and short questions get five seconds.
+        assert_eq!(audio_context(second / 2), 250);
+        assert_eq!(audio_context(2 * second), 250);
+        assert_eq!(audio_context(4 * second), 250);
         // Longer ones their length plus a second, in whole seconds.
         assert_eq!(audio_context(4 * second + 100), 300);
         // Near 30 seconds, the full window.
