@@ -569,7 +569,9 @@ fn change_look(app: &AppHandle, change: impl FnOnce(&mut theme::LookState)) {
     };
     tray_icon(app, look.theme);
     for window in app.webview_windows().values() {
-        let _ = window.set_theme(Some(look.theme.frame()));
+        if !theme::follows_system(window.label()) {
+            let _ = window.set_theme(Some(look.theme.frame()));
+        }
     }
     let _ = app.emit("look", look);
 }

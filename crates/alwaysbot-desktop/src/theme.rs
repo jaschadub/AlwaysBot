@@ -39,6 +39,13 @@ impl Theme {
     }
 }
 
+/// On Windows, forcing a theme makes the window stop receiving system
+/// appearance changes. Keep the undecorated face as the system observer,
+/// even while a manual preference overrides the colors drawn by its page.
+pub fn follows_system(label: &str) -> bool {
+    cfg!(windows) && label == "main"
+}
+
 /// What a desktop's settings say. `color_scheme` is the newer, explicit
 /// choice ("prefer-dark", "prefer-light" or "default"); otherwise a GTK
 /// theme named for darkness counts. Values the user never set are `None`.
@@ -209,6 +216,14 @@ fn from_system(theme: Option<tauri::Theme>) -> Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_theme_observer_is_never_pinned_to_a_frame_color() {
+        assert!(follows_system("main"));
+        assert!(!follows_system("settings"));
+        assert!(!follows_system("setup"));
+    }
 
     #[test]
     fn the_explicit_choice_wins() {
