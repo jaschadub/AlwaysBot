@@ -1,7 +1,9 @@
 //! A brain that drives a coding agent through its command line.
 //!
 //! The agent runs once per request in non-interactive mode and its standard
-//! output is the reply. Arguments are passed directly to the program, never
+//! output is the reply. Claude Code and Codex read the prompt on standard
+//! input, so it does not show in the list of running programs; the others
+//! get it as an argument. Arguments are passed directly to the program, never
 //! through a shell. The chosen model goes to the agent as `--model <name>`,
 //! which Claude Code, Codex, Cursor and opencode all understand.
 //!
@@ -22,7 +24,7 @@
 //! (`--fork-session`) that is not saved, and the kept conversation is left
 //! alone.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -32,7 +34,7 @@ use alwaysbot_core::config::{CliAgentConfig, SESSION_FOLDER};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -145,7 +147,7 @@ impl CliAgentBrain {
 
     /// The arguments for a fresh run, with the history folded into the
     /// prompt.
-    fn arguments(&self, request: &BrainRequest) -> Vec<String> {
+    fn arguments(&self, request: &BrainRequest) -> Filled {
         fill(self.command_with_model(), request, request.folded_prompt())
     }
 
@@ -153,7 +155,7 @@ impl CliAgentBrain {
     /// that already holds the earlier messages gets only the new one. The
     /// instructions are sent fresh every time (`--system-prompt-snapshot
     /// off`), so what the bot learns reaches the conversation too.
-    fn session_arguments(&self, request: &BrainRequest, plan: &Plan, extras: bool) -> Vec<String> {
+    fn session_arguments(&self, request: &BrainRequest, plan: &Plan, extras: bool) -> Filled {
         let mut command = self.command_with_model();
         let (prompt, options) = match plan {
             Plan::Start(id) => {
@@ -275,11 +277,42 @@ impl CliAgentBrain {
         }
     }
 
-    async fn run(
+    async fn run(&self, filled: Filled, sink: &UnboundedSender<String>) -> Result<String, Failure> {
+        let inline = filled
+            .system_file
+            .is_some()
+            .then(|| filled.clone().inline());
+        match (self.run_once(filled, sink).await, inline) {
+            // A Claude Code from before the option.
+            (Err(Failure::Brain(e)), Some(inline)) if no_system_file(&e) => {
+                self.run_once(inline, sink).await
+            }
+            (done, _) => done,
+        }
+    }
+
+    async fn run_once(
         &self,
-        arguments: Vec<String>,
+        filled: Filled,
         sink: &UnboundedSender<String>,
     ) -> Result<String, Failure> {
+        // Kept until the agent is done, then deleted.
+        let system_file = filled
+            .system_file
+            .as_deref()
+            .map(PrivateFile::new)
+            .transpose()
+            .map_err(|e| {
+                BrainError::failed(&self.name, format!("could not write its instructions: {e}"))
+            })?;
+        let mut arguments = filled.arguments;
+        if let Some(file) = &system_file {
+            for argument in &mut arguments {
+                if argument == SYSTEM_FILE {
+                    *argument = file.0.display().to_string();
+                }
+            }
+        }
         let (program, rest) = arguments
             .split_first()
             .ok_or_else(|| BrainError::failed(&self.name, "the command is empty"))?;
@@ -308,7 +341,11 @@ impl CliAgentBrain {
         }
         let mut child = command
             .args(rest)
-            .stdin(Stdio::null())
+            .stdin(if filled.stdin.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
@@ -321,6 +358,14 @@ impl CliAgentBrain {
                 }
             })?;
 
+        if let (Some(text), Some(mut stdin)) = (filled.stdin, child.stdin.take()) {
+            // On its own, since the agent may write before it read it all.
+            // One that stops early says why itself.
+            tokio::spawn(async move {
+                let _ = stdin.write_all(text.as_bytes()).await;
+                let _ = stdin.shutdown().await;
+            });
+        }
         let stdout = child.stdout.take().expect("stdout is piped");
         let mut stderr = child.stderr.take().expect("stderr is piped");
         let errors = tokio::spawn(async move {
@@ -490,23 +535,125 @@ impl Failure {
     }
 }
 
+/// Stands in the arguments where the path of the file with the
+/// instructions goes.
+const SYSTEM_FILE: &str = "{system-file}";
+
+/// A command ready to run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Filled {
+    arguments: Vec<String>,
+    /// What the agent reads on standard input.
+    stdin: Option<String>,
+    /// The instructions, when they go in a file named at [`SYSTEM_FILE`].
+    system_file: Option<String>,
+}
+
+impl Filled {
+    /// The same with the instructions in the arguments.
+    fn inline(mut self) -> Self {
+        if let Some(system) = self.system_file.take() {
+            for at in 0..self.arguments.len() {
+                if self.arguments[at] == SYSTEM_FILE {
+                    self.arguments[at] = system.clone();
+                    if let Some(option) = at.checked_sub(1).and_then(|i| self.arguments.get_mut(i))
+                    {
+                        *option = option.trim_end_matches("-file").to_string();
+                    }
+                }
+            }
+        }
+        self
+    }
+}
+
+/// A file only the user can read, deleted when dropped.
+struct PrivateFile(PathBuf);
+
+impl PrivateFile {
+    fn new(text: &str) -> std::io::Result<Self> {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("alwaysbot-{}.txt", uuid::Uuid::new_v4()));
+        let mut open = std::fs::OpenOptions::new();
+        // Never a file or a link that is already there.
+        open.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            open.mode(0o600);
+        }
+        let mut file = open.open(&path)?;
+        let kept = Self(path);
+        file.write_all(text.as_bytes())?;
+        Ok(kept)
+    }
+}
+
+impl Drop for PrivateFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
 /// Fills the `{prompt}` and `{system}` placeholders of `command`. Without a
 /// `{system}` placeholder the instructions go in front of the prompt.
-fn fill(command: Vec<String>, request: &BrainRequest, prompt: String) -> Vec<String> {
+///
+/// Other users of the computer can read a program's arguments, so Claude
+/// Code and Codex get the prompt on standard input, and Claude Code its
+/// instructions in a file. The other agents have the text as an argument.
+fn fill(command: Vec<String>, request: &BrainRequest, prompt: String) -> Filled {
     let has_system_slot = command.iter().any(|arg| arg.contains("{system}"));
     let prompt = if has_system_slot {
         prompt
     } else {
         format!("{}\n\n{}", request.system, prompt)
     };
-    command
-        .into_iter()
-        .map(|arg| match arg.as_str() {
-            "{prompt}" => prompt.clone(),
-            "{system}" => request.system.clone(),
-            _ => arg,
-        })
-        .collect()
+    let program = command
+        .first()
+        .and_then(|program| Path::new(program).file_stem())
+        .map(|stem| stem.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    let claude = program == "claude" && command.iter().any(|arg| arg == "-p" || arg == "--print");
+    let codex = program == "codex" && command.get(1).is_some_and(|arg| arg == "exec");
+    let one_prompt = command.iter().filter(|arg| *arg == "{prompt}").count() == 1;
+
+    let mut filled = Filled {
+        arguments: Vec::new(),
+        stdin: None,
+        system_file: None,
+    };
+    for arg in command {
+        match arg.as_str() {
+            "{prompt}" if claude && one_prompt => filled.stdin = Some(prompt.clone()),
+            "{prompt}" if codex && one_prompt => {
+                filled.arguments.push("-".to_string());
+                filled.stdin = Some(prompt.clone());
+            }
+            "{prompt}" => filled.arguments.push(prompt.clone()),
+            "{system}" => {
+                let option = filled.arguments.last_mut().filter(|option| {
+                    claude
+                        && ["--system-prompt", "--append-system-prompt"].contains(&option.as_str())
+                });
+                if let Some(option) = option {
+                    option.push_str("-file");
+                    filled.system_file = Some(request.system.clone());
+                    filled.arguments.push(SYSTEM_FILE.to_string());
+                } else {
+                    filled.arguments.push(request.system.clone());
+                }
+            }
+            _ => filled.arguments.push(arg),
+        }
+    }
+    filled
+}
+
+/// Whether the agent does not know the options that name a file with the
+/// instructions, as an older Claude Code.
+fn no_system_file(error: &BrainError) -> bool {
+    let text = error.to_string();
+    text.contains("unknown option") && text.contains("system-prompt-file")
 }
 
 /// Whether the agent refused an option it does not know, as an older
@@ -559,8 +706,9 @@ mod tests {
 
     #[test]
     fn fills_both_placeholders() {
-        let args =
-            brain(&["agent", "-p", "{prompt}", "--system", "{system}"]).arguments(&request());
+        let args = brain(&["agent", "-p", "{prompt}", "--system", "{system}"])
+            .arguments(&request())
+            .arguments;
         assert_eq!(
             args,
             [
@@ -576,13 +724,18 @@ mod tests {
     #[test]
     fn the_model_goes_after_the_command() {
         let args = brain_with_model(&["claude", "-p", "{prompt}"], "haiku").arguments(&request());
-        assert_eq!(&args[3..], ["--model", "haiku"]);
-        assert_eq!(args[2], "be brief\n\nsay $(whoami); echo hi");
+        assert_eq!(&args.arguments[2..], ["--model", "haiku"]);
+        assert_eq!(
+            args.stdin.as_deref(),
+            Some("be brief\n\nsay $(whoami); echo hi")
+        );
     }
 
     #[test]
     fn no_model_leaves_the_command_alone() {
-        let args = brain(&["codex", "exec", "{prompt}"]).arguments(&request());
+        let args = brain(&["codex", "exec", "{prompt}"])
+            .arguments(&request())
+            .arguments;
         assert_eq!(args.len(), 3);
         assert!(!args.iter().any(|arg| arg == "--model"));
     }
@@ -590,13 +743,85 @@ mod tests {
     #[test]
     fn a_model_placeholder_takes_the_model() {
         let command = ["agent", "-m", "{model}", "{prompt}"];
-        let args = brain_with_model(&command, "fast-one").arguments(&request());
+        let args = brain_with_model(&command, "fast-one")
+            .arguments(&request())
+            .arguments;
         assert_eq!(&args[..3], ["agent", "-m", "fast-one"]);
         assert_eq!(args.len(), 4);
 
-        let args = brain(&command).arguments(&request());
+        let args = brain(&command).arguments(&request()).arguments;
         assert_eq!(args[0], "agent");
         assert_eq!(args.len(), 2, "the placeholder and its option are dropped");
+    }
+
+    #[test]
+    fn claude_code_and_codex_get_the_words_off_the_command_line() {
+        let config = alwaysbot_core::config::BrainConfig::default();
+        let filled = |agent: &CliAgentConfig| {
+            CliAgentBrain::new("agent", agent, "", Duration::from_secs(5)).arguments(&request())
+        };
+        let claude = filled(&config.claude_code);
+        assert_eq!(
+            &claude.arguments[..4],
+            ["claude", "-p", "--system-prompt-file", SYSTEM_FILE]
+        );
+        assert_eq!(claude.stdin.as_deref(), Some("say $(whoami); echo hi"));
+        assert_eq!(claude.system_file.as_deref(), Some("be brief"));
+        let inline = claude.inline();
+        assert_eq!(
+            &inline.arguments[1..4],
+            ["-p", "--system-prompt", "be brief"]
+        );
+        assert_eq!(inline.system_file, None);
+
+        let codex = filled(&config.codex);
+        assert_eq!(
+            codex.arguments,
+            ["codex", "exec", "--skip-git-repo-check", "-"]
+        );
+        assert_eq!(
+            codex.stdin.as_deref(),
+            Some("be brief\n\nsay $(whoami); echo hi")
+        );
+        assert_eq!(filled(&config.cursor).stdin, None);
+    }
+
+    /// A stand-in program called `claude` that shows what it was given.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn the_instructions_go_in_a_private_file_that_is_gone_after() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claude");
+        let script = |old: bool| {
+            let refuse = if old {
+                "case \"$2\" in *-file) echo \"error: unknown option '$2'\" >&2; exit 1;; esac\n"
+            } else {
+                ""
+            };
+            let show = if old {
+                "echo \"$3\""
+            } else {
+                "ls -l \"$3\" | cut -c1-10; echo \"$3\"; cat \"$3\"; echo"
+            };
+            std::fs::write(&path, format!("#!/bin/sh\n{refuse}{show}\ncat\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let program = path.display().to_string();
+        let brain = brain(&[&program, "-p", "{prompt}", "--system-prompt", "{system}"]);
+        let (tx, _rx) = unbounded_channel();
+
+        script(false);
+        let reply = brain.reply(&request(), &tx).await.unwrap();
+        let lines: Vec<&str> = reply.lines().collect();
+        assert_eq!(lines[0], "-rw-------");
+        assert!(!Path::new(lines[1]).exists(), "{reply}");
+        assert_eq!(&lines[2..], ["be brief", "say $(whoami); echo hi"]);
+
+        // One from before the option gets them as an argument.
+        script(true);
+        let reply = brain.reply(&request(), &tx).await.unwrap();
+        assert_eq!(reply, "be brief\nsay $(whoami); echo hi");
     }
 
     #[test]
@@ -609,14 +834,16 @@ mod tests {
             config.model(kind),
             Duration::from_secs(5),
         );
-        let args = agent.arguments(&request());
+        let args = agent.arguments(&request()).arguments;
         assert_eq!(args[0], "claude");
         assert_eq!(&args[args.len() - 2..], ["--model", "haiku"]);
     }
 
     #[test]
     fn prepends_instructions_without_a_system_slot() {
-        let args = brain(&["agent", "{prompt}"]).arguments(&request());
+        let args = brain(&["agent", "{prompt}"])
+            .arguments(&request())
+            .arguments;
         assert_eq!(args[1], "be brief\n\nsay $(whoami); echo hi");
     }
 
@@ -680,6 +907,7 @@ mod tests {
         let opencode = |model: &str| {
             CliAgentBrain::new("opencode", &config.opencode, model, Duration::from_secs(5))
                 .arguments(&request())
+                .arguments
         };
         let args = opencode("ollama/qwen3:8b");
         assert_eq!(
