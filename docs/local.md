@@ -5,6 +5,21 @@ understanding you, thinking, answering out loud, remembering and looking
 things up in your notes. Cloud services are options you can add, and none
 of them is used unless you choose it.
 
+## Optional current weather in Direct chat
+
+Set `chat_weather = true` under `[brief]` in `config.toml` and restart
+AlwaysBot. This is off by default and independent of scheduled briefs.
+Ask “What is the weather in London?” or “What is the weather?” followed
+by a city and US state code such as “Pasadena, CA”. Use a comma before
+state codes that are also words, such as “Portland, OR”. The follow-up
+needs chat history and must be the next message in the same session
+within five minutes.
+
+AlwaysBot sends the place to Open-Meteo for geocoding and the coordinates
+for current conditions. The lookup skips private chat, attachments and
+messages restricted to the chosen brain. It leaves general web search off
+if you have it off.
+
 ## What runs where
 
 | Part | Runs | Cloud option |

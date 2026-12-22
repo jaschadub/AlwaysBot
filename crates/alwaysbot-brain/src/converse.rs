@@ -19,6 +19,8 @@ use tokio::sync::mpsc::unbounded_channel;
 
 use crate::{Brain, BrainError, BrainRequest, Origin};
 
+mod weather;
+
 /// How many titles of recently changed notes the brain is shown.
 const RECENT_NOTES_IN_PROMPT: usize = 5;
 
@@ -267,7 +269,22 @@ pub async fn take_turn_full(
         .easter_eggs
         .then(|| local_reply(user_text, &eggs))
         .flatten();
-    if let Some(reply) = egg {
+    let weather = if !private
+        && !extras.only_this_brain
+        && user_text == stored_as
+        && extras.images.is_empty()
+        && sheet.is_none()
+    {
+        weather::answer(config, memory, session, user_text).await?
+    } else {
+        None
+    };
+    if let Some(text) = weather {
+        // A place name returned by the service is plain text, never markup.
+        let event = ReplyEvent::Sentence(text);
+        on_event(&event);
+        events.push(event);
+    } else if let Some(reply) = egg {
         // The bot answers this one itself; no brain is asked.
         for event in parser.push(&reply) {
             on_event(&event);
