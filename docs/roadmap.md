@@ -16,12 +16,75 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it comes with 0.4.0-rc.1. What is left is trying it end
+Every step of it comes with 0.4.0-rc.2. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
+
+## New in 0.4.0-rc.2
+
+These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
+
+**Asking first and staying safe**
+
+- The question before a tool runs shows the whole call, a yes has to be a
+  clear one, and a spoken "always" allows only that call
+  ([Permissions](permissions.md)).
+- An "always" ends when the tool changes, and a program's tool asks unless
+  it clearly only looks things up ([Tools](tools.md)).
+- Restoring a backup says first what it changes about what AlwaysBot may
+  run or reach ([Backup](backup.md)).
+
+**Everyday jobs**
+
+- [Watches](watches.md): "alert me when mail arrives from Dana" and
+  "remind me 10 minutes before my meetings".
+- "What's my next meeting?" answered in chat from
+  [your calendar](brief.md#asking-about-your-calendar), and step-by-step
+  help for finding a calendar's private link.
+- "Next song" and "pause the music" by voice or typing, with any brain.
+- Web searches when you ask for the web, and a button on the Info Sheet
+  that opens the page an answer came from.
+
+**Memory**
+
+- Facts [looked up by what you say](memory.md#which-facts-go-with-each-message),
+  with the ones you pin always there, a search of
+  [earlier conversations](memory.md#earlier-conversations), and
+  [tidy-ups](memory.md#tidying-memory) that ask before they change
+  anything.
+
+**Voice**
+
+- A more reliable wake word that follows a renamed bot, and **Try the wake
+  word** in Settings.
+- Talk that [isn't for the bot](voice.md#talk-that-isnt-for-the-bot) is
+  left alone, and made-up words stay out of the chat.
+- The bot says when its voice stops working and brings it back by itself.
+
+**Brains**
+
+- [opencode](brains.md#opencode) as a coding agent, and
+  [one Claude Code conversation](brains.md#keeping-one-claude-code-conversation)
+  you can resume.
+- Symbiont 3.0.1, with a key of AlwaysBot's own
+  ([Symbiont](brains.md#symbiont)).
+
+**The pet and the chat**
+
+- Characters can bring props and little scenes, and pick the look of the
+  Info Sheet ([Characters](pet-mode.md#characters)).
+- The time under every chat line, and one
+  [time format](configuration.md#time-format) everywhere.
+- The pet shows at start on Wayland, and start at login works on Hyprland
+  and Sway.
+
+**Windows**
+
+- An experimental build for Windows 11, made by CI but not part of
+  releases yet ([Windows notes](windows.md)).
 
 ## New in 0.4.0-rc.1
 
-These come with 0.4.0-rc.1, on top of 0.4.0-beta.3 below.
+These came with 0.4.0-rc.1, on top of 0.4.0-beta.3 below.
 
 **Installing**
 

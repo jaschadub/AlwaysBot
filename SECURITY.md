@@ -25,7 +25,7 @@ releases are not patched.
 
 | Version | Supported |
 |---|---|
-| Latest release (0.4.0-rc.1) | Yes |
+| Latest release (0.4.0-rc.2) | Yes |
 | `main` | Yes |
 | Anything older | No, please update |
 

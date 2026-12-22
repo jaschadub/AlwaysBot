@@ -39,4 +39,4 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Troubleshooting](troubleshooting.md) | When it is silent, slow, deaf or stays in its window |
 | [Development](development.md) | Building, checking and the crates |
 | [Contributing](contributing.md) | Bug reports, pull requests, sending in a character |
-| [Roadmap](roadmap.md) | What is new in 0.4.0-rc.1, and what is planned |
+| [Roadmap](roadmap.md) | What is new in 0.4.0-rc.2, and what is planned |
