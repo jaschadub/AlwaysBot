@@ -1085,7 +1085,15 @@ pub fn command(
                      first; turn it on without --read-only"
                 );
             }
-            let on = turn_on(paths, project, &mut settings, &name, &info, read_only)?;
+            let on = turn_on(
+                paths,
+                project,
+                &mut settings,
+                &name,
+                &info,
+                read_only,
+                false,
+            )?;
             println!(
                 "Turned on {tool} from {name} as the bot's tool {}.\n  {}",
                 on.tool_name,
@@ -1140,7 +1148,15 @@ pub fn command(
                 // The user's word was about the tool as it was then.
                 let vouched = before.vouched
                     && clean(&before.description, 2000) == clean(&info.description, 2000);
-                let on = turn_on(paths, project, &mut settings, &name, info, vouched)?;
+                let on = turn_on(
+                    paths,
+                    project,
+                    &mut settings,
+                    &name,
+                    info,
+                    vouched,
+                    before.risky,
+                )?;
                 for_chat |= on.for_chat;
                 let mut notes = Vec::new();
                 match (before.risky, on.risky) {
@@ -1277,6 +1293,7 @@ fn turn_on(
     name: &str,
     info: &ToolInfo,
     vouched: bool,
+    asked: bool,
 ) -> Result<TurnedOn> {
     let server = find(settings, name)?;
     let existing = server
@@ -1293,7 +1310,9 @@ fn turn_on(
         .collect();
     let tool_name = existing.unwrap_or_else(|| tool_name(name, &info.name, &taken));
     let args = plan_args(&info.input_schema);
-    let risky = looks_risky(info, vouched);
+    // What the program says about itself can make a tool ask, never stop
+    // one that asks: that takes the user.
+    let risky = looks_risky(info, vouched) || (asked && !vouched);
     // The morning brief reads `bridge.json` and calls the tool itself; only
     // the bot's chat needs it in the Symbiont project.
     let for_chat = has_project(project);
@@ -2340,6 +2359,20 @@ mod tests {
                 args: Args::Json,
             },
         );
+        // The same without the user's word: it keeps asking.
+        let mut unsure = server.clone();
+        unsure.tools.get_mut("mcp_cal_today").unwrap().vouched = false;
+        settings.servers.insert("cal".into(), unsure);
+        settings.save(&paths).unwrap();
+        command(
+            &paths,
+            &project,
+            &[],
+            McpAction::Refresh { name: "cal".into() },
+        )
+        .unwrap();
+        assert!(Settings::load(&paths).unwrap().servers["cal"].tools["mcp_cal_today"].risky);
+
         settings.servers.insert("cal".into(), server);
         settings.save(&paths).unwrap();
 
