@@ -1881,6 +1881,7 @@ fn tools_command(paths: &Paths, config: &Config, action: ToolsAction) -> Result<
         }
         ToolsAction::Remove { name } => {
             if tools::remove(&dir, &name)? {
+                alwaysbot_core::approval::forget_tool(paths, &name)?;
                 println!("Removed the tool {name}. {RESTART}");
             } else {
                 bail!("there is no tool called {name}; `alwaysbot tools list` shows them");

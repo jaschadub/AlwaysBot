@@ -9,7 +9,7 @@
 //! to say "yes" to itself.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -444,23 +444,94 @@ pub struct Standing {
     /// you". Answers kept before this was recorded have none.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub since: BTreeMap<String, String>,
+    /// What each tool was when the user said always: a checksum of its
+    /// manifest and of the program behind it. Tools without a manifest have
+    /// none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks: BTreeMap<String, String>,
+    /// AlwaysBot's folder, where the file was read from.
+    #[serde(skip)]
+    home: Option<PathBuf>,
+}
+
+/// A checksum of what `tool` is right now: its manifest in the Symbiont
+/// project and, for a tool of a local program, how that program is started
+/// or reached. `None` for a tool that has neither, such as looking at the
+/// clipboard.
+fn mark(home: &Path, tool: &str) -> Option<String> {
+    let name_ok = !tool.is_empty()
+        && tool
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if !name_ok {
+        return None;
+    }
+    let manifest = home
+        .join("symbiont")
+        .join("tools")
+        .join(format!("{tool}.clad.toml"));
+    let manifest = std::fs::read(manifest).ok();
+    let program = std::fs::read_to_string(home.join("bridge.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|bridge| {
+            let servers = bridge.get("mcp")?.as_object()?;
+            let server = servers
+                .values()
+                .find(|server| server["tools"].get(tool).is_some())?;
+            Some(format!(
+                "{}\n{}\n{}",
+                server["command"], server["url"], server["tools"][tool]["tool"]
+            ))
+        });
+    if manifest.is_none() && program.is_none() {
+        return None;
+    }
+    let mut all = manifest.unwrap_or_default();
+    all.push(0);
+    all.extend(program.unwrap_or_default().into_bytes());
+    Some(crate::store::sha256(&all))
+}
+
+/// Forgets the standing answer for a tool that was turned off, so one with
+/// the same name added later asks again.
+pub fn forget_tool(paths: &crate::paths::Paths, tool: &str) -> std::io::Result<()> {
+    let path = paths.standing_answers();
+    let mut standing = Standing::load(&path);
+    if standing.forget(tool) {
+        standing.save(&path)?;
+    }
+    Ok(())
 }
 
 impl Standing {
     /// Reads the file; a missing or unreadable file stands for nothing.
+    /// An "always" for a tool that is not the same any more is left out, so
+    /// the tool asks again. A "never" always stands.
     pub fn load(path: &Path) -> Standing {
-        std::fs::read_to_string(path)
+        let mut standing: Standing = std::fs::read_to_string(path)
             .ok()
             .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let home = path.parent().unwrap_or(Path::new("")).to_path_buf();
+        let changed: Vec<String> = standing
+            .tools
+            .iter()
+            .filter(|(tool, allow)| {
+                **allow && mark(&home, tool) != standing.marks.get(*tool).cloned()
+            })
+            .map(|(tool, _)| tool.clone())
+            .collect();
+        for tool in changed {
+            standing.forget(&tool);
+        }
+        standing.home = Some(home);
+        standing
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
-        std::fs::write(path, text + "\n")
+        crate::private::write(path, text + "\n")
     }
 
     /// The standing answer for `tool`: `Some(true)` always, `Some(false)`
@@ -473,11 +544,16 @@ impl Standing {
         self.tools.insert(tool.to_string(), allow);
         self.since
             .insert(tool.to_string(), chrono::Utc::now().to_rfc3339());
+        self.marks.remove(tool);
+        if let Some(mark) = self.home.as_deref().and_then(|home| mark(home, tool)) {
+            self.marks.insert(tool.to_string(), mark);
+        }
     }
 
     /// Asks about `tool` again. Returns whether there was an answer to drop.
     pub fn forget(&mut self, tool: &str) -> bool {
         self.since.remove(tool);
+        self.marks.remove(tool);
         self.tools.remove(tool).is_some()
     }
 }
@@ -559,7 +635,54 @@ mod tests {
         assert!(back.forget("weather"));
         assert!(!back.forget("weather"));
         std::fs::write(&path, "not json").unwrap();
-        assert_eq!(Standing::load(&path), Standing::default());
+        assert!(Standing::load(&path).tools.is_empty());
+    }
+
+    #[test]
+    fn an_always_holds_only_while_the_tool_stays_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standing-answers.json");
+        let tools = dir.path().join("symbiont").join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        let manifest = tools.join("mcp_cal_today.clad.toml");
+        let bridge = dir.path().join("bridge.json");
+        let program = |command: &str| {
+            let text = format!(
+                r#"{{"mcp":{{"cal":{{"command":["{command}"],"tools":{{"mcp_cal_today":{{"tool":"today"}}}}}}}}}}"#
+            );
+            std::fs::write(&bridge, text).unwrap();
+        };
+        let answer = |allow: bool| {
+            let mut standing = Standing::load(&path);
+            standing.set("mcp_cal_today", allow);
+            standing.save(&path).unwrap();
+        };
+        let now = || Standing::load(&path).get("mcp_cal_today");
+        std::fs::write(&manifest, "one").unwrap();
+        program("cal");
+        answer(true);
+        assert_eq!(now(), Some(true));
+        std::fs::write(&manifest, "two").unwrap();
+        assert_eq!(now(), None);
+        std::fs::write(&manifest, "one").unwrap();
+        program("other");
+        assert_eq!(now(), None);
+        program("cal");
+        assert_eq!(now(), Some(true));
+        std::fs::remove_file(&manifest).unwrap();
+        assert_eq!(now(), None);
+        answer(false);
+        std::fs::write(&manifest, "two").unwrap();
+        assert_eq!(now(), Some(false));
+        // Written before tools had marks: asked once more.
+        std::fs::write(&path, r#"{"tools":{"mcp_cal_today":true,"clock":true}}"#).unwrap();
+        assert_eq!(now(), None);
+        assert_eq!(Standing::load(&path).get("clock"), Some(true));
+        let paths = crate::paths::Paths {
+            home: dir.path().to_path_buf(),
+        };
+        forget_tool(&paths, "clock").unwrap();
+        assert_eq!(Standing::load(&path).get("clock"), None);
     }
 
     #[test]

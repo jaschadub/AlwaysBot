@@ -1205,6 +1205,7 @@ pub fn command(
                     tools::remove(project, &tool_name)?;
                 }
                 server.tools.remove(&tool_name);
+                alwaysbot_core::approval::forget_tool(paths, &tool_name)?;
                 println!("Turned off {tool_name}.");
             }
             settings.save(paths)?;
@@ -1219,6 +1220,9 @@ pub fn command(
                 for tool_name in server.tools.keys() {
                     tools::remove(project, tool_name)?;
                 }
+            }
+            for tool_name in server.tools.keys() {
+                alwaysbot_core::approval::forget_tool(paths, tool_name)?;
             }
             settings.save(paths)?;
             println!(
