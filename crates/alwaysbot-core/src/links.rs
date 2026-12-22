@@ -245,12 +245,9 @@ impl Links {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
         let text = serde_json::to_string_pretty(self).map_err(std::io::Error::other)?;
         let partial = path.with_extension("json.partial");
-        fs::write(&partial, text)?;
+        crate::private::write(&partial, text)?;
         fs::rename(partial, path)
     }
 
@@ -311,8 +308,15 @@ pub fn evidence_root(configured: Option<&str>, uid: u32) -> PathBuf {
 
 /// The result links of the search answers Symbiont kept under `root` in
 /// the last [`KEEP_SECONDS`]. Older answers are deleted on the way.
-pub fn evidence_links(root: &Path, now: SystemTime) -> Vec<String> {
+///
+/// The default place is in the temporary folder, where anyone on the
+/// computer can make a folder first, so one that belongs to someone else
+/// than `uid`, or that others may write to, counts as empty.
+pub fn evidence_links(root: &Path, uid: Option<u32>, now: SystemTime) -> Vec<String> {
     let mut links = Vec::new();
+    if !own_folder(root, uid) || !own_folder(&root.join(EVIDENCE_FOLDER), uid) {
+        return links;
+    }
     let folder = root.join(EVIDENCE_FOLDER);
     let Ok(entries) = fs::read_dir(&folder) else {
         return links;
@@ -346,6 +350,21 @@ pub fn evidence_links(root: &Path, now: SystemTime) -> Vec<String> {
         }
     }
     links
+}
+
+/// Whether `folder` is a real folder of the user `uid` that not everyone
+/// may write to. Without a `uid` the owner is not looked at.
+#[cfg(unix)]
+fn own_folder(folder: &Path, uid: Option<u32>) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    fs::symlink_metadata(folder).is_ok_and(|meta| {
+        meta.is_dir() && uid.is_none_or(|uid| meta.uid() == uid) && meta.mode() & 0o002 == 0
+    })
+}
+
+#[cfg(not(unix))]
+fn own_folder(folder: &Path, _uid: Option<u32>) -> bool {
+    fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir())
 }
 
 /// Remembers the links in a message the user sent, for the page reader.
@@ -542,14 +561,14 @@ mod tests {
         fs::write(other.join("output"), "not json").unwrap();
         let now = SystemTime::now();
         assert_eq!(
-            evidence_links(root.path(), now),
+            evidence_links(root.path(), None, now),
             ["https://found.example/x"]
         );
         // A day later the answer is too old and is removed.
         let later = now + Duration::from_secs(KEEP_SECONDS + 60);
-        assert!(evidence_links(root.path(), later).is_empty());
+        assert!(evidence_links(root.path(), None, later).is_empty());
         assert!(!call.exists());
-        assert!(evidence_links(&root.path().join("missing"), now).is_empty());
+        assert!(evidence_links(&root.path().join("missing"), None, now).is_empty());
     }
 
     #[test]
@@ -575,5 +594,29 @@ mod tests {
         assert_eq!(evidence_root(Some("/x/y"), 5), PathBuf::from("/x/y"));
         assert!(evidence_root(None, 1000).ends_with("symbiont-evidence-1000"));
         assert!(evidence_root(Some(" "), 7).ends_with("symbiont-evidence-7"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn search_answers_are_read_only_from_the_users_own_folder() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let root = tempfile::tempdir().unwrap();
+        let call = root.path().join(EVIDENCE_FOLDER).join("call");
+        fs::create_dir_all(&call).unwrap();
+        fs::write(
+            call.join("output"),
+            r#"{"results":[{"url":"https://example.com/a"}]}"#,
+        )
+        .unwrap();
+        let mine = fs::metadata(root.path()).unwrap().uid();
+        let now = SystemTime::now();
+        assert_eq!(evidence_links(root.path(), Some(mine), now).len(), 1);
+        assert!(evidence_links(root.path(), Some(mine + 1), now).is_empty());
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(evidence_links(root.path(), Some(mine), now).is_empty());
+        let link = tempfile::tempdir().unwrap();
+        fs::set_permissions(root.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(root.path(), link.path().join("l")).unwrap();
+        assert!(evidence_links(&link.path().join("l"), Some(mine), now).is_empty());
     }
 }
