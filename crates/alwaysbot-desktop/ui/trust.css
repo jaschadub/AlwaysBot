@@ -76,21 +76,64 @@ main {
   translate: -50% 0;
 }
 
-.intro {
-  color: var(--dim);
-  line-height: 1.45;
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 
-.bar {
+/* The row of controls under the tabs. */
+.toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  margin: 8px 0 12px;
+  margin: 12px 0 6px;
 }
 .switch {
   display: flex;
   gap: 2px;
+}
+.toolbar #clear {
+  margin-left: auto;
+}
+.toolbar .count {
+  color: var(--dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+input[type="search"],
+select {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+input[type="search"] {
+  flex: 1 1 auto;
+}
+.pick {
+  flex: 0 1 190px;
+  min-width: 0;
+}
+.pick select {
+  width: 100%;
+}
+
+.summary {
+  margin: 4px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+}
+.footnote {
+  margin: 18px 0 0;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.45;
 }
 
 button {
@@ -111,16 +154,31 @@ button[aria-pressed="true"] {
   color: var(--on-accent);
 }
 button.quiet {
+  border-color: transparent;
   background: transparent;
   color: var(--dim);
+}
+button.quiet:hover {
+  border-color: var(--line);
+  color: var(--text);
 }
 button.danger {
   border-color: var(--bad);
   color: var(--bad);
 }
+button.quiet.danger {
+  border-color: transparent;
+}
+button.quiet.danger:hover {
+  border-color: var(--bad);
+  color: var(--bad);
+}
 button:focus-visible,
 input:focus-visible,
-textarea:focus-visible {
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+.clamp:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -130,7 +188,7 @@ textarea:focus-visible {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin: 0 0 12px;
+  margin: 8px 0 12px;
   padding: 10px 12px;
   border: 1px solid var(--bad);
   border-radius: 10px;
@@ -139,15 +197,9 @@ textarea:focus-visible {
   flex: 1 1 100%;
   margin: 0;
 }
-
-h2.day,
-h2.section {
-  margin: 18px 0 6px;
-  color: var(--dim);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
+.item .confirm {
+  flex: 1 1 100%;
+  margin: 6px 0 0;
 }
 
 ol.entries,
@@ -156,94 +208,254 @@ ul.items {
   padding: 0;
   list-style: none;
 }
-.entry,
-.item {
-  margin: 0 0 6px;
-  padding: 8px 10px;
+
+/* What I did: one dense line per entry, grouped by day. */
+h2.day {
+  position: sticky;
+  top: 45px;
+  z-index: 1;
+  margin: 14px 0 0;
+  padding: 6px 0;
+  background: var(--bg);
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+.entries {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--panel);
+  overflow: hidden;
 }
-.entry p,
-.item p {
-  margin: 0;
-}
-.head {
-  display: flex;
-  gap: 8px;
+.entry {
+  display: grid;
+  grid-template-columns: 58px 1fr;
+  gap: 0 8px;
   align-items: baseline;
+  padding: 7px 10px;
 }
-.time {
-  flex: none;
+.entry + .entry {
+  border-top: 1px solid var(--line);
+}
+.entry .time {
   color: var(--dim);
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
+  text-align: right;
 }
-.kind {
-  flex: none;
-  padding: 0 6px;
-  border-radius: 6px;
+.entry .kind {
+  padding: 0 7px;
+  border-radius: 999px;
   background: var(--field);
   color: var(--dim);
-  font-size: 12px;
+  font-size: 11px;
 }
-.what {
+.entry .body {
+  min-width: 0;
+}
+.entry p {
+  margin: 0;
+}
+.entry .what {
   overflow-wrap: anywhere;
+  line-height: 1.35;
 }
-.target {
-  margin-top: 2px;
-  padding-left: 46px;
-  color: var(--text);
-  overflow-wrap: anywhere;
+.entry .target {
+  margin-left: 6px;
+  color: var(--dim);
 }
-.meta,
-.source {
+.entry .target::before {
+  content: "· ";
+}
+.meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 10px;
-  margin-top: 4px;
-  padding-left: 46px;
+  gap: 2px 10px;
+  margin-top: 2px;
   color: var(--dim);
   font-size: 12px;
-}
-.source {
-  padding-left: 0;
 }
 /* Left this computer: the same amber as the chat's label, never tinted. */
 .reach.left {
   color: var(--left);
   font-weight: 600;
 }
+.summary.has-left {
+  color: var(--text);
+}
 .entry.private .what {
   color: var(--dim);
   font-style: italic;
 }
 
+/* What I know about you. */
+.jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 4px;
+}
+.chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.chip b {
+  color: var(--dim);
+  font-weight: 600;
+}
+.chip-suggested {
+  border-color: var(--accent);
+}
+
+.suggestions {
+  margin: 12px 0 4px;
+  padding: 10px 12px 4px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.suggest-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 4px;
+}
+.suggest-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.suggest-head .actions {
+  flex: none;
+}
+.suggestions .item {
+  padding-left: 0;
+  padding-right: 0;
+}
+
+details.section {
+  margin: 10px 0 0;
+}
+details.section > summary {
+  position: sticky;
+  top: 45px;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 2px;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+details.section > summary::-webkit-details-marker {
+  display: none;
+}
+details.section > summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid var(--dim);
+  border-bottom: 2px solid var(--dim);
+  rotate: -45deg;
+  transition: rotate 0.15s;
+}
+details.section[open] > summary::before {
+  rotate: 45deg;
+}
+summary .count {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 600;
+}
+.hint {
+  margin: 0 0 6px;
+  color: var(--dim);
+  font-size: 12px;
+}
+details.section .items {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 10px;
+  padding: 8px 10px;
+}
+.item + .item {
+  border-top: 1px solid var(--line);
+}
+.item p {
+  margin: 0;
+}
+.item .main {
+  flex: 1 1 260px;
+  min-width: 0;
+}
 .item .text {
   overflow-wrap: anywhere;
   line-height: 1.4;
 }
-.item .text .pin {
-  margin-left: 8px;
-  padding: 1px 7px;
+.clamp:not(.open):not(.short) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  cursor: pointer;
+}
+.clamp.open {
+  cursor: pointer;
+}
+.item .quote {
+  font-style: italic;
+}
+.kind-tag {
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--field);
+  color: var(--text);
+  font-size: 11px;
+}
+.pin {
+  padding: 0 7px;
   border: 1px solid var(--accent);
   border-radius: 999px;
   color: var(--accent);
   font-size: 11px;
-  vertical-align: 1px;
 }
 .item .actions {
   display: flex;
-  gap: 6px;
-  margin-top: 6px;
+  flex: none;
+  gap: 2px;
+  margin-left: auto;
 }
 .item .actions button {
-  padding: 3px 10px;
+  padding: 2px 8px;
   font-size: 12px;
 }
-.item textarea,
-.item input[type="text"] {
+/* Quiet buttons on a row stay faint until the row is pointed at. */
+details.section .item .actions button.quiet {
+  opacity: 0.55;
+}
+details.section .item:hover .actions button.quiet,
+details.section .item:focus-within .actions button.quiet {
+  opacity: 1;
+}
+.item textarea {
   width: 100%;
-  margin-top: 4px;
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -251,6 +463,12 @@ ul.items {
   color: var(--text);
   font: inherit;
   resize: vertical;
+}
+.kept {
+  margin: 4px 2px 0;
+  color: var(--dim);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 
 .empty {
@@ -263,6 +481,7 @@ ul.items {
   position: fixed;
   left: 50%;
   bottom: 12px;
+  z-index: 3;
   max-width: 90%;
   margin: 0;
   padding: 8px 14px;

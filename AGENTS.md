@@ -295,7 +295,11 @@ Check current model listings before changing the default; they move fast.
   items not yet closed by a `Done:` and under two weeks old, and the last
   few topics. Learned lines also become facts, so `parse` drops Learned
   lines that only say nothing was learned, rest on what the user asked or
-  guess (`ABSENCE`, `NOT_LEARNED`). Rows without a label are
+  guess (`ABSENCE`, `NOT_LEARNED`), and Learned or Topic lines claiming a
+  liking unless the user's own messages say one (`backed`). Lessons that say
+  the bot cannot see the clock or has no access to something
+  (`NOT_LESSON`) are dropped and, already stored, never recalled; Topics
+  under `TOPIC_WORDS` words are quick checks and dropped. Rows without a label are
   summaries from older versions and count as recent conversations.
 - The activity log (`alwaysbot-core/src/activity.rs`, `activity.jsonl`):
   anything that acts for the user (a tool, an answer to ask-first, a file

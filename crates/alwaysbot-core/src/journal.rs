@@ -194,7 +194,49 @@ const NOT_LEARNED: &[&str] = &[
     "perhaps",
     "possibly",
     "curious about",
+    // The writer's own reasoning, saved by mistake: "..., but that is from
+    // the environment, not something the user said, so I am not writing it".
+    "not writing",
+    "not write",
+    "won't write",
+    "not something the user",
+    "from the environment",
+    "i am not",
+    "i'm not",
 ];
+
+/// What a Lesson must not say: that the bot cannot see the clock (the
+/// time and the date come with every message and are answered from the
+/// clock), or that it has no access to something. Tools change, and such
+/// a line goes on telling the brain it is blind after it no longer is.
+const NOT_LESSON: &[&str] = &[
+    "live clock",
+    "see the clock",
+    "see the time",
+    "know the time",
+    "know the current time",
+    "check the time",
+    "does not have access",
+    "doesn't have access",
+    "do not have access",
+    "don't have access",
+    "has no access",
+    "have no access",
+    "no access to",
+];
+
+/// What a Topic must not be: one that says nothing is to come of it.
+const NOT_TOPIC: &[&str] = &["no follow-up", "not requested", "nothing more"];
+
+/// The fewest words a Topic needs to be picked up again; "Checking
+/// calendar events." is a quick check, not a subject.
+const TOPIC_WORDS: usize = 5;
+
+/// Whether a stored Lesson is one that must no longer steer the brain
+/// (see [`NOT_LESSON`]).
+pub fn stale_lesson(text: &str) -> bool {
+    holds(text, NOT_LESSON)
+}
 
 fn holds(text: &str, phrases: &[&str]) -> bool {
     let text = format!(" {} ", text.to_lowercase().replace('’', "'"));
@@ -217,6 +259,9 @@ fn empty_line(kind: Kind, text: &str) -> bool {
     says_nothing(text)
         || holds(text, ABSENCE)
         || (kind == Kind::Learned && holds(text, NOT_LEARNED))
+        || (kind == Kind::Lesson && stale_lesson(text))
+        || (kind == Kind::Topic
+            && (holds(text, NOT_TOPIC) || text.split_whitespace().count() < TOPIC_WORDS))
 }
 
 /// Words in a Learned line that claim a liking or an interest. A model
@@ -272,10 +317,11 @@ const LIKING_SAID: &[&str] = &[
 /// Whether a Learned line rests on what the user said. A line that
 /// claims a liking or an interest needs the user to have said one of
 /// their own somewhere in `user_words` (their messages in the
-/// conversation); asking about a thing is not liking it. Other lines and
-/// other kinds always pass.
+/// conversation); asking about a thing is not liking it. The same goes
+/// for a Topic ("the user is interested in the content of a.pdf"). Other
+/// lines and other kinds always pass.
 pub fn backed(item: &Item, user_words: &[&str]) -> bool {
-    if item.kind != Kind::Learned || !holds(&item.text, LIKING_CLAIMS) {
+    if !matches!(item.kind, Kind::Learned | Kind::Topic) || !holds(&item.text, LIKING_CLAIMS) {
         return true;
     }
     user_words.iter().any(|words| holds(words, LIKING_SAID))
@@ -410,6 +456,7 @@ pub fn recall(entries: &[StoredSummary], now: DateTime<Utc>) -> Recall {
         match split(&entry.text) {
             Some((Kind::Lesson, text)) => {
                 if recall.lessons.len() < LESSONS_IN_PROMPT
+                    && !stale_lesson(text)
                     && !recall.lessons.iter().any(|l| same(l, text))
                 {
                     recall.lessons.push(text.to_string());
@@ -502,9 +549,11 @@ pub fn writer_prompt(name: &str, today: &str, earlier: &Recall) -> String {
          corrected or was unhappy about. For example: \"Lesson: When no tool of \
          mine can look up train times, say so plainly instead of guessing.\" Never \
          write a lesson about not knowing the time or the date: {name} is always \
-         given both.\n\
+         given both. Never write as a lesson what {name} has no access to either: \
+         its tools change.\n\
          Topic: a subject or project the user is working on or wants to come back \
-         to, with enough detail to pick it up again.\n\n\
+         to, with enough detail to pick it up again. A single lookup or check, such \
+         as a recipe search or the next calendar event, is not a topic.\n\n\
          Leave out greetings, small talk and quick questions that were answered and \
          need nothing more, such as asking the time or what a word means. Do not \
          retell the conversation. Use short plain sentences; call the user \"the \
@@ -674,7 +723,7 @@ mod tests {
     #[test]
     fn one_conversation_adds_only_a_few_lines() {
         let reply = (0..10)
-            .map(|i| format!("Topic: subject {i}"))
+            .map(|i| format!("Topic: the long running subject number {i}"))
             .collect::<Vec<_>>()
             .join("\n");
         assert_eq!(parse(&reply, &[]).len(), 2);
@@ -789,9 +838,62 @@ mod tests {
         };
         assert!(backed(&name, &asked));
         let topic = Item {
-            kind: Kind::Topic,
+            kind: Kind::Open,
             text: "The user enjoys planning a trip to Lisbon.".to_string(),
         };
         assert!(backed(&topic, &asked));
+    }
+
+    #[test]
+    fn the_writers_own_reasoning_is_not_learned() {
+        let reply = "Learned: The user is a Linux user named Jascha whose files live in \
+                     /home/jascha/AlwaysBot, but that is from the environment, not something \
+                     the user said about themselves, so I am not writing it.\n\
+                     Learned: The user's name is Jascha.";
+        let items = parse(reply, &[]);
+        assert_eq!(items.len(), 1, "{items:?}");
+        assert_eq!(items[0].text, "The user's name is Jascha.");
+    }
+
+    #[test]
+    fn lessons_about_being_blind_are_dropped_and_not_recalled() {
+        let reply = "Lesson: When a question asks what time it is, say plainly that I cannot \
+                     see the live clock.\n\
+                     Lesson: Buddy does not have access to the user's calendar to check events.\n\
+                     Lesson: When the user asks for a list, show the list.";
+        let items = parse(reply, &[]);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let now = Utc::now();
+        let entries = vec![
+            StoredSummary {
+                id: 2,
+                text: "Lesson: I must state I cannot see the live clock.".to_string(),
+                at: now,
+            },
+            StoredSummary {
+                id: 1,
+                text: "Lesson: When the user asks for a list, show the list.".to_string(),
+                at: now,
+            },
+        ];
+        assert_eq!(
+            recall(&entries, now).lessons,
+            vec!["When the user asks for a list, show the list.".to_string()]
+        );
+    }
+
+    #[test]
+    fn quick_checks_are_not_topics() {
+        let reply = "Topic: Checking calendar events.\n\
+                     Topic: The user has a weather station manual that Buddy summarized \
+                     earlier; no follow-up was requested.\n\
+                     Topic: Post-quantum encryption and searching notes for pass phrases";
+        let items = parse(reply, &[]);
+        assert_eq!(items.len(), 1, "{items:?}");
+        let pdf = Item {
+            kind: Kind::Topic,
+            text: "The user is interested in the content of draft.pdf.".to_string(),
+        };
+        assert!(!backed(&pdf, &["summarize draft.pdf"]));
     }
 }
