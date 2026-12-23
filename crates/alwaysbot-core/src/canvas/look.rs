@@ -195,6 +195,7 @@ impl Changes {
             (self.agent_rail.is_some(), "agentRail"),
             (self.layout.is_some(), "layout"),
             (self.wallpaper_id.is_some(), "wallpaperId"),
+            (self.pet_size.is_some(), "petSize"),
             (self.pet_anchor.is_some(), "petAnchor"),
             (self.character_id.is_some(), "characterId"),
             (self.pet_activity.is_some(), "petActivity"),
@@ -698,22 +699,6 @@ const PHRASES: &[(&[&str], &str, Set)] = &[
         w.changes.show_grid = Some(true)
     }),
     (
-        &["smaller pet", "smaller character", "pet smaller"],
-        "a smaller pet",
-        |w| w.changes.pet_size = Some(Size::Small),
-    ),
-    (
-        &[
-            "bigger pet",
-            "larger pet",
-            "pet bigger",
-            "pet larger",
-            "bigger character",
-        ],
-        "a larger pet",
-        |w| w.changes.pet_size = Some(Size::Large),
-    ),
-    (
         &["strip on the left", "strip left"],
         "strip on the left",
         |w| w.changes.dock = Some(Dock::Left),
@@ -919,7 +904,10 @@ mod tests {
     fn proposals_are_read_strictly() {
         let whole = Proposal::decode(include_bytes!("fixtures/08-appearance.json")).unwrap();
         assert_eq!(whole.changes.mode, Some(Mode::Dark));
-        assert_eq!(whole.changes.unused(), ["agentRail", "petActivity"]);
+        assert_eq!(
+            whole.changes.unused(),
+            ["agentRail", "petSize", "petActivity"]
+        );
         let sheet = Proposal::decode(include_bytes!("fixtures/09-sheet-look.json")).unwrap();
         assert_eq!(sheet.changes.font_scale, Some(130));
         for changes in [

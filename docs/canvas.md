@@ -2,8 +2,9 @@
 
 The canvas is a desk for answers worth keeping. A table, a plan or a list
 lands on it as a **sheet** you can work with: tick things off, sort a table,
-type a note, move it aside, come back to it tomorrow. The bot stands on the
-ledge below and takes what you say next.
+type a note, move it aside, come back to it tomorrow. Your bot stays where it
+is on the screen and answers there; tell it what you want next in its chat,
+out loud, or in the bar at the bottom of the canvas.
 
 ![The canvas with a comparison, this computer's load and today's calendar](images/canvas.png)
 
@@ -11,6 +12,11 @@ It is off until you open it: choose **Canvas** in the tray menu, say "open
 the canvas", type `/canvas`, or run `alwaysbot-desktop --canvas` (good for a
 key bind). While it is open, long answers land there instead of on the Info
 Sheet. Close it and everything is as before; your sheets stay for next time.
+
+The canvas is a window like the Info Sheet: it opens beside the bot and has
+no frame. Drag it by its top bar, resize it at the right edge, the bottom or
+the corner (double-click the corner for the usual size), and pin it with 📌
+to keep it in front. The size is remembered. Esc or ✕ closes it.
 
 ## Getting things onto it
 

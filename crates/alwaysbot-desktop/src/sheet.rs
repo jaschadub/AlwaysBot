@@ -207,7 +207,7 @@ fn show(app: &AppHandle) {
 /// left when there is no room on the right.
 /// The sheet grows downwards from its top left corner, so it is placed as
 /// if it had the largest height it may take.
-fn beside_the_bot(app: &AppHandle, width: f64, height: f64) -> Option<PhysicalPosition<i32>> {
+pub fn beside_the_bot(app: &AppHandle, width: f64, height: f64) -> Option<PhysicalPosition<i32>> {
     let bot = ["pet", "main"]
         .iter()
         .filter_map(|label| app.get_webview_window(label))
@@ -237,9 +237,13 @@ pub fn sheet_now(sheet: State<'_, Sheet>) -> Doc {
     sheet.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Opens the last sheet again, from the chat.
+/// Opens the last sheet again, from the chat: the canvas when it is there.
 #[tauri::command]
-pub fn show_sheet(app: AppHandle) {
+pub async fn show_sheet(app: AppHandle, canvas: Option<bool>) {
+    if canvas == Some(true) {
+        crate::canvas::open(&app);
+        return;
+    }
     let now = doc(&app).clone();
     if now.number > 0 {
         show(&app);

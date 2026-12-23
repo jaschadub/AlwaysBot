@@ -7,6 +7,7 @@
   ],
   "permissions": [
     "core:default",
+    "core:window:allow-start-dragging",
     "allow-canvas-now",
     "allow-character",
     "allow-canvas-do",
@@ -16,10 +17,13 @@
     "allow-canvas-page",
     "allow-cancel",
     "allow-refresh",
-    "allow-pet-mode",
     "allow-copy-text",
     "allow-sheet-open-link",
     "allow-open-note-link",
-    "allow-current-look"
+    "allow-current-look",
+    "allow-canvas-close",
+    "allow-canvas-pin",
+    "allow-canvas-resize",
+    "allow-sheet-pin-kind"
   ]
 }

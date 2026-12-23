@@ -6,6 +6,10 @@
 //! sheet; while it is closed nothing changes. The page only draws and
 //! reports what the user did. Permission questions are never answered
 //! here: they stay in the bot's own chat.
+//!
+//! It is a window like the Info Sheet: without a frame, beside the bot, and
+//! resized from the page. The bot stays where it is and says its replies
+//! there; the canvas has no second one.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -132,15 +136,32 @@ pub fn open(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
+    let work = app
+        .get_webview_window("main")
+        .and_then(|window| crate::work_height(&window));
+    let size = Paths::discover()
+        .map(|paths| WindowSize::load(&paths.home))
+        .unwrap_or_default()
+        .clamped(work);
     let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("canvas.html".into()))
         .title("AlwaysBot canvas")
-        .theme(crate::frame_theme(app))
-        .inner_size(1120.0, 740.0)
-        .min_inner_size(360.0, 420.0)
+        .inner_size(size.width, size.height)
+        // As for the Info Sheet: a window that is always exactly its own
+        // size is floated by tiling desktops, and resized from the page.
+        .min_inner_size(size.width, size.height)
+        .max_inner_size(size.width, size.height)
+        .resizable(true)
+        .maximizable(false)
+        .decorations(false)
+        .transparent(true)
         .build();
     match built {
         Ok(window) => {
             OPEN.store(true, Ordering::Relaxed);
+            if let Some(place) = crate::sheet::beside_the_bot(app, size.width, size.height) {
+                // Desktops that place windows themselves (Wayland) ignore this.
+                let _ = window.set_position(place);
+            }
             window.on_window_event(|event| {
                 if let WindowEvent::Destroyed = event {
                     OPEN.store(false, Ordering::Relaxed);
@@ -497,7 +518,10 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
             match started {
                 Some(Ok(())) => {
                     // The chats still get the line that names the sheet.
-                    let _ = app.emit("chat", event);
+                    let line = serde_json::json!({
+                        "kind": "sheet", "title": title, "canvas": true,
+                    });
+                    let _ = app.emit("chat", line);
                     true
                 }
                 // No room: the Info Sheet takes it.
@@ -638,11 +662,6 @@ pub fn private(app: &AppHandle, on: bool) {
             state.coming.clear();
         }
     });
-}
-
-/// Another character was chosen: the page draws it anew.
-pub fn character_changed(app: &AppHandle) {
-    let _ = app.emit_to(LABEL, "canvas-bot", ());
 }
 
 /// Reads again what has grown old on the sheets from this computer, takes
@@ -974,18 +993,31 @@ impl State {
     }
 }
 
-/// Something typed in the talk bar, about the sheet `about` when one is
-/// picked. What the canvas can do itself is done, and the bot's line for
-/// it returned; anything else goes to the bot as if typed in its chat.
+/// What became of something typed on the canvas.
+#[derive(Debug, Default, Serialize)]
+pub struct Said {
+    /// The bot's line for what the canvas did itself.
+    line: Option<String>,
+    /// The bot is hidden, so the page shows its reply.
+    alone: bool,
+}
+
+/// Something typed on the canvas, about the sheet `about` when one is
+/// picked. What the canvas can do itself is done; anything else goes to
+/// the bot as if typed in its chat, and the bot answers where it is.
 #[tauri::command]
-pub fn canvas_say(
-    app: AppHandle,
-    text: String,
-    about: Option<String>,
-) -> Result<Option<String>, String> {
+pub fn canvas_say(app: AppHandle, text: String, about: Option<String>) -> Result<Said, String> {
+    let in_sight = ["pet", "main"]
+        .iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .any(|window| window.is_visible().unwrap_or(false));
+    let to_the_bot = Said {
+        line: None,
+        alone: !in_sight,
+    };
     let text = text.trim().to_string();
     if text.is_empty() {
-        return Ok(None);
+        return Ok(Said::default());
     }
     let link = app.state::<crate::Link>();
     if let Some(id) = about {
@@ -1002,7 +1034,7 @@ pub fn canvas_say(
             Handed::new(kind, &sheet.markdown()).map_err(|e| e.to_string())?
         };
         link.tell(Command::AskAbout(item, text));
-        return Ok(None);
+        return Ok(to_the_bot);
     }
     let place = Place {
         on_canvas: true,
@@ -1012,17 +1044,20 @@ pub fn canvas_say(
         // The chat reads this one the same way.
         Some(Ask::Write { .. }) | None => {
             link.tell(Command::Send(text));
-            Ok(None)
+            Ok(to_the_bot)
         }
         Some(Ask::Close) => {
             act(&app, Ask::Close);
-            Ok(None)
+            Ok(Said::default())
         }
         Some(ask) => {
             let line = ask.line();
             change(&app, |state| state.act(ask)).unwrap_or(Ok(()))?;
             freshen(&app);
-            Ok(Some(line))
+            Ok(Said {
+                line: Some(line),
+                alone: false,
+            })
         }
     }
 }
@@ -1070,4 +1105,115 @@ pub fn canvas_page(app: AppHandle, id: String) -> Result<(), String> {
             .ok_or("This sheet has no page to open.")?
     };
     crate::sheet::sheet_open_link(url)
+}
+
+#[tauri::command]
+pub fn canvas_close(app: AppHandle) {
+    act(&app, Ask::Close);
+}
+
+/// Pinned: the canvas stays in front of other windows, the way the Info
+/// Sheet does (`sheet_pin_kind` says what this desktop can do).
+#[tauri::command]
+pub fn canvas_pin(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    use crate::desk::{pin_own_window, pinning, Pinning};
+    match pinning(crate::control::on_wayland()) {
+        Pinning::OnTop => window.set_always_on_top(on).map_err(|e| e.to_string()),
+        Pinning::Unavailable => {
+            Err("This desktop does not let apps keep a window in front.".to_string())
+        }
+        kind => pin_own_window(kind, "AlwaysBot canvas", on),
+    }
+}
+
+/// An edge or the corner is dragged: the size wanted, or none for the
+/// usual size. Once `done` it is remembered.
+#[tauri::command]
+pub fn canvas_resize(
+    window: tauri::WebviewWindow,
+    size: Option<WindowSize>,
+    done: bool,
+) -> Result<(), String> {
+    let size = size
+        .unwrap_or_default()
+        .clamped(crate::work_height(&window));
+    crate::fix_size(&window, (size.width, size.height)).map_err(|e| e.to_string())?;
+    if done {
+        let paths = Paths::discover().map_err(|e| e.to_string())?;
+        if let Err(e) = size.save(&paths.home) {
+            eprintln!("could not remember the canvas's size: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// The window's size in logical pixels, kept in a file of its own: a
+/// window size is not configuration.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct WindowSize {
+    width: f64,
+    height: f64,
+}
+
+const SIZE_FILE: &str = "canvas-size";
+
+impl Default for WindowSize {
+    /// Three sheets side by side.
+    fn default() -> Self {
+        Self {
+            width: 1144.0,
+            height: 764.0,
+        }
+    }
+}
+
+impl WindowSize {
+    fn clamped(self, work_height: Option<f64>) -> Self {
+        let usual = Self::default();
+        let fine = |n: f64, usual: f64| if n.is_finite() { n } else { usual };
+        let tallest = work_height.map_or(4000.0, |work| (work - 48.0).max(320.0));
+        Self {
+            width: fine(self.width, usual.width).clamp(400.0, 4000.0).round(),
+            height: fine(self.height, usual.height)
+                .clamp(320.0, tallest)
+                .round(),
+        }
+    }
+
+    fn load(home: &std::path::Path) -> Self {
+        std::fs::read_to_string(home.join(SIZE_FILE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(&self, home: &std::path::Path) -> std::io::Result<()> {
+        std::fs::write(home.join(SIZE_FILE), serde_json::to_string(self)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_keeps_the_size_it_was_dragged_to() {
+        let home = tempfile::tempdir().unwrap();
+        assert_eq!(WindowSize::load(home.path()), WindowSize::default());
+        let size = WindowSize {
+            width: 1300.0,
+            height: 900.0,
+        };
+        size.save(home.path()).unwrap();
+        assert_eq!(WindowSize::load(home.path()), size);
+        // A smaller screen limits its height, and it never gets too small
+        // to use or to take hold of.
+        assert_eq!(size.clamped(Some(800.0)).height, 752.0);
+        let tiny = WindowSize {
+            width: 1.0,
+            height: f64::NAN,
+        };
+        assert_eq!(tiny.clamped(None).width, 400.0);
+        assert_eq!(tiny.clamped(None).height, 764.0);
+    }
 }

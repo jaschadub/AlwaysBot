@@ -111,3 +111,6 @@ canvas_say
 canvas_text
 canvas_save
 canvas_page
+canvas_close
+canvas_pin
+canvas_resize

@@ -1,4 +1,4 @@
-/* The canvas: a desk with sheets on it and a ledge the bot stands on.
+/* The canvas: a window like the Info Sheet with a desk of sheets in it.
    The look comes as data-* attributes and a few variables that canvas.js
    sets, on the page for the whole canvas and on a sheet for that one. */
 
@@ -81,19 +81,50 @@ body {
   height: 100%;
   margin: 0;
 }
+/* The window around it is see-through, as for the Info Sheet. */
+html {
+  background: transparent;
+}
 body {
-  display: grid;
-  grid-template: "desk" 1fr "strip" auto "ledge" auto / minmax(0, 1fr);
-  background: var(--desk);
+  padding: 10px 12px 14px;
+  background: transparent;
   color: var(--ink);
   font-family: "Inter", "Cantarell", "Ubuntu", system-ui, sans-serif;
   overflow: hidden;
 }
-[data-dock="left"] body {
-  grid-template: "strip desk" 1fr "ledge ledge" auto / auto minmax(0, 1fr);
+#frame {
+  position: relative;
+  display: grid;
+  height: 100%;
+  grid-template: "bar" auto "desk" 1fr "strip" auto "ledge" auto / minmax(0, 1fr);
+  border-radius: 10px;
+  background: var(--desk);
+  box-shadow:
+    0 0 0 1px var(--edge),
+    0 4px 12px var(--shade);
 }
-[data-dock="right"] body {
-  grid-template: "desk strip" 1fr "ledge ledge" auto / minmax(0, 1fr) auto;
+[data-dock="left"] #frame {
+  grid-template: "bar bar" auto "strip desk" 1fr "ledge ledge" auto / auto minmax(0, 1fr);
+}
+[data-dock="right"] #frame {
+  grid-template: "bar bar" auto "desk strip" 1fr "ledge ledge" auto / minmax(0, 1fr) auto;
+}
+/* Rods for paper and scroll, as on the Info Sheet. */
+:root:is([data-style="paper"], [data-style="scroll"]) #frame::before {
+  content: "";
+  position: absolute;
+  z-index: 3;
+  top: -6px;
+  left: -6px;
+  right: -6px;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(#cfc6aa, #efe8d3 40%, #cfc6aa);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 35%);
+  pointer-events: none;
+}
+:root[data-style="scroll"] #frame::before {
+  background: linear-gradient(#6b4a30, #3a2618 50%, #1d130b);
 }
 
 button,
@@ -142,7 +173,7 @@ button[aria-pressed="true"] {
 #desk {
   grid-area: desk;
   position: relative;
-  /* The bot and what it says stay in front of every sheet. */
+  /* The bar and its menus stay in front of every sheet. */
   isolation: isolate;
   min-height: 0;
   overflow: hidden;
@@ -160,7 +191,7 @@ button[aria-pressed="true"] {
   padding: 24px;
   text-align: center;
 }
-#empty h1 {
+#empty h2 {
   margin: 0;
   font-size: 22px;
   letter-spacing: -0.01em;
@@ -978,11 +1009,9 @@ th[aria-sort="descending"] button::after {
   grid-area: strip;
   display: flex;
   flex-wrap: wrap;
-  /* At the right, clear of the bot and of what it says. */
-  justify-content: flex-end;
   gap: 8px;
   max-height: 92px;
-  padding: 8px 16px 8px calc(var(--bot) + 22px);
+  padding: 8px 16px;
   overflow: auto;
 }
 #strip:empty {
@@ -992,8 +1021,7 @@ th[aria-sort="descending"] button::after {
   flex-flow: column nowrap;
   max-height: none;
   max-width: 190px;
-  justify-content: flex-start;
-  padding: 16px 10px 60px;
+  padding: 16px 10px;
 }
 .scroll-tab {
   position: relative;
@@ -1030,6 +1058,43 @@ th[aria-sort="descending"] button::after {
   right: 0;
 }
 
+/* ───────────── the bar ───────────── */
+
+#bar {
+  grid-area: bar;
+  position: relative;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 6px 3px 16px;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 10px 10px 0 0;
+  background: var(--ledge);
+  cursor: grab;
+}
+#bar h1 {
+  flex: 1;
+  margin: 0;
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.private #bar h1::after {
+  content: "private, not saved";
+  margin-left: 10px;
+  color: var(--watch);
+  font-size: 12px;
+}
+#window {
+  display: flex;
+}
+#window button {
+  padding: 3px 9px;
+  border-color: transparent;
+}
+
 /* ───────────── the ledge ───────────── */
 
 #ledge {
@@ -1039,58 +1104,50 @@ th[aria-sort="descending"] button::after {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 16px 12px calc(var(--bot) + 22px);
+  padding: 12px 20px 12px 16px;
   border-top: 1px solid var(--edge);
+  border-radius: 0 0 10px 10px;
   background: var(--ledge);
 }
-:root {
-  --bot: 96px;
+#tools {
+  display: flex;
+  gap: 6px;
 }
-:root[data-pet="small"] {
-  --bot: 70px;
-}
-:root[data-pet="large"] {
-  --bot: 132px;
-}
-/* It stands on the ledge's edge, over the desk. */
-#stage {
+#menu {
   position: absolute;
-  left: 10px;
-  bottom: 4px;
-  width: var(--bot);
-  height: calc(var(--bot) * 1.15);
+  right: 16px;
+  bottom: calc(100% + 8px);
+  display: grid;
+  min-width: 190px;
+  padding: 6px;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
+    0 10px 30px var(--shade);
+}
+#menu button {
+  padding: 7px 10px;
   border: 0;
-  background: transparent;
-  pointer-events: none;
+  text-align: left;
 }
-.away #stage {
-  display: none;
-}
-.away #ledge {
-  padding-left: 16px;
-}
+
 #says {
   position: absolute;
-  left: calc(var(--bot) + 20px);
+  left: 16px;
   bottom: calc(100% + 12px);
-  max-width: min(460px, calc(100vw - var(--bot) - 40px));
+  max-width: min(460px, calc(100% - 32px));
+  max-height: 30vh;
   padding: 9px 13px;
-  border-radius: 14px 14px 14px 3px;
+  border-radius: 12px;
   background: var(--paper);
-  color: var(--ink);
   line-height: 1.45;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
   box-shadow:
     0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
     0 6px 18px var(--shade);
-}
-.away #says {
-  left: 16px;
-}
-#says-text {
-  max-height: 30vh;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 #says.trouble {
   box-shadow: 0 0 0 2px var(--bad);
@@ -1113,6 +1170,45 @@ th[aria-sort="descending"] button::after {
 #talk-bar:focus-within {
   border-color: var(--my-accent, var(--accent));
 }
+
+/* ───────────── the window's edges ───────────── */
+
+.edge {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+.edge.right {
+  top: 48px;
+  right: -9px;
+  bottom: 18px;
+  width: 12px;
+  cursor: ew-resize;
+}
+.edge.bottom {
+  right: 18px;
+  bottom: -11px;
+  left: 0;
+  height: 14px;
+  cursor: ns-resize;
+}
+.edge.corner {
+  right: -12px;
+  bottom: -14px;
+  width: 32px;
+  height: 34px;
+  cursor: nwse-resize;
+}
+.edge.corner::after {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 12px;
+  height: 12px;
+  background: linear-gradient(135deg, transparent 50%, var(--faint) 50% 58%, transparent 58% 72%, var(--faint) 72% 80%, transparent 80%);
+}
+
 #words {
   flex: 1;
   min-width: 60px;
@@ -1149,34 +1245,11 @@ th[aria-sort="descending"] button::after {
 .private #talk-bar {
   border-color: var(--watch);
 }
-#tools {
-  display: flex;
-  gap: 6px;
-}
-#menu {
-  position: absolute;
-  right: 16px;
-  bottom: calc(100% + 8px);
-  display: grid;
-  min-width: 190px;
-  padding: 6px;
-  border-radius: 12px;
-  background: var(--paper);
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
-    0 10px 30px var(--shade);
-}
-#menu button {
-  padding: 7px 10px;
-  border: 0;
-  text-align: left;
-}
-
 #trial {
   position: absolute;
-  top: 14px;
+  top: 52px;
   left: 50%;
-  z-index: 200001;
+  z-index: 4;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -1199,9 +1272,9 @@ th[aria-sort="descending"] button::after {
   position: absolute;
   right: 16px;
   bottom: 78px;
-  z-index: 200000;
+  z-index: 4;
   width: min(430px, calc(100vw - 32px));
-  max-height: calc(100vh - 170px);
+  max-height: calc(100% - 130px);
   padding: 12px 14px;
   border-radius: 14px;
   background: var(--paper);

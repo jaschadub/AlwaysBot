@@ -7,44 +7,54 @@
     <link rel="stylesheet" href="canvas.css" />
   </head>
   <body>
-    <main id="desk" aria-label="Sheets">
-      <section id="empty" hidden>
-        <h1>Nothing on the canvas yet</h1>
-        <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
-        <div id="starters"></div>
-        <p class="hint">Or say what you want below, such as “compare three tents for rainy weather on the canvas”.</p>
-      </section>
-    </main>
+    <div id="frame">
+      <header id="bar" data-tauri-drag-region>
+        <h1 data-tauri-drag-region>Canvas</h1>
+        <div id="window">
+          <button id="pin" type="button" aria-label="Pin the canvas" aria-pressed="false" hidden>📌</button>
+          <button id="close" type="button" aria-label="Close the canvas" title="Close. Your sheets stay. (Esc)">✕</button>
+        </div>
+      </header>
 
-    <div id="trial" role="status" hidden>
-      <span id="trial-words"></span>
-      <button id="keep" type="button" class="main">Keep it</button>
-      <button id="undo" type="button">Change back</button>
-      <span id="trial-left" aria-hidden="true"></span>
+      <main id="desk" aria-label="Sheets">
+        <section id="empty" hidden>
+          <h2>Nothing on the canvas yet</h2>
+          <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
+          <div id="starters"></div>
+          <p class="hint">Or say what you want below, such as “compare three tents for rainy weather on the canvas”.</p>
+        </section>
+      </main>
+
+      <div id="trial" role="status" hidden>
+        <span id="trial-words"></span>
+        <button id="keep" type="button" class="main">Keep it</button>
+        <button id="undo" type="button">Change back</button>
+        <span id="trial-left" aria-hidden="true"></span>
+      </div>
+
+      <section id="look" aria-label="Look" hidden></section>
+
+      <div id="strip" role="toolbar" aria-label="Rolled up sheets"></div>
+
+      <footer id="ledge">
+        <div id="says" role="status" hidden></div>
+        <form id="talk-bar">
+          <span id="about" hidden><span id="about-title"></span><button id="about-off" type="button" aria-label="Not about this sheet">✕</button></span>
+          <input id="words" type="text" autocomplete="off" placeholder="Say what you want here" aria-label="Say what you want" />
+          <button id="stop" type="button" hidden>Stop</button>
+          <button id="go" type="submit" class="main" aria-label="Send">↵</button>
+        </form>
+        <div id="tools">
+          <button id="add" type="button" aria-haspopup="menu" aria-expanded="false">Put up…</button>
+          <button id="tidy" type="button">Tidy</button>
+          <button id="look-open" type="button" aria-expanded="false">Look</button>
+        </div>
+        <div id="menu" role="menu" hidden></div>
+      </footer>
+      <div class="edge right" aria-hidden="true"></div>
+      <div class="edge bottom" aria-hidden="true"></div>
+      <div class="edge corner" title="Drag to resize. Double-click for the usual size." aria-hidden="true"></div>
     </div>
-
-    <section id="look" aria-label="Look" hidden></section>
-
-    <div id="strip" role="toolbar" aria-label="Rolled up sheets"></div>
-
-    <footer id="ledge">
-      <iframe id="stage" src="stage.html" title="The bot" tabindex="-1"></iframe>
-      <div id="says" role="status" hidden>
-        <div id="says-text"></div>
-      </div>
-      <form id="talk-bar">
-        <span id="about" hidden><span id="about-title"></span><button id="about-off" type="button" aria-label="Not about this sheet">✕</button></span>
-        <input id="words" type="text" autocomplete="off" placeholder="Say what you want here" aria-label="Say what you want" />
-        <button id="stop" type="button" hidden>Stop</button>
-        <button id="go" type="submit" class="main" aria-label="Send">↵</button>
-      </form>
-      <div id="tools">
-        <button id="add" type="button" aria-haspopup="menu" aria-expanded="false">Put up…</button>
-        <button id="tidy" type="button">Tidy</button>
-        <button id="look-open" type="button" aria-expanded="false">Look</button>
-      </div>
-      <div id="menu" role="menu" hidden></div>
-    </footer>
 
     <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-question" hidden>
       <div class="card">

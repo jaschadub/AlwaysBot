@@ -670,9 +670,10 @@ Check current model listings before changing the default; they move fast.
   new kind of part needs its `Slot` in `surface.rs`, a builder in
   `canvas-parts.js`, and its way back to Markdown in `compose.rs`.
   `Topic::may_be_asked_about` keeps calendar, reminders, watches and the
-  activity log away from brains: a new topic must decide it. The bot on the
-  ledge is `stage.html` in a frame, so a character's styles cannot reach
-  the sheets.
+  activity log away from brains: a new topic must decide it. The window
+  has no bot of its own: the pet or the face says the replies, and the page
+  shows one only while both are hidden. It is sized like the Info Sheet
+  (`crate::fix_size`), so tiling desktops float it.
 - Signature moves: a pack's optional `moves.toml` holds its moves and
   traits (`alwaysbot-core/src/moves.rs`; kept out of `character.toml`, which
   stays format 1, so released versions that read only the manifest and its

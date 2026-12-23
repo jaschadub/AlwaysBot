@@ -1345,14 +1345,15 @@
     logView.update();
   }
 
-  // A line in the chat that opens the Info Sheet again.
-  function sheetLine(title) {
+  // A line in the chat that opens the Info Sheet, or the canvas, again.
+  function sheetLine(title, canvas) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "sheet-link";
-    button.textContent = `Info Sheet: ${title}`;
-    button.title = "Open the Info Sheet";
-    button.addEventListener("click", () => call("show_sheet"));
+    const place = canvas ? "Canvas" : "Info Sheet";
+    button.textContent = `${place}: ${title}`;
+    button.title = `Open the ${place}`;
+    button.addEventListener("click", () => call("show_sheet", { canvas }));
     return button;
   }
 
@@ -1463,8 +1464,8 @@
         // A long answer went onto the Info Sheet: the bot holds up a page,
         // and the chat keeps a way back to it.
         streaming = null;
-        addLine("sheet", sheetLine(event.title));
-        holdCard({ icon: "note", big: "Info Sheet", small: event.title });
+        addLine("sheet", sheetLine(event.title, event.canvas));
+        holdCard({ icon: "note", big: event.canvas ? "Canvas" : "Info Sheet", small: event.title });
         showBubble();
         break;
       case "caught":

@@ -1001,7 +1001,6 @@ fn character_chosen(app: &AppHandle) {
         look.sheet = sheet;
         look.hours = hours;
     });
-    canvas::character_changed(app);
 }
 
 // Creating a WebView2 window from a synchronous command can deadlock
@@ -2040,7 +2039,10 @@ fn main() {
             canvas::canvas_say,
             canvas::canvas_text,
             canvas::canvas_save,
-            canvas::canvas_page
+            canvas::canvas_page,
+            canvas::canvas_close,
+            canvas::canvas_pin,
+            canvas::canvas_resize
         ])
         .build(tauri::generate_context!())
         .map(|app| {

@@ -1,4 +1,5 @@
-// The canvas: sheets that lie on a desk, and the bot on the ledge below.
+// The canvas: a window like the Info Sheet with a desk that sheets lie on.
+// The bot stays where it is on the screen and answers there.
 // Rust holds the sheets, decides where a new one goes and what the words
 // typed here mean (src/canvas.rs); this page draws them and says what the
 // user did. While a sheet is dragged it follows the pointer here, and Rust
@@ -16,7 +17,6 @@
   const desk = $("desk");
   const strip = $("strip");
   const words = $("words");
-  const stage = $("stage");
 
   const NARROW = 720;
   const WIDTH = 344;
@@ -30,24 +30,29 @@
   const act = (deed) =>
     invoke("canvas_do", { deed }).catch((error) => say(String(error), "trouble"));
 
-  // ───────────── what the bot says ─────────────
+  // ───────────── a word from the canvas ─────────────
 
   let hush = null;
   let line = "";
   function say(text, kind = "", lasts = 6000) {
     clearTimeout(hush);
     line = text;
-    $("says").hidden = !text;
-    $("says").className = kind;
-    $("says-text").textContent = text;
-    $("says-text").scrollTop = $("says-text").scrollHeight;
+    const says = $("says");
+    says.hidden = !text;
+    says.className = kind;
+    says.textContent = text;
+    says.scrollTop = says.scrollHeight;
     if (text && lasts) hush = setTimeout(() => say(""), lasts);
   }
   const reading = (text) => 5000 + text.length * 60;
+  listen("canvas-said", ({ payload }) => say(payload, "trouble"));
 
+  // The bot says its replies itself. Only while it is hidden is a reply to
+  // something typed here shown here.
+  let alone = false;
   listen("chat", ({ payload: event }) => {
-    if (event.kind === "you") say("");
-    else if (event.kind === "bot" || event.kind === "shown") {
+    if (!alone) return;
+    if (event.kind === "bot" || event.kind === "shown") {
       const text = line ? `${line}${event.kind === "bot" ? " " : "\n"}${event.text}` : event.text;
       say(text, "", 0);
     } else if (event.kind === "card") say(`${event.big}\n${event.small ?? ""}`.trim(), "", 0);
@@ -55,43 +60,20 @@
     // A permission is asked for and given in one place only.
     else if (event.kind === "ask") say("I have a question for you, in my own chat.", "asking", 0);
     else if (event.kind === "asked") say("");
-    else if (event.kind === "done" && line) {
+    else if (event.kind === "done") {
+      alone = false;
       clearTimeout(hush);
-      hush = setTimeout(() => say(""), reading(line));
+      if (line) hush = setTimeout(() => say(""), reading(line));
     }
   });
-  listen("canvas-said", ({ payload }) => say(payload, "trouble"));
 
-  // ───────────── the bot itself ─────────────
-
-  const toStage = (message) => stage.contentWindow?.postMessage(message, "*");
-  function drawBot() {
-    invoke("character")
-      .then((spec) => {
-        toStage({ spec });
-        dress();
-      })
-      .catch((error) => console.error("character", error));
-  }
-  window.addEventListener("message", (event) => {
-    if (event.source === stage.contentWindow && event.data?.ready) {
-      drawBot();
-      invoke("refresh").catch(() => {});
-    }
-  });
-  listen("canvas-bot", drawBot);
   listen("face", ({ payload: face }) => {
-    toStage({ mood: face.mood, talking: face.talking });
     words.placeholder = `Tell ${face.name} what you want here`;
-    stage.title = face.name;
     $("stop").hidden = !face.stoppable;
     $("go").disabled = face.busy;
     document.body.classList.toggle("thinking", face.busy);
   });
-  // While it roams the screen as a pet it is not here as well.
-  const roams = (on) => document.body.classList.toggle("away", on);
-  invoke("pet_mode").then(roams).catch(() => {});
-  listen("pet-mode", ({ payload }) => roams(payload));
+  invoke("refresh").catch(() => {});
 
   // ───────────── the look ─────────────
 
@@ -141,14 +123,10 @@
     const theme = wear(root, view.look, desktop);
     root.dataset.grid = view.look.showGrid === false ? "off" : "on";
     root.dataset.dock = view.look.dock ?? "bottom";
-    root.dataset.pet = view.look.petSize ?? "medium";
     for (const sheet of view.sheets) {
       const nodes = drawn.get(sheet.id);
       if (nodes) wear(nodes.node, sheet.look, theme);
     }
-    const glow =
-      (view.look.palette ?? usual)?.[theme]?.glow ?? getComputedStyle(root).getPropertyValue("--glow").trim();
-    toStage({ theme, glow, still: view.look.motion === "none" });
   }
   invoke("current_look").then(learn).catch(() => {});
   listen("look", learn);
@@ -161,8 +139,7 @@
   // ───────────── sheets ─────────────
 
   const narrow = () => desk.clientWidth < NARROW;
-  // The bot's head reaches above the ledge; sheets keep clear of it.
-  const room = () => ({ x: 0, y: 0, w: desk.clientWidth, h: Math.max(desk.clientHeight - 40, 0) });
+  const room = () => ({ x: 0, y: 0, w: desk.clientWidth, h: desk.clientHeight });
 
   function lay(nodes, place) {
     const { style } = nodes.node;
@@ -489,12 +466,11 @@
     ["chartPalette", "Charts", [["default", "Accent"], ["colorblind", "Color-blind safe"], ["mono", "Gray"]]],
     ["showGrid", "Desk", [[true, "Dotted"], [false, "Plain"]], true],
     ["dock", "Rolled up", [["left", "Left"], ["bottom", "Below"], ["right", "Right"]], true],
-    ["petSize", "Me", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], true],
   ];
   const USUAL = {
     mode: "system", accent: "character", style: "character", fontScale: 100, font: "system",
     density: "comfortable", contrast: "standard", motion: "system", chartPalette: "default",
-    showGrid: true, dock: "bottom", petSize: "medium",
+    showGrid: true, dock: "bottom",
   };
   let lookFor = null; // one sheet's id, or the whole canvas
 
@@ -556,7 +532,7 @@
   }
   $("look-open").addEventListener("click", () => showLook($("look").hidden));
 
-  // ───────────── the ledge ─────────────
+  // ───────────── the bar ─────────────
 
   const PUT = [
     ["My day", { do: "show", topics: ["day"] }],
@@ -628,27 +604,108 @@
     // One reply at a time; what is typed stays until it can go.
     if (!text || $("go").disabled) return;
     try {
+      say("");
       const said = await invoke("canvas_say", { text, about });
       words.value = "";
       askAbout(null);
-      if (said) say(said);
+      alone = said.alone;
+      if (said.line) say(said.line);
     } catch (error) {
       say(String(error), "trouble");
     }
   });
 
+  const writes = (node) => node?.matches?.("input:not([type=checkbox], [type=radio]), textarea");
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape") return;
-    if (!$("ask").hidden) closeAsk();
-    else if (!menu.hidden) {
-      showMenu(false);
-      $("add").focus();
-    } else if (!$("look").hidden) {
-      showLook(false);
-      $("look-open").focus();
-    } else if (about) askAbout(null);
-    else if (view?.trial) act({ do: "undo" });
+    if (event.key === "Escape") {
+      if (!$("ask").hidden) closeAsk();
+      else if (!menu.hidden) {
+        showMenu(false);
+        $("add").focus();
+      } else if (!$("look").hidden) {
+        showLook(false);
+        $("look-open").focus();
+      } else if (about) askAbout(null);
+      else if (view?.trial) act({ do: "undo" });
+      else if (writes(document.activeElement)) document.activeElement.blur();
+      else invoke("canvas_close");
+      return;
+    }
+    // A letter typed on nothing in particular is for the bar; it lands
+    // there because the bar has the focus before the letter arrives.
+    const letter = event.key.length === 1 && event.key !== " ";
+    if (!letter || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+    if (writes(document.activeElement) || !$("ask").hidden || !menu.hidden) return;
+    words.focus();
   });
+
+  // ───────────── the window ─────────────
+
+  $("close").addEventListener("click", () => invoke("canvas_close"));
+
+  let pinned = false;
+  const pin = $("pin");
+  invoke("sheet_pin_kind")
+    .then((kind) => {
+      pin.hidden = kind === "none";
+      pin.title = kind === "workspaces" ? "Keep in front and on every workspace" : "Keep in front";
+    })
+    .catch(() => {});
+  pin.addEventListener("click", async () => {
+    try {
+      await invoke("canvas_pin", { on: !pinned });
+      pinned = !pinned;
+      pin.setAttribute("aria-pressed", pinned);
+    } catch (error) {
+      say(String(error), "trouble");
+    }
+  });
+
+  // The window's top left corner stays put while it is resized, so the
+  // pointer's place in the page is the new size. One request at a time.
+  for (const edge of document.querySelectorAll(".edge")) {
+    edge.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      event.preventDefault();
+      edge.setPointerCapture(event.pointerId);
+      const wide = !edge.classList.contains("bottom");
+      const high = !edge.classList.contains("right");
+      const from = { w: window.innerWidth, h: window.innerHeight };
+      const by = { x: from.w - event.clientX, y: from.h - event.clientY };
+      let busy = false;
+      let next = null;
+      const send = (size, done) => {
+        if (busy && !done) {
+          next = size;
+          return;
+        }
+        busy = true;
+        invoke("canvas_resize", { size, done })
+          .catch((error) => console.error("canvas_resize", error))
+          .finally(() => {
+            busy = false;
+            const waiting = next;
+            next = null;
+            if (waiting) send(waiting, false);
+          });
+      };
+      const at = (e) => ({
+        width: wide ? Math.round(e.clientX + by.x) : from.w,
+        height: high ? Math.round(e.clientY + by.y) : from.h,
+      });
+      let last = null;
+      const follow = (e) => send((last = at(e)), false);
+      edge.addEventListener("pointermove", follow);
+      edge.addEventListener("lostpointercapture", () => {
+        edge.removeEventListener("pointermove", follow);
+        next = null;
+        if (last) send(last, true);
+      }, { once: true });
+    });
+  }
+  document.querySelector(".edge.corner").addEventListener("dblclick", () =>
+    invoke("canvas_resize", { size: null, done: true }),
+  );
 
   // ───────────── links ─────────────
 
