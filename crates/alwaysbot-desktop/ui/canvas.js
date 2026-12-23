@@ -260,7 +260,10 @@
         say(String(error), "trouble");
       }
     });
-    foot.append(origin, asking, again, open, copy, save);
+    // The buttons keep together when the line is too short for all.
+    const does = el("span", "does");
+    does.append(asking, again, open, copy, save);
+    foot.append(origin, does);
     const grip = el("div", "grip");
     grip.title = "Drag to resize";
     grip.setAttribute("aria-hidden", "true");
@@ -364,7 +367,7 @@
     node.style.zIndex = (sheet.pinned ? 100000 : 0) + sheet.z;
     if (nodes.handle.textContent !== sheet.title) nodes.handle.textContent = sheet.title;
     nodes.pin.setAttribute("aria-pressed", sheet.pinned);
-    nodes.origin.textContent = from(sheet);
+    nodes.origin.replaceChildren(el("span", "who", from(sheet)));
     // In words, not by color alone.
     if (sheet.origin.away) nodes.origin.append(el("strong", "far", "left this computer"));
     if (sheet.private) nodes.origin.append(el("strong", "private", "private, not saved"));

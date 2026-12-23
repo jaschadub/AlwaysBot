@@ -309,11 +309,18 @@ button[aria-pressed="true"] {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: flex-end;
   flex: none;
   gap: 0 2px;
   padding: 5px 20px 6px 16px;
   border-top: 1px solid var(--rule);
   font-size: 12px;
+}
+.sheet .does {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0 2px;
 }
 .sheet .origin {
   flex: 1 1 0;
@@ -323,18 +330,32 @@ button[aria-pressed="true"] {
   white-space: nowrap;
   color: var(--faint);
 }
-/* Where its words went, or that it is not kept, is never cut short. */
+/* Where its words went, or that it is not kept, is never cut short: who
+   wrote it gets the line to itself, and the labels stand in one piece
+   below it, on the row of the buttons where there is room. */
 .sheet .origin:has(strong) {
-  flex-basis: 100%;
+  display: contents;
+}
+.sheet .origin:has(strong) .who {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding-top: 3px;
   white-space: normal;
+  color: var(--faint);
 }
 .sheet .origin strong {
-  margin-left: 6px;
+  flex: none;
+  margin: 2px 4px 2px 0;
   padding: 1px 6px;
   border-radius: 5px;
   border: 1px solid currentColor;
   font-weight: 600;
   font-size: 11px;
+  white-space: nowrap;
+  color: var(--faint);
+}
+.sheet .origin strong:last-child {
+  margin-right: auto;
 }
 .sheet .origin .far {
   color: var(--watch);
