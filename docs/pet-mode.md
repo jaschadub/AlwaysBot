@@ -11,7 +11,7 @@ Voice works just as with the window.
 </p>
 
 Left alone, it pulls stunts of its own: a zip line, a cannon, a balloon
-ride and a rope swing.
+ride, a helicopter backpack and a rope swing.
 
 <p align="center">
   <img src="images/desktop-pet.gif" width="960" alt="A desktop with a terminal and a browser showing the AlwaysBot GitHub page. Left alone, the robot pet rides a zip line and fires itself out of a cannon, then vanishes; Ferris the crab floats up on a balloon and drifts down under a parachute, then rides a zip line; Gopher swings on a rope">
@@ -123,6 +123,7 @@ or mouse for 30 seconds and nothing is playing, it may pull a big stunt:
 | Get fired from a cannon | "human cannonball", "fire the cannon" |
 | Ride a zip line to a lower window | "do a zip line" |
 | Float up on a balloon, parachute down | "balloon ride", "up, up and away" |
+| Fly around on a helicopter backpack until it crashes into the top or a side | "helicopter backpack", "fly around" |
 | A friend (another of your characters) drops by to wave | "invite a friend" |
 
 Come back mid-stunt and it finishes the one under way, then settles down.
@@ -196,7 +197,7 @@ All on the settings window's **Pet** tab, or under `[bot]` in
 | Size | Small, medium (the character's own size) or large | `pet_size` |
 | How active | From calm (mostly sits and naps, uses less CPU) to lively | `pet_activity` (1 to 5, default 3) |
 | Little surprises | Ta-da poses, laps, tricks of its own, parachute, dizzy, knocking on the glass | `pet_surprises` |
-| Big stunts | The rope swing, flag, cannon, zip line, balloon, throwing it into a side | `pet_stunts` |
+| Big stunts | The rope swing, flag, cannon, zip line, balloon, helicopter backpack, throwing it into a side | `pet_stunts` |
 | Visitors | Another of your characters drops by now and then | `pet_visitors` |
 | Puff of smoke | Appearing and vanishing in a puff (also off with reduced motion) | `pet_puff` |
 | Sweating | Sweating while the computer works hard | `pet_sweat` |

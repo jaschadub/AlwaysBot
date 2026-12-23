@@ -27,8 +27,25 @@
       </g>
     </svg>
     <!-- What the big stunts set up: a cannon, a zip line, a balloon, a
-         flag. Drawn the same for every character (pet.js drawProps). -->
+         helicopter backpack, a flag. Drawn the same for every character (pet.js drawProps). -->
     <svg id="props" aria-hidden="true"></svg>
+    <!-- The helicopter backpack while the pet wears it: it glides along
+         with the pet from step to step, as the pet itself does. The frame
+         is drawn once; only the rotor and the smoke change in flight. -->
+    <div id="gadget" hidden aria-hidden="true">
+      <div class="lean">
+        <svg class="smoke" width="1" height="1"></svg>
+        <svg class="frame" width="1" height="1"></svg>
+        <svg class="rotor" width="1" height="1">
+          <ellipse class="blur" cx="0" cy="0" />
+          <path class="shade" />
+          <path class="blade" />
+          <path class="tip" />
+          <circle class="hub" cx="0" cy="0" />
+          <circle class="nut" cx="0" />
+        </svg>
+      </div>
+    </div>
     <!-- Another of the user's characters on a visit (pet.js showVisitor). -->
     <div id="visitor" hidden aria-hidden="true">
       <div id="visitor-face" class="mood-happy">
