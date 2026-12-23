@@ -4,15 +4,90 @@
 //! programs put there.
 
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use alwaysbot_brain::watch::{Bridge, Caller};
 use alwaysbot_core::canvas::board::{self, Origin};
+use alwaysbot_core::canvas::feeds::{self, Feed};
 use alwaysbot_core::canvas::surface::{self, Message};
-use alwaysbot_core::canvas::{compose, look};
+use alwaysbot_core::canvas::{compose, facts, logs, look};
+use alwaysbot_core::paths::Paths;
 use anyhow::{bail, Context, Result};
+use clap::Subcommand;
 
 /// The most that is read: far above what a sheet may hold.
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
+
+/// What a live sheet keeps fetching.
+#[derive(Debug, Subcommand)]
+pub enum Live {
+    /// The weather, from Open-Meteo: where you are, or the place given
+    Weather { place: Vec<String> },
+    /// A repository's open issues on GitHub: owner/name or its address
+    Issues { repository: String },
+    /// This computer's log, or the end of a log file
+    Log { file: Option<PathBuf> },
+    /// What a turned-on MCP tool answers, if it only reads
+    Tool {
+        /// The tool's name as `alwaysbot mcp list` shows it (`mcp_...`)
+        tool: String,
+        /// Fixed arguments, one JSON object
+        #[arg(long, default_value = "")]
+        arguments: String,
+        /// The sheet's title
+        #[arg(long)]
+        label: Option<String>,
+    },
+}
+
+/// Puts a live sheet on the canvas; the desktop app fetches it.
+pub fn live(paths: &Paths, what: Live) -> Result<()> {
+    let feed = match what {
+        Live::Weather { place } => Feed::Weather {
+            place: place.join(" "),
+        },
+        Live::Issues { repository } => Feed::Issues {
+            repo: feeds::repository(&repository)
+                .context("a repository is written as owner/name")?,
+        },
+        Live::Log { file } => Feed::Log {
+            path: match file {
+                Some(file) => std::path::absolute(&file)?
+                    .to_str()
+                    .context("that name cannot be kept")?
+                    .to_string(),
+                None => String::new(),
+            },
+        },
+        Live::Tool {
+            tool,
+            arguments,
+            label,
+        } => {
+            let bridge = Bridge::new(&paths.home);
+            match bridge.tools().iter().find(|t| t.name == tool) {
+                None => bail!("`{tool}` is not turned on; `alwaysbot mcp list` shows the tools"),
+                Some(t) if t.risky => bail!(
+                    "`{tool}` may send, change or delete things; live sheets only use tools \
+                     that read"
+                ),
+                Some(t) if t.needs && arguments.trim().is_empty() => {
+                    bail!("`{tool}` needs arguments; give them with --arguments '{{...}}'")
+                }
+                Some(t) => Feed::Tool {
+                    label: label
+                        .unwrap_or_else(|| feeds::Offer::new(&t.name, &t.server, &t.tool).label),
+                    tool,
+                    arguments,
+                },
+            }
+        }
+    };
+    let (id, _) = board::change_in(&paths.home, |board| board.show_feed(&feed, now()))?
+        .map_err(anyhow::Error::msg)?;
+    println!("{id}");
+    Ok(())
+}
 
 /// What a file asks for.
 #[derive(Debug)]
@@ -107,7 +182,13 @@ fn put_in(
             if !surface::is_surface_id(&id) {
                 bail!("a name is s_ and then lowercase letters, digits or underscores");
             }
-            let sheet = compose::sheet(&id, title, &text);
+            let now_at = chrono::Local::now();
+            let sheet = if logs::is_log(&text, now_at) {
+                let raw = logs::lines(&text, now_at);
+                facts::sheet(&id, title, feeds::log(title, raw, now_at))
+            } else {
+                compose::sheet(&id, title, &text)
+            };
             sheet.check()?;
             return board::change_in(home, |board| {
                 match board.sheet(&id).map(|sheet| &sheet.origin) {
@@ -182,6 +263,7 @@ pub fn list(home: &Path) -> Result<()> {
     for sheet in &board.sheets {
         let from = match &sheet.origin {
             Origin::Computer { .. } => "this computer",
+            Origin::Live { feed } => feed.source(),
             Origin::Bot { .. } => "the bot",
             Origin::Program => "a program",
             Origin::You => "you",
@@ -210,6 +292,16 @@ mod tests {
         assert_eq!(board.sheets.len(), 1);
         assert_eq!(board.sheets[0].title, "Night Build!");
         assert!(board.sheets[0].markdown().contains("Tag it"));
+    }
+
+    #[test]
+    fn a_log_that_is_put_there_is_read_as_one() {
+        let home = tempfile::tempdir().unwrap();
+        let text = "2026-12-23 08:00:00 INFO up\n2026-12-23 08:00:01 ERROR down\n\
+                    2026-12-23 08:00:02 INFO up again\n";
+        put_in(home.path(), text.as_bytes(), Some("app"), None, 1).unwrap();
+        let board = board::read_in(home.path()).unwrap();
+        assert!(board.sheets[0].markdown().contains("Error: down"));
     }
 
     #[test]

@@ -727,6 +727,19 @@ pub fn markdown(surface: &Surface, edits: &Edits) -> String {
             Slot::Evidence { items } => {
                 lines.extend(items.iter().map(|s| format!("- {}", s.label)));
             }
+            Slot::Log { events } => lines.extend(events.iter().map(|e| {
+                let times = if e.times > 1 {
+                    format!(" (×{})", e.times)
+                } else {
+                    String::new()
+                };
+                let when = [e.day.as_str(), &e.time, e.level.word(), &e.source]
+                    .into_iter()
+                    .filter(|part| !part.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                format!("- {when}: {}{times}", e.text.replace('\n', "\n  "))
+            })),
             Slot::Choice { items, selected } => {
                 let picked = edits.picked(id).unwrap_or(selected);
                 lines.extend(

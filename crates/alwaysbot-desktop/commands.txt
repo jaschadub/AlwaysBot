@@ -108,6 +108,7 @@ update_download
 canvas_now
 canvas_do
 canvas_say
+canvas_offers
 canvas_text
 canvas_save
 canvas_page

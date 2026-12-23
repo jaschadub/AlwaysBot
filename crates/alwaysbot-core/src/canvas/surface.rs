@@ -16,6 +16,8 @@ use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::logs::{self, Event};
+
 /// The set of parts a sheet may use. A name, never fetched.
 pub const CATALOG: &str = "https://alwaysbot.org/schemas/canvas/v1/catalog.json";
 /// The protocol version on every message.
@@ -187,6 +189,11 @@ pub enum Part {
         label: String,
         data: Binding,
     },
+    Log {
+        id: String,
+        label: String,
+        data: Binding,
+    },
     Request {
         id: String,
         action: Action,
@@ -210,6 +217,7 @@ impl Part {
             | Part::Playlist { id, .. }
             | Part::Evidence { id, .. }
             | Part::Choice { id, .. }
+            | Part::Log { id, .. }
             | Part::Request { id, .. } => id,
         }
     }
@@ -231,6 +239,7 @@ impl Part {
             Part::Playlist { .. } => "Playlist",
             Part::Evidence { .. } => "Evidence",
             Part::Choice { .. } => "Choice",
+            Part::Log { .. } => "Log",
             Part::Request { .. } => "Request",
         }
     }
@@ -257,7 +266,8 @@ impl Part {
             | Part::Notes { label, data, .. }
             | Part::Playlist { label, data, .. }
             | Part::Evidence { label, data, .. }
-            | Part::Choice { label, data, .. } => Some((label, data)),
+            | Part::Choice { label, data, .. }
+            | Part::Log { label, data, .. } => Some((label, data)),
             _ => None,
         }
     }
@@ -377,6 +387,9 @@ pub enum Slot {
         items: Vec<Opt>,
         selected: String,
     },
+    Log {
+        events: Vec<Event>,
+    },
 }
 
 impl Slot {
@@ -393,6 +406,7 @@ impl Slot {
             Slot::Playlist { .. } => "Playlist",
             Slot::Evidence { .. } => "Evidence",
             Slot::Choice { .. } => "Choice",
+            Slot::Log { .. } => "Log",
         }
     }
 
@@ -413,6 +427,7 @@ impl Slot {
             Slot::Playlist { .. } => Part::Playlist { id, label, data },
             Slot::Evidence { .. } => Part::Evidence { id, label, data },
             Slot::Choice { .. } => Part::Choice { id, label, data },
+            Slot::Log { .. } => Part::Log { id, label, data },
         }
     }
 
@@ -496,6 +511,16 @@ impl Slot {
                 items.iter().try_for_each(|item| {
                     name(&item.reference, at)?;
                     length(&item.label, 1, MAX_LABEL, at)
+                })
+            }
+            Slot::Log { events } => {
+                count(events.len(), 1, logs::MAX_EVENTS, at)?;
+                events.iter().try_for_each(|event| {
+                    length(&event.day, 0, logs::MAX_WHEN, at)?;
+                    length(&event.time, 0, logs::MAX_WHEN, at)?;
+                    length(&event.source, 0, logs::MAX_EVENT_SOURCE, at)?;
+                    length(&event.text, 1, logs::MAX_EVENT, at)?;
+                    count(event.times as usize, 1, logs::MAX_TIMES as usize, at)
                 })
             }
             Slot::Choice { items, selected } => {

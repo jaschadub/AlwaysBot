@@ -46,6 +46,8 @@ pub struct Turned {
     pub risky: bool,
     /// The server it belongs to.
     pub server: String,
+    /// It has arguments that must be given.
+    pub needs: bool,
 }
 
 /// The tools in `bridge.json`, called directly.
@@ -86,6 +88,10 @@ impl Caller for Bridge {
                     .into_iter()
                     .map(move |(name, enabled)| Turned {
                         name,
+                        needs: match &enabled.args {
+                            mcp::Args::Typed(specs) => specs.iter().any(|spec| spec.required),
+                            mcp::Args::Json => false,
+                        },
                         tool: enabled.tool,
                         risky: enabled.risky,
                         server: server.clone(),
@@ -108,8 +114,8 @@ impl Caller for Bridge {
             })?;
         if enabled.risky {
             return Err(format!(
-                "`{tool}` may send, change or delete things, and watches only use tools \
-                 that read"
+                "`{tool}` may send, change or delete things, and watches and live \
+                 sheets only use tools that read"
             ));
         }
         let arguments = direct_arguments(&enabled.args, arguments)
@@ -407,6 +413,7 @@ mod tests {
                     tool: tool.into(),
                     risky,
                     server: "mailspring".into(),
+                    needs: false,
                 })
                 .collect()
         }

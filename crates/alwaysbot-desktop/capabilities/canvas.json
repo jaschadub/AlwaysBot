@@ -9,6 +9,7 @@
     "core:default",
     "core:window:allow-start-dragging",
     "allow-canvas-now",
+    "allow-canvas-offers",
     "allow-character",
     "allow-canvas-do",
     "allow-canvas-say",

@@ -23,6 +23,7 @@ pub mod converse;
 pub(crate) mod direct;
 pub mod discover;
 mod fallback;
+pub mod feeds;
 pub mod imap;
 pub mod mcp;
 pub mod myserver;

@@ -9,6 +9,9 @@
 //!   so any brain can write one without learning a format.
 //! * [`facts`] makes sheets from what this computer knows itself, such as
 //!   its load, the calendar or the reminders, with no brain involved.
+//! * [`feeds`] makes sheets that keep fetching: the weather, a GitHub
+//!   repository's issues, and what a read-only MCP tool answers.
+//! * [`logs`] reads logs into events: when, how bad, who, and what.
 //! * [`look`] is how the canvas looks, changed by saying so: a change is
 //!   shown first, then kept or taken back, and can be undone.
 //! * [`board`] is what is on the canvas: the sheets, where they lie, the
@@ -20,7 +23,9 @@ pub mod ask;
 pub mod board;
 pub mod compose;
 pub mod facts;
+pub mod feeds;
 pub mod layout;
+pub mod logs;
 pub mod look;
 pub mod surface;
 

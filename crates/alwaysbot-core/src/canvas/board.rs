@@ -6,7 +6,7 @@
 //! writes it: `alwaysbot canvas put`, and forgetting. Three kinds of sheet
 //! are never in it: one made in a private conversation, one still being
 //! written, and the contents of one filled from this computer (its load,
-//! the calendar), of which only the subjects are saved.
+//! the calendar) or fetched, of which only the subject is saved.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::cut;
 use super::facts::Topic;
+use super::feeds::Feed;
 use super::layout::{self, Rect};
 use super::look::Looks;
 use super::surface::{Check, Message, Refusal, Slot, Surface, MAX_CHECK, MAX_CHECKS};
@@ -129,6 +130,8 @@ impl Edits {
 pub enum Origin {
     /// Put together from what this computer knows, with no brain involved.
     Computer { topics: Vec<Topic> },
+    /// Fetched again and again, with no brain involved.
+    Live { feed: Feed },
     /// Written by a brain, named, and whether that is off this computer.
     Bot { by: String, away: bool },
     /// Put there by a program on this computer.
@@ -148,7 +151,7 @@ pub struct Page {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Sheet {
     pub origin: Origin,
-    /// Left out of the file for a sheet from this computer.
+    /// Left out of the file for a sheet that is read or fetched again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub surface: Option<Surface>,
     pub id: String,
@@ -211,8 +214,12 @@ impl Sheet {
                 words
             })
             .collect();
+        let fetched = match &self.origin {
+            Origin::Live { feed } => feed.words(),
+            _ => String::new(),
+        };
         format!(
-            "{}\n{}\n{}\n{}",
+            "{}\n{fetched}\n{}\n{}\n{}",
             self.title,
             self.markdown(),
             notes.join("\n"),
@@ -335,6 +342,26 @@ impl Board {
             topics: topics.to_vec(),
         };
         self.add(title, origin, |_| None, now)
+    }
+
+    /// Puts a sheet that keeps fetching `feed` on the canvas, or brings
+    /// forward the one that is there. True when it is new.
+    pub fn show_feed(&mut self, feed: &Feed, now: i64) -> Result<(String, bool), String> {
+        feed.check()?;
+        let there = self
+            .sheets
+            .iter()
+            .find(|s| matches!(&s.origin, Origin::Live { feed: f } if f == feed));
+        if let Some(id) = there.map(|s| s.id.clone()) {
+            self.raise(&id);
+            return Ok((id, false));
+        }
+        let origin = Origin::Live { feed: feed.clone() };
+        let id = self.add(&feed.title(), origin, |_| None, now)?;
+        if let Some(sheet) = self.sheet_mut(&id) {
+            sheet.page = feed.page();
+        }
+        Ok((id, true))
     }
 
     /// Unrolled and in front.
@@ -495,8 +522,8 @@ impl Board {
             }
         }
         for sheet in &mut out.sheets {
-            if matches!(sheet.origin, Origin::Computer { .. }) {
-                // Read again every few seconds: nothing to save each time.
+            if matches!(sheet.origin, Origin::Computer { .. } | Origin::Live { .. }) {
+                // Read or fetched again soon: nothing to save each time.
                 sheet.surface = None;
                 sheet.changed = sheet.made;
             }
@@ -863,5 +890,26 @@ mod tests {
         std::fs::write(folder.path().join(super::super::FILE), "{ nope").unwrap();
         assert!(Shelf::open(folder.path()).board().sheets.is_empty());
         assert!(folder.path().join("canvas.json.broken").exists());
+    }
+
+    #[test]
+    fn a_fetched_sheet_saves_only_what_to_fetch() {
+        let home = tempfile::tempdir().unwrap();
+        let feed = Feed::Issues {
+            repo: "dana/recipes".into(),
+        };
+        let mut shelf = Shelf::open(home.path());
+        let (id, new) = shelf.change(|b| b.show_feed(&feed, 1)).unwrap();
+        assert!(new);
+        let surface = super::super::compose::sheet(&id, "Issues", "a secret plan");
+        shelf.change(|b| b.fill(&id, surface, 2));
+        let text = std::fs::read_to_string(home.path().join(super::super::FILE)).unwrap();
+        assert!(text.contains("dana/recipes") && !text.contains("secret plan"));
+        assert_eq!(shelf.change(|b| b.show_feed(&feed, 3)), Ok((id, false)));
+        let bad = Feed::Issues { repo: "x".into() };
+        assert!(shelf.change(|b| b.show_feed(&bad, 3)).is_err());
+        // Its name is a mention, though its contents are not in the file.
+        let named = read_in(home.path()).unwrap();
+        assert!(named.sheets[0].words().contains("dana/recipes"));
     }
 }

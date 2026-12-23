@@ -1,0 +1,422 @@
+//! Fetches what the canvas's live sheets show
+//! (`alwaysbot_core::canvas::feeds`): the weather from Open-Meteo, a
+//! repository's open issues from GitHub, and the answer of a turned-on MCP
+//! tool that only reads. No model is involved.
+//!
+//! Logs are read on this computer: the system's with `journalctl`, or the
+//! end of a file.
+//!
+//! What is sent: the place to Open-Meteo, the repository's name to GitHub,
+//! and a tool's fixed arguments to that tool. GitHub also gets the user's
+//! `GITHUB_TOKEN` when one is saved, which private repositories need; it
+//! goes to api.github.com and nowhere else.
+
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::time::Duration;
+
+use alwaysbot_core::approval::Standing;
+use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
+use alwaysbot_core::canvas::logs;
+use alwaysbot_core::config::Config;
+use alwaysbot_core::paths::{expand_home, Paths};
+use alwaysbot_core::{brief, units};
+use chrono::Local;
+use serde_json::Value;
+
+use crate::brief::{forecast, Live, OPEN_METEO_BUSY, PLACE_HINT};
+use crate::mcp;
+use crate::watch::{Bridge, Caller};
+
+/// Days on the weather sheet, today included.
+const DAYS: u32 = 5;
+const GITHUB: &str = "https://api.github.com/";
+const GITHUB_SECONDS: u64 = 20;
+/// Far above what thirty issues take.
+const MAX_ANSWER: usize = 8 * 1024 * 1024;
+/// How much of a log file's end is read.
+const LOG_END: u64 = 256 * 1024;
+/// The variable `alwaysbot mcp key` keeps a GitHub token in.
+const TOKEN: &str = "GITHUB_TOKEN";
+
+/// The turned-on tools that can be put on the canvas by name: they only
+/// read, need no arguments, and the user never said "never" to them.
+pub fn offers(paths: &Paths, caller: &dyn Caller) -> Vec<Offer> {
+    let standing = Standing::load(&paths.standing_answers());
+    caller
+        .tools()
+        .into_iter()
+        .filter(|tool| !tool.risky && !tool.needs && standing.get(&tool.name) != Some(false))
+        .map(|tool| Offer::new(&tool.name, &tool.server, &tool.tool))
+        .collect()
+}
+
+/// Fetches `feed` once. It blocks for up to a minute, so it runs on a
+/// thread of its own.
+pub fn fetch(paths: &Paths, feed: &Feed) -> Result<Fetched, Trouble> {
+    feed.check()?;
+    match feed {
+        Feed::Tool {
+            tool,
+            arguments,
+            label,
+        } => Ok(ask_tool(
+            paths,
+            &Bridge::new(&paths.home),
+            tool,
+            arguments,
+            label,
+        )?),
+        Feed::Weather { place } => {
+            let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+            wait_for(weather(&Live::new(&paths.home), &config, place))?.map_err(|why| Trouble {
+                wait: why.contains(OPEN_METEO_BUSY).then_some(1800),
+                why,
+            })
+        }
+        Feed::Log { path } => Ok(log(path, &feed.title())?),
+        Feed::Issues { repo } => wait_for(issues(GITHUB, repo, mcp::find_key(TOKEN)))?,
+    }
+}
+
+/// The newest events of the system's log, or of the file `path`.
+fn log(path: &str, title: &str) -> Result<Fetched, String> {
+    let now = Local::now();
+    let raw = if path.is_empty() {
+        logs::journal(&journal()?)
+    } else {
+        logs::lines(&end_of(&expand_home(path))?, now)
+    };
+    Ok(Fetched {
+        title: None,
+        items: feeds::log(title, raw, now),
+    })
+}
+
+/// Whether this computer keeps a log AlwaysBot can read by itself.
+pub fn has_journal() -> bool {
+    cfg!(target_os = "linux") && mcp::program_found("journalctl")
+}
+
+fn journal() -> Result<String, String> {
+    if !has_journal() {
+        return Err(
+            "this computer keeps no log I can read by itself; name a log file, such as \
+             “show ~/build.log”"
+                .to_string(),
+        );
+    }
+    let output = std::process::Command::new("journalctl")
+        .args(["--no-pager", "--quiet", "--output=json", "--lines=400"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("the system's log could not be read: {e}"))?;
+    if !output.status.success() {
+        let said = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "the system's log could not be read: {}",
+            alwaysbot_core::card::plain(said.trim(), 160)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// The last lines of the file `path`.
+fn end_of(path: &Path) -> Result<String, String> {
+    let unread = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => format!("there is no file {}", path.display()),
+        std::io::ErrorKind::PermissionDenied => {
+            format!("you may not read {}", path.display())
+        }
+        _ => format!("{} could not be read: {e}", path.display()),
+    };
+    // Opening a pipe would wait for someone to write to it.
+    if !std::fs::metadata(path).map_err(unread)?.is_file() {
+        return Err(format!("{} is not a file", path.display()));
+    }
+    let mut file = std::fs::File::open(path).map_err(unread)?;
+    let size = file.metadata().map_err(unread)?.len();
+    let skipped = size.saturating_sub(LOG_END);
+    file.seek(SeekFrom::Start(skipped)).map_err(unread)?;
+    let mut bytes = Vec::new();
+    file.take(LOG_END).read_to_end(&mut bytes).map_err(unread)?;
+    let text = String::from_utf8_lossy(&bytes);
+    // What is cut in half at the start is left out.
+    let whole = match text.split_once('\n') {
+        Some((_, rest)) if skipped > 0 => rest,
+        _ => &text,
+    };
+    Ok(whole.to_string())
+}
+
+fn wait_for<T>(work: impl std::future::Future<Output = T>) -> Result<T, String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(runtime.block_on(work))
+}
+
+fn ask_tool(
+    paths: &Paths,
+    caller: &dyn Caller,
+    tool: &str,
+    arguments: &str,
+    label: &str,
+) -> Result<Fetched, String> {
+    if Standing::load(&paths.standing_answers()).get(tool) == Some(false) {
+        return Err(format!("you said never to use `{tool}`"));
+    }
+    // Refuses a tool that is off or may change things, each time: it may
+    // have been turned off since the sheet was made.
+    feeds::tool(&caller.call(tool, arguments)?, label, Local::now())
+}
+
+async fn weather(live: &Live, config: &Config, place: &str) -> Result<Fetched, String> {
+    let (place, query) = match place.trim() {
+        // The user's own place is written as for the brief.
+        "" => {
+            let own = config.brief.place(&config.bot.location);
+            (own, brief::search_name(own))
+        }
+        named => (named, named),
+    };
+    if place.is_empty() {
+        return Err(PLACE_HINT.to_string());
+    }
+    let (answer, name) = forecast(live, place, query, DAYS).await?;
+    feeds::weather(&answer, &name, units::for_config(config))
+}
+
+async fn issues(api: &str, repo: &str, token: Option<String>) -> Result<Fetched, Trouble> {
+    let host = url::Url::parse(api).map_err(|e| e.to_string())?;
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(GITHUB_SECONDS))
+        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
+        // The token stays with the host it is for.
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut url = host.join("search/issues").map_err(|e| e.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("q", &format!("repo:{repo} is:issue is:open"))
+        .append_pair("sort", "created")
+        .append_pair("order", "desc")
+        .append_pair("per_page", "30");
+    let mut request = client
+        .get(url)
+        .header("Accept", "application/vnd.github+json");
+    let has_token = token.is_some();
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let mut response = request.send().await.map_err(|e| {
+        let why = crate::brief::weather_why(&e);
+        format!("GitHub could not be reached: {why}")
+    })?;
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let header = |name: &str| -> Option<i64> {
+            response.headers().get(name)?.to_str().ok()?.parse().ok()
+        };
+        let spent = header("x-ratelimit-remaining") == Some(0);
+        let until = header("retry-after").or_else(|| {
+            let reset = header("x-ratelimit-reset").filter(|_| spent)?;
+            Some(reset - Local::now().timestamp())
+        });
+        return Err(match status {
+            401 => format!("GitHub did not accept the saved {TOKEN}").into(),
+            403 | 429 if spent || until.is_some() => Trouble {
+                why: "GitHub asks to wait a little before asking again".to_string(),
+                wait: Some(until.unwrap_or(60).clamp(30, 3600)),
+            },
+            404 | 422 if has_token => {
+                format!("GitHub knows no repository {repo} that the saved {TOKEN} may read").into()
+            }
+            404 | 422 => format!(
+                "GitHub knows no public repository {repo}. For a private one, save a token \
+                 that may read its issues: alwaysbot mcp key {TOKEN}"
+            )
+            .into(),
+            _ => format!("GitHub answered {}", response.status()).into(),
+        });
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "GitHub stopped sending".to_string())?
+    {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_ANSWER {
+            return Err("GitHub's answer is too large".to_string().into());
+        }
+    }
+    let answer: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "GitHub's answer could not be read")
+        .map_err(str::to_string)?;
+    Ok(feeds::issues(&answer, Local::now())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::watch::Turned;
+    use alwaysbot_core::canvas::surface::Slot;
+    use serde_json::json;
+    use wiremock::matchers::{header, method, path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    struct Tools;
+
+    impl Caller for Tools {
+        fn tools(&self) -> Vec<Turned> {
+            let tool = |name: &str, risky, needs| Turned {
+                name: format!("mcp_cve_{name}"),
+                tool: name.to_string(),
+                risky,
+                server: "cve".into(),
+                needs,
+            };
+            vec![
+                tool("list_feed", false, false),
+                tool("get_vulnerability", false, true),
+                tool("list_other", false, false),
+                tool("send_report", true, false),
+            ]
+        }
+        fn call(&self, tool: &str, arguments: &str) -> Result<Value, String> {
+            assert_eq!((tool, arguments), ("mcp_cve_list_feed", "{\"limit\":2}"));
+            Ok(json!({"structuredContent": {"items": [{"id": "CVE-1", "severity": "high"}]}}))
+        }
+    }
+
+    #[test]
+    fn only_tools_that_read_and_were_not_refused_are_offered_and_asked() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut standing = Standing::default();
+        standing.set("mcp_cve_list_other", false);
+        standing.save(&paths.standing_answers()).unwrap();
+        let labels: Vec<String> = offers(&paths, &Tools)
+            .into_iter()
+            .map(|o| o.label)
+            .collect();
+        assert_eq!(labels, ["List feed from cve"]);
+
+        let ask = |tool: &str| ask_tool(&paths, &Tools, tool, "{\"limit\":2}", "Holes");
+        let fetched = ask("mcp_cve_list_feed").unwrap();
+        assert!(matches!(&fetched.items[0].1, Slot::Table { rows, .. } if rows[0][0] == "CVE-1"));
+        assert!(ask("mcp_cve_list_other").unwrap_err().contains("never"));
+        // The real bridge has no such tool turned on.
+        let feed = Feed::Tool {
+            tool: "mcp_cve_list_feed".into(),
+            arguments: String::new(),
+            label: String::new(),
+        };
+        assert!(fetch(&paths, &feed)
+            .unwrap_err()
+            .why
+            .contains("not turned on"));
+    }
+
+    #[test]
+    fn a_log_files_end_is_read_and_nothing_but_files() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("app.log");
+        let line = |n: usize| format!("2026-12-23 08:00:00 ERROR line {n} {}\n", "x".repeat(90));
+        let text: String = (0..5000).map(line).collect();
+        std::fs::write(&file, &text).unwrap();
+        let fetched = log(&file.display().to_string(), "app.log").unwrap();
+        let Slot::Log { events } = &fetched.items[0].1 else {
+            panic!("{fetched:?}")
+        };
+        assert!(events[0].text.starts_with("line 4999 "));
+        let end = end_of(&file).unwrap();
+        assert!(end.len() as u64 <= LOG_END && end.starts_with("2026-12-23"));
+        assert!(log("/dev/null", "x").unwrap_err().contains("not a file"));
+        assert!(log("/nonexistent/a.log", "x")
+            .unwrap_err()
+            .contains("no file"));
+    }
+
+    #[tokio::test]
+    async fn issues_come_from_github_with_the_token_when_there_is_one() {
+        let server = MockServer::start().await;
+        let found = json!({"total_count": 1, "items": [{"number": 7, "title": "A bug",
+            "created_at": "2026-12-01T00:00:00Z", "user": {"login": "dana"}}]});
+        Mock::given(method("GET"))
+            .and(path("/search/issues"))
+            .and(query_param("q", "repo:a/private is:issue is:open"))
+            .and(header("authorization", "Bearer secret"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(found))
+            .mount(&server)
+            .await;
+        Mock::given(query_param("q", "repo:a/busy is:issue is:open"))
+            .respond_with(
+                ResponseTemplate::new(403)
+                    .insert_header("x-ratelimit-remaining", "0")
+                    .insert_header("retry-after", "90"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(query_param("q", "repo:a/moved is:issue is:open"))
+            .respond_with(
+                ResponseTemplate::new(302).insert_header("location", "https://elsewhere.test/"),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(422))
+            .with_priority(9)
+            .mount(&server)
+            .await;
+        let api = format!("{}/", server.uri());
+        let fetched = issues(&api, "a/private", Some("secret".into()))
+            .await
+            .unwrap();
+        assert!(matches!(&fetched.items[1].1, Slot::Table { rows, .. } if rows[0][2] == "A bug"));
+        let private = issues(&api, "a/private", None).await.unwrap_err();
+        assert!(private.why.contains("mcp key GITHUB_TOKEN"), "{private:?}");
+        let busy = issues(&api, "a/busy", None).await.unwrap_err();
+        assert_eq!(busy.wait, Some(90));
+        let moved = issues(&api, "a/moved", Some("secret".into())).await;
+        assert!(moved.unwrap_err().why.contains("302"));
+    }
+
+    #[tokio::test]
+    async fn the_weather_sheet_uses_the_place_asked_for_or_the_users_own() {
+        let server = MockServer::start().await;
+        for (name, latitude) in [("Oslo", 59.9), ("Lisbon", 38.7)] {
+            Mock::given(path("/search"))
+                .and(query_param("name", name))
+                .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                    "results": [{"name": name, "latitude": latitude, "longitude": 1.0}]
+                })))
+                .mount(&server)
+                .await;
+        }
+        Mock::given(path("/forecast"))
+            .and(query_param("forecast_days", "5"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "current": {"temperature_2m": 3.0, "weather_code": 0}
+            })))
+            .mount(&server)
+            .await;
+        let live = Live {
+            geocoding_url: format!("{}/search", server.uri()),
+            forecast_url: format!("{}/forecast", server.uri()),
+            ..Live::new(std::path::Path::new("/nonexistent"))
+        };
+        let mut config = Config::default();
+        let none = weather(&live, &config, "").await.unwrap_err();
+        assert!(none.contains("Where you are"), "{none}");
+        config.bot.location = "Lisbon, Portugal".into();
+        for (asked, title) in [("Oslo", "Weather in Oslo"), ("", "Weather in Lisbon")] {
+            let fetched = weather(&live, &config, asked).await.unwrap();
+            assert_eq!(fetched.title.as_deref(), Some(title));
+        }
+    }
+}

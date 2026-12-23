@@ -131,6 +131,7 @@
 
     Trend: trend,
     Table: table,
+    Log: log,
     Checklist: checklist,
 
     Notes(id, tools) {
@@ -394,7 +395,11 @@
       body.replaceChildren(
         ...rows.map((row) => {
           const line = el("tr");
-          row.forEach((text, c) => line.append(el("td", numbers[c] ? "num" : "", text)));
+          row.forEach((text, c) => {
+            // A name or a date is read whole or not at all.
+            const whole = text.length <= 18 && c < row.length - 1;
+            line.append(el("td", numbers[c] ? "num" : whole ? "whole" : "", text));
+          });
           return line;
         }),
       );
@@ -409,6 +414,99 @@
         seen = key;
         slot = next;
         find.hidden = slot.rows.length < 8;
+        draw();
+      },
+    };
+  }
+
+  // Events, newest first, under their days. How bad one is shows as a word
+  // and a mark, not by color alone; a long one opens when it is pressed.
+  function log() {
+    const node = el("div", "log");
+    const bar = el("div", "sift");
+    const trouble = el("button");
+    trouble.type = "button";
+    const find = el("input", "find");
+    find.type = "search";
+    find.placeholder = "Find in this list";
+    find.setAttribute("aria-label", "Find in this list");
+    bar.append(find, trouble);
+    const list = el("div", "events");
+    const none = el("p", "faint");
+    node.append(bar, list, none);
+
+    let events = [];
+    let only = false;
+    let seen = "";
+    const opened = new Set();
+    const bad = (event) => event.level === "error" || event.level === "warning";
+    const keyOf = (event) => JSON.stringify([event.day, event.time, event.source, event.text]);
+
+    function draw() {
+      const words = find.value.trim().toLowerCase();
+      const troubles = events.filter(bad).length;
+      trouble.hidden = !troubles && !only;
+      trouble.textContent = `Problems ${troubles}`;
+      trouble.setAttribute("aria-pressed", only);
+      const shown = events.filter(
+        (event) =>
+          (!only || bad(event)) &&
+          (!words || `${event.source} ${event.text}`.toLowerCase().includes(words)),
+      );
+      const at = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      const out = [];
+      let day = null;
+      let lines = null;
+      for (const event of shown) {
+        if (event.day !== day || !lines) {
+          day = event.day;
+          if (day) out.push(el("h4", "", day));
+          lines = el("ol");
+          out.push(lines);
+        }
+        const key = keyOf(event);
+        const item = el("li", event.level);
+        const line = el("button");
+        line.type = "button";
+        line.dataset.key = key;
+        line.setAttribute("aria-expanded", opened.has(key));
+        line.addEventListener("click", () => {
+          // Selecting some of the text is not a press.
+          if (String(window.getSelection())) return;
+          const open = !opened.has(key);
+          if (open) opened.add(key);
+          else opened.delete(key);
+          line.setAttribute("aria-expanded", open);
+        });
+        const top = el("span", "top");
+        if (event.time) top.append(el("time", "", event.time));
+        if (event.source) top.append(el("span", "source", event.source));
+        if (bad(event)) top.append(el("strong", "", event.level === "error" ? "Error" : "Warning"));
+        if (event.times > 1) top.append(el("span", "times", `×${event.times}`));
+        line.append(top, el("span", "what", event.text));
+        item.append(line);
+        lines.append(item);
+      }
+      list.replaceChildren(...out);
+      if (at) [...list.querySelectorAll("button")].find((line) => line.dataset.key === at)?.focus();
+      none.hidden = shown.length > 0;
+      none.textContent = only && !words ? "No problems." : "Nothing matches.";
+    }
+    trouble.addEventListener("click", () => {
+      only = !only;
+      draw();
+    });
+    find.addEventListener("input", draw);
+    return {
+      node,
+      update(next) {
+        const key = JSON.stringify(next);
+        if (key === seen) return;
+        seen = key;
+        events = next.events;
+        const now = new Set(events.map(keyOf));
+        for (const old of opened) if (!now.has(old)) opened.delete(old);
+        bar.hidden = events.length < 5 && !events.some(bad);
         draw();
       },
     };

@@ -1,5 +1,6 @@
 //! The canvas window: answers stay on it as sheets, beside sheets from this
-//! computer and the user's own notes and lists (`alwaysbot_core::canvas`).
+//! computer, ones that keep fetching (`alwaysbot_brain::feeds`) and the
+//! user's own notes and lists (`alwaysbot_core::canvas`).
 //!
 //! The window is the switch. While it is open a long answer lands on it
 //! instead of the Info Sheet, and the brain is told what makes a good
@@ -16,16 +17,19 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use alwaysbot_brain::watch::Days;
+use alwaysbot_brain::feeds as fetching;
+use alwaysbot_brain::watch::{Bridge, Days};
 use alwaysbot_core::canvas::ask::{self, Ask, Place};
 use alwaysbot_core::canvas::board::{Board, Origin, Page, Sheet, Shelf};
 use alwaysbot_core::canvas::compose;
 use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
+use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
 use alwaysbot_core::canvas::layout::{self, Rect};
 use alwaysbot_core::canvas::look::{Changes, Wish};
 use alwaysbot_core::canvas::surface::{Slot, Surface};
 use alwaysbot_core::handed::{Handed, Kind};
 use alwaysbot_core::paths::Paths;
+use alwaysbot_core::reach::Reach;
 use alwaysbot_core::{activity, hours, strain, Config};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -37,6 +41,11 @@ const LABEL: &str = "canvas";
 const DRAW_EVERY: Duration = Duration::from_millis(90);
 /// Samples of the processor kept for its line.
 const MAX_SAMPLES: usize = 90;
+/// How long to wait after a fetch that failed, in seconds, unless the
+/// service named a time.
+const AFTER_TROUBLE: i64 = 120;
+/// What was fetched this lately is not fetched again on request.
+const FRESH: i64 = 10;
 
 /// Read by the engine, which has no window to ask.
 static OPEN: AtomicBool = AtomicBool::new(false);
@@ -55,7 +64,28 @@ pub fn wanted(text: &str) -> Option<Ask> {
         on_canvas: false,
         trying: TRYING.load(Ordering::Relaxed),
     };
-    ask::understand(text, place)
+    let named = text.to_lowercase().contains("canvas");
+    understand(text, place, named)
+}
+
+/// What `text` wants, the tools the user turned on included.
+/// `may_name_a_tool` is unset for words that are not about the canvas.
+fn understand(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
+    let ask = ask::understand(text, place);
+    if !may_name_a_tool || !matches!(ask, None | Some(Ask::Write { .. })) {
+        return ask;
+    }
+    match feeds::named(&ask::subject(text), &offers()) {
+        Some(offer) => Some(Ask::Live(offer.feed.clone())),
+        None => ask,
+    }
+}
+
+/// The user's tools that can be a sheet.
+fn offers() -> Vec<Offer> {
+    Paths::discover()
+        .map(|paths| fetching::offers(&paths, &Bridge::new(&paths.home)))
+        .unwrap_or_default()
 }
 
 /// An answer on its way onto a sheet.
@@ -69,6 +99,47 @@ struct Stream {
 struct Reading {
     at: i64,
     items: Vec<Item>,
+}
+
+/// What a live sheet's feed brought.
+#[derive(Default)]
+struct Brought {
+    /// When it was last fetched well, and that.
+    at: i64,
+    fetched: Option<Fetched>,
+    /// Why the last try brought nothing.
+    trouble: Option<String>,
+    /// When to fetch again.
+    next: i64,
+    /// The service asked to be left alone until then.
+    held: i64,
+    fetching: bool,
+}
+
+impl Brought {
+    fn take(&mut self, feed: &Feed, result: Result<Fetched, Trouble>, now: i64) {
+        self.fetching = false;
+        match result {
+            Ok(fetched) => {
+                self.at = now;
+                self.next = now + feed.every();
+                self.fetched = Some(fetched);
+                self.trouble = None;
+            }
+            Err(Trouble { why, wait }) => {
+                self.next = now + wait.unwrap_or(AFTER_TROUBLE);
+                self.held = wait.map_or(0, |wait| now + wait);
+                self.trouble = Some(why);
+            }
+        }
+    }
+
+    /// The user asked to fetch now.
+    fn hurry(&mut self, now: i64) {
+        if now - self.at >= FRESH && now >= self.held {
+            self.next = now;
+        }
+    }
 }
 
 pub struct Canvas(Mutex<State>);
@@ -87,6 +158,7 @@ struct State {
     aside: bool,
     private: bool,
     readings: BTreeMap<Topic, Reading>,
+    brought: BTreeMap<Feed, Brought>,
     /// The calendar is being read.
     reading_day: bool,
     ticks: Option<(u64, u64)>,
@@ -115,6 +187,7 @@ pub fn start(app: &AppHandle, paths: &Paths) {
         aside: false,
         private: alwaysbot_core::memory::private_at(&paths.memory()),
         readings: BTreeMap::new(),
+        brought: BTreeMap::new(),
         reading_day: false,
         ticks: None,
         samples: Vec::new(),
@@ -224,6 +297,90 @@ impl State {
         Ok(id)
     }
 
+    /// Puts a sheet that keeps fetching `feed` in front.
+    fn show_live(&mut self, feed: &Feed) -> Result<(), String> {
+        let private = self.private;
+        let (id, new) = self.board(|board| {
+            let (id, new) = board.show_feed(feed, now())?;
+            if let Some(sheet) = board.sheet_mut(&id).filter(|_| new) {
+                sheet.private = private;
+            }
+            Ok::<_, String>((id, new))
+        })?;
+        if new {
+            // Once for the sheet, not each time it is fetched again.
+            let local = matches!(feed, Feed::Tool { .. } | Feed::Log { .. });
+            let kind = match feed {
+                Feed::Log { .. } => activity::Kind::Read,
+                _ => activity::Kind::Tool,
+            };
+            let entry = activity::Entry::new(kind, "put a live sheet up")
+                .target(feed.source().to_string())
+                .allowed_by(activity::AllowedBy::YouAsked)
+                .reach(if local {
+                    Reach::ThisComputer
+                } else {
+                    Reach::Cloud
+                });
+            activity::record(&self.paths, entry);
+        }
+        self.fill_live(&id);
+        Ok(())
+    }
+
+    fn feed(&self, id: &str) -> Option<Feed> {
+        match &self.shelf.board().sheet(id)?.origin {
+            Origin::Live { feed } => Some(feed.clone()),
+            _ => None,
+        }
+    }
+
+    /// Puts what was last fetched on the sheet `id`.
+    fn fill_live(&mut self, id: &str) {
+        let Some(feed) = self.feed(id) else {
+            return;
+        };
+        let brought = self.brought.get(&feed);
+        let fetched = brought.and_then(|b| b.fetched.as_ref());
+        let title = fetched
+            .and_then(|f| f.title.clone())
+            .unwrap_or_else(|| feed.title());
+        let items = match (fetched, brought.and_then(|b| b.trouble.as_ref())) {
+            (Some(fetched), _) => fetched.items.clone(),
+            (None, trouble) => {
+                let text = trouble.map_or("One moment…".to_string(), |why| sentence(why));
+                vec![(title.clone(), Slot::Text { text })]
+            }
+        };
+        let surface = facts::sheet(id, &title, items);
+        self.board(|board| board.fill(id, surface, now()));
+    }
+
+    /// The feeds to fetch now: on a sheet that is open, and due. Each is
+    /// marked as being fetched.
+    fn due(&mut self) -> Vec<Feed> {
+        let shown: Vec<Feed> = self
+            .shelf
+            .board()
+            .sheets
+            .iter()
+            .filter(|sheet| !sheet.rolled)
+            .filter_map(|sheet| match &sheet.origin {
+                Origin::Live { feed } => Some(feed.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut due = Vec::new();
+        for feed in shown {
+            let brought = self.brought.entry(feed.clone()).or_default();
+            if !brought.fetching && brought.next <= now() {
+                brought.fetching = true;
+                due.push(feed);
+            }
+        }
+        due
+    }
+
     fn names(&self) -> Vec<String> {
         let sheets = &self.shelf.board().sheets;
         sheets.iter().map(|sheet| sheet.id.clone()).collect()
@@ -286,15 +443,44 @@ impl State {
             Origin::Computer { topics } => topics.as_slice(),
             _ => &[],
         };
+        let live = match &sheet.origin {
+            Origin::Live { feed } => Some((feed, self.brought.get(feed))),
+            _ => None,
+        };
+        let brought = live.and_then(|(_, brought)| brought);
+        let there = brought.is_some_and(|b| b.fetched.is_some());
         SheetView {
+            source: live.map(|(feed, _)| match brought.filter(|_| there) {
+                Some(b) => format!("From {} · {}", feed.source(), clock(b.at)),
+                None => format!("From {}", feed.source()),
+            }),
+            stale: brought.filter(|_| there).and_then(|b| b.trouble.clone()),
             sheet: sheet.clone(),
             busy: sheet.busy,
             private: sheet.private,
-            waiting: topics.iter().any(|topic| self.waits_for(*topic)),
+            waiting: topics.iter().any(|topic| self.waits_for(*topic))
+                || live.is_some() && brought.is_none_or(|b| !there && b.trouble.is_none()),
             look: Dressed::new(self.shelf.board().looks.shown(Some(&sheet.id))),
-            can_ask: !sheet.busy && topics.iter().all(|topic| topic.may_be_asked_about()),
+            can_ask: !sheet.busy
+                && topics.iter().all(|topic| topic.may_be_asked_about())
+                && live.is_none_or(|(feed, _)| there && feed.may_be_asked_about()),
         }
     }
+}
+
+/// The time of day of `at`, as the user writes it.
+fn clock(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|at| hours::time(&at.with_timezone(&chrono::Local)))
+        .unwrap_or_default()
+}
+
+/// A reason as a sentence.
+fn sentence(why: &str) -> String {
+    let mut chars = why.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    let end = if why.ends_with('.') { "" } else { "." };
+    format!("{}{}{end}", first.unwrap_or_default(), chars.as_str())
 }
 
 /// A look with the colors worked out from its accent.
@@ -334,6 +520,12 @@ struct SheetView {
     look: Dressed,
     /// Whether "Ask about this" is offered.
     can_ask: bool,
+    /// Whom a live sheet is from, and when it was fetched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    /// Why what a live sheet shows is no longer fresh.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stale: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -380,7 +572,8 @@ impl State {
         let front = self.shelf.board().front().map(|sheet| sheet.id.clone());
         let room = self.room;
         match ask {
-            Ask::Open | Ask::Close | Ask::MustStay | Ask::Write { .. } => {}
+            Ask::Open | Ask::Close | Ask::MustStay | Ask::WhichRepository | Ask::Write { .. } => {}
+            Ask::Live(feed) => self.show_live(&feed)?,
             Ask::Tidy => self.board(|board| board.tidy(room)),
             Ask::Show(topics) => {
                 self.show(&topics)?;
@@ -670,6 +863,7 @@ fn freshen(app: &AppHandle) {
     let mut whole = false;
     let mut views = Vec::new();
     let mut read_day = false;
+    let mut due = Vec::new();
     if let Some(mut state) = state(app) {
         whole |= state.shelf.sync();
         if state.shelf.board().looks.trial.is_some() {
@@ -714,6 +908,7 @@ fn freshen(app: &AppHandle) {
                 views.extend(board.sheet(id).map(|sheet| state.sheet(sheet)));
             }
         }
+        due = state.due();
         if whole {
             let view = state.view();
             drop(state);
@@ -728,11 +923,34 @@ fn freshen(app: &AppHandle) {
         let app = app.clone();
         std::thread::spawn(move || day(&app));
     }
+    for feed in due {
+        let app = app.clone();
+        std::thread::spawn(move || fetch(&app, &feed));
+    }
+}
+
+/// Fetches `feed` and puts it on its sheets.
+fn fetch(app: &AppHandle, feed: &Feed) {
+    let Some(paths) = state(app).map(|state| state.paths.clone()) else {
+        return;
+    };
+    let result = fetching::fetch(&paths, feed);
+    if let Err(trouble) = &result {
+        eprintln!("{} brought nothing: {}", feed.source(), trouble.why);
+    }
+    change(app, |state| {
+        let brought = state.brought.entry(feed.clone()).or_default();
+        brought.take(feed, result, now());
+        for id in state.names() {
+            if state.feed(&id).as_ref() == Some(feed) {
+                state.fill_live(&id);
+            }
+        }
+    });
 }
 
 impl State {
     fn read(&mut self, topic: Topic) -> Vec<Item> {
-        let time = |t: chrono::NaiveTime| hours::time(&t);
         match topic {
             Topic::Computer => {
                 let ticks = crate::pet::cpu_ticks();
@@ -758,7 +976,7 @@ impl State {
                 let path = self.paths.home.join(alwaysbot_core::watches::FILE);
                 facts::watches(&alwaysbot_core::watches::Watches::load(&path))
             }
-            Topic::Activity => facts::activity(&activity::today(&self.paths), &time),
+            Topic::Activity => facts::activity(&activity::today(&self.paths), chrono::Local::now()),
             // Read apart, because it may take a while.
             Topic::Day => Vec::new(),
         }
@@ -812,6 +1030,10 @@ pub enum Deed {
     },
     Show {
         topics: Vec<Topic>,
+    },
+    /// Keep fetching this on a sheet.
+    Live {
+        feed: Feed,
     },
     Notes,
     List,
@@ -892,7 +1114,10 @@ pub fn canvas_now(app: AppHandle) -> Option<View> {
 
 #[tauri::command]
 pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
-    let reads = matches!(deed, Deed::Show { .. } | Deed::Refresh { .. });
+    let reads = matches!(
+        deed,
+        Deed::Show { .. } | Deed::Live { .. } | Deed::Refresh { .. }
+    );
     // Typing and moving are on the page already; drawing them again would
     // only get in the way.
     let quiet = matches!(
@@ -929,6 +1154,7 @@ impl State {
             Deed::Show { topics } => {
                 self.show(&topics)?;
             }
+            Deed::Live { feed } => self.show_live(&feed)?,
             Deed::Notes => self.act(Ask::Notes("Notes".to_string()))?,
             Deed::List => self.act(Ask::List("List".to_string()))?,
             Deed::Tidy => self.act(Ask::Tidy)?,
@@ -948,6 +1174,9 @@ impl State {
                     if let Some(reading) = self.readings.get_mut(&topic) {
                         reading.at = 0;
                     }
+                }
+                if let Some(feed) = self.feed(&id) {
+                    self.brought.entry(feed).or_default().hurry(now());
                 }
             }
             Deed::Tick {
@@ -1040,7 +1269,7 @@ pub fn canvas_say(app: AppHandle, text: String, about: Option<String>) -> Result
         on_canvas: true,
         trying: TRYING.load(Ordering::Relaxed),
     };
-    match ask::understand(&text, place) {
+    match understand(&text, place, true) {
         // The chat reads this one the same way.
         Some(Ask::Write { .. }) | None => {
             link.tell(Command::Send(text));
@@ -1060,6 +1289,30 @@ pub fn canvas_say(app: AppHandle, text: String, about: Option<String>) -> Result
             })
         }
     }
+}
+
+/// What the "Put up" menu offers besides the canvas's own sheets.
+#[derive(Debug, Default, Serialize)]
+pub struct Offers {
+    /// A place is set for the weather.
+    place: bool,
+    /// The system keeps a log that can be read.
+    journal: bool,
+    tools: Vec<Offer>,
+}
+
+#[tauri::command]
+pub async fn canvas_offers() -> Offers {
+    let read = || {
+        let paths = Paths::discover().ok()?;
+        let config = Config::load(&paths.config()).unwrap_or_default();
+        Some(Offers {
+            place: !config.brief.place(&config.bot.location).is_empty(),
+            journal: fetching::has_journal(),
+            tools: offers(),
+        })
+    };
+    read().unwrap_or_default()
 }
 
 /// The sheet as text, with the user's edits, for copying.
@@ -1195,6 +1448,41 @@ impl WindowSize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fetch_that_fails_keeps_what_was_there_and_waits() {
+        let feed = Feed::Weather {
+            place: "Oslo".into(),
+        };
+        let mut brought = Brought {
+            fetching: true,
+            ..Brought::default()
+        };
+        let fetched = Fetched {
+            title: None,
+            items: Vec::new(),
+        };
+        brought.take(&feed, Ok(fetched), 1000);
+        assert_eq!((brought.next, brought.fetching), (1900, false));
+        // Just fetched: asking again changes nothing.
+        brought.hurry(1005);
+        assert_eq!(brought.next, 1900);
+        brought.hurry(1100);
+        assert_eq!(brought.next, 1100);
+        brought.take(&feed, Err("no network".to_string().into()), 1100);
+        assert!(brought.fetched.is_some() && brought.trouble.is_some());
+        assert_eq!(brought.next, 1100 + AFTER_TROUBLE);
+        brought.hurry(1101);
+        assert_eq!(brought.next, 1101);
+        // A service that asked to wait is left alone until then.
+        let busy = Trouble {
+            why: "busy".into(),
+            wait: Some(600),
+        };
+        brought.take(&feed, Err(busy), 1200);
+        brought.hurry(1300);
+        assert_eq!(brought.next, 1800);
+    }
 
     #[test]
     fn the_window_keeps_the_size_it_was_dragged_to() {

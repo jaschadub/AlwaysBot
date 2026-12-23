@@ -669,6 +669,11 @@ Check current model listings before changing the default; they move fast.
   desktop's `canvas.rs` holds the window and `ui/canvas*.js` only draws. A
   new kind of part needs its `Slot` in `surface.rs`, a builder in
   `canvas-parts.js`, and its way back to Markdown in `compose.rs`.
+  Live sheets from outside: `feeds.rs` in core decides what an answer looks
+  like, `alwaysbot-brain/src/feeds.rs` fetches it (no model; MCP tools only
+  when enabled, read-only and not refused), the desktop keeps the timer.
+  `logs.rs` turns the journal, log files and records into events. Tool
+  answers and logs never go to a brain, and contents are never saved.
   `Topic::may_be_asked_about` keeps calendar, reminders, watches and the
   activity log away from brains: a new topic must decide it. The window
   has no bot of its own: the pet or the face says the replies, and the page

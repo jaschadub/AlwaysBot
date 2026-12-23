@@ -205,6 +205,7 @@
     if (origin.from === "computer") return "This computer";
     if (origin.from === "program") return "Put here by a program";
     if (origin.from === "you") return "Yours";
+    if (origin.from === "live") return sheet.source;
     if (sheet.busy) return "Writing…";
     return origin.by ? `By ${origin.by}` : "By the bot";
   };
@@ -241,7 +242,7 @@
     const origin = el("span", "origin");
     const asking = button("Ask about this", "Ask the bot about this sheet", () => askAbout(id));
     const again = button("↻", "Read it again", () => act({ do: "refresh", id }));
-    const open = button("Open page", "Open the page this came from in your browser", () =>
+    const open = button("Page ↗", "Open the page this came from in your browser", () =>
       invoke("canvas_page", { id }).catch((error) => say(String(error), "trouble")),
     );
     const copy = button("Copy", "Copy as text", async () => {
@@ -368,13 +369,19 @@
     if (nodes.handle.textContent !== sheet.title) nodes.handle.textContent = sheet.title;
     nodes.pin.setAttribute("aria-pressed", sheet.pinned);
     nodes.origin.replaceChildren(el("span", "who", from(sheet)));
+    nodes.origin.classList.toggle("live", sheet.origin.from === "live");
     // In words, not by color alone.
     if (sheet.origin.away) nodes.origin.append(el("strong", "far", "left this computer"));
+    if (sheet.stale) {
+      const stale = el("strong", "far", "not refreshed");
+      stale.title = sheet.stale;
+      nodes.origin.append(stale);
+    }
     if (sheet.private) nodes.origin.append(el("strong", "private", "private, not saved"));
     nodes.asking.hidden = !sheet.can_ask;
-    nodes.again.hidden = sheet.origin.from !== "computer";
+    nodes.again.hidden = !["computer", "live"].includes(sheet.origin.from);
     nodes.open.hidden = !sheet.page;
-    if (sheet.page) nodes.open.textContent = `Open in ${sheet.page.label}`;
+    if (sheet.page) nodes.open.textContent = `${sheet.page.label} ↗`;
     nodes.copy.hidden = nodes.save.hidden = sheet.busy;
     // An answer coming in is followed, unless the user scrolled up.
     const { page } = nodes;
@@ -555,12 +562,29 @@
     }),
   );
 
+  // Fills the bar with the start of a request, for the user to finish.
+  function begin(text) {
+    askAbout(null);
+    words.value = text;
+    words.focus();
+  }
+
   const menu = $("menu");
-  function showMenu(on) {
+  async function showMenu(on) {
+    const offers = on && (await invoke("canvas_offers").catch(() => ({ place: false, tools: [] })));
     menu.hidden = !on;
     $("add").setAttribute("aria-expanded", on);
     if (!on) return;
-    const items = [...PUT];
+    const live = (feed) => ({ do: "live", feed });
+    const items = [
+      ...PUT,
+      ["Weather", offers.place ? live({ kind: "weather" }) : () => begin("Weather in ")],
+      ["GitHub issues…", () => begin("Issues from ")],
+      offers.journal
+        ? ["This computer's log", live({ kind: "log" })]
+        : ["A log file…", () => begin("Show the log ~/")],
+      ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
+    ];
     if (view?.closed) items.push(["The last closed sheet", { do: "back" }]);
     menu.replaceChildren(
       ...items.map(([name, deed]) => {
@@ -569,7 +593,8 @@
         button.setAttribute("role", "menuitem");
         button.addEventListener("click", () => {
           showMenu(false);
-          act(deed);
+          if (typeof deed === "function") deed();
+          else act(deed);
         });
         return button;
       }),

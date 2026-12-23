@@ -432,6 +432,7 @@ mod tests {
                 tool: "search_mail".into(),
                 risky: false,
                 server: "ms".into(),
+                needs: false,
             }]
         }
 

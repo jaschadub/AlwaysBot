@@ -371,6 +371,12 @@ enum CanvasAction {
         #[arg(long)]
         name: Option<String>,
     },
+    /// Put a sheet on the canvas that keeps itself up to date while the
+    /// canvas is open. No model is asked
+    Live {
+        #[command(subcommand)]
+        what: canvas::Live,
+    },
     /// Say whether the canvas understands a file, and change nothing
     Check { file: PathBuf },
     /// List the sheets
@@ -2289,6 +2295,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             CanvasAction::Put { file, title, name } => {
                 canvas::put(&paths.home, &file, title.as_deref(), name.as_deref())?
             }
+            CanvasAction::Live { what } => canvas::live(&paths, what)?,
             CanvasAction::Check { file } => canvas::check(&file)?,
             CanvasAction::List => canvas::list(&paths.home)?,
             CanvasAction::Open => {

@@ -330,6 +330,11 @@ button[aria-pressed="true"] {
   white-space: nowrap;
   color: var(--faint);
 }
+/* How fresh it is matters: it is read whole, above the buttons if need be. */
+.sheet .origin.live {
+  flex: 1 0 auto;
+  max-width: 100%;
+}
 /* Where its words went, or that it is not kept, is never cut short: who
    wrote it gets the line to itself, and the labels stand in one piece
    below it, on the row of the buttons where there is room. */
@@ -709,6 +714,103 @@ th:last-child {
 .table td {
   min-width: 5ch;
   overflow-wrap: break-word;
+}
+/* One long word must not push the whole column out of sight. */
+.table td:last-child:not(.num) {
+  min-width: 12ch;
+  overflow-wrap: anywhere;
+}
+.table .whole {
+  white-space: nowrap;
+}
+.sift {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.sift[hidden] {
+  display: none;
+}
+.sift .find {
+  flex: 1;
+  min-width: 0;
+}
+.sift button {
+  flex: none;
+  white-space: nowrap;
+}
+.log h4 {
+  margin: 10px 0 2px;
+  color: var(--faint);
+  font-size: 0.86em;
+  font-weight: 650;
+}
+.log ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.log li {
+  border-left: 3px solid var(--rule);
+}
+.log li + li {
+  margin-top: 1px;
+}
+.log li.warning {
+  border-left-color: var(--watch);
+}
+.log li.error {
+  border-left-color: var(--bad);
+}
+.log li.debug {
+  opacity: 0.75;
+}
+.log li button {
+  display: block;
+  width: 100%;
+  padding: 4px 4px 5px 10px;
+  border: 0;
+  border-radius: 0 6px 6px 0;
+  background: none;
+  text-align: left;
+  user-select: text;
+}
+.log li button:hover {
+  background: var(--well);
+}
+.log .top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--faint);
+  font-size: 0.82em;
+}
+.log time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.log .source {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log .warning strong {
+  color: var(--watch);
+}
+.log .error strong {
+  color: var(--bad);
+}
+.log .what {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.log [aria-expanded="true"] .what {
+  display: block;
+  white-space: pre-wrap;
 }
 .table .find {
   width: 100%;
@@ -1140,6 +1242,8 @@ th[aria-sort="descending"] button::after {
   bottom: calc(100% + 8px);
   display: grid;
   min-width: 190px;
+  max-height: calc(100vh - 150px);
+  overflow: auto;
   padding: 6px;
   border-radius: 12px;
   background: var(--paper);

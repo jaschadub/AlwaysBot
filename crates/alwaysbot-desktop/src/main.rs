@@ -2037,6 +2037,7 @@ fn main() {
             canvas::canvas_now,
             canvas::canvas_do,
             canvas::canvas_say,
+            canvas::canvas_offers,
             canvas::canvas_text,
             canvas::canvas_save,
             canvas::canvas_page,

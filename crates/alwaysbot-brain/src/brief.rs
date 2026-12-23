@@ -493,6 +493,11 @@ fn worth_retrying(error: &reqwest::Error) -> bool {
     !error.is_timeout() && (error.is_connect() || error.is_request())
 }
 
+/// Open-Meteo counts requests by network address, so others behind the
+/// same one can use them up.
+pub(crate) const OPEN_METEO_BUSY: &str =
+    "Open-Meteo has had too many requests from this network and asks to wait";
+
 /// Pauses before the second and third try.
 const WEATHER_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
 
@@ -516,6 +521,9 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
             }
         }
     };
+    if response.status().as_u16() == 429 {
+        return Err(OPEN_METEO_BUSY.to_string());
+    }
     if !response.status().is_success() {
         return Err(format!("Open-Meteo answered {}", response.status()));
     }
@@ -528,11 +536,29 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
 /// The place's coordinates (looked up by name unless given), then the
 /// forecast for today.
 pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<Weather, String> {
+    let (answer, name) = forecast(live, place, query, 1).await?;
+    brief::parse_weather(&answer, &name)
+}
+
+/// Open-Meteo's answer for the next `days` days at `place`, and the
+/// place's name.
+pub(crate) async fn forecast(
+    live: &Live,
+    place: &str,
+    query: &str,
+    days: u32,
+) -> Result<(Value, String), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(WEATHER_SECONDS))
         .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
+    // The brief needs less of now than a sheet does.
+    let current = if days == 1 {
+        "temperature_2m,weather_code"
+    } else {
+        "temperature_2m,weather_code,apparent_temperature,wind_speed_10m"
+    };
     let (latitude, longitude, name) = match brief::coordinates(place) {
         Some((lat, lon)) => (lat, lon, place.trim().to_string()),
         None => {
@@ -563,18 +589,17 @@ pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<
         [
             ("latitude", latitude.to_string().as_str()),
             ("longitude", longitude.to_string().as_str()),
-            ("current", "temperature_2m,weather_code"),
+            ("current", current),
             (
                 "daily",
                 "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
             ),
             ("timezone", "auto"),
-            ("forecast_days", "1"),
+            ("forecast_days", days.to_string().as_str()),
         ],
     )
     .map_err(|e| e.to_string())?;
-    let answer = get_json(&client, url).await?;
-    brief::parse_weather(&answer, &name)
+    Ok((get_json(&client, url).await?, name))
 }
 
 /// Calls the tool for `part` and reads its answer with `read`. Notes in

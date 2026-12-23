@@ -6,6 +6,7 @@ use chrono::{DateTime, Local, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 use super::cut;
+use super::logs::{self, Level, Raw};
 use super::surface::{
     Meter, Point, Row, Slot, Surface, Unit, MAX_CELL, MAX_ROWS, MAX_ROW_LABEL, MAX_ROW_VALUE,
 };
@@ -237,33 +238,29 @@ pub fn watches(watches: &Watches) -> Vec<Item> {
 }
 
 /// Today's entries of the activity log, newest first.
-pub fn activity(records: &[Record], time: &dyn Fn(NaiveTime) -> String) -> Vec<Item> {
+pub fn activity(records: &[Record], now: DateTime<Local>) -> Vec<Item> {
     if records.is_empty() {
         return vec![text("Today", "Nothing yet today.")];
     }
     let mut records: Vec<&Record> = records.iter().collect();
-    records.sort_by_key(|record| std::cmp::Reverse(record.at));
-    let lines = records
+    records.sort_by_key(|record| record.at);
+    let raw = records
         .iter()
-        .take(40)
         .map(|record| {
             let what = match &record.entry.target {
                 Some(target) => format!("{} ({target})", record.entry.what),
                 None => record.entry.what.clone(),
             };
-            vec![
-                time(record.at.with_timezone(&Local).time()),
-                cut(&what, MAX_CELL),
-                cut(&record.entry.allowed_by.words(), MAX_CELL),
-            ]
+            Raw {
+                at: Some(record.at.with_timezone(&Local)),
+                level: Level::Info,
+                source: record.entry.kind.label().to_string(),
+                text: format!("{what}\nAllowed by: {}", record.entry.allowed_by.words()),
+            }
         })
         .collect();
-    let columns = ["When", "What", "Allowed by"].map(str::to_string).to_vec();
-    let slot = Slot::Table {
-        columns,
-        rows: lines,
-    };
-    vec![("Today".to_string(), slot)]
+    let events = logs::events(raw, now);
+    vec![("Today".to_string(), Slot::Log { events })]
 }
 
 #[cfg(test)]
@@ -313,8 +310,8 @@ mod tests {
         for items in [
             reminders(&waiting, Local::now()),
             reminders(&Reminders::default(), Local::now()),
-            activity(&[record], &plain),
-            activity(&[], &plain),
+            activity(&[record], Local::now()),
+            activity(&[], Local::now()),
             watches(&Watches::default()),
             trouble(Topic::Day, &long.repeat(20)),
             computer(Load::default(), &[]),

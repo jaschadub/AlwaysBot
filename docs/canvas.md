@@ -27,6 +27,10 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "show my day on the canvas" | Today's and tomorrow's calendar |
 | "put this computer on the canvas" | How busy the processor and memory are, live |
 | "show my reminders on the canvas" | Reminders; also "watches" and "what you did" |
+| "weather", "weather in Lisbon" | The weather now and the next days, [live](#live-sheets) |
+| "issues from owner/name" | A GitHub repository's open issues, live |
+| "cve feed" | What a [tool you turned on](tools.md#programs-on-your-computer-through-mcp) answers, live |
+| "this computer's log", "show ~/build.log" | A [log](#logs-and-events), live |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
 In the canvas's own bar you can leave out "on the canvas" for all but the
@@ -36,6 +40,53 @@ canvas counts.
 Any brain works. It writes Markdown as always, and AlwaysBot turns tables,
 `- [ ]` lines, "Name: 42%" lines and values over time into parts you can
 use. What it does not recognize stays the text it was.
+
+## Live sheets
+
+Some sheets keep themselves up to date. AlwaysBot fetches them itself, on a
+timer, and no brain is asked. **Put up…** beside the bar lists them.
+
+| Sheet | From | Refreshed every |
+|---|---|---|
+| Weather | [Open-Meteo](https://open-meteo.com/) | 15 minutes |
+| Issues | GitHub | 5 minutes |
+| A tool's answer | An MCP server you added | 5 minutes |
+| A log | This computer | 10 seconds |
+
+They are refreshed only while the canvas is open and the sheet is not rolled
+up. ↻ does it now. The foot of a sheet says where it is from and when it was
+read; if a refresh fails, the last answer stays and the sheet says so.
+
+- **Weather** without a place uses the one in your settings.
+- **Issues** need no account for a public repository. For a private one, or
+  many sheets, save a token with `alwaysbot mcp key GITHUB_TOKEN`. It is sent
+  to `api.github.com` and nowhere else.
+- **Tools:** only a tool that is turned on, only reads, and that you have not
+  told the bot never to use. Name it in a few words, or pick it in **Put
+  up…**. One that needs details is put up from a terminal:
+
+```sh
+alwaysbot canvas live tool mcp_cve_list_feed --arguments '{"kev": true}' --label "Exploited holes"
+alwaysbot canvas live weather "Lisbon"
+alwaysbot canvas live issues owner/name
+alwaysbot canvas live log ~/build.log
+```
+
+[Tools](tools.md#programs-on-your-computer-through-mcp) shows how to add a
+server, also one on the internet.
+
+## Logs and events
+
+A log comes up as a list of events, newest first: the time, where it is from
+and what happened, under the day it happened. Errors and warnings have a
+colored edge and say so in words. **Problems** shows only those, the box
+above finds words, and a click on a long event opens it. The same line many
+times in a row is one event with a count.
+
+"This computer's log" reads the system journal (Linux with systemd). "Show
+~/build.log" reads the end of any log file you can read. "What you did" shows
+the bot's own [activity log](activity.md) the same way, and `alwaysbot canvas
+put build.log` puts up a log as it is now.
 
 ## Working with sheets
 
@@ -89,6 +140,10 @@ examples in `crates/alwaysbot-core/src/canvas/fixtures/`.
 - **Your calendar, reminders, watches and the activity log never go to a
   brain.** Those sheets are read on this computer, have no "Ask about this",
   and what they show is not saved in the file.
+- **Logs and what your tools answer stay on this computer too**, by the same
+  rules. Of any live sheet, only what to fetch is saved, never the contents.
+- A weather sheet sends the place to Open-Meteo, an issues sheet sends the
+  repository's name to GitHub, and a tool gets the details you gave it.
 - A sheet says who wrote it. If its words went to a cloud service it says
   "left this computer".
 - Sheets made in a [private conversation](memory.md#private-conversation)

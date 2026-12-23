@@ -5,6 +5,7 @@
 
 use super::cut;
 use super::facts::Topic;
+use super::feeds::{self, Feed};
 use super::look::{self, Said, Wish};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,6 +16,10 @@ pub enum Ask {
     Tidy,
     /// A sheet from this computer about these.
     Show(Vec<Topic>),
+    /// A sheet that keeps fetching this.
+    Live(Feed),
+    /// Asked for issues without saying whose.
+    WhichRepository,
     /// An empty note, or an empty list, with this title.
     Notes(String),
     List(String),
@@ -52,6 +57,14 @@ impl Ask {
                 [Topic::Computer] => "Here is how busy this computer is.".to_string(),
                 _ => "It's on the canvas.".to_string(),
             },
+            Ask::Live(Feed::Weather { .. }) => "Here is the weather.".to_string(),
+            Ask::Live(Feed::Issues { .. }) => "Here are the issues.".to_string(),
+            Ask::Live(Feed::Log { .. }) => "Here is the log.".to_string(),
+            Ask::Live(Feed::Tool { .. }) => "It's on the canvas.".to_string(),
+            Ask::WhichRepository => {
+                "Which repository? Say it like \u{201c}issues from owner/name on the canvas\u{201d}."
+                    .to_string()
+            }
             Ask::Notes(_) => "A fresh note.".to_string(),
             Ask::List(title) if title == "List" => "A new list.".to_string(),
             Ask::List(title) => format!("A list for {title}."),
@@ -122,6 +135,9 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
         Some(end) => polite[..polite.len() - end.len()].trim_end(),
         None => polite,
     };
+    if let Some(ask) = live(&without_end(text), end.is_some()) {
+        return Some(ask);
+    }
     if let Some(ask) = put(wish) {
         return Some(ask);
     }
@@ -224,6 +240,110 @@ fn command(text: &str, on_canvas: bool) -> Option<Ask> {
         _ => return None,
     };
     (named || on_canvas).then_some(ask)
+}
+
+/// Words around the subject of a request that do not change it.
+const AROUND: &[&str] = &[
+    "please", "can", "could", "would", "you", "put", "up", "show", "me", "add", "give", "open",
+    "pin", "bring", "i", "want", "need", "a", "the", "my", "sheet", "with", "of", "about", "live",
+];
+
+/// The weather, or a repository's issues, from the words as written: a
+/// place and a repository keep their capitals and dots. A question ("what's
+/// the weather") is for the canvas only when it says so.
+fn live(text: &str, says_where: bool) -> Option<Ask> {
+    let text = text.replace(" slash ", "/");
+    let words: Vec<&str> = text
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| matches!(c, ',' | '!' | '?' | ':' | ';' | '"')))
+        .map(|word| word.trim_end_matches('.'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let lower: Vec<String> = words
+        .iter()
+        .map(|word| word.to_lowercase().replace('\u{2019}', "'"))
+        .collect();
+    let around = |word: &String| {
+        AROUND.contains(&word.as_str())
+            || (says_where && matches!(word.as_str(), "what's" | "what" | "how's" | "how" | "is"))
+    };
+
+    if let Some(at) = lower.iter().position(|w| w == "weather" || w == "forecast") {
+        if !lower[..at].iter().all(around) {
+            return None;
+        }
+        let mut rest = at + 1;
+        if lower.get(rest).is_some_and(|w| w == "forecast") {
+            rest += 1;
+        }
+        let mut end = words.len();
+        while end > rest && matches!(lower[end - 1].as_str(), "today" | "now" | "right" | "like") {
+            end -= 1;
+        }
+        let place = match lower[rest..end].first().map(String::as_str) {
+            None => String::new(),
+            Some("in" | "for" | "at") if end > rest + 1 => {
+                // Taken from the words as written, commas and all.
+                let from = text.find(words[at])?;
+                let said = text[from..].split_whitespace().skip(rest + 1 - at);
+                let said: Vec<&str> = said.take(end - rest - 1).collect();
+                said.join(" ")
+                    .trim_end_matches([',', '.', '?', '!'])
+                    .to_string()
+            }
+            Some(_) => return None,
+        };
+        return Some(Ask::Live(Feed::Weather { place }));
+    }
+
+    // "show ~/build.log", "the log /var/log/syslog", "this computer's log"
+    let path = words
+        .iter()
+        .position(|word| word.starts_with(['/', '~']) && word.len() > 1);
+    let logs = |word: &String| matches!(word.as_str(), "log" | "logs" | "journal");
+    let is_log = lower.iter().any(logs) || path.is_some_and(|at| lower[at].ends_with(".log"));
+    let plain = lower.iter().enumerate().all(|(n, word)| {
+        Some(n) == path
+            || logs(word)
+            || around(word)
+            || matches!(
+                word.as_str(),
+                "this" | "computer" | "computer's" | "system" | "system's" | "file" | "from" | "in"
+            )
+    });
+    if is_log && plain {
+        let path = path.map(|at| words[at].to_string()).unwrap_or_default();
+        return Some(Ask::Live(Feed::Log { path }));
+    }
+
+    let mut repo = None;
+    let mut asked = false;
+    for (word, plain) in words.iter().zip(&lower) {
+        match plain.as_str() {
+            "issues" => asked = true,
+            "new" | "newest" | "latest" | "recent" | "open" | "github" | "on" | "from" | "in"
+            | "for" | "repo" | "repository" | "github's" => {}
+            _ if around(plain) => {}
+            _ if repo.is_none() => repo = Some(feeds::repository(word)?),
+            _ => return None,
+        }
+    }
+    let named = repo.is_some() || lower.iter().any(|w| w.starts_with("github"));
+    (asked && named).then_some(match repo {
+        Some(repo) => Ask::Live(Feed::Issues { repo }),
+        None => Ask::WhichRepository,
+    })
+}
+
+/// The subject of a request for the canvas, to look for among the tools:
+/// "put my recipes on the canvas" is about "recipes".
+pub fn subject(text: &str) -> String {
+    let clean = normal(&without_end(text));
+    let mut words: Vec<&str> = clean.split(' ').collect();
+    while words.len() > 1 && AROUND.contains(&words[0]) {
+        words.remove(0);
+    }
+    words.join(" ")
 }
 
 /// What to put on the canvas, when it is something kept on this computer.
@@ -492,5 +612,61 @@ mod tests {
         assert_eq!(understand("what time is it", trying), None);
         assert_eq!(bar("undo"), Some(Ask::Undo));
         assert_eq!(chat("reset the look of the canvas"), Some(Ask::ResetLook));
+    }
+
+    #[test]
+    fn the_weather_and_issues_keep_themselves_up_to_date() {
+        let weather = |place: &str| {
+            Some(Ask::Live(Feed::Weather {
+                place: place.to_string(),
+            }))
+        };
+        let issues = |repo: &str| {
+            Some(Ask::Live(Feed::Issues {
+                repo: repo.to_string(),
+            }))
+        };
+        assert_eq!(chat("show the weather on the canvas"), weather(""));
+        assert_eq!(
+            chat("What's the weather in Lisbon, Portugal on the canvas?"),
+            weather("Lisbon, Portugal")
+        );
+        assert_eq!(bar("Weather in New York."), weather("New York"));
+        assert_eq!(bar("weather forecast for Oslo today"), weather("Oslo"));
+        assert_eq!(bar("what's the weather"), None);
+        assert_eq!(chat("weather in Oslo"), None);
+        assert_eq!(bar("new issues from Foo/bar.js"), issues("Foo/bar.js"));
+        assert_eq!(
+            chat("Put GitHub issues for https://github.com/a/b on the canvas."),
+            issues("a/b")
+        );
+        assert_eq!(
+            chat("show issues from a slash b on the canvas"),
+            issues("a/b")
+        );
+        assert_eq!(bar("github issues"), Some(Ask::WhichRepository));
+        let log = |path: &str| {
+            Some(Ask::Live(Feed::Log {
+                path: path.to_string(),
+            }))
+        };
+        assert_eq!(chat("show me the system log on the canvas"), log(""));
+        assert_eq!(bar("this computer's logs"), log(""));
+        assert_eq!(bar("show ~/Build.log"), log("~/Build.log"));
+        assert_eq!(bar("the log /var/log/syslog"), log("/var/log/syslog"));
+        assert_eq!(bar("show ~/notes.md"), None);
+        assert!(matches!(bar("activity log"), Some(Ask::Show(_))));
+        for text in [
+            "compare three tents for rainy weather on the canvas",
+            "explain the issues with nuclear power on the canvas",
+            "weather proverbs on the canvas",
+        ] {
+            assert!(matches!(chat(text), Some(Ask::Write { .. })), "{text}");
+        }
+        assert_eq!(
+            subject("Show me my recipes on the canvas, please"),
+            "recipes"
+        );
+        assert_eq!(subject("cve feed"), "cve feed");
     }
 }
