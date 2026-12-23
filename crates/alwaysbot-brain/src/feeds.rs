@@ -7,7 +7,8 @@
 //! end of a file.
 //!
 //! Other agents are read on this computer too: Claude Code's sessions from
-//! `claude agents --json`, Symbiont's from its runtime API. They are only
+//! `claude agents --json`, Symbiont's from its runtime API, and those of
+//! Codex and Antigravity from what their hooks told. They are only
 //! read, never answered or told anything.
 //!
 //! What is sent: the place to Open-Meteo, the repository's name to GitHub,
@@ -19,6 +20,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
+use alwaysbot_core::agent_hooks::{self, Tool};
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
 use alwaysbot_core::canvas::{agents, logs};
@@ -106,7 +108,11 @@ fn log(path: &str, title: &str) -> Result<Fetched, String> {
 
 /// Whether there is an agent program to watch on this computer.
 pub fn has_agents(paths: &Paths, config: &Config) -> bool {
-    alwaysbot_core::program::found("claude") || runtime(paths, config).is_some()
+    alwaysbot_core::program::found("claude")
+        || runtime(paths, config).is_some()
+        || Tool::ALL
+            .into_iter()
+            .any(|tool| agent_hooks::is_on(tool) || tool.is_here())
 }
 
 /// The user's Symbiont runtime, if they use one: it answers for the bot,
@@ -119,8 +125,19 @@ fn runtime(paths: &Paths, config: &Config) -> Option<SymbiontGate> {
 async fn other_agents(paths: &Paths, config: &Config) -> Result<Fetched, String> {
     let claude = alwaysbot_core::program::found("claude");
     let gate = runtime(paths, config);
-    if !claude && gate.is_none() {
-        return Err("I found neither Claude Code nor Symbiont on this computer".to_string());
+    let now = Local::now();
+    let (on, off): (Vec<Tool>, Vec<Tool>) = Tool::ALL
+        .into_iter()
+        .partition(|&tool| agent_hooks::is_on(tool));
+    let silent: Vec<Tool> = off.into_iter().filter(|tool| tool.is_here()).collect();
+    let heard: Vec<_> = on
+        .into_iter()
+        .map(|tool| (tool, agent_hooks::heard(&paths.home, tool, now.timestamp())))
+        .collect();
+    if !claude && gate.is_none() && heard.is_empty() && silent.is_empty() {
+        return Err(
+            "I found no Claude Code, Codex, Antigravity or Symbiont on this computer".to_string(),
+        );
     }
     let sessions = async {
         match claude {
@@ -138,7 +155,7 @@ async fn other_agents(paths: &Paths, config: &Config) -> Result<Fetched, String>
         Err(why) if why.contains("did not answer") => Err("Symbiont is not running.".to_string()),
         Err(why) => Err(why),
     });
-    Ok(agents::sheet(sessions, runtime))
+    Ok(agents::sheet(sessions, runtime, heard, &silent, now))
 }
 
 /// Claude Code's own list of its sessions, finished ones included.

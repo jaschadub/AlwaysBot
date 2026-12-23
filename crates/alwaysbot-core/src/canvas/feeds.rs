@@ -58,7 +58,7 @@ pub enum Feed {
         #[serde(default)]
         path: String,
     },
-    /// Claude Code's sessions on this computer and Symbiont's agents.
+    /// The coding agents' sessions on this computer and Symbiont's agents.
     Agents,
 }
 
@@ -711,7 +711,7 @@ pub(super) fn line(text: &str, most: usize) -> String {
 }
 
 /// "2:05 PM" today, "Dec 22" this year, "Dec 22, 2025" before.
-fn when(at: DateTime<Local>, now: DateTime<Local>) -> String {
+pub(super) fn when(at: DateTime<Local>, now: DateTime<Local>) -> String {
     if at.date_naive() == now.date_naive() {
         crate::hours::time(&at)
     } else if at.year() == now.year() {

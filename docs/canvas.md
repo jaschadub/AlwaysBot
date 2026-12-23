@@ -53,7 +53,7 @@ timer, and no brain is asked. **Put up…** beside the bar lists them.
 | Issues | GitHub | 5 minutes |
 | A tool's answer | An MCP server you added | 5 minutes |
 | A log | This computer | 10 seconds |
-| Agents | Claude Code and Symbiont on this computer | 10 seconds |
+| Agents | Claude Code, Codex, Antigravity and Symbiont on this computer | 10 seconds |
 
 They are refreshed only while the canvas is open and the sheet is not rolled
 up. ↻ does it now. The foot of a sheet says where it is from and when it was
@@ -100,10 +100,30 @@ with those that wait for you on top and a count of them.
   whether it is working, idle, done, or waiting for you, such as for a
   permission. It comes from `claude agents --json`; update Claude Code if it
   says it cannot list them.
+- **Codex and Antigravity:** neither has a list to ask for, so you turn each
+  one on (below). A session shows its folder and when it began, once
+  something happens in it. Codex also tells which tool it asks to use; that
+  stays on the sheet until the tool has finished. Antigravity does not say
+  that it waits for a permission: such a session turns "Quiet for 10 min".
+  Idle sessions leave the sheet after two hours.
 - **Symbiont:** the agents of the runtime AlwaysBot is set up with, also
   outside ones that report to it. One that has asked for your approval shows
   which tool it wants. Symbiont only tells how it runs an agent, so one that
   is answering a request can still read "Ready".
+
+```sh
+alwaysbot agents list                  # which are watched
+alwaysbot agents watch codex           # or antigravity
+alwaysbot agents unwatch codex
+```
+
+`watch` adds a command of AlwaysBot's to the tool's own hooks file
+(`~/.codex/hooks.json` or `~/.gemini/config/hooks.json`), behind any hooks of
+yours, and `unwatch` takes it out again. A file it cannot read is left alone.
+Codex asks you to trust the new hooks the next time it starts and does not
+run them before. The command keeps the session's folder, its state and the
+name of a tool that asks, in AlwaysBot's folder; not what you or the agent
+wrote. Run `unwatch` before you remove AlwaysBot.
 
 The sheet only watches. Answer an agent where it runs: it cannot be told
 anything, approved or stopped from here. Sessions on other computers and

@@ -1,5 +1,6 @@
 //! The `alwaysbot` command line.
 
+mod agents;
 mod ask;
 mod bridge;
 mod brief;
@@ -301,6 +302,11 @@ enum Command {
         /// With --clear, do not ask first
         #[arg(long, requires = "clear")]
         yes: bool,
+    },
+    /// Which coding agents the canvas's agents sheet watches
+    Agents {
+        #[command(subcommand)]
+        action: agents::Action,
     },
     /// Put sheets on the canvas from a script, and see what is on it
     Canvas {
@@ -2131,6 +2137,14 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     // Only the desktop app rings reminders: the brain must not say it set one.
     alwaysbot_core::reminders::set_can_set(false);
     let paths = Paths::discover()?;
+    // Runs at every step of a coding agent, so before anything is loaded.
+    if let Command::Agents {
+        action: agents::Action::Heard { tool },
+    } = &cli.command
+    {
+        agents::heard(&paths, *tool);
+        return Ok(ExitCode::SUCCESS);
+    }
     let (config, unknown) = Config::load_reporting(&paths.config())?;
     if !matches!(cli.command, Command::Doctor { .. }) {
         for key in &unknown {
@@ -2291,6 +2305,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             clear,
             yes,
         } => trust::activity(&paths, today, all, clear, yes)?,
+        Command::Agents { action } => agents::run(&paths, action)?,
         Command::Canvas { action } => match action {
             CanvasAction::Put { file, title, name } => {
                 canvas::put(&paths.home, &file, title.as_deref(), name.as_deref())?

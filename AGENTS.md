@@ -674,7 +674,9 @@ Check current model listings before changing the default; they move fast.
   when enabled, read-only and not refused), the desktop keeps the timer.
   `logs.rs` turns the journal, log files and records into events;
   `agents.rs` lists Claude Code's sessions (`claude agents --json`) and
-  Symbiont's agents (runtime API), watched only. Tool answers, logs and
+  Symbiont's agents (runtime API), and Codex and Antigravity sessions from
+  their hooks (`agent_hooks.rs`, `alwaysbot agents watch`; the hook must
+  print nothing that decides anything and always succeed), watched only. Tool answers, logs and
   agents never go to a brain, and contents are never saved.
   `Topic::may_be_asked_about` keeps calendar, reminders, watches and the
   activity log away from brains: a new topic must decide it. The window

@@ -1,20 +1,26 @@
-//! Other agents on this computer at a glance: Claude Code's sessions and
-//! the agents of a Symbiont runtime, each with what it is doing, those that
+//! Other agents on this computer at a glance: Claude Code's sessions, the
+//! agents of a Symbiont runtime, and the sessions of Codex and Antigravity
+//! that were heard of through their hooks, each with what it is doing, those that
 //! wait for the user first. Only watched: nothing here answers an agent,
 //! sends it anything or stops it.
 
+use chrono::{DateTime, Local, TimeZone};
 use serde_json::Value;
 
 use super::cut;
 use super::facts::Item;
-use super::feeds::{line, Fetched};
+use super::feeds::{line, when, Fetched};
 use super::surface::{Slot, Tone, Unit, MAX_CELL};
+use crate::agent_hooks::{Doing, Heard, Tool};
 
 /// Agents listed of each kind.
 const MAX_AGENTS: usize = 30;
 /// Finished sessions listed, the newest ones.
 const MAX_FINISHED: usize = 5;
 const MAX_NAME: usize = 80;
+/// Work without news for this many minutes is called quiet: a long command,
+/// or a question the tool does not tell of.
+const QUIET: i64 = 5;
 
 /// What an agent is up to; the order is the order on the sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -46,24 +52,34 @@ pub struct Runtime {
 }
 
 /// The sheet. A kind that is not used on this computer is `None`; one that
-/// could not be asked says why.
+/// could not be asked says why. `heard` has the tools whose hooks are on,
+/// `silent` those that are there and could be turned on.
 pub fn sheet(
     claude: Option<Result<Value, String>>,
     symbiont: Option<Result<Runtime, String>>,
+    heard: Vec<(Tool, Vec<Heard>)>,
+    silent: &[Tool],
+    now: DateTime<Local>,
 ) -> Fetched {
     let claude = claude.map(|answer| answer.and_then(|answer| sessions(&answer)));
     let symbiont = symbiont.map(|answer| answer.and_then(|answer| runtime(&answer)));
+    let heard: Vec<(Tool, Vec<Agent>)> = heard
+        .into_iter()
+        .map(|(tool, all)| (tool, all.iter().map(|one| hooked(one, now)).collect()))
+        .collect();
     let waiting = [&claude, &symbiont]
         .into_iter()
         .flatten()
         .flatten()
         .flatten()
+        .chain(heard.iter().flat_map(|(_, agents)| agents))
         .filter(|agent| agent.group == Group::WaitsForYou)
         .count();
     let answered = [&claude, &symbiont]
         .into_iter()
         .flatten()
-        .any(Result::is_ok);
+        .any(Result::is_ok)
+        || !heard.is_empty();
     let mut items: Vec<Item> = Vec::new();
     // "0" would be a claim nobody made when no one answered.
     if answered {
@@ -91,13 +107,69 @@ pub fn sheet(
             vec![agent.state, name]
         }));
     }
+    for (tool, agents) in heard {
+        let columns = ["State", "Folder"];
+        items.push(table(tool.name(), &columns, Ok(agents), |agent| {
+            vec![agent.state, format!("{} · {}", agent.place, agent.name)]
+        }));
+    }
     if let Some(symbiont) = symbiont {
         let columns = ["State", "Agent"];
         items.push(table("Symbiont", &columns, symbiont, |agent| {
             vec![agent.state, agent.name]
         }));
     }
+    for tool in silent {
+        let text = format!(
+            "Not watched. To see its sessions here: alwaysbot agents watch {}",
+            tool.id()
+        );
+        items.push((tool.name().to_string(), Slot::Text { text }));
+    }
     Fetched { title: None, items }
+}
+
+/// A session known from its hooks. It has no name, so it goes by when it
+/// began.
+fn hooked(heard: &Heard, now: DateTime<Local>) -> Agent {
+    let quiet = (now.timestamp() - heard.at) / 60;
+    let long = if quiet >= 60 {
+        format!("{} h", quiet / 60)
+    } else {
+        format!("{quiet} min")
+    };
+    let (group, state) = match heard.doing {
+        Doing::Asking if heard.wants.is_empty() => {
+            (Group::WaitsForYou, "Needs a permission".to_string())
+        }
+        Doing::Asking => (
+            Group::WaitsForYou,
+            format!("Asks to use {}", line(&heard.wants, 60)),
+        ),
+        Doing::Working if quiet >= QUIET => (Group::Works, format!("Quiet for {long}")),
+        Doing::Working => (Group::Works, "Working".to_string()),
+        Doing::Idle if quiet >= QUIET => (Group::Idle, format!("Idle for {long}")),
+        Doing::Idle => (Group::Idle, "Idle".to_string()),
+    };
+    let began = Local.timestamp_opt(heard.began, 0).single();
+    Agent {
+        group,
+        name: began.map(|at| when(at, now)).unwrap_or_default(),
+        state,
+        place: folder_name(&heard.folder),
+        began: heard.began * 1000,
+    }
+}
+
+/// The last part of a folder's path.
+fn folder_name(path: &str) -> String {
+    let path = path.trim_end_matches(['/', '\\']);
+    let name = line(path.rsplit(['/', '\\']).next().unwrap_or(path), 60);
+    if name.is_empty() {
+        "No folder".to_string()
+    } else {
+        name
+    }
 }
 
 fn table(
@@ -161,8 +233,6 @@ fn session(entry: &Value) -> Agent {
             (Group::Idle, said_or_unknown(said))
         }
     };
-    let folder = text("cwd").trim_end_matches(['/', '\\']);
-    let place = line(folder.rsplit(['/', '\\']).next().unwrap_or(folder), 60);
     let name = [text("name"), text("id")]
         .into_iter()
         .map(|name| line(name, MAX_NAME))
@@ -172,7 +242,7 @@ fn session(entry: &Value) -> Agent {
         group,
         name,
         state,
-        place,
+        place: folder_name(text("cwd")),
         began: entry["startedAt"].as_i64().unwrap_or(0),
     }
 }
@@ -271,6 +341,10 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn noon() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap()
+    }
+
     fn rows(item: &Item) -> Vec<Vec<String>> {
         match &item.1 {
             Slot::Table { rows, .. } => rows.clone(),
@@ -293,7 +367,7 @@ mod tests {
             {"cwd": "/home/a/api", "kind": "background", "id": "d", "startedAt": at(6),
              "state": "done", "status": "idle", "pid": 4},
         ]);
-        let fetched = sheet(Some(Ok(claude)), None);
+        let fetched = sheet(Some(Ok(claude)), None, Vec::new(), &[], noon());
         assert!(matches!(
             fetched.items[0].1,
             Slot::Metric { value, tone: Tone::Caution, .. } if value == 2.0
@@ -316,6 +390,36 @@ mod tests {
     }
 
     #[test]
+    fn sessions_known_from_hooks_have_a_table_each() {
+        let one = |doing, wants: &str, ago: i64| Heard {
+            tool: Tool::Codex,
+            folder: "/home/a/shop".into(),
+            doing,
+            wants: wants.into(),
+            began: noon().timestamp() - 7200,
+            at: noon().timestamp() - ago,
+            process: None,
+        };
+        let codex = vec![
+            one(Doing::Idle, "", 4000),
+            one(Doing::Working, "", 720),
+            one(Doing::Asking, "Bash", 720),
+        ];
+        let heard = vec![(Tool::Codex, codex)];
+        let fetched = sheet(None, None, heard, &[Tool::Antigravity], noon());
+        assert!(matches!(fetched.items[0].1, Slot::Metric { value, .. } if value == 1.0));
+        let rows = rows(&fetched.items[1]);
+        let states: Vec<&str> = rows.iter().map(|row| row[0].as_str()).collect();
+        assert_eq!(
+            states,
+            ["Asks to use Bash", "Quiet for 12 min", "Idle for 1 h"]
+        );
+        assert!(rows[0][1].starts_with("shop · "));
+        assert!(matches!(&fetched.items[2].1,
+            Slot::Text { text } if text.ends_with("alwaysbot agents watch antigravity")));
+    }
+
+    #[test]
     fn what_a_runtime_holds_marks_its_agent() {
         let agents = json!([
             {"id": "6f1c", "name": "helper", "state": "Running"},
@@ -332,7 +436,13 @@ mod tests {
             {"id": "3", "agent_id": "helper", "kind": "tool_call",
              "summary": "tool_call old", "status": "approved"},
         ]);
-        let fetched = sheet(None, Some(Ok(Runtime { agents, held })));
+        let fetched = sheet(
+            None,
+            Some(Ok(Runtime { agents, held })),
+            Vec::new(),
+            &[],
+            noon(),
+        );
         assert_eq!(
             rows(&fetched.items[1]),
             [
@@ -349,6 +459,9 @@ mod tests {
         let fetched = sheet(
             Some(Ok(json!([]))),
             Some(Err("Symbiont is not running".into())),
+            Vec::new(),
+            &[],
+            noon(),
         );
         let text = |n: usize| match &fetched.items[n].1 {
             Slot::Text { text } => text.clone(),
@@ -357,7 +470,7 @@ mod tests {
         assert_eq!(text(1), "Nothing is running.");
         assert_eq!(text(2), "Symbiont is not running");
         // No count when nobody answered.
-        let fetched = sheet(None, Some(Err("no".into())));
+        let fetched = sheet(None, Some(Err("no".into())), Vec::new(), &[], noon());
         assert_eq!(fetched.items.len(), 1);
     }
 }
