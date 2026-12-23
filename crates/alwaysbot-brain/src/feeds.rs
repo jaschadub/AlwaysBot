@@ -6,6 +6,10 @@
 //! Logs are read on this computer: the system's with `journalctl`, or the
 //! end of a file.
 //!
+//! Other agents are read on this computer too: Claude Code's sessions from
+//! `claude agents --json`, Symbiont's from its runtime API. They are only
+//! read, never answered or told anything.
+//!
 //! What is sent: the place to Open-Meteo, the repository's name to GitHub,
 //! and a tool's fixed arguments to that tool. GitHub also gets the user's
 //! `GITHUB_TOKEN` when one is saved, which private repositories need; it
@@ -17,13 +21,14 @@ use std::time::Duration;
 
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
-use alwaysbot_core::canvas::logs;
-use alwaysbot_core::config::Config;
+use alwaysbot_core::canvas::{agents, logs};
+use alwaysbot_core::config::{BrainKind, Config};
 use alwaysbot_core::paths::{expand_home, Paths};
 use alwaysbot_core::{brief, units};
 use chrono::Local;
 use serde_json::Value;
 
+use crate::approvals::SymbiontGate;
 use crate::brief::{forecast, Live, OPEN_METEO_BUSY, PLACE_HINT};
 use crate::mcp;
 use crate::watch::{Bridge, Caller};
@@ -38,6 +43,8 @@ const MAX_ANSWER: usize = 8 * 1024 * 1024;
 const LOG_END: u64 = 256 * 1024;
 /// The variable `alwaysbot mcp key` keeps a GitHub token in.
 const TOKEN: &str = "GITHUB_TOKEN";
+/// Listing sessions takes a fraction of a second.
+const CLAUDE_SECONDS: u64 = 10;
 
 /// The turned-on tools that can be put on the canvas by name: they only
 /// read, need no arguments, and the user never said "never" to them.
@@ -74,6 +81,10 @@ pub fn fetch(paths: &Paths, feed: &Feed) -> Result<Fetched, Trouble> {
                 why,
             })
         }
+        Feed::Agents => {
+            let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+            Ok(wait_for(other_agents(paths, &config))??)
+        }
         Feed::Log { path } => Ok(log(path, &feed.title())?),
         Feed::Issues { repo } => wait_for(issues(GITHUB, repo, mcp::find_key(TOKEN)))?,
     }
@@ -91,6 +102,65 @@ fn log(path: &str, title: &str) -> Result<Fetched, String> {
         title: None,
         items: feeds::log(title, raw, now),
     })
+}
+
+/// Whether there is an agent program to watch on this computer.
+pub fn has_agents(paths: &Paths, config: &Config) -> bool {
+    alwaysbot_core::program::found("claude") || runtime(paths, config).is_some()
+}
+
+/// The user's Symbiont runtime, if they use one: it answers for the bot,
+/// or its token is set.
+fn runtime(paths: &Paths, config: &Config) -> Option<SymbiontGate> {
+    let gate = SymbiontGate::new(&config.brain.symbiont).with_project(Some(paths.symbiont()));
+    (config.brain.kind == BrainKind::Symbiont || gate.has_token()).then_some(gate)
+}
+
+async fn other_agents(paths: &Paths, config: &Config) -> Result<Fetched, String> {
+    let claude = alwaysbot_core::program::found("claude");
+    let gate = runtime(paths, config);
+    if !claude && gate.is_none() {
+        return Err("I found neither Claude Code nor Symbiont on this computer".to_string());
+    }
+    let sessions = async {
+        match claude {
+            true => Some(claude_sessions("claude").await),
+            false => None,
+        }
+    };
+    let runtime = async {
+        let gate = gate?;
+        Some(async { tokio::try_join!(gate.read("agents"), gate.read("approvals")) }.await)
+    };
+    let (sessions, runtime) = tokio::join!(sessions, runtime);
+    let runtime = runtime.map(|said| match said {
+        Ok((agents, held)) => Ok(agents::Runtime { agents, held }),
+        Err(why) if why.contains("did not answer") => Err("Symbiont is not running.".to_string()),
+        Err(why) => Err(why),
+    });
+    Ok(agents::sheet(sessions, runtime))
+}
+
+/// Claude Code's own list of its sessions, finished ones included.
+async fn claude_sessions(program: &str) -> Result<Value, String> {
+    let program = alwaysbot_core::program::find(program).unwrap_or_else(|| program.into());
+    let output = tokio::process::Command::new(program)
+        .args(["agents", "--json", "--all"])
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let output = tokio::time::timeout(Duration::from_secs(CLAUDE_SECONDS), output)
+        .await
+        .map_err(|_| "Claude Code took too long to list its sessions")?
+        .map_err(|e| format!("Claude Code could not be started: {e}"))?;
+    serde_json::from_slice(&output.stdout)
+        .ok()
+        .filter(|_| output.status.success())
+        .ok_or_else(|| {
+            "Claude Code did not list its sessions; an older version cannot, so update it with \
+             `claude update`"
+                .to_string()
+        })
 }
 
 /// Whether this computer keeps a log AlwaysBot can read by itself.
@@ -320,6 +390,29 @@ mod tests {
             .unwrap_err()
             .why
             .contains("not turned on"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sessions_come_from_claude_code_itself() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let program = |name: &str, script: &str| {
+            let file = folder.path().join(name);
+            std::fs::write(&file, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            file.display().to_string()
+        };
+        let new = program(
+            "new",
+            "[ \"$*\" = 'agents --json --all' ] && echo '[{\"status\":\"idle\"}]'",
+        );
+        assert_eq!(
+            claude_sessions(&new).await.unwrap(),
+            json!([{"status": "idle"}])
+        );
+        let old = program("old", "echo \"unknown option '--json'\" >&2; exit 1");
+        assert!(claude_sessions(&old).await.unwrap_err().contains("update"));
     }
 
     #[test]

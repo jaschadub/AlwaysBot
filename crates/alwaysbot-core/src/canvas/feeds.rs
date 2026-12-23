@@ -1,6 +1,6 @@
 //! Sheets that keep themselves up to date: the weather, a GitHub
 //! repository's open issues, any MCP tool the user turned on that only
-//! reads, and this computer's log or a log file. What to fetch is saved with the
+//! reads, this computer's log or a log file, and other agents. What to fetch is saved with the
 //! sheet, never what came back. No brain is asked to fetch or to write
 //! them; `alwaysbot_brain::feeds` does the fetching.
 //!
@@ -58,6 +58,8 @@ pub enum Feed {
         #[serde(default)]
         path: String,
     },
+    /// Claude Code's sessions on this computer and Symbiont's agents.
+    Agents,
 }
 
 impl Feed {
@@ -69,6 +71,7 @@ impl Feed {
             Feed::Issues { repo } => format!("Issues in {repo}"),
             Feed::Tool { tool, label, .. } if label.is_empty() => tool.clone(),
             Feed::Tool { label, .. } => label.clone(),
+            Feed::Agents => "Agents".to_string(),
             Feed::Log { path } if path.is_empty() => "This computer's log".to_string(),
             Feed::Log { path } => cut(path.rsplit(['/', '\\']).next().unwrap_or(path), MAX_WORDS),
         }
@@ -80,6 +83,7 @@ impl Feed {
             Feed::Weather { .. } => "Open-Meteo",
             Feed::Issues { .. } => "GitHub",
             Feed::Tool { tool, .. } => tool,
+            Feed::Agents => "this computer",
             Feed::Log { path } if path.is_empty() => "the system's log",
             Feed::Log { path } => path,
         }
@@ -90,15 +94,15 @@ impl Feed {
         match self {
             Feed::Weather { .. } => 900,
             Feed::Issues { .. } | Feed::Tool { .. } => 300,
-            Feed::Log { .. } => 10,
+            Feed::Log { .. } | Feed::Agents => 10,
         }
     }
 
     /// Whether the user may hand the sheet to a brain with "Ask about
     /// this". What tools answer stays on this computer, as for watches, and
-    /// so do logs: keys and names turn up in them.
+    /// so do logs and what agents work on: keys and names turn up in them.
     pub fn may_be_asked_about(&self) -> bool {
-        !matches!(self, Feed::Tool { .. } | Feed::Log { .. })
+        !matches!(self, Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents)
     }
 
     /// The page with more of the same.
@@ -141,6 +145,7 @@ impl Feed {
             Feed::Weather { place } => place.clone(),
             Feed::Issues { repo } => repo.clone(),
             Feed::Log { path } => path.clone(),
+            Feed::Agents => String::new(),
             Feed::Tool {
                 tool,
                 arguments,
@@ -697,7 +702,7 @@ fn cell(value: &Value, now: DateTime<Local>) -> Option<String> {
 }
 
 /// One line of plain text.
-fn line(text: &str, most: usize) -> String {
+pub(super) fn line(text: &str, most: usize) -> String {
     let clean = crate::text::clean_controls(text);
     cut(
         &clean.split_whitespace().collect::<Vec<_>>().join(" "),

@@ -19,6 +19,7 @@
 //! * [`layout`] finds room for a sheet.
 //! * [`ask`] reads what the user wants of the canvas from their words.
 
+pub mod agents;
 pub mod ask;
 pub mod board;
 pub mod compose;

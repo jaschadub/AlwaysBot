@@ -60,6 +60,7 @@ impl Ask {
             Ask::Live(Feed::Weather { .. }) => "Here is the weather.".to_string(),
             Ask::Live(Feed::Issues { .. }) => "Here are the issues.".to_string(),
             Ask::Live(Feed::Log { .. }) => "Here is the log.".to_string(),
+            Ask::Live(Feed::Agents) => "Here are your agents.".to_string(),
             Ask::Live(Feed::Tool { .. }) => "It's on the canvas.".to_string(),
             Ask::WhichRepository => {
                 "Which repository? Say it like \u{201c}issues from owner/name on the canvas\u{201d}."
@@ -314,6 +315,27 @@ fn live(text: &str, says_where: bool) -> Option<Ask> {
     if is_log && plain {
         let path = path.map(|at| words[at].to_string()).unwrap_or_default();
         return Some(Ask::Live(Feed::Log { path }));
+    }
+
+    // "my agents", "what are my agents doing", "Claude Code sessions"
+    let whose = |word: &String| matches!(word.as_str(), "claude" | "code" | "symbiont" | "coding");
+    let who = |word: &String| match word.as_str() {
+        "agent" | "agents" => true,
+        "session" | "sessions" => lower.iter().any(|w| w == "claude"),
+        _ => false,
+    };
+    let doing = |word: &String| {
+        matches!(
+            word.as_str(),
+            "what" | "what's" | "are" | "is" | "doing" | "other" | "all" | "status" | "running"
+        )
+    };
+    if lower.iter().any(who)
+        && lower
+            .iter()
+            .all(|w| who(w) || whose(w) || doing(w) || around(w))
+    {
+        return Some(Ask::Live(Feed::Agents));
     }
 
     let mut repo = None;
@@ -656,6 +678,19 @@ mod tests {
         assert_eq!(bar("the log /var/log/syslog"), log("/var/log/syslog"));
         assert_eq!(bar("show ~/notes.md"), None);
         assert!(matches!(bar("activity log"), Some(Ask::Show(_))));
+        for text in [
+            "agents",
+            "What are my agents doing?",
+            "Claude Code sessions",
+        ] {
+            assert_eq!(bar(text), Some(Ask::Live(Feed::Agents)), "{text}");
+        }
+        assert_eq!(
+            chat("show my agents on the canvas"),
+            Some(Ask::Live(Feed::Agents))
+        );
+        assert_eq!(bar("sessions"), None);
+        assert_eq!(bar("agents of change"), None);
         for text in [
             "compare three tents for rainy weather on the canvas",
             "explain the issues with nuclear power on the canvas",

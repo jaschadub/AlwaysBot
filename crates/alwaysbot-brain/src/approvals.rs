@@ -145,6 +145,28 @@ impl SymbiontGate {
             })
     }
 
+    /// Whether a token for the runtime API is set.
+    pub fn has_token(&self) -> bool {
+        self.token().is_ok()
+    }
+
+    /// Reads `what` from the runtime API, such as "agents".
+    pub async fn read(&self, what: &str) -> Result<Value, String> {
+        let response = self
+            .send(self.client.get(format!("{}/api/v1/{what}", self.base)))
+            .await?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "the runtime API answered {} when asked for {what}",
+                response.status()
+            ));
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| format!("the runtime API sent something unreadable: {e}"))
+    }
+
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
         let response = request
             .bearer_auth(self.token()?)
@@ -219,19 +241,7 @@ pub fn parse_held(entry: &Value) -> Option<Held> {
 #[async_trait]
 impl Gatekeeper for SymbiontGate {
     async fn held(&self) -> Result<Vec<Held>, String> {
-        let response = self
-            .send(self.client.get(format!("{}/api/v1/approvals", self.base)))
-            .await?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "the runtime API answered {} when asked for waiting tool calls",
-                response.status()
-            ));
-        }
-        let list: Value = response
-            .json()
-            .await
-            .map_err(|e| format!("the runtime API sent something unreadable: {e}"))?;
+        let list = self.read("approvals").await?;
         Ok(list
             .as_array()
             .map(|entries| entries.iter().filter_map(parse_held).collect())

@@ -309,9 +309,9 @@ impl State {
         })?;
         if new {
             // Once for the sheet, not each time it is fetched again.
-            let local = matches!(feed, Feed::Tool { .. } | Feed::Log { .. });
+            let local = matches!(feed, Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents);
             let kind = match feed {
-                Feed::Log { .. } => activity::Kind::Read,
+                Feed::Log { .. } | Feed::Agents => activity::Kind::Read,
                 _ => activity::Kind::Tool,
             };
             let entry = activity::Entry::new(kind, "put a live sheet up")
@@ -1298,6 +1298,8 @@ pub struct Offers {
     place: bool,
     /// The system keeps a log that can be read.
     journal: bool,
+    /// There are agents to watch.
+    agents: bool,
     tools: Vec<Offer>,
 }
 
@@ -1309,6 +1311,7 @@ pub async fn canvas_offers() -> Offers {
         Some(Offers {
             place: !config.brief.place(&config.bot.location).is_empty(),
             journal: fetching::has_journal(),
+            agents: fetching::has_agents(&paths, &config),
             tools: offers(),
         })
     };

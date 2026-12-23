@@ -583,6 +583,7 @@
       offers.journal
         ? ["This computer's log", live({ kind: "log" })]
         : ["A log file…", () => begin("Show the log ~/")],
+      ...(offers.agents ? [["Agents", live({ kind: "agents" })]] : []),
       ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
     ];
     if (view?.closed) items.push(["The last closed sheet", { do: "back" }]);

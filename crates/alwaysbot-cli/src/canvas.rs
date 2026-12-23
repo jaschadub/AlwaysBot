@@ -27,6 +27,8 @@ pub enum Live {
     Issues { repository: String },
     /// This computer's log, or the end of a log file
     Log { file: Option<PathBuf> },
+    /// Claude Code's sessions and Symbiont's agents, and which wait for you
+    Agents,
     /// What a turned-on MCP tool answers, if it only reads
     Tool {
         /// The tool's name as `alwaysbot mcp list` shows it (`mcp_...`)
@@ -50,6 +52,7 @@ pub fn live(paths: &Paths, what: Live) -> Result<()> {
             repo: feeds::repository(&repository)
                 .context("a repository is written as owner/name")?,
         },
+        Live::Agents => Feed::Agents,
         Live::Log { file } => Feed::Log {
             path: match file {
                 Some(file) => std::path::absolute(&file)?

@@ -31,6 +31,7 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "issues from owner/name" | A GitHub repository's open issues, live |
 | "cve feed" | What a [tool you turned on](tools.md#programs-on-your-computer-through-mcp) answers, live |
 | "this computer's log", "show ~/build.log" | A [log](#logs-and-events), live |
+| "my agents", "Claude Code sessions" | What your [other agents](#other-agents) are doing, live |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
 In the canvas's own bar you can leave out "on the canvas" for all but the
@@ -52,6 +53,7 @@ timer, and no brain is asked. **Put up…** beside the bar lists them.
 | Issues | GitHub | 5 minutes |
 | A tool's answer | An MCP server you added | 5 minutes |
 | A log | This computer | 10 seconds |
+| Agents | Claude Code and Symbiont on this computer | 10 seconds |
 
 They are refreshed only while the canvas is open and the sheet is not rolled
 up. ↻ does it now. The foot of a sheet says where it is from and when it was
@@ -70,6 +72,7 @@ alwaysbot canvas live tool mcp_cve_list_feed --arguments '{"kev": true}' --label
 alwaysbot canvas live weather "Lisbon"
 alwaysbot canvas live issues owner/name
 alwaysbot canvas live log ~/build.log
+alwaysbot canvas live agents
 ```
 
 [Tools](tools.md#programs-on-your-computer-through-mcp) shows how to add a
@@ -87,6 +90,24 @@ times in a row is one event with a count.
 ~/build.log" reads the end of any log file you can read. "What you did" shows
 the bot's own [activity log](activity.md) the same way, and `alwaysbot canvas
 put build.log` puts up a log as it is now.
+
+## Other agents
+
+"My agents" lists the coding sessions and agents running on this computer,
+with those that wait for you on top and a count of them.
+
+- **Claude Code:** every open session and background session, its folder, and
+  whether it is working, idle, done, or waiting for you, such as for a
+  permission. It comes from `claude agents --json`; update Claude Code if it
+  says it cannot list them.
+- **Symbiont:** the agents of the runtime AlwaysBot is set up with, also
+  outside ones that report to it. One that has asked for your approval shows
+  which tool it wants. Symbiont only tells how it runs an agent, so one that
+  is answering a request can still read "Ready".
+
+The sheet only watches. Answer an agent where it runs: it cannot be told
+anything, approved or stopped from here. Sessions on other computers and
+in the cloud are not listed.
 
 ## Working with sheets
 
@@ -140,7 +161,7 @@ examples in `crates/alwaysbot-core/src/canvas/fixtures/`.
 - **Your calendar, reminders, watches and the activity log never go to a
   brain.** Those sheets are read on this computer, have no "Ask about this",
   and what they show is not saved in the file.
-- **Logs and what your tools answer stay on this computer too**, by the same
+- **Logs, your agents and what your tools answer stay on this computer too**, by the same
   rules. Of any live sheet, only what to fetch is saved, never the contents.
 - A weather sheet sends the place to Open-Meteo, an issues sheet sends the
   repository's name to GitHub, and a tool gets the details you gave it.
