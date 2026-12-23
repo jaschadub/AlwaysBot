@@ -198,7 +198,7 @@ from main.
 **The pet**
 
 - Big stunts when the desktop is idle: a cannon, a zip line, a balloon
-  ride, a helicopter backpack, a flag on the top step and a rare visitor.
+  ride, a helicopter backpack, a shower of ones and zeros, a flag on the top step and a rare visitor.
 - Dizzy when shaken, a knock on the glass, sweating in bouts while the
   computer works hard, and a puff of smoke as it comes and goes.
 - [Touch commands](pet-mode.md#touch-commands), a pet mode switch in the

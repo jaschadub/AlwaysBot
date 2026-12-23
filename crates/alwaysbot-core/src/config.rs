@@ -111,7 +111,8 @@ pub struct BotConfig {
     pub pet_surprises: bool,
     /// Big stunts that take the pet across the screen: swinging on a rope,
     /// being thrown into the side of the screen, planting a flag up windows that form steps, the cannon, the
-    /// zip line, the balloon ride and the helicopter backpack. Left out of the file while on.
+    /// zip line, the balloon ride, the helicopter backpack and the binary
+    /// shower. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub pet_stunts: bool,
     /// Very rarely, another of the user's characters walks in, they wave,

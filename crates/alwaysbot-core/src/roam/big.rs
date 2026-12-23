@@ -1,8 +1,9 @@
 //! The pet's big stunts, beyond the rope swing: hopping up windows that form steps to plant a flag on the
 //! highest, the cannon, the zip line, the balloon ride and the
-//! helicopter backpack, and, very rarely, a visit from another character in the user's collection.
+//! helicopter backpack and the binary shower, and, very rarely, a visit from
+//! another character in the user's collection.
 //!
-//! Each prop (cannon, line, balloon, backpack, flag) is described here and drawn by
+//! Each prop (cannon, line, balloon, backpack, shower, flag) is described here and drawn by
 //! the page the same way for every character, at any size. A stunt that
 //! takes the pet across the screen says how much room it needs from start
 //! to end, so the pet's window is sized once for all of it.
@@ -55,6 +56,18 @@ const BONK_STEPS: u32 = STEPS_PER_SECOND * 4 / 5;
 const COPTER_STAGE: f64 = 1_500_000.0;
 /// How long the pieces of the backpack fly about (pet.js, WRECK_SECONDS).
 const WRECK_STEPS: u32 = STEPS_PER_SECOND * 7 / 2;
+/// The shower: its arm comes out of the side of the screen, the ones and
+/// zeros pour, and it goes back while the pet drips.
+const ARM_STEPS: u32 = STEPS_PER_SECOND * 7 / 10;
+const POUR_STEPS: u32 = STEPS_PER_SECOND * 18 / 5;
+const DRIP_STEPS: u32 = STEPS_PER_SECOND * 4 / 5;
+const SHOWER_STEPS: u32 = ARM_STEPS + POUR_STEPS + DRIP_STEPS;
+/// The hair dryer: it comes out at the same side, waits a beat, blows, and
+/// goes back once the last digits are gone.
+const NOZZLE_STEPS: u32 = STEPS_PER_SECOND / 2;
+const BEAT_STEPS: u32 = STEPS_PER_SECOND * 2 / 5;
+const BLOW_STEPS: u32 = STEPS_PER_SECOND * 13 / 5;
+const DRYER_STEPS: u32 = NOZZLE_STEPS + BEAT_STEPS + BLOW_STEPS + NOZZLE_STEPS;
 const WAVE_STEPS: u32 = STEPS_PER_SECOND * 5 / 2;
 const VISITOR_SPEED: f64 = 90.0;
 
@@ -66,6 +79,7 @@ pub(super) enum Big {
     Zip,
     Balloon,
     Copter,
+    Shower,
     Visit,
 }
 
@@ -77,6 +91,7 @@ impl Big {
             "cannon" => Big::Cannon,
             "zipline" => Big::Zip,
             "balloon" => Big::Balloon,
+            "shower" => Big::Shower,
             "copter" => Big::Copter,
             "visit" => Big::Visit,
             _ => return None,
@@ -254,6 +269,96 @@ enum Crash {
     Side(f64),
 }
 
+/// The binary shower at a side of the screen: a shower head over the pet,
+/// then a hair dryer, both out of that side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Shower {
+    /// Which side of the screen: -1 left, 1 right.
+    side: f64,
+    /// Where the pet stands under it.
+    spot: (f64, f64),
+    /// What the sizes of the props go by.
+    unit: f64,
+    /// Steps into the act under way.
+    steps: u32,
+    stage: Rect,
+}
+
+impl Shower {
+    fn pouring(&self, act: Act) -> bool {
+        act == Act::Shower && (ARM_STEPS..ARM_STEPS + POUR_STEPS).contains(&self.steps)
+    }
+
+    /// How long the dryer has blown, in steps; 0 before it does.
+    fn blown(&self, act: Act) -> u32 {
+        if act != Act::Blowdry {
+            return 0;
+        }
+        self.steps
+            .saturating_sub(NOZZLE_STEPS + BEAT_STEPS)
+            .min(BLOW_STEPS)
+    }
+
+    /// How far out a prop is that takes `steps` to come out and is back in
+    /// after `total`.
+    fn out(&self, steps: u32, total: u32) -> f32 {
+        let step = |n: u32| f64::from(n) / f64::from(steps);
+        ease(step(self.steps).min(step(total.saturating_sub(self.steps)))) as f32
+    }
+
+    fn view(&self, act: Act, size: Size) -> PropView {
+        let (x, y) = self.spot;
+        let (head, dryer, phase) = if act == Act::Shower {
+            let phase = if self.pouring(act) {
+                "pour"
+            } else if self.steps < ARM_STEPS {
+                "ready"
+            } else {
+                "drip"
+            };
+            (self.out(ARM_STEPS, SHOWER_STEPS), 0.0, phase)
+        } else {
+            let blown = self.blown(act);
+            let phase = if blown == 0 {
+                "drip"
+            } else if blown < BLOW_STEPS {
+                "blow"
+            } else {
+                "calm"
+            };
+            (0.0, self.out(NOZZLE_STEPS, DRYER_STEPS), phase)
+        };
+        PropView {
+            kind: "shower",
+            phase,
+            points: vec![
+                point((x, y - size.height - 0.3 * self.unit)),
+                point((
+                    x + self.side * (0.5 * size.width + 0.25 * self.unit),
+                    y - 0.52 * size.height,
+                )),
+                point((x + self.side * self.reach(size), y)),
+            ],
+            size: self.unit.round() as i32,
+            angle: 0.0,
+            facing: facing(self.side),
+            t: head,
+            u: dryer,
+            fade: 1.0,
+            scale: (size.height / Size::ROBOT.height) as f32,
+        }
+    }
+
+    /// From the middle of the pet to the side of the screen.
+    fn reach(&self, size: Size) -> f64 {
+        Self::room(size, self.unit)
+    }
+
+    fn room(size: Size, unit: f64) -> f64 {
+        0.5 * size.width + 0.85 * unit
+    }
+}
+
 /// Another character on a visit.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Visit {
@@ -312,6 +417,11 @@ pub(super) struct Leftover {
 ///   is strap, copter, or broken-top or broken-side by what it hit; `u` is
 ///   how far it has lost control, and once broken, how far its pieces
 ///   have flown.
+/// - `shower`: the underside of the shower head, the mouth of the hair
+///   dryer, then the side of the screen at the pet's feet. `facing` is that
+///   side, `size` what the props' sizes go by; `t` how far the shower's arm
+///   is out, `u` how far the dryer is. `phase` is ready, pour, drip, blow or
+///   calm (the dryer goes back).
 /// - `flag`: the foot of its pole. `size` is the pole's height, `t` how far
 ///   up the flag is.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
@@ -427,6 +537,7 @@ impl Pet {
         self.zip = None;
         self.balloon = None;
         self.copter = None;
+        self.shower = None;
         self.leftover = None;
         self.asked = false;
         if self.act.big() {
@@ -457,6 +568,7 @@ impl Pet {
             Some(Big::Cannon),
             Some(Big::Balloon),
             Some(Big::Copter),
+            Some(Big::Shower),
             Some(Big::Zip),
             Some(Big::Stairs),
         ];
@@ -497,6 +609,7 @@ impl Pet {
             Big::Cannon => self.start_cannon(ledge, scene),
             Big::Zip => self.plan_zip(ledge, ledges, scene),
             Big::Balloon => self.start_balloon(scene),
+            Big::Shower => self.plan_shower(ledge, scene),
             Big::Copter => self.start_copter(scene),
             Big::Visit => false,
         };
@@ -550,6 +663,7 @@ impl Pet {
         let started = match big {
             Big::Stairs => self.begin_hop(ledge, ledges),
             Big::Zip => self.begin_zip(ledge, ledges, scene),
+            Big::Shower => self.begin_shower(ledge, scene) || self.step_off(ledge, scene),
             _ => false,
         };
         if !started {
@@ -1428,6 +1542,152 @@ impl Pet {
         }
     }
 
+    // ---- The binary shower.
+
+    /// Walks to the nearer side of the screen its ledge reaches. Asked for
+    /// it on a window that reaches neither, it hops down first.
+    fn plan_shower(&mut self, ledge: Ledge, scene: &Scene) -> bool {
+        let spot = [-1.0, 1.0]
+            .into_iter()
+            .filter_map(|side| self.find_shower(side, ledge, scene))
+            .map(|shower| shower.spot.0)
+            .min_by(|a, b| (a - self.x).abs().total_cmp(&(b - self.x).abs()));
+        let to = match spot {
+            Some(x) => x,
+            None if self.asked => match self.way_down(ledge, scene) {
+                Some(end) => end,
+                None => return false,
+            },
+            None => return false,
+        };
+        self.approach = Some((to, Big::Shower));
+        true
+    }
+
+    /// The shower at `side`, if `ledge` reaches it with room overhead.
+    fn find_shower(&self, side: f64, ledge: Ledge, scene: &Scene) -> Option<Shower> {
+        let (w, h) = (self.size.width, self.size.height);
+        let unit = h.max(0.8 * w).min(1.3 * h);
+        let reach = Shower::room(self.size, unit);
+        let edge = if side < 0.0 { 0.0 } else { scene.width };
+        let x = edge - side * reach;
+        // Room the other way for the digits to blow off to.
+        let across = reach + 0.5 * w + 3.0 * unit;
+        let top = ledge.y - h - 0.85 * unit;
+        if !ledge.holds(x) || top < 0.0 || across > scene.width {
+            return None;
+        }
+        let left = if side < 0.0 { 0.0 } else { edge - across };
+        let bottom = (ledge.y + 6.0).min(scene.height);
+        Some(Shower {
+            side,
+            spot: (x, ledge.y),
+            unit,
+            steps: 0,
+            stage: Rect::new(left, top, across, bottom - top),
+        })
+    }
+
+    /// The nearer end of a window top the pet can step off.
+    fn way_down(&self, ledge: Ledge, scene: &Scene) -> Option<f64> {
+        ledge.window?;
+        let half = self.size.width / 2.0;
+        [ledge.from, ledge.to]
+            .into_iter()
+            .filter(|end| (half + 2.0..=scene.width - half - 2.0).contains(end))
+            .min_by(|a, b| (a - self.x).abs().total_cmp(&(b - self.x).abs()))
+    }
+
+    /// Off the end of the window top it walked to, to look for a shower
+    /// again from wherever it lands.
+    fn step_off(&mut self, ledge: Ledge, scene: &Scene) -> bool {
+        if !self.asked || self.way_down(ledge, scene) != Some(self.x) {
+            return false;
+        }
+        self.x += if self.x > (ledge.from + ledge.to) / 2.0 {
+            1.0
+        } else {
+            -1.0
+        };
+        self.start_falling();
+        self.wanted = Some(Big::Shower);
+        true
+    }
+
+    fn begin_shower(&mut self, ledge: Ledge, scene: &Scene) -> bool {
+        let found = [-1.0, 1.0]
+            .into_iter()
+            .filter_map(|side| self.find_shower(side, ledge, scene))
+            .find(|shower| (shower.spot.0 - self.x).abs() < 1.0);
+        let Some(shower) = found else {
+            return false;
+        };
+        self.facing = shower.side;
+        self.shower = Some(shower);
+        self.stage = Some(shower.stage);
+        self.trick = None;
+        self.act = Act::Shower;
+        true
+    }
+
+    fn shower_step(&mut self, ledges: &[Ledge], scene: &Scene) {
+        let Some(mut shower) = self.shower else {
+            self.stand();
+            return;
+        };
+        // The window it stands on closed or moved: the shower is over.
+        let before = self.x;
+        let ledge = self.find_footing(ledges, scene);
+        let still = ledge
+            .is_some_and(|l| (l.y - shower.spot.1).abs() < 1.0 && (self.x - before).abs() < 1.0);
+        if !still {
+            self.shower = None;
+            self.stage = None;
+            self.asked = false;
+            match ledge {
+                Some(ledge) => {
+                    self.stand_on(ledge, scene);
+                    self.stand();
+                }
+                None => self.start_falling(),
+            }
+            return;
+        }
+        shower.steps += 1;
+        self.shower = Some(shower);
+        if self.act == Act::Shower {
+            if shower.steps >= SHOWER_STEPS {
+                shower.steps = 0;
+                self.shower = Some(shower);
+                self.act = Act::Blowdry;
+            }
+            return;
+        }
+        // The wind pushes it back a little.
+        let push = ease(f64::from(shower.blown(self.act)) / f64::from(BLOW_STEPS));
+        let x = shower.spot.0 - shower.side * 0.25 * shower.unit * push;
+        if ledge.is_some_and(|l| l.holds(x)) {
+            self.x = x;
+        }
+        if shower.steps >= DRYER_STEPS {
+            self.shower = None;
+            self.stage = None;
+            self.asked = false;
+            self.act = Act::Tada;
+            self.left = TADA_STEPS;
+        }
+    }
+
+    pub(super) fn shower_mood(&self) -> Option<&'static str> {
+        let shower = self.shower?;
+        Some(match self.act {
+            Act::Shower if shower.steps < ARM_STEPS + POUR_STEPS => "happy",
+            Act::Shower => "confused",
+            _ if shower.steps < NOZZLE_STEPS + BEAT_STEPS + BLOW_STEPS => "surprised",
+            _ => "happy",
+        })
+    }
+
     // ---- A visitor.
 
     pub(super) fn start_visit(&mut self, scene: &Scene, asked: bool) -> bool {
@@ -1588,6 +1848,7 @@ impl Pet {
             Act::Roll | Act::Load | Act::Loaded | Act::Fired => self.cannon_step(ledges, scene),
             Act::Rig | Act::Zip => self.zip_step(),
             Act::Inflate | Act::Rise | Act::Pop => self.balloon_step(),
+            Act::Shower | Act::Blowdry => self.shower_step(ledges, scene),
             Act::Strap | Act::Copter | Act::Bonk => self.copter_step(scene),
             _ => {}
         }
@@ -1605,6 +1866,18 @@ impl Pet {
                     return 0.0;
                 };
                 (5.0 * balloon.phase.sin()) as f32
+            }
+            Act::Blowdry => {
+                let Some(shower) = self.shower else {
+                    return 0.0;
+                };
+                // Leaning away from the wind, and back up once it is over.
+                let blowing = (1..BLOW_STEPS).contains(&shower.blown(self.act));
+                if blowing {
+                    (-shower.side * 9.0) as f32
+                } else {
+                    0.0
+                }
             }
             Act::Copter => {
                 let Some(copter) = self.copter else {
@@ -1665,6 +1938,11 @@ impl Pet {
         if let Some(copter) = self.copter {
             if matches!(self.act, Act::Strap | Act::Copter) {
                 props.push(self.copter_view(copter));
+            }
+        }
+        if let Some(shower) = self.shower {
+            if matches!(self.act, Act::Shower | Act::Blowdry) {
+                props.push(shower.view(self.act, self.size));
             }
         }
         if let Some(leftover) = &self.leftover {
@@ -1941,6 +2219,7 @@ mod tests {
                 400.0,
                 13,
             ),
+            ("shower", screen(vec![]), 400.0, 13),
             ("copter", screen(vec![]), 400.0, 13),
         ];
         for (trick, scene, x, seed) in stunts {
@@ -1959,6 +2238,8 @@ mod tests {
                         | "inflate"
                         | "rise"
                         | "pop"
+                        | "shower"
+                        | "blowdry"
                         | "strap"
                         | "copter"
                         | "bonk"
@@ -2105,6 +2386,102 @@ mod tests {
         }
     }
 
+    #[test]
+    fn it_showers_at_the_nearer_side_and_is_blown_dry() {
+        let scene = screen(vec![]);
+        for (x, side) in [(400.0, "left"), (1500.0, "right")] {
+            for scale in [0.75, 1.0, 1.5] {
+                let mut pet = landed(&scene, x, 13, scale);
+                let views = asked(&mut pet, &scene, "shower", 40);
+                let acts = acts(&views);
+                let from = acts.iter().position(|a| *a == "shower").unwrap();
+                assert_eq!(&acts[from..from + 3], ["shower", "blowdry", "tada"]);
+                assert!(acts[..from].contains(&"walk"), "{acts:?}");
+
+                let props: Vec<_> = views.iter().flat_map(|v| v.props.clone()).collect();
+                let mut phases: Vec<_> = props.iter().map(|p| p.phase).collect();
+                phases.dedup();
+                assert_eq!(phases, ["ready", "pour", "drip", "blow", "calm"]);
+                for prop in &props {
+                    assert_eq!((prop.kind, prop.facing), ("shower", side));
+                    // Never both out, and out all the way while they run.
+                    assert!(prop.t == 0.0 || prop.u == 0.0);
+                    assert!(prop.phase != "pour" || prop.t == 1.0);
+                    assert!(prop.phase != "blow" || prop.u == 1.0);
+                }
+                // One small window for all of it, against that side.
+                let stages: Vec<_> = views
+                    .iter()
+                    .filter(|v| matches!(v.act, "shower" | "blowdry"))
+                    .map(|v| v.stage.unwrap())
+                    .collect();
+                assert!(stages.windows(2).all(|w| w[0] == w[1]));
+                let stage = stages[0];
+                assert!(stage.width * stage.height < 0.15 * scene.width * scene.height);
+                match side {
+                    "left" => assert_eq!(stage.x, 0.0),
+                    _ => assert!((stage.right() - scene.width).abs() < 0.01),
+                }
+                stays_in_view(&views, &scene);
+            }
+        }
+    }
+
+    #[test]
+    fn asked_on_a_window_it_hops_down_to_shower() {
+        let scene = screen(vec![window(1, 600.0, 500.0, 500.0, 300.0)]);
+        let mut pet = landed(&scene, 800.0, 13, 1.0);
+        assert_eq!(pet.y, 500.0);
+        let mut acts = Vec::new();
+        for _ in 0..40 * STEPS_PER_SECOND {
+            let act = pet.step(&scene, Mind::Free).act;
+            if acts.is_empty() {
+                pet.perform("shower");
+            }
+            acts.push(act);
+        }
+        let first = |act| acts.iter().position(|a| *a == act);
+        assert!(first("fall") < first("shower") && first("shower").is_some());
+
+        // By itself it does not leave its window for one.
+        let mut pet = landed(&scene, 800.0, 13, 1.0);
+        let ledges = scene.ledges(pet.size);
+        let ledge = pet.footing.unwrap().0;
+        assert!(!pet.start_big(Big::Shower, ledge, &ledges, &scene, false));
+    }
+
+    #[test]
+    fn a_window_that_goes_away_ends_the_shower() {
+        let on = screen(vec![window(1, 0.0, 500.0, 700.0, 300.0)]);
+        for (after, act) in [
+            (screen(vec![]), "fall"),
+            (screen(vec![window(1, 0.0, 460.0, 700.0, 300.0)]), "stand"),
+        ] {
+            let mut pet = landed(&on, 300.0, 13, 1.0);
+            pet.perform("shower");
+            while pet.act != Act::Shower {
+                pet.step(&on, Mind::Free);
+            }
+            let view = pet.step(&after, Mind::Free);
+            assert_eq!(view.act, act);
+            assert!(view.props.is_empty() && view.stage.is_none());
+        }
+    }
+
+    #[test]
+    fn asking_permission_ends_the_shower() {
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 300.0, 13, 1.0);
+        pet.perform("shower");
+        while pet.act != Act::Shower {
+            pet.step(&scene, Mind::Free);
+        }
+        pet.set_asking(true);
+        let view = pet.step(&scene, Mind::Attending);
+        assert_eq!(view.act, "attend");
+        assert!(view.props.is_empty() && view.stage.is_none());
+    }
+
     fn guest() -> Guest {
         Guest {
             id: "cat".to_string(),
@@ -2186,6 +2563,7 @@ mod tests {
             ("zipline", 400.0),
             ("balloon", 1000.0),
             ("copter", 1000.0),
+            ("shower", 150.0),
         ] {
             let mut pet = landed(&scene, x, 23, 1.0);
             pet.perform(trick);
@@ -2211,7 +2589,7 @@ mod tests {
             assert!(
                 views
                     .iter()
-                    .all(|v| !matches!(v.act, "fired" | "zip" | "rise" | "copter")),
+                    .all(|v| !matches!(v.act, "fired" | "zip" | "rise" | "copter" | "shower")),
                 "{trick}"
             );
         }
@@ -2235,7 +2613,7 @@ mod tests {
                 let view = pet.step(scene, mind);
                 let big = matches!(
                     view.act,
-                    "hop" | "roll" | "rig" | "inflate" | "shoot" | "wave"
+                    "hop" | "roll" | "rig" | "inflate" | "shower" | "shoot" | "wave"
                 );
                 if big && done.last() != Some(&view.act) {
                     done.push(view.act);
@@ -2293,7 +2671,14 @@ mod tests {
                     assert!(
                         !matches!(
                             view.act,
-                            "hop" | "roll" | "rig" | "inflate" | "shoot" | "wave" | "run"
+                            "hop"
+                                | "roll"
+                                | "rig"
+                                | "inflate"
+                                | "shower"
+                                | "shoot"
+                                | "wave"
+                                | "run"
                         ),
                         "{idle:?} {playing} {view:?}"
                     );
@@ -2347,7 +2732,10 @@ mod tests {
         for _ in 0..10 * 60 * STEPS_PER_SECOND {
             let view = pet.step(&scene, Mind::Free);
             assert!(
-                !matches!(view.act, "roll" | "rig" | "inflate" | "hop" | "shoot"),
+                !matches!(
+                    view.act,
+                    "roll" | "rig" | "inflate" | "shower" | "hop" | "shoot"
+                ),
                 "{view:?}"
             );
         }

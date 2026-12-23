@@ -704,7 +704,8 @@ Check current model listings before changing the default; they move fast.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute), the helicopter
   backpack (crashing into the top of the screen, or into a side, which
-  hands over to the throw's splat and slide) and a rare
+  hands over to the throw's splat and slide), the binary
+  shower and hair dryer at a side of the screen, and a rare
   visit from another of the user's characters (`Pet::set_guests`, sent by
   `pet.rs` from `character::available`). Each describes its props as
   `PropView`s, which `ui/pet.js` (`drawProps`) draws in one SVG layer for
@@ -714,7 +715,10 @@ Check current model listings before changing the default; they move fast.
   its own element (`#gadget`) that glides with the pet and is drawn once,
   only its rotor changing in flight, over a stage of at most
   `COPTER_STAGE`, and `raisedHands`
-  works out from the pack where its handles go. Nothing here may be tied to
+  works out from the pack where its handles go. The shower has its own
+  element in front of the pet (`#shower`): the head and the dryer are
+  drawn once and slid, and the digits are copied onto a canvas about 30
+  times a second, over a stage only a few pets wide. Nothing here may be tied to
   switching desktops: a desktop switch is always instant.
   Started by the pet itself, these, the rope swing, laps and visits wait
   for a free desktop (`Pet::set_desktop`): `alwaysbot-desktop/src/idle.rs`
