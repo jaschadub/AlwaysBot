@@ -132,7 +132,8 @@ the line yourself, since a new file would replace the compositor's defaults.
 
 A running face takes commands from outside: `alwaysbot-desktop --talk`,
 `--toggle-mute`, `--toggle-dnd`, `--show`, `--chat`, `--toggle-pet`,
-`--toggle-text-only`, `--ask-selection`, `--ask-screen` and `--quit`. On
+`--toggle-text-only`, `--ask-selection`, `--ask-screen`, `--canvas` and
+`--quit`. On
 Wayland, bind keys to these; see [Wayland and Hyprland](wayland.md).
 
 ## Chat commands
@@ -143,6 +144,7 @@ and never sent to the brain. A few take words after them.
 | Command | Also | What it does |
 |---|---|---|
 | `/clear` | `/reset`, `/new` | Start the conversation fresh; saved facts stay ([Memory](memory.md)) |
+| `/canvas` | `/sheets` | Open the [canvas](canvas.md) |
 | `/private` | `/incognito` | A [private conversation](memory.md#private-conversation): nothing is saved |
 | `/text` | `/textonly`, `/typing` | [Text-only chat](voice.md#text-only-chat) on or off |
 | `/mute` | `/unmute`, `/mic` | Microphone off, or back on |

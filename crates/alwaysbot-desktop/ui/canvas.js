@@ -1,0 +1,699 @@
+// The canvas: sheets that lie on a desk, and the bot on the ledge below.
+// Rust holds the sheets, decides where a new one goes and what the words
+// typed here mean (src/canvas.rs); this page draws them and says what the
+// user did. While a sheet is dragged it follows the pointer here, and Rust
+// hears where it ended up.
+
+(() => {
+  "use strict";
+
+  const { invoke } = window.__TAURI__.core;
+  const { listen } = window.__TAURI__.event;
+  const { el, body: makeBody } = window.AlwaysBotParts;
+  const $ = (id) => document.getElementById(id);
+
+  const root = document.documentElement;
+  const desk = $("desk");
+  const strip = $("strip");
+  const words = $("words");
+  const stage = $("stage");
+
+  const NARROW = 720;
+  const WIDTH = 344;
+  const MIN = { w: 240, h: 120 };
+
+  let view = null;
+  let about = null;
+  let desktop = "dark";
+  const drawn = new Map(); // id -> the sheet's nodes
+
+  const act = (deed) =>
+    invoke("canvas_do", { deed }).catch((error) => say(String(error), "trouble"));
+
+  // ───────────── what the bot says ─────────────
+
+  let hush = null;
+  let line = "";
+  function say(text, kind = "", lasts = 6000) {
+    clearTimeout(hush);
+    line = text;
+    $("says").hidden = !text;
+    $("says").className = kind;
+    $("says-text").textContent = text;
+    $("says-text").scrollTop = $("says-text").scrollHeight;
+    if (text && lasts) hush = setTimeout(() => say(""), lasts);
+  }
+  const reading = (text) => 5000 + text.length * 60;
+
+  listen("chat", ({ payload: event }) => {
+    if (event.kind === "you") say("");
+    else if (event.kind === "bot" || event.kind === "shown") {
+      const text = line ? `${line}${event.kind === "bot" ? " " : "\n"}${event.text}` : event.text;
+      say(text, "", 0);
+    } else if (event.kind === "card") say(`${event.big}\n${event.small ?? ""}`.trim(), "", 0);
+    else if (event.kind === "note") say(event.text, "note");
+    // A permission is asked for and given in one place only.
+    else if (event.kind === "ask") say("I have a question for you, in my own chat.", "asking", 0);
+    else if (event.kind === "asked") say("");
+    else if (event.kind === "done" && line) {
+      clearTimeout(hush);
+      hush = setTimeout(() => say(""), reading(line));
+    }
+  });
+  listen("canvas-said", ({ payload }) => say(payload, "trouble"));
+
+  // ───────────── the bot itself ─────────────
+
+  const toStage = (message) => stage.contentWindow?.postMessage(message, "*");
+  function drawBot() {
+    invoke("character")
+      .then((spec) => {
+        toStage({ spec });
+        dress();
+      })
+      .catch((error) => console.error("character", error));
+  }
+  window.addEventListener("message", (event) => {
+    if (event.source === stage.contentWindow && event.data?.ready) {
+      drawBot();
+      invoke("refresh").catch(() => {});
+    }
+  });
+  listen("canvas-bot", drawBot);
+  listen("face", ({ payload: face }) => {
+    toStage({ mood: face.mood, talking: face.talking });
+    words.placeholder = `Tell ${face.name} what you want here`;
+    stage.title = face.name;
+    $("stop").hidden = !face.stoppable;
+    $("go").disabled = face.busy;
+    document.body.classList.toggle("thinking", face.busy);
+  });
+  // While it roams the screen as a pet it is not here as well.
+  const roams = (on) => document.body.classList.toggle("away", on);
+  invoke("pet_mode").then(roams).catch(() => {});
+  listen("pet-mode", ({ payload }) => roams(payload));
+
+  // ───────────── the look ─────────────
+
+  const NAMES = ["accent", "on_accent"];
+  // The app's own accent, for light and dark.
+  let usual = null;
+  const learn = (look) => {
+    usual = look?.palette ?? null;
+    dress();
+  };
+  // What a look sets on the canvas or on one sheet.
+  function wear(node, look, theme) {
+    const put = (name, value) => {
+      if (value === undefined || value === null) delete node.dataset[name];
+      else node.dataset[name] = value;
+    };
+    const whole = node === root;
+    const mode = look.mode === "system" || !look.mode ? (whole ? desktop : null) : look.mode;
+    // theme.js sets data-theme on the page to the desktop's; the canvas's
+    // own choice goes beside it.
+    put("mode", mode);
+    put("density", look.density);
+    put("font", look.font);
+    put("corners", look.corners);
+    put("contrast", look.contrast);
+    put("motion", look.motion);
+    put("charts", look.chartPalette);
+    if (look.style || whole) {
+      const own = !look.style || look.style === "character";
+      put("style", own ? root.dataset.sheet || "plain" : look.style);
+    } else put("style", null);
+    if (look.fontScale) node.style.setProperty("--scale", look.fontScale / 100);
+    else node.style.removeProperty("--scale");
+    // Without an accent of its own it has the page's, in its own theme.
+    const base = whole || mode ? (whole ? null : view.look.palette) ?? usual : null;
+    const tints = (look.palette ?? base)?.[mode ?? theme];
+    for (const name of NAMES) {
+      const variable = `--my-${name.replace("_", "-")}`;
+      if (tints) node.style.setProperty(variable, tints[name]);
+      else node.style.removeProperty(variable);
+    }
+    return mode ?? theme;
+  }
+
+  function dress() {
+    if (!view) return;
+    const theme = wear(root, view.look, desktop);
+    root.dataset.grid = view.look.showGrid === false ? "off" : "on";
+    root.dataset.dock = view.look.dock ?? "bottom";
+    root.dataset.pet = view.look.petSize ?? "medium";
+    for (const sheet of view.sheets) {
+      const nodes = drawn.get(sheet.id);
+      if (nodes) wear(nodes.node, sheet.look, theme);
+    }
+    const glow =
+      (view.look.palette ?? usual)?.[theme]?.glow ?? getComputedStyle(root).getPropertyValue("--glow").trim();
+    toStage({ theme, glow, still: view.look.motion === "none" });
+  }
+  invoke("current_look").then(learn).catch(() => {});
+  listen("look", learn);
+  // theme.js follows the desktop; hear about it once it has.
+  new MutationObserver(() => {
+    desktop = root.dataset.theme ?? "dark";
+    dress();
+  }).observe(root, { attributes: true, attributeFilter: ["data-theme", "data-sheet"] });
+
+  // ───────────── sheets ─────────────
+
+  const narrow = () => desk.clientWidth < NARROW;
+  // The bot's head reaches above the ledge; sheets keep clear of it.
+  const room = () => ({ x: 0, y: 0, w: desk.clientWidth, h: Math.max(desk.clientHeight - 40, 0) });
+
+  function lay(nodes, place) {
+    const { style } = nodes.node;
+    style.left = `${place.x}px`;
+    style.top = `${place.y}px`;
+    style.width = `${place.w}px`;
+    style.height = `${place.h}px`;
+    nodes.place = place;
+  }
+
+  // The height a sheet needs to show everything on it.
+  function natural(nodes, width) {
+    const { node, page } = nodes;
+    const before = [node.style.width, node.style.height];
+    node.style.width = `${width}px`;
+    node.style.height = "auto";
+    const height = node.offsetHeight + page.scrollHeight - page.clientHeight;
+    [node.style.width, node.style.height] = before;
+    return Math.ceil(height);
+  }
+
+  // A new sheet asks for a place; one nobody moved yet follows its text.
+  function settle(sheet, nodes) {
+    if (narrow() || sheet.rolled) return;
+    const most = room().h - 36;
+    if (!sheet.place) {
+      if (nodes.asked) return;
+      nodes.asked = true;
+      nodes.auto = true;
+      const wide = nodes.page.querySelector("th:nth-child(4)") ? 560 : WIDTH;
+      // An answer still to come gets room to grow into.
+      const h = sheet.busy || sheet.waiting ? 300 : natural(nodes, wide);
+      act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most) });
+      return;
+    }
+    const { place } = sheet;
+    if (nodes.sent && ["x", "y", "w", "h"].some((side) => place[side] !== nodes.sent[side])) {
+      nodes.auto = false;
+    }
+    if (!nodes.auto || nodes.dragging) return;
+    nodes.sent = { ...place };
+    if (sheet.busy || sheet.waiting) return;
+    // It grows down, then up, but not over a sheet it did not cover before.
+    const beside = view.sheets
+      .filter((s) => s.id !== sheet.id && !s.rolled && s.place)
+      .map((s) => s.place)
+      .filter((p) => p.x < place.x + place.w && place.x < p.x + p.w);
+    const under = beside.filter((p) => p.y >= place.y + place.h).map((p) => p.y - 18);
+    const over = beside.filter((p) => p.y + p.h <= place.y).map((p) => p.y + p.h + 18);
+    const low = Math.min(room().h - 18, ...under);
+    const high = Math.min(Math.max(18, ...over), place.y);
+    const h = Math.min(Math.max(Math.min(natural(nodes, place.w), low - high), MIN.h), most);
+    if (Math.abs(h - place.h) < 3) return;
+    const next = { ...place, h, y: Math.max(Math.min(place.y, low - h), 0) };
+    nodes.sent = { ...next };
+    sheet.place = next;
+    lay(nodes, next);
+    act({ do: "move", id: sheet.id, place: next });
+  }
+
+  const from = (sheet) => {
+    const { origin } = sheet;
+    if (origin.from === "computer") return "This computer";
+    if (origin.from === "program") return "Put here by a program";
+    if (origin.from === "you") return "Yours";
+    if (sheet.busy) return "Writing…";
+    return origin.by ? `By ${origin.by}` : "By the bot";
+  };
+
+  function make(sheet) {
+    const id = sheet.id;
+    const node = el("article", "sheet");
+    node.setAttribute("aria-label", sheet.title);
+    const bar = el("header");
+    const title = el("h2");
+    const handle = el("button", "handle");
+    handle.type = "button";
+    handle.title = "Drag to move; with the arrow keys too, with Shift to resize";
+    title.append(handle);
+    const button = (text, name, run) => {
+      const made = el("button", "quiet", text);
+      made.type = "button";
+      made.title = name;
+      made.setAttribute("aria-label", name);
+      made.addEventListener("click", run);
+      return made;
+    };
+    const pin = button("📌", "Keep in front and in place", () =>
+      act({ do: "pin", id, on: !current(id)?.pinned }),
+    );
+    const roll = button("▁", "Roll it up", () => act({ do: "roll", id }));
+    const close = button("✕", "Close (it can be brought back)", () => act({ do: "close", id }));
+    bar.append(title, pin, roll, close);
+
+    const page = el("div", "page");
+    const body = el("div", "body");
+    page.append(body);
+    const foot = el("footer");
+    const origin = el("span", "origin");
+    const asking = button("Ask about this", "Ask the bot about this sheet", () => askAbout(id));
+    const again = button("↻", "Read it again", () => act({ do: "refresh", id }));
+    const open = button("Open page", "Open the page this came from in your browser", () =>
+      invoke("canvas_page", { id }).catch((error) => say(String(error), "trouble")),
+    );
+    const copy = button("Copy", "Copy as text", async () => {
+      try {
+        await invoke("copy_text", { text: await invoke("canvas_text", { id }) });
+        flash(copy, "Copied");
+      } catch (error) {
+        say(String(error), "trouble");
+      }
+    });
+    const save = button("Save", "Save it as a note", async () => {
+      try {
+        say(`Saved to ${await invoke("canvas_save", { id })}`, "note");
+        flash(save, "Saved");
+      } catch (error) {
+        say(String(error), "trouble");
+      }
+    });
+    foot.append(origin, asking, again, open, copy, save);
+    const grip = el("div", "grip");
+    grip.title = "Drag to resize";
+    grip.setAttribute("aria-hidden", "true");
+    node.append(bar, page, foot, grip);
+
+    const nodes = {
+      node, page, handle, pin, origin, asking, again, open, copy, save,
+      body: makeBody(body, {
+        tick: (part, key, done) => act({ do: "tick", id, part, key, done }),
+        add: (part, label) => act({ do: "add", id, part, label }),
+        remove: (part, key) => act({ do: "remove", id, part, key }),
+        write: (part, text) => act({ do: "write", id, part, text }),
+        pick: (part, key) => act({ do: "pick", id, part, key }),
+        ask: (text) => askAbout(id, text),
+        copy: (text) => invoke("copy_text", { text }),
+        link: askLink,
+      }),
+    };
+    node.addEventListener("pointerdown", () => {
+      if (view.front !== id) act({ do: "raise", id });
+    }, true);
+    drag(nodes, bar, (place, dx, dy) => ({ ...place, x: place.x + dx, y: place.y + dy }), id);
+    drag(nodes, grip, (place, dx, dy) => ({
+      ...place,
+      w: Math.max(place.w + dx, MIN.w),
+      h: Math.max(place.h + dy, MIN.h),
+    }), id);
+    handle.addEventListener("keydown", (event) => {
+      const [dx, dy] = {
+        ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20],
+      }[event.key] ?? [0, 0];
+      if ((!dx && !dy) || !nodes.place || narrow()) return;
+      event.preventDefault();
+      const p = nodes.place;
+      const next = event.shiftKey
+        ? { ...p, w: Math.max(p.w + dx, MIN.w), h: Math.max(p.h + dy, MIN.h) }
+        : { ...p, x: p.x + dx, y: p.y + dy };
+      moved(nodes, id, next);
+    });
+    return nodes;
+  }
+
+  function moved(nodes, id, place) {
+    nodes.auto = false;
+    const { w, h } = room();
+    const next = {
+      w: Math.min(place.w, w),
+      h: Math.min(place.h, h),
+      x: Math.min(Math.max(place.x, 80 - place.w), w - 80),
+      y: Math.min(Math.max(place.y, 0), h - 40),
+    };
+    lay(nodes, next);
+    const sheet = current(id);
+    if (sheet) sheet.place = next;
+    act({ do: "move", id, place: next });
+  }
+
+  function drag(nodes, by, change, id) {
+    by.addEventListener("pointerdown", (event) => {
+      const pressed = event.target.closest("button");
+      if (event.button !== 0 || narrow() || (pressed && pressed !== nodes.handle)) return;
+      if (!nodes.place) return;
+      const start = { x: event.clientX, y: event.clientY, place: nodes.place };
+      by.setPointerCapture(event.pointerId);
+      nodes.dragging = true;
+      const follow = (e) =>
+        lay(nodes, change(start.place, e.clientX - start.x, e.clientY - start.y));
+      const drop = () => {
+        by.removeEventListener("pointermove", follow);
+        nodes.dragging = false;
+        nodes.node.classList.remove("held");
+        if (nodes.place !== start.place) moved(nodes, id, nodes.place);
+      };
+      nodes.node.classList.add("held");
+      by.addEventListener("pointermove", follow);
+      by.addEventListener("lostpointercapture", drop, { once: true });
+    });
+  }
+
+  function flash(button, text) {
+    const before = button.dataset.text ?? button.textContent;
+    button.dataset.text = before;
+    button.textContent = text;
+    setTimeout(() => (button.textContent = before), 1600);
+  }
+
+  const current = (id) => view?.sheets.find((sheet) => sheet.id === id);
+
+  function drawSheet(sheet) {
+    let nodes = drawn.get(sheet.id);
+    if (!nodes) {
+      nodes = make(sheet);
+      drawn.set(sheet.id, nodes);
+      desk.append(nodes.node);
+    }
+    const { node } = nodes;
+    node.hidden = sheet.rolled;
+    node.classList.toggle("busy", sheet.busy);
+    node.classList.toggle("pinned", sheet.pinned);
+    node.classList.toggle("front", view.front === sheet.id);
+    node.style.zIndex = (sheet.pinned ? 100000 : 0) + sheet.z;
+    if (nodes.handle.textContent !== sheet.title) nodes.handle.textContent = sheet.title;
+    nodes.pin.setAttribute("aria-pressed", sheet.pinned);
+    nodes.origin.textContent = from(sheet);
+    // In words, not by color alone.
+    if (sheet.origin.away) nodes.origin.append(el("strong", "far", "left this computer"));
+    if (sheet.private) nodes.origin.append(el("strong", "private", "private, not saved"));
+    nodes.asking.hidden = !sheet.can_ask;
+    nodes.again.hidden = sheet.origin.from !== "computer";
+    nodes.open.hidden = !sheet.page;
+    if (sheet.page) nodes.open.textContent = `Open in ${sheet.page.label}`;
+    nodes.copy.hidden = nodes.save.hidden = sheet.busy;
+    // An answer coming in is followed, unless the user scrolled up.
+    const { page } = nodes;
+    const follow = sheet.busy && page.scrollTop + page.clientHeight > page.scrollHeight - 40;
+    nodes.body.update(sheet);
+    if (follow) page.scrollTop = page.scrollHeight;
+    if (sheet.place && !nodes.dragging) lay(nodes, sheet.place);
+    node.classList.toggle("unplaced", !sheet.place);
+    settle(sheet, nodes);
+  }
+
+  function draw() {
+    const ids = new Set(view.sheets.map((sheet) => sheet.id));
+    for (const [id, nodes] of drawn) {
+      if (ids.has(id)) continue;
+      nodes.node.remove();
+      drawn.delete(id);
+      if (about === id) askAbout(null);
+    }
+    for (const sheet of view.sheets) drawSheet(sheet);
+    dress();
+    $("empty").hidden = view.sheets.length > 0;
+    document.body.classList.toggle("private", view.private);
+    strip.replaceChildren(
+      ...view.sheets
+        .filter((sheet) => sheet.rolled)
+        .map((sheet) => {
+          const button = el("button", "scroll-tab", sheet.title);
+          button.type = "button";
+          button.title = `Unroll ${sheet.title}`;
+          button.addEventListener("click", () => act({ do: "raise", id: sheet.id }));
+          return button;
+        }),
+    );
+    drawTrial();
+    drawLook();
+  }
+
+  listen("canvas", ({ payload }) => {
+    view = payload;
+    draw();
+  });
+  listen("canvas-sheet", ({ payload: sheet }) => {
+    if (!view) return;
+    const at = view.sheets.findIndex((s) => s.id === sheet.id);
+    if (at < 0) return;
+    view.sheets[at] = sheet;
+    drawSheet(sheet);
+    wear(drawn.get(sheet.id).node, sheet.look, root.dataset.mode);
+  });
+
+  // ───────────── a look on trial ─────────────
+
+  let ticking = null;
+  function drawTrial() {
+    clearInterval(ticking);
+    const { trial } = view;
+    $("trial").hidden = !trial;
+    if (!trial) return;
+    const where = trial.sheet ? ` on ${current(trial.sheet)?.title ?? "this sheet"}` : "";
+    $("trial-words").textContent = `Trying ${trial.words}${where}.`;
+    let left = trial.seconds;
+    const show = () => ($("trial-left").textContent = `changes back in ${Math.max(left, 0)} s`);
+    show();
+    ticking = setInterval(() => {
+      left -= 1;
+      show();
+    }, 1000);
+  }
+  $("keep").addEventListener("click", () => act({ do: "keep" }));
+  $("undo").addEventListener("click", () => act({ do: "undo" }));
+
+  // ───────────── the Look panel ─────────────
+
+  const CHOICES = [
+    ["mode", "Light or dark", [["system", "As desktop"], ["light", "Light"], ["dark", "Dark"]]],
+    ["accent", "Accent", [
+      ["character", "Character's"], ["teal", "Teal"], ["blue", "Blue"], ["violet", "Violet"],
+      ["pink", "Pink"], ["orange", "Orange"], ["green", "Green"],
+    ]],
+    ["style", "Sheets", [
+      ["character", "Character's"], ["plain", "Plain"], ["paper", "Paper"],
+      ["terminal", "Terminal"], ["parchment", "Parchment"], ["scroll", "Scroll"],
+    ]],
+    ["fontScale", "Text", [
+      [90, "Small"], [100, "Usual"], [115, "Larger"], [130, "Large"], [160, "Huge"],
+    ]],
+    ["font", "Letters", [["system", "Style's own"], ["sans", "Sans"], ["serif", "Serif"], ["mono", "Mono"]]],
+    ["density", "Spacing", [["compact", "Compact"], ["comfortable", "Usual"], ["spacious", "Roomy"]]],
+    ["contrast", "Contrast", [["standard", "Usual"], ["high", "High"]]],
+    ["motion", "Motion", [["system", "As desktop"], ["reduced", "Less"], ["none", "None"]]],
+    ["chartPalette", "Charts", [["default", "Accent"], ["colorblind", "Color-blind safe"], ["mono", "Gray"]]],
+    ["showGrid", "Desk", [[true, "Dotted"], [false, "Plain"]], true],
+    ["dock", "Rolled up", [["left", "Left"], ["bottom", "Below"], ["right", "Right"]], true],
+    ["petSize", "Me", [["small", "Small"], ["medium", "Medium"], ["large", "Large"]], true],
+  ];
+  const USUAL = {
+    mode: "system", accent: "character", style: "character", fontScale: 100, font: "system",
+    density: "comfortable", contrast: "standard", motion: "system", chartPalette: "default",
+    showGrid: true, dock: "bottom", petSize: "medium",
+  };
+  let lookFor = null; // one sheet's id, or the whole canvas
+
+  function drawLook() {
+    const panel = $("look");
+    if (panel.hidden) return;
+    const sheet = lookFor && current(lookFor);
+    if (lookFor && !sheet) lookFor = null;
+    const look = sheet ? sheet.look : view.look;
+    const focused = document.activeElement?.dataset?.look;
+    const head = el("p", "scope");
+    const target = view.sheets.find((s) => s.id === (lookFor ?? view.front));
+    for (const [id, name] of [[null, "Whole canvas"], ...(target ? [[target.id, target.title]] : [])]) {
+      const button = el("button", "", name);
+      button.type = "button";
+      button.dataset.look = `scope-${id}`;
+      button.setAttribute("aria-pressed", lookFor === id);
+      button.addEventListener("click", () => {
+        lookFor = id;
+        drawLook();
+      });
+      head.append(button);
+    }
+    const rows = CHOICES.filter(([, , , whole]) => !sheet || !whole).map(([name, label, options]) => {
+      const row = el("div", "row");
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", label);
+      row.append(el("span", "", label));
+      const now = look[name] ?? (sheet ? undefined : USUAL[name]);
+      for (const [value, text] of options) {
+        const button = el("button", "", text);
+        button.type = "button";
+        button.dataset.look = `${name}-${value}`;
+        button.setAttribute("aria-pressed", now === value);
+        button.addEventListener("click", () =>
+          act({
+            do: "look",
+            sheet: lookFor,
+            changes: { [name]: value },
+            words: `${label.toLowerCase()}: ${text.toLowerCase()}`,
+          }),
+        );
+        row.append(button);
+      }
+      return row;
+    });
+    const foot = el("p", "scope");
+    const reset = el("button", "", "Back to how it came");
+    reset.type = "button";
+    reset.addEventListener("click", () => act({ do: "reset", sheet: lookFor }));
+    foot.append(reset, el("span", "faint", "Or just say it: “darker, with bigger text”."));
+    panel.replaceChildren(head, ...rows, foot);
+    if (focused) panel.querySelector(`[data-look="${CSS.escape(focused)}"]`)?.focus();
+  }
+  function showLook(on) {
+    $("look").hidden = !on;
+    $("look-open").setAttribute("aria-expanded", on);
+    if (on) drawLook();
+  }
+  $("look-open").addEventListener("click", () => showLook($("look").hidden));
+
+  // ───────────── the ledge ─────────────
+
+  const PUT = [
+    ["My day", { do: "show", topics: ["day"] }],
+    ["This computer", { do: "show", topics: ["computer"] }],
+    ["Reminders", { do: "show", topics: ["reminders"] }],
+    ["Watches", { do: "show", topics: ["watches"] }],
+    ["What you did", { do: "show", topics: ["activity"] }],
+    ["A note", { do: "notes" }],
+    ["A list", { do: "list" }],
+  ];
+  $("starters").append(
+    ...[0, 1, 2, 5, 6].map((n) => {
+      const button = el("button", "", PUT[n][0]);
+      button.type = "button";
+      button.addEventListener("click", () => act(PUT[n][1]));
+      return button;
+    }),
+  );
+
+  const menu = $("menu");
+  function showMenu(on) {
+    menu.hidden = !on;
+    $("add").setAttribute("aria-expanded", on);
+    if (!on) return;
+    const items = [...PUT];
+    if (view?.closed) items.push(["The last closed sheet", { do: "back" }]);
+    menu.replaceChildren(
+      ...items.map(([name, deed]) => {
+        const button = el("button", "", name);
+        button.type = "button";
+        button.setAttribute("role", "menuitem");
+        button.addEventListener("click", () => {
+          showMenu(false);
+          act(deed);
+        });
+        return button;
+      }),
+    );
+    menu.firstChild.focus();
+  }
+  $("add").addEventListener("click", () => showMenu(menu.hidden));
+  menu.addEventListener("keydown", (event) => {
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const all = [...menu.children];
+    const next = all.indexOf(document.activeElement) + by;
+    all[(next + all.length) % all.length].focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!menu.hidden && !event.target.closest("#menu, #add")) showMenu(false);
+  });
+  $("tidy").addEventListener("click", () => act({ do: "tidy" }));
+  $("stop").addEventListener("click", () => invoke("cancel"));
+
+  function askAbout(id, text = "") {
+    about = id;
+    $("about").hidden = !id;
+    $("about-title").textContent = id ? `About ${current(id)?.title ?? "this"}` : "";
+    if (!id) return;
+    if (text) words.value = text;
+    words.focus();
+  }
+  $("about-off").addEventListener("click", () => askAbout(null));
+
+  $("talk-bar").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const text = words.value.trim();
+    // One reply at a time; what is typed stays until it can go.
+    if (!text || $("go").disabled) return;
+    try {
+      const said = await invoke("canvas_say", { text, about });
+      words.value = "";
+      askAbout(null);
+      if (said) say(said);
+    } catch (error) {
+      say(String(error), "trouble");
+    }
+  });
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (!$("ask").hidden) closeAsk();
+    else if (!menu.hidden) {
+      showMenu(false);
+      $("add").focus();
+    } else if (!$("look").hidden) {
+      showLook(false);
+      $("look-open").focus();
+    } else if (about) askAbout(null);
+    else if (view?.trial) act({ do: "undo" });
+  });
+
+  // ───────────── links ─────────────
+
+  let asked = null;
+  let back = null;
+  const note = window.AlwaysBotMarkdown.noteOpener(invoke, (why) => say(why, "trouble"));
+  function askLink(url) {
+    if (note.accepts(url)) return note(url);
+    asked = url;
+    back = document.activeElement;
+    $("ask-url").textContent = url;
+    $("ask").hidden = false;
+    $("ask-no").focus();
+    return null;
+  }
+  askLink.accepts = (url) => note.accepts(url) || /^https?:\/\//i.test(url);
+  function closeAsk() {
+    $("ask").hidden = true;
+    asked = null;
+    back?.focus?.();
+  }
+  $("ask-no").addEventListener("click", closeAsk);
+  $("ask-yes").addEventListener("click", () => {
+    invoke("sheet_open_link", { url: asked }).catch((error) => say(String(error), "trouble"));
+    closeAsk();
+  });
+
+  // ───────────── start ─────────────
+
+  let measured = null;
+  function measure() {
+    clearTimeout(measured);
+    measured = setTimeout(() => act({ do: "room", room: room() }), 120);
+    document.body.classList.toggle("narrow", narrow());
+  }
+  new ResizeObserver(measure).observe(desk);
+
+  desktop = root.dataset.theme ?? "dark";
+  document.body.classList.toggle("narrow", narrow());
+  act({ do: "room", room: room() })
+    .then(() => invoke("canvas_now"))
+    .then((now) => {
+      view = now;
+      draw();
+      words.focus();
+    })
+    .catch((error) => say(String(error), "trouble"));
+})();

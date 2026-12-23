@@ -133,6 +133,9 @@ pub struct Extras {
     /// question-only version, so it never goes on to a fallback in the
     /// cloud.
     pub only_this_brain: bool,
+    /// The canvas is open: a long answer lands there, and the brain is
+    /// told what makes a good sheet.
+    pub canvas: bool,
 }
 
 /// [`take_turn_with`] with [`Extras`].
@@ -254,7 +257,12 @@ pub async fn take_turn_full(
     }
     let mut origin = None;
     if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
-        let line = ReplyEvent::Sentence("Here it is, on the Info Sheet.".to_string());
+        let place = if extras.canvas {
+            "canvas"
+        } else {
+            "Info Sheet"
+        };
+        let line = ReplyEvent::Sentence(format!("Here it is, on the {place}."));
         let open = parser.open_sheet(title);
         for event in [line, open] {
             on_event(&event);
@@ -340,6 +348,9 @@ pub async fn take_turn_full(
         }
         if private {
             day.push(commands::PRIVATE_NOTE.to_string());
+        }
+        if extras.canvas {
+            day.push(alwaysbot_core::canvas::compose::PROMPT_NOTE.to_string());
         }
         // The page reader may open links the user sent; only the addresses
         // are kept, for a few hours, and nothing in a private conversation.
@@ -1864,6 +1875,7 @@ mod tests {
             }],
             vision_model: Some("llava".to_string()),
             only_this_brain: true,
+            canvas: true,
         };
         take_turn_full(
             &brain,
@@ -1881,6 +1893,9 @@ mod tests {
         let seen = brain.seen.lock().unwrap();
         assert_eq!(seen[0].images.len(), 1);
         assert_eq!(seen[0].vision_model.as_deref(), Some("llava"));
+        // An open canvas is mentioned, so the answer can use its parts.
+        let note = alwaysbot_core::canvas::compose::PROMPT_NOTE;
+        assert!(seen[0].full().contains(note));
         assert!(seen[0].question_only.is_none());
         drop(seen);
         // Only the words are kept.

@@ -1,0 +1,867 @@
+//! What is on the canvas: the sheets, where they lie, what the user wrote
+//! on them, and the file that keeps it all.
+//!
+//! `canvas.json` is the one saved copy. Every change loads it, changes it
+//! and saves it while holding a lock file, because more than the app
+//! writes it: `alwaysbot canvas put`, and forgetting. Three kinds of sheet
+//! are never in it: one made in a private conversation, one still being
+//! written, and the contents of one filled from this computer (its load,
+//! the calendar), of which only the subjects are saved.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+use super::cut;
+use super::facts::Topic;
+use super::layout::{self, Rect};
+use super::look::Looks;
+use super::surface::{Check, Message, Refusal, Slot, Surface, MAX_CHECK, MAX_CHECKS};
+
+/// The most sheets on the canvas.
+pub const MAX_SHEETS: usize = 12;
+/// The longest note a user keeps on a sheet.
+const MAX_NOTE: usize = 20_000;
+/// Closed sheets that can be brought back while the app runs.
+const MAX_CLOSED: usize = 5;
+
+/// What the user did on a sheet, kept apart from what it came with, so
+/// that new contents do not undo it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Edits {
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    notes: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    checks: BTreeMap<String, BTreeMap<String, bool>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    added: BTreeMap<String, Vec<Check>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    picks: BTreeMap<String, String>,
+}
+
+impl Edits {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    pub fn note(&self, part: &str) -> Option<&str> {
+        self.notes.get(part).map(String::as_str)
+    }
+
+    pub fn ticked(&self, part: &str, key: &str) -> Option<bool> {
+        self.checks.get(part)?.get(key).copied()
+    }
+
+    pub fn added(&self, part: &str) -> &[Check] {
+        self.added.get(part).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn picked(&self, part: &str) -> Option<&str> {
+        self.picks.get(part).map(String::as_str)
+    }
+
+    pub fn tick(&mut self, part: &str, key: &str, done: bool) {
+        let checks = self.checks.entry(part.to_string()).or_default();
+        checks.insert(key.to_string(), done);
+    }
+
+    pub fn write(&mut self, part: &str, text: &str) {
+        let text: String = text.chars().take(MAX_NOTE).collect();
+        self.notes.insert(part.to_string(), text);
+    }
+
+    pub fn pick(&mut self, part: &str, key: &str) {
+        self.picks.insert(part.to_string(), key.to_string());
+    }
+
+    /// Adds the user's own entry to a checklist.
+    pub fn add_check(&mut self, part: &str, label: &str) -> Result<(), String> {
+        let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
+        if label.is_empty() {
+            return Err("There is nothing to add.".to_string());
+        }
+        let list = self.added.entry(part.to_string()).or_default();
+        if list.len() >= MAX_CHECKS {
+            return Err("This list is full.".to_string());
+        }
+        let next = list
+            .iter()
+            .filter_map(|c| c.key.strip_prefix("own_")?.parse::<usize>().ok())
+            .max()
+            .map_or(0, |n| n + 1);
+        list.push(Check {
+            key: format!("own_{next}"),
+            label: cut(&label, MAX_CHECK),
+            done: false,
+        });
+        Ok(())
+    }
+
+    /// Removes an entry the user added.
+    pub fn remove_check(&mut self, part: &str, key: &str) {
+        if let Some(list) = self.added.get_mut(part) {
+            list.retain(|c| c.key != key);
+        }
+        if let Some(checks) = self.checks.get_mut(part) {
+            checks.remove(key);
+        }
+    }
+
+    /// Drops what refers to parts or choices `surface` no longer has. Notes
+    /// stay whatever happens: they are the user's words.
+    fn fit(&mut self, surface: &Surface) {
+        let list = |part: &str| matches!(surface.slot(part), Some(Slot::Checklist { .. }));
+        self.checks.retain(|part, _| list(part));
+        self.added.retain(|part, _| list(part));
+        self.picks.retain(|part, key| match surface.slot(part) {
+            Some(Slot::Choice { items, .. }) => items.iter().any(|item| item.key == *key),
+            _ => false,
+        });
+    }
+}
+
+/// Who a sheet comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "from", rename_all = "lowercase")]
+pub enum Origin {
+    /// Put together from what this computer knows, with no brain involved.
+    Computer { topics: Vec<Topic> },
+    /// Written by a brain, named, and whether that is off this computer.
+    Bot { by: String, away: bool },
+    /// Put there by a program on this computer.
+    Program,
+    /// The user's own notes or list.
+    You,
+}
+
+/// A page the contents came from, as the tool that read it declared.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Page {
+    pub label: String,
+    pub url: String,
+}
+
+/// A sheet on the canvas.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Sheet {
+    pub origin: Origin,
+    /// Left out of the file for a sheet from this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<Surface>,
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Edits::is_empty")]
+    pub edits: Edits,
+    /// Where the user, or the first free spot, put it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Rect>,
+    /// Higher lies in front.
+    #[serde(default)]
+    pub z: u64,
+    /// Stays in front and where it is when the others are tidied.
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub rolled: bool,
+    /// When it was made and last changed, seconds since 1970.
+    pub made: i64,
+    #[serde(default)]
+    pub changed: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<Page>,
+    /// Still being written.
+    #[serde(skip)]
+    pub busy: bool,
+    /// Made in a private conversation: gone with the app.
+    #[serde(skip)]
+    pub private: bool,
+}
+
+impl Sheet {
+    fn transient(&self) -> bool {
+        self.busy || self.private
+    }
+
+    /// Its text with the user's edits, for copying and for a note.
+    pub fn markdown(&self) -> String {
+        self.surface
+            .as_ref()
+            .map(|surface| super::compose::markdown(surface, &self.edits))
+            .unwrap_or_default()
+    }
+
+    /// Everything on it that is words, for finding a mention.
+    fn words(&self) -> String {
+        let notes: Vec<&str> = self.edits.notes.values().map(String::as_str).collect();
+        let hidden: Vec<&str> = self
+            .surface
+            .iter()
+            .flat_map(|s| s.reading())
+            .flat_map(|(_, label, slot)| {
+                let mut words = vec![label];
+                if let Slot::Choice { items, .. } = slot {
+                    words.extend(items.iter().map(|item| item.label.as_str()));
+                }
+                if let Slot::Notes { initial } = slot {
+                    words.push(initial);
+                }
+                words
+            })
+            .collect();
+        format!(
+            "{}\n{}\n{}\n{}",
+            self.title,
+            self.markdown(),
+            notes.join("\n"),
+            hidden.join("\n")
+        )
+    }
+}
+
+/// The canvas as saved.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Board {
+    pub sheets: Vec<Sheet>,
+    pub looks: Looks,
+    /// Counts up for new sheets' names and for what lies in front.
+    counter: u64,
+    #[serde(skip)]
+    closed: Vec<Sheet>,
+}
+
+impl Board {
+    pub fn sheet(&self, id: &str) -> Option<&Sheet> {
+        self.sheets.iter().find(|sheet| sheet.id == id)
+    }
+
+    pub fn sheet_mut(&mut self, id: &str) -> Option<&mut Sheet> {
+        self.sheets.iter_mut().find(|sheet| sheet.id == id)
+    }
+
+    /// The sheet the user means by "this one".
+    pub fn front(&self) -> Option<&Sheet> {
+        self.sheets
+            .iter()
+            .filter(|sheet| !sheet.rolled)
+            .max_by_key(|sheet| (sheet.pinned, sheet.z))
+    }
+
+    pub fn can_bring_back(&self) -> bool {
+        !self.closed.is_empty()
+    }
+
+    fn next(&mut self) -> u64 {
+        self.counter += 1;
+        self.counter
+    }
+
+    /// Room for one more: a full canvas closes the oldest sheet that is
+    /// neither pinned nor the user's own.
+    fn make_room(&mut self) -> Result<(), String> {
+        if self.sheets.len() < MAX_SHEETS {
+            return Ok(());
+        }
+        let oldest = self
+            .sheets
+            .iter()
+            .filter(|s| !s.pinned && !s.busy && s.edits.is_empty() && s.origin != Origin::You)
+            .min_by_key(|s| s.z)
+            .map(|s| s.id.clone());
+        match oldest {
+            Some(id) => {
+                self.close(&id);
+                Ok(())
+            }
+            None => Err(format!(
+                "The canvas holds {MAX_SHEETS} sheets. Close one first."
+            )),
+        }
+    }
+
+    /// Puts a new sheet in front and returns its name.
+    pub fn add(
+        &mut self,
+        title: &str,
+        origin: Origin,
+        make: impl FnOnce(&str) -> Option<Surface>,
+        now: i64,
+    ) -> Result<String, String> {
+        self.make_room()?;
+        let z = self.next();
+        let mut id = format!("s_sheet_{z}");
+        while self.sheet(&id).is_some() {
+            id.push('x');
+        }
+        self.sheets.push(Sheet {
+            origin,
+            surface: make(&id),
+            title: cut(title.trim(), super::surface::MAX_TITLE),
+            edits: Edits::default(),
+            place: None,
+            z,
+            pinned: false,
+            rolled: false,
+            made: now,
+            changed: now,
+            page: None,
+            busy: false,
+            private: false,
+            id: id.clone(),
+        });
+        Ok(id)
+    }
+
+    /// Puts a sheet about `topics` on the canvas, or brings forward the
+    /// one that is there.
+    pub fn show_topics(
+        &mut self,
+        title: &str,
+        topics: &[Topic],
+        now: i64,
+    ) -> Result<String, String> {
+        let there = self
+            .sheets
+            .iter()
+            .find(|s| matches!(&s.origin, Origin::Computer { topics: t } if t == topics));
+        if let Some(id) = there.map(|s| s.id.clone()) {
+            self.raise(&id);
+            return Ok(id);
+        }
+        let origin = Origin::Computer {
+            topics: topics.to_vec(),
+        };
+        self.add(title, origin, |_| None, now)
+    }
+
+    /// Unrolled and in front.
+    pub fn raise(&mut self, id: &str) {
+        let z = self.next();
+        if let Some(sheet) = self.sheet_mut(id) {
+            sheet.z = z;
+            sheet.rolled = false;
+        }
+    }
+
+    /// New contents for a sheet; the user's edits stay where they fit.
+    pub fn fill(&mut self, id: &str, surface: Surface, now: i64) {
+        if let Some(sheet) = self.sheet_mut(id) {
+            if sheet.surface.as_ref() != Some(&surface) {
+                sheet.edits.fit(&surface);
+                sheet.title = surface.title().to_string();
+                sheet.surface = Some(surface);
+            }
+            sheet.changed = now;
+        }
+    }
+
+    pub fn close(&mut self, id: &str) -> bool {
+        let Some(at) = self.sheets.iter().position(|s| s.id == id) else {
+            return false;
+        };
+        let sheet = self.sheets.remove(at);
+        self.looks.forget_sheet(id);
+        self.closed.push(sheet);
+        let extra = self.closed.len().saturating_sub(MAX_CLOSED);
+        self.closed.drain(..extra);
+        true
+    }
+
+    /// The private conversation is over: what was made in it goes, closed
+    /// sheets too. True when there was any.
+    pub fn end_private(&mut self) -> bool {
+        self.closed.retain(|sheet| !sheet.private);
+        let gone: Vec<String> = self
+            .sheets
+            .iter()
+            .filter(|sheet| sheet.private)
+            .map(|sheet| sheet.id.clone())
+            .collect();
+        for id in &gone {
+            self.looks.forget_sheet(id);
+        }
+        self.sheets.retain(|sheet| !sheet.private);
+        !gone.is_empty()
+    }
+
+    /// Takes a sheet nothing was written on away for good.
+    pub fn discard(&mut self, id: &str) {
+        self.looks.forget_sheet(id);
+        self.sheets.retain(|sheet| sheet.id != id);
+    }
+
+    /// Puts the last closed sheet back.
+    pub fn bring_back(&mut self) -> Result<String, String> {
+        if self.sheets.len() >= MAX_SHEETS {
+            return Err(format!(
+                "The canvas holds {MAX_SHEETS} sheets. Close one first."
+            ));
+        }
+        let mut sheet = self.closed.pop().ok_or("There is no closed sheet.")?;
+        sheet.busy = false;
+        let id = sheet.id.clone();
+        self.sheets.push(sheet);
+        self.raise(&id);
+        Ok(id)
+    }
+
+    /// Lays the open sheets side by side in `room`. Pinned ones stay.
+    pub fn tidy(&mut self, room: Rect) {
+        let mut open: Vec<usize> = (0..self.sheets.len())
+            .filter(|&i| !self.sheets[i].rolled && !self.sheets[i].pinned)
+            .collect();
+        open.sort_by_key(|&i| self.sheets[i].made);
+        let heights: Vec<f64> = open
+            .iter()
+            .map(|&i| self.sheets[i].place.map_or(320.0, |p| p.h))
+            .collect();
+        for (&i, spot) in open.iter().zip(layout::tidy(&heights, room)) {
+            self.sheets[i].place = Some(spot);
+        }
+    }
+
+    /// Finds a spot of this size for a sheet that has none yet.
+    pub fn settle(&mut self, id: &str, w: f64, h: f64, room: Rect) {
+        let taken: Vec<Rect> = self
+            .sheets
+            .iter()
+            .filter(|s| s.id != id && !s.rolled)
+            .filter_map(|s| s.place)
+            .collect();
+        if let Some(sheet) = self.sheet_mut(id).filter(|s| s.place.is_none()) {
+            sheet.place = Some(layout::place(w, h, &taken, room));
+        }
+    }
+
+    /// A message from a program on this computer. Programs may only change
+    /// and remove sheets that a program made.
+    pub fn take(&mut self, message: Message, now: i64) -> Result<String, Refusal> {
+        let refuse = |code, why: &str| {
+            Err(Refusal {
+                code,
+                at: "/surfaceId".to_string(),
+                why: why.to_string(),
+            })
+        };
+        let id = message.surface_id().to_string();
+        let theirs = self.sheet(&id).map(|sheet| sheet.origin == Origin::Program);
+        match (&message, theirs) {
+            (_, Some(false)) => {
+                return refuse("wrong_owner", "a program may change only programs' sheets")
+            }
+            (Message::Create(_), Some(true)) => {
+                return refuse("invalid_graph", "this sheet is on the canvas already")
+            }
+            (Message::Create(_), None) => {}
+            (_, None) => return refuse("unknown_surface", "no sheet has this name"),
+            _ => {}
+        }
+        match message {
+            Message::Create(surface) => {
+                let title = surface.title().to_string();
+                let made = self
+                    .add(&title, Origin::Program, |_| None, now)
+                    .or_else(|why| refuse("quota_exceeded", &why))?;
+                if let Some(sheet) = self.sheet_mut(&made) {
+                    sheet.id = id.clone();
+                    sheet.surface = Some(surface);
+                }
+            }
+            Message::Delete { .. } => {
+                self.close(&id);
+            }
+            change => {
+                let Some(Some(old)) = self.sheet(&id).map(|sheet| sheet.surface.as_ref()) else {
+                    return refuse("unknown_surface", "the sheet is empty");
+                };
+                let next = old.apply(&change)?;
+                self.fill(&id, next, now);
+            }
+        }
+        Ok(id)
+    }
+
+    /// What goes in the file.
+    fn saved(&self) -> Board {
+        let mut out = self.clone();
+        out.sheets.retain(|sheet| !sheet.transient());
+        let kept: Vec<String> = out.sheets.iter().map(|s| s.id.clone()).collect();
+        for sheet in &self.sheets {
+            if !kept.contains(&sheet.id) {
+                out.looks.forget_sheet(&sheet.id);
+            }
+        }
+        for sheet in &mut out.sheets {
+            if matches!(sheet.origin, Origin::Computer { .. }) {
+                // Read again every few seconds: nothing to save each time.
+                sheet.surface = None;
+                sheet.changed = sheet.made;
+            }
+        }
+        out
+    }
+}
+
+fn load(path: &Path) -> std::io::Result<Board> {
+    match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(std::io::Error::other),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Board::default()),
+        Err(e) => Err(e),
+    }
+}
+
+fn save(path: &Path, board: &Board) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(&board.saved()).map_err(std::io::Error::other)?;
+    let partial = path.with_extension("json.partial");
+    crate::private::write(&partial, text)?;
+    std::fs::rename(&partial, path)
+}
+
+/// Keeps other processes from changing the file until it is dropped.
+fn lock(path: &Path) -> std::io::Result<std::fs::File> {
+    let beside = path.with_extension("lock");
+    if !beside.exists() {
+        crate::private::write(&beside, "")?;
+    }
+    let held = std::fs::File::options().write(true).open(&beside)?;
+    held.lock()?;
+    Ok(held)
+}
+
+fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
+/// The canvas in memory, with its file.
+#[derive(Debug)]
+pub struct Shelf {
+    path: PathBuf,
+    board: Board,
+    seen: Option<(SystemTime, u64)>,
+}
+
+impl Shelf {
+    /// The canvas kept in `folder`. A file that cannot be read is put
+    /// aside as `canvas.json.broken`, and the canvas starts empty.
+    pub fn open(folder: &Path) -> Self {
+        let path = folder.join(super::FILE);
+        let board = load(&path).unwrap_or_else(|e| {
+            eprintln!("the canvas could not be read and starts empty: {e}");
+            let _ = std::fs::rename(&path, path.with_extension("json.broken"));
+            Board::default()
+        });
+        let seen = stamp(&path);
+        Self { path, board, seen }
+    }
+
+    pub fn board(&self) -> &Board {
+        &self.board
+    }
+
+    /// Takes in what another process changed in the file. True when it did.
+    pub fn sync(&mut self) -> bool {
+        if stamp(&self.path) == self.seen {
+            return false;
+        }
+        match load(&self.path) {
+            Ok(file) => {
+                self.seen = stamp(&self.path);
+                self.merge(file);
+                true
+            }
+            // Read halfway or broken by hand: what is in memory stays.
+            Err(_) => false,
+        }
+    }
+
+    /// The file's sheets, with what only memory has. Closed sheets are
+    /// dropped: the change may have been to forget what is on one.
+    fn merge(&mut self, mut file: Board) {
+        let old = std::mem::take(&mut self.board);
+        for sheet in old.sheets {
+            let there = file.sheet_mut(&sheet.id);
+            match there {
+                Some(new) if new.surface.is_none() => new.surface = sheet.surface,
+                None if sheet.transient() => {
+                    if let Some(look) = old.looks.sheets.get(&sheet.id) {
+                        file.looks.sheets.insert(sheet.id.clone(), look.clone());
+                    }
+                    file.sheets.push(sheet);
+                }
+                _ => {}
+            }
+        }
+        file.looks.trial = old.looks.trial;
+        file.counter = file.counter.max(old.counter);
+        self.board = file;
+    }
+
+    /// Changes the canvas and saves it, while no other process can. When
+    /// it cannot be saved, the change still stands until the app ends, and
+    /// the reason is printed.
+    pub fn change<R>(&mut self, change: impl FnOnce(&mut Board) -> R) -> R {
+        let held = lock(&self.path);
+        self.sync();
+        let before = self.board.saved();
+        let out = change(&mut self.board);
+        if self.board.saved() != before {
+            if let Err(e) = held.and_then(|_held| save(&self.path, &self.board)) {
+                eprintln!("the canvas could not be saved: {e}");
+            }
+            self.seen = stamp(&self.path);
+        }
+        out
+    }
+}
+
+/// Changes the file in `folder` from outside the app.
+pub fn change_in<R>(folder: &Path, change: impl FnOnce(&mut Board) -> R) -> std::io::Result<R> {
+    let path = folder.join(super::FILE);
+    let _held = lock(&path)?;
+    let mut board = load(&path)?;
+    let out = change(&mut board);
+    // Sheets from this computer have no contents in the file; `save`
+    // leaves them that way.
+    save(&path, &board)?;
+    Ok(out)
+}
+
+/// The canvas saved in `folder`, for looking at.
+pub fn read_in(folder: &Path) -> std::io::Result<Board> {
+    load(&folder.join(super::FILE))
+}
+
+/// Takes sheets off the saved canvas whose words `mentioned` finds, whole:
+/// a table without the row that was forgotten would still tell. Returns
+/// how many; with `apply` unset it only counts.
+pub fn redact_in(
+    folder: &Path,
+    apply: bool,
+    mentioned: impl Fn(&str) -> bool,
+) -> std::io::Result<usize> {
+    let hits = |board: &Board| -> Vec<String> {
+        board
+            .sheets
+            .iter()
+            .filter(|sheet| sheet.words().lines().any(&mentioned))
+            .map(|sheet| sheet.id.clone())
+            .collect()
+    };
+    if apply {
+        // An unreadable copy put aside earlier cannot be searched.
+        let _ = std::fs::remove_file(folder.join(super::FILE).with_extension("json.broken"));
+    }
+    let found = hits(&read_in(folder)?);
+    if !apply || found.is_empty() {
+        return Ok(found.len());
+    }
+    change_in(folder, |board| {
+        let found = hits(board);
+        for id in &found {
+            board.close(id);
+        }
+        found.len()
+    })
+}
+
+/// Takes the sheets a brain wrote off the saved canvas, when the
+/// conversation they came from is erased. Returns how many.
+pub fn wipe_in(folder: &Path) -> std::io::Result<usize> {
+    let _ = std::fs::remove_file(folder.join(super::FILE).with_extension("json.broken"));
+    if !folder.join(super::FILE).exists() {
+        return Ok(0);
+    }
+    change_in(folder, |board| {
+        let ids: Vec<String> = board
+            .sheets
+            .iter()
+            .filter(|sheet| matches!(sheet.origin, Origin::Bot { .. }))
+            .map(|sheet| sheet.id.clone())
+            .collect();
+        ids.iter().filter(|id| board.close(id)).count()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::compose;
+    use super::super::surface::decode;
+    use super::*;
+
+    fn bot() -> Origin {
+        Origin::Bot {
+            by: "ollama".to_string(),
+            away: false,
+        }
+    }
+
+    fn written(board: &mut Board, title: &str, text: &str) -> String {
+        board
+            .add(title, bot(), |id| Some(compose::sheet(id, title, text)), 1)
+            .unwrap()
+    }
+
+    #[test]
+    fn the_canvas_comes_back_as_it_was() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shelf = Shelf::open(folder.path());
+        let id = shelf.change(|b| written(b, "Trip", "- [ ] pack\n- [ ] book"));
+        let part = shelf
+            .board()
+            .sheet(&id)
+            .unwrap()
+            .surface
+            .as_ref()
+            .unwrap()
+            .reading()[0]
+            .0
+            .to_string();
+        shelf.change(|b| {
+            let sheet = b.sheet_mut(&id).unwrap();
+            sheet.edits.tick(&part, "item_0", true);
+            sheet.pinned = true;
+        });
+        let again = Shelf::open(folder.path());
+        assert_eq!(again.board().sheets, shelf.board().sheets);
+        assert!(again
+            .board()
+            .sheet(&id)
+            .unwrap()
+            .markdown()
+            .contains("[x] pack"));
+    }
+
+    #[test]
+    fn what_must_not_be_saved_is_not() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shelf = Shelf::open(folder.path());
+        shelf.change(|b| {
+            let id = written(b, "Secret plan", "whisper");
+            b.sheet_mut(&id).unwrap().private = true;
+            let day = b.show_topics("My day", &[Topic::Day], 1).unwrap();
+            b.fill(&day, compose::sheet(&day, "My day", "dentist at nine"), 2);
+        });
+        let text = std::fs::read_to_string(folder.path().join(super::super::FILE)).unwrap();
+        assert!(
+            !text.contains("Secret") && !text.contains("whisper"),
+            "{text}"
+        );
+        assert!(!text.contains("dentist"), "{text}");
+        assert!(text.contains("My day"));
+        // All are still there while the app runs, also after a change
+        // from outside.
+        change_in(folder.path(), |b| written(b, "Other", "x")).unwrap();
+        assert!(shelf.sync());
+        assert!(!shelf.sync());
+        assert_eq!(shelf.board().sheets.len(), 3);
+        let day = shelf.board().sheets.iter().find(|s| s.title == "My day");
+        assert!(day.unwrap().markdown().contains("dentist"));
+        assert!(shelf.change(|b| b.end_private()));
+        assert!(!shelf
+            .board()
+            .sheets
+            .iter()
+            .any(|s| s.title == "Secret plan"));
+    }
+
+    #[test]
+    fn two_writers_do_not_undo_each_other() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shelf = Shelf::open(folder.path());
+        shelf.change(|b| written(b, "One", "a"));
+        change_in(folder.path(), |b| written(b, "Two", "b")).unwrap();
+        shelf.change(|b| written(b, "Three", "c"));
+        let titles: Vec<String> = read_in(folder.path())
+            .unwrap()
+            .sheets
+            .into_iter()
+            .map(|s| s.title)
+            .collect();
+        assert_eq!(titles, ["One", "Two", "Three"]);
+    }
+
+    #[test]
+    fn a_program_touches_only_programs_sheets() {
+        let mut board = Board::default();
+        let mine = written(&mut board, "Mine", "text");
+        let made = decode(super::super::surface::tests::OPS).unwrap();
+        assert_eq!(board.take(made.clone(), 1).unwrap(), "s_ops");
+        assert_eq!(board.take(made, 1).unwrap_err().code, "invalid_graph");
+        let delete = |id: &str| Message::Delete {
+            surface: id.to_string(),
+        };
+        assert_eq!(
+            board.take(delete(&mine), 1).unwrap_err().code,
+            "wrong_owner"
+        );
+        assert_eq!(
+            board.take(delete("s_no"), 1).unwrap_err().code,
+            "unknown_surface"
+        );
+        let fresh = decode(include_bytes!("fixtures/02-refresh.json")).unwrap();
+        board
+            .sheet_mut("s_ops")
+            .unwrap()
+            .edits
+            .write("notes", "mine");
+        board.take(fresh, 9).unwrap();
+        let ops = board.sheet("s_ops").unwrap();
+        assert_eq!((ops.changed, ops.edits.note("notes")), (9, Some("mine")));
+        board.take(delete("s_ops"), 1).unwrap();
+        assert!(board.sheet("s_ops").is_none());
+        board.bring_back().unwrap();
+        assert!(board.sheet("s_ops").is_some());
+    }
+
+    #[test]
+    fn a_full_canvas_lets_go_of_the_oldest_only() {
+        let mut board = Board::default();
+        let first = written(&mut board, "First", "a");
+        board.sheet_mut(&first).unwrap().pinned = true;
+        for n in 0..MAX_SHEETS {
+            written(&mut board, &format!("Sheet {n}"), "a");
+        }
+        assert_eq!(board.sheets.len(), MAX_SHEETS);
+        assert!(board.sheet(&first).is_some());
+        assert!(!board.sheets.iter().any(|s| s.title == "Sheet 0"));
+        for sheet in &mut board.sheets {
+            sheet.pinned = true;
+        }
+        assert!(board.add("More", Origin::You, |_| None, 1).is_err());
+    }
+
+    #[test]
+    fn forgetting_takes_the_sheet() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(redact_in(folder.path(), true, |_| true).unwrap(), 0);
+        let mut shelf = Shelf::open(folder.path());
+        shelf.change(|b| {
+            written(
+                b,
+                "Drinks",
+                "| Who | What |\n|---|---|\n| Sam | green tea |",
+            );
+            written(b, "Other", "coffee");
+        });
+        let tea = |text: &str| text.contains("green tea");
+        assert_eq!(redact_in(folder.path(), false, tea).unwrap(), 1);
+        assert_eq!(redact_in(folder.path(), true, tea).unwrap(), 1);
+        shelf.sync();
+        assert_eq!(shelf.board().sheets.len(), 1);
+        assert!(!shelf.board().can_bring_back());
+        let text = std::fs::read_to_string(folder.path().join(super::super::FILE)).unwrap();
+        assert!(!text.contains("tea"));
+    }
+
+    #[test]
+    fn a_broken_file_is_put_aside() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join(super::super::FILE), "{ nope").unwrap();
+        assert!(Shelf::open(folder.path()).board().sheets.is_empty());
+        assert!(folder.path().join("canvas.json.broken").exists());
+    }
+}

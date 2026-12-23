@@ -13,7 +13,7 @@ use alwaysbot_audio::media::{self, Media, MediaWatch};
 use alwaysbot_audio::player;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::approvals::Verdict;
-use alwaysbot_brain::converse::{summarise_session, take_turn_full, take_turn_with, TurnError};
+use alwaysbot_brain::converse::{summarise_session, take_turn_full, Extras, TurnError};
 use alwaysbot_brain::{Brain, BrainError, Gatekeeper, Origin};
 use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::approval::{self, Held, Said, Standing};
@@ -104,6 +104,9 @@ pub enum Command {
     },
     /// Something was dropped on the bot: it catches it and asks what to do.
     Catch(Handed),
+    /// A question about something handed over with it, such as a sheet on
+    /// the canvas.
+    AskAbout(Handed, String),
     /// What to do with the thing held, by the choice's id.
     Choose(String),
     /// Put the thing held down without doing anything with it.
@@ -366,6 +369,8 @@ pub enum Update {
     PetMode,
     /// Open the settings window, as `/settings` asked.
     Settings,
+    /// Do this on the canvas (`canvas.rs`), as asked in the chat or aloud.
+    Canvas(alwaysbot_core::canvas::ask::Ask),
     /// `/character` chose this character and saved it: show it.
     Character(String),
     /// The engine has saved what it had to and is gone.
@@ -994,6 +999,33 @@ fn about_views(
     let line = ReplyEvent::Sentence(view.line().to_string());
     local_reply(name, presence, voice, &[line], emit);
     true
+}
+
+/// Does what was asked of the canvas and says so in a line. Something for
+/// the brain to write there is returned instead: the request and the
+/// sheet's title.
+#[allow(clippy::too_many_arguments)]
+fn about_canvas(
+    ask: alwaysbot_core::canvas::ask::Ask,
+    text: &str,
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> Option<(String, String)> {
+    use alwaysbot_core::canvas::ask::Ask;
+    emit(Update::Chat(ChatEvent::You {
+        text: text.to_string(),
+    }));
+    emit(Update::Canvas(ask.clone()));
+    match ask {
+        Ask::Write { request, title } => Some((request, title)),
+        ask => {
+            let line = ReplyEvent::Sentence(ask.line());
+            local_reply(name, presence, voice, &[line], emit);
+            None
+        }
+    }
 }
 
 /// Answers the small jobs AlwaysBot does without a model ("save this as
@@ -2111,15 +2143,21 @@ pub async fn run(
         .then(|| alwaysbot_brain::addressed::Checker::for_config(&config.brain))
         .flatten();
     let mut checker_warmed: Option<std::time::Instant> = None;
-    let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
+    // `canvas`: asked for on the canvas, whose window may still be opening.
+    let ask = |text: String, stored: String, sheet: Option<String>, canvas: bool| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
             // counts from now on.
             // It keeps the character's moves (`config.bot.moves`).
-            let live = config.with_live_changes(&paths.config());
+            let mut live = config.with_live_changes(&paths.config());
+            // With the canvas open a long answer always has a place to go.
+            let canvas = canvas || crate::canvas::is_open();
+            if canvas && !live.bot.info_sheet {
+                live.to_mut().bot.info_sheet = true;
+            }
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
-            take_turn_with(
+            take_turn_full(
                 brain.get(),
                 memory,
                 &live,
@@ -2127,6 +2165,10 @@ pub async fn run(
                 &text,
                 &stored,
                 sheet.as_deref(),
+                Extras {
+                    canvas,
+                    ..Extras::default()
+                },
                 |event| {
                     let _ = sink.send(event.clone());
                 },
@@ -2156,6 +2198,10 @@ pub async fn run(
                 }
             };
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
+            let extras = Extras {
+                canvas: crate::canvas::is_open(),
+                ..prepared.extras
+            };
             take_turn_full(
                 brain.get(),
                 memory,
@@ -2164,7 +2210,7 @@ pub async fn run(
                 &prepared.sent,
                 &shown,
                 prepared.sheet.as_deref(),
-                prepared.extras,
+                extras,
                 |event| {
                     let _ = sink.send(event.clone());
                 },
@@ -2278,7 +2324,7 @@ pub async fn run(
                 emit(Update::Chat(ChatEvent::You {
                     text: shown.clone(),
                 }));
-                turn = Some(ask(sent, shown, sheet_for.take()));
+                turn = Some(ask(sent, shown, sheet_for.take(), false));
                 spoken_turn = false;
             }
             continue;
@@ -2965,6 +3011,23 @@ pub async fn run(
                         {
                             continue;
                         }
+                        if let Some(wish) =
+                            crate::canvas::wanted(&text).filter(|_| holding.is_none())
+                        {
+                            if let Some((request, title)) = about_canvas(
+                                wish, &text, &name, &mut presence, &mut voice, &mut emit,
+                            ) {
+                                let request = alwaysbot_core::languages::for_brain(
+                                    request,
+                                    heard_in.as_deref(),
+                                    &config.voice,
+                                );
+                                presence.asked();
+                                turn = Some(ask(request, text, Some(title), true));
+                                spoken_turn = true;
+                            }
+                            continue;
+                        }
                         if holding.is_none() && crate::brief::wanted(&text, &name) {
                             emit(Update::Chat(ChatEvent::You { text: text.clone() }));
                             if briefing.is_none() {
@@ -3068,7 +3131,7 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
                         }));
-                        turn = Some(ask(sent, shown, sheet_for.take()));
+                        turn = Some(ask(sent, shown, sheet_for.take(), false));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -3641,6 +3704,21 @@ pub async fn run(
                     {
                         continue;
                     }
+                    let wish = match &command {
+                        Some(commands::Command::Canvas) => {
+                            Some(alwaysbot_core::canvas::ask::Ask::Open)
+                        }
+                        Some(_) => None,
+                        None => crate::canvas::wanted(&text).filter(|_| holding.is_none()),
+                    };
+                    if let Some(wish) = wish {
+                        if let Some((request, title)) =
+                            about_canvas(wish, &text, &name, &mut presence, &mut voice, &mut emit)
+                        {
+                            turn = Some(ask(request, text, Some(title), true));
+                        }
+                        continue;
+                    }
                     if holding.is_none()
                         && (command == Some(commands::Command::Brief)
                             || (command.is_none() && crate::brief::wanted(&text, &name)))
@@ -3750,7 +3828,7 @@ pub async fn run(
                             text: shown.clone(),
                         }));
                     }
-                    turn = Some(ask(sent, shown, sheet_for.take()));
+                    turn = Some(ask(sent, shown, sheet_for.take(), false));
                 }
                 Some(Command::Catch(item)) => {
                     presence.touch();
@@ -3763,6 +3841,22 @@ pub async fn run(
                 Some(Command::LetGo) => {
                     if holding.take().is_some() {
                         emit(Update::Chat(ChatEvent::LetGo));
+                    }
+                }
+                Some(Command::AskAbout(item, question)) => {
+                    if turn.is_some() {
+                        continue;
+                    }
+                    presence.touch();
+                    let asked = Action::Ask(question);
+                    if let Some((shown, sent)) =
+                        use_held(&item, asked, paths, config, memory, &mut sheet_for, &mut emit)
+                    {
+                        presence.asked();
+                        emit(Update::Chat(ChatEvent::You {
+                            text: shown.clone(),
+                        }));
+                        turn = Some(ask(sent, shown, None, false));
                     }
                 }
                 Some(Command::Choose(id)) => {
@@ -3783,7 +3877,7 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
                         }));
-                        turn = Some(ask(sent, shown, sheet_for.take()));
+                        turn = Some(ask(sent, shown, sheet_for.take(), false));
                     }
                 }
                 Some(Command::AskScreen) => {
@@ -6830,6 +6924,58 @@ mod tests {
         assert!(chat(&updates).contains(&ChatEvent::Note {
             text: "Pixel used set_light (you said always)".to_string()
         }));
+    }
+
+    #[tokio::test]
+    async fn a_request_for_the_canvas_opens_a_sheet_with_its_title() {
+        let mut bench = bench();
+        // Also with the Info Sheet turned off: they asked for this one.
+        bench.config.bot.info_sheet = false;
+        let updates = play(
+            &bench,
+            &Scripted(&["[happy] ", "- [ ] Tent\n", "- [ ] Stove"]),
+            |send| async move {
+                let ask = "plan a camping trip on the canvas";
+                send.send(Command::Send(ask.to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                send.send(Command::Quit).unwrap();
+            },
+        )
+        .await;
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::Sheet {
+            title: "Plan a camping trip".to_string()
+        }));
+        let on_it: String = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::SheetText { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(on_it, "- [ ] Tent\n- [ ] Stove");
+        assert!(updates.iter().any(|update| matches!(
+            update,
+            Update::Canvas(alwaysbot_core::canvas::ask::Ask::Write { .. })
+        )));
+    }
+
+    #[tokio::test]
+    async fn opening_the_canvas_asks_no_brain() {
+        use alwaysbot_core::canvas::ask::Ask;
+        let updates = play(&bench(), &Stuck, |send| async move {
+            send.send(Command::Send("/canvas".to_string())).unwrap();
+            send.send(Command::Send("tidy the canvas".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        for ask in [Ask::Open, Ask::Tidy] {
+            assert!(updates
+                .iter()
+                .any(|update| matches!(update, Update::Canvas(asked) if *asked == ask)));
+        }
     }
 
     #[tokio::test]

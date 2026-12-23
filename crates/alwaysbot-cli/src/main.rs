@@ -3,6 +3,7 @@
 mod ask;
 mod bridge;
 mod brief;
+mod canvas;
 mod character;
 mod chat;
 mod chores;
@@ -301,6 +302,11 @@ enum Command {
         #[arg(long, requires = "clear")]
         yes: bool,
     },
+    /// Put sheets on the canvas from a script, and see what is on it
+    Canvas {
+        #[command(subcommand)]
+        action: CanvasAction,
+    },
     /// Save memory, settings, reminders, standing answers and characters
     /// in one file (secrets left out unless asked)
     Backup {
@@ -349,6 +355,28 @@ enum Command {
         #[command(subcommand)]
         action: UpdateAction,
     },
+}
+
+#[derive(Subcommand)]
+enum CanvasAction {
+    /// Put a Markdown file on the canvas as a sheet, or apply A2UI
+    /// messages; `-` reads what is piped in
+    Put {
+        file: PathBuf,
+        /// The sheet's title; the file's name by default (Markdown only)
+        #[arg(long)]
+        title: Option<String>,
+        /// The sheet's name, such as s_build, to replace it later; made
+        /// from the title by default (Markdown only)
+        #[arg(long)]
+        name: Option<String>,
+    },
+    /// Say whether the canvas understands a file, and change nothing
+    Check { file: PathBuf },
+    /// List the sheets
+    List,
+    /// Open the canvas in the desktop app that is running
+    Open,
 }
 
 #[derive(Subcommand)]
@@ -1279,6 +1307,9 @@ async fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<
                     report.activity
                 );
             }
+            if report.sheets > 0 {
+                println!("  {} sheet(s) on the canvas that mention it", report.sheets);
+            }
             if !dry_run {
                 alwaysbot_core::activity::record(
                     paths,
@@ -1435,6 +1466,10 @@ async fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<
                 bail!("this erases every conversation, fact and summary; add --yes to confirm");
             }
             memory.wipe()?;
+            if let Some(folder) = memory.folder() {
+                alwaysbot_core::canvas::board::wipe_in(folder)
+                    .context("the answers on the canvas could not be erased")?;
+            }
             println!("Memory erased.");
         }
     }
@@ -2250,6 +2285,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             clear,
             yes,
         } => trust::activity(&paths, today, all, clear, yes)?,
+        Command::Canvas { action } => match action {
+            CanvasAction::Put { file, title, name } => {
+                canvas::put(&paths.home, &file, title.as_deref(), name.as_deref())?
+            }
+            CanvasAction::Check { file } => canvas::check(&file)?,
+            CanvasAction::List => canvas::list(&paths.home)?,
+            CanvasAction::Open => {
+                if !tell_desktop(&paths, "canvas") {
+                    bail!("the desktop app is not running");
+                }
+            }
+        },
         Command::Backup {
             file,
             activity,

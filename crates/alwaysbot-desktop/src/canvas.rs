@@ -1,0 +1,1073 @@
+//! The canvas window: answers stay on it as sheets, beside sheets from this
+//! computer and the user's own notes and lists (`alwaysbot_core::canvas`).
+//!
+//! The window is the switch. While it is open a long answer lands on it
+//! instead of the Info Sheet, and the brain is told what makes a good
+//! sheet; while it is closed nothing changes. The page only draws and
+//! reports what the user did. Permission questions are never answered
+//! here: they stay in the bot's own chat.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use alwaysbot_brain::watch::Days;
+use alwaysbot_core::canvas::ask::{self, Ask, Place};
+use alwaysbot_core::canvas::board::{Board, Origin, Page, Sheet, Shelf};
+use alwaysbot_core::canvas::compose;
+use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
+use alwaysbot_core::canvas::layout::{self, Rect};
+use alwaysbot_core::canvas::look::{Changes, Wish};
+use alwaysbot_core::canvas::surface::{Slot, Surface};
+use alwaysbot_core::handed::{Handed, Kind};
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::{activity, hours, strain, Config};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+
+use crate::engine::{ChatEvent, Command};
+
+const LABEL: &str = "canvas";
+/// How often a sheet being written is drawn again.
+const DRAW_EVERY: Duration = Duration::from_millis(90);
+/// Samples of the processor kept for its line.
+const MAX_SAMPLES: usize = 90;
+
+/// Read by the engine, which has no window to ask.
+static OPEN: AtomicBool = AtomicBool::new(false);
+/// A look is shown and waits to be kept.
+static TRYING: AtomicBool = AtomicBool::new(false);
+
+/// Whether the canvas window is open.
+pub fn is_open() -> bool {
+    OPEN.load(Ordering::Relaxed)
+}
+
+/// What a message in the chat, or something said aloud, wants of the
+/// canvas.
+pub fn wanted(text: &str) -> Option<Ask> {
+    let place = Place {
+        on_canvas: false,
+        trying: TRYING.load(Ordering::Relaxed),
+    };
+    ask::understand(text, place)
+}
+
+/// An answer on its way onto a sheet.
+struct Stream {
+    id: String,
+    text: String,
+    drawn: Instant,
+}
+
+/// The last reading of a topic.
+struct Reading {
+    at: i64,
+    items: Vec<Item>,
+}
+
+pub struct Canvas(Mutex<State>);
+
+struct State {
+    shelf: Shelf,
+    paths: Paths,
+    /// The part of the page sheets may lie on.
+    room: Rect,
+    stream: Option<Stream>,
+    /// The last answer, and the one coming in, for "put that on the
+    /// canvas".
+    answer: String,
+    coming: String,
+    /// The next line the bot says is about the canvas, not an answer.
+    aside: bool,
+    private: bool,
+    readings: BTreeMap<Topic, Reading>,
+    /// The calendar is being read.
+    reading_day: bool,
+    ticks: Option<(u64, u64)>,
+    samples: Vec<f64>,
+}
+
+fn state(app: &AppHandle) -> Option<MutexGuard<'_, State>> {
+    let canvas = app.try_state::<Canvas>()?;
+    Some(canvas.inner().0.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// Loads the canvas and starts what keeps its sheets fresh while the
+/// window is open.
+pub fn start(app: &AppHandle, paths: &Paths) {
+    app.manage(Canvas(Mutex::new(State {
+        shelf: Shelf::open(&paths.home),
+        paths: paths.clone(),
+        room: Rect::new(0.0, 0.0, 1080.0, 600.0),
+        stream: None,
+        answer: String::new(),
+        coming: String::new(),
+        aside: false,
+        private: alwaysbot_core::memory::private_at(&paths.memory()),
+        readings: BTreeMap::new(),
+        reading_day: false,
+        ticks: None,
+        samples: Vec::new(),
+    })));
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(1));
+        if is_open() {
+            freshen(&app);
+        }
+    });
+}
+
+/// Opens the window, or brings it forward.
+pub fn open(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
+    let built = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("canvas.html".into()))
+        .title("AlwaysBot canvas")
+        .theme(crate::frame_theme(app))
+        .inner_size(1120.0, 740.0)
+        .min_inner_size(360.0, 420.0)
+        .build();
+    match built {
+        Ok(window) => {
+            OPEN.store(true, Ordering::Relaxed);
+            window.on_window_event(|event| {
+                if let WindowEvent::Destroyed = event {
+                    OPEN.store(false, Ordering::Relaxed);
+                }
+            });
+        }
+        Err(e) => eprintln!("The canvas could not open: {e}"),
+    }
+}
+
+/// Changes the canvas, saves it and draws it.
+fn change<R>(app: &AppHandle, change: impl FnOnce(&mut State) -> R) -> Option<R> {
+    let (out, view) = {
+        let mut state = state(app)?;
+        let out = change(&mut state);
+        (out, state.view())
+    };
+    let _ = app.emit_to(LABEL, "canvas", view);
+    Some(out)
+}
+
+impl State {
+    fn board<R>(&mut self, change: impl FnOnce(&mut Board) -> R) -> R {
+        let out = self.shelf.change(change);
+        let trying = self.shelf.board().looks.trial.is_some();
+        TRYING.store(trying, Ordering::Relaxed);
+        out
+    }
+
+    /// A new sheet, kept out of the file while the conversation is private.
+    fn add(
+        &mut self,
+        title: &str,
+        origin: Origin,
+        make: impl FnOnce(&str) -> Option<Surface>,
+    ) -> Result<String, String> {
+        let private = self.private;
+        self.board(|board| {
+            let id = board.add(title, origin, make, now())?;
+            if let Some(sheet) = board.sheet_mut(&id) {
+                sheet.private = private;
+            }
+            Ok(id)
+        })
+    }
+
+    fn show(&mut self, topics: &[Topic]) -> Result<String, String> {
+        let private = self.private;
+        let before: Vec<String> = self.names();
+        let id = self.board(|b| b.show_topics(&facts::title(topics), topics, now()))?;
+        if !before.contains(&id) {
+            self.board(|board| {
+                if let Some(sheet) = board.sheet_mut(&id) {
+                    sheet.private = private;
+                }
+            });
+        }
+        // What is there already is drawn at once; the rest follows.
+        self.fill(&id);
+        Ok(id)
+    }
+
+    fn names(&self) -> Vec<String> {
+        let sheets = &self.shelf.board().sheets;
+        sheets.iter().map(|sheet| sheet.id.clone()).collect()
+    }
+
+    fn topics(&self, id: &str) -> Vec<Topic> {
+        match self.shelf.board().sheet(id).map(|sheet| &sheet.origin) {
+            Some(Origin::Computer { topics }) => topics.clone(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Puts the last readings on the sheet `id`.
+    fn fill(&mut self, id: &str) {
+        let topics = self.topics(id);
+        let mut items = Vec::new();
+        for topic in &topics {
+            match self.readings.get(topic) {
+                Some(reading) => items.extend(reading.items.clone()),
+                None => items.push((
+                    topic.title().to_string(),
+                    Slot::Text {
+                        text: "One moment…".to_string(),
+                    },
+                )),
+            }
+        }
+        let surface = facts::sheet(id, &facts::title(&topics), items);
+        self.board(|board| board.fill(id, surface, now()));
+    }
+
+    /// The canvas as the page draws it.
+    fn view(&self) -> View {
+        let board = self.shelf.board();
+        let front = board.front().map(|sheet| sheet.id.clone());
+        View {
+            sheets: board.sheets.iter().map(|sheet| self.sheet(sheet)).collect(),
+            front,
+            look: Dressed::new(board.looks.shown(None)),
+            trial: board.looks.trial.as_ref().map(|trial| Trial {
+                words: trial.words.clone(),
+                sheet: trial.sheet.clone(),
+                seconds: (trial.until - now()).max(0),
+            }),
+            closed: board.can_bring_back(),
+            private: self.private,
+        }
+    }
+
+    /// Whether `topic` is yet to be read. How busy the processor is, and
+    /// its line, take a few looks.
+    fn waits_for(&self, topic: Topic) -> bool {
+        let first_looks =
+            topic == Topic::Computer && self.ticks.is_some() && self.samples.len() < 2;
+        first_looks || !self.readings.contains_key(&topic)
+    }
+
+    fn sheet(&self, sheet: &Sheet) -> SheetView {
+        let topics = match &sheet.origin {
+            Origin::Computer { topics } => topics.as_slice(),
+            _ => &[],
+        };
+        SheetView {
+            sheet: sheet.clone(),
+            busy: sheet.busy,
+            private: sheet.private,
+            waiting: topics.iter().any(|topic| self.waits_for(*topic)),
+            look: Dressed::new(self.shelf.board().looks.shown(Some(&sheet.id))),
+            can_ask: !sheet.busy && topics.iter().all(|topic| topic.may_be_asked_about()),
+        }
+    }
+}
+
+/// A look with the colors worked out from its accent.
+#[derive(Debug, Clone, Serialize)]
+struct Dressed {
+    #[serde(flatten)]
+    changes: Changes,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    palette: Option<alwaysbot_core::look::Palette>,
+}
+
+impl Dressed {
+    fn new(changes: Changes) -> Self {
+        Self {
+            palette: changes.palette(),
+            changes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Trial {
+    words: String,
+    sheet: Option<String>,
+    seconds: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SheetView {
+    #[serde(flatten)]
+    sheet: Sheet,
+    busy: bool,
+    private: bool,
+    /// What it shows about this computer is still being read, so its size
+    /// says nothing yet.
+    waiting: bool,
+    look: Dressed,
+    /// Whether "Ask about this" is offered.
+    can_ask: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct View {
+    sheets: Vec<SheetView>,
+    /// The sheet "this one" means.
+    front: Option<String>,
+    look: Dressed,
+    trial: Option<Trial>,
+    /// A closed sheet can be brought back.
+    closed: bool,
+    private: bool,
+}
+
+/// Something the page cannot show in place, such as a full canvas.
+fn trouble(app: &AppHandle, why: &str) {
+    let _ = app.emit_to(LABEL, "canvas-said", why);
+}
+
+/// Does what was asked in words. The bot says `Ask::line` for it.
+pub fn act(app: &AppHandle, ask: Ask) {
+    if ask == Ask::Close {
+        if let Some(window) = app.get_webview_window(LABEL) {
+            let _ = window.close();
+        }
+        return;
+    }
+    // Everything else is to be seen.
+    open(app);
+    let done = change(app, |state| {
+        state.aside = !matches!(ask, Ask::Write { .. });
+        state.act(ask)
+    });
+    if let Some(Err(why)) = done {
+        trouble(app, &why);
+    }
+    if is_open() {
+        freshen(app);
+    }
+}
+
+impl State {
+    fn act(&mut self, ask: Ask) -> Result<(), String> {
+        let front = self.shelf.board().front().map(|sheet| sheet.id.clone());
+        let room = self.room;
+        match ask {
+            Ask::Open | Ask::Close | Ask::MustStay | Ask::Write { .. } => {}
+            Ask::Tidy => self.board(|board| board.tidy(room)),
+            Ask::Show(topics) => {
+                self.show(&topics)?;
+            }
+            Ask::Notes(title) => {
+                self.own(&title, "Notes", |_| Slot::Notes {
+                    initial: String::new(),
+                })?;
+            }
+            Ask::List(title) => {
+                self.own(&title, "To do", |_| Slot::Checklist { items: Vec::new() })?;
+            }
+            Ask::Last => {
+                let text = self.answer.clone();
+                if text.trim().is_empty() {
+                    return Err("There is no answer to put here yet.".to_string());
+                }
+                let title = text
+                    .lines()
+                    .map(|line| line.trim_start_matches(['#', '*', '-', ' ']).trim())
+                    .find(|line| !line.is_empty())
+                    .unwrap_or("Answer");
+                let title: String = title.chars().take(60).collect();
+                let origin = Origin::Bot {
+                    by: String::new(),
+                    away: false,
+                };
+                self.add(&title, origin, |id| Some(compose::sheet(id, &title, &text)))?;
+            }
+            Ask::Look(wish) => {
+                let sheet = front.filter(|_| wish.this_sheet);
+                self.board(|b| b.looks.preview(sheet.as_deref(), &wish, now()));
+            }
+            Ask::Keep => {
+                self.board(|board| board.looks.keep());
+            }
+            Ask::Undo => {
+                if !self.board(|board| board.looks.undo()) {
+                    return Err("There is no change to undo.".to_string());
+                }
+            }
+            Ask::ResetLook => {
+                self.board(|board| board.looks.reset(None));
+            }
+            Ask::BringBack => {
+                self.board(|board| board.bring_back())?;
+            }
+            Ask::CloseSheet => {
+                let id = front.ok_or("There is no open sheet.")?;
+                self.board(|board| board.close(&id));
+            }
+            Ask::RollUp => {
+                let id = front.ok_or("There is no open sheet.")?;
+                self.board(|board| roll(board, &id));
+            }
+            Ask::RollUpAll => self.board(|board| {
+                for sheet in board.sheets.iter_mut().filter(|sheet| !sheet.pinned) {
+                    sheet.rolled = true;
+                }
+            }),
+        }
+        Ok(())
+    }
+
+    /// A sheet with one part of the user's own.
+    fn own(
+        &mut self,
+        title: &str,
+        label: &str,
+        make: impl FnOnce(&str) -> Slot,
+    ) -> Result<String, String> {
+        self.add(title, Origin::You, |id| {
+            let slot = make(id);
+            Some(Surface::new(
+                id,
+                title,
+                vec![("own".to_string(), label.to_string(), slot)],
+            ))
+        })
+    }
+}
+
+fn roll(board: &mut Board, id: &str) {
+    if let Some(sheet) = board.sheet_mut(id) {
+        sheet.rolled = true;
+    }
+}
+
+/// Takes a chat event that belongs on the canvas. True when no other
+/// window is to have it: the text of a sheet that is on the canvas.
+pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
+    match event {
+        ChatEvent::You { .. } => {
+            if let Some(mut state) = state(app) {
+                state.coming.clear();
+            }
+            false
+        }
+        ChatEvent::Bot { text } | ChatEvent::Shown { text } => {
+            if let Some(mut state) = state(app) {
+                let mark = if matches!(event, ChatEvent::Shown { .. }) {
+                    "\n"
+                } else {
+                    " "
+                };
+                if !state.coming.is_empty() {
+                    state.coming.push_str(mark);
+                }
+                state.coming.push_str(text);
+            }
+            false
+        }
+        ChatEvent::Sheet { title } => {
+            if !is_open() {
+                return false;
+            }
+            let started = change(app, |state| {
+                let origin = Origin::Bot {
+                    by: String::new(),
+                    away: false,
+                };
+                let id = state.add(title, origin, |_| None)?;
+                state.board(|board| {
+                    if let Some(sheet) = board.sheet_mut(&id) {
+                        sheet.busy = true;
+                    }
+                });
+                state.stream = Some(Stream {
+                    id,
+                    text: String::new(),
+                    drawn: Instant::now(),
+                });
+                Ok::<(), String>(())
+            });
+            match started {
+                Some(Ok(())) => {
+                    // The chats still get the line that names the sheet.
+                    let _ = app.emit("chat", event);
+                    true
+                }
+                // No room: the Info Sheet takes it.
+                Some(Err(why)) => {
+                    trouble(app, &why);
+                    false
+                }
+                None => false,
+            }
+        }
+        ChatEvent::SheetText { text } => {
+            let view = {
+                let Some(mut state) = state(app) else {
+                    return false;
+                };
+                let Some(stream) = state.stream.as_mut() else {
+                    // It is on the Info Sheet; "put that on the canvas"
+                    // still finds it.
+                    state.coming.push_str(text);
+                    return false;
+                };
+                stream.text.push_str(text);
+                if stream.drawn.elapsed() < DRAW_EVERY {
+                    return true;
+                }
+                stream.drawn = Instant::now();
+                let (id, text) = (stream.id.clone(), stream.text.clone());
+                state.write(&id, &text);
+                let board = state.shelf.board();
+                board.sheet(&id).map(|sheet| state.sheet(sheet))
+            };
+            if let Some(view) = view {
+                let _ = app.emit_to(LABEL, "canvas-sheet", view);
+            }
+            true
+        }
+        ChatEvent::SheetSource { label, url } => {
+            let streaming = state(app).and_then(|s| s.stream.as_ref().map(|s| s.id.clone()));
+            let Some(id) = streaming else {
+                return false;
+            };
+            if crate::sheet::openable(url) {
+                let page = Page {
+                    label: label.clone(),
+                    url: url.clone(),
+                };
+                change(app, |state| {
+                    state.board(|board| {
+                        if let Some(sheet) = board.sheet_mut(&id) {
+                            sheet.page = Some(page);
+                        }
+                    })
+                });
+            }
+            true
+        }
+        ChatEvent::Answered { by, away } => {
+            if let Some(mut state) = state(app) {
+                let id = state.stream.as_ref().map(|stream| stream.id.clone());
+                if let Some(id) = id {
+                    let origin = Origin::Bot {
+                        by: by.clone(),
+                        away: *away,
+                    };
+                    state.board(|board| {
+                        if let Some(sheet) = board.sheet_mut(&id) {
+                            sheet.origin = origin;
+                        }
+                    });
+                }
+            }
+            false
+        }
+        ChatEvent::Done => {
+            let streaming = state(app).is_some_and(|mut state| {
+                let coming = match &state.stream {
+                    Some(stream) => stream.text.clone(),
+                    None => std::mem::take(&mut state.coming),
+                };
+                let aside = std::mem::take(&mut state.aside);
+                if !aside && !coming.trim().is_empty() {
+                    state.answer = coming;
+                }
+                state.stream.is_some()
+            });
+            if streaming {
+                change(app, State::finish);
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+impl State {
+    /// Makes the sheet `id` again from the answer so far.
+    fn write(&mut self, id: &str, text: &str) {
+        let title = self
+            .shelf
+            .board()
+            .sheet(id)
+            .map(|sheet| sheet.title.clone())
+            .unwrap_or_default();
+        let surface = compose::sheet(id, &title, text);
+        self.board(|board| board.fill(id, surface, now()));
+    }
+
+    /// The answer is whole. A sheet nothing came for goes away again.
+    fn finish(&mut self) {
+        let Some(stream) = self.stream.take() else {
+            return;
+        };
+        if stream.text.trim().is_empty() {
+            self.board(|board| board.discard(&stream.id));
+            return;
+        }
+        self.write(&stream.id, &stream.text);
+        self.board(|board| {
+            if let Some(sheet) = board.sheet_mut(&stream.id) {
+                sheet.busy = false;
+            }
+        });
+    }
+}
+
+/// Follows the private conversation: what is made in one is not saved, and
+/// goes when it ends.
+pub fn private(app: &AppHandle, on: bool) {
+    let changed = state(app).is_some_and(|state| state.private != on);
+    if !changed {
+        return;
+    }
+    change(app, |state| {
+        state.private = on;
+        if !on {
+            state.board(|board| board.end_private());
+            state.answer.clear();
+            state.coming.clear();
+        }
+    });
+}
+
+/// Another character was chosen: the page draws it anew.
+pub fn character_changed(app: &AppHandle) {
+    let _ = app.emit_to(LABEL, "canvas-bot", ());
+}
+
+/// Reads again what has grown old on the sheets from this computer, takes
+/// in changes to the file, and takes back a look nobody kept.
+fn freshen(app: &AppHandle) {
+    let mut whole = false;
+    let mut views = Vec::new();
+    let mut read_day = false;
+    if let Some(mut state) = state(app) {
+        whole |= state.shelf.sync();
+        if state.shelf.board().looks.trial.is_some() {
+            whole |= state.board(|board| board.looks.expire(now()));
+        }
+        let wanted: Vec<(String, Vec<Topic>)> = state
+            .names()
+            .into_iter()
+            .map(|id| (id.clone(), state.topics(&id)))
+            .filter(|(_, topics)| !topics.is_empty())
+            .collect();
+        let mut fresh = Vec::new();
+        for topic in Topic::ALL {
+            let shown = wanted.iter().any(|(_, topics)| topics.contains(&topic));
+            let due = state
+                .readings
+                .get(&topic)
+                .is_none_or(|reading| now() - reading.at >= topic.every());
+            if !shown || !due {
+                continue;
+            }
+            if topic == Topic::Day {
+                read_day = !std::mem::replace(&mut state.reading_day, true);
+                continue;
+            }
+            let items = state.read(topic);
+            let old = state.readings.insert(topic, Reading { at: now(), items });
+            let changed = old.is_none_or(|old| state.readings[&topic].items != old.items);
+            if changed {
+                fresh.push(topic);
+            }
+        }
+        for (id, topics) in &wanted {
+            let empty = state
+                .shelf
+                .board()
+                .sheet(id)
+                .is_some_and(|sheet| sheet.surface.is_none());
+            if empty || topics.iter().any(|topic| fresh.contains(topic)) {
+                state.fill(id);
+                let board = state.shelf.board();
+                views.extend(board.sheet(id).map(|sheet| state.sheet(sheet)));
+            }
+        }
+        if whole {
+            let view = state.view();
+            drop(state);
+            let _ = app.emit_to(LABEL, "canvas", view);
+            views.clear();
+        }
+    }
+    for view in views {
+        let _ = app.emit_to(LABEL, "canvas-sheet", view);
+    }
+    if read_day {
+        let app = app.clone();
+        std::thread::spawn(move || day(&app));
+    }
+}
+
+impl State {
+    fn read(&mut self, topic: Topic) -> Vec<Item> {
+        let time = |t: chrono::NaiveTime| hours::time(&t);
+        match topic {
+            Topic::Computer => {
+                let ticks = crate::pet::cpu_ticks();
+                let cpu = match (self.ticks, ticks) {
+                    (Some(before), Some(now)) => Some(strain::cpu_share(before, now) * 100.0),
+                    _ => None,
+                };
+                self.ticks = ticks;
+                self.samples.extend(cpu);
+                let extra = self.samples.len().saturating_sub(MAX_SAMPLES);
+                self.samples.drain(..extra);
+                let load = Load {
+                    cpu,
+                    memory: crate::pet::memory_use().map(|(memory, _)| memory * 100.0),
+                };
+                facts::computer(load, &self.samples)
+            }
+            Topic::Reminders => {
+                let saved = alwaysbot_core::reminders::Reminders::load(&self.paths.reminders());
+                facts::reminders(&saved, chrono::Local::now())
+            }
+            Topic::Watches => {
+                let path = self.paths.home.join(alwaysbot_core::watches::FILE);
+                facts::watches(&alwaysbot_core::watches::Watches::load(&path))
+            }
+            Topic::Activity => facts::activity(&activity::today(&self.paths), &time),
+            // Read apart, because it may take a while.
+            Topic::Day => Vec::new(),
+        }
+    }
+}
+
+/// Reads the calendar and puts it on the sheets about the day.
+fn day(app: &AppHandle) {
+    let Some(paths) = state(app).map(|state| state.paths.clone()) else {
+        return;
+    };
+    let read = || -> Result<Vec<Item>, String> {
+        let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?;
+        Ok(
+            match runtime.block_on(crate::agenda::read(&paths, &config))? {
+                Days::Known { today, tomorrow } => {
+                    facts::day(&today, &tomorrow, &|t| hours::time(&t))
+                }
+                Days::Text(text) => {
+                    let text = text.chars().take(4000).collect();
+                    vec![("Calendar".to_string(), Slot::Text { text })]
+                }
+            },
+        )
+    };
+    let items = read().unwrap_or_else(|why| facts::trouble(Topic::Day, &why));
+    change(app, |state| {
+        state.reading_day = false;
+        state
+            .readings
+            .insert(Topic::Day, Reading { at: now(), items });
+        for id in state.names() {
+            if state.topics(&id).contains(&Topic::Day) {
+                state.fill(&id);
+            }
+        }
+    });
+}
+
+/// What the user did on the page.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "do", rename_all = "lowercase")]
+pub enum Deed {
+    /// The part of the page sheets may lie on.
+    Room {
+        room: Rect,
+    },
+    Show {
+        topics: Vec<Topic>,
+    },
+    Notes,
+    List,
+    Tidy,
+    /// Bring back the last closed sheet.
+    Back,
+    Raise {
+        id: String,
+    },
+    Roll {
+        id: String,
+    },
+    Close {
+        id: String,
+    },
+    Pin {
+        id: String,
+        on: bool,
+    },
+    /// A new sheet was drawn at this size and needs a place.
+    Settle {
+        id: String,
+        w: f64,
+        h: f64,
+    },
+    Move {
+        id: String,
+        place: Rect,
+    },
+    /// Read a sheet from this computer again.
+    Refresh {
+        id: String,
+    },
+    Tick {
+        id: String,
+        part: String,
+        key: String,
+        done: bool,
+    },
+    Add {
+        id: String,
+        part: String,
+        label: String,
+    },
+    Remove {
+        id: String,
+        part: String,
+        key: String,
+    },
+    Write {
+        id: String,
+        part: String,
+        text: String,
+    },
+    Pick {
+        id: String,
+        part: String,
+        key: String,
+    },
+    /// Show a look picked in the Look panel.
+    Look {
+        sheet: Option<String>,
+        changes: Changes,
+        words: String,
+    },
+    Keep,
+    Undo,
+    Reset {
+        sheet: Option<String>,
+    },
+}
+
+/// What the page draws when it opens.
+#[tauri::command]
+pub fn canvas_now(app: AppHandle) -> Option<View> {
+    state(&app).map(|state| state.view())
+}
+
+#[tauri::command]
+pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
+    let reads = matches!(deed, Deed::Show { .. } | Deed::Refresh { .. });
+    // Typing and moving are on the page already; drawing them again would
+    // only get in the way.
+    let quiet = matches!(
+        deed,
+        Deed::Write { .. } | Deed::Room { .. } | Deed::Move { .. }
+    );
+    if quiet {
+        return state(&app).map_or(Ok(()), |mut state| state.does(deed));
+    }
+    change(&app, |state| state.does(deed)).unwrap_or(Ok(()))?;
+    if reads {
+        freshen(&app);
+    }
+    Ok(())
+}
+
+impl State {
+    fn edit(&mut self, id: &str, edit: impl FnOnce(&mut Sheet)) {
+        self.board(|board| {
+            if let Some(sheet) = board.sheet_mut(id) {
+                edit(sheet);
+            }
+        });
+    }
+
+    fn does(&mut self, deed: Deed) -> Result<(), String> {
+        let room = self.room;
+        match deed {
+            Deed::Room { room } => {
+                if room.w.is_finite() && room.h.is_finite() && room.w > 0.0 && room.h > 0.0 {
+                    self.room = room;
+                }
+            }
+            Deed::Show { topics } => {
+                self.show(&topics)?;
+            }
+            Deed::Notes => self.act(Ask::Notes("Notes".to_string()))?,
+            Deed::List => self.act(Ask::List("List".to_string()))?,
+            Deed::Tidy => self.act(Ask::Tidy)?,
+            Deed::Back => self.act(Ask::BringBack)?,
+            Deed::Raise { id } => self.board(|board| board.raise(&id)),
+            Deed::Roll { id } => self.board(|board| roll(board, &id)),
+            Deed::Close { id } => {
+                self.board(|board| board.close(&id));
+            }
+            Deed::Pin { id, on } => self.edit(&id, |sheet| sheet.pinned = on),
+            Deed::Settle { id, w, h } => self.board(|board| board.settle(&id, w, h, room)),
+            Deed::Move { id, place } => {
+                self.edit(&id, |sheet| sheet.place = Some(layout::clamp(place, room)));
+            }
+            Deed::Refresh { id } => {
+                for topic in self.topics(&id) {
+                    if let Some(reading) = self.readings.get_mut(&topic) {
+                        reading.at = 0;
+                    }
+                }
+            }
+            Deed::Tick {
+                id,
+                part,
+                key,
+                done,
+            } => self.edit(&id, |sheet| sheet.edits.tick(&part, &key, done)),
+            Deed::Add { id, part, label } => {
+                let mut said = Ok(());
+                self.edit(&id, |sheet| said = sheet.edits.add_check(&part, &label));
+                said?;
+            }
+            Deed::Remove { id, part, key } => {
+                self.edit(&id, |sheet| sheet.edits.remove_check(&part, &key));
+            }
+            Deed::Write { id, part, text } => {
+                self.edit(&id, |sheet| sheet.edits.write(&part, &text));
+            }
+            Deed::Pick { id, part, key } => {
+                self.edit(&id, |sheet| sheet.edits.pick(&part, &key));
+            }
+            Deed::Look {
+                sheet,
+                changes,
+                words,
+            } => {
+                changes.check()?;
+                let wish = Wish {
+                    changes,
+                    words: vec![words],
+                    ..Wish::default()
+                };
+                self.board(|b| b.looks.preview(sheet.as_deref(), &wish, now()));
+            }
+            Deed::Keep => self.act(Ask::Keep)?,
+            Deed::Undo => self.act(Ask::Undo)?,
+            Deed::Reset { sheet } => {
+                self.board(|board| board.looks.reset(sheet.as_deref()));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Something typed in the talk bar, about the sheet `about` when one is
+/// picked. What the canvas can do itself is done, and the bot's line for
+/// it returned; anything else goes to the bot as if typed in its chat.
+#[tauri::command]
+pub fn canvas_say(
+    app: AppHandle,
+    text: String,
+    about: Option<String>,
+) -> Result<Option<String>, String> {
+    let text = text.trim().to_string();
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let link = app.state::<crate::Link>();
+    if let Some(id) = about {
+        let item = {
+            let state = state(&app).ok_or("The canvas is not ready.")?;
+            let board = state.shelf.board();
+            let sheet = board.sheet(&id).ok_or("That sheet is gone.")?;
+            if !state.sheet(sheet).can_ask {
+                return Err("This sheet stays on this computer.".to_string());
+            }
+            let kind = Kind::File {
+                name: sheet.title.clone(),
+            };
+            Handed::new(kind, &sheet.markdown()).map_err(|e| e.to_string())?
+        };
+        link.tell(Command::AskAbout(item, text));
+        return Ok(None);
+    }
+    let place = Place {
+        on_canvas: true,
+        trying: TRYING.load(Ordering::Relaxed),
+    };
+    match ask::understand(&text, place) {
+        // The chat reads this one the same way.
+        Some(Ask::Write { .. }) | None => {
+            link.tell(Command::Send(text));
+            Ok(None)
+        }
+        Some(Ask::Close) => {
+            act(&app, Ask::Close);
+            Ok(None)
+        }
+        Some(ask) => {
+            let line = ask.line();
+            change(&app, |state| state.act(ask)).unwrap_or(Ok(()))?;
+            freshen(&app);
+            Ok(Some(line))
+        }
+    }
+}
+
+/// The sheet as text, with the user's edits, for copying.
+#[tauri::command]
+pub fn canvas_text(app: AppHandle, id: String) -> Result<String, String> {
+    let state = state(&app).ok_or("The canvas is not ready.")?;
+    let sheet = state
+        .shelf
+        .board()
+        .sheet(&id)
+        .ok_or("That sheet is gone.")?;
+    Ok(sheet.markdown())
+}
+
+/// Saves the sheet as a note. Returns where it went.
+#[tauri::command]
+pub fn canvas_save(app: AppHandle, id: String) -> Result<String, String> {
+    let (title, text) = {
+        let state = state(&app).ok_or("The canvas is not ready.")?;
+        let sheet = state
+            .shelf
+            .board()
+            .sheet(&id)
+            .ok_or("That sheet is gone.")?;
+        (sheet.title.clone(), sheet.markdown())
+    };
+    crate::sheet::save_note(&title, &text)
+}
+
+/// Opens the page the sheet's contents came from: the address kept with
+/// the sheet, never one sent by the page.
+#[tauri::command]
+pub fn canvas_page(app: AppHandle, id: String) -> Result<(), String> {
+    let url = {
+        let state = state(&app).ok_or("The canvas is not ready.")?;
+        let sheet = state
+            .shelf
+            .board()
+            .sheet(&id)
+            .ok_or("That sheet is gone.")?;
+        let page = sheet.page.as_ref();
+        page.map(|page| page.url.clone())
+            .ok_or("This sheet has no page to open.")?
+    };
+    crate::sheet::sheet_open_link(url)
+}

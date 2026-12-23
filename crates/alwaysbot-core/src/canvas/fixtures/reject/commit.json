@@ -1,0 +1,19 @@
+{
+  "case": "appearance",
+  "payload": {
+    "version": 1,
+    "intent": "commit",
+    "scope": "workspace",
+    "baseRevision": 12,
+    "changes": {
+      "mode": "dark",
+      "accent": "violet",
+      "style": "terminal",
+      "density": "compact",
+      "agentRail": "right",
+      "motion": "reduced",
+      "petActivity": 1,
+      "petSize": "small"
+    }
+  }
+}

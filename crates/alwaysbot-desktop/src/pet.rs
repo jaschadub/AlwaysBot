@@ -1550,7 +1550,7 @@ fn run(app: AppHandle, inputs: Receiver<Input>, leaving: Arc<Leaving>, events: S
 
 /// The processor's busy and total time so far, from `/proc/stat` on Linux
 /// and the kernel's counters on a Mac.
-fn cpu_ticks() -> Option<(u64, u64)> {
+pub(crate) fn cpu_ticks() -> Option<(u64, u64)> {
     #[cfg(target_os = "macos")]
     let ticks = alwaysbot_layer::macos::cpu_ticks();
     #[cfg(not(target_os = "macos"))]
@@ -1562,7 +1562,7 @@ fn cpu_ticks() -> Option<(u64, u64)> {
 
 /// The shares of memory and swap in use, from `/proc/meminfo` on Linux and
 /// the kernel's memory pressure figure on a Mac.
-fn memory_use() -> Option<(f64, f64)> {
+pub(crate) fn memory_use() -> Option<(f64, f64)> {
     #[cfg(target_os = "macos")]
     let used = alwaysbot_layer::macos::memory();
     #[cfg(not(target_os = "macos"))]

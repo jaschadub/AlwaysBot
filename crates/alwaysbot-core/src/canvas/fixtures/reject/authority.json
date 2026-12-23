@@ -1,0 +1,12 @@
+{
+  "case": "appearance",
+  "payload": {
+    "version": 1,
+    "intent": "preview",
+    "scope": "workspace",
+    "baseRevision": 12,
+    "changes": {
+      "allowRemote": true
+    }
+  }
+}

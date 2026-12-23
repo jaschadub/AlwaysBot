@@ -48,6 +48,8 @@ pub struct Forgotten {
     pub files: Vec<(PathBuf, usize)>,
     /// Activity log entries whose words were taken out.
     pub activity: usize,
+    /// Sheets taken off the canvas.
+    pub sheets: usize,
     /// Copies kept by a tidy-up to put back, deleted for good.
     pub tidied: usize,
 }
@@ -60,6 +62,7 @@ impl Forgotten {
             && self.summaries == 0
             && self.files.is_empty()
             && self.activity == 0
+            && self.sheets == 0
             && self.tidied == 0
     }
 
@@ -89,6 +92,13 @@ impl Forgotten {
                 self.activity,
                 "activity log entry",
                 "activity log entries",
+            ));
+        }
+        if self.sheets > 0 {
+            places.push(count(
+                self.sheets,
+                "sheet on the canvas",
+                "sheets on the canvas",
             ));
         }
         if self.tidied > 0 {
@@ -338,6 +348,7 @@ pub fn forget(
     if let Some(folder) = memory.folder() {
         let mentioned = |text: &str| mentions.iter().any(|m| m.in_text(text));
         report.activity = crate::activity::redact_in(folder, apply, mentioned).unwrap_or(0);
+        report.sheets = crate::canvas::board::redact_in(folder, apply, mentioned).unwrap_or(0);
     }
 
     // Copies a tidy-up kept to put back go too.

@@ -1,0 +1,557 @@
+// The parts a sheet on the canvas is made of: text, tables, checklists,
+// meters, lines over time and so on. Each part is built once and then
+// updated in place, so that fresh numbers or more of an answer never take
+// the user's cursor, sorting or place in a table away.
+//
+// Everything shown is set as text; nothing from a sheet is ever markup.
+//
+// window.AlwaysBotParts.body(root, tools) returns { update(sheet) }.
+// `tools` is what a part may do: tick, add, remove, write, pick, link, ask.
+
+(() => {
+  "use strict";
+
+  const SVG = "http://www.w3.org/2000/svg";
+
+  const el = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const svg = (tag, attributes) => {
+    const node = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    return node;
+  };
+  const set = (node, text) => {
+    if (node.textContent !== text) node.textContent = text;
+  };
+
+  // The same writing as `compose::written` in Rust.
+  function written(value, unit) {
+    const sign = value < 0 ? "-" : "";
+    const n = Math.abs(value);
+    const least = unit === "usd" && !Number.isInteger(n) ? 2 : 0;
+    const text = n.toLocaleString("en-US", {
+      minimumFractionDigits: least,
+      maximumFractionDigits: 2,
+    });
+    const after = { pct: "%", ms: " ms", gib: " GiB", seconds: " s" }[unit] ?? "";
+    return `${sign}${unit === "usd" ? "$" : ""}${text}${after}`;
+  }
+
+  // The number a table cell starts with, for sorting: "$1,200", "42 %".
+  function numeric(cell) {
+    const match = /^[^\d-]{0,2}(-?[\d,]*\.?\d+)\s*[^\d\s]{0,8}$/.exec(cell.trim());
+    const value = match ? Number.parseFloat(match[1].replaceAll(",", "")) : Number.NaN;
+    return Number.isNaN(value) ? null : value;
+  }
+
+  // ───────────── one builder for each kind ─────────────
+  // Each returns { node, update(slot, sheet) }.
+
+  const builders = {
+    Text(id, tools) {
+      const node = el("div", "text");
+      let shown = null;
+      return {
+        node,
+        update(slot, sheet) {
+          if (shown === slot.text) return;
+          shown = slot.text;
+          // Only the bot writes Markdown; a program's words are shown as
+          // they are.
+          if (sheet.origin.from === "bot") {
+            node.classList.add("prose");
+            window.AlwaysBotMarkdown.render(node, slot.text, tools.link, {
+              code: { copy: tools.copy },
+            });
+          } else {
+            set(node, slot.text);
+          }
+        },
+      };
+    },
+
+    Metric() {
+      const node = el("p", "metric");
+      return {
+        node,
+        update(slot) {
+          const words = { positive: "▲ good", caution: "▲ watch", negative: "▲ bad" }[slot.tone];
+          node.replaceChildren(el("strong", "", written(slot.value, slot.unit)));
+          if (words) node.append(el("span", `tone ${slot.tone}`, words));
+        },
+      };
+    },
+
+    Rows() {
+      const node = el("dl", "rows");
+      return {
+        node,
+        update(slot) {
+          while (node.children.length > slot.items.length) node.lastChild.remove();
+          slot.items.forEach((item, n) => {
+            let row = node.children[n];
+            if (!row) {
+              row = el("div");
+              row.append(el("dt"), el("dd"));
+              node.append(row);
+            }
+            set(row.children[0], item.label);
+            set(row.children[1], item.value);
+          });
+        },
+      };
+    },
+
+    Meters() {
+      const node = el("ul", "meters");
+      return {
+        node,
+        update(slot) {
+          while (node.children.length > slot.items.length) node.lastChild.remove();
+          slot.items.forEach((item, n) => {
+            let row = node.children[n];
+            if (!row) {
+              row = el("li");
+              const track = el("span", "track");
+              track.append(el("span", "fill"));
+              row.append(el("span", "name"), el("span", "value"), track);
+              node.append(row);
+            }
+            set(row.children[0], item.label);
+            set(row.children[1], written(item.percent, "pct"));
+            row.querySelector(".fill").style.width = `${item.percent}%`;
+          });
+        },
+      };
+    },
+
+    Trend: trend,
+    Table: table,
+    Checklist: checklist,
+
+    Notes(id, tools) {
+      const node = el("textarea", "notes");
+      node.placeholder = "Write here. It is kept as you type.";
+      node.rows = 5;
+      let timer = null;
+      const save = () => {
+        clearTimeout(timer);
+        if (timer === null) return;
+        timer = null;
+        tools.write(id, node.value);
+      };
+      node.addEventListener("input", () => {
+        clearTimeout(timer);
+        timer = setTimeout(save, 500);
+      });
+      node.addEventListener("blur", save);
+      window.addEventListener("pagehide", save);
+      return {
+        node,
+        update(slot, sheet, label) {
+          node.setAttribute("aria-label", label);
+          // Never under the user's hands.
+          if (timer !== null || document.activeElement === node) return;
+          const text = sheet.edits?.notes?.[id] ?? slot.initial;
+          if (node.value !== text) node.value = text;
+        },
+      };
+    },
+
+    Playlist() {
+      const node = el("ol", "playlist");
+      return {
+        node,
+        update(slot) {
+          node.replaceChildren(
+            ...slot.tracks.map((track) => {
+              const item = el("li");
+              item.append(el("strong", "", track.title), el("span", "", track.artist));
+              return item;
+            }),
+          );
+        },
+      };
+    },
+
+    Evidence() {
+      const node = el("div", "evidence");
+      const list = el("ul");
+      node.append(list, el("p", "faint", "Named by the program that made this sheet; I did not check them."));
+      return {
+        node,
+        update(slot) {
+          list.replaceChildren(...slot.items.map((item) => el("li", "", item.label)));
+        },
+      };
+    },
+
+    Choice(id, tools) {
+      const node = el("div", "choice");
+      node.setAttribute("role", "radiogroup");
+      return {
+        node,
+        update(slot, sheet, label) {
+          node.setAttribute("aria-label", label);
+          const picked = sheet.edits?.picks?.[id] ?? slot.selected;
+          const key = JSON.stringify([slot.items, picked]);
+          if (node.dataset.key === key) return;
+          node.dataset.key = key;
+          node.replaceChildren(
+            ...slot.items.map((item) => {
+              const option = el("label");
+              const input = el("input");
+              input.type = "radio";
+              input.name = `${sheet.id}-${id}`;
+              input.checked = item.key === picked;
+              input.addEventListener("change", () => tools.pick(id, item.key));
+              option.append(input, el("span", "", item.label));
+              return option;
+            }),
+          );
+        },
+      };
+    },
+  };
+
+  // A line over time. One series, so no legend: its label names it, the
+  // ends are labeled, and the pointer or the arrow keys read any point.
+  // "Numbers" shows the same as a table.
+  function trend(id) {
+    const node = el("div", "trend");
+    const read = el("p", "read");
+    const plot = el("div", "plot");
+    plot.tabIndex = 0;
+    plot.setAttribute("role", "img");
+    const picture = svg("svg", { preserveAspectRatio: "none", viewBox: "0 0 100 100" });
+    const area = svg("path", { class: "area" });
+    const line = svg("path", { class: "line", "vector-effect": "non-scaling-stroke" });
+    picture.append(area, line);
+    const dot = el("span", "dot");
+    const rule = el("span", "rule");
+    const high = el("span", "high");
+    const low = el("span", "low");
+    plot.append(picture, rule, dot, high, low);
+    const ends = el("p", "ends");
+    ends.append(el("span"), el("span"));
+    const numbers = el("details");
+    numbers.append(el("summary", "", "Numbers"), el("table"));
+    node.append(read, plot, ends, numbers);
+
+    let slot = null;
+    let at = null;
+    let scale = [0, 1];
+
+    const place = (n) => {
+      const { points } = slot;
+      const share = (points[n].value - scale[0]) / (scale[1] - scale[0]);
+      return [points.length < 2 ? 0 : (n / (points.length - 1)) * 100, 96 - share * 92];
+    };
+    function show() {
+      const n = Math.min(at ?? slot.points.length - 1, slot.points.length - 1);
+      const [x, y] = place(n);
+      for (const mark of [dot, rule]) mark.style.left = `${x}%`;
+      dot.style.top = `${y}%`;
+      rule.hidden = at === null;
+      const point = slot.points[n];
+      read.replaceChildren(
+        el("strong", "", written(point.value, slot.unit)),
+        el("span", "faint", ` ${point.label}`),
+      );
+    }
+    function rows() {
+      if (!numbers.open) return;
+      numbers.lastChild.replaceChildren(
+        ...slot.points.map((point) => {
+          const row = el("tr");
+          row.append(el("td", "", point.label), el("td", "num", written(point.value, slot.unit)));
+          return row;
+        }),
+      );
+    }
+    numbers.addEventListener("toggle", rows);
+    plot.addEventListener("pointermove", (event) => {
+      const box = plot.getBoundingClientRect();
+      const share = Math.min(Math.max((event.clientX - box.left) / box.width, 0), 1);
+      at = Math.round(share * (slot.points.length - 1));
+      show();
+    });
+    for (const gone of ["pointerleave", "blur"]) {
+      plot.addEventListener(gone, () => {
+        at = null;
+        show();
+      });
+    }
+    plot.addEventListener("keydown", (event) => {
+      const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (!by) return;
+      event.preventDefault();
+      const last = slot.points.length - 1;
+      at = Math.min(Math.max((at ?? last) + by, 0), last);
+      show();
+    });
+
+    return {
+      node,
+      update(next, sheet, label) {
+        slot = next;
+        const values = slot.points.map((point) => point.value);
+        let least = Math.min(...values);
+        let most = Math.max(...values);
+        const [first, last] = [slot.points[0], slot.points.at(-1)];
+        set(high, written(most, slot.unit));
+        // Shares are drawn from 0 to 100, so a quiet line looks quiet.
+        if (slot.unit === "pct" && least >= 0 && most <= 100) {
+          [least, most] = [0, 100];
+          set(high, "100%");
+        } else if (least > 0 && least < most * 0.6) {
+          least = 0;
+        }
+        if (least === most) [least, most] = [least - 1, most + 1];
+        scale = [least, most];
+        set(low, written(least, slot.unit));
+        const path = values
+          .map((_, n) => place(n).map((c) => c.toFixed(2)).join(" "))
+          .join(" L ");
+        line.setAttribute("d", `M ${path}`);
+        area.setAttribute("d", `M 0 100 L ${path} L 100 100 Z`);
+        set(ends.children[0], first.label);
+        set(ends.children[1], last.label);
+        plot.setAttribute(
+          "aria-label",
+          `${label}: from ${written(first.value, slot.unit)} (${first.label}) to ` +
+            `${written(last.value, slot.unit)} (${last.label}). Arrow keys read each point.`,
+        );
+        show();
+        rows();
+      },
+    };
+  }
+
+  // Click a heading to sort by it; a longer table can be searched.
+  function table() {
+    const node = el("div", "table");
+    const find = el("input", "find");
+    find.type = "search";
+    find.placeholder = "Find in this table";
+    find.setAttribute("aria-label", "Find in this table");
+    const scroll = el("div", "scroll");
+    const grid = el("table");
+    const head = el("thead");
+    const body = el("tbody");
+    const none = el("p", "faint", "Nothing matches.");
+    grid.append(head, body);
+    scroll.append(grid);
+    node.append(find, scroll, none);
+
+    let slot = null;
+    let by = null; // { column, down }
+    let seen = "";
+
+    function draw() {
+      const words = find.value.trim().toLowerCase();
+      const numbers = slot.columns.map((_, c) => {
+        const cells = slot.rows.map((row) => row[c]).filter((cell) => cell.trim());
+        return cells.length > 0 && cells.every((cell) => numeric(cell) !== null);
+      });
+      let rows = slot.rows;
+      if (words) rows = rows.filter((row) => row.some((cell) => cell.toLowerCase().includes(words)));
+      if (by && by.column < slot.columns.length) {
+        const c = by.column;
+        const order = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+        rows = [...rows].sort((a, b) => {
+          const blank = Number(!a[c].trim()) - Number(!b[c].trim());
+          if (blank) return blank;
+          const way = numbers[c] ? numeric(a[c]) - numeric(b[c]) : order.compare(a[c], b[c]);
+          return by.down ? -way : way;
+        });
+      }
+      const top = el("tr");
+      slot.columns.forEach((name, c) => {
+        const cell = el("th", numbers[c] ? "num" : "");
+        cell.scope = "col";
+        const button = el("button", "", name);
+        button.type = "button";
+        button.title = "Sort by this";
+        const way = by?.column === c ? (by.down ? "descending" : "ascending") : "none";
+        cell.setAttribute("aria-sort", way);
+        button.addEventListener("click", () => {
+          // Up, down, then as it came.
+          if (by?.column !== c) by = { column: c, down: false };
+          else if (!by.down) by = { column: c, down: true };
+          else by = null;
+          draw();
+          head.querySelectorAll("button")[c]?.focus();
+        });
+        cell.append(button);
+        top.append(cell);
+      });
+      head.replaceChildren(top);
+      body.replaceChildren(
+        ...rows.map((row) => {
+          const line = el("tr");
+          row.forEach((text, c) => line.append(el("td", numbers[c] ? "num" : "", text)));
+          return line;
+        }),
+      );
+      none.hidden = rows.length > 0 || !words;
+    }
+    find.addEventListener("input", draw);
+    return {
+      node,
+      update(next) {
+        const key = JSON.stringify(next);
+        if (key === seen) return;
+        seen = key;
+        slot = next;
+        find.hidden = slot.rows.length < 8;
+        draw();
+      },
+    };
+  }
+
+  function checklist(id, tools) {
+    const node = el("div", "checklist");
+    const count = el("p", "faint count");
+    const list = el("ul");
+    const form = el("form");
+    const input = el("input");
+    input.type = "text";
+    input.maxLength = 200;
+    input.placeholder = "Add a line";
+    input.setAttribute("aria-label", "Add a line");
+    form.append(input);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const label = input.value.trim();
+      if (!label) return;
+      input.value = "";
+      tools.add(id, label);
+    });
+    node.append(count, list, form);
+    const rows = new Map();
+    return {
+      node,
+      update(slot, sheet) {
+        const ticks = sheet.edits?.checks?.[id] ?? {};
+        const own = (sheet.edits?.added?.[id] ?? []).map((item) => ({ ...item, own: true }));
+        const items = [...slot.items, ...own];
+        const wanted = new Set(items.map((item) => item.key));
+        for (const [key, row] of rows) {
+          if (wanted.has(key)) continue;
+          row.remove();
+          rows.delete(key);
+        }
+        let done = 0;
+        items.forEach((item, n) => {
+          let row = rows.get(item.key);
+          if (!row) {
+            row = el("li");
+            const label = el("label");
+            const box = el("input");
+            box.type = "checkbox";
+            box.addEventListener("change", () => tools.tick(id, item.key, box.checked));
+            label.append(box, el("span"));
+            row.append(label);
+            if (item.own) {
+              const gone = el("button", "quiet", "✕");
+              gone.type = "button";
+              gone.title = "Remove this line";
+              gone.setAttribute("aria-label", `Remove ${item.label}`);
+              gone.addEventListener("click", () => tools.remove(id, item.key));
+              row.append(gone);
+            }
+            rows.set(item.key, row);
+          }
+          if (list.children[n] !== row) list.insertBefore(row, list.children[n] ?? null);
+          const on = ticks[item.key] ?? item.done;
+          if (on) done += 1;
+          row.querySelector("input").checked = on;
+          row.classList.toggle("done", on);
+          set(row.querySelector("span"), item.label);
+        });
+        count.hidden = items.length === 0;
+        set(count, done === items.length ? "All done" : `${done} of ${items.length} done`);
+        form.hidden = own.length >= 40 || sheet.busy;
+      },
+    };
+  }
+
+  // ───────────── the sheet's tree ─────────────
+
+  function body(root, tools) {
+    let shape = "";
+    let parts = new Map();
+
+    // Builds the tree, keeping every part that is still there.
+    function build(sheet) {
+      const before = parts;
+      parts = new Map();
+      const components = new Map(sheet.surface.components.map((part) => [part.id, part]));
+      const only = sheet.surface.components.filter((part) => part.data).length === 1;
+      const make = (id) => {
+        const part = components.get(id);
+        if (!part) return null;
+        if (part.component === "Stack" || part.component === "Columns") {
+          const node = el("div", part.component.toLowerCase());
+          if (part.columns) node.dataset.columns = part.columns;
+          node.append(...part.children.map(make).filter(Boolean));
+          return node;
+        }
+        if (part.component === "Request") {
+          // The words are ours, whatever the program calls it.
+          const name = part.action.event.name;
+          if (name === "refresh" || !sheet.can_ask) return null;
+          const button = el("button", "request", name === "explain" ? "Explain this" : "Compare these");
+          button.type = "button";
+          button.addEventListener("click", () => tools.ask(button.textContent));
+          return button;
+        }
+        const old = before.get(id);
+        let entry = old?.kind === part.component ? old : null;
+        if (!entry) {
+          const made = builders[part.component]?.(id, tools);
+          if (!made) return null;
+          const box = el("section", `part ${part.component.toLowerCase()}-part`);
+          const label = el("h3");
+          box.append(label, made.node);
+          entry = { ...made, kind: part.component, box, heading: label };
+        }
+        entry.label = part.label;
+        set(entry.heading, part.label);
+        entry.heading.hidden = only || part.label === sheet.title;
+        parts.set(id, entry);
+        return entry.box;
+      };
+      const top = components.get("root");
+      const nodes = (top?.children ?? []).map(make).filter(Boolean);
+      // Moving a node that has the cursor would lose it, so only what
+      // changed place is touched.
+      nodes.forEach((node, n) => {
+        if (root.children[n] !== node) root.insertBefore(node, root.children[n] ?? null);
+      });
+      while (root.children.length > nodes.length) root.lastChild.remove();
+    }
+
+    return {
+      update(sheet) {
+        if (!sheet.surface) return;
+        const next = JSON.stringify([sheet.surface.components, sheet.title, sheet.can_ask]);
+        if (next !== shape) {
+          shape = next;
+          build(sheet);
+        }
+        for (const [id, part] of parts) {
+          const slot = sheet.surface.dataModel.slots[id];
+          if (slot) part.update(slot, sheet, part.label);
+        }
+      },
+    };
+  }
+
+  window.AlwaysBotParts = { body, el };
+})();

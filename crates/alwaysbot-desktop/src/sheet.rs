@@ -362,6 +362,12 @@ pub fn sheet_save(app: AppHandle) -> Result<String, String> {
         let doc = doc(&app);
         (doc.title.clone(), doc.text.clone())
     };
+    save_note(&title, &text)
+}
+
+/// Writes a sheet as a note in the first notes folder AlwaysBot may write
+/// to. Returns where it went.
+pub fn save_note(title: &str, text: &str) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("The sheet is empty.".to_string());
     }
@@ -378,7 +384,7 @@ pub fn sheet_save(app: AppHandle) -> Result<String, String> {
                 .to_string()
         })?;
     let today = chrono::Local::now().date_naive();
-    let path = alwaysbot_core::notes::write_sheet(vault, &title, &text, today)
+    let path = alwaysbot_core::notes::write_sheet(vault, title, text, today)
         .map_err(|e| format!("Could not save the note: {e}"))?;
     Ok(path.display().to_string())
 }

@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "canvas",
+  "description": "What the canvas may do",
+  "windows": [
+    "canvas"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-canvas-now",
+    "allow-character",
+    "allow-canvas-do",
+    "allow-canvas-say",
+    "allow-canvas-text",
+    "allow-canvas-save",
+    "allow-canvas-page",
+    "allow-cancel",
+    "allow-refresh",
+    "allow-pet-mode",
+    "allow-copy-text",
+    "allow-sheet-open-link",
+    "allow-open-note-link",
+    "allow-current-look"
+  ]
+}

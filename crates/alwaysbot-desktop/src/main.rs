@@ -11,6 +11,7 @@ mod test_program;
 
 mod agenda;
 mod brief;
+mod canvas;
 mod clipboard;
 mod control;
 mod desk;
@@ -1000,6 +1001,7 @@ fn character_chosen(app: &AppHandle) {
         look.sheet = sheet;
         look.hours = hours;
     });
+    canvas::character_changed(app);
 }
 
 // Creating a WebView2 window from a synchronous command can deadlock
@@ -1473,14 +1475,15 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let brief = MenuItem::with_id(app, "brief", "Morning brief", true, None::<&str>)?;
+    let canvas = MenuItem::with_id(app, "canvas", "Canvas", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Change who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &settings,
-            &setup, &quit,
+            &show, &chat, &canvas, &screen, &brief, &dnd, &mute, &text_only, &private, &pet,
+            &settings, &setup, &quit,
         ],
     )?;
 
@@ -1490,6 +1493,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_or_hide(app),
             "chat" => open_chat(app),
+            "canvas" => canvas::open(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
             "text_only" => app.state::<Link>().tell(Command::TextOnly(None)),
@@ -1634,6 +1638,7 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::AskScreen => app.state::<Link>().tell(Command::AskScreen),
         Signal::Quit => quit_app(app),
         Signal::AskSelection => ask_about_selection(app),
+        Signal::Canvas => canvas::open(app),
     }
 }
 
@@ -1744,6 +1749,7 @@ fn main() {
             }
             app.manage(FirstRun(first_run));
             app.manage(sheet::Sheet::default());
+            canvas::start(app.handle(), &paths);
             let name = config.bot.name.clone();
             let keys = config.voice.hotkey.clone();
             let ask_keys = config.voice.selection_hotkey.clone();
@@ -1810,11 +1816,14 @@ fn main() {
                                 asking: view.asking,
                             });
                             tray_follow(&handle, &view);
+                            canvas::private(&handle, view.private);
                             let _ = handle.emit("face", view);
                         }
                         Update::Move(name) => {
                             handle.state::<PetLink>().tell(Input::Move(name));
                         }
+                        Update::Chat(event) if canvas::took(&handle, &event) => {}
+                        Update::Canvas(ask) => canvas::act(&handle, ask),
                         Update::Chat(event) => match &event {
                             // The sheet's text goes to the sheet only.
                             engine::ChatEvent::SheetText { text } => {
@@ -2025,7 +2034,13 @@ fn main() {
             trust::backup_now,
             updates::update_status,
             updates::update_check_now,
-            updates::update_download
+            updates::update_download,
+            canvas::canvas_now,
+            canvas::canvas_do,
+            canvas::canvas_say,
+            canvas::canvas_text,
+            canvas::canvas_save,
+            canvas::canvas_page
         ])
         .build(tauri::generate_context!())
         .map(|app| {
@@ -2098,6 +2113,7 @@ mod tests {
             ("setup", "setup"),
             ("sheet", "sheet"),
             ("trust", "trust"),
+            ("canvas", "canvas"),
         ] {
             let html = read(format!("ui/{page}.html"));
             let scripts: String = html

@@ -7,3 +7,10 @@ body.preview-page {
   cursor: default;
   transition: none;
 }
+/* The canvas asks for no motion: the character stands still. */
+.still *,
+.still *::before,
+.still *::after {
+  animation: none !important;
+  transition: none !important;
+}

@@ -15,6 +15,7 @@ pub mod backup;
 pub mod brief;
 pub mod brief_find;
 pub mod build_info;
+pub mod canvas;
 pub mod card;
 pub mod character;
 pub mod chores;

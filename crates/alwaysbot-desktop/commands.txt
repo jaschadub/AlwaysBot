@@ -105,3 +105,9 @@ backup_now
 update_status
 update_check_now
 update_download
+canvas_now
+canvas_do
+canvas_say
+canvas_text
+canvas_save
+canvas_page

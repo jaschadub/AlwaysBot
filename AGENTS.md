@@ -661,6 +661,18 @@ Check current model listings before changing the default; they move fast.
   has stopped (the face's `talking`, which with a voice is true exactly
   while it plays), then lingers briefly; a reply that was only shown stays
   for a reading time by length (`pet.js`, `fadeBubble`).
+- The canvas (`docs/canvas.md`): everything it decides is in
+  `alwaysbot-core/src/canvas/` (pure, tested): `surface.rs` the closed
+  format, `compose.rs` Markdown to parts, `ask.rs` what the user's words
+  mean, `look.rs` looks and trying them, `layout.rs` places, `board.rs` the
+  sheets and their file, `facts.rs` sheets about this computer. The
+  desktop's `canvas.rs` holds the window and `ui/canvas*.js` only draws. A
+  new kind of part needs its `Slot` in `surface.rs`, a builder in
+  `canvas-parts.js`, and its way back to Markdown in `compose.rs`.
+  `Topic::may_be_asked_about` keeps calendar, reminders, watches and the
+  activity log away from brains: a new topic must decide it. The bot on the
+  ledge is `stage.html` in a frame, so a character's styles cannot reach
+  the sheets.
 - Signature moves: a pack's optional `moves.toml` holds its moves and
   traits (`alwaysbot-core/src/moves.rs`; kept out of `character.toml`, which
   stays format 1, so released versions that read only the manifest and its

@@ -24,6 +24,7 @@ nav = [
     { "Voice" = "voice.md" },
     { "Brains and models" = "brains.md" },
     { "The face" = "desktop.md" },
+    { "The canvas" = "canvas.md" },
     { "Pet mode" = "pet-mode.md" },
     { "Wayland and Hyprland" = "wayland.md" },
     { "Memory and notes" = "memory.md" },

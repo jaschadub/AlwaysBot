@@ -218,6 +218,7 @@ the list of facts:
   nothing left is deleted);
 - with a writable notes folder, its line in `AlwaysBot/Memory.md` and the
   journal sentences in `AlwaysBot/Journal/` that mention it;
+- sheets on the [canvas](canvas.md) that mention it, whole;
 - the words of [activity log](activity.md) entries that mention it (the
   entry stays, as "something you asked me to forget").
 

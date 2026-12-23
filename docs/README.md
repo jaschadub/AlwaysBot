@@ -20,6 +20,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Voice](voice.md) | Wake word, speech recognition, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](brains.md) | Local models with Ollama, your own server, cloud APIs, personal agents (OpenClaw, Hermes Agent), Symbiont, coding agents (Claude Code, Codex, Cursor, opencode) and their web search, fallback |
 | [The face](desktop.md) | The desktop window, its chat and chat commands, settings, light and dark looks, the terminal face, keys |
+| [The canvas](canvas.md) | A desk for answers worth keeping: sheets you can tick, sort, move and restyle by asking |
 | [Pet mode](pet-mode.md) | The face roaming your screen, characters, making your own |
 | [Character store](https://characters.alwaysbot.org/) | More characters, made by other people, to browse and watch move |
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |

@@ -53,6 +53,7 @@ const FILES: &[&str] = &[
     "reminders.json",
     "watches.json",
     "brief.json",
+    crate::canvas::FILE,
     "standing-answers.json",
     "symbiont/symbiont.toml",
 ];

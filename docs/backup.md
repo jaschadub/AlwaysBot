@@ -22,6 +22,7 @@ open, so it is done with the app closed.
 |---|---|
 | Settings, including which notes folders are connected (not the notes themselves) | `config.toml` |
 | Memory: facts, the journal, the conversation | `memory.db` |
+| Sheets on the [canvas](canvas.md) and its look | `canvas.json` |
 | Reminders waiting | `reminders.json` |
 | When the last morning brief came | `brief.json` |
 | Standing "always" and "never" answers for tools | `standing-answers.json` |

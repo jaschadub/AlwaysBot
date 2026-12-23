@@ -1,0 +1,496 @@
+//! What the user wants of the canvas, from their words. Read on this
+//! computer. In the chat and by voice only a message that names the canvas
+//! counts, so no ordinary message is taken for one; in the canvas's own
+//! talk bar the short forms do too.
+
+use super::cut;
+use super::facts::Topic;
+use super::look::{self, Said, Wish};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ask {
+    Open,
+    /// Close the window; the sheets stay.
+    Close,
+    Tidy,
+    /// A sheet from this computer about these.
+    Show(Vec<Topic>),
+    /// An empty note, or an empty list, with this title.
+    Notes(String),
+    List(String),
+    /// The bot's last answer, as a sheet.
+    Last,
+    /// Something for the brain to write onto a sheet.
+    Write {
+        request: String,
+        title: String,
+    },
+    Look(Wish),
+    /// Asked to hide what has to stay in sight.
+    MustStay,
+    Keep,
+    Undo,
+    ResetLook,
+    BringBack,
+    /// Close, or roll up, the sheet in front.
+    CloseSheet,
+    RollUp,
+    RollUpAll,
+}
+
+impl Ask {
+    /// What the bot says as it does this; short, because it may be said
+    /// out loud.
+    pub fn line(&self) -> String {
+        match self {
+            Ask::Open => "Here is the canvas.".to_string(),
+            Ask::Close => "Canvas closed. Your sheets stay.".to_string(),
+            Ask::Tidy => "Tidied up.".to_string(),
+            Ask::Show(topics) => match topics.as_slice() {
+                [Topic::Day] => "Here is your day.".to_string(),
+                [Topic::Activity] => "Here is what I did.".to_string(),
+                [Topic::Computer] => "Here is how busy this computer is.".to_string(),
+                _ => "It's on the canvas.".to_string(),
+            },
+            Ask::Notes(_) => "A fresh note.".to_string(),
+            Ask::List(title) if title == "List" => "A new list.".to_string(),
+            Ask::List(title) => format!("A list for {title}."),
+            Ask::Last | Ask::Write { .. } => "It's on the canvas.".to_string(),
+            Ask::Look(wish) => format!("{}. Keep it?", capital(&wish.words.join(", "))),
+            Ask::MustStay => "Warnings, permission questions and the microphone's state \
+                 always stay in sight."
+                .to_string(),
+            Ask::Keep => "Kept.".to_string(),
+            Ask::Undo | Ask::ResetLook => "Changed back.".to_string(),
+            Ask::BringBack => "Here it is again.".to_string(),
+            Ask::CloseSheet => "Closed.".to_string(),
+            Ask::RollUp | Ask::RollUpAll => "Rolled up.".to_string(),
+        }
+    }
+}
+
+/// Where the words were said.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Place {
+    /// In the canvas's own talk bar.
+    pub on_canvas: bool,
+    /// A look is waiting to be kept.
+    pub trying: bool,
+}
+
+/// Ways to end a request that is for the canvas.
+const ENDS: &[&str] = &[
+    "on the canvas",
+    "onto the canvas",
+    "to the canvas",
+    "in the canvas",
+    "on my canvas",
+    "onto my canvas",
+    "to my canvas",
+    "on canvas",
+    "on a sheet",
+    "on a canvas",
+];
+
+pub fn understand(text: &str, place: Place) -> Option<Ask> {
+    let text = text.trim();
+    let clean = normal(text);
+    let named = clean.split(' ').any(|w| w == "canvas");
+    if place.trying {
+        match clean.as_str() {
+            "keep" | "keep it" | "keep this" | "keep that" | "yes" | "yes keep it"
+            | "i like it" | "looks good" | "save it" => return Some(Ask::Keep),
+            "no" | "undo" | "undo it" | "undo that" | "go back" | "change it back"
+            | "put it back" | "take it back" | "never mind" | "revert" => return Some(Ask::Undo),
+            _ => {}
+        }
+    }
+    if !named && !place.on_canvas {
+        return None;
+    }
+    let polite = strip_start(
+        &clean,
+        &["please ", "can you ", "could you ", "would you ", "hey "],
+    );
+    let polite = polite.strip_suffix(" please").unwrap_or(polite);
+    if let Some(ask) = command(polite, place.on_canvas) {
+        return Some(ask);
+    }
+    // "… on the canvas"
+    let end = ENDS.iter().find(|end| polite.ends_with(&format!(" {end}")));
+    let wish = match end {
+        Some(end) => polite[..polite.len() - end.len()].trim_end(),
+        None => polite,
+    };
+    if let Some(ask) = put(wish) {
+        return Some(ask);
+    }
+    match look::understand(text) {
+        Some(Said::Look(wish)) => return Some(Ask::Look(wish)),
+        Some(Said::MustStay) => return Some(Ask::MustStay),
+        None => {}
+    }
+    // Only a request that says where: "is the canvas nice" is for the
+    // brain, as is anything else typed in the talk bar.
+    end?;
+    let request = without_end(text);
+    let words = request.split_whitespace().count();
+    (words >= 2).then(|| Ask::Write {
+        title: title_of(&request),
+        request,
+    })
+}
+
+/// The request without its "on the canvas", as the user wrote it.
+fn without_end(text: &str) -> String {
+    let trimmed = text.trim_end_matches(|c: char| !c.is_alphanumeric());
+    let trimmed = match trimmed.len().checked_sub(7) {
+        Some(at)
+            if trimmed.is_char_boundary(at) && trimmed[at..].eq_ignore_ascii_case(" please") =>
+        {
+            trimmed[..at].trim_end_matches(|c: char| !c.is_alphanumeric())
+        }
+        _ => trimmed,
+    };
+    for end in ENDS {
+        if let Some(at) = trimmed.len().checked_sub(end.len()) {
+            if trimmed.is_char_boundary(at) && trimmed[at..].eq_ignore_ascii_case(end) {
+                return trimmed[..at].trim_end().to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+/// Lowercase words with single spaces and no closing punctuation.
+fn normal(text: &str) -> String {
+    let lower = text.to_lowercase().replace('’', "'");
+    lower
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | '.' | '!' | '?' | ':' | ';' | '"'))
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn strip_start<'a>(text: &'a str, starts: &[&str]) -> &'a str {
+    starts
+        .iter()
+        .find_map(|start| text.strip_prefix(start))
+        .unwrap_or(text)
+}
+
+/// Requests about the canvas itself.
+fn command(text: &str, on_canvas: bool) -> Option<Ask> {
+    let own = [" the canvas", " my canvas", " canvas", " on the canvas"];
+    let bare = own
+        .iter()
+        .find_map(|end| text.strip_suffix(end))
+        .unwrap_or(text)
+        .trim();
+    let named = bare != text || text == "canvas";
+    if named {
+        match bare {
+            "open" | "open up" | "show" | "show me" | "bring up" | "start" | "canvas" | "go to" => {
+                return Some(Ask::Open)
+            }
+            "close" | "hide" | "put away" | "shut" => return Some(Ask::Close),
+            _ => {}
+        }
+    }
+    let ask = match bare {
+        "tidy" | "tidy up" | "clean up" | "straighten" | "straighten up" | "arrange"
+        | "arrange the sheets" | "tidy the sheets" | "tidy up the sheets" | "organize"
+        | "line up the sheets" => Ask::Tidy,
+        "undo" | "undo that" | "undo the look" | "change it back" | "go back" => Ask::Undo,
+        "reset the look" | "reset look" | "reset the look of" | "normal look" | "usual look"
+        | "default look" => Ask::ResetLook,
+        "bring it back"
+        | "bring back the sheet"
+        | "bring back the last sheet"
+        | "bring that back"
+        | "reopen the last sheet"
+        | "bring back the last sheet on" => Ask::BringBack,
+        "close this sheet" | "close the sheet" | "close this" | "close that sheet" => {
+            Ask::CloseSheet
+        }
+        "roll up this sheet" | "roll it up" | "roll this up" | "roll up the sheet"
+        | "roll up this" => Ask::RollUp,
+        "roll up everything"
+        | "roll up all sheets"
+        | "roll up all the sheets"
+        | "roll them up"
+        | "roll everything up"
+        | "roll up all" => Ask::RollUpAll,
+        _ => return None,
+    };
+    (named || on_canvas).then_some(ask)
+}
+
+/// What to put on the canvas, when it is something kept on this computer.
+fn put(text: &str) -> Option<Ask> {
+    let what = strip_start(
+        text,
+        &[
+            "put up ",
+            "put ",
+            "show me ",
+            "show ",
+            "add ",
+            "give me ",
+            "open ",
+            "start ",
+            "make ",
+            "pin ",
+            "bring up ",
+            "i want ",
+            "i need ",
+        ],
+    )
+    .trim();
+    let started = what != text;
+    if started
+        && matches!(
+            what,
+            "that"
+                | "this"
+                | "it"
+                | "your answer"
+                | "your last answer"
+                | "the last answer"
+                | "that answer"
+        )
+    {
+        return Some(Ask::Last);
+    }
+    let what = strip_start(what, &["a sheet with ", "a sheet of ", "a sheet about "]);
+    for (names, make) in [
+        (
+            [
+                "a list",
+                "a new list",
+                "a to-do list",
+                "a todo list",
+                "a checklist",
+            ]
+            .as_slice(),
+            Ask::List as fn(String) -> Ask,
+        ),
+        (
+            [
+                "a note",
+                "a new note",
+                "notes",
+                "some notes",
+                "a notepad",
+                "my notes",
+            ]
+            .as_slice(),
+            Ask::Notes,
+        ),
+    ] {
+        for name in names {
+            let plain = what == *name || what == name.trim_start_matches("a ");
+            let titled = [" called ", " named ", " for ", " titled "]
+                .iter()
+                .find_map(|by| what.strip_prefix(&format!("{name}{by}")));
+            if plain {
+                let title = if name.contains("list") {
+                    "List"
+                } else {
+                    "Notes"
+                };
+                return Some(make(title.to_string()));
+            }
+            // "a list for the trip" names one; "a list of cheeses" is for
+            // the brain to write.
+            if let Some(title) = titled {
+                return Some(make(capital(&cut(title, 60))));
+            }
+        }
+    }
+    let mut topics = Vec::new();
+    for part in what.split(" and ").flat_map(|part| part.split(" with ")) {
+        let part = strip_start(part.trim(), &["my ", "the ", "this ", "your ", "today's "]);
+        let topic = match part {
+            "computer"
+            | "computer's load"
+            | "system"
+            | "system load"
+            | "load"
+            | "cpu"
+            | "memory"
+            | "processor"
+            | "cpu use"
+            | "memory use"
+            | "how busy this computer is" => Topic::Computer,
+            "day" | "calendar" | "schedule" | "agenda" | "meetings" | "appointments" | "events" => {
+                Topic::Day
+            }
+            "reminders" | "timers" | "alarms" => Topic::Reminders,
+            "watches" => Topic::Watches,
+            "activity" | "activity log" | "what you did" | "what you did today" => Topic::Activity,
+            _ => return None,
+        };
+        if !topics.contains(&topic) {
+            topics.push(topic);
+        }
+    }
+    (!topics.is_empty()).then_some(Ask::Show(topics))
+}
+
+fn capital(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => String::new(),
+    }
+}
+
+/// A title for what was asked: the request without its opening words.
+fn title_of(request: &str) -> String {
+    let mut rest = request.trim();
+    loop {
+        let lower = rest.to_ascii_lowercase();
+        let Some(start) = [
+            "please ",
+            "can you ",
+            "could you ",
+            "put up ",
+            "put ",
+            "show me ",
+            "show ",
+            "give me ",
+            "write me ",
+            "write ",
+            "make me ",
+            "make ",
+            "create ",
+            "draw up ",
+            "a ",
+            "an ",
+            "the ",
+            "compare ",
+        ]
+        .into_iter()
+        .find(|start| lower.starts_with(start)) else {
+            break;
+        };
+        // "Compare" says what the sheet is.
+        if start == "compare " {
+            break;
+        }
+        rest = rest[start.len()..].trim_start();
+    }
+    capital(&cut(if rest.is_empty() { request } else { rest }, 60))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(text: &str) -> Option<Ask> {
+        understand(text, Place::default())
+    }
+
+    fn bar(text: &str) -> Option<Ask> {
+        let place = Place {
+            on_canvas: true,
+            trying: false,
+        };
+        understand(text, place)
+    }
+
+    #[test]
+    fn the_canvas_is_opened_and_kept_in_order_by_name() {
+        for text in [
+            "Open the canvas.",
+            "canvas",
+            "please show me the canvas",
+            "Show my canvas!",
+        ] {
+            assert_eq!(chat(text), Some(Ask::Open), "{text}");
+        }
+        assert_eq!(chat("close the canvas"), Some(Ask::Close));
+        assert_eq!(chat("tidy up the canvas"), Some(Ask::Tidy));
+        assert_eq!(chat("tidy up"), None);
+        assert_eq!(bar("tidy up"), Some(Ask::Tidy));
+        assert_eq!(bar("roll it up"), Some(Ask::RollUp));
+    }
+
+    #[test]
+    fn what_this_computer_knows_needs_no_brain() {
+        assert_eq!(
+            chat("put my day on the canvas"),
+            Some(Ask::Show(vec![Topic::Day]))
+        );
+        assert_eq!(
+            chat("Show me my calendar and the reminders on the canvas, please"),
+            Some(Ask::Show(vec![Topic::Day, Topic::Reminders]))
+        );
+        assert_eq!(
+            bar("show cpu and memory"),
+            Some(Ask::Show(vec![Topic::Computer]))
+        );
+        assert_eq!(
+            chat("start a list called groceries on the canvas"),
+            Some(Ask::List("Groceries".into()))
+        );
+        assert_eq!(bar("a note"), Some(Ask::Notes("Notes".into())));
+        assert_eq!(chat("put that on the canvas"), Some(Ask::Last));
+    }
+
+    #[test]
+    fn other_requests_go_to_the_brain_with_a_title() {
+        assert_eq!(
+            chat("Plan the 2.0 release on the canvas."),
+            Some(Ask::Write {
+                request: "Plan the 2.0 release".into(),
+                title: "Plan the 2.0 release".into(),
+            })
+        );
+        match chat("show me a table of EU capitals on the canvas please") {
+            Some(Ask::Write { title, request }) => {
+                assert_eq!(title, "Table of EU capitals");
+                assert_eq!(request, "show me a table of EU capitals");
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(
+            chat("write a list of cheeses on the canvas"),
+            Some(Ask::Write { .. })
+        ));
+    }
+
+    #[test]
+    fn ordinary_messages_are_left_alone() {
+        for text in [
+            "what is a canvas tent made of?",
+            "how do I stretch a canvas",
+            "make it darker",
+            "show my day",
+            "keep it",
+            "",
+        ] {
+            assert_eq!(chat(text), None, "{text}");
+        }
+        for text in ["why is the sky blue?", "summarize the news"] {
+            assert_eq!(bar(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn looks_are_asked_for_kept_and_undone() {
+        assert!(matches!(chat("make the canvas darker"), Some(Ask::Look(_))));
+        assert!(matches!(bar("bigger text"), Some(Ask::Look(_))));
+        assert_eq!(bar("hide the warnings"), Some(Ask::MustStay));
+        let trying = Place {
+            on_canvas: false,
+            trying: true,
+        };
+        assert_eq!(understand("Keep it.", trying), Some(Ask::Keep));
+        assert_eq!(understand("no", trying), Some(Ask::Undo));
+        assert_eq!(understand("what time is it", trying), None);
+        assert_eq!(bar("undo"), Some(Ask::Undo));
+        assert_eq!(chat("reset the look of the canvas"), Some(Ask::ResetLook));
+    }
+}

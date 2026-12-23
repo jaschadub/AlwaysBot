@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AlwaysBot canvas</title>
+    <link rel="stylesheet" href="canvas.css" />
+  </head>
+  <body>
+    <main id="desk" aria-label="Sheets">
+      <section id="empty" hidden>
+        <h1>Nothing on the canvas yet</h1>
+        <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
+        <div id="starters"></div>
+        <p class="hint">Or say what you want below, such as “compare three tents for rainy weather on the canvas”.</p>
+      </section>
+    </main>
+
+    <div id="trial" role="status" hidden>
+      <span id="trial-words"></span>
+      <button id="keep" type="button" class="main">Keep it</button>
+      <button id="undo" type="button">Change back</button>
+      <span id="trial-left" aria-hidden="true"></span>
+    </div>
+
+    <section id="look" aria-label="Look" hidden></section>
+
+    <div id="strip" role="toolbar" aria-label="Rolled up sheets"></div>
+
+    <footer id="ledge">
+      <iframe id="stage" src="stage.html" title="The bot" tabindex="-1"></iframe>
+      <div id="says" role="status" hidden>
+        <div id="says-text"></div>
+      </div>
+      <form id="talk-bar">
+        <span id="about" hidden><span id="about-title"></span><button id="about-off" type="button" aria-label="Not about this sheet">✕</button></span>
+        <input id="words" type="text" autocomplete="off" placeholder="Say what you want here" aria-label="Say what you want" />
+        <button id="stop" type="button" hidden>Stop</button>
+        <button id="go" type="submit" class="main" aria-label="Send">↵</button>
+      </form>
+      <div id="tools">
+        <button id="add" type="button" aria-haspopup="menu" aria-expanded="false">Put up…</button>
+        <button id="tidy" type="button">Tidy</button>
+        <button id="look-open" type="button" aria-expanded="false">Look</button>
+      </div>
+      <div id="menu" role="menu" hidden></div>
+    </footer>
+
+    <div id="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-question" hidden>
+      <div class="card">
+        <p id="ask-question">Open this link in your default browser?</p>
+        <p id="ask-url"></p>
+        <button id="ask-yes" type="button" class="main">Open</button>
+        <button id="ask-no" type="button">Cancel</button>
+      </div>
+    </div>
+
+    <script src="theme.js"></script>
+    <script src="codecolor.js"></script>
+    <script src="markdown.js"></script>
+    <script src="canvas-parts.js"></script>
+    <script src="canvas.js"></script>
+  </body>
+</html>

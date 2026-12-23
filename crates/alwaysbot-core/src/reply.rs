@@ -83,6 +83,9 @@ pub struct ReplyParser {
     /// The sheet was opened before the reply began, and tags such as a
     /// mood at its very start are still being taken off.
     leading: bool,
+    /// The sheet was opened before the reply began, and the brain may
+    /// still write a `[sheet: …]` tag of its own, which is taken out.
+    stray: bool,
     /// The rest of the reply is shown, not spoken (after `[sources]` or a
     /// "Sources:" line).
     quiet: bool,
@@ -145,6 +148,7 @@ impl ReplyParser {
         self.sheets = true;
         self.on_sheet = Some(0);
         self.leading = true;
+        self.stray = true;
         ReplyEvent::Sheet(title.chars().take(MAX_SHEET_TITLE).collect())
     }
 
@@ -172,6 +176,39 @@ impl ReplyParser {
         }
     }
 
+    /// What of `text` can go on the sheet now, without a `[sheet: …]` tag
+    /// for the sheet that is already open. A tag that is not whole yet
+    /// waits in `pending`.
+    fn without_stray(&mut self, text: &str) -> String {
+        if !self.stray {
+            return text.to_string();
+        }
+        let text = std::mem::take(&mut self.pending) + text;
+        for (at, _) in text.match_indices('[') {
+            let tag = &text[at..];
+            let start = tag.get(..tag.len().min(7)).unwrap_or_default();
+            if start.is_empty() || !"[sheet:"[..start.len()].eq_ignore_ascii_case(start) {
+                continue;
+            }
+            match tag.find(']') {
+                Some(end) if end <= MAX_TAG_LEN => {
+                    self.stray = false;
+                    let before = text[..at].trim_end();
+                    let after = tag[end + 1..].trim_start();
+                    let first = before.is_empty() && self.on_sheet == Some(0);
+                    let gap = if first { "" } else { "\n\n" };
+                    return format!("{before}{gap}{after}");
+                }
+                None if tag.len() <= MAX_TAG_LEN => {
+                    self.pending = tag.to_string();
+                    return text[..at].to_string();
+                }
+                _ => {}
+            }
+        }
+        text
+    }
+
     /// Passes streamed text on to the open Info Sheet, up to its limit.
     fn feed_sheet(&mut self, text: &str, out: &mut Vec<ReplyEvent>) {
         let Some(written) = self.on_sheet.as_mut() else {
@@ -196,12 +233,14 @@ impl ReplyParser {
             }
             self.leading = false;
             let text = std::mem::take(&mut self.pending);
+            let text = self.without_stray(&text);
             self.feed_sheet(&text, &mut out);
             return out;
         }
         if self.on_sheet.is_some() {
             // Everything after the sheet's tag belongs to the sheet, as it is.
-            self.feed_sheet(chunk, &mut out);
+            let text = self.without_stray(chunk);
+            self.feed_sheet(&text, &mut out);
             return out;
         }
         self.pending.push_str(chunk);
@@ -1089,6 +1128,37 @@ mod tests {
         );
         assert_eq!(speakable("---"), None);
         assert_eq!(speakable("***"), None);
+    }
+
+    #[test]
+    fn a_tag_for_a_sheet_that_is_open_is_taken_out() {
+        let read = |chunks: &[&str]| {
+            let mut p = ReplyParser::with_sheet(true);
+            p.open_sheet("Tents");
+            let mut events: Vec<_> = chunks.iter().flat_map(|c| p.push(c)).collect();
+            events.extend(p.finish());
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    ReplyEvent::SheetText(t) => Some(t.as_str()),
+                    _ => None,
+                })
+                .collect::<String>()
+        };
+        assert_eq!(
+            read(&[
+                "[happy] Three good ones. [sh",
+                "eet: Ten",
+                "ts] All ",
+                "[dry](x)."
+            ]),
+            "Three good ones. \n\nAll [dry](x)."
+        );
+        assert_eq!(read(&["[sheet: Tents] All dry."]), "All dry.");
+        assert_eq!(
+            read(&["- [ ] Pack [", "x] and [sh"]),
+            "- [ ] Pack [x] and [sh"
+        );
     }
 
     #[test]

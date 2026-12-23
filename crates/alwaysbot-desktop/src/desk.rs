@@ -74,7 +74,7 @@ pub struct Sighting {
 }
 
 /// Our own windows that are ordinary windows: the Info Sheet, settings,
-/// the welcome window (or Change who answers) and the activity window. They cover what is below
+/// the welcome window (or Change who answers), the activity window and the canvas. They cover what is below
 /// them and the pet may stand on their tops, as on anyone else's. Our
 /// other windows, the pet's own and the face, float over everything and
 /// are never part of the scene.
@@ -84,6 +84,7 @@ const SOLID_TITLES: &[&str] = &[
     "Welcome to AlwaysBot",
     "Change who answers",
     "What AlwaysBot did and knows",
+    "AlwaysBot canvas",
 ];
 
 /// Whether a window is left out of the scene: one of ours that is not an
@@ -1235,6 +1236,7 @@ mod tests {
             include_str!("sheet.rs"),
             include_str!("main.rs"),
             include_str!("trust.rs"),
+            include_str!("canvas.rs"),
         ]
         .concat();
         for title in SOLID_TITLES {

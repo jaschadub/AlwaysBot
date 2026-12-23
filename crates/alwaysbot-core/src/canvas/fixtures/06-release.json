@@ -1,0 +1,119 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "s_release",
+    "catalogId": "https://alwaysbot.org/schemas/canvas/v1/catalog.json",
+    "sendDataModel": false,
+    "components": [
+      {
+        "id": "root",
+        "component": "InfoSheet",
+        "title": "Release review",
+        "children": [
+          "body",
+          "info",
+          "channel"
+        ]
+      },
+      {
+        "id": "body",
+        "component": "Stack",
+        "children": [
+          "steps",
+          "builds"
+        ]
+      },
+      {
+        "id": "steps",
+        "component": "Checklist",
+        "label": "Sign-off steps",
+        "data": {
+          "@path": "/slots/steps"
+        }
+      },
+      {
+        "id": "builds",
+        "component": "Table",
+        "label": "Test results",
+        "data": {
+          "@path": "/slots/builds"
+        }
+      },
+      {
+        "id": "info",
+        "component": "Rows",
+        "label": "Release details",
+        "data": {
+          "@path": "/slots/info"
+        }
+      },
+      {
+        "id": "channel",
+        "component": "Choice",
+        "label": "Filter channel",
+        "data": {
+          "@path": "/slots/channel"
+        }
+      }
+    ],
+    "dataModel": {
+      "slots": {
+        "steps": {
+          "kind": "Checklist",
+          "items": [
+            {
+              "key": "changelog",
+              "label": "Check release notes",
+              "done": true
+            },
+            {
+              "key": "rollback",
+              "label": "Review rollback plan",
+              "done": false
+            }
+          ]
+        },
+        "builds": {
+          "kind": "Table",
+          "columns": [
+            "Target",
+            "Tests"
+          ],
+          "rows": [
+            [
+              "Linux",
+              "Passed"
+            ],
+            [
+              "macOS",
+              "Pending"
+            ]
+          ]
+        },
+        "info": {
+          "kind": "Rows",
+          "items": [
+            {
+              "label": "Owner",
+              "value": "Scribe"
+            }
+          ]
+        },
+        "channel": {
+          "kind": "Choice",
+          "items": [
+            {
+              "key": "beta",
+              "label": "Beta"
+            },
+            {
+              "key": "stable",
+              "label": "Stable"
+            }
+          ],
+          "selected": "beta"
+        }
+      }
+    }
+  }
+}
