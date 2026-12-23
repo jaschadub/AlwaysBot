@@ -30,7 +30,7 @@ pub struct TurnOutcome {
     /// Every mood, sentence, fact and trick, in order.
     pub events: Vec<ReplyEvent>,
     /// The brain that answered and where it runs; `None` when the bot
-    /// answered by itself (a chat command or an easter egg).
+    /// answered by itself (a chat command, the time or an easter egg).
     pub origin: Option<Origin>,
 }
 
@@ -269,12 +269,18 @@ pub async fn take_turn_full(
         .easter_eggs
         .then(|| local_reply(user_text, &eggs))
         .flatten();
-    let weather = if !private
-        && !extras.only_this_brain
+    // Just the user's own words, with nothing handed over beside them.
+    let plain = !extras.only_this_brain
         && user_text == stored_as
         && extras.images.is_empty()
-        && sheet.is_none()
-    {
+        && sheet.is_none();
+    // The time and the date come straight from the clock: a model can have
+    // both in front of it and still say it cannot see them.
+    let told = plain
+        .then(|| clock::asked(user_text, &config.bot.name))
+        .flatten()
+        .map(|ask| clock::answer(ask, &now, hours::for_config(config)));
+    let weather = if plain && !private && told.is_none() {
         weather::answer(config, memory, session, user_text).await?
     } else {
         None
@@ -284,7 +290,7 @@ pub async fn take_turn_full(
         let event = ReplyEvent::Sentence(text);
         on_event(&event);
         events.push(event);
-    } else if let Some(reply) = egg {
+    } else if let Some(reply) = told.or(egg) {
         // The bot answers this one itself; no brain is asked.
         for event in parser.push(&reply) {
             on_event(&event);
@@ -1414,13 +1420,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_time_is_answered_from_the_clock_whatever_the_brain() {
+        // No scripted reply: asking the brain would fail.
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        // Earlier refusals and a lesson must not matter.
+        memory
+            .add_turn("s1", Role::User, "what time is it?")
+            .unwrap();
+        memory
+            .add_turn("s1", Role::Bot, "I cannot see the live clock right now.")
+            .unwrap();
+        let mut config = Config::default();
+        config.bot.easter_eggs = false;
+        let turn = take_turn(&brain, &memory, &config, "s1", "what time is it?", |_| {})
+            .await
+            .unwrap();
+        assert!(brain.seen.lock().unwrap().is_empty());
+        assert!(turn.origin.is_none());
+        assert!(turn
+            .events
+            .iter()
+            .any(|e| matches!(e, ReplyEvent::Sentence(s) if s.starts_with("It's "))));
+        assert!(turn.events.iter().any(|e| matches!(e, ReplyEvent::Card(_))));
+        let kept = memory.recent_turns(5).unwrap();
+        assert!(kept.last().unwrap().text.contains("It's "));
+    }
+
+    #[tokio::test]
     async fn every_turn_carries_the_current_time_next_to_the_message() {
         let brain = Scripted::new(&["[happy] It is 20:05."]);
         let memory = Memory::in_memory().unwrap();
         let config = Config::default();
-        take_turn(&brain, &memory, &config, "s1", "what time is it?", |_| {})
-            .await
-            .unwrap();
+        take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "how late is it getting?",
+            |_| {},
+        )
+        .await
+        .unwrap();
         take_turn(&brain, &memory, &config, "s1", "and now?", |_| {})
             .await
             .unwrap();
@@ -1435,7 +1476,9 @@ mod tests {
         // ... and so is the earlier question, while the bot's old answer is
         // left as it was, so the brain can tell that it is stale.
         assert!(second.history[0].text.starts_with("(sent "));
-        assert!(second.history[0].text.ends_with(") what time is it?"));
+        assert!(second.history[0]
+            .text
+            .ends_with(") how late is it getting?"));
         assert_eq!(second.history[1].text, "It is 20:05.");
         assert!(second.full().contains("out of date now"));
         // Memory keeps the words as they were said.

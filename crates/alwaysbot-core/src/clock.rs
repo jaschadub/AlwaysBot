@@ -45,6 +45,135 @@ fn looks_like_a_zone(zone: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '+'))
 }
 
+/// What was asked about the present moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ask {
+    Time,
+    /// The date or the day of the week.
+    Date,
+}
+
+/// Whether `text` asks for the time or the date here and now, and nothing
+/// else. The time in another place, or on another day, is for the brain.
+pub fn asked(text: &str, bot_name: &str) -> Option<Ask> {
+    const LEAD: [&str; 14] = [
+        "hey",
+        "hi",
+        "ok",
+        "okay",
+        "so",
+        "and",
+        "sorry",
+        "please",
+        "can you tell me",
+        "could you tell me",
+        "can you please tell me",
+        "do you know",
+        "tell me",
+        "quick question",
+    ];
+    const TAIL: [&str; 9] = [
+        "please",
+        "now",
+        "right now",
+        "right",
+        "currently",
+        "at the moment",
+        "today",
+        "here",
+        "again",
+    ];
+    let said = crate::eggs::normalise(text, bot_name);
+    let name = crate::eggs::normalise(bot_name, "");
+    let mut said = said.as_str();
+    // Words around the question, in any order and number.
+    loop {
+        let lead = LEAD
+            .iter()
+            .find_map(|lead| said.strip_prefix(lead)?.strip_prefix(' '));
+        let tail = TAIL
+            .iter()
+            .copied()
+            .chain([name.as_str()])
+            .filter(|tail| !tail.is_empty())
+            .find_map(|tail| said.strip_suffix(tail)?.strip_suffix(' '));
+        match lead.or(tail) {
+            Some(rest) => said = rest,
+            None => break,
+        }
+    }
+    match said {
+        "what time is it"
+        | "what time it is"
+        | "what time"
+        | "what is the time"
+        | "what s the time"
+        | "whats the time"
+        | "what the time is"
+        | "the time"
+        | "what is the current time"
+        | "what s the current time"
+        | "whats the current time"
+        | "current time"
+        | "the current time"
+        | "do you have the time"
+        | "have you got the time"
+        | "time"
+        | "time check" => Some(Ask::Time),
+        "what day is it"
+        | "what day it is"
+        | "what day is"
+        | "what date is it"
+        | "what date it is"
+        | "what date is"
+        | "what is the date"
+        | "what s the date"
+        | "whats the date"
+        | "what the date is"
+        | "the date"
+        | "what is the current date"
+        | "what s the current date"
+        | "whats the current date"
+        | "current date"
+        | "the current date"
+        | "what is today s date"
+        | "what s today s date"
+        | "whats today s date"
+        | "whats todays date"
+        | "what is todays date"
+        | "what s todays date"
+        | "today s date"
+        | "todays date"
+        | "what day of the week is it"
+        | "what is the day"
+        | "what s the day" => Some(Ask::Date),
+        _ => None,
+    }
+}
+
+/// The bot's own answer to [`asked`], from the clock itself: as short as it
+/// can be said, with the same on a card.
+pub fn answer<Tz: TimeZone>(ask: Ask, now: &DateTime<Tz>, hours: Hours) -> String
+where
+    Tz::Offset: Display,
+{
+    match ask {
+        Ask::Time => {
+            let time = hours.time(now);
+            format!(
+                "[neutral] [card: clock | {time} | {}] It's {time}.",
+                now.format("%A, %B %-d")
+            )
+        }
+        Ask::Date => format!(
+            "[neutral] [card: calendar | {} | {}] It's {}.",
+            now.format("%b %-d"),
+            now.format("%A, %Y"),
+            now.format("%A, %B %-d")
+        ),
+    }
+}
+
 /// One line that tells the bot the day, date, time and time zone, with the
 /// time written the user's way (`hours`) and how to write times.
 pub fn now_note<Tz: TimeZone>(now: &DateTime<Tz>, zone: Option<&str>, hours: Hours) -> String
@@ -54,7 +183,8 @@ where
     let zone = zone.map(|zone| format!(", {zone}")).unwrap_or_default();
     format!(
         "It is {}, {} (UTC{}{zone}). Go by this for anything about the time or the date; \
-         it is the user's clock. Any time said earlier in the conversation or in \
+         it is the user's clock, read just now, so never say that you cannot see \
+         or check the time. Any time said earlier in the conversation or in \
          your memory is out of date now, so never repeat one. Each of the user's \
          messages starts with when it was sent, like (sent {}); do not write that \
          yourself. {}",
@@ -118,6 +248,60 @@ mod tests {
         );
         assert!(note.contains("like (sent 12:00 AM)"), "{note}");
         assert!(note.contains("12-hour clock"), "{note}");
+    }
+
+    #[test]
+    fn knows_when_the_time_or_the_date_is_asked_for() {
+        for said in [
+            "what time is it?",
+            "What time is it right now?",
+            "Hey Pixel, what's the time, please?",
+            "what\u{2019}s the time",
+            "Can you tell me what time it is, Pixel?",
+            "so what time is it now",
+            "Time?",
+        ] {
+            assert_eq!(asked(said, "Pixel"), Some(Ask::Time), "{said}");
+        }
+        for said in [
+            "what day is it today?",
+            "What's today's date?",
+            "what is the date",
+            "Pixel, what day of the week is it?",
+        ] {
+            assert_eq!(asked(said, "Pixel"), Some(Ask::Date), "{said}");
+        }
+        // These need more than the clock.
+        for said in [
+            "",
+            "Pixel",
+            "now",
+            "what time is it in Tokyo?",
+            "what time is it there?",
+            "what time is my meeting?",
+            "what time is it and what's the weather?",
+            "what day is it tomorrow?",
+            "what day is Christmas?",
+            "it is time",
+            "do you know",
+        ] {
+            assert_eq!(asked(said, "Pixel"), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn answers_from_the_clock_the_users_way() {
+        let west = FixedOffset::west_opt(8 * 3600).unwrap();
+        let now = west.with_ymd_and_hms(2026, 12, 22, 14, 5, 0).unwrap();
+        assert_eq!(
+            answer(Ask::Time, &now, Hours::Twelve),
+            "[neutral] [card: clock | 2:05 PM | Tuesday, December 22] It's 2:05 PM."
+        );
+        assert!(answer(Ask::Time, &now, Hours::TwentyFour).ends_with("It's 14:05."));
+        assert_eq!(
+            answer(Ask::Date, &now, Hours::Twelve),
+            "[neutral] [card: calendar | Dec 22 | Tuesday, 2026] It's Tuesday, December 22."
+        );
     }
 
     #[test]

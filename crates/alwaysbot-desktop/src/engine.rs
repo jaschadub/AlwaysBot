@@ -5646,7 +5646,7 @@ mod tests {
         let mut bench = bench();
         bench.config.bot.follow_up = false;
         bench.config.voice.silence_seconds = 0.2;
-        let (link, microphone, synth) = link(&bench, " what time is it ", Duration::ZERO);
+        let (link, microphone, synth) = link(&bench, " how far is the moon ", Duration::ZERO);
         let brain = Scripted(&["[happy] Answer. "]);
         let video = Media {
             music: false,
@@ -6209,7 +6209,7 @@ mod tests {
         let synth = RecordingSynth::default();
         let (mut link, microphone) = VoiceLink::from_parts(
             Box::new(alwaysbot_audio::NoWake),
-            Box::new(FixedTranscriber("what time is it")),
+            Box::new(FixedTranscriber("how far is the moon")),
             Box::new(synth.clone()),
             Box::new(PausingPlayer(Duration::ZERO)),
             &bench.config,
@@ -6236,7 +6236,7 @@ mod tests {
         assert_eq!(
             chat[0],
             ChatEvent::You {
-                text: "what time is it".to_string()
+                text: "how far is the moon".to_string()
             }
         );
         assert!(chat.contains(&ChatEvent::Bot {

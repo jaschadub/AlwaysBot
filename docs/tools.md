@@ -1,7 +1,8 @@
 # Time, weather and web APIs
 
 **Time and date** go with every request, from your computer's clock, for
-every brain. Set "Where you are" in Settings (`location` under `[bot]`) and
+every brain. Asked just for the time or the date, the bot reads the clock and
+answers by itself, without the brain. Set "Where you are" in Settings (`location` under `[bot]`) and
 the bot also knows your place, so "what's the weather?" needs no city. The
 location goes to whichever model answers; leave it empty if you prefer.
 Answers come in your [measurement units](configuration.md#measurement-units),
