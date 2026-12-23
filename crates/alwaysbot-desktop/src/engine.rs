@@ -412,6 +412,14 @@ struct Asking {
 
 type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
 
+/// How old the bot's last reply may be to count as what a follow-up
+/// answers.
+const LAST_REPLY_MINUTES: i64 = 10;
+
+/// How long the follow-up window stays shut after the user said the bot
+/// answered talk that was not for it.
+const FOLLOW_UP_PAUSE: Duration = Duration::from_secs(15 * 60);
+
 /// How long a loaded model is taken to stay loaded: Ollama unloads one
 /// after five idle minutes unless told otherwise.
 const CHECKER_WARM_AGAIN: Duration = Duration::from_secs(4 * 60);
@@ -440,11 +448,14 @@ impl FollowUpCheck {
         memory: &Memory,
         before: Option<&str>,
     ) -> Self {
+        // Only a reply from just now: one from yesterday is no reason to
+        // take what is said in the room for a follow-up.
+        let since = chrono::Utc::now() - chrono::Duration::minutes(LAST_REPLY_MINUTES);
         let last_reply = memory.recent_turns(1).ok().and_then(|turns| {
             turns
                 .into_iter()
                 .rev()
-                .find(|turn| turn.role == alwaysbot_core::memory::Role::Bot)
+                .find(|turn| turn.role == alwaysbot_core::memory::Role::Bot && turn.at >= since)
                 .map(|turn| turn.text)
         });
         Self {
@@ -2108,7 +2119,7 @@ pub async fn run(
     let follow_up_checker = config
         .voice
         .check_follow_up
-        .then(|| alwaysbot_brain::addressed::Checker::for_config(&config.brain))
+        .then(|| alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont()))
         .flatten();
     let mut checker_warmed: Option<std::time::Instant> = None;
     let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
@@ -2830,7 +2841,7 @@ pub async fn run(
                                 said_so_far.as_deref(),
                             )
                         });
-                        if link.asked() {
+                        {
                             // Load the model while the reply is worked out
                             // and said, so the follow-up check is quick.
                             if let Some(checker) = follow_up_checker.as_ref() {
@@ -2960,6 +2971,17 @@ pub async fn run(
                         let text = text.trim().to_string();
                         // Said in the second language: the brain hears so.
                         let heard_in = link.heard_language();
+                        if holding.is_none() && alwaysbot_core::addressed::told_off(&text) {
+                            // It answered talk with someone else: a word of
+                            // sorry, and only its name for a while.
+                            link.pause_follow_up(FOLLOW_UP_PAUSE);
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let sorry = ReplyEvent::Sentence(
+                                "Sorry, I'll wait for my name.".to_string(),
+                            );
+                            local_reply(&name, &mut presence, &mut voice, &[sorry], &mut emit);
+                            continue;
+                        }
                         if holding.is_none()
                             && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
                         {
@@ -5457,6 +5479,21 @@ mod tests {
     }
 
     async fn ask_then_say_waiting(then: &'static str, check: bool, wait: Duration) -> Vec<String> {
+        ask_then_say_events(then, check, wait)
+            .await
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::You { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn ask_then_say_events(
+        then: &'static str,
+        check: bool,
+        wait: Duration,
+    ) -> Vec<ChatEvent> {
         let mut bench = bench();
         bench.config.voice.silence_seconds = 0.2;
         bench.config.voice.check_follow_up = check;
@@ -5496,12 +5533,27 @@ mod tests {
         })
         .await;
         chat(&updates)
-            .into_iter()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn being_told_it_was_not_meant_gets_a_word_of_sorry_not_an_argument() {
+        let chat =
+            ask_then_say_events("I was not talking to you", true, Duration::from_millis(800)).await;
+        let said: Vec<&str> = chat
+            .iter()
             .filter_map(|event| match event {
-                ChatEvent::You { text } => Some(text),
+                ChatEvent::Bot { text } => Some(text.as_str()),
                 _ => None,
             })
-            .collect()
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Sunny tomorrow in Lisbon, about 18 degrees.",
+                "Sorry, I'll wait for my name."
+            ],
+            "{chat:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

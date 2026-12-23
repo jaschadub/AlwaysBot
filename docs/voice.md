@@ -104,8 +104,9 @@ Set the length with "Listen for an answer" in Settings
 ### Talk that isn't for the bot
 
 The window hears whatever is said in the room, so the bot checks that what
-it heard there (or heard when someone talked over it) was said to it
-before answering ("Only answer what is said to it" in Settings,
+it heard there (or heard when someone talked over it, or after a wake word
+whose name check took too long to confirm) was said to it before
+answering ("Only answer what is said to it" in Settings,
 `check_follow_up` under `[voice]`, on by default). Talk that isn't for it
 is dropped silently and the bot goes back to waiting for its name.
 
@@ -115,17 +116,22 @@ is dropped silently and the bot goes back to waiting for its name.
 - **Decided at once:** its name at the start or end ("Nova, and
   Saturday?"), a word for it ("stop", "thanks", "say that again"), or a
   short answer when it just asked you something.
-- **Decided by a model:** everything else goes to the model in
-  `[brain.direct]` (`gemma4:e4b` by default), with only the bot's last
-  answer and the heard line, and only when that model runs on this computer
+- **Decided by a model:** everything else goes to a local model: with
+  Symbiont as the brain, the model Symbiont answers with (already loaded),
+  else the one in `[brain.direct]` (`gemma4:e4b` by default). It gets only
+  the bot's answer from the last ten minutes, if any, and the heard line, and only when that model runs on this computer
   or your own server. Whatever brain answers you, overheard talk never
   goes to the cloud to find out. With `gemma4:e4b` on four CPU cores and
   no GPU this adds about 2 seconds to such a follow-up; a GPU answers in a
   fraction of that. The model is loaded while the bot answers your first
   question, so the check does not wait for it.
 - **Without such a model**, or when it takes over 3 seconds, simple rules
-  decide: a line counts as for the bot when it asks it for something
-  ("can you…", "what about…") or picks up a word from its last answer.
+  decide, and they only let through a line that asks the bot for
+  something ("can you…", "what about…"). `alwaysbot doctor` says which
+  model does the check, or that only the rules do.
+
+Tell it "I wasn't talking to you" and it says sorry in a word, asks no
+brain, and listens only for its name for the next 15 minutes.
 
 The wake word always works, so when the bot drops something you meant
 for it, say its name. `ALWAYSBOT_VOICE_DEBUG=1` prints each check and why.

@@ -4,10 +4,13 @@
 //! line are sent, never facts, notes or history, and never to the cloud:
 //! talk overheard in the room stays at home.
 
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use alwaysbot_core::addressed;
-use alwaysbot_core::config::BrainConfig;
+use alwaysbot_core::config::{BrainConfig, BrainKind};
 use alwaysbot_core::reach::Reach;
 use serde_json::{json, Value};
 
@@ -28,6 +31,10 @@ pub struct Checker {
     url: String,
     model: String,
     api_key: Option<String>,
+    /// Another model to ask when this one is not there, and whether it
+    /// was needed: a model missing on the server is not asked again.
+    fallback: Option<Box<Checker>>,
+    use_fallback: Arc<AtomicBool>,
 }
 
 /// What a check found and how long it took.
@@ -48,16 +55,61 @@ impl Checker {
         if brain.local_reach() == Reach::Cloud || direct.model.trim().is_empty() {
             return None;
         }
-        Some(Self {
-            client: client_for(&direct.base_url),
-            url: format!("{}/chat/completions", direct.base_url.trim_end_matches('/')),
-            model: direct.model.clone(),
-            api_key: api_key(&direct.api_key_env),
-        })
+        Some(Self::at(
+            &direct.base_url,
+            &direct.model,
+            &direct.api_key_env,
+        ))
+    }
+
+    fn at(base_url: &str, model: &str, key_name: &str) -> Self {
+        Self {
+            client: client_for(base_url),
+            url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
+            model: model.to_string(),
+            api_key: api_key(key_name),
+            fallback: None,
+            use_fallback: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// The model to ask in this setup. With Symbiont as the brain, the
+    /// model Symbiont answers with comes first when it is at home: it is
+    /// the one already loaded, so the check neither waits for a second
+    /// model nor pushes the first out of memory. `[brain.direct]` stands
+    /// in when it is missing. Never a model in the cloud.
+    pub fn for_setup(brain: &BrainConfig, symbiont_dir: &Path) -> Option<Self> {
+        let direct = Self::for_config(brain);
+        if brain.kind != BrainKind::Symbiont {
+            return direct;
+        }
+        let runtime = alwaysbot_core::symbiont_env::runtime_model(symbiont_dir)
+            .filter(|m| !m.model.trim().is_empty() && Reach::of_url(&m.base_url) != Reach::Cloud);
+        let Some(runtime) = runtime else {
+            return direct;
+        };
+        let mut first = Self::at(&runtime.base_url, &runtime.model, runtime.provider.key);
+        if let Some(direct) = direct.filter(|d| d.model != first.model || d.url != first.url) {
+            first.fallback = Some(Box::new(direct));
+        }
+        Some(first)
+    }
+
+    /// The model that answers checks now.
+    fn active(&self) -> &Checker {
+        match &self.fallback {
+            Some(fallback) if self.use_fallback.load(Ordering::Relaxed) => fallback.active(),
+            _ => self,
+        }
     }
 
     pub fn model(&self) -> &str {
-        &self.model
+        &self.active().model
+    }
+
+    /// Where the model that answers checks is.
+    pub fn url(&self) -> &str {
+        &self.active().url
     }
 
     fn body(&self, system: &str, user: &str, plain: bool) -> Value {
@@ -117,15 +169,79 @@ impl Checker {
     ) -> Result<Option<bool>, String> {
         let (system, user) = addressed::question(bot_name, last_reply, heard);
         let timeout = Duration::from_secs_f32(CHECK_SECONDS);
-        let answer = self.answer(&system, &user, timeout).await?;
+        let answer = self.answer_or_fall_back(&system, &user, timeout).await?;
         Ok(addressed::read_answer(&answer))
     }
 
-    /// Loads the model, so the first check does not wait for it. Errors are
-    /// for the debug output only.
+    /// Asks the active model; when it is not there, switches to the
+    /// fallback for good and asks that in the time left.
+    async fn answer_or_fall_back(
+        &self,
+        system: &str,
+        user: &str,
+        timeout: Duration,
+    ) -> Result<String, String> {
+        let started = Instant::now();
+        let active = self.active();
+        match active.answer(system, user, timeout).await {
+            Err(e) if !std::ptr::eq(active, self) || self.fallback.is_none() => Err(e),
+            Err(e) => {
+                self.use_fallback.store(true, Ordering::Relaxed);
+                let left = timeout.saturating_sub(started.elapsed());
+                let fallback = self.active();
+                fallback
+                    .answer(system, user, left)
+                    .await
+                    .map_err(|e2| format!("{e}; then {}: {e2}", fallback.model))
+            }
+            ok => ok,
+        }
+    }
+
+    /// Whether the server lists this model: `Ok(true)` yes, `Ok(false)` it
+    /// answered without it, `Err` when it could not be asked.
+    async fn listed(&self) -> Result<bool, String> {
+        let base = self.url.trim_end_matches("/chat/completions");
+        let mut http = self
+            .client
+            .get(format!("{base}/models"))
+            .timeout(Duration::from_secs(5));
+        if let Some(key) = &self.api_key {
+            http = authorize(http, base, key);
+        }
+        let response = http.send().await.map_err(|e| e.to_string())?;
+        if !response.status().is_success() {
+            return Err(format!("{base}/models answered {}", response.status()));
+        }
+        let value: Value = response.json().await.map_err(|e| e.to_string())?;
+        let names = value["data"].as_array().cloned().unwrap_or_default();
+        Ok(names
+            .iter()
+            .filter_map(|m| m["id"].as_str())
+            .any(|id| id == self.model || id.strip_suffix(":latest") == Some(&self.model)))
+    }
+
+    /// Which model will check overheard talk, for `alwaysbot doctor`: the
+    /// first in line that its server lists. `Err` says what is wrong.
+    pub async fn which(&self) -> Result<(String, String), String> {
+        let mut tried = Vec::new();
+        let mut next = Some(self);
+        while let Some(checker) = next {
+            match checker.listed().await {
+                Ok(true) => return Ok((checker.model.clone(), checker.url.clone())),
+                Ok(false) => tried.push(format!("{} is not on that server", checker.model)),
+                Err(e) => tried.push(format!("{}: {e}", checker.model)),
+            }
+            next = checker.fallback.as_deref();
+        }
+        Err(tried.join("; "))
+    }
+
+    /// Loads the model, so the first check does not wait for it, and finds
+    /// out which model answers. Errors are for the debug output only.
     pub async fn warm(&self) -> Result<(), String> {
         let timeout = Duration::from_secs(WARM_SECONDS);
-        self.answer("Answer yes or no.", "Is this a test?", timeout)
+        self.answer_or_fall_back("Answer yes or no.", "Is this a test?", timeout)
             .await
             .map(|_| ())
     }
@@ -218,6 +334,15 @@ mod tests {
                     .nth(1)
                     .unwrap_or_default()
                     .to_string();
+                if text.starts_with("GET ") {
+                    let reply = json!({"data": [{"id": "small"}]}).to_string();
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
+                        reply.len()
+                    );
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    continue;
+                }
                 kept.lock().unwrap().push(body.clone());
                 let (status, reply) = if refuse_reasoning && body.contains("reasoning_effort") {
                     ("400 Bad Request", "{}".to_string())
@@ -295,6 +420,34 @@ mod tests {
         let checked = check(Some(&checker), "Nova", Some(REPLY), heard).await;
         assert!(!checked.verdict.for_me());
         assert!(!checked.by_model);
+    }
+
+    #[tokio::test]
+    async fn with_symbiont_its_own_model_is_asked_and_direct_stands_in() {
+        let (url, bodies) = model_server("No", false).await;
+        let dir = tempfile::tempdir().unwrap();
+        // Symbiont's model is not there (nothing listens); direct is.
+        std::fs::write(
+            dir.path().join(".env"),
+            "OPENAI_API_KEY=ollama\nOPENAI_BASE_URL=http://127.0.0.1:9/v1\nCHAT_MODEL=big\n",
+        )
+        .unwrap();
+        let mut brain = brain_at(&url);
+        brain.kind = BrainKind::Symbiont;
+        let checker = Checker::for_setup(&brain, dir.path()).unwrap();
+        assert_eq!(checker.model(), "big");
+        checker.warm().await.unwrap();
+        assert_eq!(checker.model(), "small");
+        let checked = check(Some(&checker), "Nova", Some(REPLY), "Who's at the door?").await;
+        assert!(checked.by_model);
+        assert!(!bodies.lock().unwrap().is_empty());
+        assert_eq!(checker.which().await.unwrap().0, "small");
+        // Another brain: only direct.
+        brain.kind = BrainKind::Direct;
+        assert_eq!(
+            Checker::for_setup(&brain, dir.path()).unwrap().model(),
+            "small"
+        );
     }
 
     #[test]
