@@ -47,6 +47,16 @@ from. AlwaysBot answers that question itself; no brain is asked.
 | Standing answers | the "always" or "never" you gave a tool on the ask-first card, and when |
 | Where you are | the location set in the settings, which goes with every message |
 
+Each kind is a section you can fold, with a count; the chips at the top jump
+to a section and **Find** narrows the list. Older summaries and things a
+tidy-up took out start folded. Each item shows where it came from and the
+day in one short line; point at that line for the whole story. Where a
+section's items also live in your notes is said once, under the section. A
+line the journal learned that is also a remembered fact is shown once, as the
+fact; deleting it takes it out of the journal too. Lessons that no longer
+reach the brain (old ones saying it cannot see the clock or has no access to
+something) are marked "no longer used".
+
 Things saved by versions that did not keep sources yet say "before sources
 were kept".
 
@@ -54,7 +64,7 @@ Remembered facts also have **Pin** or **Unpin** (see
 [Which facts go with each message](#which-facts-go-with-each-message)), and
 things a tidy-up took out are listed last with **Put back**.
 
-Each item has **Change** and **Delete**. Changing a fact also changes its
+Each item has **Edit** and **Delete**. Changing a fact also changes its
 line in your notes' `AlwaysBot/Memory.md`; changing a journal entry keeps its
 label (a lesson stays a lesson) and changes its line in
 `AlwaysBot/Journal/`. A standing answer switches between always and never.

@@ -18,27 +18,39 @@
       </nav>
 
       <section id="activity" role="tabpanel" aria-labelledby="tab-activity">
-        <p class="intro">
-          What AlwaysBot did on your behalf, and which permission allowed it. Only short labels are kept,
-          never what was said or a file's contents. It stays on this computer.
-        </p>
-        <div class="bar">
+        <div class="toolbar">
           <div class="switch" role="group" aria-label="Which entries">
             <button id="show-today" type="button" aria-pressed="true">Today</button>
             <button id="show-all" type="button" aria-pressed="false">Everything kept</button>
           </div>
-          <button id="clear" type="button" class="quiet">Clear the log…</button>
+          <label class="pick">
+            <span class="visually-hidden">Show</span>
+            <select id="activity-kind" aria-label="Show">
+              <option value="">All kinds</option>
+              <option value="left">Only what left this computer</option>
+            </select>
+          </label>
+          <button id="clear" type="button" class="quiet">Clear…</button>
         </div>
+        <p id="activity-summary" class="summary"></p>
         <div id="confirm-clear" class="confirm" hidden>
           <p>Delete every entry in the activity log? This cannot be undone.</p>
           <button id="clear-yes" type="button" class="danger">Delete all</button>
           <button id="clear-no" type="button">Keep</button>
         </div>
         <div id="activity-list" aria-live="polite"></div>
+        <p class="footnote">
+          Only short labels are kept, never what was said or a file's contents. The log stays on this
+          computer.
+        </p>
       </section>
 
       <section id="known" role="tabpanel" aria-labelledby="tab-known" hidden>
-        <p class="intro">Everything AlwaysBot remembers about you, and where each item came from.</p>
+        <div class="toolbar">
+          <input id="known-find" type="search" placeholder="Find…" aria-label="Find in what I know" />
+          <span id="known-count" class="count"></span>
+        </div>
+        <nav id="known-jump" class="jump" aria-label="Sections"></nav>
         <div id="known-list" aria-live="polite"></div>
       </section>
 

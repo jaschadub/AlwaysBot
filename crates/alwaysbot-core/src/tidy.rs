@@ -223,7 +223,9 @@ pub fn tidy_prompt(name: &str) -> String {
          Same: F2 = F7   (F7 says the same thing as F2, so F7 can go)\n\
          Wrong: F5   (the words shown with F5, read together with what you had said \
          before them, do not say that; use it only when the words are shown)\n\
-         Replaced: F4 by F9   (F9 is newer and changes what F4 says, such as a new city)\n\
+         Replaced: F4 by F9   (F9 is newer and changes the very thing F4 says, such as \
+         a new city for the old one; facts about different things in the same area, \
+         such as miles for distance and Fahrenheit for temperature, are not replaced)\n\
          Lesson: L3   (L3 repeats another lesson or is too vague to help)\n\
          Never point at a fact marked \"keep\". Point out at most five facts and three \
          lessons. When in doubt, leave it. If nothing needs changing, answer only: Nothing"
@@ -451,7 +453,7 @@ pub fn plan(sheet: &Sheet, proposals: &[Proposal]) -> Plan {
                 lessons_from_brain += 1;
                 plan.removals.push(Removal::Lesson {
                     entry: entry.clone(),
-                    reason: "it repeats another note or is too vague to help".to_string(),
+                    reason: "repeats another note or is too vague to help".to_string(),
                 });
                 continue;
             }

@@ -10,7 +10,7 @@
 //! deletions are written to the activity log, by number only, never by
 //! their words.
 
-use chrono::{DateTime, Local, Utc};
+use chrono::{DateTime, Datelike, Local, Utc};
 use serde::Serialize;
 
 use crate::activity::{self, AllowedBy, Entry, Kind as ActivityKind};
@@ -18,7 +18,7 @@ use crate::approval::Standing;
 use crate::config::{Config, ConfigError};
 use crate::forgetting::{self, Target};
 use crate::journal::{self, Kind};
-use crate::memory::{Memory, MemoryError, Role};
+use crate::memory::{Learned, Memory, MemoryError, Role};
 use crate::notes;
 use crate::paths::Paths;
 
@@ -72,8 +72,8 @@ impl Group {
             Group::Summary => "Journal: older summaries",
             Group::Standing => "Standing answers for tools",
             Group::Setting => "Set in settings",
-            Group::Suggested => "Tidy-up suggestions (nothing goes until you say so)",
-            Group::Tidied => "Tidied away (can be put back)",
+            Group::Suggested => "Tidy-up suggestions",
+            Group::Tidied => "Tidied away",
         }
     }
 
@@ -126,11 +126,54 @@ pub struct Item {
     /// For a fact: whether it goes with every message (pinned by you, or
     /// a core fact such as your name). `None` for anything else.
     pub pinned: Option<bool>,
+    /// Where it came from in a word or two, such as "you typed", for a
+    /// short line under it; `source` has the whole story.
+    pub label: String,
+    /// When it was kept, short, such as "Dec 12" (with the year when it
+    /// is not this one); empty when unknown.
+    pub date: String,
+    /// The user's own words it came from, when still saved.
+    pub quote: Option<String>,
+    /// For a tidy-up suggestion: why, such as "says the same as “…”".
+    pub reason: Option<String>,
 }
 
 fn when(at: DateTime<Utc>) -> String {
     let at = at.with_timezone(&Local);
     format!("{} {}", at.format("%Y-%m-%d"), crate::hours::time(&at))
+}
+
+fn day(at: DateTime<Utc>) -> String {
+    let at = at.with_timezone(&Local);
+    if at.year() == Local::now().year() {
+        at.format("%b %-d").to_string()
+    } else {
+        at.format("%b %-d, %Y").to_string()
+    }
+}
+
+fn short(learned: Option<&Learned>) -> String {
+    match learned {
+        None => "from a conversation".to_string(),
+        Some(Learned::Typed) => "you typed it".to_string(),
+        Some(Learned::Spoken) => "you said it".to_string(),
+        Some(Learned::Conversation) => "from a conversation".to_string(),
+        Some(Learned::Journal) => "from the journal".to_string(),
+        Some(Learned::File(name)) => format!("from {name}"),
+        Some(Learned::Settings) => "you set it".to_string(),
+    }
+}
+
+/// Two texts that are the same once case, spaces and end marks are gone.
+fn same_text(a: &str, b: &str) -> bool {
+    let norm = |t: &str| {
+        t.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(['.', '!'])
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 fn quote(text: &str) -> String {
@@ -148,7 +191,9 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
     let mut items = Vec::new();
     let writable: Vec<_> = config.memory.vaults.iter().filter(|v| v.write).collect();
 
-    for fact in memory.facts(usize::MAX)? {
+    let facts = memory.facts(usize::MAX)?;
+    for fact in &facts {
+        let mut said = None;
         let mut source = match (&fact.learned, fact.source) {
             (None, None) => "before sources were kept".to_string(),
             (learned, source) => {
@@ -157,7 +202,9 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
                     .map_or("from a conversation".to_string(), |l| l.words());
                 if let Some(Some(turn)) = source.map(|id| memory.turn(id).ok().flatten()) {
                     if turn.role == Role::User && turn.text != crate::memory::REDACTED {
-                        words.push_str(&format!(": “{}”", quote(&turn.text)));
+                        let q = quote(&turn.text);
+                        words.push_str(&format!(": “{q}”"));
+                        said = Some(q);
                     }
                 }
                 words
@@ -172,16 +219,24 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             .filter(|vault| notes::mirror_has_fact(vault, &fact.text))
             .map(|vault| notes::mirror_file(vault).display().to_string())
             .collect();
-        let pinned = Some(crate::lookup::is_pinned(&fact));
+        let pinned = Some(crate::lookup::is_pinned(fact));
+        let label = match (&fact.learned, fact.source) {
+            (None, None) => "before sources were kept".to_string(),
+            (learned, _) => short(learned.as_ref()),
+        };
         items.push(Item {
             id: format!("f{}", fact.id),
             group: Group::Fact,
             heading: Group::Fact.heading(),
-            text: fact.text,
+            text: fact.text.clone(),
             source,
             copies,
             edit_hint: "text",
             pinned,
+            label,
+            date: day(fact.edited.unwrap_or(fact.at)),
+            quote: said,
+            reason: None,
         });
     }
 
@@ -210,30 +265,45 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
                 when(entry.at)
             )
         };
+        let text = split.map_or(entry.text.clone(), |(_, text)| text.to_string());
+        // A Learned line is also saved as a remembered fact; it is shown
+        // once, as the fact, which deleting takes out of the journal too.
+        if group == Group::Learned && facts.iter().any(|f| same_text(&f.text, &text)) {
+            continue;
+        }
         items.push(Item {
             id: format!("j{}", entry.id),
             group,
             heading: group.heading(),
-            text: split.map_or(entry.text.clone(), |(_, text)| text.to_string()),
+            text,
             source,
             copies: journal_copies.clone(),
             edit_hint: "text",
             pinned: None,
+            label: match split {
+                // Kept, but no longer handed to the brain (`journal::recall`).
+                Some((Kind::Lesson, text)) if journal::stale_lesson(text) => {
+                    "journal, no longer used".to_string()
+                }
+                Some(_) => "journal".to_string(),
+                None => "older summary".to_string(),
+            },
+            date: day(entry.at),
+            quote: None,
+            reason: None,
         });
     }
 
     let standing = Standing::load(&paths.standing_answers());
     for (tool, allow) in &standing.tools {
         let said = if *allow { "always" } else { "never" };
-        let source = match standing
+        let since = standing
             .since
             .get(tool)
             .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        {
-            Some(at) => format!(
-                "you said “{said}” when asked about {tool}, {}",
-                when(at.with_timezone(&Utc))
-            ),
+            .map(|at| at.with_timezone(&Utc));
+        let source = match since {
+            Some(at) => format!("you said “{said}” when asked about {tool}, {}", when(at)),
             None => "before sources were kept".to_string(),
         };
         items.push(Item {
@@ -249,6 +319,10 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             copies: vec![paths.standing_answers().display().to_string()],
             edit_hint: "always-never",
             pinned: None,
+            label: format!("you said “{said}”"),
+            date: since.map(day).unwrap_or_default(),
+            quote: None,
+            reason: None,
         });
     }
 
@@ -263,26 +337,48 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             copies: vec![paths.config().display().to_string()],
             edit_hint: "text",
             pinned: None,
+            label: "you set it in Settings".to_string(),
+            date: String::new(),
+            quote: None,
+            reason: None,
         });
     }
 
     for row in memory.tidied()?.into_iter().filter(|r| r.proposed) {
         let text = journal::split(&row.fact.text)
             .map_or(row.fact.text.clone(), |(_, text)| text.to_string());
-        let what = if row.lesson { "lesson" } else { "fact" };
+        let what = if row.lesson {
+            "a note I wrote for myself"
+        } else {
+            "a fact about you"
+        };
+        // Rows saved before the wording changed say "it repeats ...".
+        let reason = row
+            .reason
+            .strip_prefix("it ")
+            .unwrap_or(&row.reason)
+            .to_string();
+        let reason = match reason.chars().next() {
+            Some(first) => first.to_uppercase().chain(reason.chars().skip(1)).collect(),
+            None => reason,
+        };
         items.push(Item {
             id: format!("t{}", row.id),
             group: Group::Suggested,
             heading: Group::Suggested.heading(),
             text,
             source: format!(
-                "a tidy-up suggests taking this {what} out: {}. Take out, or keep it and \
-                 no tidy-up suggests it again",
-                row.reason
+                "{what}; the tidy-up says: {reason}. Keep it and it is not suggested again"
             ),
             copies: Vec::new(),
             edit_hint: "suggested",
             pinned: None,
+            label: what.to_string(),
+            date: DateTime::parse_from_rfc3339(&row.run)
+                .map(|at| day(at.with_timezone(&Utc)))
+                .unwrap_or_default(),
+            quote: None,
+            reason: Some(reason),
         });
     }
 
@@ -306,6 +402,12 @@ pub fn gather(memory: &Memory, paths: &Paths, config: &Config) -> Result<Vec<Ite
             copies: Vec::new(),
             edit_hint: "none",
             pinned: None,
+            label: format!("{what}, taken out"),
+            date: DateTime::parse_from_rfc3339(&row.run)
+                .map(|at| day(at.with_timezone(&Utc)))
+                .unwrap_or_default(),
+            quote: None,
+            reason: Some(row.reason.clone()),
         });
     }
 
@@ -703,7 +805,6 @@ pub fn render(items: &[Item]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::memory::Learned;
     use crate::notes::Vault;
 
     struct Home {
@@ -730,6 +831,27 @@ mod tests {
             memory,
             config,
         }
+    }
+
+    #[test]
+    fn a_learned_line_that_is_also_a_fact_is_listed_once() {
+        let h = home();
+        h.memory
+            .remember_as("The user takes coffee black.", None, &Learned::Journal)
+            .unwrap();
+        h.memory
+            .add_summary("s1", "Learned: The user takes coffee black.")
+            .unwrap();
+        h.memory
+            .add_summary("s1", "Learned: The user has a cat.")
+            .unwrap();
+        let items = gather(&h.memory, &h.paths, &h.config).unwrap();
+        let fact = items.iter().find(|i| i.group == Group::Fact).unwrap();
+        assert_eq!(fact.label, "from the journal");
+        assert!(!fact.date.is_empty());
+        let learned: Vec<_> = items.iter().filter(|i| i.group == Group::Learned).collect();
+        assert_eq!(learned.len(), 1);
+        assert_eq!(learned[0].text, "The user has a cat.");
     }
 
     #[test]
