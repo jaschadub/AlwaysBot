@@ -460,6 +460,46 @@ impl Board {
         }
     }
 
+    /// Where each sheet is drawn in `room`. That is its place, unless the
+    /// window has become too small for it: then the sheets are laid out side
+    /// by side, or, when the user has put one of them where it is, each is
+    /// only moved back into sight. Their own places are kept for when the
+    /// window grows again.
+    pub fn shown(&self, room: Rect) -> Vec<Option<Rect>> {
+        let own: Vec<Option<Rect>> = self.sheets.iter().map(|s| s.place).collect();
+        let within: Vec<Option<Rect>> = own
+            .iter()
+            .map(|place| place.map(|p| layout::within(p, room)))
+            .collect();
+        let open = |(sheet, _): &(&Sheet, usize)| !sheet.rolled && sheet.place.is_some();
+        let mut open: Vec<(&Sheet, usize)> = self.sheets.iter().zip(0..).filter(open).collect();
+        let fits = open.iter().all(|&(_, i)| own[i] == within[i]);
+        if fits || open.iter().any(|(sheet, _)| sheet.moved || sheet.pinned) {
+            return within;
+        }
+        open.sort_by_key(|(sheet, _)| sheet.made);
+        let heights: Vec<f64> = open
+            .iter()
+            .filter_map(|(sheet, _)| sheet.place.map(|p| p.h))
+            .collect();
+        let mut shown = within;
+        for (&(_, i), spot) in open.iter().zip(layout::tidy(&heights, room)) {
+            shown[i] = Some(spot);
+        }
+        shown
+    }
+
+    /// The user put a sheet at `place`. The others stay where they are seen.
+    pub fn put(&mut self, id: &str, place: Rect, room: Rect) {
+        for (sheet, seen) in self.shown(room).into_iter().enumerate() {
+            self.sheets[sheet].place = seen;
+        }
+        if let Some(sheet) = self.sheet_mut(id) {
+            sheet.place = Some(layout::clamp(place, room));
+            sheet.moved = true;
+        }
+    }
+
     /// Finds a spot of this size for a sheet that has none yet. When none
     /// is free, the open sheets are laid out anew to make room, unless the
     /// user has put one of them where it is.
@@ -467,8 +507,9 @@ impl Board {
         let taken: Vec<Rect> = self
             .sheets
             .iter()
-            .filter(|s| s.id != id && !s.rolled)
-            .filter_map(|s| s.place)
+            .zip(self.shown(room))
+            .filter(|(s, _)| s.id != id && !s.rolled)
+            .filter_map(|(_, place)| place)
             .collect();
         if let Some(sheet) = self.sheet_mut(id).filter(|s| s.place.is_none()) {
             let spot = layout::place(w, h, &taken, room);
@@ -769,6 +810,36 @@ mod tests {
         board.settle(&ids[5], 344.0, 460.0, room);
         assert!((0..5).all(|n| place(&board, n) == Some(laid[n])));
         assert!(place(&board, 5).is_some());
+    }
+
+    #[test]
+    fn a_smaller_window_keeps_every_sheet_in_sight() {
+        let room = Rect::new(0.0, 0.0, 1120.0, 640.0);
+        let small = Rect::new(0.0, 0.0, 780.0, 480.0);
+        let mut board = Board::default();
+        for n in 0..3 {
+            let id = written(&mut board, &format!("Sheet {n}"), "text");
+            board.settle(&id, 344.0, 400.0, room);
+        }
+        let own: Vec<_> = board.sheets.iter().map(|s| s.place).collect();
+        assert_eq!(board.shown(room), own);
+        let inside = |spots: &[Rect]| {
+            spots
+                .iter()
+                .all(|s| s.x >= 0.0 && s.y >= 0.0 && s.x + s.w <= 780.0 && s.y + s.h <= 480.0)
+        };
+        let seen: Vec<Rect> = board.shown(small).into_iter().flatten().collect();
+        assert!(inside(&seen), "{seen:?}");
+        for (n, spot) in seen.iter().enumerate() {
+            assert!(layout::is_free(spot, &seen[n + 1..]), "{seen:?}");
+        }
+        // Its own places are kept, until the user moves one.
+        assert_eq!(board.shown(room), own);
+        let id = board.sheets[0].id.clone();
+        board.put(&id, Rect::new(10.0, 10.0, 300.0, 200.0), small);
+        let after: Vec<Rect> = board.shown(small).into_iter().flatten().collect();
+        assert_eq!(after[0], Rect::new(10.0, 10.0, 300.0, 200.0));
+        assert_eq!(after[1..], seen[1..]);
     }
 
     #[test]

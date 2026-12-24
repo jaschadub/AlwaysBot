@@ -1021,7 +1021,7 @@ fn about_canvas(
     match ask {
         Ask::Write { request, title } => Some((request, title)),
         ask => {
-            let line = ReplyEvent::Sentence(ask.line());
+            let line = ReplyEvent::Sentence(crate::canvas::line(&ask));
             local_reply(name, presence, voice, &[line], emit);
             None
         }

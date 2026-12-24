@@ -62,6 +62,18 @@ pub fn clamp(rect: Rect, room: Rect) -> Rect {
     }
 }
 
+/// `rect` moved, and made smaller if it must be, to lie wholly in `room`.
+pub fn within(rect: Rect, room: Rect) -> Rect {
+    let w = rect.w.min(room.w.max(MIN_WIDTH));
+    let h = rect.h.min(room.h.max(MIN_HEIGHT));
+    Rect {
+        x: rect.x.min(room.x + room.w - w).max(room.x),
+        y: rect.y.min(room.y + room.h - h).max(room.y),
+        w,
+        h,
+    }
+}
+
 /// A sheet made shorter to fit a free spot is no shorter than this.
 const SHORT: f64 = 200.0;
 

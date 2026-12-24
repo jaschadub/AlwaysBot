@@ -18,6 +18,7 @@ use tokio::io::AsyncReadExt;
 
 /// How long the clipboard program may take. A clipboard whose owner hangs
 /// would otherwise hold the reply up for ever.
+#[cfg_attr(windows, allow(dead_code))]
 const WAIT: Duration = Duration::from_secs(4);
 
 /// What a program printed, cut to `max` bytes, and whether it ended well.
@@ -190,14 +191,34 @@ const MAX_COPY: usize = 1024 * 1024;
 
 /// Puts text on the clipboard, for the Info Sheet's Copy buttons where the
 /// web view's own clipboard is kept from the page. The text goes to the
-/// clipboard program on its input, never as an argument.
+/// clipboard program on its input, never as an argument; on Windows to the
+/// system itself.
 #[tauri::command]
-pub async fn copy_text(text: String) -> Result<(), String> {
+pub async fn copy_text(window: tauri::WebviewWindow, text: String) -> Result<(), String> {
     if text.len() > MAX_COPY {
         return Err("That is too much text to copy at once.".to_string());
     }
+    copy(&window, &text).await
+}
+
+#[cfg(not(windows))]
+async fn copy(_window: &tauri::WebviewWindow, text: &str) -> Result<(), String> {
     let (program, args) = copy_program()?;
     write_to(program, args, text.as_bytes(), WAIT).await
+}
+
+/// Another program may hold the clipboard for a moment, so it is tried a
+/// few times.
+#[cfg(windows)]
+async fn copy(window: &tauri::WebviewWindow, text: &str) -> Result<(), String> {
+    let owner = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    for _ in 0..10 {
+        if alwaysbot_layer::windows::copy_text(owner, text) {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err("Another program is using the clipboard. Try again in a moment.".to_string())
 }
 
 /// `wl-copy` on Wayland, else `xclip`.
@@ -223,7 +244,7 @@ fn copy_program() -> Result<(&'static str, &'static [&'static str]), String> {
     Ok(("/usr/bin/pbcopy", &[]))
 }
 
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn copy_program() -> Result<(&'static str, &'static [&'static str]), String> {
     Err("Copying is not available on this system yet.".to_string())
 }
@@ -231,6 +252,7 @@ fn copy_program() -> Result<(&'static str, &'static [&'static str]), String> {
 /// Runs `program` with `args`, hands it `input` and waits for it to end
 /// (clipboard programs leave a helper behind that keeps the text and exit
 /// themselves), giving up after `wait`.
+#[cfg_attr(windows, allow(dead_code))]
 async fn write_to(
     program: &str,
     args: &[&str],

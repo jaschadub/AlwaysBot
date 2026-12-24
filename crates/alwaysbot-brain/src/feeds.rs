@@ -446,7 +446,8 @@ mod tests {
         assert!(events[0].text.starts_with("line 4999 "));
         let end = end_of(&file).unwrap();
         assert!(end.len() as u64 <= LOG_END && end.starts_with("2026-12-23"));
-        assert!(log("/dev/null", "x").unwrap_err().contains("not a file"));
+        let not_a_file = folder.path().display().to_string();
+        assert!(log(&not_a_file, "x").unwrap_err().contains("not a file"));
         assert!(log("/nonexistent/a.log", "x")
             .unwrap_err()
             .contains("no file"));

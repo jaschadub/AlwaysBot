@@ -246,8 +246,7 @@
     page.append(body);
     const foot = el("footer");
     const origin = el("span", "origin");
-    const asking = button("Ask about this", "Ask the bot about this sheet", () =>
-      invoke("canvas_to_chat", { id }).catch((error) => say(String(error), "trouble")));
+    const asking = button("Ask about this", "Ask the bot about this sheet", () => toChat(id));
     const again = button("↻", "Read it again", () => act({ do: "refresh", id }));
     const open = button("Page ↗", "Open the page this came from in your browser", () =>
       invoke("canvas_page", { id }).catch((error) => say(String(error), "trouble")),
@@ -285,7 +284,7 @@
         remove: (part, key) => act({ do: "remove", id, part, key }),
         write: (part, text) => act({ do: "write", id, part, text }),
         pick: (part, key) => act({ do: "pick", id, part, key }),
-        ask: (text) => askAbout(id, text),
+        ask: (text) => toChat(id, text),
         copy: (text) => invoke("copy_text", { text }),
         link: askLink,
       }),
@@ -317,11 +316,16 @@
   function moved(nodes, id, place) {
     nodes.auto = false;
     const { w, h } = room();
+    // All of it stays in sight. Resized, it stops at the edge.
+    const was = current(id)?.place;
+    const resized = was && was.x === place.x && was.y === place.y;
+    const wide = Math.max(Math.min(place.w, resized ? w - place.x : w), MIN.w);
+    const high = Math.max(Math.min(place.h, resized ? h - place.y : h), MIN.h);
     const next = {
-      w: Math.min(place.w, w),
-      h: Math.min(place.h, h),
-      x: Math.min(Math.max(place.x, 80 - place.w), w - 80),
-      y: Math.min(Math.max(place.y, 0), h - 40),
+      w: wide,
+      h: high,
+      x: Math.max(Math.min(place.x, w - wide), 0),
+      y: Math.max(Math.min(place.y, h - high), 0),
     };
     lay(nodes, next);
     const sheet = current(id);
@@ -568,6 +572,11 @@
       return button;
     }),
   );
+
+  // A question about a sheet is asked in the bot's chat.
+  function toChat(id, text = "") {
+    invoke("canvas_to_chat", { id, text }).catch((error) => say(String(error), "trouble"));
+  }
 
   // Fills the box with the start of a request, for the user to finish.
   function begin(text) {

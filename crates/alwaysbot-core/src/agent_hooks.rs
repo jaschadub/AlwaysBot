@@ -125,20 +125,34 @@ impl Tool {
     }
 }
 
-/// The command for a hooks file. It is run by `sh`, or `cmd` on Windows.
+/// The command for a hooks file. It is run by `sh`, or on Windows by `cmd`
+/// or PowerShell.
 pub fn command(tool: Tool, program: &Path) -> String {
     let program = program.display().to_string();
-    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:\\".contains(c);
-    let program = if program.chars().all(plain) && (cfg!(windows) || !program.contains('\\')) {
+    if cfg!(windows) {
+        return command_on_windows(tool, &program);
+    }
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:".contains(c);
+    let program = if program.chars().all(plain) {
         program
-    } else if cfg!(windows) {
-        format!("\"{program}\"")
     } else {
         format!("'{}'", program.replace('\'', "'\\''"))
     };
     // A failing command must never hold the session up: Codex takes the
     // status 2 for a no, and that is also what an unknown command ends with.
     format!("{program}{MARK}{} || exit 0", tool.id())
+}
+
+/// Reads the same to `cmd` and to every PowerShell: Windows' own has no
+/// `||`, and takes a quoted path at the start for a text, not a program. A
+/// missing program ends with 1 in both, which holds nothing up.
+fn command_on_windows(tool: Tool, program: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-+:\\".contains(c);
+    if program.chars().all(plain) {
+        format!("{program}{MARK}{}", tool.id())
+    } else {
+        format!("cmd /d /c \"{program}\"{MARK}{}", tool.id())
+    }
 }
 
 /// Whether AlwaysBot's command is in the tool's hooks file.
@@ -644,6 +658,18 @@ mod tests {
   }
 }
 "#;
+
+    #[test]
+    fn on_windows_the_command_suits_cmd_and_powershell() {
+        assert_eq!(
+            command_on_windows(Tool::Codex, r"C:\Apps\alwaysbot.exe"),
+            r"C:\Apps\alwaysbot.exe agents heard codex"
+        );
+        assert_eq!(
+            command_on_windows(Tool::Antigravity, r"C:\Users\Ann Lee\alwaysbot.exe"),
+            r#"cmd /d /c "C:\Users\Ann Lee\alwaysbot.exe" agents heard antigravity"#
+        );
+    }
 
     #[test]
     fn turning_it_on_and_off_leaves_the_users_hooks_as_they_were() {

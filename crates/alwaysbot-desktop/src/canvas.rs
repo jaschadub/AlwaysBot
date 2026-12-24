@@ -452,18 +452,25 @@ impl State {
         };
         let brought = live.and_then(|(_, brought)| brought);
         let there = brought.is_some_and(|b| b.fetched.is_some());
+        let board = self.shelf.board();
+        let mut drawn = sheet.clone();
+        drawn.place = board
+            .sheets
+            .iter()
+            .position(|s| s.id == sheet.id)
+            .and_then(|at| board.shown(self.room)[at]);
         SheetView {
             source: live.map(|(feed, _)| match brought.filter(|_| there) {
                 Some(b) => format!("From {} · {}", feed.source(), clock(b.at)),
                 None => format!("From {}", feed.source()),
             }),
             stale: brought.filter(|_| there).and_then(|b| b.trouble.clone()),
-            sheet: sheet.clone(),
+            sheet: drawn,
             busy: sheet.busy,
             private: sheet.private,
             waiting: topics.iter().any(|topic| self.waits_for(*topic))
                 || live.is_some() && brought.is_none_or(|b| !there && b.trouble.is_none()),
-            look: Dressed::new(self.shelf.board().looks.shown(Some(&sheet.id))),
+            look: Dressed::new(board.looks.shown(Some(&sheet.id))),
             can_ask: !sheet.busy
                 && topics.iter().all(|topic| topic.may_be_asked_about())
                 && live.is_none_or(|(feed, _)| there && feed.may_be_asked_about()),
@@ -548,7 +555,23 @@ fn trouble(app: &AppHandle, why: &str) {
     let _ = app.emit_to(LABEL, "canvas-said", why);
 }
 
-/// Does what was asked in words. The bot says `Ask::line` for it.
+/// What the bot says as it does this. It does not announce what this
+/// computer cannot show; the sheet then says why.
+pub fn line(ask: &Ask) -> String {
+    match ask {
+        Ask::Live(Feed::Log { path }) if path.is_empty() && !fetching::has_journal() => {
+            "This computer has no log I can read by itself.".to_string()
+        }
+        Ask::Show(topics)
+            if topics.as_slice() == [Topic::Computer] && crate::pet::memory_use().is_none() =>
+        {
+            "I can't tell how busy this computer is.".to_string()
+        }
+        ask => ask.line(),
+    }
+}
+
+/// Does what was asked in words. The bot says [`line`] for it.
 pub fn act(app: &AppHandle, ask: Ask) {
     if ask == Ask::Close {
         if let Some(window) = app.get_webview_window(LABEL) {
@@ -1124,12 +1147,22 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
         deed,
         Deed::Show { .. } | Deed::Live { .. } | Deed::Refresh { .. }
     );
+    // The sheets are drawn elsewhere when the window becomes too small.
+    if let Deed::Room { room } = deed {
+        let seen = |state: &State| state.shelf.board().shown(state.room);
+        let moved = state(&app).is_some_and(|mut state| {
+            let before = seen(&state);
+            let _ = state.does(Deed::Room { room });
+            before != seen(&state)
+        });
+        if moved {
+            change(&app, |_| ());
+        }
+        return Ok(());
+    }
     // Typing and moving are on the page already; drawing them again would
     // only get in the way.
-    let quiet = matches!(
-        deed,
-        Deed::Write { .. } | Deed::Room { .. } | Deed::Move { .. }
-    );
+    let quiet = matches!(deed, Deed::Write { .. } | Deed::Move { .. });
     if quiet {
         return state(&app).map_or(Ok(()), |mut state| state.does(deed));
     }
@@ -1173,10 +1206,13 @@ impl State {
             Deed::Pin { id, on } => self.edit(&id, |sheet| sheet.pinned = on),
             Deed::Settle { id, w, h } => self.board(|board| board.settle(&id, w, h, room)),
             Deed::Move { id, place, by_user } => {
-                self.edit(&id, |sheet| {
-                    sheet.place = Some(layout::clamp(place, room));
-                    sheet.moved |= by_user;
-                });
+                if by_user {
+                    self.board(|board| board.put(&id, place, room));
+                } else {
+                    self.edit(&id, |sheet| {
+                        sheet.place = Some(layout::clamp(place, room));
+                    });
+                }
             }
             Deed::Refresh { id } => {
                 for topic in self.topics(&id) {
@@ -1297,7 +1333,7 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
             Ok(Said::default())
         }
         Some(ask) => {
-            let line = ask.line();
+            let line = line(&ask);
             change(&app, |state| state.act(ask)).unwrap_or(Ok(()))?;
             freshen(&app);
             Ok(Said {
@@ -1318,12 +1354,12 @@ fn askable(app: &AppHandle, id: &str) -> Result<Sheet, String> {
     Ok(sheet.clone())
 }
 
-/// Opens the chat for a question about the sheet `id`.
+/// Opens the chat for a question about the sheet `id`, with `text` typed in.
 #[tauri::command]
-pub fn canvas_to_chat(app: AppHandle, id: String) -> Result<(), String> {
+pub fn canvas_to_chat(app: AppHandle, id: String, text: String) -> Result<(), String> {
     let title = askable(&app, &id)?.title;
     let fill = Fill {
-        text: String::new(),
+        text,
         about: Some(About { id, title }),
     };
     crate::fill_chat(&app, Some(fill));

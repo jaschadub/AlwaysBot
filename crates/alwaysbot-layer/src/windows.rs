@@ -1,12 +1,16 @@
 //! Windows: the few system calls AlwaysBot needs there.
 
-use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, POINT, RECT};
 use windows_sys::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -139,4 +143,44 @@ pub fn seconds_since_input() -> f64 {
     let now = unsafe { GetTickCount() };
     // Both wrap around after 49.7 days; the difference still holds.
     f64::from(now.wrapping_sub(info.dwTime)) / 1000.0
+}
+
+/// The clipboard format for UTF-16 text (`CF_UNICODETEXT`).
+const UNICODE_TEXT: u32 = 13;
+
+/// Puts `text` on the clipboard. `owner` is one of our own windows; without
+/// one, Windows would refuse the text. False when another program holds the
+/// clipboard, which seldom lasts, or there is no memory for it.
+pub fn copy_text(owner: isize, text: &str) -> bool {
+    // Windows ends lines with both, and the text with a zero; one inside
+    // the text would cut it short.
+    let lines = text.replace("\r\n", "\n").replace('\n', "\r\n");
+    let wide: Vec<u16> = lines
+        .encode_utf16()
+        .filter(|&unit| unit != 0)
+        .chain([0])
+        .collect();
+    // SAFETY: the memory is as large as `wide` and is written only while
+    // locked. Once SetClipboardData took it, it is the system's; until then
+    // it is ours to free. The clipboard is closed on every way out.
+    unsafe {
+        if OpenClipboard(owner as HWND) == 0 {
+            return false;
+        }
+        let memory = GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(wide.as_slice()));
+        let mut taken = false;
+        if !memory.is_null() {
+            let to = GlobalLock(memory).cast::<u16>();
+            if !to.is_null() {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
+                GlobalUnlock(memory);
+                taken = EmptyClipboard() != 0 && !SetClipboardData(UNICODE_TEXT, memory).is_null();
+            }
+            if !taken {
+                GlobalFree(memory);
+            }
+        }
+        CloseClipboard();
+        taken
+    }
 }
