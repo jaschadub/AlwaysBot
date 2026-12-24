@@ -791,7 +791,17 @@ pub struct StdioServer {
 impl StdioServer {
     pub fn start(command: &[String], env: &[(String, String)]) -> Result<Self> {
         let (program, args) = command.split_first().context("the server has no command")?;
-        let mut process = Command::new(program);
+        // Windows runs `npx.cmd` only by its full name; the standard library
+        // adds only `.exe` by itself.
+        let resolved = if cfg!(windows) {
+            alwaysbot_core::program::find(program)
+        } else {
+            None
+        };
+        let mut process = match resolved {
+            Some(path) => Command::new(path),
+            None => Command::new(program),
+        };
         process
             .args(args)
             .stdin(Stdio::piped())

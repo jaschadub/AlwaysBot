@@ -115,7 +115,8 @@ impl Tool {
         }
     }
 
-    /// Part of the name of the program a session runs in.
+    /// Whether a session of the tool runs in a program of this name.
+    #[cfg(target_os = "linux")]
     fn runs_as(self, program: &str) -> bool {
         match self {
             Tool::Codex => program.starts_with("codex"),
