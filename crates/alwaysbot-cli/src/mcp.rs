@@ -35,6 +35,19 @@ use crate::tools;
 /// Most of a tool's answer that reaches the model.
 const MAX_RESULT: usize = 32 * 1024;
 
+/// Programs that download what they are to run.
+const DOWNLOADERS: &[&str] = &["npx", "bunx", "uvx", "pipx", "docker", "podman"];
+
+/// The server's tools. Says so when it may have to be downloaded first.
+fn offered_by(name: &str, server: &Server) -> Result<Vec<ToolInfo>> {
+    let program = server.command.first().map(Path::new);
+    let program = program.and_then(Path::file_stem).and_then(|p| p.to_str());
+    if program.is_some_and(|p| DOWNLOADERS.contains(&p)) {
+        eprintln!("Starting {name}. The first time it is downloaded, which can take a while.");
+    }
+    list_tools(server)
+}
+
 #[derive(Subcommand)]
 pub enum McpAction {
     /// Add a program on this computer that speaks MCP. Its tools stay off
@@ -1037,7 +1050,7 @@ pub fn command(
         }
         McpAction::Tools { name } => {
             let server = find(&settings, &name)?;
-            let tools = list_tools(server)?;
+            let tools = offered_by(&name, server)?;
             println!(
                 "{name} offers {} tools. Their descriptions come from the server; read them \
                  as claims, not facts.",
@@ -1074,7 +1087,7 @@ pub fn command(
             read_only,
         } => {
             let server = find(&settings, &name)?.clone();
-            let tools = list_tools(&server)?;
+            let tools = offered_by(&name, &server)?;
             let Some(info) = tools.into_iter().find(|t| t.name == tool) else {
                 bail!("{name} has no tool called {tool}; `alwaysbot mcp tools {name}` lists them");
             };
@@ -1133,7 +1146,7 @@ pub fn command(
                 println!("{name} has no tools turned on.");
                 return Ok(());
             }
-            let tools = list_tools(&server)?;
+            let tools = offered_by(&name, &server)?;
             let mut changed = false;
             let mut for_chat = false;
             for (tool_name, before) in &server.tools {

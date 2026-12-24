@@ -430,6 +430,7 @@ impl State {
             }),
             closed: board.can_bring_back(),
             private: self.private,
+            crowded: board.shown(self.room).1,
         }
     }
 
@@ -458,7 +459,7 @@ impl State {
             .sheets
             .iter()
             .position(|s| s.id == sheet.id)
-            .and_then(|at| board.shown(self.room)[at]);
+            .and_then(|at| board.shown(self.room).0[at]);
         SheetView {
             source: live.map(|(feed, _)| match brought.filter(|_| there) {
                 Some(b) => format!("From {} · {}", feed.source(), clock(b.at)),
@@ -548,6 +549,8 @@ pub struct View {
     /// A closed sheet can be brought back.
     closed: bool,
     private: bool,
+    /// There is no room for all the sheets, so they scroll.
+    crowded: bool,
 }
 
 /// Something the page cannot show in place, such as a full canvas.

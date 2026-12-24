@@ -138,10 +138,11 @@ in the cloud are not listed.
   front. With the keyboard, move to its title and use the arrow keys, with
   Shift to resize.
 - When a new sheet finds no free spot, the others move together to make
-  room. Once you have moved or pinned one, they all stay where they are.
-- **Tidy** lays the open sheets side by side. Pinned ones stay.
-- In a smaller window every sheet stays in sight; they go back to their own
-  places when it grows again.
+  room, around the ones you have moved or pinned.
+- **Tidy** lays the open sheets side by side, around the pinned ones.
+- In a smaller window the sheets move closer together, and when there are too
+  many for it they stand in rows that scroll. They go back to their own places
+  when it grows again.
 - Roll a sheet up and it waits as a small scroll at the edge.
 - "Bring back the last sheet" undoes closing one.
 - **Ask about this** opens the bot's chat. The sheet, with your ticks and

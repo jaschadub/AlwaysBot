@@ -240,7 +240,10 @@ button[aria-pressed="true"] {
 }
 .sheet.held {
   cursor: grabbing;
-  user-select: none;
+}
+.holding * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
 }
 @keyframes unroll {
   from {
@@ -1236,7 +1239,6 @@ th[aria-sort="descending"] button::after {
 }
 #tools {
   display: flex;
-  margin-left: auto;
   gap: 6px;
 }
 #menu {
@@ -1260,11 +1262,19 @@ th[aria-sort="descending"] button::after {
   text-align: left;
 }
 
+/* A word from the canvas stands beside the box, clear of the sheets; only a
+   long one reaches up over them. */
+#line {
+  position: relative;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
 #says {
   position: absolute;
-  left: 16px;
-  bottom: calc(100% + 12px);
-  max-width: min(460px, calc(100% - 32px));
+  left: 0;
+  bottom: 0;
+  max-width: 100%;
   max-height: 30vh;
   padding: 9px 13px;
   border-radius: 12px;
@@ -1286,7 +1296,7 @@ th[aria-sort="descending"] button::after {
 }
 #add-bar {
   display: flex;
-  flex: 0 1 360px;
+  flex: 0 0 360px;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -1463,9 +1473,20 @@ th[aria-sort="descending"] button::after {
 .narrow .sheet > header {
   cursor: default;
 }
-.narrow #ledge {
+/* Wide enough for more than one beside each other. */
+.crowded #desk {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-auto-rows: max-content;
+  align-content: start;
+  align-items: start;
+}
+.crowded .sheet {
+  max-height: 420px;
+}
+.narrow:not(.crowded) #ledge {
   flex-wrap: wrap;
 }
-.narrow #add-bar {
+.narrow:not(.crowded) #add-bar {
   flex-basis: 100%;
 }

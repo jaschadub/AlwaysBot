@@ -37,12 +37,12 @@
       <div id="strip" role="toolbar" aria-label="Rolled up sheets"></div>
 
       <footer id="ledge">
-        <div id="says" role="status" hidden></div>
         <form id="add-bar">
-          <input id="words" type="text" autocomplete="off" placeholder="Add a sheet, like “weather”" aria-label="Add a sheet" title="Such as “weather in Lisbon”, “my agents” or “a list for the trip”" />
+          <input id="words" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Add a sheet, like “weather”" aria-label="Add a sheet" title="Such as “weather in Lisbon”, “my agents” or “a list for the trip”" />
           <button id="pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Pick a sheet" title="Pick a sheet">▾</button>
           <button id="go" type="submit" class="main">Add</button>
         </form>
+        <div id="line"><div id="says" role="status" hidden></div></div>
         <button id="stop" type="button" hidden>Stop writing</button>
         <div id="tools">
           <button id="tidy" type="button">Tidy</button>

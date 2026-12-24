@@ -123,7 +123,7 @@ impl DirectBrain {
         }
         let response = http.send().await.map_err(|e| {
             if e.is_connect() {
-                BrainError::unavailable(&self.name, format!("nothing is listening at {}", self.url))
+                BrainError::unavailable(&self.name, not_there(&self.url, cfg!(target_os = "macos")))
             } else {
                 BrainError::failed(&self.name, e)
             }
@@ -308,6 +308,19 @@ impl Brain for DirectBrain {
                 seconds: self.timeout.as_secs(),
             })?
     }
+}
+
+/// Why a server could not be reached. A Mac keeps apps from the local
+/// network until the user allows it, and that looks the same.
+fn not_there(url: &str, on_a_mac: bool) -> String {
+    let mut why = format!("nothing is listening at {url}");
+    if on_a_mac && Reach::of_url(url) == Reach::MyServer {
+        why.push_str(
+            ", or macOS keeps AlwaysBot from it: see System Settings > Privacy & Security > \
+             Local Network",
+        );
+    }
+    why
 }
 
 #[cfg(test)]
@@ -519,6 +532,14 @@ mod tests {
     async fn an_endpoint_without_a_list_is_unknown() {
         let status = status_with(json!({"error": "nope"}), "gemma4:12b").await;
         assert!(matches!(status, ModelStatus::Unknown(_)));
+    }
+
+    #[test]
+    fn a_mac_is_told_of_the_local_network_setting() {
+        let mine = "http://192.168.1.20:11434/v1/chat/completions";
+        assert!(not_there(mine, true).contains("Local Network"));
+        assert!(!not_there(mine, false).contains("Local Network"));
+        assert!(!not_there("http://127.0.0.1:11434/v1", true).contains("Local Network"));
     }
 
     #[tokio::test]

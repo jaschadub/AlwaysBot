@@ -98,10 +98,18 @@ pub struct Load {
     pub memory: Option<f64>,
 }
 
+/// A Mac tells how pressed it is for memory, which is less than what its
+/// Activity Monitor counts as used.
+const MEMORY: &str = if cfg!(target_os = "macos") {
+    "Memory pressure"
+} else {
+    "Memory"
+};
+
 /// Meters for now, and the processor over the last while (oldest first,
 /// one sample every `Topic::Computer.every()` seconds).
 pub fn computer(now: Load, past: &[f64]) -> Vec<Item> {
-    let items: Vec<Meter> = [("Processor", now.cpu), ("Memory", now.memory)]
+    let items: Vec<Meter> = [("Processor", now.cpu), (MEMORY, now.memory)]
         .into_iter()
         .filter_map(|(label, share)| {
             let percent = share?.clamp(0.0, 100.0).round();

@@ -185,44 +185,124 @@ fn share(heights: &[f64], space: f64) -> f64 {
     f64::INFINITY
 }
 
-/// Lays sheets out side by side, in columns, in the order given. Each
-/// keeps its height unless its column is too short for them all: then the
-/// tall ones share what the short ones leave.
-pub fn tidy(heights: &[f64], room: Rect) -> Vec<Rect> {
-    let n = heights.len();
-    if n == 0 {
-        return Vec::new();
+/// A free stretch of a column.
+#[derive(Debug, Clone, Copy)]
+struct Stretch {
+    x: f64,
+    w: f64,
+    top: f64,
+    h: f64,
+}
+
+/// Columns of one width, side by side and centered in the stretch from
+/// `left` to `left + w`: at most `most` of them.
+fn columns(left: f64, w: f64, most: usize) -> Vec<(f64, f64)> {
+    let fit = ((w + GAP) / (MIN_WIDTH + 60.0 + GAP)).floor() as usize;
+    let n = fit.max(1).min(most);
+    let wide = ((w - GAP * (n as f64 - 1.0)) / n as f64).clamp(MIN_WIDTH, WIDTH * 1.3);
+    let from = left + (w - n as f64 * (wide + GAP) + GAP) / 2.0;
+    (0..n)
+        .map(|c| (from + c as f64 * (wide + GAP), wide))
+        .collect()
+}
+
+/// What `kept` leaves free of these columns.
+fn stretches(columns: &[(f64, f64)], kept: &[Rect], room: Rect) -> Vec<Stretch> {
+    let mut free = Vec::new();
+    for &(x, w) in columns {
+        let column = Rect::new(x, room.y, w, room.h).grown(GAP / 2.0 - 1.0);
+        let mut across: Vec<&Rect> = kept.iter().filter(|k| k.overlap(&column) > 0.0).collect();
+        across.sort_by(|a, b| a.y.total_cmp(&b.y));
+        let mut top = room.y + GAP;
+        for k in across {
+            let h = k.y - GAP - top;
+            free.push(Stretch { x, w, top, h });
+            top = top.max(k.y + k.h + GAP);
+        }
+        let h = room.y + room.h - GAP - top;
+        free.push(Stretch { x, w, top, h });
     }
-    let most = (((room.w - GAP) / (MIN_WIDTH + 60.0 + GAP)).floor() as usize).max(1);
-    let columns = n.min(most);
-    let w =
-        ((room.w - GAP * (columns as f64 + 1.0)) / columns as f64).clamp(MIN_WIDTH, WIDTH * 1.3);
-    let left = room.x + (room.w - columns as f64 * (w + GAP) + GAP) / 2.0;
-    // Each sheet goes under the shortest column so far.
-    let mut stacks: Vec<Vec<usize>> = vec![Vec::new(); columns];
-    let mut tall = vec![0.0_f64; columns];
+    free.retain(|s| s.h >= MIN_HEIGHT);
+    free
+}
+
+/// Puts each sheet into the stretch with the most room left. With it comes
+/// how much of the wanted height they got, from 0 to 1 for each; none when
+/// they do not all fit.
+fn fill(heights: &[f64], free: &[Stretch], room: Rect) -> Option<(Vec<Rect>, f64)> {
+    let mut stacks: Vec<Vec<usize>> = vec![Vec::new(); free.len()];
+    let mut left: Vec<f64> = free.iter().map(|s| s.h).collect();
     for (i, h) in heights.iter().enumerate() {
-        let c = (0..columns)
-            .min_by(|a, b| tall[*a].total_cmp(&tall[*b]))
-            .unwrap_or(0);
-        stacks[c].push(i);
-        tall[c] += h + GAP;
+        // Full once not even the least height is left for one more.
+        let takes = |s: &usize| {
+            let n = stacks[*s].len() as f64 + 1.0;
+            n * (MIN_HEIGHT + GAP) - GAP <= free[*s].h
+        };
+        let most = |a: &usize, b: &usize| left[*b].total_cmp(&left[*a]);
+        let s = (0..free.len()).filter(takes).min_by(most)?;
+        stacks[s].push(i);
+        left[s] -= h + GAP;
     }
-    let mut out = vec![Rect::default(); n];
-    for (c, stack) in stacks.iter().enumerate() {
-        let space = room.h - GAP * (stack.len() as f64 + 1.0);
-        let most = share(
-            &stack.iter().map(|&i| heights[i]).collect::<Vec<_>>(),
-            space,
-        );
-        let mut y = room.y + GAP;
+    let mut out = vec![Rect::default(); heights.len()];
+    let mut got = 0.0;
+    for (stretch, stack) in free.iter().zip(&stacks) {
+        let space = stretch.h - GAP * (stack.len() as f64 - 1.0);
+        let wanted: Vec<f64> = stack.iter().map(|&i| heights[i]).collect();
+        let most = share(&wanted, space);
+        let mut y = stretch.top;
         for &i in stack {
             let h = heights[i].min(most).max(MIN_HEIGHT);
-            out[i] = clamp(Rect::new(left + c as f64 * (w + GAP), y, w, h), room);
+            out[i] = clamp(Rect::new(stretch.x, y, stretch.w, h), room);
+            got += (h / heights[i].max(1.0)).min(1.0);
             y += h + GAP;
         }
     }
-    out
+    Some((out, got))
+}
+
+/// Lays sheets out side by side, in columns, in the order given, around the
+/// ones in `kept`, which stay. Each keeps its height unless its column is
+/// too short for them all: then the tall ones share what the short ones
+/// leave. None when there is no room for them all.
+pub fn tidy(heights: &[f64], kept: &[Rect], room: Rect) -> Option<Vec<Rect>> {
+    if heights.is_empty() {
+        return Some(Vec::new());
+    }
+    let (left, w) = (room.x + GAP, room.w - 2.0 * GAP);
+    let even = columns(left, w, heights.len());
+    // Even columns, as if nothing was kept, or columns beside, above and
+    // under what is: whichever leaves the sheets the most of their height.
+    let mut ways = vec![even];
+    if !kept.is_empty() {
+        ways.push(columns(left, w, usize::MAX));
+        let mut across: Vec<&Rect> = kept.iter().collect();
+        across.sort_by(|a, b| a.x.total_cmp(&b.x));
+        let mut beside = Vec::new();
+        let mut from = left;
+        let edge = Rect::new(left + w + GAP, room.y, 0.0, 0.0);
+        for k in across.into_iter().chain([&edge]) {
+            let gap = k.x - GAP - from;
+            if gap >= MIN_WIDTH {
+                beside.extend(columns(from, gap, usize::MAX));
+            }
+            // Above and under it, when nothing kept so far reaches there.
+            if k.w >= MIN_WIDTH && k.x >= from - 1.0 {
+                beside.push((k.x, k.w));
+            }
+            from = from.max(k.x + k.w + GAP);
+        }
+        ways.push(beside);
+    }
+    let mut best: Option<(Vec<Rect>, f64)> = None;
+    for way in &ways {
+        let filled = fill(heights, &stretches(way, kept, room), room);
+        if let Some((spots, got)) = filled {
+            if best.as_ref().is_none_or(|(_, most)| got > most + 0.05) {
+                best = Some((spots, got));
+            }
+        }
+    }
+    best.map(|(spots, _)| spots)
 }
 
 #[cfg(test)]
@@ -267,6 +347,70 @@ mod tests {
     }
 
     #[test]
+    fn tidy_goes_around_what_is_kept() {
+        let rooms = [
+            Rect::new(0.0, 0.0, 1040.0, 590.0),
+            Rect::new(0.0, 0.0, 1280.0, 700.0),
+            Rect::new(0.0, 0.0, 780.0, 480.0),
+        ];
+        let kept = [
+            Rect::new(18.0, 18.0, 323.0, 266.0),
+            Rect::new(200.0, 90.0, 323.0, 266.0),
+            Rect::new(420.0, 18.0, 340.0, 440.0),
+        ];
+        for room in rooms {
+            for k in kept {
+                for n in 1..=4 {
+                    let Some(spots) = tidy(&vec![300.0; n], &[k], room) else {
+                        assert!(
+                            room.w < 800.0 && (n > 2 || k.x == 200.0),
+                            "{room:?} {k:?} {n}"
+                        );
+                        continue;
+                    };
+                    assert_eq!(spots.len(), n);
+                    for (i, spot) in spots.iter().enumerate() {
+                        assert!(is_free(spot, &[k]), "{room:?} {k:?} {spots:?}");
+                        assert!(is_free(spot, &spots[i + 1..]), "{room:?} {k:?} {spots:?}");
+                        assert!(within(*spot, room) == *spot, "{room:?} {k:?} {spots:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn seven_sheets_one_of_them_pinned_do_not_cover_each_other() {
+        // As a tester found it.
+        let room = Rect::new(0.0, 0.0, 1040.0, 590.0);
+        let kept = Rect::new(18.0, 18.0, 323.0, 266.0);
+        let heights = [163.0, 300.0, 420.0, 250.0, 380.0, 200.0];
+        let spots = tidy(&heights, &[kept], room).unwrap();
+        for (i, spot) in spots.iter().enumerate() {
+            assert!(is_free(spot, &[kept]), "{spots:?}");
+            assert!(is_free(spot, &spots[i + 1..]), "{spots:?}");
+        }
+    }
+
+    #[test]
+    fn as_many_as_the_canvas_holds_fit_and_too_many_are_refused() {
+        let heights: Vec<f64> = (0..12).map(|n| 200.0 + 40.0 * f64::from(n % 5)).collect();
+        for h in [570.0, 642.0] {
+            let room = Rect::new(0.0, 0.0, 1120.0, h);
+            for n in 1..=heights.len() {
+                let spots = tidy(&heights[..n], &[], room).unwrap();
+                for (i, spot) in spots.iter().enumerate() {
+                    assert_eq!(within(*spot, room), *spot, "{n}: {spots:?}");
+                    assert!(is_free(spot, &spots[i + 1..]), "{n}: {spots:?}");
+                }
+            }
+        }
+        // Six do not fit in a small window.
+        let small = Rect::new(0.0, 0.0, 757.0, 390.0);
+        assert_eq!(tidy(&heights[..6], &[], small), None);
+    }
+
+    #[test]
     fn a_sheet_can_always_be_reached() {
         for rect in [
             Rect::new(-5000.0, -50.0, 300.0, 300.0),
@@ -288,14 +432,14 @@ mod tests {
 
     #[test]
     fn tidy_lays_them_side_by_side() {
-        let laid = tidy(&[300.0, 200.0, 500.0, 250.0, 100.0], ROOM);
+        let laid = tidy(&[300.0, 200.0, 500.0, 250.0, 100.0], &[], ROOM).unwrap();
         for (i, a) in laid.iter().enumerate() {
             assert!(a.x >= 0.0 && a.x + a.w <= ROOM.w);
             for b in &laid[i + 1..] {
                 assert_eq!(a.overlap(b), 0.0, "{laid:?}");
             }
         }
-        assert!(tidy(&[], ROOM).is_empty());
+        assert!(tidy(&[], &[], ROOM).unwrap().is_empty());
     }
 
     #[test]

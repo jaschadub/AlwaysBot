@@ -55,15 +55,29 @@ impl FallbackBrain {
             },
             _ => BrainError::failed(self.primary.name(), why),
         };
+        // With neither there, the one the user chose is the one to name.
+        let neither = |error: BrainError| match error {
+            BrainError::Unavailable { reason, .. } => refuse(&format!(
+                "the {} fallback is not reachable either ({reason})",
+                self.secondary.name()
+            )),
+            error => error,
+        };
         match self.handoff {
-            CloudFallback::Everything => self.secondary.answer(request, sink).await,
+            CloudFallback::Everything => {
+                self.secondary.answer(request, sink).await.map_err(neither)
+            }
             CloudFallback::Never => Err(refuse(&format!(
                 "the {} fallback runs in the cloud and brain.cloud_fallback is \"never\"",
                 self.secondary.name()
             ))),
             CloudFallback::JustTheQuestion => match &request.question_only {
                 Some(question) => {
-                    let mut answer = self.secondary.answer(question, sink).await?;
+                    let mut answer = self
+                        .secondary
+                        .answer(question, sink)
+                        .await
+                        .map_err(neither)?;
                     answer.origin.question_only = true;
                     Ok(answer)
                 }
@@ -232,6 +246,28 @@ mod tests {
             brain.reply(&request(), &tx).await,
             Err(BrainError::Failed { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn with_neither_there_the_first_is_the_one_named() {
+        let (tx, _rx) = unbounded_channel();
+        let brain = FallbackBrain::new(
+            fixed(
+                "Home GPU",
+                Reach::MyServer,
+                Err(|| BrainError::unavailable("Home GPU", "no route")),
+            ),
+            fixed(
+                "direct",
+                Reach::ThisComputer,
+                Err(|| BrainError::unavailable("direct", "nothing is listening")),
+            ),
+        );
+        let error = brain.answer(&request(), &tx).await.unwrap_err().to_string();
+        assert!(
+            error.starts_with("Home GPU is not reachable: no route; the direct fallback"),
+            "{error}"
+        );
     }
 
     #[tokio::test]

@@ -142,8 +142,15 @@
 
   // ───────────── sheets ─────────────
 
-  const narrow = () => desk.clientWidth < NARROW;
-  const room = () => ({ x: 0, y: 0, w: desk.clientWidth, h: desk.clientHeight });
+  // The scrollbar the desk has when the sheets are in rows does not count,
+  // or it would change what it depends on.
+  const room = () => ({ x: 0, y: 0, w: desk.offsetWidth, h: desk.offsetHeight });
+  // Sheets in rows that scroll, without places of their own.
+  const narrow = () => desk.offsetWidth < NARROW || Boolean(view?.crowded);
+  function flow() {
+    document.body.classList.toggle("narrow", narrow());
+    document.body.classList.toggle("crowded", narrow() && desk.offsetWidth >= NARROW);
+  }
 
   function lay(nodes, place) {
     const { style } = nodes.node;
@@ -341,11 +348,13 @@
       const start = { x: event.clientX, y: event.clientY, place: nodes.place };
       by.setPointerCapture(event.pointerId);
       nodes.dragging = true;
+      document.body.classList.add("holding");
       const follow = (e) =>
         lay(nodes, change(start.place, e.clientX - start.x, e.clientY - start.y));
       const drop = () => {
         by.removeEventListener("pointermove", follow);
         nodes.dragging = false;
+        document.body.classList.remove("holding");
         nodes.node.classList.remove("held");
         if (nodes.place !== start.place) moved(nodes, id, nodes.place);
       };
@@ -411,7 +420,12 @@
       nodes.node.remove();
       drawn.delete(id);
     }
+    flow();
+    const known = new Set(drawn.keys());
     for (const sheet of view.sheets) drawSheet(sheet);
+    // In rows a new sheet comes last, maybe out of sight.
+    const added = view.sheets.findLast((sheet) => !sheet.rolled && !known.has(sheet.id));
+    if (added && known.size && narrow()) drawn.get(added.id).node.scrollIntoView({ block: "nearest" });
     showStop();
     dress();
     $("empty").hidden = view.sheets.length > 0;
@@ -770,12 +784,12 @@
   function measure() {
     clearTimeout(measured);
     measured = setTimeout(() => act({ do: "room", room: room() }), 120);
-    document.body.classList.toggle("narrow", narrow());
+    flow();
   }
   new ResizeObserver(measure).observe(desk);
 
   desktop = root.dataset.theme ?? "dark";
-  document.body.classList.toggle("narrow", narrow());
+  flow();
   act({ do: "room", room: room() })
     .then(() => invoke("canvas_now"))
     .then((now) => {

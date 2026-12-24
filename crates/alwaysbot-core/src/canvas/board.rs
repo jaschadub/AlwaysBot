@@ -439,59 +439,96 @@ impl Board {
         Ok(id)
     }
 
-    /// Lays the open sheets side by side in `room`. Pinned ones stay.
+    /// Lays the open sheets side by side in `room`, around the pinned ones.
     pub fn tidy(&mut self, room: Rect) {
-        self.lay_out(room, |_| true);
+        // From here on they lie where they were put for the user.
+        for sheet in &mut self.sheets {
+            sheet.moved = false;
+        }
+        for i in 0..self.sheets.len() {
+            if !self.sheets[i].rolled && !self.sheets[i].pinned {
+                let h = self.sheets[i].place.map_or(320.0, |p| p.h);
+                let new = Rect::new(room.x, room.y, layout::WIDTH, h);
+                self.sheets[i].place.get_or_insert(new);
+            }
+        }
+        self.lay_out(room);
     }
 
-    fn lay_out(&mut self, room: Rect, which: impl Fn(&Sheet) -> bool) {
-        let mut open: Vec<usize> = (0..self.sheets.len())
-            .filter(|&i| !self.sheets[i].rolled && !self.sheets[i].pinned)
-            .filter(|&i| which(&self.sheets[i]))
-            .collect();
-        open.sort_by_key(|&i| self.sheets[i].made);
-        let heights: Vec<f64> = open
-            .iter()
-            .map(|&i| self.sheets[i].place.map_or(320.0, |p| p.h))
-            .collect();
-        for (&i, spot) in open.iter().zip(layout::tidy(&heights, room)) {
+    /// Lays out anew what the user has not put where it is. With no room
+    /// for them all, their places stay as they were.
+    fn lay_out(&mut self, room: Rect) {
+        for (i, spot) in self.arranged(room).unwrap_or_default() {
             self.sheets[i].place = Some(spot);
-            self.sheets[i].moved = false;
         }
     }
 
-    /// Where each sheet is drawn in `room`. That is its place, unless the
-    /// window has become too small for it: then the sheets are laid out side
-    /// by side, or, when the user has put one of them where it is, each is
-    /// only moved back into sight. Their own places are kept for when the
-    /// window grows again.
-    pub fn shown(&self, room: Rect) -> Vec<Option<Rect>> {
-        let own: Vec<Option<Rect>> = self.sheets.iter().map(|s| s.place).collect();
-        let within: Vec<Option<Rect>> = own
+    /// The open sheets that have a place, with their numbers.
+    fn open(&self) -> impl Iterator<Item = (usize, &Sheet, Rect)> {
+        let open = |(i, sheet): (usize, _)| {
+            let sheet: &Sheet = sheet;
+            sheet.place.filter(|_| !sheet.rolled).map(|p| (i, sheet, p))
+        };
+        self.sheets.iter().enumerate().filter_map(open)
+    }
+
+    /// New places side by side for the open sheets, around the ones the user
+    /// has moved or pinned. None when there is no room for them all.
+    fn arranged(&self, room: Rect) -> Option<Vec<(usize, Rect)>> {
+        let (kept, mut others): (Vec<_>, Vec<_>) =
+            self.open().partition(|(_, s, _)| s.moved || s.pinned);
+        others.sort_by_key(|(_, sheet, _)| sheet.made);
+        let own: Vec<Rect> = kept.iter().map(|k| k.2).collect();
+        let seen: Vec<Rect> = own.iter().map(|p| layout::within(*p, room)).collect();
+        let apart = |all: &[Rect]| (1..all.len()).all(|n| layout::is_free(&all[n], &all[..n]));
+        // Pushed onto each other by a smaller window, they are laid out too.
+        let (seen, all) = if apart(&own) && !apart(&seen) {
+            let mut all = kept;
+            all.extend(others);
+            (Vec::new(), all)
+        } else {
+            (seen, others)
+        };
+        let heights: Vec<f64> = all.iter().map(|sheet| sheet.2.h).collect();
+        let spots = layout::tidy(&heights, &seen, room)?;
+        Some(all.iter().map(|sheet| sheet.0).zip(spots).collect())
+    }
+
+    /// Where each sheet is drawn in `room`: its own place, moved into sight
+    /// if need be. When the window has become too small for that, or sheets
+    /// the user did not move lie on each other, they are laid out side by
+    /// side. Their own places are kept for when the window grows again.
+    ///
+    /// Also whether there is no room for them all: then the page shows them
+    /// in rows that scroll, and no places.
+    pub fn shown(&self, room: Rect) -> (Vec<Option<Rect>>, bool) {
+        let mut shown: Vec<Option<Rect>> = self
+            .sheets
             .iter()
-            .map(|place| place.map(|p| layout::within(p, room)))
+            .map(|sheet| sheet.place.map(|p| layout::within(p, room)))
             .collect();
-        let open = |(sheet, _): &(&Sheet, usize)| !sheet.rolled && sheet.place.is_some();
-        let mut open: Vec<(&Sheet, usize)> = self.sheets.iter().zip(0..).filter(open).collect();
-        let fits = open.iter().all(|&(_, i)| own[i] == within[i]);
-        if fits || open.iter().any(|(sheet, _)| sheet.moved || sheet.pinned) {
-            return within;
+        let fits = self.open().all(|(_, _, p)| layout::within(p, room) == p);
+        let unmoved: Vec<Rect> = self
+            .open()
+            .filter(|(_, sheet, _)| !sheet.moved)
+            .map(|(_, _, place)| place)
+            .collect();
+        let apart = (1..unmoved.len()).all(|n| layout::is_free(&unmoved[n], &unmoved[..n]));
+        if fits && apart {
+            return (shown, false);
         }
-        open.sort_by_key(|(sheet, _)| sheet.made);
-        let heights: Vec<f64> = open
-            .iter()
-            .filter_map(|(sheet, _)| sheet.place.map(|p| p.h))
-            .collect();
-        let mut shown = within;
-        for (&(_, i), spot) in open.iter().zip(layout::tidy(&heights, room)) {
+        let Some(spots) = self.arranged(room) else {
+            return (shown, true);
+        };
+        for (i, spot) in spots {
             shown[i] = Some(spot);
         }
-        shown
+        (shown, false)
     }
 
     /// The user put a sheet at `place`. The others stay where they are seen.
     pub fn put(&mut self, id: &str, place: Rect, room: Rect) {
-        for (sheet, seen) in self.shown(room).into_iter().enumerate() {
+        for (sheet, seen) in self.shown(room).0.into_iter().enumerate() {
             self.sheets[sheet].place = seen;
         }
         if let Some(sheet) = self.sheet_mut(id) {
@@ -501,22 +538,21 @@ impl Board {
     }
 
     /// Finds a spot of this size for a sheet that has none yet. When none
-    /// is free, the open sheets are laid out anew to make room, unless the
-    /// user has put one of them where it is.
+    /// is free, the open sheets are laid out anew to make room, around the
+    /// ones the user has moved or pinned.
     pub fn settle(&mut self, id: &str, w: f64, h: f64, room: Rect) {
         let taken: Vec<Rect> = self
             .sheets
             .iter()
-            .zip(self.shown(room))
+            .zip(self.shown(room).0)
             .filter(|(s, _)| s.id != id && !s.rolled)
             .filter_map(|(_, place)| place)
             .collect();
         if let Some(sheet) = self.sheet_mut(id).filter(|s| s.place.is_none()) {
             let spot = layout::place(w, h, &taken, room);
             sheet.place = Some(spot);
-            let theirs = |s: &Sheet| !s.rolled && (s.moved || s.pinned);
-            if !layout::is_free(&spot, &taken) && !self.sheets.iter().any(theirs) {
-                self.lay_out(room, |sheet| sheet.place.is_some());
+            if !layout::is_free(&spot, &taken) {
+                self.lay_out(room);
             }
         }
     }
@@ -808,8 +844,19 @@ mod tests {
         }
         board.sheet_mut(&ids[0]).unwrap().moved = true;
         board.settle(&ids[5], 344.0, 460.0, room);
-        assert!((0..5).all(|n| place(&board, n) == Some(laid[n])));
-        assert!(place(&board, 5).is_some());
+        assert_eq!(place(&board, 0), Some(laid[0]));
+        let laid: Vec<Rect> = (0..6).filter_map(|n| place(&board, n)).collect();
+        for (n, spot) in laid.iter().enumerate() {
+            assert!(layout::is_free(spot, &laid[n + 1..]), "{laid:?}");
+        }
+        // The same with a pinned one.
+        board.sheet_mut(&ids[0]).unwrap().pinned = true;
+        board.tidy(room);
+        assert_eq!(place(&board, 0), Some(laid[0]));
+        assert_eq!(
+            board.shown(room),
+            (board.sheets.iter().map(|s| s.place).collect(), false)
+        );
     }
 
     #[test]
@@ -822,24 +869,26 @@ mod tests {
             board.settle(&id, 344.0, 400.0, room);
         }
         let own: Vec<_> = board.sheets.iter().map(|s| s.place).collect();
-        assert_eq!(board.shown(room), own);
+        assert_eq!(board.shown(room), (own.clone(), false));
         let inside = |spots: &[Rect]| {
             spots
                 .iter()
                 .all(|s| s.x >= 0.0 && s.y >= 0.0 && s.x + s.w <= 780.0 && s.y + s.h <= 480.0)
         };
-        let seen: Vec<Rect> = board.shown(small).into_iter().flatten().collect();
+        let seen: Vec<Rect> = board.shown(small).0.into_iter().flatten().collect();
         assert!(inside(&seen), "{seen:?}");
         for (n, spot) in seen.iter().enumerate() {
             assert!(layout::is_free(spot, &seen[n + 1..]), "{seen:?}");
         }
         // Its own places are kept, until the user moves one.
-        assert_eq!(board.shown(room), own);
+        assert_eq!(board.shown(room), (own.clone(), false));
         let id = board.sheets[0].id.clone();
         board.put(&id, Rect::new(10.0, 10.0, 300.0, 200.0), small);
-        let after: Vec<Rect> = board.shown(small).into_iter().flatten().collect();
+        let after: Vec<Rect> = board.shown(small).0.into_iter().flatten().collect();
         assert_eq!(after[0], Rect::new(10.0, 10.0, 300.0, 200.0));
         assert_eq!(after[1..], seen[1..]);
+        // Too small for them all: they are to scroll.
+        assert!(board.shown(Rect::new(0.0, 0.0, 730.0, 200.0)).1);
     }
 
     #[test]

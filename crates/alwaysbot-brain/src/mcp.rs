@@ -27,6 +27,9 @@ pub const MAX_LINE: usize = 4 * 1024 * 1024;
 pub const MAX_TOTAL: usize = 16 * 1024 * 1024;
 /// How long a server gets to start and answer `initialize`.
 pub const START_TIMEOUT: Duration = Duration::from_secs(20);
+/// The same when the user waits for its list of tools: `npx` and the like
+/// download the server the first time.
+pub const FIRST_START_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long one tool call may take.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(50);
 /// Most tools read from one server.
@@ -565,6 +568,11 @@ pub struct Client<T: Transport> {
 impl<T: Transport> Client<T> {
     /// Opens a session: `initialize`, then `notifications/initialized`.
     pub fn start(transport: T) -> Result<Self> {
+        Self::start_within(transport, START_TIMEOUT)
+    }
+
+    /// [`Client::start`] with its own time limit.
+    pub fn start_within(transport: T, timeout: Duration) -> Result<Self> {
         let mut client = Self {
             transport,
             next_id: 1,
@@ -576,7 +584,7 @@ impl<T: Transport> Client<T> {
                 "capabilities": {},
                 "clientInfo": {"name": "alwaysbot", "version": env!("CARGO_PKG_VERSION")},
             }),
-            START_TIMEOUT,
+            timeout,
         )?;
         client
             .transport
@@ -1000,7 +1008,7 @@ pub fn with_session<R>(
     server: &Server,
     work: impl FnOnce(&mut dyn FnMut(Request) -> Result<Answer>) -> Result<R>,
 ) -> Result<R> {
-    with_keys(server, &find_key, work).map(|(answer, _)| answer)
+    with_keys(server, &find_key, START_TIMEOUT, work).map(|(answer, _)| answer)
 }
 
 /// [`with_session`] with keys from `lookup`; also returns the key values,
@@ -1008,6 +1016,7 @@ pub fn with_session<R>(
 fn with_keys<R>(
     server: &Server,
     lookup: &dyn Fn(&str) -> Option<String>,
+    start: Duration,
     work: impl FnOnce(&mut dyn FnMut(Request) -> Result<Answer>) -> Result<R>,
 ) -> Result<(R, Vec<String>)> {
     let resolved = server.resolve(lookup)?;
@@ -1016,12 +1025,12 @@ fn with_keys<R>(
         match &resolved.url {
             Some(url) => {
                 let http = HttpServer::new(url)?.with_headers(resolved.headers.clone());
-                let mut client = Client::start(http)?;
+                let mut client = Client::start_within(http, start)?;
                 work(&mut |request| request.run(&mut client))
             }
             None => {
                 let mut process = StdioServer::start(&resolved.command, &resolved.env)?;
-                let mut client = Client::start(&mut process)?;
+                let mut client = Client::start_within(&mut process, start)?;
                 work(&mut |request| request.run(&mut client))
             }
         }
@@ -1071,9 +1080,11 @@ pub fn list_tools_with(
     server: &Server,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Result<Vec<ToolInfo>> {
-    let (mut tools, secrets) = with_keys(server, lookup, |ask| match ask(Request::ListTools)? {
-        Answer::Tools(tools) => Ok(tools),
-        Answer::Result(_) => bail!("unexpected answer"),
+    let (mut tools, secrets) = with_keys(server, lookup, FIRST_START_TIMEOUT, |ask| {
+        match ask(Request::ListTools)? {
+            Answer::Tools(tools) => Ok(tools),
+            Answer::Result(_) => bail!("unexpected answer"),
+        }
     })?;
     for tool in &mut tools {
         tool.name = withhold(&tool.name, &secrets);
@@ -1106,7 +1117,7 @@ pub fn call_with(
     arguments: Value,
     timeout: Duration,
 ) -> Result<Value> {
-    let (mut result, secrets) = with_keys(server, lookup, |ask| {
+    let (mut result, secrets) = with_keys(server, lookup, START_TIMEOUT, |ask| {
         match ask(Request::Call {
             tool: tool.to_string(),
             arguments,

@@ -333,11 +333,19 @@
     };
   }
 
+  // What is searched for is not a sentence: a Mac would correct it when the
+  // box loses the focus, and the click that took it would miss.
+  function asTyped(input) {
+    for (const name of ["autocomplete", "autocorrect", "autocapitalize"]) input.setAttribute(name, "off");
+    input.spellcheck = false;
+  }
+
   // Click a heading to sort by it; a longer table can be searched.
   function table() {
     const node = el("div", "table");
     const find = el("input", "find");
     find.type = "search";
+    asTyped(find);
     find.placeholder = "Find in this table";
     find.setAttribute("aria-label", "Find in this table");
     const scroll = el("div", "scroll");
@@ -428,6 +436,7 @@
     trouble.type = "button";
     const find = el("input", "find");
     find.type = "search";
+    asTyped(find);
     find.placeholder = "Find in this list";
     find.setAttribute("aria-label", "Find in this list");
     bar.append(find, trouble);
