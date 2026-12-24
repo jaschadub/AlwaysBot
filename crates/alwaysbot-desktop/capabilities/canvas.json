@@ -13,6 +13,7 @@
     "allow-character",
     "allow-canvas-do",
     "allow-canvas-say",
+    "allow-canvas-to-chat",
     "allow-canvas-text",
     "allow-canvas-save",
     "allow-canvas-page",

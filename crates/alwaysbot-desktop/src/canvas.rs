@@ -235,6 +235,9 @@ pub fn open(app: &AppHandle) {
                 // Desktops that place windows themselves (Wayland) ignore this.
                 let _ = window.set_position(place);
             }
+            // The user asked for it. A Mac leaves a new window of an app
+            // that is not in front behind the others.
+            let _ = window.set_focus();
             window.on_window_event(|event| {
                 if let WindowEvent::Destroyed = event {
                     OPEN.store(false, Ordering::Relaxed);
@@ -1059,9 +1062,12 @@ pub enum Deed {
         w: f64,
         h: f64,
     },
+    /// `by_user` is unset when a sheet follows the length of its text.
     Move {
         id: String,
         place: Rect,
+        #[serde(default)]
+        by_user: bool,
     },
     /// Read a sheet from this computer again.
     Refresh {
@@ -1166,8 +1172,11 @@ impl State {
             }
             Deed::Pin { id, on } => self.edit(&id, |sheet| sheet.pinned = on),
             Deed::Settle { id, w, h } => self.board(|board| board.settle(&id, w, h, room)),
-            Deed::Move { id, place } => {
-                self.edit(&id, |sheet| sheet.place = Some(layout::clamp(place, room)));
+            Deed::Move { id, place, by_user } => {
+                self.edit(&id, |sheet| {
+                    sheet.place = Some(layout::clamp(place, room));
+                    sheet.moved |= by_user;
+                });
             }
             Deed::Refresh { id } => {
                 for topic in self.topics(&id) {
@@ -1231,49 +1240,57 @@ pub struct Said {
     alone: bool,
 }
 
-/// Something typed on the canvas, about the sheet `about` when one is
-/// picked. What the canvas can do itself is done; anything else goes to
-/// the bot as if typed in its chat, and the bot answers where it is.
+/// What waits in the chat's box when the canvas opens the chat.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Fill {
+    text: String,
+    /// The sheet the next message is about.
+    about: Option<About>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct About {
+    id: String,
+    title: String,
+}
+
+/// Something typed in the canvas's box for adding sheets. What the canvas
+/// can do itself is done, and what is to be written onto a sheet goes to the
+/// bot. Anything else was meant for the bot: it waits in the chat, for the
+/// user to send. `busy` is set while the bot is on another reply.
 #[tauri::command]
-pub fn canvas_say(app: AppHandle, text: String, about: Option<String>) -> Result<Said, String> {
-    let in_sight = ["pet", "main"]
-        .iter()
-        .filter_map(|label| app.get_webview_window(label))
-        .any(|window| window.is_visible().unwrap_or(false));
-    let to_the_bot = Said {
-        line: None,
-        alone: !in_sight,
-    };
+pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, String> {
     let text = text.trim().to_string();
     if text.is_empty() {
         return Ok(Said::default());
-    }
-    let link = app.state::<crate::Link>();
-    if let Some(id) = about {
-        let item = {
-            let state = state(&app).ok_or("The canvas is not ready.")?;
-            let board = state.shelf.board();
-            let sheet = board.sheet(&id).ok_or("That sheet is gone.")?;
-            if !state.sheet(sheet).can_ask {
-                return Err("This sheet stays on this computer.".to_string());
-            }
-            let kind = Kind::File {
-                name: sheet.title.clone(),
-            };
-            Handed::new(kind, &sheet.markdown()).map_err(|e| e.to_string())?
-        };
-        link.tell(Command::AskAbout(item, text));
-        return Ok(to_the_bot);
     }
     let place = Place {
         on_canvas: true,
         trying: TRYING.load(Ordering::Relaxed),
     };
     match understand(&text, place, true) {
+        None => {
+            let fill = Fill { text, about: None };
+            crate::fill_chat(&app, Some(fill));
+            Ok(Said {
+                line: Some("That is one for my chat. It waits there for you to send.".to_string()),
+                alone: false,
+            })
+        }
         // The chat reads this one the same way.
-        Some(Ask::Write { .. }) | None => {
-            link.tell(Command::Send(text));
-            Ok(to_the_bot)
+        Some(Ask::Write { .. }) => {
+            if busy {
+                return Err("I am still on the last one. Try again in a moment.".to_string());
+            }
+            let in_sight = ["pet", "main"]
+                .iter()
+                .filter_map(|label| app.get_webview_window(label))
+                .any(|window| window.is_visible().unwrap_or(false));
+            app.state::<crate::Link>().tell(Command::Send(text));
+            Ok(Said {
+                line: None,
+                alone: !in_sight,
+            })
         }
         Some(Ask::Close) => {
             act(&app, Ask::Close);
@@ -1291,7 +1308,42 @@ pub fn canvas_say(app: AppHandle, text: String, about: Option<String>) -> Result
     }
 }
 
-/// What the "Put up" menu offers besides the canvas's own sheets.
+/// The sheet `id`, when it may go to a brain.
+fn askable(app: &AppHandle, id: &str) -> Result<Sheet, String> {
+    let state = state(app).ok_or("The canvas is not ready.")?;
+    let sheet = state.shelf.board().sheet(id).ok_or("That sheet is gone.")?;
+    if !state.sheet(sheet).can_ask {
+        return Err("This sheet stays on this computer.".to_string());
+    }
+    Ok(sheet.clone())
+}
+
+/// Opens the chat for a question about the sheet `id`.
+#[tauri::command]
+pub fn canvas_to_chat(app: AppHandle, id: String) -> Result<(), String> {
+    let title = askable(&app, &id)?.title;
+    let fill = Fill {
+        text: String::new(),
+        about: Some(About { id, title }),
+    };
+    crate::fill_chat(&app, Some(fill));
+    Ok(())
+}
+
+/// A message from the chat about the sheet `id`, which goes along with it.
+#[tauri::command]
+pub fn canvas_ask(app: AppHandle, id: String, text: String) -> Result<(), String> {
+    let sheet = askable(&app, &id)?;
+    let kind = Kind::File {
+        name: sheet.title.clone(),
+    };
+    let item = Handed::new(kind, &sheet.markdown()).map_err(|e| e.to_string())?;
+    app.state::<crate::Link>()
+        .tell(Command::AskAbout(item, text));
+    Ok(())
+}
+
+/// What the menu beside the box offers besides the canvas's own sheets.
 #[derive(Debug, Default, Serialize)]
 pub struct Offers {
     /// A place is set for the weather.

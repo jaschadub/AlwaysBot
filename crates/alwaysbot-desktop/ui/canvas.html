@@ -21,7 +21,7 @@
           <h2>Nothing on the canvas yet</h2>
           <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
           <div id="starters"></div>
-          <p class="hint">Or say what you want below, such as “compare three tents for rainy weather on the canvas”.</p>
+          <p class="hint">Or name one below, such as “weather in Lisbon”. To talk with me, use my chat.</p>
         </section>
       </main>
 
@@ -38,14 +38,13 @@
 
       <footer id="ledge">
         <div id="says" role="status" hidden></div>
-        <form id="talk-bar">
-          <span id="about" hidden><span id="about-title"></span><button id="about-off" type="button" aria-label="Not about this sheet">✕</button></span>
-          <input id="words" type="text" autocomplete="off" placeholder="Say what you want here" aria-label="Say what you want" />
-          <button id="stop" type="button" hidden>Stop</button>
-          <button id="go" type="submit" class="main" aria-label="Send">↵</button>
+        <form id="add-bar">
+          <input id="words" type="text" autocomplete="off" placeholder="Add a sheet, like “weather”" aria-label="Add a sheet" title="Such as “weather in Lisbon”, “my agents” or “a list for the trip”" />
+          <button id="pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Pick a sheet" title="Pick a sheet">▾</button>
+          <button id="go" type="submit" class="main">Add</button>
         </form>
+        <button id="stop" type="button" hidden>Stop writing</button>
         <div id="tools">
-          <button id="add" type="button" aria-haspopup="menu" aria-expanded="false">Put up…</button>
           <button id="tidy" type="button">Tidy</button>
           <button id="look-open" type="button" aria-expanded="false">Look</button>
         </div>

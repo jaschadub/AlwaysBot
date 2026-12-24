@@ -288,6 +288,8 @@ button[aria-pressed="true"] {
 .sheet button.quiet:focus-visible {
   color: var(--ink);
 }
+/* The emoji is red by itself, which would read as "on". */
+#pin[aria-pressed="false"],
 .sheet > header button.quiet[aria-pressed="false"] {
   filter: grayscale(1) opacity(0.6);
 }
@@ -1234,11 +1236,12 @@ th[aria-sort="descending"] button::after {
 }
 #tools {
   display: flex;
+  margin-left: auto;
   gap: 6px;
 }
 #menu {
   position: absolute;
-  right: 16px;
+  left: 16px;
   bottom: calc(100% + 8px);
   display: grid;
   min-width: 190px;
@@ -1281,9 +1284,9 @@ th[aria-sort="descending"] button::after {
   box-shadow: 0 0 0 2px var(--watch);
   font-weight: 600;
 }
-#talk-bar {
+#add-bar {
   display: flex;
-  flex: 1;
+  flex: 0 1 360px;
   align-items: center;
   gap: 6px;
   min-width: 0;
@@ -1292,7 +1295,7 @@ th[aria-sort="descending"] button::after {
   border-radius: 12px;
   background: var(--paper);
 }
-#talk-bar:focus-within {
+#add-bar:focus-within {
   border-color: var(--my-accent, var(--accent));
 }
 
@@ -1346,28 +1349,7 @@ th[aria-sort="descending"] button::after {
 #words::placeholder {
   color: var(--faint);
 }
-#about {
-  display: flex;
-  align-items: center;
-  max-width: 45%;
-  padding-left: 9px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--my-accent, var(--accent)) 20%, var(--paper));
-  font-size: 12.5px;
-}
-#about-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#about button {
-  padding: 3px 7px;
-  border: 0;
-}
-.thinking #talk-bar {
-  border-style: dashed;
-}
-.private #talk-bar {
+.private #add-bar {
   border-color: var(--watch);
 }
 #trial {
@@ -1484,6 +1466,6 @@ th[aria-sort="descending"] button::after {
 .narrow #ledge {
   flex-wrap: wrap;
 }
-.narrow #talk-bar {
+.narrow #add-bar {
   flex-basis: 100%;
 }

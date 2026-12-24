@@ -161,6 +161,9 @@ pub struct Sheet {
     /// Where the user, or the first free spot, put it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Rect>,
+    /// The user put it there, so it is not moved to make room.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
     /// Higher lies in front.
     #[serde(default)]
     pub z: u64,
@@ -309,6 +312,7 @@ impl Board {
             title: cut(title.trim(), super::surface::MAX_TITLE),
             edits: Edits::default(),
             place: None,
+            moved: false,
             z,
             pinned: false,
             rolled: false,
@@ -437,8 +441,13 @@ impl Board {
 
     /// Lays the open sheets side by side in `room`. Pinned ones stay.
     pub fn tidy(&mut self, room: Rect) {
+        self.lay_out(room, |_| true);
+    }
+
+    fn lay_out(&mut self, room: Rect, which: impl Fn(&Sheet) -> bool) {
         let mut open: Vec<usize> = (0..self.sheets.len())
             .filter(|&i| !self.sheets[i].rolled && !self.sheets[i].pinned)
+            .filter(|&i| which(&self.sheets[i]))
             .collect();
         open.sort_by_key(|&i| self.sheets[i].made);
         let heights: Vec<f64> = open
@@ -447,10 +456,13 @@ impl Board {
             .collect();
         for (&i, spot) in open.iter().zip(layout::tidy(&heights, room)) {
             self.sheets[i].place = Some(spot);
+            self.sheets[i].moved = false;
         }
     }
 
-    /// Finds a spot of this size for a sheet that has none yet.
+    /// Finds a spot of this size for a sheet that has none yet. When none
+    /// is free, the open sheets are laid out anew to make room, unless the
+    /// user has put one of them where it is.
     pub fn settle(&mut self, id: &str, w: f64, h: f64, room: Rect) {
         let taken: Vec<Rect> = self
             .sheets
@@ -459,7 +471,12 @@ impl Board {
             .filter_map(|s| s.place)
             .collect();
         if let Some(sheet) = self.sheet_mut(id).filter(|s| s.place.is_none()) {
-            sheet.place = Some(layout::place(w, h, &taken, room));
+            let spot = layout::place(w, h, &taken, room);
+            sheet.place = Some(spot);
+            let theirs = |s: &Sheet| !s.rolled && (s.moved || s.pinned);
+            if !layout::is_free(&spot, &taken) && !self.sheets.iter().any(theirs) {
+                self.lay_out(room, |sheet| sheet.place.is_some());
+            }
         }
     }
 
@@ -730,6 +747,28 @@ mod tests {
         board
             .add(title, bot(), |id| Some(compose::sheet(id, title, text)), 1)
             .unwrap()
+    }
+
+    #[test]
+    fn a_full_canvas_makes_room_but_leaves_what_the_user_placed() {
+        let room = Rect::new(0.0, 0.0, 1120.0, 700.0);
+        let mut board = Board::default();
+        let ids: Vec<String> = (0..6)
+            .map(|n| written(&mut board, &format!("Sheet {n}"), "text"))
+            .collect();
+        let place = |board: &Board, n: usize| board.sheet(&ids[n]).unwrap().place;
+        for id in &ids[..5] {
+            board.settle(id, 344.0, 460.0, room);
+        }
+        assert_eq!(place(&board, 5), None);
+        let laid: Vec<Rect> = (0..5).filter_map(|n| place(&board, n)).collect();
+        for (n, spot) in laid.iter().enumerate() {
+            assert!(layout::is_free(spot, &laid[n + 1..]), "{laid:?}");
+        }
+        board.sheet_mut(&ids[0]).unwrap().moved = true;
+        board.settle(&ids[5], 344.0, 460.0, room);
+        assert!((0..5).all(|n| place(&board, n) == Some(laid[n])));
+        assert!(place(&board, 5).is_some());
     }
 
     #[test]

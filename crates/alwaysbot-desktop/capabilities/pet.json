@@ -9,6 +9,7 @@
     "core:default",
     "core:window:allow-start-dragging",
     "allow-send",
+    "allow-canvas-ask",
     "allow-caught",
     "allow-choose",
     "allow-let-go",

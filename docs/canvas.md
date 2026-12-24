@@ -3,8 +3,8 @@
 The canvas is a desk for answers worth keeping. A table, a plan or a list
 lands on it as a **sheet** you can work with: tick things off, sort a table,
 type a note, move it aside, come back to it tomorrow. Your bot stays where it
-is on the screen and answers there; tell it what you want next in its chat,
-out loud, or in the bar at the bottom of the canvas.
+is on the screen, and you talk with it there or out loud. The box at the
+bottom of the canvas is only for adding sheets.
 
 ![The canvas with a comparison, this computer's load and today's calendar](images/canvas.png)
 
@@ -34,9 +34,12 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "my agents", "Claude Code sessions" | What your [other agents](#other-agents) are doing, live |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
-In the canvas's own bar you can leave out "on the canvas" for all but the
-first. By voice and in the other chats, only a message that names the
-canvas counts.
+Type these in the box at the bottom of the canvas, or pick one with **▾**
+beside it. There you can leave out "on the canvas" for all but the first. By
+voice and in the bot's chat, only a message that names the canvas counts.
+
+Anything else you type in the box is a message for the bot: its chat opens
+with your words in it, and nothing is sent until you send it.
 
 Any brain works. It writes Markdown as always, and AlwaysBot turns tables,
 `- [ ]` lines, "Name: 42%" lines and values over time into parts you can
@@ -45,7 +48,7 @@ use. What it does not recognize stays the text it was.
 ## Live sheets
 
 Some sheets keep themselves up to date. AlwaysBot fetches them itself, on a
-timer, and no brain is asked. **Put up…** beside the bar lists them.
+timer, and no brain is asked. **▾** in the box lists them.
 
 | Sheet | From | Refreshed every |
 |---|---|---|
@@ -134,11 +137,13 @@ in the cloud are not listed.
 - Drag a sheet by its bar, resize it at the corner, and pin it to keep it in
   front. With the keyboard, move to its title and use the arrow keys, with
   Shift to resize.
+- When a new sheet finds no free spot, the others move together to make
+  room. Once you have moved or pinned one, they all stay where they are.
 - **Tidy** lays the open sheets side by side. Pinned ones stay.
 - Roll a sheet up and it waits as a small scroll at the edge.
 - "Bring back the last sheet" undoes closing one.
-- **Ask about this** sends the sheet, with your ticks and notes, along with
-  your next question.
+- **Ask about this** opens the bot's chat. The sheet, with your ticks and
+  notes, goes along with the next message you send there.
 - **Copy** and **Save** (as a note) take your changes with them.
 - The canvas holds 12 sheets. In a narrow window they stack.
 

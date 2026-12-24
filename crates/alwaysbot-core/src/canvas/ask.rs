@@ -1,7 +1,7 @@
 //! What the user wants of the canvas, from their words. Read on this
 //! computer. In the chat and by voice only a message that names the canvas
 //! counts, so no ordinary message is taken for one; in the canvas's own
-//! talk bar the short forms do too.
+//! box for adding sheets the short forms do too.
 
 use super::cut;
 use super::facts::Topic;
@@ -86,7 +86,7 @@ impl Ask {
 /// Where the words were said.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Place {
-    /// In the canvas's own talk bar.
+    /// In the canvas's own box for adding sheets.
     pub on_canvas: bool,
     /// A look is waiting to be kept.
     pub trying: bool,
@@ -148,7 +148,7 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
         None => {}
     }
     // Only a request that says where: "is the canvas nice" is for the
-    // brain, as is anything else typed in the talk bar.
+    // bot's chat, as is anything else typed in the canvas's box.
     end?;
     let request = without_end(text);
     let words = request.split_whitespace().count();

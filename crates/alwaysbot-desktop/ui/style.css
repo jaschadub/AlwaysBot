@@ -756,6 +756,37 @@ textarea:focus-visible {
   align-items: flex-end;
   gap: 6px;
 }
+/* The sheet the next message is about (about.js). */
+#about {
+  flex: none;
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  max-width: 100%;
+  margin: 0;
+  padding-left: 9px;
+  border: 1px solid currentColor;
+  border-radius: 9px;
+  box-sizing: border-box;
+  font-size: 12px;
+}
+#about[hidden] {
+  display: none;
+}
+#about span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#about button {
+  flex: none;
+  padding: 3px 8px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
 /* The chat commands, shown while a message starts with "/" (slash.js). */
 #suggest {
   flex: none;

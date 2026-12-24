@@ -1346,10 +1346,18 @@ fn show_or_hide(app: &AppHandle) {
 }
 
 fn open_chat(app: &AppHandle) {
+    fill_chat(app, None);
+}
+
+/// Opens the chat, with something from elsewhere waiting in its box.
+fn fill_chat(app: &AppHandle, fill: Option<canvas::Fill>) {
     if let Some(window) = bot_window(app) {
         let _ = window.show();
         let _ = window.set_focus();
         let _ = app.emit_to(window.label(), "open-chat", ());
+        if let Some(fill) = fill {
+            let _ = app.emit_to(window.label(), "chat-fill", fill);
+        }
     }
 }
 
@@ -2037,6 +2045,8 @@ fn main() {
             canvas::canvas_now,
             canvas::canvas_do,
             canvas::canvas_say,
+            canvas::canvas_to_chat,
+            canvas::canvas_ask,
             canvas::canvas_offers,
             canvas::canvas_text,
             canvas::canvas_save,

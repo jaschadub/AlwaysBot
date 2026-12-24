@@ -56,7 +56,7 @@
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
-    call("send", { text });
+    sendText(text);
     // The box shrinks back to one line and the bot stops looking up.
     input.dispatchEvent(new Event("input"));
   }
@@ -446,9 +446,13 @@
     }
     if (!text) return;
     input.value = "";
-    call("send", { text });
+    if (answering) call("send", { text });
+    else sendText(text);
   });
 
+  const sendText = window.attachAbout({
+    input, form, invoke, listen, trouble: (why) => addLine("note", why),
+  });
   window.attachSlashCommands({ input, form, list: document.getElementById("suggest"), invoke });
   // After the "/" list, so it sees Enter first.
   window.attachGrowingInput({ input, form });

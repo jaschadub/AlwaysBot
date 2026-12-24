@@ -23,7 +23,6 @@
   const MIN = { w: 240, h: 120 };
 
   let view = null;
-  let about = null;
   let desktop = "dark";
   const drawn = new Map(); // id -> the sheet's nodes
 
@@ -67,11 +66,16 @@
     }
   });
 
+  // The bot is on a reply. Only a sheet it is writing is stopped from here.
+  let busy = false;
+  let stoppable = false;
+  function showStop() {
+    $("stop").hidden = !stoppable || !view?.sheets.some((sheet) => sheet.busy);
+  }
   listen("face", ({ payload: face }) => {
-    words.placeholder = `Tell ${face.name} what you want here`;
-    $("stop").hidden = !face.stoppable;
-    $("go").disabled = face.busy;
-    document.body.classList.toggle("thinking", face.busy);
+    busy = face.busy;
+    stoppable = face.stoppable;
+    showStop();
   });
   invoke("refresh").catch(() => {});
 
@@ -187,6 +191,8 @@
       .filter((s) => s.id !== sheet.id && !s.rolled && s.place)
       .map((s) => s.place)
       .filter((p) => p.x < place.x + place.w && place.x < p.x + p.w);
+    // On a full canvas it lies over another; growing would hide that one's title.
+    if (beside.some((p) => p.y < place.y + place.h && place.y < p.y + p.h)) return;
     const under = beside.filter((p) => p.y >= place.y + place.h).map((p) => p.y - 18);
     const over = beside.filter((p) => p.y + p.h <= place.y).map((p) => p.y + p.h + 18);
     const low = Math.min(room().h - 18, ...under);
@@ -240,7 +246,8 @@
     page.append(body);
     const foot = el("footer");
     const origin = el("span", "origin");
-    const asking = button("Ask about this", "Ask the bot about this sheet", () => askAbout(id));
+    const asking = button("Ask about this", "Ask the bot about this sheet", () =>
+      invoke("canvas_to_chat", { id }).catch((error) => say(String(error), "trouble")));
     const again = button("↻", "Read it again", () => act({ do: "refresh", id }));
     const open = button("Page ↗", "Open the page this came from in your browser", () =>
       invoke("canvas_page", { id }).catch((error) => say(String(error), "trouble")),
@@ -319,7 +326,7 @@
     lay(nodes, next);
     const sheet = current(id);
     if (sheet) sheet.place = next;
-    act({ do: "move", id, place: next });
+    act({ do: "move", id, place: next, by_user: true });
   }
 
   function drag(nodes, by, change, id) {
@@ -399,9 +406,9 @@
       if (ids.has(id)) continue;
       nodes.node.remove();
       drawn.delete(id);
-      if (about === id) askAbout(null);
     }
     for (const sheet of view.sheets) drawSheet(sheet);
+    showStop();
     dress();
     $("empty").hidden = view.sheets.length > 0;
     document.body.classList.toggle("private", view.private);
@@ -542,7 +549,7 @@
   }
   $("look-open").addEventListener("click", () => showLook($("look").hidden));
 
-  // ───────────── the bar ─────────────
+  // ───────────── the box for adding a sheet ─────────────
 
   const PUT = [
     ["My day", { do: "show", topics: ["day"] }],
@@ -562,9 +569,8 @@
     }),
   );
 
-  // Fills the bar with the start of a request, for the user to finish.
+  // Fills the box with the start of a request, for the user to finish.
   function begin(text) {
-    askAbout(null);
     words.value = text;
     words.focus();
   }
@@ -573,7 +579,7 @@
   async function showMenu(on) {
     const offers = on && (await invoke("canvas_offers").catch(() => ({ place: false, tools: [] })));
     menu.hidden = !on;
-    $("add").setAttribute("aria-expanded", on);
+    $("pick").setAttribute("aria-expanded", on);
     if (!on) return;
     const live = (feed) => ({ do: "live", feed });
     const items = [
@@ -602,7 +608,7 @@
     );
     menu.firstChild.focus();
   }
-  $("add").addEventListener("click", () => showMenu(menu.hidden));
+  $("pick").addEventListener("click", () => showMenu(menu.hidden));
   menu.addEventListener("keydown", (event) => {
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by) return;
@@ -612,31 +618,19 @@
     all[(next + all.length) % all.length].focus();
   });
   document.addEventListener("pointerdown", (event) => {
-    if (!menu.hidden && !event.target.closest("#menu, #add")) showMenu(false);
+    if (!menu.hidden && !event.target.closest("#menu, #pick")) showMenu(false);
   });
   $("tidy").addEventListener("click", () => act({ do: "tidy" }));
   $("stop").addEventListener("click", () => invoke("cancel"));
 
-  function askAbout(id, text = "") {
-    about = id;
-    $("about").hidden = !id;
-    $("about-title").textContent = id ? `About ${current(id)?.title ?? "this"}` : "";
-    if (!id) return;
-    if (text) words.value = text;
-    words.focus();
-  }
-  $("about-off").addEventListener("click", () => askAbout(null));
-
-  $("talk-bar").addEventListener("submit", async (event) => {
+  $("add-bar").addEventListener("submit", async (event) => {
     event.preventDefault();
     const text = words.value.trim();
-    // One reply at a time; what is typed stays until it can go.
-    if (!text || $("go").disabled) return;
+    if (!text) return;
     try {
       say("");
-      const said = await invoke("canvas_say", { text, about });
+      const said = await invoke("canvas_say", { text, busy });
       words.value = "";
-      askAbout(null);
       alone = said.alone;
       if (said.line) say(said.line);
     } catch (error) {
@@ -650,18 +644,17 @@
       if (!$("ask").hidden) closeAsk();
       else if (!menu.hidden) {
         showMenu(false);
-        $("add").focus();
+        $("pick").focus();
       } else if (!$("look").hidden) {
         showLook(false);
         $("look-open").focus();
-      } else if (about) askAbout(null);
-      else if (view?.trial) act({ do: "undo" });
+      } else if (view?.trial) act({ do: "undo" });
       else if (writes(document.activeElement)) document.activeElement.blur();
       else invoke("canvas_close");
       return;
     }
-    // A letter typed on nothing in particular is for the bar; it lands
-    // there because the bar has the focus before the letter arrives.
+    // A letter typed on nothing in particular is for the box; it lands
+    // there because the box has the focus before the letter arrives.
     const letter = event.key.length === 1 && event.key !== " ";
     if (!letter || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
     if (writes(document.activeElement) || !$("ask").hidden || !menu.hidden) return;

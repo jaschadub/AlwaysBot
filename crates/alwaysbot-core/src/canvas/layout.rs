@@ -11,6 +11,8 @@ pub const MIN_HEIGHT: f64 = 120.0;
 pub const WIDTH: f64 = 344.0;
 /// Under this width the page shows one sheet at a time and ignores places.
 pub const NARROW: f64 = 720.0;
+/// The height of a sheet's bar, with its title.
+const BAR: f64 = 44.0;
 /// So much of a sheet's bar always stays on the canvas to take it by.
 const REACH: f64 = 80.0;
 
@@ -65,21 +67,35 @@ const SHORT: f64 = 200.0;
 
 /// A place in `room` for a sheet of this size: the free spot nearest the
 /// top right, if need be for a shorter sheet, whose text then scrolls. With
-/// no free spot, the one that covers the least of what is there. `taken`
-/// holds the other sheets.
+/// no free spot, one that leaves the bars of the others in sight if it can,
+/// and covers the least of them. `taken` holds the other sheets.
 pub fn place(w: f64, h: f64, taken: &[Rect], room: Rect) -> Rect {
-    let free = |spot: &Rect| taken.iter().all(|t| spot.overlap(t) <= 0.0);
     let whole = spot_for(w, h, taken, room);
-    if free(&whole) {
-        return whole;
-    }
-    [0.85, 0.7, 0.55]
-        .into_iter()
-        .map(|part| h * part)
-        .filter(|h| *h >= SHORT)
-        .map(|h| spot_for(w, h, taken, room))
-        .find(free)
+    let spots: Vec<Rect> = std::iter::once(whole)
+        .chain(
+            [0.85, 0.7, 0.55]
+                .into_iter()
+                .map(|part| h * part)
+                .filter(|h| *h >= SHORT)
+                .map(|h| spot_for(w, h, taken, room)),
+        )
+        .collect();
+    let bars_in_sight = |spot: &&Rect| taken.iter().all(|t| spot.overlap(&bar(t)) <= 0.0);
+    spots
+        .iter()
+        .find(|spot| is_free(spot, taken))
+        .or_else(|| spots.iter().find(bars_in_sight))
+        .copied()
         .unwrap_or(whole)
+}
+
+/// Whether `spot` covers none of `taken`.
+pub fn is_free(spot: &Rect, taken: &[Rect]) -> bool {
+    taken.iter().all(|t| spot.overlap(t) <= 0.0)
+}
+
+fn bar(sheet: &Rect) -> Rect {
+    Rect::new(sheet.x, sheet.y, sheet.w, BAR)
 }
 
 fn spot_for(w: f64, h: f64, taken: &[Rect], room: Rect) -> Rect {
@@ -95,7 +111,12 @@ fn spot_for(w: f64, h: f64, taken: &[Rect], room: Rect) -> Rect {
             other.x,
             other.x + other.w - w,
         ]);
-        ys.extend([other.y, other.y + other.h + GAP, other.y - GAP - h]);
+        ys.extend([
+            other.y,
+            other.y + other.h + GAP,
+            other.y - GAP - h,
+            other.y + BAR,
+        ]);
     }
     let right = (room.x + room.w - w - GAP).max(room.x);
     let low = (room.y + room.h - h).max(room.y);
@@ -113,7 +134,8 @@ fn spot_for(w: f64, h: f64, taken: &[Rect], room: Rect) -> Rect {
             let spot = Rect::new(x, y, w, h);
             let covered: f64 = taken
                 .iter()
-                .map(|t| spot.grown(GAP / 2.0 - 1.0).overlap(t))
+                // A hidden title is worse than hidden text.
+                .map(|t| spot.grown(GAP / 2.0 - 1.0).overlap(t) + 50.0 * spot.overlap(&bar(t)))
                 .sum();
             let far = (right - x) + 1.5 * (y - room.y);
             let better = best.is_none_or(|(least, near, _)| {
@@ -218,6 +240,18 @@ mod tests {
         let spot = place(380.0, 420.0, &taken, ROOM);
         assert_eq!(clamp(spot, ROOM), spot);
         assert!(taken.iter().all(|t| (t.x, t.y) != (spot.x, spot.y)));
+    }
+
+    #[test]
+    fn with_no_room_left_the_titles_stay_in_sight() {
+        let mut taken: Vec<Rect> = Vec::new();
+        for n in 0..5 {
+            let spot = place(344.0, 460.0, &taken, Rect::new(0.0, 0.0, 1120.0, 700.0));
+            for other in &taken {
+                assert_eq!(spot.overlap(&bar(other)), 0.0, "{n}: {taken:?} {spot:?}");
+            }
+            taken.push(spot);
+        }
     }
 
     #[test]
