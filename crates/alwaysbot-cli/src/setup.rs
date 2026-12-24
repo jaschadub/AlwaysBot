@@ -204,7 +204,8 @@ mod tests {
             download: DOWNLOADS[1],
         });
         assert_eq!(model, "gemma4:e4b");
-        assert!(lines[0].contains(discover::OLLAMA_INSTALL));
+        // On a Mac it depends on whether Homebrew is there.
+        assert_eq!(lines[0], install_line(discover::ollama_install_command()));
         assert!(lines[1].contains("ollama pull gemma4:e4b"));
         let (lines, _) = missing_lines(&NextStep::StartOllama {
             download: DOWNLOADS[0],
