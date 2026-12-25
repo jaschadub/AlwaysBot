@@ -10,7 +10,7 @@ use alwaysbot_brain::watch::{Bridge, Caller};
 use alwaysbot_core::canvas::board::{self, Origin};
 use alwaysbot_core::canvas::feeds::{self, Feed};
 use alwaysbot_core::canvas::surface::{self, Message};
-use alwaysbot_core::canvas::{compose, facts, logs, look};
+use alwaysbot_core::canvas::{compose, facts, logs, look, short_hash, text_of};
 use alwaysbot_core::paths::Paths;
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
@@ -118,9 +118,11 @@ fn read(file: &Path) -> Result<Vec<u8>> {
 }
 
 fn input(bytes: &[u8]) -> Result<Input> {
-    let text = std::str::from_utf8(bytes)
-        .context("that is not text")?
-        .trim();
+    let text = text_of(bytes);
+    if text.contains(['\0', '\u{fffd}']) {
+        bail!("that is not text");
+    }
+    let text = text.trim();
     if text.is_empty() {
         bail!("there is nothing in it");
     }
@@ -156,12 +158,14 @@ fn name_of(title: &str) -> String {
             name.push('_');
         }
     }
+    // What the name cannot hold still tells it from another sheet's.
+    let whole = name.len() <= 48 && !title.chars().any(|c| c.is_alphanumeric() && !c.is_ascii());
     name.truncate(48);
     let name = name.trim_end_matches('_');
-    if name == "s" {
-        "s_sheet_from_program".to_string()
-    } else {
-        name.to_string()
+    match (name, whole) {
+        ("s", true) => "s_sheet_from_program".to_string(),
+        (_, true) => name.to_string(),
+        (_, false) => format!("{name}_{}", &short_hash(title)[..8]),
     }
 }
 
@@ -222,7 +226,7 @@ fn put_in(
 pub fn put(home: &Path, file: &Path, title: Option<&str>, name: Option<&str>) -> Result<()> {
     let bytes = read(file)?;
     let stem = file.file_stem().and_then(|stem| stem.to_str());
-    let markdown = !bytes.trim_ascii_start().starts_with(b"{");
+    let markdown = !text_of(&bytes).trim_start().starts_with('{');
     let title = title.or(stem.filter(|stem| markdown && *stem != "-"));
     for id in put_in(home, &bytes, title, name, now())? {
         println!("{id}");
@@ -338,5 +342,19 @@ mod tests {
             put_in(home.path(), made.as_bytes(), None, None, 1).unwrap(),
             ["s_a"]
         );
+    }
+
+    #[test]
+    fn titles_that_differ_name_different_sheets() {
+        assert_eq!(name_of("Build log"), "s_build_log");
+        assert_ne!(
+            name_of("\u{8cb7}\u{3044}\u{7269}"),
+            name_of("\u{65c5}\u{884c}")
+        );
+        let long = "a very long title that goes on and on until it no longer fits ";
+        assert_ne!(name_of(&format!("{long}1")), name_of(&format!("{long}2")));
+        for title in [long, "\u{65c5}\u{884c}", "Caf\u{e9}", "!"] {
+            assert!(surface::is_surface_id(&name_of(title)), "{title}");
+        }
     }
 }

@@ -307,12 +307,15 @@ fn written(line: &str, now: DateTime<Local>) -> Raw {
     let mut level = None;
     let mut source = String::new();
     // "dana-laptop kernel: ..." and "myapp[123]: ...", as syslog writes
-    // them; the computer's name says nothing here.
+    // them; the computer's name says nothing here. After another way of
+    // writing the time it can be a sentence: "Connection failed: timeout".
+    let syslog = line.trim_start().starts_with(|c: char| c.is_alphabetic());
     if at.is_some() {
         let mut words = rest.splitn(3, ' ');
         if let (Some(host), Some(program), Some(said)) = (words.next(), words.next(), words.next())
         {
-            if let Some(name) = program.strip_suffix(':').filter(|p| !p.is_empty()) {
+            let name = program.strip_suffix(':').filter(|p| !p.is_empty());
+            if let Some(name) = name.filter(|name| syslog || name.ends_with(']')) {
                 if Level::read(name).is_none() && Level::read(host).is_none() {
                     source = name.split('[').next().unwrap_or(name).to_string();
                     rest = said;
@@ -321,7 +324,7 @@ fn written(line: &str, now: DateTime<Local>) -> Raw {
         }
     }
     // "[2026-12-23T18:00:00Z INFO app::net] ready"
-    let opened = rest.trim_start_matches('[');
+    let opened = rest.trim_start_matches(|c: char| c == '[' || c.is_whitespace());
     let first = opened.split_whitespace().next().unwrap_or_default();
     if let Some(found) = Level::read(first).filter(|_| {
         let bare = first.trim_matches(|c: char| !c.is_ascii_alphanumeric());
@@ -565,5 +568,22 @@ mod tests {
         .is_none());
         let event = json!({"time": "2026-12-23T08:00:00Z", "severity": "warning", "message": "hm"});
         assert_eq!(records(&[event], now()).unwrap()[0].level, Level::Warning);
+    }
+
+    #[test]
+    fn a_sentence_is_not_taken_for_a_program() {
+        let one = |line: &str| written(line, now());
+        let raw = one("2026-12-23 08:00:00 Connection failed: timeout");
+        assert_eq!(
+            (raw.source.as_str(), raw.text.as_str()),
+            ("", "Connection failed: timeout")
+        );
+        let raw = one("2026-12-23T08:00:00Z box app[12]: ready");
+        assert_eq!((raw.source.as_str(), raw.text.as_str()), ("app", "ready"));
+        let raw = one("Dec 23 08:00:00 box kernel: up");
+        assert_eq!((raw.source.as_str(), raw.text.as_str()), ("kernel", "up"));
+        let raw = one("2026-12-23 08:00:00 [ ERROR ] gone");
+        assert_eq!((raw.level, raw.text.as_str()), (Level::Error, "gone"));
+        one("2026-12-23 08:00:00 [\u{3000}ERROR\u{65e5}\u{672c}");
     }
 }

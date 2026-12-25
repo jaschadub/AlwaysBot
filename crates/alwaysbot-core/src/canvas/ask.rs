@@ -300,7 +300,7 @@ fn live(text: &str, says_where: bool) -> Option<Ask> {
     // "show ~/build.log", "the log /var/log/syslog", "this computer's log"
     let path = words
         .iter()
-        .position(|word| word.starts_with(['/', '~']) && word.len() > 1);
+        .position(|word| (word.starts_with(['/', '~']) && word.len() > 1) || on_a_drive(word));
     let logs = |word: &String| matches!(word.as_str(), "log" | "logs" | "journal");
     let is_log = lower.iter().any(logs) || path.is_some_and(|at| lower[at].ends_with(".log"));
     let plain = lower.iter().enumerate().all(|(n, word)| {
@@ -355,6 +355,15 @@ fn live(text: &str, says_where: bool) -> Option<Ask> {
         Some(repo) => Ask::Live(Feed::Issues { repo }),
         None => Ask::WhichRepository,
     })
+}
+
+/// Whether `word` is a path as Windows writes it: "C:\\logs\\build.log".
+fn on_a_drive(word: &str) -> bool {
+    let bytes = word.as_bytes();
+    bytes.len() > 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'\\' | b'/')
 }
 
 /// The subject of a request for the canvas, to look for among the tools:
@@ -703,5 +712,18 @@ mod tests {
             "recipes"
         );
         assert_eq!(subject("cve feed"), "cve feed");
+    }
+
+    #[test]
+    fn a_log_on_a_drive_is_found() {
+        let place = Place {
+            on_canvas: true,
+            ..Place::default()
+        };
+        let path = r"C:\Users\Ann\build.log".to_string();
+        assert_eq!(
+            understand(r"show C:\Users\Ann\build.log", place),
+            Some(Ask::Live(Feed::Log { path }))
+        );
     }
 }

@@ -106,7 +106,9 @@ with those that wait for you on top and a count of them.
 - **Codex and Antigravity:** neither has a list to ask for, so you turn each
   one on (below). A session shows its folder and when it began, once
   something happens in it. Codex also tells which tool it asks to use; that
-  stays on the sheet until the tool has finished. Antigravity does not say
+  stays on the sheet until the tool has finished, or when you say no to a
+  helper, until your next message there. A session counts as working while
+  one of its helpers does. Antigravity does not say
   that it waits for a permission: such a session turns "Quiet for 10 min".
   Idle sessions leave the sheet after two hours.
 - **Symbiont:** the agents of the runtime AlwaysBot is set up with, also

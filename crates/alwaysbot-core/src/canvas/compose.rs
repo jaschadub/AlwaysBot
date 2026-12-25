@@ -177,16 +177,13 @@ fn heading(line: &str) -> Option<String> {
         rest
     } else {
         let short = line.chars().count() <= 60 && item(line).is_none();
-        plain_end_colon(line).filter(|_| short)?
+        if !short || !plain(line).ends_with(':') {
+            return None;
+        }
+        line
     };
     let words = plain(words).trim_end_matches(':').trim().to_string();
     (!words.is_empty()).then_some(words)
-}
-
-/// `line` without its closing colon, also inside bold ("**Costs:**").
-fn plain_end_colon(line: &str) -> Option<&str> {
-    let inner = line.trim_end_matches('*');
-    inner.strip_suffix(':').or_else(|| line.strip_suffix(':'))
 }
 
 /// The part that starts on the first of `lines`, and how many lines it
@@ -454,15 +451,16 @@ fn checklist(lines: &[&str]) -> Option<(Slot, usize)> {
     if found.len() > MAX_CHECKS {
         return None;
     }
-    let items = found
-        .into_iter()
-        .enumerate()
-        .map(|(n, (label, done))| Check {
-            key: format!("item_{n}"),
-            label,
-            done,
-        })
-        .collect();
+    // Named after their words, so that a tick stays with its line when the
+    // list is written again with a line more or less.
+    let mut items: Vec<Check> = Vec::new();
+    for (label, done) in found {
+        let mut key = format!("item_{}", super::short_hash(&label));
+        while items.iter().any(|item| item.key == key) {
+            key.push('x');
+        }
+        items.push(Check { key, label, done });
+    }
     Some((Slot::Checklist { items }, used))
 }
 
@@ -490,8 +488,9 @@ fn pair(text: &str) -> Option<Row> {
     if has_link(text) || text.contains('`') {
         return None;
     }
+    let text = plain(text);
     let (label, value) = text.split_once(':')?;
-    let (label, value) = (plain(label), plain(value));
+    let (label, value) = (label.trim().to_string(), value.trim().to_string());
     let words = label.split_whitespace().count();
     let clock = label.ends_with(|c: char| c.is_ascii_digit())
         && value.starts_with(|c: char| c.is_ascii_digit())
@@ -571,15 +570,61 @@ fn has_link(text: &str) -> bool {
     text.contains("](") || text.contains("://")
 }
 
-/// `text` without the marks for bold, italics and code.
+/// `text` without the marks for bold, italics and code. Only marks in
+/// pairs, where Markdown has them: "2**10", "*.rs" and "__init__.py" stay
+/// as they are, and so does everything in code.
 fn plain(text: &str) -> String {
-    text.replace("**", "")
-        .replace("__", "")
-        .replace('`', "")
-        .trim()
-        .trim_matches('*')
-        .trim()
-        .to_string()
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.trim();
+    while let Some(at) = rest.find(['`', '*', '_']) {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        let mark = &from[..1];
+        let run = from.len() - from.trim_start_matches(mark).len();
+        let (marks, after) = from.split_at(run);
+        let inner = match mark {
+            "`" => after.find(marks).map(|end| (&after[..end], true)),
+            // One "_" is part of a name far more often than a mark.
+            "_" if run != 2 => None,
+            _ if out.ends_with(char::is_alphanumeric) => None,
+            _ => marked(after, marks).map(|end| (&after[..end], false)),
+        };
+        let Some((inner, code)) = inner else {
+            out.push_str(marks);
+            rest = after;
+            continue;
+        };
+        if code {
+            out.push_str(inner.trim());
+        } else {
+            out.push_str(&plain(inner));
+        }
+        rest = &after[inner.len() + run..];
+    }
+    out.push_str(rest);
+    out.trim().to_string()
+}
+
+/// Where the stretch that `marks` opened ends in `text`.
+fn marked(text: &str, marks: &str) -> Option<usize> {
+    if text.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let ends = |at: &usize| {
+        let (inner, after) = (&text[..*at], &text[at + marks.len()..]);
+        let next = after.chars().next();
+        !inner.is_empty()
+            && !inner.ends_with(char::is_whitespace)
+            && !inner.ends_with(&marks[..1])
+            && !after.starts_with(&marks[..1])
+            && match &marks[..1] {
+                // "__init__.py"
+                "_" => next.is_none_or(|c| c.is_whitespace() || ",;:!?)|".contains(c)),
+                // "*.rs and *.toml"
+                _ => marks.len() > 1 || next.is_none_or(|c| !c.is_alphanumeric() && c != '.'),
+            }
+    };
+    text.match_indices(marks).map(|(at, _)| at).find(ends)
 }
 
 /// `text` in pieces that fit one text part each, cut between paragraphs
@@ -603,8 +648,8 @@ fn pieces(text: &str) -> Vec<String> {
     for line in lines {
         let long = line.chars().count() + 1;
         if size + long > ROOM && !now.trim().is_empty() {
-            if fence.is_some() {
-                now.push_str("```");
+            if let Some(mark) = fence.as_deref().and_then(fence_mark) {
+                now.push_str(mark);
             }
             out.push(std::mem::take(&mut now).trim_end().to_string());
             size = 0;
@@ -902,7 +947,10 @@ mod tests {
         let surface = sheet("s_a", "Plan", "- [ ] pack\n- [x] book");
         let id = surface.reading()[0].0.to_string();
         let mut edits = Edits::default();
-        edits.tick(&id, "item_0", true);
+        let Slot::Checklist { items } = surface.slot(&id).unwrap() else {
+            panic!()
+        };
+        edits.tick(&id, &items[0].key, true);
         edits.add_check(&id, "call | Sam").unwrap();
         assert_eq!(
             markdown(&surface, &edits),
@@ -918,5 +966,49 @@ mod tests {
         assert_eq!(surface, again);
         assert_eq!(written(-1234567.5, Unit::Usd), "-$1,234,567.50");
         assert_eq!(written(42.0, Unit::Pct), "42%");
+    }
+
+    #[test]
+    fn only_marks_in_pairs_are_taken_off() {
+        for (text, left) in [
+            ("**Total:** 5", "Total: 5"),
+            ("a **big** and *small* one", "a big and small one"),
+            ("__loud__, ***both***", "loud, both"),
+            ("`**kwargs`", "**kwargs"),
+            ("2**10 is 1024, 3**2 is 9", "2**10 is 1024, 3**2 is 9"),
+            ("*.rs and *.toml", "*.rs and *.toml"),
+            ("__init__.py", "__init__.py"),
+            ("5 * 3 * 2 \u{e9}*", "5 * 3 * 2 \u{e9}*"),
+            ("**open", "**open"),
+            ("``", "``"),
+        ] {
+            assert_eq!(plain(text), left, "{text}");
+        }
+        let told = sheet(
+            "s_a",
+            "T",
+            "**Costs:**\n\n- **Tent:** big\n- **Shape:** round",
+        );
+        assert_eq!(told.reading()[0].1, "Costs");
+        assert_eq!(
+            markdown(&told, &Edits::default()),
+            "## Costs\n\n- Tent: big\n- Shape: round"
+        );
+    }
+
+    #[test]
+    fn a_tick_stays_with_its_line() {
+        let list = |text: &str| match sheet("s_a", "T", text).reading()[0].2 {
+            Slot::Checklist { items } => items.clone(),
+            _ => panic!(),
+        };
+        let before = list("- [ ] pack\n- [ ] book\n- [ ] book");
+        let after = list("- [ ] call\n- [ ] pack\n- [ ] book");
+        assert_eq!(before[0].key, after[1].key);
+        assert_ne!(before[0].key, after[0].key);
+        assert_ne!(before[1].key, before[2].key);
+        sheet("s_a", "T", "- [ ] a\n- [ ] a\n- [ ] a")
+            .check()
+            .unwrap();
     }
 }

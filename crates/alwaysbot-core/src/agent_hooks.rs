@@ -10,6 +10,7 @@
 //! anything: a session goes on as if AlwaysBot were not there.
 
 use std::collections::hash_map::DefaultHasher;
+use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{self, Write};
@@ -30,6 +31,8 @@ const MARK: &str = " agents heard ";
 const ENTRY: &str = "alwaysbot-agents-sheet";
 /// Seconds a tool waits for the command; it takes a few milliseconds.
 const PATIENCE: u32 = 3;
+/// Helpers of one session that are kept count of.
+const MAX_HELPERS: usize = 64;
 const HOUR: i64 = 3600;
 /// An idle session is dropped after this long without news, in seconds.
 /// Codex tells of a closed session about a minute later, Antigravity never.
@@ -94,6 +97,8 @@ impl Tool {
                 "UserPromptSubmit",
                 "PermissionRequest",
                 "PostToolUse",
+                "SubagentStart",
+                "SubagentStop",
                 "Stop",
                 "Interrupt",
                 "SessionEnd",
@@ -424,16 +429,36 @@ pub struct Heard {
     pub tool: Tool,
     /// The folder it works in.
     pub folder: String,
+    /// What the session itself does, apart from its helpers.
     pub doing: Doing,
     /// The tool it asks to use.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub wants: String,
+    /// Its helpers that work, by a hash of their id, each with the tool it
+    /// asks to use if it asks. They can go on after the session's own turn.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub helpers: BTreeMap<String, Option<String>>,
     /// The first and the last news of it, in Unix seconds.
     pub began: i64,
     pub at: i64,
     /// The program it runs in, where that is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub process: Option<Process>,
+}
+
+impl Heard {
+    /// What the session and its helpers do, taken together, and the tool
+    /// that one of them asks to use.
+    pub fn state(&self) -> (Doing, &str) {
+        if self.doing == Doing::Asking {
+            return (Doing::Asking, &self.wants);
+        }
+        match self.helpers.values().flatten().next() {
+            Some(wants) => (Doing::Asking, wants),
+            None if !self.helpers.is_empty() => (Doing::Working, ""),
+            None => (self.doing, ""),
+        }
+    }
 }
 
 /// A running program. The start tells it from a later one with its number.
@@ -443,20 +468,37 @@ pub struct Process {
     started: u64,
 }
 
-/// What an event says of its session.
+/// What an event says of its session, or of a helper in it.
 #[derive(Debug, PartialEq, Eq)]
 enum News {
     Is(Doing, String),
+    /// A session is closed, or a helper is done.
     Ended,
+}
+
+/// The helper an event is about. All of them have the id of the session
+/// they work for, too.
+fn helper(tool: Tool, event: &Value) -> Option<&str> {
+    let text = |key: &str| event[key].as_str().filter(|id| !id.is_empty());
+    match tool {
+        Tool::Codex => text("agent_id"),
+        Tool::Antigravity => {
+            let root = text("rootConversationId")?;
+            text("conversationId").filter(|id| *id != root)
+        }
+    }
 }
 
 fn news(tool: Tool, event: &Value) -> Option<News> {
     let is = |doing| Some(News::Is(doing, String::new()));
+    let helps = helper(tool, event).is_some();
     match tool {
         Tool::Codex => match event["hook_event_name"].as_str()? {
             // Its memory was shortened in the middle of the work.
             "SessionStart" if event["source"] == "compact" => None,
-            "SessionStart" | "Stop" | "Interrupt" => is(Doing::Idle),
+            "SubagentStop" | "Stop" | "Interrupt" if helps => Some(News::Ended),
+            "SessionStart" | "Stop" | "Interrupt" if !helps => is(Doing::Idle),
+            "SubagentStart" if helps => is(Doing::Working),
             "UserPromptSubmit" | "PostToolUse" => is(Doing::Working),
             "PermissionRequest" => {
                 let wants = event["tool_name"].as_str().unwrap_or_default();
@@ -466,22 +508,17 @@ fn news(tool: Tool, event: &Value) -> Option<News> {
                     .collect();
                 Some(News::Is(Doing::Asking, wants))
             }
-            "SessionEnd" => Some(News::Ended),
+            "SessionEnd" if !helps => Some(News::Ended),
             _ => None,
         },
-        Tool::Antigravity => {
-            let part = event["rootConversationId"]
-                .as_str()
-                .is_some_and(|root| !root.is_empty() && event["conversationId"] != root);
-            match event["hookEventName"].as_str()? {
-                "PreInvocation" => is(Doing::Working),
-                // A helper of the session is done, not the session.
-                "Stop" | "SessionStart" if part => None,
-                "Stop" if event["fullyIdle"] == false => is(Doing::Working),
-                "Stop" | "SessionStart" => is(Doing::Idle),
-                _ => None,
-            }
-        }
+        Tool::Antigravity => match event["hookEventName"].as_str()? {
+            "PreInvocation" => is(Doing::Working),
+            "Stop" if event["fullyIdle"] == false => is(Doing::Working),
+            "Stop" if helps => Some(News::Ended),
+            "SessionStart" if helps => None,
+            "Stop" | "SessionStart" => is(Doing::Idle),
+            _ => None,
+        },
     }
 }
 
@@ -492,9 +529,13 @@ fn folder(home: &Path) -> PathBuf {
 /// The file a session is kept in. Its id comes from outside, so only a
 /// hash of it is part of the name.
 fn kept_in(home: &Path, tool: Tool, session: &str) -> PathBuf {
+    folder(home).join(format!("{}-{}.json", tool.id(), hash(session)))
+}
+
+fn hash(id: &str) -> String {
     let mut hash = DefaultHasher::new();
-    session.hash(&mut hash);
-    folder(home).join(format!("{}-{:016x}.json", tool.id(), hash.finish()))
+    id.hash(&mut hash);
+    format!("{:016x}", hash.finish())
 }
 
 /// Keeps what an event of `tool` says about its session.
@@ -507,29 +548,66 @@ pub fn hear(home: &Path, tool: Tool, event: &Value, now: i64) -> io::Result<()> 
     let (Some(session), Some(news)) = (session, news(tool, event)) else {
         return Ok(());
     };
+    let helper = helper(tool, event);
+    fs::create_dir_all(folder(home))?;
+    // Two events can come at once, and each adds to what is there.
+    let held = private_file(&folder(home).join("lock"))?;
+    held.lock()?;
     let file = kept_in(home, tool, session);
-    let News::Is(doing, wants) = news else {
+    if helper.is_none() && news == News::Ended {
         return match fs::remove_file(&file) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
         };
-    };
+    }
     let earlier = read(&file);
     let place = match tool {
         Tool::Codex => text("cwd"),
         Tool::Antigravity => event["workspacePaths"][0].as_str().or_else(|| text("cwd")),
     };
-    let heard = Heard {
+    let place: String = place.unwrap_or_default().chars().take(4096).collect();
+    let mut heard = earlier.unwrap_or_else(|| Heard {
         tool,
-        folder: place.unwrap_or_default().chars().take(4096).collect(),
-        doing,
-        wants,
-        began: earlier.map_or(now, |earlier| earlier.began),
+        folder: place.clone(),
+        doing: Doing::Idle,
+        wants: String::new(),
+        helpers: BTreeMap::new(),
+        began: now,
         at: now,
-        process: program_of(tool),
-    };
-    fs::create_dir_all(folder(home))?;
-    // Two events can come at once; each writes a file of its own.
+        process: None,
+    });
+    heard.at = now;
+    heard.process = program_of(tool);
+    match (helper, news) {
+        (Some(id), News::Ended) => {
+            heard.helpers.remove(&hash(id));
+        }
+        (Some(id), News::Is(doing, wants)) => {
+            let asks = (doing == Doing::Asking).then_some(wants);
+            if heard.helpers.len() < MAX_HELPERS || heard.helpers.contains_key(&hash(id)) {
+                heard.helpers.insert(hash(id), asks);
+            }
+        }
+        (None, News::Is(doing, wants)) => {
+            heard.folder = place;
+            (heard.doing, heard.wants) = (doing, wants);
+            // Not done yet because of its helpers, which tell when they are.
+            if event["fullyIdle"] == false && !heard.helpers.is_empty() {
+                heard.doing = Doing::Idle;
+            }
+            let name = event["hook_event_name"].as_str();
+            if matches!(name, Some("Interrupt" | "SessionStart")) || event["fullyIdle"] == true {
+                // They stopped with it, and nothing else tells of that.
+                heard.helpers.clear();
+            }
+            if name == Some("UserPromptSubmit") {
+                // A no to a helper is told by nothing. But whoever writes to
+                // the session has its question out of the way.
+                heard.helpers.retain(|_, wants| wants.is_none());
+            }
+        }
+        (None, News::Ended) => {}
+    }
     let temporary = file.with_extension(format!("{}.new", std::process::id()));
     let mut out = private_file(&temporary)?;
     out.write_all(&serde_json::to_vec(&heard)?)?;
@@ -584,7 +662,7 @@ fn is_there(heard: &Heard, now: i64) -> bool {
     // that runs does not prove much, but one that is gone does.
     match &heard.process {
         Some(process) if started(process.id) != Some(process.started) => false,
-        _ if heard.doing == Doing::Idle => quiet < IDLE_FOR,
+        _ if heard.state().0 == Doing::Idle => quiet < IDLE_FOR,
         Some(_) => quiet < BUSY_FOR,
         None => quiet < BUSY_UNKNOWN_FOR,
     }
@@ -794,6 +872,62 @@ mod tests {
         assert!(files(home, Tool::Codex).is_empty());
     }
 
+    /// As Codex 0.180 tells it: a helper has the session's id and goes on
+    /// after the session's own turn has ended.
+    #[test]
+    fn a_codex_helper_neither_keeps_its_session_busy_nor_hides_a_question() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let tell = |name: &str, helper: &str| {
+            let mut event = json!({"hook_event_name": name, "session_id": "s", "cwd": "/a",
+                "tool_name": if helper.is_empty() { "Bash" } else { "Edit" }});
+            if !helper.is_empty() {
+                event["agent_id"] = helper.into();
+            }
+            hear(home, Tool::Codex, &event, 5).unwrap();
+            let heard = heard(home, Tool::Codex, 5).pop().unwrap();
+            let (doing, wants) = heard.state();
+            (doing, wants.to_string())
+        };
+        let is = |doing, wants: &str| (doing, wants.to_string());
+        tell("UserPromptSubmit", "");
+        tell("SubagentStart", "one");
+        tell("SubagentStart", "two");
+        assert_eq!(tell("Stop", ""), is(Doing::Working, ""));
+        assert_eq!(tell("PermissionRequest", "one"), is(Doing::Asking, "Edit"));
+        // Others going on do not answer it.
+        assert_eq!(tell("PostToolUse", "two"), is(Doing::Asking, "Edit"));
+        assert_eq!(tell("PermissionRequest", ""), is(Doing::Asking, "Bash"));
+        assert_eq!(tell("PostToolUse", ""), is(Doing::Asking, "Edit"));
+        assert_eq!(tell("Stop", ""), is(Doing::Asking, "Edit"));
+        assert_eq!(tell("PostToolUse", "one"), is(Doing::Working, ""));
+        assert_eq!(tell("SubagentStop", "one"), is(Doing::Working, ""));
+        assert_eq!(tell("SubagentStop", "two"), is(Doing::Idle, ""));
+        tell("SubagentStart", "four");
+        tell("PermissionRequest", "four");
+        tell("UserPromptSubmit", "");
+        assert_eq!(tell("Stop", ""), is(Doing::Idle, ""));
+        tell("SubagentStart", "three");
+        assert_eq!(tell("Interrupt", ""), is(Doing::Idle, ""));
+    }
+
+    #[test]
+    fn events_that_come_at_once_all_count() {
+        let home = tempfile::tempdir().unwrap();
+        std::thread::scope(|scope| {
+            for n in 0..16 {
+                let home = home.path();
+                scope.spawn(move || {
+                    let event = json!({"hook_event_name": "SubagentStart", "session_id": "s",
+                        "agent_id": format!("{n}")});
+                    hear(home, Tool::Codex, &event, 5).unwrap();
+                });
+            }
+        });
+        let all = heard(home.path(), Tool::Codex, 5);
+        assert_eq!(all[0].helpers.len(), 16);
+    }
+
     #[test]
     fn an_antigravity_session_and_its_helpers_are_one() {
         let home = tempfile::tempdir().unwrap();
@@ -806,12 +940,18 @@ mod tests {
             let all = heard(home, Tool::Antigravity, at);
             assert_eq!(all.len(), 1);
             assert_eq!(all[0].folder, "/home/a/api");
-            all[0].doing
+            all[0].state().0
         };
         assert_eq!(tell("PreInvocation", "root", true, 1), Doing::Working);
         assert_eq!(tell("Stop", "helper", true, 2), Doing::Working);
         assert_eq!(tell("Stop", "root", false, 3), Doing::Working);
         assert_eq!(tell("Stop", "root", true, 4), Doing::Idle);
+        assert_eq!(tell("PreInvocation", "helper", true, 4), Doing::Working);
+        assert_eq!(tell("Stop", "helper", true, 4), Doing::Idle);
+        tell("PreInvocation", "root", true, 4);
+        tell("PreInvocation", "helper", true, 4);
+        assert_eq!(tell("Stop", "root", false, 4), Doing::Working);
+        assert_eq!(tell("Stop", "helper", true, 4), Doing::Idle);
         // Nothing says that it was closed.
         assert_eq!(heard(home, Tool::Antigravity, 4 + IDLE_FOR).len(), 0);
         let stop = json!({"hookEventName": "Stop"});
@@ -827,6 +967,7 @@ mod tests {
             folder: String::new(),
             doing: Doing::Asking,
             wants: String::new(),
+            helpers: BTreeMap::new(),
             began: 0,
             at: 0,
             process: Some(Process {

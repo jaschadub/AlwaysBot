@@ -154,6 +154,8 @@ struct State {
     /// canvas".
     answer: String,
     coming: String,
+    /// Who wrote the last answer, and whether off this computer.
+    answered: (String, bool),
     /// The next line the bot says is about the canvas, not an answer.
     aside: bool,
     private: bool,
@@ -184,6 +186,7 @@ pub fn start(app: &AppHandle, paths: &Paths) {
         stream: None,
         answer: String::new(),
         coming: String::new(),
+        answered: (String::new(), false),
         aside: false,
         private: alwaysbot_core::memory::private_at(&paths.memory()),
         readings: BTreeMap::new(),
@@ -355,8 +358,12 @@ impl State {
                 vec![(title.clone(), Slot::Text { text })]
             }
         };
+        let there = fetched.is_some();
         let surface = facts::sheet(id, &title, items);
-        self.board(|board| board.fill(id, surface, now()));
+        self.board(|board| match there {
+            true => board.fill(id, surface, now()),
+            false => board.fill_meanwhile(id, surface, now()),
+        });
     }
 
     /// The feeds to fetch now: on a sheet that is open, and due. Each is
@@ -461,6 +468,7 @@ impl State {
             .position(|s| s.id == sheet.id)
             .and_then(|at| board.shown(self.room).0[at]);
         SheetView {
+            elsewhere: drawn.place != sheet.place,
             source: live.map(|(feed, _)| match brought.filter(|_| there) {
                 Some(b) => format!("From {} · {}", feed.source(), clock(b.at)),
                 None => format!("From {}", feed.source()),
@@ -528,6 +536,8 @@ struct SheetView {
     /// What it shows about this computer is still being read, so its size
     /// says nothing yet.
     waiting: bool,
+    /// It is not drawn at its own place, for which there is no room now.
+    elsewhere: bool,
     look: Dressed,
     /// Whether "Ask about this" is offered.
     can_ask: bool,
@@ -626,10 +636,8 @@ impl State {
                     .find(|line| !line.is_empty())
                     .unwrap_or("Answer");
                 let title: String = title.chars().take(60).collect();
-                let origin = Origin::Bot {
-                    by: String::new(),
-                    away: false,
-                };
+                let (by, away) = self.answered.clone();
+                let origin = Origin::Bot { by, away };
                 self.add(&title, origin, |id| Some(compose::sheet(id, &title, &text)))?;
             }
             Ask::Look(wish) => {
@@ -802,6 +810,7 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
         }
         ChatEvent::Answered { by, away } => {
             if let Some(mut state) = state(app) {
+                state.answered = (by.clone(), *away);
                 let id = state.stream.as_ref().map(|stream| stream.id.clone());
                 if let Some(id) = id {
                     let origin = Origin::Bot {

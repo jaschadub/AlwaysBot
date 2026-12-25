@@ -219,7 +219,7 @@ impl Sheet {
             .collect();
         let fetched = match &self.origin {
             Origin::Live { feed } => feed.words(),
-            _ => String::new(),
+            _ => self.page.iter().map(|page| page.label.as_str()).collect(),
         };
         format!(
             "{}\n{fetched}\n{}\n{}\n{}",
@@ -374,6 +374,16 @@ impl Board {
         if let Some(sheet) = self.sheet_mut(id) {
             sheet.z = z;
             sheet.rolled = false;
+        }
+    }
+
+    /// Something to read until the contents of a sheet are there: what the
+    /// user did on them waits too.
+    pub fn fill_meanwhile(&mut self, id: &str, surface: Surface, now: i64) {
+        if let Some(sheet) = self.sheet_mut(id) {
+            sheet.title = surface.title().to_string();
+            sheet.surface = Some(surface);
+            sheet.changed = now;
         }
     }
 
@@ -663,6 +673,8 @@ pub struct Shelf {
     path: PathBuf,
     board: Board,
     seen: Option<(SystemTime, u64)>,
+    /// Another process's change was taken in and not told of yet.
+    news: bool,
 }
 
 impl Shelf {
@@ -670,32 +682,43 @@ impl Shelf {
     /// aside as `canvas.json.broken`, and the canvas starts empty.
     pub fn open(folder: &Path) -> Self {
         let path = folder.join(super::FILE);
+        let seen = stamp(&path);
         let board = load(&path).unwrap_or_else(|e| {
             eprintln!("the canvas could not be read and starts empty: {e}");
             let _ = std::fs::rename(&path, path.with_extension("json.broken"));
             Board::default()
         });
-        let seen = stamp(&path);
-        Self { path, board, seen }
+        Self {
+            path,
+            board,
+            seen,
+            news: false,
+        }
     }
 
     pub fn board(&self) -> &Board {
         &self.board
     }
 
-    /// Takes in what another process changed in the file. True when it did.
+    /// Takes in what another process changed in the file. True when it did
+    /// since the last time this was asked, also when a change made here in
+    /// between already took it in.
     pub fn sync(&mut self) -> bool {
-        if stamp(&self.path) == self.seen {
-            return false;
+        self.take_in();
+        std::mem::take(&mut self.news)
+    }
+
+    fn take_in(&mut self) {
+        // Before reading, so that a change right after is not missed.
+        let now = stamp(&self.path);
+        if now == self.seen {
+            return;
         }
-        match load(&self.path) {
-            Ok(file) => {
-                self.seen = stamp(&self.path);
-                self.merge(file);
-                true
-            }
-            // Read halfway or broken by hand: what is in memory stays.
-            Err(_) => false,
+        // Read halfway or broken by hand: what is in memory stays.
+        if let Ok(file) = load(&self.path) {
+            self.seen = now;
+            self.merge(file);
+            self.news = true;
         }
     }
 
@@ -726,14 +749,18 @@ impl Shelf {
     /// the reason is printed.
     pub fn change<R>(&mut self, change: impl FnOnce(&mut Board) -> R) -> R {
         let held = lock(&self.path);
-        self.sync();
+        self.take_in();
         let before = self.board.saved();
         let out = change(&mut self.board);
         if self.board.saved() != before {
-            if let Err(e) = held.and_then(|_held| save(&self.path, &self.board)) {
+            let saved = held.and_then(|_held| {
+                save(&self.path, &self.board)?;
+                self.seen = stamp(&self.path);
+                Ok(())
+            });
+            if let Err(e) = saved {
                 eprintln!("the canvas could not be saved: {e}");
             }
-            self.seen = stamp(&self.path);
         }
         out
     }
@@ -777,7 +804,9 @@ pub fn redact_in(
         let _ = std::fs::remove_file(folder.join(super::FILE).with_extension("json.broken"));
     }
     let found = hits(&read_in(folder)?);
-    if !apply || found.is_empty() {
+    // Written also when nothing is found: an app that runs then drops the
+    // closed sheets it could bring back, which are not in the file.
+    if !apply || !folder.join(super::FILE).exists() {
         return Ok(found.len());
     }
     change_in(folder, |board| {
@@ -908,7 +937,12 @@ mod tests {
             .to_string();
         shelf.change(|b| {
             let sheet = b.sheet_mut(&id).unwrap();
-            sheet.edits.tick(&part, "item_0", true);
+            let Some(Slot::Checklist { items }) = sheet.surface.as_ref().unwrap().slot(&part)
+            else {
+                panic!()
+            };
+            let key = items[0].key.clone();
+            sheet.edits.tick(&part, &key, true);
             sheet.pinned = true;
         });
         let again = Shelf::open(folder.path());
@@ -1070,5 +1104,48 @@ mod tests {
         // Its name is a mention, though its contents are not in the file.
         let named = read_in(home.path()).unwrap();
         assert!(named.sheets[0].words().contains("dana/recipes"));
+    }
+
+    #[test]
+    fn a_change_from_outside_is_told_of_once_whoever_took_it_in() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shelf = Shelf::open(folder.path());
+        let id = shelf.change(|b| written(b, "Trip", "pack"));
+        assert!(!shelf.sync());
+        change_in(folder.path(), |b| written(b, "Other", "text")).unwrap();
+        // Typing on a sheet takes it in too, and draws nothing.
+        shelf.change(|b| b.sheet_mut(&id).unwrap().edits.write("own", "a"));
+        assert_eq!(shelf.board().sheets.len(), 2);
+        assert!(shelf.sync());
+        assert!(!shelf.sync());
+    }
+
+    #[test]
+    fn forgetting_reaches_a_closed_sheet_of_the_running_app() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shelf = Shelf::open(folder.path());
+        let id = shelf.change(|b| written(b, "Tea", "green tea"));
+        shelf.change(|b| b.close(&id));
+        assert!(shelf.board().can_bring_back());
+        let tea = |text: &str| text.contains("tea");
+        assert_eq!(redact_in(folder.path(), true, tea).unwrap(), 0);
+        assert!(shelf.sync());
+        assert!(!shelf.board().can_bring_back());
+    }
+
+    #[test]
+    fn ticks_outlast_the_wait_for_fresh_contents() {
+        let mut board = Board::default();
+        let id = written(&mut board, "Trip", "- [ ] pack\n- [ ] book");
+        let whole = board.sheet(&id).unwrap().surface.clone().unwrap();
+        let part = whole.reading()[0].0.to_string();
+        board.sheet_mut(&id).unwrap().edits.tick(&part, "a", true);
+        let wait = compose::sheet(&id, "Trip", "One moment");
+        board.fill_meanwhile(&id, wait, 2);
+        board.fill(&id, whole, 3);
+        assert_eq!(
+            board.sheet(&id).unwrap().edits.ticked(&part, "a"),
+            Some(true)
+        );
     }
 }

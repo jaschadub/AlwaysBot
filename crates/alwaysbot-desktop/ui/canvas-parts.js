@@ -41,11 +41,15 @@
     return `${sign}${unit === "usd" ? "$" : ""}${text}${after}`;
   }
 
-  // The number a table cell starts with, for sorting: "$1,200", "42 %".
+  // The number a table cell holds, for sorting: "$1,200", "42 %", and
+  // "900 MB" below "1.5 GB".
+  const SCALE = { k: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15 };
   function numeric(cell) {
-    const match = /^[^\d-]{0,2}(-?[\d,]*\.?\d+)\s*[^\d\s]{0,8}$/.exec(cell.trim());
-    const value = match ? Number.parseFloat(match[1].replaceAll(",", "")) : Number.NaN;
-    return Number.isNaN(value) ? null : value;
+    const match = /^([-\u2212]?)[^\d-]{0,2}(-?[\d,]*\.?\d+)\s*([^\d\s]{0,8})$/.exec(cell.trim());
+    const value = match ? Number.parseFloat(match[2].replaceAll(",", "")) : Number.NaN;
+    if (Number.isNaN(value)) return null;
+    const size = /^([kKMGTP])(i?[Bb])?$/.exec(match[3])?.[1];
+    return (match[1] ? -value : value) * (SCALE[size === "K" ? "k" : size] ?? 1);
   }
 
   // ───────────── one builder for each kind ─────────────

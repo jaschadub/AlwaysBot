@@ -223,11 +223,22 @@ fn end_of(path: &Path) -> Result<String, String> {
     }
     let mut file = std::fs::File::open(path).map_err(unread)?;
     let size = file.metadata().map_err(unread)?.len();
-    let skipped = size.saturating_sub(LOG_END);
-    file.seek(SeekFrom::Start(skipped)).map_err(unread)?;
+    let mut skipped = size.saturating_sub(LOG_END);
     let mut bytes = Vec::new();
+    if skipped > 0 {
+        // Two bytes a character, as Windows' PowerShell writes a file: the
+        // mark that says so is at its start.
+        let mut mark = Vec::new();
+        let start = (&mut file).take(2).read_to_end(&mut mark);
+        start.map_err(unread)?;
+        if matches!(mark[..], [0xff, 0xfe] | [0xfe, 0xff]) {
+            skipped += skipped % 2;
+            bytes = mark;
+        }
+    }
+    file.seek(SeekFrom::Start(skipped)).map_err(unread)?;
     file.take(LOG_END).read_to_end(&mut bytes).map_err(unread)?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = alwaysbot_core::canvas::text_of(&bytes);
     // What is cut in half at the start is left out.
     let whole = match text.split_once('\n') {
         Some((_, rest)) if skipped > 0 => rest,
@@ -430,6 +441,20 @@ mod tests {
         );
         let old = program("old", "echo \"unknown option '--json'\" >&2; exit 1");
         assert!(claude_sessions(&old).await.unwrap_err().contains("update"));
+    }
+
+    #[test]
+    fn a_long_log_in_windows_own_encoding_is_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("a.log");
+        let text: String = (0..20_000).map(|n| format!("line {n}\r\n")).collect();
+        let bytes: Vec<u8> = format!("\u{feff}{text}")
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        std::fs::write(&file, bytes).unwrap();
+        let end = end_of(&file).unwrap();
+        assert!(end.starts_with("line ") && end.ends_with("line 19999\r\n"));
     }
 
     #[test]

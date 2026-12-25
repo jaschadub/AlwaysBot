@@ -138,13 +138,12 @@ fn hooked(heard: &Heard, now: DateTime<Local>) -> Agent {
     } else {
         format!("{quiet} min")
     };
-    let (group, state) = match heard.doing {
-        Doing::Asking if heard.wants.is_empty() => {
-            (Group::WaitsForYou, "Needs a permission".to_string())
-        }
+    let (doing, wants) = heard.state();
+    let (group, state) = match doing {
+        Doing::Asking if wants.is_empty() => (Group::WaitsForYou, "Needs a permission".to_string()),
         Doing::Asking => (
             Group::WaitsForYou,
-            format!("Asks to use {}", line(&heard.wants, 60)),
+            format!("Asks to use {}", line(wants, 60)),
         ),
         Doing::Working if quiet >= QUIET => (Group::Works, format!("Quiet for {long}")),
         Doing::Working => (Group::Works, "Working".to_string()),
@@ -395,6 +394,7 @@ mod tests {
             tool: Tool::Codex,
             folder: "/home/a/shop".into(),
             doing,
+            helpers: Default::default(),
             wants: wants.into(),
             began: noon().timestamp() - 7200,
             at: noon().timestamp() - ago,

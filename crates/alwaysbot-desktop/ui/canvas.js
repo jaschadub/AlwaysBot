@@ -179,7 +179,6 @@
     if (!sheet.place) {
       if (nodes.asked) return;
       nodes.asked = true;
-      nodes.auto = true;
       const wide = nodes.page.querySelector("th:nth-child(4)") ? 560 : WIDTH;
       // An answer still to come gets room to grow into.
       const h = sheet.busy || sheet.waiting ? 300 : natural(nodes, wide);
@@ -187,11 +186,9 @@
       return;
     }
     const { place } = sheet;
-    if (nodes.sent && ["x", "y", "w", "h"].some((side) => place[side] !== nodes.sent[side])) {
-      nodes.auto = false;
-    }
-    if (!nodes.auto || nodes.dragging) return;
-    nodes.sent = { ...place };
+    // Only for now, in a window too small for its own place.
+    if (sheet.elsewhere) return;
+    if (sheet.moved || sheet.pinned || nodes.dragging) return;
     if (sheet.busy || sheet.waiting) return;
     // It grows down, then up, but not over a sheet it did not cover before.
     const beside = view.sheets
@@ -207,7 +204,6 @@
     const h = Math.min(Math.max(Math.min(natural(nodes, place.w), low - high), MIN.h), most);
     if (Math.abs(h - place.h) < 3) return;
     const next = { ...place, h, y: Math.max(Math.min(place.y, low - h), 0) };
-    nodes.sent = { ...next };
     sheet.place = next;
     lay(nodes, next);
     act({ do: "move", id: sheet.id, place: next });
@@ -321,7 +317,6 @@
   }
 
   function moved(nodes, id, place) {
-    nodes.auto = false;
     const { w, h } = room();
     // All of it stays in sight. Resized, it stops at the edge.
     const was = current(id)?.place;
@@ -336,7 +331,7 @@
     };
     lay(nodes, next);
     const sheet = current(id);
-    if (sheet) sheet.place = next;
+    if (sheet) Object.assign(sheet, { place: next, moved: true });
     act({ do: "move", id, place: next, by_user: true });
   }
 
