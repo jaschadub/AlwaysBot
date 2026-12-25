@@ -265,10 +265,11 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceler, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.95 (`rust-version` in `Cargo.toml`).
-- Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
+- Chat commands (`alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
-  terminal face's Tab completion all read it. They are
+  Tab completion of the terminal face and `alwaysbot chat` (`typed.rs`)
+  all read it. They are
   answered in `take_turn` before any brain is asked and are not stored.
   `/clear` deletes the conversation log (`Memory::clear_conversation`) and
   keeps facts and summaries; until the history fills up again the prompt
@@ -277,6 +278,11 @@ Check current model listings before changing the default; they move fast.
   character whatever runs it; Claude Code gets it through `--system-prompt`
   in place of its own, and saved files with the old `--append-system-prompt`
   command are brought up to date on load.
+  `/brain` and `/name` are answered by the front ends through
+  `alwaysbot-core/src/switching.rs`, which saves the change; they then start
+  over with the new settings in the same window. `/stop` and `/quit` belong
+  to the front ends too. `/retry` answers `Memory::asked` again and swaps
+  the stored exchange only once the new answer is in.
 - Forgetting is `alwaysbot-core/src/forgetting.rs`, and every path (the
   `[forget: x]` tag in `take_turn`, `alwaysbot memory forget`) goes through
   it: the fact row, the saved messages that mention it or that it came

@@ -72,6 +72,7 @@ pub mod state;
 pub mod states;
 pub mod store;
 pub mod strain;
+pub mod switching;
 pub mod symbiont_env;
 pub mod symbiont_setup;
 pub mod text;
