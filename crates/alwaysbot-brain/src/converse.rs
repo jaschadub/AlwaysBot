@@ -256,18 +256,18 @@ pub async fn take_turn_full(
         });
     }
     let mut origin = None;
+    // Said once the answer comes: before that it may still fail.
+    let mut here = None;
     if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
         let place = if extras.canvas {
             "canvas"
         } else {
             "Info Sheet"
         };
-        let line = ReplyEvent::Sentence(format!("Here it is, on the {place}."));
+        here = Some(ReplyEvent::Sentence(format!("Here it is, on the {place}.")));
         let open = parser.open_sheet(title);
-        for event in [line, open] {
-            on_event(&event);
-            events.push(event);
-        }
+        on_event(&open);
+        events.push(open);
     }
 
     // The note excerpts the brain was given, for the source lines.
@@ -476,6 +476,10 @@ pub async fn take_turn_full(
                         held_cards.push(event);
                         continue;
                     }
+                    if let Some(line) = here.take_if(|_| on_sheet(&event)) {
+                        on_event(&line);
+                        events.push(line);
+                    }
                     let event = timed(event, hours_now);
                     on_event(&event);
                     events.push(event);
@@ -501,6 +505,10 @@ pub async fn take_turn_full(
 
     let tools_ran = origin.as_ref().and_then(|origin| origin.tools_ran.clone());
     for event in parser.finish() {
+        if let Some(line) = here.take_if(|_| on_sheet(&event)) {
+            on_event(&line);
+            events.push(line);
+        }
         let event = timed(checked_card(event, tools_ran.as_deref()), hours_now);
         on_event(&event);
         events.push(event);
@@ -583,6 +591,11 @@ pub async fn take_turn_full(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// Whether this puts words on a sheet.
+fn on_sheet(event: &ReplyEvent) -> bool {
+    matches!(event, ReplyEvent::SheetText(text) if !text.trim().is_empty())
 }
 
 /// A card with its clock times written the user's way (`hours::Hours`), so

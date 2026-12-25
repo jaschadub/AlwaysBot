@@ -344,8 +344,9 @@
     input.spellcheck = false;
   }
 
-  // Click a heading to sort by it; a longer table can be searched.
-  function table() {
+  // Click a heading to sort by it; a longer table can be searched. The order
+  // is kept with the sheet as "2" or "2 down", by the column's number.
+  function table(id, tools) {
     const node = el("div", "table");
     const find = el("input", "find");
     find.type = "search";
@@ -397,6 +398,7 @@
           if (by?.column !== c) by = { column: c, down: false };
           else if (!by.down) by = { column: c, down: true };
           else by = null;
+          tools.pick(id, by ? `${by.column}${by.down ? " down" : ""}` : "");
           draw();
           head.querySelectorAll("button")[c]?.focus();
         });
@@ -420,9 +422,11 @@
     find.addEventListener("input", draw);
     return {
       node,
-      update(next) {
+      update(next, sheet) {
         const key = JSON.stringify(next);
         if (key === seen) return;
+        const kept = !seen && /^(\d+)( down)?$/.exec(sheet.edits?.picks?.[id] ?? "");
+        if (kept) by = { column: Number(kept[1]), down: Boolean(kept[2]) };
         seen = key;
         slot = next;
         find.hidden = slot.rows.length < 8;

@@ -119,6 +119,12 @@ impl Edits {
         self.added.retain(|part, _| list(part));
         self.picks.retain(|part, key| match surface.slot(part) {
             Some(Slot::Choice { items, .. }) => items.iter().any(|item| item.key == *key),
+            // The column it is sorted by, and "down" if it is.
+            Some(Slot::Table { columns, .. }) => key
+                .split(' ')
+                .next()
+                .and_then(|column| column.parse().ok())
+                .is_some_and(|column: usize| column < columns.len()),
             _ => false,
         });
     }
@@ -302,7 +308,8 @@ impl Board {
     ) -> Result<String, String> {
         self.make_room()?;
         let z = self.next();
-        let mut id = format!("s_sheet_{z}");
+        // `alwaysbot canvas put` makes no name with two of these in a row.
+        let mut id = format!("s__{z}");
         while self.sheet(&id).is_some() {
             id.push('x');
         }
@@ -968,6 +975,32 @@ mod tests {
         let own: Vec<_> = board.sheets.iter().map(|s| s.place).collect();
         assert_eq!(board.shown(Rect::new(0.0, 0.0, 1146.0, 700.0)).0, own);
         assert_eq!(board.shown(room), before);
+    }
+
+    #[test]
+    fn a_table_keeps_its_order_while_it_has_the_column() {
+        let mut board = Board::default();
+        let id = written(
+            &mut board,
+            "Costs",
+            "| Item | Price |\n|---|---|\n| Tent | 2 |",
+        );
+        let surface = board.sheet(&id).unwrap().surface.clone().unwrap();
+        let part = surface
+            .reading()
+            .into_iter()
+            .find(|(_, _, slot)| matches!(slot, Slot::Table { .. }))
+            .map(|(part, _, _)| part.to_string())
+            .unwrap();
+        board.sheet_mut(&id).unwrap().edits.pick(&part, "1 down");
+        let more = "| Item | Price |\n|---|---|\n| Tent | 2 |\n| Map | 1 |";
+        let more = crate::canvas::compose::sheet(&id, "Costs", more);
+        board.fill(&id, more, 2);
+        let picked = |board: &Board| board.sheet(&id).unwrap().edits.picked(&part).is_some();
+        assert!(picked(&board));
+        let less = crate::canvas::compose::sheet(&id, "Costs", "| Item |\n|---|\n| Tent |");
+        board.fill(&id, less, 3);
+        assert!(!picked(&board));
     }
 
     #[test]

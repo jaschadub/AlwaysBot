@@ -88,6 +88,10 @@ fn offers() -> Vec<Offer> {
         .unwrap_or_default()
 }
 
+/// Said when the sheets cannot be laid side by side.
+const NO_ROOM: &str = "There is no room for them all side by side, so they stand in rows. \
+    Roll some up, or make the window larger.";
+
 /// An answer on its way onto a sheet.
 struct Stream {
     id: String,
@@ -616,7 +620,12 @@ impl State {
         match ask {
             Ask::Open | Ask::Close | Ask::MustStay | Ask::WhichRepository | Ask::Write { .. } => {}
             Ask::Live(feed) => self.show_live(&feed)?,
-            Ask::Tidy => self.board(|board| board.tidy(room)),
+            Ask::Tidy => {
+                self.board(|board| board.tidy(room));
+                if room.w < layout::NARROW || self.shelf.board().shown(room).1 {
+                    return Err(NO_ROOM.to_string());
+                }
+            }
             Ask::Show(topics) => {
                 self.show(&topics)?;
             }
@@ -749,14 +758,7 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
                 Ok::<(), String>(())
             });
             match started {
-                Some(Ok(())) => {
-                    // The chats still get the line that names the sheet.
-                    let line = serde_json::json!({
-                        "kind": "sheet", "title": title, "canvas": true,
-                    });
-                    let _ = app.emit("chat", line);
-                    true
-                }
+                Some(Ok(())) => true,
                 // No room: the Info Sheet takes it.
                 Some(Err(why)) => {
                     trouble(app, &why);
@@ -766,7 +768,7 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
             }
         }
         ChatEvent::SheetText { text } => {
-            let view = {
+            let (view, begun) = {
                 let Some(mut state) = state(app) else {
                     return false;
                 };
@@ -776,16 +778,28 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
                     state.coming.push_str(text);
                     return false;
                 };
+                let empty = stream.text.trim().is_empty();
                 stream.text.push_str(text);
-                if stream.drawn.elapsed() < DRAW_EVERY {
+                let begun = empty && !stream.text.trim().is_empty();
+                if !begun && stream.drawn.elapsed() < DRAW_EVERY {
                     return true;
                 }
                 stream.drawn = Instant::now();
                 let (id, text) = (stream.id.clone(), stream.text.clone());
+                let title = state.shelf.board().sheet(&id).map(|s| s.title.clone());
                 state.write(&id, &text);
                 let board = state.shelf.board();
-                board.sheet(&id).map(|sheet| state.sheet(sheet))
+                let view = board.sheet(&id).map(|sheet| state.sheet(sheet));
+                (view, title.filter(|_| begun))
             };
+            // The chats get a line that names the sheet, now that there is
+            // something on it.
+            if let Some(title) = begun {
+                let line = serde_json::json!({
+                    "kind": "sheet", "title": title, "canvas": true,
+                });
+                let _ = app.emit("chat", line);
+            }
             if let Some(view) = view {
                 let _ = app.emit_to(LABEL, "canvas-sheet", view);
             }
@@ -828,6 +842,13 @@ pub fn took(app: &AppHandle, event: &ChatEvent) -> bool {
                 }
             }
             false
+        }
+        // Its sheet goes away again, so the canvas says why.
+        ChatEvent::Failed { text } => {
+            if state(app).is_some_and(|state| state.stream.is_some()) {
+                trouble(app, text);
+            }
+            true
         }
         ChatEvent::Done => {
             let streaming = state(app).is_some_and(|mut state| {

@@ -44,7 +44,7 @@
     if (text && lasts) hush = setTimeout(() => say(""), lasts);
   }
   const reading = (text) => 5000 + text.length * 60;
-  listen("canvas-said", ({ payload }) => say(payload, "trouble"));
+  listen("canvas-said", ({ payload }) => say(payload, "trouble", reading(payload)));
 
   // The bot says its replies itself. Only while it is hidden is a reply to
   // something typed here shown here.
@@ -165,10 +165,13 @@
   function natural(nodes, width) {
     const { node, page } = nodes;
     const before = [node.style.width, node.style.height];
+    // At its full height there is nothing to scroll, and the place is lost.
+    const at = page.scrollTop;
     node.style.width = `${width}px`;
     node.style.height = "auto";
     const height = node.offsetHeight + page.scrollHeight - page.clientHeight;
     [node.style.width, node.style.height] = before;
+    if (at) page.scrollTop = at;
     return Math.ceil(height);
   }
 
@@ -402,14 +405,18 @@
     nodes.copy.hidden = nodes.save.hidden = sheet.busy;
     // An answer coming in is followed, unless the user scrolled up.
     const { page } = nodes;
-    const follow = sheet.busy && page.scrollTop + page.clientHeight > page.scrollHeight - 40;
+    const atEnd = page.scrollTop + page.clientHeight > page.scrollHeight - 40;
     nodes.body.update(sheet);
-    if (follow) page.scrollTop = page.scrollHeight;
+    if (sheet.busy && atEnd) page.scrollTop = page.scrollHeight;
+    // Whole now, it is read from its beginning.
+    if (nodes.coming && !sheet.busy && atEnd) page.scrollTop = 0;
+    nodes.coming = sheet.busy;
     if (sheet.place && !nodes.dragging) lay(nodes, sheet.place);
     node.classList.toggle("unplaced", !sheet.place);
     settle(sheet, nodes);
   }
 
+  let fresh = null; // a new sheet yet to be brought into sight
   function draw() {
     const ids = new Set(view.sheets.map((sheet) => sheet.id));
     for (const [id, nodes] of drawn) {
@@ -420,9 +427,15 @@
     flow();
     const known = new Set(drawn.keys());
     for (const sheet of view.sheets) drawSheet(sheet);
-    // In rows a new sheet comes last, maybe out of sight.
+    // In rows a new sheet comes last, maybe out of sight. Whether they
+    // stand in rows is known once it has asked for its place.
     const added = view.sheets.findLast((sheet) => !sheet.rolled && !known.has(sheet.id));
-    if (added && known.size && narrow()) drawn.get(added.id).node.scrollIntoView({ block: "nearest" });
+    if (added && known.size) fresh = added.id;
+    const latest = fresh && current(fresh);
+    if (latest && !latest.rolled && narrow()) {
+      drawn.get(fresh).node.scrollIntoView({ block: "nearest" });
+      fresh = null;
+    } else if (!latest || latest.rolled || latest.place) fresh = null;
     showStop();
     dress();
     $("empty").hidden = view.sheets.length > 0;

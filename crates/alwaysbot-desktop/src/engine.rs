@@ -235,6 +235,11 @@ pub enum ChatEvent {
     Bot {
         text: String,
     },
+    /// No reply came, and why. For the canvas, which a sheet was meant for;
+    /// the chats get it as a note.
+    Failed {
+        text: String,
+    },
     /// A line of the reply that is shown on a line of its own and never
     /// spoken, such as a source or a link.
     Shown {
@@ -2792,9 +2797,11 @@ pub async fn run(
                             }));
                         }
                     }
-                    Err(e) => emit(Update::Chat(ChatEvent::Note {
-                        text: could_not_answer(&name, &e),
-                    })),
+                    Err(e) => {
+                        let text = could_not_answer(&name, &e);
+                        emit(Update::Chat(ChatEvent::Failed { text: text.clone() }));
+                        emit(Update::Chat(ChatEvent::Note { text }));
+                    }
                 }
                 emit(Update::Chat(ChatEvent::Done));
                 let away = presence.ticks().saturating_sub(last_touch) >= AWAY_TICKS;
@@ -6958,6 +6965,47 @@ mod tests {
             update,
             Update::Canvas(alwaysbot_core::canvas::ask::Ask::Write { .. })
         )));
+    }
+
+    #[tokio::test]
+    async fn nothing_is_said_to_be_on_the_canvas_when_no_answer_came() {
+        struct Down;
+        #[async_trait::async_trait]
+        impl Brain for Down {
+            fn name(&self) -> &str {
+                "down"
+            }
+
+            fn reach(&self) -> alwaysbot_core::reach::Reach {
+                alwaysbot_core::reach::Reach::ThisComputer
+            }
+
+            async fn reply(
+                &self,
+                _request: &BrainRequest,
+                _sink: &UnboundedSender<String>,
+            ) -> Result<String, BrainError> {
+                Err(BrainError::Unavailable {
+                    brain: "down".to_string(),
+                    reason: "nothing is listening".to_string(),
+                })
+            }
+        }
+        let updates = play(&bench(), &Down, |send| async move {
+            send.send(Command::Send("compare tents on the canvas".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert!(
+            !chat.iter().any(|e| matches!(e, ChatEvent::Bot { .. })),
+            "{chat:?}"
+        );
+        assert!(chat.iter().any(
+            |e| matches!(e, ChatEvent::Failed { text } if text.contains("nothing is listening"))
+        ));
     }
 
     #[tokio::test]

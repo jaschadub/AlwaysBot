@@ -261,6 +261,8 @@ button[aria-pressed="true"] {
   padding: 9px 8px 7px 16px;
   cursor: grab;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 .sheet h2 {
   flex: 1;
