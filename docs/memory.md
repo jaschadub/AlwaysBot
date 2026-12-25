@@ -19,7 +19,12 @@ alwaysbot memory wipe --yes
 ```
 
 You can also just say it: "remember that I take my coffee black", or "forget
-what I said about coffee".
+what I said about coffee". The brain does the saving, and small local models
+sometimes say they will remember and then do not. When that happens,
+AlwaysBot saves it from your own words: what you asked it to remember, what
+you said to call you, or what the bot just promised to remember. Every save
+shows as "remembered: …" in the chat, and `alwaysbot memory show` lists what is
+saved. The rules for this read English only.
 
 <p align="center">
   <img src="images/forget.png" width="420" alt="The robot pet standing on top of a terminal window with its chat open. The user asks Buddy to stop saying &quot;you're the best human I've ever known&quot; every time, Buddy agrees to skip the line, and a note says it forgot that fact">

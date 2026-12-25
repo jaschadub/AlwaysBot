@@ -77,6 +77,7 @@ pub mod symbiont_setup;
 pub mod text;
 pub mod tidy;
 pub mod timing;
+pub mod told;
 pub mod touch;
 pub mod unfinished;
 pub mod units;
