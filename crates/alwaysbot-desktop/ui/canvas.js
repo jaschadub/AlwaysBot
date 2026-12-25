@@ -188,6 +188,8 @@
     const { place } = sheet;
     // Only for now, in a window too small for its own place.
     if (sheet.elsewhere) return;
+    // These places are for a window that has changed since.
+    if (Math.abs(view.room.w - room().w) > 1 || Math.abs(view.room.h - room().h) > 1) return;
     if (sheet.moved || sheet.pinned || nodes.dragging) return;
     if (sheet.busy || sheet.waiting) return;
     // It grows down, then up, but not over a sheet it did not cover before.

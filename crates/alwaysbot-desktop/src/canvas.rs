@@ -438,6 +438,7 @@ impl State {
             closed: board.can_bring_back(),
             private: self.private,
             crowded: board.shown(self.room).1,
+            room: self.room,
         }
     }
 
@@ -561,6 +562,8 @@ pub struct View {
     private: bool,
     /// There is no room for all the sheets, so they scroll.
     crowded: bool,
+    /// The room the places are for. The page's own can be ahead of it.
+    room: Rect,
 }
 
 /// Something the page cannot show in place, such as a full canvas.

@@ -504,6 +504,26 @@ impl Board {
         Some(all.iter().map(|sheet| sheet.0).zip(spots).collect())
     }
 
+    /// The sheets' own places, with those that grew past the bottom of
+    /// `room` in a larger window cut back to it. None when that does not
+    /// bring them all into sight.
+    fn cut_back(&self, room: Rect) -> Option<Vec<Option<Rect>>> {
+        let mut places: Vec<Option<Rect>> = self.sheets.iter().map(|s| s.place).collect();
+        for (i, sheet, place) in self.open() {
+            let mut cut = place;
+            // The page lets a sheet grow down to here.
+            let bottom = room.y + room.h - layout::GAP;
+            if !sheet.moved && !sheet.pinned && place.y + place.h > bottom {
+                cut.h = bottom - place.y;
+            }
+            if cut.h < layout::MIN_HEIGHT || layout::within(cut, room) != cut {
+                return None;
+            }
+            places[i] = Some(cut);
+        }
+        Some(places)
+    }
+
     /// Where each sheet is drawn in `room`: its own place, moved into sight
     /// if need be. When the window has become too small for that, or sheets
     /// the user did not move lie on each other, they are laid out side by
@@ -524,6 +544,9 @@ impl Board {
             .map(|(_, _, place)| place)
             .collect();
         let apart = (1..unmoved.len()).all(|n| layout::is_free(&unmoved[n], &unmoved[..n]));
+        if let Some(places) = self.cut_back(room).filter(|_| apart) {
+            return (places, false);
+        }
         if fits && apart {
             return (shown, false);
         }
@@ -918,6 +941,33 @@ mod tests {
         assert_eq!(after[1..], seen[1..]);
         // Too small for them all: they are to scroll.
         assert!(board.shown(Rect::new(0.0, 0.0, 730.0, 200.0)).1);
+    }
+
+    #[test]
+    fn a_sheet_that_grew_in_a_larger_window_moves_no_other() {
+        let room = Rect::new(0.0, 0.0, 1066.0, 600.0);
+        let mut board = Board::default();
+        for (n, h) in [266.0, 300.0, 420.0, 232.0, 380.0, 260.0, 340.0]
+            .into_iter()
+            .enumerate()
+        {
+            let id = written(&mut board, &format!("Sheet {n}"), "text");
+            board.settle(&id, 344.0, h, room);
+        }
+        board.sheets[0].pinned = true;
+        board.tidy(room);
+        let before = board.shown(room);
+        assert!(!before.1);
+        // The lowest sheets grow into what a larger window adds.
+        for sheet in &mut board.sheets {
+            let place = sheet.place.as_mut().unwrap();
+            if !sheet.pinned && place.y + place.h > 570.0 {
+                place.h += 64.0;
+            }
+        }
+        let own: Vec<_> = board.sheets.iter().map(|s| s.place).collect();
+        assert_eq!(board.shown(Rect::new(0.0, 0.0, 1146.0, 700.0)).0, own);
+        assert_eq!(board.shown(room), before);
     }
 
     #[test]
