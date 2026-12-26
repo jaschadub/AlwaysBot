@@ -18,6 +18,7 @@ use tokio::io::AsyncReadExt;
 
 /// How long the clipboard program may take. A clipboard whose owner hangs
 /// would otherwise hold the reply up for ever.
+#[cfg(any(test, target_os = "linux", target_os = "macos"))]
 const WAIT: Duration = Duration::from_secs(4);
 
 /// What a program printed, cut to `max` bytes, and whether it ended well.
