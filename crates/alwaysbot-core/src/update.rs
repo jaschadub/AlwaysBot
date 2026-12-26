@@ -19,6 +19,9 @@ pub const REPOSITORY: &str = "jaschadub/AlwaysBot";
 /// The release list, newest first, as GitHub's API serves it.
 pub const RELEASES_API: &str =
     "https://api.github.com/repos/jaschadub/AlwaysBot/releases?per_page=30";
+/// Where the apt, rpm and pacman repositories are served
+/// (`packaging/repository`).
+pub const PACKAGES_URL: &str = "https://docs.alwaysbot.org/packages";
 /// The issuer of the short-lived certificate the release workflow signs with.
 pub const OIDC_ISSUER: &str = "https://token.actions.githubusercontent.com";
 /// The checksums file every release carries.
@@ -366,6 +369,8 @@ pub enum Install {
     Rpm,
     /// From the Arch Linux package.
     Pacman,
+    /// With the Windows installer.
+    Windows,
     /// Built from source, from the tarball, or not known.
     Other,
 }
@@ -377,6 +382,7 @@ impl Install {
             Install::Deb => "the .deb package",
             Install::Rpm => "the .rpm package",
             Install::Pacman => "the Arch Linux package",
+            Install::Windows => "the Windows installer",
             Install::Other => "something other than a package",
         }
     }
@@ -404,6 +410,7 @@ pub fn choose_asset<'a>(release: &'a Release, install: &Install, arch: &str) -> 
             Install::Deb => lower.ends_with(&format!("_{deb_arch}.deb")),
             Install::Rpm => lower.ends_with(&format!(".{rpm_arch}.rpm")),
             Install::Pacman => lower.ends_with(&format!("-{rpm_arch}.pkg.tar.zst")),
+            Install::Windows => arch == "x86_64" && lower.ends_with("_x64-setup.exe"),
             Install::Other => false,
         }
     };
@@ -437,12 +444,60 @@ pub fn install_command(install: &Install, file: &Path) -> Option<String> {
         Install::Deb => Some(format!("sudo apt install {}", shell_quote(&local))),
         Install::Rpm => Some(format!("sudo dnf install {}", shell_quote(&local))),
         Install::Pacman => Some(format!("sudo pacman -U {}", shell_quote(&local))),
+        // For PowerShell, the terminal Windows 11 opens.
+        Install::Windows => Some(format!("& '{}'", path.replace('\'', "''"))),
         Install::AppImage(running) => Some(format!(
             "chmod +x {new} && mv {new} {old}",
             new = shell_quote(&path),
             old = shell_quote(&running.display().to_string())
         )),
         Install::Other => None,
+    }
+}
+
+/// The package source set up on this computer for AlwaysBot, if `sources`
+/// (the text of a package manager's settings) has one: `beta` or `stable`.
+/// Lines turned off with `#` do not count.
+pub fn package_source(sources: &str) -> Option<Channel> {
+    // pacman and dnf name the channel in the address; apt names it on a
+    // line of its own, or after the address in the one-line form.
+    let mut found = false;
+    let mut beta = false;
+    for line in sources.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        let ours = line.contains(PACKAGES_URL);
+        found |= ours;
+        let channel_line = ours || line.to_ascii_lowercase().starts_with("suites:");
+        beta |= channel_line
+            && line
+                .split(|c: char| c.is_whitespace() || c == '/')
+                .any(|word| word == "beta");
+    }
+    found.then_some(if beta { Channel::Beta } else { Channel::Stable })
+}
+
+/// The command that gets `release` through the system's own updates, when
+/// AlwaysBot's package source is set up and offers that release. AlwaysBot
+/// never runs it.
+pub fn system_update_command(
+    install: &Install,
+    source: Option<Channel>,
+    release: &Release,
+    zypper: bool,
+) -> Option<&'static str> {
+    if source? == Channel::Stable && release.is_prerelease() {
+        return None;
+    }
+    match install {
+        Install::Deb => Some("sudo apt update && sudo apt install --only-upgrade always-bot"),
+        Install::Rpm if zypper => {
+            Some("sudo zypper refresh alwaysbot && sudo zypper update always-bot")
+        }
+        Install::Rpm => Some("sudo dnf upgrade --refresh always-bot"),
+        Install::Pacman => Some("sudo pacman -Syu"),
+        Install::Windows | Install::AppImage(_) | Install::Other => None,
     }
 }
 
@@ -787,6 +842,8 @@ mod tests {
             "alwaysbot-0.5.0-beta.1-linux-x86_64.tar.gz",
             "alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst.sigstore.json",
             "alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst",
+            "AlwaysBot_0.5.0-beta.1_x64-setup.exe.sigstore.json",
+            "AlwaysBot_0.5.0-beta.1_x64-setup.exe",
             "SHA256SUMS",
             "SHA256SUMS.sigstore.json",
         ]);
@@ -808,6 +865,10 @@ mod tests {
         assert_eq!(
             name(Install::AppImage("/opt/AlwaysBot.AppImage".into())).as_deref(),
             Some("AlwaysBot_0.5.0-beta.1_amd64.AppImage")
+        );
+        assert_eq!(
+            name(Install::Windows).as_deref(),
+            Some("AlwaysBot_0.5.0-beta.1_x64-setup.exe")
         );
         assert_eq!(name(Install::Other), None);
         assert_eq!(
@@ -837,8 +898,54 @@ mod tests {
             install_command(&appimage, Path::new("/tmp/new.AppImage")).unwrap(),
             "chmod +x /tmp/new.AppImage && mv /tmp/new.AppImage '/home/sam/My Apps/AlwaysBot.AppImage'"
         );
+        assert_eq!(
+            install_command(
+                &Install::Windows,
+                Path::new(r"C:\Users\Sam O'Neil\Downloads\x.exe")
+            )
+            .unwrap(),
+            r"& 'C:\Users\Sam O''Neil\Downloads\x.exe'"
+        );
         assert_eq!(install_command(&Install::Other, file), None);
         assert_eq!(shell_quote("it's"), r"'it'\''s'");
+    }
+
+    #[test]
+    fn a_package_source_is_recognized_with_its_channel() {
+        let apt = "# Change \"stable\" to \"beta\" to get betas too.\nTypes: deb\n\
+                   URIs: https://docs.alwaysbot.org/packages/apt\nSuites: stable\n";
+        assert_eq!(package_source(apt), Some(Channel::Stable));
+        assert_eq!(
+            package_source(&apt.replace("Suites: stable", "Suites: beta")),
+            Some(Channel::Beta)
+        );
+        let pacman =
+            "[options]\n[alwaysbot]\nServer = https://docs.alwaysbot.org/packages/arch/beta\n";
+        assert_eq!(package_source(pacman), Some(Channel::Beta));
+        assert_eq!(package_source(&pacman.replace("Server", "#Server")), None);
+        assert_eq!(package_source("URIs: https://example.org/beta"), None);
+    }
+
+    #[test]
+    fn the_systems_own_update_is_named_only_when_it_has_the_release() {
+        let beta = assets(&[]);
+        let mut stable = assets(&[]);
+        stable.version = v("0.5.0");
+        let deb = |source, release| system_update_command(&Install::Deb, source, release, false);
+        assert!(deb(Some(Channel::Beta), &beta)
+            .unwrap()
+            .contains("--only-upgrade always-bot"));
+        assert!(deb(Some(Channel::Stable), &stable).is_some());
+        assert_eq!(deb(Some(Channel::Stable), &beta), None);
+        assert_eq!(deb(None, &stable), None);
+        let rpm = |zypper| {
+            system_update_command(&Install::Rpm, Some(Channel::Stable), &stable, zypper).unwrap()
+        };
+        assert!(rpm(true).contains("zypper") && rpm(false).contains("dnf"));
+        assert_eq!(
+            system_update_command(&Install::Windows, Some(Channel::Stable), &stable, false),
+            None
+        );
     }
 
     #[test]

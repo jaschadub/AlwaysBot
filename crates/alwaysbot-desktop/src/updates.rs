@@ -156,6 +156,19 @@ pub async fn update_download(app: AppHandle) -> Result<Downloaded, String> {
             page: release.page,
         });
     }
+    if let Some(command) = fetch::system_update(&install, &release) {
+        return Ok(Downloaded {
+            file: None,
+            verified: false,
+            message: format!(
+                "AlwaysBot's package source is set up on this computer, so version {} comes \
+                 with your system's updates. To get it now, run this in a terminal:",
+                release.version
+            ),
+            command: Some(command.to_string()),
+            page: release.page,
+        });
+    }
     let folder = update::downloads_dir().ok_or("Could not find your Downloads folder.")?;
     let done = fetch::download_and_verify(
         &release,

@@ -3,6 +3,11 @@ name: Documentation
 # Builds docs/ with Zensical and publishes it to GitHub Pages, served at
 # https://docs.alwaysbot.org/. The custom domain is set in the repository's
 # Pages settings (a CNAME file is ignored for sites deployed by a workflow).
+#
+# The apt, rpm and pacman repositories go on the same site, under
+# /packages/, made anew from the published releases each time (see
+# packaging/repository/README.md). They need the signing key in the secret
+# PACKAGES_GPG_KEY; without it the documentation is published alone.
 
 on:
   push:
@@ -11,12 +16,14 @@ on:
       - "docs/**"
       - "zensical.toml"
       - "overrides/**"
+      - "packaging/repository/**"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "zensical.toml"
       - "overrides/**"
+      - "packaging/repository/**"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -39,13 +46,68 @@ jobs:
           python-version: "3.x"
       - run: pip install zensical==0.1.5
       - run: zensical build --clean
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
+          name: docs-site
           path: site
+          include-hidden-files: true
+
+  # On its own, so nothing but these scripts and Ubuntu's packages runs in
+  # the job that holds the signing key.
+  packages:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Look for the signing key
+        id: key
+        env:
+          KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+        run: |
+          if [ -n "$KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No PACKAGES_GPG_KEY secret, so the site goes out without the package repositories."
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.present
+        with:
+          persist-credentials: false
+      - name: Install the repository tools
+        if: steps.key.outputs.present
+        run: |
+          { grep -rl packages.microsoft.com /etc/apt/sources.list.d || true; } | xargs -r sudo rm -f
+          sudo apt-get update
+          sudo apt-get install -y apt-utils createrepo-c rpm pacman-package-manager makepkg libarchive-tools
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: steps.key.outputs.present
+      - name: Collect the released packages and check their signatures
+        if: steps.key.outputs.present
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: packaging/repository/collect-packages.sh "$RUNNER_TEMP/released"
+      - name: Build and sign the repositories
+        if: steps.key.outputs.present
+        env:
+          KEY: ${{ secrets.PACKAGES_GPG_KEY }}
+        run: |
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          trap 'gpgconf --kill gpg-agent; rm -rf "$GNUPGHOME"' EXIT
+          gpg --batch --quiet --import <<< "$KEY"
+          packaging/repository/build-repository.sh "$RUNNER_TEMP/released" \
+            "$RUNNER_TEMP/packages" https://docs.alwaysbot.org/packages
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.key.outputs.present
+        with:
+          name: package-repositories
+          path: ${{ runner.temp }}/packages
+          if-no-files-found: error
+          retention-days: 7
 
   deploy:
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    # Both must have worked: publishing replaces the whole site, so without
+    # the packages everyone's updates would stop.
+    needs: [build, packages]
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -54,6 +116,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: docs-site
+          path: site
+      # Nothing to download while there is no signing key.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: package-repositories
+          path: site/packages
+          merge-multiple: true
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
       - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         id: deployment

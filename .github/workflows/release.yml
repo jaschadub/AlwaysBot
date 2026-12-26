@@ -1,10 +1,11 @@
 name: Release
 
-# Builds the Linux packages (the Arch Linux one on Arch itself) and an
-# experimental, unsigned Mac app, signs every file with cosign (keyless,
-# through GitHub's OIDC identity) and, for a version tag, attaches them to a
-# draft GitHub release. Started by hand, it builds and signs the same files
-# and keeps them as a workflow artifact only.
+# Builds the Linux packages (the Arch Linux one on Arch itself), the Windows
+# installer and an experimental Mac app (both without Windows' or Apple's own
+# code signing), signs every file with cosign (keyless, through GitHub's OIDC
+# identity) and, for a version tag, attaches them to a draft GitHub release.
+# Started by hand, it builds and signs the same files and keeps them as a
+# workflow artifact only.
 
 on:
   push:
@@ -154,6 +155,72 @@ jobs:
           path: macdist/
           if-no-files-found: error
 
+  windows:
+    name: Build the Windows installer
+    runs-on: windows-latest
+    env:
+      # whisper-rs generates its bindings on Windows with the runner's LLVM.
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match version $version in Cargo.toml" >&2
+            exit 1
+          fi
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      # The bindings whisper-rs ships are made for Linux and macOS.
+      - name: Let whisper-rs make bindings for Windows
+        run: rm .cargo/config.toml
+
+      # The exact versions and checksums in its package-lock.json.
+      - name: Get the packaging tool
+        run: npm ci --ignore-scripts --prefix packaging/tauri-cli
+
+      # No build cache, as for the other packages.
+      - name: Build the installer
+        working-directory: crates/alwaysbot-desktop
+        env:
+          # Speech recognition built for any recent x86-64 processor, not
+          # just this runner's.
+          CMAKE_PROJECT_INCLUDE_BEFORE: ${{ github.workspace }}/packaging/portable-cpu.cmake
+        run: |
+          ../../packaging/tauri-cli/node_modules/.bin/tauri build --ci \
+            --config ../../packaging/windows/bundle-cli.conf.json \
+            -- --locked
+
+      - name: Collect the installer
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          mkdir windist
+          cp target/release/bundle/nsis/*-setup.exe "windist/AlwaysBot_${version}_x64-setup.exe"
+          ls -l windist
+
+      - name: Install it and start the command line program
+        run: |
+          windist/*-setup.exe //S
+          sleep 10
+          "$LOCALAPPDATA/AlwaysBot/alwaysbot.exe" --version
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-packages
+          path: windist/
+          if-no-files-found: error
+
   arch:
     name: Build the Arch Linux package
     runs-on: ubuntu-latest
@@ -198,12 +265,13 @@ jobs:
 
   sign:
     name: Sign and publish
-    needs: [build, macos, arch]
+    needs: [build, macos, windows, arch]
     # Arch is a rolling distribution, so its build can break from an Arch
     # update rather than a change here. That leaves the Arch package out of
     # the release instead of holding back the others. The Mac app is left out
-    # the same way: GitHub sometimes has no Mac runner free. Re-running the
-    # failed jobs later adds what was missing and signs everything again.
+    # the same way (GitHub sometimes has no Mac runner free), and so is the
+    # Windows installer. Re-running the failed jobs later adds what was
+    # missing and signs everything again.
     if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
@@ -218,7 +286,7 @@ jobs:
           merge-multiple: true
           path: dist
 
-      - name: Check the checksums and add the Mac app and the Arch package
+      - name: Check the checksums and add the other systems' files
         working-directory: dist
         run: |
           sha256sum -c SHA256SUMS
@@ -226,6 +294,11 @@ jobs:
             sha256sum -- *.dmg >> SHA256SUMS
           else
             echo "::warning::The Mac app did not build; this release goes without it for now."
+          fi
+          if compgen -G '*-setup.exe' >/dev/null; then
+            sha256sum -- *-setup.exe >> SHA256SUMS
+          else
+            echo "::warning::The Windows installer did not build; this release goes without it for now."
           fi
           if compgen -G '*.pkg.tar.zst' >/dev/null; then
             sha256sum -- *.pkg.tar.zst >> SHA256SUMS
@@ -279,3 +352,18 @@ jobs:
               --draft --verify-tag --generate-notes "${prerelease[@]}" \
               --title "AlwaysBot ${GITHUB_REF_NAME#v}"
           fi
+
+  repositories:
+    name: Update the package repositories
+    # The apt, rpm and pacman repositories are published with the
+    # documentation (docs.yml), from the published releases. A draft counts
+    # once it is published (package-repositories.yml).
+    needs: sign
+    if: ${{ !cancelled() && needs.sign.result == 'success' && startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run docs.yml --repo "$GITHUB_REPOSITORY" --ref main

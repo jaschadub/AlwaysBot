@@ -120,11 +120,24 @@ pub async fn release_of(version: &Version) -> Result<Release, String> {
         .ok_or_else(|| format!("version {version} is not among the published releases"))
 }
 
-/// How the running program was installed. Packages are only told apart
-/// on Linux; elsewhere it is "something else", so the user is pointed to
-/// the release page and no install command is shown. The Mac port tells a
-/// copy from the .dmg apart here.
-#[cfg(not(target_os = "linux"))]
+/// How the running program was installed: the Windows installer leaves its
+/// uninstaller beside the program.
+#[cfg(windows)]
+pub fn detect_install() -> Install {
+    let installed = std::env::current_exe()
+        .ok()
+        .and_then(|exe| Some(exe.parent()?.join("uninstall.exe").is_file()))
+        .unwrap_or(false);
+    if installed {
+        Install::Windows
+    } else {
+        Install::Other
+    }
+}
+
+/// How the running program was installed. Not told apart here, so the user
+/// is pointed to the release page and no install command is shown.
+#[cfg(not(any(target_os = "linux", windows)))]
 pub fn detect_install() -> Install {
     Install::Other
 }
@@ -178,6 +191,40 @@ fn owned_by_dpkg_usr(exe: &Path) -> bool {
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|status| status.success())
+}
+
+/// The command that gets `release` through the system's own updates, when
+/// AlwaysBot's package source is set up here and offers it.
+pub fn system_update(install: &Install, release: &Release) -> Option<&'static str> {
+    let places: &[&str] = match install {
+        Install::Deb => &["/etc/apt/sources.list", "/etc/apt/sources.list.d"],
+        Install::Rpm => &["/etc/yum.repos.d", "/etc/zypp/repos.d"],
+        Install::Pacman => &["/etc/pacman.conf", "/etc/pacman.d"],
+        Install::Windows | Install::AppImage(_) | Install::Other => return None,
+    };
+    let zypper = Path::new("/etc/zypp/repos.d").is_dir();
+    let source = package_source_in(places.iter().map(Path::new));
+    update::system_update_command(install, source, release, zypper)
+}
+
+/// Looks for AlwaysBot's package source in these files, and in the files
+/// directly in these folders. One that cannot be read is passed over.
+fn package_source_in<'a>(places: impl Iterator<Item = &'a Path>) -> Option<update::Channel> {
+    places
+        .flat_map(|place| match std::fs::read_dir(place) {
+            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+            Err(_) => vec![place.to_path_buf()],
+        })
+        // apt, dnf and zypper read only these endings; others are backups.
+        .filter(|file| {
+            file.extension().is_some_and(|ending| {
+                ["list", "sources", "repo", "conf"]
+                    .iter()
+                    .any(|known| ending == *known)
+            })
+        })
+        .filter_map(|file| std::fs::read_to_string(file).ok())
+        .find_map(|text| update::package_source(&text))
 }
 
 /// How the signature check went.
@@ -429,6 +476,21 @@ mod tests {
             user_agent(),
             format!("AlwaysBot/{}", env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    #[test]
+    fn a_package_source_is_found_in_files_and_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sources.list.d");
+        std::fs::create_dir(&folder).unwrap();
+        let missing = dir.path().join("sources.list");
+        let look = || package_source_in([missing.as_path(), folder.as_path()].into_iter());
+        assert_eq!(look(), None);
+        let text = format!("URIs: {}/apt\nSuites: beta\n", update::PACKAGES_URL);
+        std::fs::write(folder.join("alwaysbot.sources.save"), &text).unwrap();
+        assert_eq!(look(), None, "a backup is not in use");
+        std::fs::write(folder.join("alwaysbot.sources"), &text).unwrap();
+        assert_eq!(look(), Some(update::Channel::Beta));
     }
 
     #[tokio::test]
