@@ -201,8 +201,10 @@ jobs:
     needs: [build, macos, arch]
     # Arch is a rolling distribution, so its build can break from an Arch
     # update rather than a change here. That leaves the Arch package out of
-    # the release instead of holding back the others.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.macos.result == 'success' }}
+    # the release instead of holding back the others. The Mac app is left out
+    # the same way: GitHub sometimes has no Mac runner free. Re-running the
+    # failed jobs later adds what was missing and signs everything again.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       # Only this job, which runs no project code, can get a signing identity
@@ -220,7 +222,11 @@ jobs:
         working-directory: dist
         run: |
           sha256sum -c SHA256SUMS
-          sha256sum -- *.dmg >> SHA256SUMS
+          if compgen -G '*.dmg' >/dev/null; then
+            sha256sum -- *.dmg >> SHA256SUMS
+          else
+            echo "::warning::The Mac app did not build; this release goes without it for now."
+          fi
           if compgen -G '*.pkg.tar.zst' >/dev/null; then
             sha256sum -- *.pkg.tar.zst >> SHA256SUMS
           else
