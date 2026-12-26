@@ -110,8 +110,8 @@ forbid(principal, action == Action::"tool_call::find_place", resource);
 ```
 
 or switch to `alwaysbot symbiont permissions locked`, which allows talk
-only. A tool for a service on your own network, such as Home Assistant, is
-added with `alwaysbot tools add-api --local`; see
+only. [Home Assistant](home.md) is reached on your own network. A tool for
+another service there is added with `alwaysbot tools add-api --local`; see
 [Time, weather and web APIs](tools.md).
 
 ## Where text could leave your machine

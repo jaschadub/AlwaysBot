@@ -809,7 +809,38 @@ body.pet-page {
   rotate: -5deg;
   transition: rotate 0.2s ease;
 }
+/* A cold room (Home Assistant): a shiver now and then while it stands or
+   sits. */
+#pet.shivering:is(.act-stand, .act-sit, .act-attend):not(.strain-extreme) .rig {
+  animation: shiver 5s linear infinite;
+}
+@keyframes shiver {
+  0%,
+  72%,
+  100% {
+    translate: 0 0;
+  }
+  74%,
+  78%,
+  82%,
+  86%,
+  90%,
+  94% {
+    translate: -1.2px 0;
+  }
+  76%,
+  80%,
+  84%,
+  88%,
+  92%,
+  96% {
+    translate: 1.2px 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  #pet.shivering .rig {
+    animation: none !important;
+  }
   #pet.noticed .ear,
   #pet.noticed .head {
     animation: none;

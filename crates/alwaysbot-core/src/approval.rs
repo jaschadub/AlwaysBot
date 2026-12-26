@@ -178,10 +178,13 @@ pub fn question(bot: &str, held: &Held) -> String {
 }
 
 /// Whether `tool` asks before every single call, so an "always" is never
-/// kept for it: the browser, which can open any page, and uploading to or
-/// sharing from Proton Drive.
+/// kept for it: the browser, which can open any page, uploading to or
+/// sharing from Proton Drive, and unlocking doors or turning alarms off at
+/// home.
 pub fn every_time(tool: &str) -> bool {
-    tool == crate::web::BROWSER_TOOL || crate::drive::asks_every_time(tool)
+    tool == crate::web::BROWSER_TOOL
+        || tool == crate::home::CONFIRM
+        || crate::drive::asks_every_time(tool)
 }
 
 /// Whether "always" may be offered for `held`: not for a call that was not
@@ -203,6 +206,17 @@ pub fn counted(held: &Held, said: Said) -> Said {
 /// The question as said out loud: the tool's name and nothing the model
 /// chose beyond it.
 pub fn spoken_question(held: &Held) -> String {
+    if held.tool == crate::home::CONFIRM {
+        let action = held
+            .arguments
+            .iter()
+            .find(|(name, _)| *name == "action")
+            .map_or("", |(_, value)| value.as_str());
+        return format!(
+            "May I {} at home? Say yes or no.",
+            crate::home::Act::asked_as(action)
+        );
+    }
     format!("May I use {}? Say yes or no.", spoken_tool(&held.tool))
 }
 
@@ -561,8 +575,10 @@ impl Standing {
     /// never, `None` ask. An "always" does not count for a tool that asks
     /// every time.
     pub fn get(&self, tool: &str) -> Option<bool> {
-        let allow = self.tools.get(tool).copied()?;
-        (!allow || !crate::drive::asks_every_time(tool)).then_some(allow)
+        self.tools
+            .get(tool)
+            .copied()
+            .filter(|allow| !allow || !every_time(tool))
     }
 
     pub fn set(&mut self, tool: &str, allow: bool) {

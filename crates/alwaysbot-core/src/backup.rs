@@ -53,6 +53,7 @@ const FILES: &[&str] = &[
     "reminders.json",
     "watches.json",
     "brief.json",
+    "home.json",
     "standing-answers.json",
     "symbiont/symbiont.toml",
 ];
@@ -448,7 +449,8 @@ fn powers(
     for (listed, index) in manifest.files.iter().zip(indexes) {
         let path = listed.path.as_str();
         let project = path.starts_with("symbiont/");
-        if !(project || path == "config.toml" || path == "standing-answers.json") {
+        let known = ["config.toml", "standing-answers.json", crate::home::FILE];
+        if !(project || known.contains(&path)) {
             continue;
         }
         let mut entry = zip
@@ -485,6 +487,19 @@ fn powers(
             };
             for tool in always(&new).difference(&always(&old)) {
                 lines.push(format!("{tool} runs without asking"));
+            }
+        } else if path == crate::home::FILE {
+            let picked = |text: &str| -> crate::home::Home {
+                serde_json::from_str::<crate::home::Home>(text).unwrap_or_default()
+            };
+            let (new, old) = (picked(&new), picked(&old));
+            if !new.url.is_empty() && new.url != old.url {
+                lines.push(format!("Home Assistant at {}", new.url));
+            }
+            for device in new.devices {
+                if device.may == crate::home::May::Use && !old.devices.contains(&device) {
+                    lines.push(format!("the bot may use {} at home", device.name));
+                }
             }
         } else if project && path != SECRETS {
             lines.push(format!("{path} is different"));
@@ -1004,6 +1019,10 @@ mod tests {
                 "standing-answers.json",
                 "{\"tools\":{\"weather\":true,\"mail\":false}}",
             ),
+            (
+                "home.json",
+                r#"{"url":"http://192.168.1.20:8123","devices":[{"id":"lock.front","name":"Front door","may":"use"}]}"#,
+            ),
             ("symbiont/policies/alwaysbot.cedar", "permit;"),
             ("symbiont/symbiont.toml", "[outbound]"),
         ] {
@@ -1018,12 +1037,15 @@ mod tests {
         assert!(inspect(&mine, &out).unwrap().powers.is_empty());
         std::fs::remove_file(mine.config()).unwrap();
         std::fs::remove_file(mine.standing_answers()).unwrap();
+        std::fs::remove_file(mine.home.join("home.json")).unwrap();
         std::fs::write(mine.home.join("symbiont/policies/alwaysbot.cedar"), "").unwrap();
         let powers = inspect(&mine, &out).unwrap().powers;
-        assert_eq!(powers.len(), 3, "{powers:?}");
+        assert_eq!(powers.len(), 5, "{powers:?}");
         for line in [
             "setting brain.codex.command: sh -c x",
             "weather runs without asking",
+            "Home Assistant at http://192.168.1.20:8123",
+            "the bot may use Front door at home",
             "symbiont/policies/alwaysbot.cedar is different",
         ] {
             assert!(powers.iter().any(|p| p == line), "{powers:?}");

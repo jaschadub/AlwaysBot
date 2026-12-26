@@ -25,6 +25,8 @@ pub mod copy;
 pub(crate) mod direct;
 pub mod discover;
 mod fallback;
+pub mod home;
+pub mod homenet;
 pub mod imap;
 pub mod mcp;
 pub mod myserver;

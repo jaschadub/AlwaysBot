@@ -155,10 +155,14 @@ impl Session<'_> {
         let may_speak = self.voiced && self.core.machine().may_speak();
         // Reminders ring only in the desktop app: asking for one is
         // answered here. Notes and muting are done here, as there.
-        if let Some(line) = crate::watch::answer_here(&text)
+        let line = match crate::watch::answer_here(&text)
             .or_else(|| crate::remind::answer_here(&text))
             .or_else(|| crate::chores::answer_here(&text, self.memory))
         {
+            Some(line) => Some(line),
+            None => crate::home::answer_here(&text, name).await,
+        };
+        if let Some(line) = line {
             println!("{name}: {line}");
             if may_speak {
                 if let Some(words) = alwaysbot_core::reply::speakable(&line) {

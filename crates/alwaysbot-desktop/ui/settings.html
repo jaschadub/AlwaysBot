@@ -14,6 +14,7 @@
         <button type="button" role="tab" id="tab_button_pet" aria-controls="tab_pet" aria-selected="false" tabindex="-1" data-tab="pet">Pet</button>
         <button type="button" role="tab" id="tab_button_brain" aria-controls="tab_brain" aria-selected="false" tabindex="-1" data-tab="brain">Brain</button>
         <button type="button" role="tab" id="tab_button_voice" aria-controls="tab_voice" aria-selected="false" tabindex="-1" data-tab="voice">Voice</button>
+        <button type="button" role="tab" id="tab_button_home" aria-controls="tab_home" aria-selected="false" tabindex="-1" data-tab="home">Home</button>
         <button type="button" role="tab" id="tab_button_privacy" aria-controls="tab_privacy" aria-selected="false" tabindex="-1" data-tab="privacy">Privacy</button>
       </nav>
 
@@ -707,6 +708,61 @@
         </fieldset>
       </section>
 
+      <section class="tab-panel" id="tab_home" role="tabpanel" aria-labelledby="tab_button_home" tabindex="0" hidden>
+        <p class="hint">What you change on this page counts at once; it does not wait for Save.</p>
+        <fieldset>
+          <legend>Home Assistant</legend>
+          <p class="hint">
+            Say "lights off", "set the heat to 68" or "is the garage open?". It works without a
+            model, straight from this computer to your Home Assistant.
+          </p>
+          <label for="home_address">Address on your home network</label>
+          <input id="home_address" type="text" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Such as http://homeassistant.local:8123" />
+          <label for="home_token">Access token</label>
+          <input id="home_token" type="password" maxlength="1000" spellcheck="false" autocomplete="off" />
+          <p class="hint">
+            In Home Assistant, open your profile, then Security, and create a long-lived access
+            token. It stays in AlwaysBot's folder, readable only by you, and no model sees it.
+          </p>
+          <div class="update-actions">
+            <button id="home_connect" type="button">Connect</button>
+            <button id="home_forget" type="button" class="secondary" hidden>Disconnect</button>
+          </div>
+          <p id="home_said" class="hint" role="status"></p>
+        </fieldset>
+        <fieldset id="home_devices_box" hidden>
+          <legend>What the bot may see and use</legend>
+          <p class="hint">
+            Everything starts off. Unlocking, opening doors and gates, and turning off an alarm
+            ask you every time.
+          </p>
+          <input id="home_search" type="search" aria-label="Find a device or room" placeholder="Find a device or room" spellcheck="false" autocomplete="off" />
+          <div id="home_devices" class="home-devices"></div>
+          <p id="home_none" class="hint" hidden>Nothing by that name.</p>
+          <p class="hint">
+            The Symbiont brain can use these too, after Symbiont restarts.
+          </p>
+        </fieldset>
+        <fieldset id="home_reacts_box" hidden>
+          <legend>The pet reacts</legend>
+          <label for="home_cold">Shivers when this is cold</label>
+          <select id="home_cold"></select>
+          <div id="home_below_row">
+            <label for="home_below">Below <span id="home_degrees"></span></label>
+            <input id="home_below" type="number" step="0.5" />
+          </div>
+          <label for="home_doorbell">Perks up when this rings</label>
+          <select id="home_doorbell"></select>
+          <label for="home_laundry">Brings an envelope when this is done</label>
+          <select id="home_laundry"></select>
+          <p class="hint">
+            For the laundry, pick the washer's status or the power its smart plug measures. Only
+            what you pick here is watched: the doorbell every few seconds, the rest once a minute.
+          </p>
+          <p id="home_react_said" class="hint" role="status"></p>
+        </fieldset>
+      </section>
+
       <section class="tab-panel" id="tab_privacy" role="tabpanel" aria-labelledby="tab_button_privacy" tabindex="0" hidden>
         <fieldset id="trust_box">
           <legend>What the bot did and knows</legend>
@@ -890,6 +946,7 @@
     </form>
     <script src="theme.js"></script>
     <script src="settings.js"></script>
+    <script src="home.js"></script>
     <script src="updates.js"></script>
   </body>
 </html>
