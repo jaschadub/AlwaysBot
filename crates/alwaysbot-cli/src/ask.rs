@@ -105,6 +105,13 @@ impl Asker {
         self.rules.poll
     }
 
+    /// The keys that answer the question being asked.
+    pub fn keys(&self) -> &'static str {
+        self.asking
+            .as_ref()
+            .map_or(approval::KEYS_HINT, |(held, _)| approval::keys_hint(held))
+    }
+
     /// When the question counts as no.
     pub fn deadline(&self) -> Option<Instant> {
         self.asking.as_ref().map(|(_, until)| *until)
@@ -137,7 +144,7 @@ impl Asker {
                 let question = format!(
                     "{question} It reaches {}.{above} [{}]",
                     approval::destination(&self.rules.project, &held.tool),
-                    approval::KEYS_HINT
+                    approval::keys_hint(&held)
                 );
                 self.asking = Some((held, now + self.rules.wait));
                 Some(Found::Ask(question))
@@ -250,7 +257,7 @@ pub async fn while_running<T>(
                         None => break asker.answer(Said::No),
                         Some(line) => match approval::typed_said(&line) {
                             Some(said) => break asker.answer(said),
-                            None => show(&format!("Answer with {}.", approval::KEYS_HINT)),
+                            None => show(&format!("Answer with {}.", asker.keys())),
                         },
                     }
                 }

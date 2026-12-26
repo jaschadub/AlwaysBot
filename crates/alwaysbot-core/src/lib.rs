@@ -14,6 +14,7 @@ pub mod autostart;
 pub mod backup;
 pub mod brief;
 pub mod brief_find;
+pub mod browser;
 pub mod build_info;
 pub mod card;
 pub mod character;
