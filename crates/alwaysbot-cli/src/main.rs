@@ -11,6 +11,7 @@ mod doctor_fix;
 mod echotest;
 mod face;
 mod hearbench;
+mod home;
 mod lookup;
 mod mcp;
 mod paths;
@@ -264,7 +265,13 @@ enum Command {
         #[command(subcommand)]
         action: watch::WatchAction,
     },
-    /// Programs on this computer that speak MCP: add them, turn tools on
+    /// Home Assistant: connect it, pick what the bot may see and use
+    Home {
+        #[command(subcommand)]
+        action: home::HomeAction,
+    },
+    /// Programs on this computer or your home network that speak MCP: add
+    /// them, turn tools on
     Mcp {
         #[command(subcommand)]
         action: mcp::McpAction,
@@ -2044,6 +2051,9 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 for note in mcp::tighten(paths, &dir)? {
                     println!("  {note}");
                 }
+                for note in home::sync(paths, &dir)? {
+                    println!("  {note}");
+                }
                 bridge::start_beside_runtime(paths)?;
             }
             runtime::up(&dir, config).await?
@@ -2271,6 +2281,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             }
         },
         Command::Watch { action } => watch::run(&paths, action).await?,
+        Command::Home { action } => home::run(&paths, action).await?,
         Command::Mcp { action } => {
             let symbiont = &config.brain.symbiont;
             let reserved = [

@@ -1609,8 +1609,10 @@
       // Headphones while the microphone is off, a sleep mask during
       // do-not-disturb (character.js placeGear).
       const gear = gearClasses(bot);
+      // Shivering while the room it was given to mind is cold.
+      const cold = bot?.cold ? " shivering" : "";
       const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked}${gear} ${packClasses}`.trim();
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${cold}${touched}${parked}${gear} ${packClasses}`.trim();
       if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
@@ -1621,7 +1623,7 @@
       // it comes out.
       if (spec) window.AlwaysBotCharacter.sleepScene(pet, spec, view.act === "sleep", view.facing === "left");
     }
-    extra.textContent = EXTRAS[mood] ?? "";
+    extra.textContent = EXTRAS[mood] ?? (bot?.cold ? "❄" : "");
   }
 
   // Starts or stops the character's own move as Rust says.

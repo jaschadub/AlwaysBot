@@ -793,6 +793,10 @@ where
                 let _ = sink.send(ReplyEvent::Sentence(line));
                 return Ok(None);
             }
+            if let Some(line) = crate::home::answer_here(words, &config.bot.name).await {
+                let _ = sink.send(ReplyEvent::Sentence(line));
+                return Ok(None);
+            }
             // A vault connected or a model chosen while the face runs
             // counts from now on.
             let live = config.with_live_changes(&paths.config());

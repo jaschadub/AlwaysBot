@@ -176,11 +176,7 @@ impl Sources for Live {
                 )))
             }
         };
-        let how = if server.url.is_some() {
-            "listening on this computer"
-        } else {
-            "started on this computer"
-        };
+        let how = server.how();
         let (server, name, timeout) = (server.clone(), enabled.tool.clone(), self.tool_timeout);
         let call = tokio::task::spawn_blocking(move || {
             mcp::call_within(&server, &name, arguments, timeout)

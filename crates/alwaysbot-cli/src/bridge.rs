@@ -11,7 +11,7 @@
 //! arguments, typed values and limits on time and size.
 //!
 //! `alwaysbot symbiont up` starts the bridge beside the runtime when
-//! something is turned on, and it stops when the runtime does.
+//! something is turned on or a home is set up, and it stops when the runtime does.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -23,6 +23,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use alwaysbot_brain::home;
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
@@ -169,14 +170,28 @@ fn secret() -> Result<String> {
 /// for MCP servers.
 pub trait Backend {
     fn mcp(&self, server: &mcp::Server, tool: &str, arguments: Value) -> Result<Value, String>;
+
+    /// One of the `home_*` tools, with its query as the model gave it.
+    fn home(&self, tool: &str, query: &[(String, String)]) -> Result<(Value, Entry), String>;
 }
 
-/// The real thing: talks to MCP servers.
-pub struct Live;
+/// The real thing: talks to MCP servers and Home Assistant.
+pub struct Live<'a> {
+    /// AlwaysBot's folder, where the home and its token are kept.
+    pub folder: &'a Path,
+}
 
-impl Backend for Live {
+impl Backend for Live<'_> {
     fn mcp(&self, server: &mcp::Server, tool: &str, arguments: Value) -> Result<Value, String> {
         mcp::call(server, tool, arguments).map_err(|e| format!("{e:#}"))
+    }
+
+    fn home(&self, tool: &str, query: &[(String, String)]) -> Result<(Value, Entry), String> {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())?
+            .block_on(home::tool(self.folder, tool, query))
     }
 }
 
@@ -245,6 +260,14 @@ pub fn answer_logged(
     if request.method != "GET" {
         return unlogged(refuse(405, "only GET"));
     }
+    if let Some(name) = request.path.strip_prefix("/home/") {
+        return match backend.home(name, &request.query) {
+            Ok((body, entry)) => (200, body, Some(entry)),
+            // An answer rather than a failed call, so the model reads why
+            // and what to do instead.
+            Err(why) => (200, json!({"error": mcp::clean(&why, 400)}), None),
+        };
+    }
     match request.path.strip_prefix("/mcp/") {
         Some(name) => call_mcp(name, request, settings, backend),
         None => unlogged(refuse(404, "no such tool")),
@@ -255,20 +278,19 @@ pub fn answer_logged(
 /// `server_name`. What it was asked and what it answered are never part of
 /// it.
 fn call_entry(server_name: &str, server: &mcp::Server, name: &str) -> Entry {
-    let how = if server.url.is_some() {
-        "listening on this computer"
-    } else {
-        "started on this computer"
+    let place = match server.place() {
+        Reach::ThisComputer => "a program on this computer",
+        _ => "a server at home",
     };
     Entry::new(
         Kind::Tool,
-        format!("ran {name} through a program on this computer ({how})"),
+        format!("ran {name} through {place} ({})", server.how()),
     )
     .target(server_name.to_string())
     .allowed_by(AllowedBy::Setting(format!(
         "{name} turned on with mcp enable"
     )))
-    .reach(Reach::ThisComputer)
+    .reach(server.place())
 }
 
 /// Calls the MCP tool turned on as `name`.
@@ -297,7 +319,7 @@ fn call_mcp(
     };
     let entry = call_entry(server_name, server, name);
     let (status, body) = match backend.mcp(server, &enabled.tool, arguments) {
-        Ok(result) => (200, mcp::shape_result(server_name, &result)),
+        Ok(result) => (200, mcp::shape_result(server_name, server.reach(), &result)),
         Err(e) => refuse(502, &mcp::clean(&e, 400)),
     };
     (status, body, Some(entry))
@@ -349,7 +371,14 @@ fn handle(mut stream: TcpStream, paths: &Paths, token: &str) {
     // effect at once.
     let (status, body) = match Settings::load(paths) {
         Ok(settings) => {
-            let (status, body, entry) = answer_logged(&request, token, &settings, &Live);
+            let (status, body, entry) = answer_logged(
+                &request,
+                token,
+                &settings,
+                &Live {
+                    folder: &paths.home,
+                },
+            );
             if let Some(entry) = entry {
                 activity::record(paths, entry);
             }
@@ -422,7 +451,7 @@ pub fn serve(paths: &Paths, project: &Path, parent: Option<u32>) -> Result<()> {
 /// watches this process, which `symbi` replaces, and stops with it.
 pub fn start_beside_runtime(paths: &Paths) -> Result<()> {
     let settings = Settings::load(paths)?;
-    if !settings.anything_on() {
+    if !settings.anything_on() && !crate::home::wanted(paths) {
         return Ok(());
     }
     if TcpListener::bind(("127.0.0.1", settings.port)).is_err() {
@@ -440,7 +469,7 @@ pub fn start_beside_runtime(paths: &Paths) -> Result<()> {
         .spawn()
         .context("could not start AlwaysBot's bridge")?;
     println!(
-        "  started AlwaysBot's bridge on 127.0.0.1:{} for MCP tools",
+        "  started AlwaysBot's bridge on 127.0.0.1:{} for local tools",
         settings.port
     );
     Ok(())
@@ -461,6 +490,30 @@ mod tests {
             self.called.borrow_mut().push((tool.to_string(), arguments));
             Ok(json!({"content": [{"type": "text", "text": "ok"}]}))
         }
+
+        fn home(&self, tool: &str, _: &[(String, String)]) -> Result<(Value, Entry), String> {
+            self.called
+                .borrow_mut()
+                .push((tool.to_string(), Value::Null));
+            Err("that needs the user's yes".into())
+        }
+    }
+
+    #[test]
+    fn home_tools_need_the_token_and_say_why_not() {
+        let backend = Stand::default();
+        let settings = Settings::default();
+        let mut request = parse_head(
+            "GET /home/home_do?device=door&action=unlock HTTP/1.1\r\nauthorization: Bearer nope\r\n",
+        )
+        .unwrap();
+        assert_eq!(answer(&request, "secret", &settings, &backend).0, 401);
+        assert!(backend.called.borrow().is_empty());
+        request.authorization = Some("Bearer secret".into());
+        let (status, body) = answer(&request, "secret", &settings, &backend);
+        assert_eq!(status, 200);
+        assert_eq!(body["error"], "that needs the user's yes");
+        assert_eq!(backend.called.borrow()[0].0, "home_do");
     }
 
     /// Status and body only.

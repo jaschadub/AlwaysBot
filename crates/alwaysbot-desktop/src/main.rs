@@ -17,6 +17,7 @@ mod desk;
 mod dropped;
 mod engine;
 mod face_size;
+mod home;
 mod icon;
 mod idle;
 mod mictest;
@@ -884,6 +885,33 @@ fn mic_test(link: State<'_, Link>) {
 async fn server_test(address: String) -> Result<settings::ServerFound, String> {
     let (_, config) = load_config()?;
     settings::test_server(&address, &config.brain.server.api_key_env).await
+}
+
+/// The Home page of the settings window: Home Assistant's devices and what
+/// the bot may do with them.
+#[tauri::command]
+async fn home_page() -> Result<home::Page, String> {
+    home::page(&load_config()?.0).await
+}
+
+#[tauri::command]
+async fn home_connect(address: String, token: String) -> Result<home::Page, String> {
+    home::connect(&load_config()?.0, &address, &token).await
+}
+
+#[tauri::command]
+async fn home_pick(id: String, may: String, ask: bool) -> Result<(), String> {
+    home::pick(&load_config()?.0, &id, &may, ask).await
+}
+
+#[tauri::command]
+fn home_react(reacts: alwaysbot_core::home::Reacts) -> Result<(), String> {
+    home::react(&load_config()?.0, reacts)
+}
+
+#[tauri::command]
+fn home_forget() -> Result<(), String> {
+    home::forget(&load_config()?.0)
 }
 
 /// Calendars and mail already on this computer, for the settings window
@@ -1771,6 +1799,8 @@ fn main() {
             brief::watch(move |command| handle.state::<Link>().tell(command));
             let handle = app.handle().clone();
             watches::watch(move |command| handle.state::<Link>().tell(command));
+            let handle = app.handle().clone();
+            home::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(SettingsUnsaved::default());
             app.manage(voicesetup::Downloading::default());
@@ -1973,6 +2003,11 @@ fn main() {
             wake_finish,
             preview_voice,
             server_test,
+            home_page,
+            home_connect,
+            home_pick,
+            home_react,
+            home_forget,
             brief_find,
             brief_test,
             brief_forget,

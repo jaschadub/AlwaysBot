@@ -898,7 +898,36 @@ textarea:focus-visible {
   background: #e7e9ef;
 }
 
+/* A cold room (Home Assistant): the eyes shiver now and then. */
+#head.shivering #face:not([class*="trick-"], .mood-excited) {
+  animation: face-shiver 5s linear infinite;
+}
+@keyframes face-shiver {
+  0%,
+  76%,
+  100% {
+    translate: 0 0;
+  }
+  78%,
+  82%,
+  86%,
+  90%,
+  94% {
+    translate: -1px 0;
+  }
+  80%,
+  84%,
+  88%,
+  92%,
+  96% {
+    translate: 1px 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  #head.shivering #face:not([class*="trick-"], .mood-excited) {
+    animation: none;
+  }
   .eye,
   .eyes,
   .mouth,

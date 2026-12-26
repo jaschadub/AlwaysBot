@@ -55,7 +55,8 @@ How it is kept tight:
 - **Keys never reach the model.** You name the variable; Symbiont adds the
   key to the request itself.
 - **Your own network is off limits**, unless `--local` allows one exact
-  address and port, such as Home Assistant.
+  address and port. For Home Assistant there is a [page of its own](home.md),
+  with no tools to write.
 - `https://` only (plain `http://` only with `--local`), no redirects,
   small limits on calls and sizes.
 - Anything other than `GET` asks you first, every time.
@@ -182,7 +183,9 @@ alwaysbot mcp remove mail
 Restart Symbiont after turning tools on or off.
 
 - **Only this computer:** a program AlwaysBot starts, or an address on
-  `127.0.0.1` or `::1`.
+  `127.0.0.1` or `::1`. Add `--home-network` for a server on another machine
+  at home, such as [Home Assistant's](home.md#through-home-assistants-mcp-server).
+  Addresses on the internet are refused.
 - **Everything starts off:** each tool is turned on by name.
 - **Every call goes through Symbiont**, so permissions and asking first
   apply. A tool asks every time unless its name starts with a lookup word

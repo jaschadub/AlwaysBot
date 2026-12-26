@@ -166,6 +166,8 @@ pub enum Command {
     /// The watches found something new, or one started failing
     /// (`watches.rs`).
     Watched(crate::watches::Looked),
+    /// Something about the house the pet reacts to (`home.rs`).
+    Home(crate::home::Noticed),
     Quit,
 }
 
@@ -206,6 +208,8 @@ pub struct FaceView {
     /// The bot waits for the user's yes or no, such as to use a tool or
     /// read the clipboard: the pet stays where it is until it is answered.
     pub asking: bool,
+    /// The room the user picked is too cold: the pet shivers.
+    pub cold: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -772,6 +776,8 @@ enum Carried {
     Brief(Box<crate::brief::Ready>),
     /// Something new a watch found, such as mail from someone.
     Watch(alwaysbot_core::watches::Alert),
+    /// The washer or dryer is done, since the time given.
+    Laundry(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -789,6 +795,7 @@ impl Envelope {
             Carried::Update { .. } => "update",
             Carried::Brief(_) => "brief",
             Carried::Watch(_) => "watch",
+            Carried::Laundry(_) => "laundry",
         }
     }
 
@@ -818,6 +825,7 @@ impl Envelope {
             ),
             Carried::Brief(ready) => ready.label(),
             Carried::Watch(alert) => (alert.label.clone(), alert.small.clone()),
+            Carried::Laundry(at) => ("The laundry is done".to_string(), format!("at {at}")),
         };
         ChatEvent::Envelope {
             id: self.id.clone(),
@@ -1381,6 +1389,9 @@ fn open_envelope(
         local_reply(name, presence, voice, &ready.events(), emit);
     } else if let Carried::Watch(alert) = &envelope.carried {
         local_reply(name, presence, voice, &watch_events(alert), emit);
+    } else if let Carried::Laundry(_) = &envelope.carried {
+        let said = ReplyEvent::Sentence("The laundry is done.".to_string());
+        local_reply(name, presence, voice, &[said], emit);
     }
     true
 }
@@ -1394,6 +1405,46 @@ fn watch_events(alert: &alwaysbot_core::watches::Alert) -> Vec<ReplyEvent> {
         events.push(ReplyEvent::Shown(alert.sentence.clone()));
     }
     events
+}
+
+/// Answers commands and questions about the house here, without the brain:
+/// "lights off", "is the garage open". What has to be asked of Home
+/// Assistant joins `answering`. Returns false when the message is about
+/// something else.
+#[allow(clippy::too_many_arguments)]
+fn about_home<'a>(
+    text: &str,
+    shown: &str,
+    paths: &Paths,
+    name: &str,
+    talk: &mut alwaysbot_brain::home::Talk,
+    answering: &mut Option<crate::agenda::Answering<'a>>,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    emit: &mut impl FnMut(Update),
+) -> bool {
+    use alwaysbot_brain::home::Heard;
+    let Ok(home) = alwaysbot_core::home::Home::load(&paths.home) else {
+        return false;
+    };
+    if !home.ready() {
+        return false;
+    }
+    let Some(heard) = talk.hear(text, name, &home, chrono::Utc::now().timestamp()) else {
+        return false;
+    };
+    emit(Update::Chat(ChatEvent::You {
+        text: shown.to_string(),
+    }));
+    match heard {
+        Heard::Say(line) => {
+            local_reply(name, presence, voice, &[ReplyEvent::Sentence(line)], emit);
+        }
+        Heard::Job(job) => {
+            *answering = Some(crate::home::start(paths, home, job, answering.take()));
+        }
+    }
+    true
 }
 
 /// Answers a message about watches here, without the brain: starts
@@ -2196,6 +2247,10 @@ pub async fn run(
     // meanwhile, and whether a carried one was brought to the user.
     let mut briefing: Option<crate::brief::Briefing<'_>> = None;
     let mut answering: Option<crate::agenda::Answering<'_>> = None;
+    // A command for the house waiting for the user's yes, and whether the
+    // room is cold.
+    let mut home_talk = alwaysbot_brain::home::Talk::default();
+    let mut cold_room = false;
     let mut brief_asked = false;
     let mut brief_brought = true;
     // A mail watch's person being looked up, and a new watch waiting for
@@ -2332,6 +2387,7 @@ pub async fn run(
             watching_video: media.video && config.bot.pet_video,
             media_playing: media.any(),
             asking: asking.is_some() || peeks.pending.is_some(),
+            cold: cold_room,
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
@@ -2663,7 +2719,7 @@ pub async fn run(
                                     to: approval::destination(&paths.symbiont(), &held.tool),
                                     title: None,
                                     line: None,
-                                    offer: (!whole).then(|| vec!["once", "no", "never"]),
+                                    offer: (!whole || !approval::always_counts(&held.tool)).then(|| vec!["once", "no", "never"]),
                                     details: shown.lines,
                                 }));
                                 if let Some(link) = voice.as_mut() {
@@ -2960,6 +3016,24 @@ pub async fn run(
                         let text = text.trim().to_string();
                         // Said in the second language: the brain hears so.
                         let heard_in = link.heard_language();
+                        // A yes or no to a question about the house comes
+                        // before anything else it could mean.
+                        if holding.is_none()
+                            && home_talk.waits(chrono::Utc::now().timestamp())
+                            && about_home(
+                                &text,
+                                &text,
+                                paths,
+                                &name,
+                                &mut home_talk,
+                                &mut answering,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            )
+                        {
+                            continue;
+                        }
                         if holding.is_none()
                             && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
                         {
@@ -3020,6 +3094,16 @@ pub async fn run(
                                 memory,
                                 &name,
                                 &mut dnd,
+                                &mut presence,
+                                &mut voice,
+                                &mut emit,
+                            ) || about_home(
+                                &text,
+                                &text,
+                                paths,
+                                &name,
+                                &mut home_talk,
+                                &mut answering,
                                 &mut presence,
                                 &mut voice,
                                 &mut emit,
@@ -3119,7 +3203,7 @@ pub async fn run(
                 };
                 if !matches!(
                     command,
-                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Watched(_) | Command::Quit)
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Watched(_) | Command::Home(_) | Command::Quit)
                 ) {
                     last_touch = presence.ticks();
                 }
@@ -3250,6 +3334,46 @@ pub async fn run(
                         emit(Update::Chat(envelope.event(quiet)));
                         carried.push(envelope);
                     }
+                }
+                Some(Command::Home(crate::home::Noticed::Cold(cold))) => cold_room = cold,
+                Some(Command::Home(crate::home::Noticed::Doorbell)) => {
+                    emit(Update::Chat(ChatEvent::Noticed));
+                    let busy = peek::busy(
+                        dnd.is_some(),
+                        call.is_some(),
+                        voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                    );
+                    if turn.is_none() && !busy {
+                        let said = ReplyEvent::Sentence("Someone's at the door.".to_string());
+                        local_reply(&name, &mut presence, &mut voice, &[said], &mut emit);
+                    } else {
+                        let at = alwaysbot_core::hours::time(&chrono::Local::now());
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: format!("the doorbell rang at {at}"),
+                        }));
+                    }
+                }
+                Some(Command::Home(crate::home::Noticed::LaundryDone)) => {
+                    // One at a time; a second load replaces the first.
+                    carried.retain(|e| {
+                        let keep = !matches!(e.carried, Carried::Laundry(_));
+                        if !keep {
+                            emit(Update::Chat(ChatEvent::Opened {
+                                id: e.id.clone(),
+                                what: e.kind().to_string(),
+                            }));
+                        }
+                        keep
+                    });
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    let envelope = Envelope {
+                        id: format!("laundry-{}", chrono::Utc::now().timestamp_millis()),
+                        carried: Carried::Laundry(alwaysbot_core::hours::time(
+                            &chrono::Local::now(),
+                        )),
+                    };
+                    emit(Update::Chat(envelope.event(quiet)));
+                    carried.push(envelope);
                 }
                 Some(Command::UpdateOut { version, page }) => {
                     let id = format!("update-{version}");
@@ -3637,6 +3761,23 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::Clear));
                     }
                     if holding.is_none()
+                        && command.is_none()
+                        && home_talk.waits(chrono::Utc::now().timestamp())
+                        && about_home(
+                            &text,
+                            &text,
+                            paths,
+                            &name,
+                            &mut home_talk,
+                            &mut answering,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        )
+                    {
+                        continue;
+                    }
+                    if holding.is_none()
                         && about_views(&text, &name, &mut presence, &mut voice, &mut emit)
                     {
                         continue;
@@ -3703,6 +3844,16 @@ pub async fn run(
                             memory,
                             &name,
                             &mut dnd,
+                            &mut presence,
+                            &mut voice,
+                            &mut emit,
+                        ) || about_home(
+                            words,
+                            &text,
+                            paths,
+                            &name,
+                            &mut home_talk,
+                            &mut answering,
                             &mut presence,
                             &mut voice,
                             &mut emit,
@@ -5146,6 +5297,88 @@ mod tests {
         assert!(chat
             .iter()
             .any(|e| matches!(e, ChatEvent::Note { text } if text.contains("could not look"))));
+    }
+
+    #[tokio::test]
+    async fn the_house_is_answered_without_a_brain_and_unlocking_asks() {
+        use alwaysbot_core::home::{Device, Home, May};
+        let bench = bench();
+        let door = Device {
+            id: "lock.front_door".into(),
+            name: "Front door".into(),
+            may: May::Use,
+            ..Device::default()
+        };
+        let home = Home {
+            // Nothing listens there, and no token is saved.
+            url: "http://127.0.0.1:9".into(),
+            devices: vec![door],
+            ..Home::default()
+        };
+        home.save(&bench.paths.home).unwrap();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            for text in [
+                "unlock the front door",
+                "no",
+                "unlock the front door",
+                "yes",
+            ] {
+                send.send(Command::Send(text.into())).unwrap();
+                tokio::time::sleep(Duration::from_millis(150)).await;
+            }
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let said: Vec<String> = chat(&updates)
+            .into_iter()
+            .filter_map(|e| match e {
+                ChatEvent::Bot { text } => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said.len(), 4, "{said:?}");
+        assert!(
+            said[0].ends_with('?') && said[0].contains("Front door"),
+            "{said:?}"
+        );
+        assert_eq!(said[1], "Okay, I'll leave it.");
+        assert!(
+            said[3].contains("token"),
+            "tried only after the yes: {said:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_pet_reacts_to_the_house() {
+        use crate::home::Noticed;
+        let bench = bench();
+        let brain = Scripted(&[]);
+        let updates = play(&bench, &brain, |send| async move {
+            send.send(Command::Home(Noticed::Cold(true))).unwrap();
+            send.send(Command::Home(Noticed::Doorbell)).unwrap();
+            send.send(Command::Home(Noticed::LaundryDone)).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Dnd(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            send.send(Command::Home(Noticed::Doorbell)).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert!(updates
+            .iter()
+            .any(|u| matches!(u, Update::Face(view) if view.cold)));
+        let chat = chat(&updates);
+        assert_eq!(chat.iter().filter(|e| **e == ChatEvent::Noticed).count(), 2);
+        let said = |e: &&ChatEvent| matches!(e, ChatEvent::Bot { text } if text == "Someone's at the door.");
+        assert_eq!(chat.iter().filter(said).count(), 1, "not in do-not-disturb");
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Note { text } if text.contains("doorbell rang"))));
+        assert!(chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Envelope { what, .. } if what == "laundry")));
     }
 
     #[tokio::test]

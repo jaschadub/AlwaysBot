@@ -23,12 +23,13 @@ open, so it is done with the app closed.
 | Settings, including which notes folders are connected (not the notes themselves) | `config.toml` |
 | Memory: facts, the journal, the conversation | `memory.db` |
 | Reminders waiting | `reminders.json` |
+| [Home Assistant's](home.md) address and the devices you picked | `home.json` |
 | When the last morning brief came | `brief.json` |
 | Standing "always" and "never" answers for tools | `standing-answers.json` |
 | Your own characters and those added from the store | `characters/` |
 | The Symbiont project's agent, tools, policies and `symbiont.toml` | `symbiont/` |
 | The [activity log](activity.md), only with `--activity` (or the box in the settings) | `activity.jsonl` |
-| Secrets, only with `--include-secrets` | `symbiont/.env`, `keys.env` (cloud model and MCP server keys) |
+| Secrets, only with `--include-secrets` | `symbiont/.env`, `keys.env` (cloud model, MCP server and Home Assistant keys) |
 
 Inside is a `manifest.json` with the AlwaysBot version, when it was made,
 and every file with its size and SHA-256 checksum.

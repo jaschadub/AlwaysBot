@@ -105,7 +105,9 @@
     head.classList.toggle("gear-mask", Boolean(view.dnd));
     head.classList.toggle("gear-asleep", view.mood === "asleep");
 
-    extra.textContent = EXTRAS[view.mood] ?? "";
+    // A cold room: a snowflake by the eyes and a shiver now and then.
+    head.classList.toggle("shivering", Boolean(view.cold));
+    extra.textContent = EXTRAS[view.mood] ?? (view.cold ? "❄" : "");
     nameLabel.textContent = view.name;
     document.title = view.name;
     const muted = Boolean(view.voice?.muted);

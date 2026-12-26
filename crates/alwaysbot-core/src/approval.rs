@@ -177,10 +177,17 @@ pub fn question(bot: &str, held: &Held) -> String {
     text
 }
 
+/// Whether "always" may stand for `tool`. Never for the one that unlocks
+/// doors and turns alarms off at home: that asks every time.
+pub fn always_counts(tool: &str) -> bool {
+    tool != crate::home::CONFIRM
+}
+
 /// The user's answer as it may count for `held`: an "always" for a call
-/// that was not shown in full is a yes for this one call only.
+/// that was not shown in full, or for a tool that asks every time, is a yes
+/// for this one call only.
 pub fn counted(held: &Held, said: Said) -> Said {
-    if said == Said::Always && details(held).left_out > 0 {
+    if said == Said::Always && (details(held).left_out > 0 || !always_counts(&held.tool)) {
         Said::Once
     } else {
         said
@@ -190,6 +197,17 @@ pub fn counted(held: &Held, said: Said) -> Said {
 /// The question as said out loud: the tool's name and nothing the model
 /// chose beyond it.
 pub fn spoken_question(held: &Held) -> String {
+    if held.tool == crate::home::CONFIRM {
+        let action = held
+            .arguments
+            .iter()
+            .find(|(name, _)| *name == "action")
+            .map_or("", |(_, value)| value.as_str());
+        return format!(
+            "May I {} at home? Say yes or no.",
+            crate::home::Act::asked_as(action)
+        );
+    }
     format!("May I use {}? Say yes or no.", spoken_tool(&held.tool))
 }
 
@@ -537,7 +555,10 @@ impl Standing {
     /// The standing answer for `tool`: `Some(true)` always, `Some(false)`
     /// never, `None` ask.
     pub fn get(&self, tool: &str) -> Option<bool> {
-        self.tools.get(tool).copied()
+        self.tools
+            .get(tool)
+            .copied()
+            .filter(|allow| !allow || always_counts(tool))
     }
 
     pub fn set(&mut self, tool: &str, allow: bool) {

@@ -29,6 +29,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Clipboard, screen and notifications](context.md) | Help with what you copied, questions about your screen, noticing notifications |
 | [Morning brief](brief.md) | One short spoken line about your day, with the details on a card |
 | [Watches](watches.md) | Be told when mail arrives from someone, before calendar events, or when a tool has something new |
+| [Home Assistant](home.md) | Lights, heat, locks and doors by voice, what asks first, and the pet reacting to the house |
 | [Time, weather and web APIs](tools.md) | The clock, the weather tool, web search and the page reader, MCP servers on this computer, adding your own API safely |
 | [Security](security.md) | What stays on your computer, how tools and packs are kept in check, reporting a vulnerability |
 | [Memory and notes](memory.md) | What the bot remembers, "What I know about you", `/clear`, Obsidian and other notes folders |

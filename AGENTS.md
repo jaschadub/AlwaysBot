@@ -333,6 +333,21 @@ Check current model listings before changing the default; they move fast.
   The settings window's "Where to find it" steps per calendar service
   (`LINK_STEPS` in `ui/settings.js`) match `docs/brief.md`; keep both
   in step.
+- Home Assistant (`alwaysbot-core/src/home.rs`, `home.json`, token
+  `HOME_ASSISTANT_TOKEN` in `keys.env`): the devices the user picked, what
+  each can do (`Device::call`) and which acts need a yes every time
+  (`Device::needs_yes`, decided from what the device is, never by a model).
+  `home/words.rs` understands commands and questions without a model,
+  `home/react.rs` holds the rules for the cold room, the doorbell and the
+  laundry. `alwaysbot-brain/src/home.rs` talks to Home Assistant's REST API
+  through `homenet.rs`, which only connects to addresses at home; `Talk`
+  keeps a question waiting for its yes. The bot's tools `home_see`,
+  `home_do` and `home_confirm` are written by `home::sync` in the CLI at
+  `symbiont up` and answered by the bridge (`/home/<tool>`); "always" never
+  counts for `home_confirm` (`approval::always_counts`). The desktop's
+  `home.rs` has the settings page's commands and the thread that watches
+  what the pet reacts to (`Command::Home`). MCP servers on the home network
+  need `--home-network`. Tested only against a stand-in so far.
 - Watches (`alwaysbot-core/src/watches.rs`, `watches.json`): saved rules
   that call one read-only MCP tool on a clock and report what is new,
   with no model. Core holds the file (changed under a lock through
@@ -863,11 +878,11 @@ behind that approval, the voice loop itself (all voice is little tested
 on real hardware), pet mode with its characters, stunts and the character
 store, reminders and timers, notes commands, the notes search index, web
 search and the page reader, the local MCP bridge, your own server and
-personal agent brains, the morning brief, watches, the activity log, "What I know
+personal agent brains, the morning brief, watches, Home Assistant, the activity log, "What I know
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
-Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+Next: see `docs/roadmap.md` (browser use, coding agents as Symbiont managed agents, Windows). macOS
 support (experimental, Apple silicon, unsigned) is in main: Mac-only code
 sits behind `cfg(target_os = "macos")`, native calls live in
 `alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the

@@ -30,6 +30,7 @@ pub mod face;
 pub mod forgetting;
 pub mod handed;
 pub mod hearing;
+pub mod home;
 pub mod hours;
 pub mod ics;
 pub mod instance;

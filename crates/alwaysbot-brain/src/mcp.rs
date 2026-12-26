@@ -1,7 +1,7 @@
 //! Talking to programs on this computer that speak MCP: the servers the
 //! user added with `alwaysbot mcp add` (kept in `bridge.json`), started
-//! over stdin and stdout or reached on 127.0.0.1, and one tool call at a
-//! time. The bridge (`alwaysbot mcp`, `alwaysbot bridge`) and the morning
+//! over stdin and stdout or reached on 127.0.0.1 (or, when the user says
+//! so, on their home network), and one tool call at a time. The bridge (`alwaysbot mcp`, `alwaysbot bridge`) and the morning
 //! brief both call tools through this.
 //!
 //! Tool descriptions and results come from another program: they are
@@ -14,6 +14,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use alwaysbot_core::reach::Reach;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 use url::{Host, Url};
@@ -39,8 +40,11 @@ pub const MAX_TOOLS: usize = 200;
 pub struct Server {
     /// Program and arguments, for a server AlwaysBot starts.
     pub command: Vec<String>,
-    /// Loopback address, for a server that already listens.
+    /// Address of a server that already listens: on this computer, or with
+    /// `home_network` on the user's own network.
     pub url: Option<String>,
+    /// The user said this server is another machine at home.
+    pub home_network: bool,
     /// Environment variables given to a started server: the name the
     /// server reads, and the variable whose value it gets. Only names are
     /// kept here, never a key.
@@ -112,7 +116,27 @@ impl Kind {
 impl Server {
     /// Where the server runs, in the words used for brains.
     pub fn reach(&self) -> &'static str {
-        "this computer"
+        match self.place() {
+            Reach::ThisComputer => "this computer",
+            _ => "your home network",
+        }
+    }
+
+    /// Where it runs, for the activity log.
+    pub fn place(&self) -> Reach {
+        match &self.url {
+            Some(url) if self.home_network => Reach::of_url(url),
+            _ => Reach::ThisComputer,
+        }
+    }
+
+    /// How it is reached: "started on this computer".
+    pub fn how(&self) -> &'static str {
+        match (&self.url, self.place()) {
+            (None, _) => "started on this computer",
+            (Some(_), Reach::ThisComputer) => "listening on this computer",
+            (Some(_), _) => "listening on your home network",
+        }
     }
 
     pub fn describe(&self) -> String {
@@ -146,6 +170,9 @@ impl Server {
             })
             .collect();
         let mut out = json!({"command": self.command, "url": self.url, "tools": tools});
+        if self.home_network {
+            out["home_network"] = json!(true);
+        }
         if !self.env.is_empty() {
             out["env"] = json!(self.env);
         }
@@ -223,6 +250,10 @@ impl Server {
         Some(Self {
             command,
             url,
+            home_network: value
+                .get("home_network")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
             env,
             headers,
             tools,
@@ -282,6 +313,7 @@ impl Server {
         Ok(Resolved {
             command,
             url: self.url.clone(),
+            home_network: self.home_network,
             env,
             headers,
             secrets,
@@ -294,6 +326,7 @@ impl Server {
 pub struct Resolved {
     pub command: Vec<String>,
     pub url: Option<String>,
+    pub home_network: bool,
     pub env: Vec<(String, String)>,
     pub headers: Vec<(String, String)>,
     /// The key values, so they can be withheld from anything shown.
@@ -425,19 +458,28 @@ pub fn check_loopback(address: &str) -> Result<Url> {
         Some(Host::Ipv4(ip)) => IpAddr::V4(ip),
         Some(Host::Ipv6(ip)) => IpAddr::V6(ip),
         Some(Host::Domain(_)) | None => bail!(
-            "only servers on this computer can be added, by number: use \
-             http://127.0.0.1:PORT/... rather than a name"
+            "give a server on this computer by its number: http://127.0.0.1:PORT/... For one \
+             on another machine at home, add --home-network"
         ),
     };
     if !ip.is_loopback() {
         bail!(
-            "{ip} is not this computer. Only servers on this computer (127.0.0.1 or ::1) can \
-             be added for now"
+            "{ip} is not this computer (127.0.0.1 or ::1). For a server on another machine at \
+             home, add --home-network"
         );
     }
     if url.port().is_none() {
         bail!("give the server's port, such as http://127.0.0.1:2525/mcp");
     }
+    Ok(url)
+}
+
+/// Accepts an address on this computer or the user's home network, by
+/// number or by a name only a home network knows (`homeassistant.local`).
+/// Where a name leads is checked when connecting.
+pub fn check_at_home(address: &str) -> Result<Url> {
+    let url = Url::parse(address).with_context(|| format!("`{address}` is not an address"))?;
+    crate::homenet::check(&url).map_err(anyhow::Error::msg)?;
     Ok(url)
 }
 
@@ -835,6 +877,7 @@ impl Drop for StdioServer {
 /// HTTP: one POST per message, answered with JSON or a short event stream.
 pub struct HttpServer {
     url: Url,
+    home_network: bool,
     headers: Vec<(String, String)>,
     session: Option<String>,
     protocol: Option<String>,
@@ -844,6 +887,19 @@ impl HttpServer {
     pub fn new(address: &str) -> Result<Self> {
         Ok(Self {
             url: check_loopback(address)?,
+            home_network: false,
+            headers: Vec::new(),
+            session: None,
+            protocol: None,
+        })
+    }
+
+    /// A server on this computer or the user's home network, checked again
+    /// at every connection ([`crate::homenet`]).
+    pub fn at_home(address: &str) -> Result<Self> {
+        Ok(Self {
+            url: check_at_home(address)?,
+            home_network: true,
             headers: Vec::new(),
             session: None,
             protocol: None,
@@ -861,6 +917,7 @@ impl HttpServer {
         let session = self.session.clone();
         let protocol = self.protocol.clone();
         let headers = self.headers.clone();
+        let home_network = self.home_network;
         let body = serde_json::to_vec(message)?;
         // The caller may itself run inside an async runtime, so the request
         // gets a thread and a small runtime of its own.
@@ -871,11 +928,17 @@ impl HttpServer {
                         .enable_all()
                         .build()?;
                     runtime.block_on(async move {
-                        let client = reqwest::Client::builder()
-                            .no_proxy()
-                            .redirect(reqwest::redirect::Policy::none())
-                            .timeout(timeout)
-                            .build()?;
+                        let client = if home_network {
+                            crate::homenet::client(&url, timeout)
+                                .await
+                                .map_err(anyhow::Error::msg)?
+                        } else {
+                            reqwest::Client::builder()
+                                .no_proxy()
+                                .redirect(reqwest::redirect::Policy::none())
+                                .timeout(timeout)
+                                .build()?
+                        };
                         let mut request = client
                             .post(url)
                             .header("content-type", "application/json")
@@ -957,6 +1020,9 @@ pub fn messages_in(kind: &str, body: &str) -> Vec<Value> {
 impl Transport for HttpServer {
     fn request(&mut self, id: u64, message: &Value, timeout: Duration) -> Result<Value> {
         let (status, kind, body) = self.post(message, timeout)?;
+        if status == 401 {
+            bail!("the server did not accept the key (HTTP 401)");
+        }
         if !(200..300).contains(&status) {
             bail!("the server answered with HTTP {status}");
         }
@@ -1005,7 +1071,12 @@ fn with_keys<R>(
     let run = || -> Result<R> {
         match &resolved.url {
             Some(url) => {
-                let http = HttpServer::new(url)?.with_headers(resolved.headers.clone());
+                let http = if resolved.home_network {
+                    HttpServer::at_home(url)?
+                } else {
+                    HttpServer::new(url)?
+                }
+                .with_headers(resolved.headers.clone());
                 let mut client = Client::start(http)?;
                 work(&mut |request| request.run(&mut client))
             }

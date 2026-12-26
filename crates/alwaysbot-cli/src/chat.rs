@@ -200,6 +200,10 @@ async fn say(
         println!("{name}: {line}");
         return Ok(());
     }
+    if let Some(line) = crate::home::answer_here(words, name).await {
+        println!("{name}: {line}");
+        return Ok(());
+    }
     let printer = std::cell::RefCell::new(Printer::new(name, &config.bot.moves));
     let turn = take_turn(brain, memory, config, session, text, |event| {
         printer

@@ -52,6 +52,11 @@ wake_try
 wake_finish
 preview_voice
 server_test
+home_page
+home_connect
+home_pick
+home_react
+home_forget
 brief_find
 brief_test
 brief_forget
