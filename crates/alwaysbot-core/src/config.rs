@@ -59,6 +59,9 @@ pub struct Config {
     pub pet: crate::placement::PetConfig,
     /// Looking things up on the web (`alwaysbot search`).
     pub search: crate::web::SearchConfig,
+    /// Proton Drive (`alwaysbot drive`). Left out of the file while default.
+    #[serde(skip_serializing_if = "crate::drive::DriveConfig::is_default")]
+    pub drive: crate::drive::DriveConfig,
     /// The morning brief (`brief.rs`). Left out of the file while default.
     #[serde(skip_serializing_if = "crate::brief::BriefConfig::is_default")]
     pub brief: crate::brief::BriefConfig,

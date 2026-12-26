@@ -425,11 +425,18 @@ pub fn abilities(kind: BrainKind) -> String {
         BrainKind::OpenCode => "opencode",
         BrainKind::Symbiont => {
             let web = alwaysbot_core::paths::Paths::discover()
-                .map(|paths| web_abilities(&paths.symbiont()))
+                .map(|paths| {
+                    let project = paths.symbiont();
+                    [
+                        web_abilities(&project),
+                        alwaysbot_core::drive::abilities(&project),
+                    ]
+                    .iter()
+                    .filter(|told| !told.is_empty())
+                    .fold(String::new(), |all, told| all + "\n\n" + told)
+                })
                 .unwrap_or_default();
-            return format!("{}\n\n{web}", alwaysbot_core::web::NEAR_MATCHES)
-                .trim_end()
-                .to_string();
+            return format!("{}{web}", alwaysbot_core::web::NEAR_MATCHES);
         }
         BrainKind::Direct => return String::new(),
     };

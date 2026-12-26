@@ -17,6 +17,7 @@ the `symbiont` brain, because Symbiont keeps them in bounds.
 | `find_place`, `weather` | [Open-Meteo](https://open-meteo.com) (no account or key; the place you ask about is sent there) |
 | `list_files`, `read_file`, `grep_files` | The notes folders you shared, read only |
 | `search`, `read_page` | The web, once [set up](#looking-things-up-on-the-web) |
+| `drive_*` | Your [Proton Drive](#proton-drive), once set up |
 | `mcp_*` | [Programs on your computer](#programs-on-your-computer-through-mcp) you turned on |
 
 A Symbiont project made before a tool existed gets it from
@@ -162,6 +163,76 @@ takes an address, it has stricter rules:
 `alwaysbot symbiont up` starts the small helper the reader and `agent` run
 in (`alwaysbot search serve`, on `127.0.0.1:8097`). If you start `symbi up`
 yourself, run `alwaysbot search serve` beside it.
+
+## Proton Drive
+
+With the `symbiont` brain, the bot can look into your Proton Drive: "find
+my lease in Proton Drive", "what does it say about pets?". It uses
+[Proton's own command line program](https://proton.me/support/drive-cli),
+which keeps your sign-in; the bot never sees it.
+
+```sh
+proton-drive auth login      # once, in your browser
+alwaysbot drive on           # --program ~/Downloads/proton-drive if it is not on your PATH
+alwaysbot drive status       # whether it works
+```
+
+Restart Symbiont after that. `alwaysbot drive off` takes the tools away.
+
+| Tool | Does | Asks first |
+|---|---|---|
+| `drive_list`, `drive_find` | Lists a folder, finds files by name | as your [permissions](permissions.md) say |
+| `drive_read` | Reads text, PDF, Word, OpenDocument and RTF files | as your permissions say |
+| `drive_download` | Saves a copy in your Downloads folder | as your permissions say |
+| `drive_upload` | Uploads one file from your home folder | every time |
+| `drive_share` | Shares with one person by email, to view or edit | every time |
+
+- **What is in your Drive stays here.** File names and contents go only to a
+  model on this computer. `alwaysbot drive models my-server` (or `cloud`)
+  allows one that runs elsewhere.
+- **"Always" does not count** for uploading and sharing. `alwaysbot drive on
+  --read-only` leaves both out.
+- **Nothing is replaced**, in Drive or in Downloads, and nothing is deleted.
+  Files in hidden folders are never uploaded.
+- It sees your own files (`/my-files`). Things others shared with you,
+  photos, and Proton Docs and Sheets are out of reach.
+- A search looks at names, in up to 40 folders. Name a folder to search
+  deeper.
+
+### Drive notes, with any brain
+
+To have the bot search a Drive folder of text or Markdown files the way it
+searches [your notes](memory.md), copy the folder to this computer. This
+needs no Symbiont and no `drive on`:
+
+```sh
+alwaysbot drive copy /my-files/Notes ~/DriveNotes
+alwaysbot notes add ~/DriveNotes
+```
+
+Run the first line again to refresh the copy. It replaces the whole folder,
+so edit the notes in Drive, not in the copy. Matching notes go to
+whichever brain answers, like any other notes. To refresh it every day on
+Linux:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/drive-notes.service <<EOF
+[Service]
+Type=oneshot
+Environment="PATH=$PATH"
+ExecStart="$(command -v alwaysbot)" drive copy /my-files/Notes %h/DriveNotes
+EOF
+cat > ~/.config/systemd/user/drive-notes.timer <<EOF
+[Timer]
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now drive-notes.timer
+```
 
 ## Programs on your computer, through MCP
 

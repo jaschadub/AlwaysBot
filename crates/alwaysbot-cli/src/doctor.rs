@@ -1054,6 +1054,17 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
         }
     }
 
+    if config.drive.on {
+        println!("Proton Drive");
+        for (good, line) in crate::drive::findings(paths, config) {
+            if good {
+                report.ok(&line);
+            } else {
+                report.warn(&line);
+            }
+        }
+    }
+
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either. Each
     // feature works as soon as its own part is in place.

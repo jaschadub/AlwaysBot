@@ -1,5 +1,6 @@
 //! AlwaysBot's bridge: a small web server on 127.0.0.1 that calls local
-//! MCP servers on behalf of Symbiont tools.
+//! MCP servers and Proton's Drive program (`drive.rs`) on behalf of
+//! Symbiont tools.
 //!
 //! Symbiont runs command tools in its sandbox, with no network, no home
 //! folder and no session bus, so a program that needs the keyring or a
@@ -27,11 +28,12 @@ use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::symbiont_env;
 use alwaysbot_core::symbiont_setup::Readiness;
+use alwaysbot_core::Config;
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
-use crate::mcp;
 use crate::paths::Paths;
+use crate::{drive, mcp};
 
 /// The variable that holds the bridge's token, in the Symbiont project's
 /// `.env` (where `symbi up` reads it for the tools' header) and nowhere
@@ -223,6 +225,19 @@ fn refuse(status: u16, message: &str) -> (u16, Value) {
     (status, json!({"error": message}))
 }
 
+/// The refusal for a request without the token, or that is not a GET.
+fn turned_away(request: &Request, token: &str) -> Option<(u16, Value)> {
+    let expected = format!("Bearer {token}");
+    let allowed = request
+        .authorization
+        .as_deref()
+        .is_some_and(|given| same(given.as_bytes(), expected.as_bytes()));
+    if token.is_empty() || !allowed {
+        return Some(refuse(401, "not allowed"));
+    }
+    (request.method != "GET").then(|| refuse(405, "only GET"))
+}
+
 /// Answers one request, with the activity log's entry when a program on
 /// this computer was called. The bridge is where the program runs, so this
 /// is where the call is logged; the brief calls its tools itself and logs
@@ -233,17 +248,9 @@ pub fn answer_logged(
     settings: &Settings,
     backend: &dyn Backend,
 ) -> (u16, Value, Option<Entry>) {
-    let expected = format!("Bearer {token}");
-    let allowed = request
-        .authorization
-        .as_deref()
-        .is_some_and(|given| same(given.as_bytes(), expected.as_bytes()));
     let unlogged = |(status, body): (u16, Value)| (status, body, None);
-    if token.is_empty() || !allowed {
-        return unlogged(refuse(401, "not allowed"));
-    }
-    if request.method != "GET" {
-        return unlogged(refuse(405, "only GET"));
+    if let Some(refused) = turned_away(request, token) {
+        return unlogged(refused);
     }
     match request.path.strip_prefix("/mcp/") {
         Some(name) => call_mcp(name, request, settings, backend),
@@ -345,6 +352,22 @@ fn handle(mut stream: TcpStream, paths: &Paths, token: &str) {
         reply(&mut stream, 400, &json!({"error": "bad request"}));
         return;
     };
+    if let Some(name) = request.path.strip_prefix("/drive/") {
+        let (status, body) = match turned_away(&request, token) {
+            Some(refused) => refused,
+            None => match drive::answer_live(paths, &paths.symbiont(), name, &request.query) {
+                Some((body, entry)) => {
+                    if let Some(entry) = entry {
+                        activity::record(paths, entry);
+                    }
+                    (200, body)
+                }
+                None => refuse(404, "that tool is not turned on"),
+            },
+        };
+        reply(&mut stream, status, &body);
+        return;
+    }
     // Read the settings for every request, so turning something off takes
     // effect at once.
     let (status, body) = match Settings::load(paths) {
@@ -387,6 +410,7 @@ pub fn serve(paths: &Paths, project: &Path, parent: Option<u32>) -> Result<()> {
             Settings::path(paths).display()
         )
     })?;
+    drive::clear_leftovers(paths);
     eprintln!("AlwaysBot's bridge listens on 127.0.0.1:{}.", settings.port);
     #[cfg(unix)]
     if let Some(parent) = parent {
@@ -422,7 +446,8 @@ pub fn serve(paths: &Paths, project: &Path, parent: Option<u32>) -> Result<()> {
 /// watches this process, which `symbi` replaces, and stops with it.
 pub fn start_beside_runtime(paths: &Paths) -> Result<()> {
     let settings = Settings::load(paths)?;
-    if !settings.anything_on() {
+    let drive_on = Config::load(&paths.config()).is_ok_and(|config| config.drive.on);
+    if !settings.anything_on() && !drive_on {
         return Ok(());
     }
     if TcpListener::bind(("127.0.0.1", settings.port)).is_err() {
@@ -440,7 +465,7 @@ pub fn start_beside_runtime(paths: &Paths) -> Result<()> {
         .spawn()
         .context("could not start AlwaysBot's bridge")?;
     println!(
-        "  started AlwaysBot's bridge on 127.0.0.1:{} for MCP tools",
+        "  started AlwaysBot's bridge on 127.0.0.1:{} for tools that run on this computer",
         settings.port
     );
     Ok(())

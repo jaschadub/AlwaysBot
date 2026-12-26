@@ -178,9 +178,11 @@ pub fn question(bot: &str, held: &Held) -> String {
 }
 
 /// The user's answer as it may count for `held`: an "always" for a call
-/// that was not shown in full is a yes for this one call only.
+/// that was not shown in full, or for a tool that asks every time, is a yes
+/// for this one call only.
 pub fn counted(held: &Held, said: Said) -> Said {
-    if said == Said::Always && details(held).left_out > 0 {
+    let once = crate::drive::asks_every_time(&held.tool) || details(held).left_out > 0;
+    if said == Said::Always && once {
         Said::Once
     } else {
         said
@@ -535,9 +537,11 @@ impl Standing {
     }
 
     /// The standing answer for `tool`: `Some(true)` always, `Some(false)`
-    /// never, `None` ask.
+    /// never, `None` ask. An "always" does not count for a tool that asks
+    /// every time.
     pub fn get(&self, tool: &str) -> Option<bool> {
-        self.tools.get(tool).copied()
+        let allow = self.tools.get(tool).copied()?;
+        (!allow || !crate::drive::asks_every_time(tool)).then_some(allow)
     }
 
     pub fn set(&mut self, tool: &str, allow: bool) {
@@ -563,6 +567,9 @@ impl Standing {
 /// folders" for the file tools, and "this computer" otherwise. Shown on the
 /// question, so the user sees where a call would go before saying yes.
 pub fn destination(project: &Path, tool: &str) -> String {
+    if crate::drive::is_tool(tool) {
+        return crate::drive::PLACE.to_string();
+    }
     let fallback = "this computer".to_string();
     if tool.is_empty()
         || !tool
@@ -605,6 +612,25 @@ pub fn destination(project: &Path, tool: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn drive_changes_ask_every_time() {
+        let mut held = Held {
+            id: "1".to_string(),
+            tool: crate::drive::SHARE.to_string(),
+            arguments: Vec::new(),
+        };
+        assert_eq!(counted(&held, Said::Always), Said::Once);
+        assert_eq!(counted(&held, Said::Never), Said::Never);
+        held.tool = crate::drive::READ.to_string();
+        assert_eq!(counted(&held, Said::Always), Said::Always);
+        let mut standing = Standing::default();
+        standing.set(crate::drive::UPLOAD, true);
+        assert_eq!(standing.get(crate::drive::UPLOAD), None);
+        standing.set(crate::drive::UPLOAD, false);
+        assert_eq!(standing.get(crate::drive::UPLOAD), Some(false));
+        assert_eq!(destination(Path::new("/none"), &held.tool), "Proton Drive");
+    }
 
     #[test]
     fn always_and_never_stand() {

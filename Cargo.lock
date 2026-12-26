@@ -92,6 +92,7 @@ dependencies = [
  "chrono",
  "clap",
  "crossterm",
+ "directories",
  "futures-util",
  "getrandom 0.4.3",
  "ratatui",
@@ -157,8 +158,10 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "directories",
+ "encoding_rs",
  "interprocess",
  "mailparse",
+ "pdf-extract",
  "quick-xml 0.42.0",
  "rrule",
  "rusqlite",
@@ -185,10 +188,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
- "encoding_rs",
  "gtk",
- "pdf-extract",
- "quick-xml 0.42.0",
  "serde",
  "serde_json",
  "tauri",
@@ -200,7 +200,6 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "x11rb",
- "zip",
 ]
 
 [[package]]
