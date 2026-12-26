@@ -14,6 +14,7 @@ use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::{system_prompt, turn_context};
 use alwaysbot_core::reply::{stored_text, ReplyEvent, ReplyParser};
+use alwaysbot_core::told;
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -509,6 +510,15 @@ pub async fn take_turn_full(
         events.push(event);
     }
 
+    // A model can promise to remember and leave out the tag that saves it.
+    if plain && origin.is_some() {
+        for fact in missed_facts(memory, &config.bot.name, user_text, &events, private)? {
+            let event = ReplyEvent::Remember(fact);
+            on_event(&event);
+            events.push(event);
+        }
+    }
+
     let source = memory.add_turn(session, Role::User, stored_as)?;
     memory.add_turn(session, Role::Bot, &stored_text(&events))?;
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
@@ -572,6 +582,45 @@ pub async fn take_turn_full(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// Facts the user asked to keep, or the reply promised to, that the brain
+/// did not tag with `[remember: …]` (see [`told`]). A brain that tagged
+/// anything is trusted to have tagged what matters. Facts already saved are
+/// left out. In a private conversation only a plain request counts, so its
+/// "not saved" note answers a request and nothing else.
+fn missed_facts(
+    memory: &Memory,
+    bot_name: &str,
+    user_text: &str,
+    events: &[ReplyEvent],
+    private: bool,
+) -> Result<Vec<String>, MemoryError> {
+    let handled = |event: &ReplyEvent| {
+        matches!(
+            event,
+            ReplyEvent::Remember(_) | ReplyEvent::Forget(_) | ReplyEvent::Remind { .. }
+        )
+    };
+    if events.iter().any(handled) {
+        return Ok(Vec::new());
+    }
+    let asked = told::asked(user_text, bot_name);
+    let mut facts = asked.facts;
+    if asked.earlier {
+        let before = memory.recent_turns(1)?;
+        let before = before.iter().find(|turn| turn.role == Role::User);
+        facts.extend(before.and_then(|turn| told::earlier(&turn.text, bot_name)));
+    }
+    if facts.is_empty() && !private && told::promised(&stored_text(events)) {
+        facts.extend(told::statement(user_text, bot_name));
+    }
+    let known = memory.facts(usize::MAX)?;
+    facts.retain(|fact| {
+        let fact = fact.to_lowercase();
+        !known.iter().any(|known| known.text.to_lowercase() == fact)
+    });
+    Ok(facts)
 }
 
 /// A card with its clock times written the user's way (`hours::Hours`), so
@@ -971,6 +1020,98 @@ mod tests {
         let requests = brain.seen.lock().unwrap();
         assert!(requests[1].full().contains("- name is Sam"));
         assert_eq!(requests[1].history.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_promise_to_remember_without_the_tag_is_kept() {
+        let brain = Scripted::new(&["[happy] I will remember that your nickname is Ziggy."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let said = "My nickname is Ziggy. Please remember that.";
+
+        let mut seen = Vec::new();
+        let events = take_turn(&brain, &memory, &config, "s1", said, |e| {
+            seen.push(e.clone());
+        })
+        .await
+        .unwrap()
+        .events;
+        let fact = "the user's nickname is Ziggy".to_string();
+        assert!(events.contains(&ReplyEvent::Remember(fact.clone())));
+        assert_eq!(events, seen, "the chat says it was remembered");
+        let facts = memory.facts(5).unwrap();
+        assert_eq!(facts[0].text, fact);
+        assert!(facts[0].source.is_some());
+
+        // Said again, it is neither saved nor announced twice.
+        let events = take_turn(&brain, &memory, &config, "s1", said, |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(!events.iter().any(|e| matches!(e, ReplyEvent::Remember(_))));
+
+        // A promise alone is kept too, but not one about a question.
+        for said in ["What is my nickname?", "I'm vegetarian"] {
+            take_turn(&brain, &memory, &config, "s1", said, |_| {})
+                .await
+                .unwrap();
+        }
+        let texts: Vec<_> = memory
+            .facts(9)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.text)
+            .collect();
+        assert_eq!(texts, [fact.as_str(), "the user is vegetarian"]);
+    }
+
+    #[tokio::test]
+    async fn remember_that_on_its_own_keeps_the_message_before() {
+        let brain = Scripted::new(&["[happy] Okay."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        for said in ["The gate code is 4417.", "Remember that."] {
+            take_turn(&brain, &memory, &config, "s1", said, |_| {})
+                .await
+                .unwrap();
+        }
+        assert_eq!(memory.facts(5).unwrap()[0].text, "The gate code is 4417");
+    }
+
+    #[tokio::test]
+    async fn a_brain_that_tags_the_fact_is_left_to_it() {
+        let brain = Scripted::new(&["[happy] Hi! [remember: goes by Ziggy]"]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "My name is Ziggy", |_| {})
+            .await
+            .unwrap();
+        let facts = memory.facts(5).unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].text, "goes by Ziggy");
+    }
+
+    #[tokio::test]
+    async fn a_missed_fact_is_not_kept_in_a_private_conversation() {
+        let brain = Scripted::new(&["[happy] I'll remember that."]);
+        let memory = Memory::in_memory().unwrap();
+        memory.set_private(true).unwrap();
+        let config = Config::default();
+        let events = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "Remember that I'm vegetarian",
+            |_| {},
+        )
+        .await
+        .unwrap()
+        .events;
+        assert!(memory.facts(5).unwrap().is_empty());
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, ReplyEvent::Note(n) if n.contains("not saved"))));
     }
 
     #[tokio::test]
