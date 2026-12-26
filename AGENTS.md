@@ -584,6 +584,19 @@ Check current model listings before changing the default; they move fast.
   listening one. `Server::resolve` fills keys in per session from the
   environment, `keys.env` (`alwaysbot mcp key`) or the Symbiont `.env`, and
   `withhold` takes the values out of descriptions, answers and errors.
+- Calls from coding agents (`docs/agent-calls.md`): `alwaysbot mcp serve`
+  (`alwaysbot-cli/src/mcp_serve.rs`) is an MCP server on stdin and stdout
+  for both the handshake versions and 2026-07-28, with four tools. It
+  hands each call to the desktop app over `calls.sock`
+  (`control_channel::call`, one call per connection; closing it takes the
+  call back). The app's `Desk` (`alwaysbot-desktop/src/agent_calls.rs`)
+  decides when the engine shows it. Keep these: off by default
+  (`[agent_calls]`); the permissions preset applies with every brain; only
+  the question's own buttons, its "Type an answer" box or speech right
+  after it was read out answer an agent; what agents write is shown as
+  text, named after its agent, and never reaches the conversation, memory
+  or the activity log. `ALWAYSBOT_ASKS` in the environment of the bot's
+  own brain keeps that one out.
 - Do not copy code from other projects without checking the license.
 
 ## Git

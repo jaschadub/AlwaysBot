@@ -215,6 +215,15 @@ from main.
   [character store](https://characters.alwaysbot.org/), which can sort by
   popularity.
 
+## Built since 0.4.0-rc.2
+
+These come with the next release.
+
+- AlwaysBot as an MCP server: Claude Code, Codex and other coding agents
+  can have the pet show a card, say a line or ask you something and wait
+  for the answer, off until you turn it on
+  ([Calls from coding agents](agent-calls.md)).
+
 ## Still planned
 
 ### Jobs that work without a model, everywhere
@@ -342,11 +351,6 @@ Proposed, not built.
   partial sentence as speech comes in, and checks its start against the
   full sentence once you stop, so the answer arrives sooner. If you change
   course mid-sentence, the early start is thrown away.
-- **AlwaysBot as an MCP server.** Claude Code, Codex and other coding
-  agents could call AlwaysBot to have the pet show a card, say a line out
-  loud or ask you something and wait for the answer. Every call goes
-  through the same permission check as the bot's own tools, and the
-  server listens on this computer only.
 
 ### Also planned
 

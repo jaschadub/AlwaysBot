@@ -96,6 +96,11 @@ something you did not want to send. If the bot can read things you would not
 want to leave the computer, use `alwaysbot symbiont permissions ask`, where
 every call asks and shows what it sends, or share fewer folders.
 
+**Coding agents calling the bot.** Off until you turn it on. Then an agent
+can show a card, say a line or ask you something, and nothing else; it
+reaches the bot through a socket only you can open, never the network
+([Calls from coding agents](agent-calls.md#permissions)).
+
 The `direct` and API brains get no tools at all. A coding-agent brain
 (Claude Code, Codex, Cursor, opencode) runs as its own program, signed in as you,
 with the permissions you set up for that agent; AlwaysBot adds no

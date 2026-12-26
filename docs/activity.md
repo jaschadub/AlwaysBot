@@ -34,7 +34,7 @@ computer in amber) and which permission allowed it:
 
 | Kind | When |
 |---|---|
-| Tool | a Symbiont tool ran, or a coding agent used (or was refused) one of its own tools such as web search |
+| Tool | a Symbiont tool ran, a coding agent used (or was refused) one of its own tools such as web search, or a coding agent you connected [showed a card, a line or a question](agent-calls.md) (its name; never the text or your answer) |
 | Permission | a tool call that asks first was allowed or turned down: by you once, by a standing "always" or "never", by no answer, or by the `locked` preset |
 | Sent | a message went to a brain whose place is "my server" or "cloud"; whether it carried your context or just the question |
 | Read | matching notes from a connected notes folder were added to a message (their titles) |

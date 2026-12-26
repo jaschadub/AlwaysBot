@@ -100,6 +100,15 @@ pub enum McpAction {
         /// The variable's name, such as GITHUB_TOKEN (never the key itself)
         variable: String,
     },
+    /// Let a coding agent call AlwaysBot: show a card, say a line, or ask
+    /// you something and wait for your answer
+    Connect { agent: crate::mcp_connect::Agent },
+    /// Take AlwaysBot out of a coding agent again
+    Disconnect { agent: crate::mcp_connect::Agent },
+    /// Take calls from coding agents, or turn them all down
+    Calls { state: crate::OnOff },
+    /// AlwaysBot as an MCP server, for coding agents to start
+    Serve,
 }
 
 // --- Keys -----------------------------------------------------------------
@@ -912,8 +921,22 @@ pub fn command(
     reserved: &[String],
     action: McpAction,
 ) -> Result<()> {
+    // These are about agents calling AlwaysBot, not the other way round.
+    match &action {
+        McpAction::Connect { agent } => return crate::mcp_connect::connect(paths, *agent),
+        McpAction::Disconnect { agent } => return crate::mcp_connect::disconnect(*agent),
+        McpAction::Calls { state } => {
+            return crate::mcp_connect::calls(paths, *state == crate::OnOff::On)
+        }
+        McpAction::Serve => return crate::mcp_serve::serve(paths),
+        _ => {}
+    }
     let mut settings = Settings::load(paths)?;
     match action {
+        McpAction::Connect { .. }
+        | McpAction::Disconnect { .. }
+        | McpAction::Calls { .. }
+        | McpAction::Serve => unreachable!("handled above"),
         McpAction::Add {
             name,
             url,

@@ -724,7 +724,7 @@
             <label for="permissions">What the bot may do</label>
             <select id="permissions"></select>
             <p class="notice" id="permissions_off" hidden>
-              Not used now: only the Symbiont brain uses tools. Pick it under Brain to change this.
+              Counts only for calls from coding agents now: only the Symbiont brain uses tools.
             </p>
             <p class="hint">
               Only the Symbiont brain uses tools. With "Ask first" the bot asks
@@ -801,6 +801,16 @@
           </p>
           <label for="notification_ignore">Never look at notifications from</label>
           <input id="notification_ignore" type="text" placeholder="Spotify, Steam" />
+        </fieldset>
+        <fieldset>
+          <legend>Coding agents</legend>
+          <label class="check"><input id="agent_calls" type="checkbox" /> Let coding agents call me</label>
+          <p class="hint">
+            Claude Code, Codex and others may have the bot show a card, say a line or ask you
+            something and wait for your answer. "What the bot may do" above counts for them too. Connect
+            one in a terminal: <code>alwaysbot mcp connect claude-code</code> or
+            <code>alwaysbot mcp connect codex</code>. Works on this computer only.
+          </p>
         </fieldset>
         <fieldset>
           <legend>What the bot is told</legend>

@@ -62,6 +62,10 @@ pub struct Config {
     /// The morning brief (`brief.rs`). Left out of the file while default.
     #[serde(skip_serializing_if = "crate::brief::BriefConfig::is_default")]
     pub brief: crate::brief::BriefConfig,
+    /// Coding agents calling AlwaysBot (`agent_calls.rs`). Left out of the
+    /// file while default.
+    #[serde(skip_serializing_if = "crate::agent_calls::AgentCallsConfig::is_default")]
+    pub agent_calls: crate::agent_calls::AgentCallsConfig,
 }
 
 /// Who the bot is.

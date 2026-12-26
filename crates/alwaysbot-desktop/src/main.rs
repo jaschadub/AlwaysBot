@@ -10,6 +10,7 @@
 mod test_program;
 
 mod agenda;
+mod agent_calls;
 mod brief;
 mod clipboard;
 mod control;
@@ -91,6 +92,12 @@ fn answer(link: State<'_, Link>, id: String, allow: bool, always: Option<bool>) 
         allow,
         always: always.unwrap_or(false),
     });
+}
+
+/// The user's answer to a coding agent's question; none puts it away.
+#[tauri::command]
+fn answer_agent(link: State<'_, Link>, id: String, text: Option<String>) {
+    link.tell(Command::AnswerAgent { id, text });
 }
 
 /// A tool the user answered "always" or "never" for.
@@ -1766,6 +1773,13 @@ fn main() {
 
             let (commands_in, commands) = unbounded_channel();
             app.manage(Link(commands_in));
+            // Calls from coding agents, through `alwaysbot mcp serve`.
+            let handle = app.handle().clone();
+            if let Err(e) =
+                agent_calls::listen(&paths, move |command| handle.state::<Link>().tell(command))
+            {
+                eprintln!("Coding agents cannot call AlwaysBot: {e}");
+            }
             updates::watch(app.handle().clone());
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
@@ -1961,6 +1975,7 @@ fn main() {
             sheet::open_note_link,
             chat_commands,
             answer,
+            answer_agent,
             music_button,
             cancel,
             talk,
@@ -2050,6 +2065,7 @@ fn main() {
                 if let tauri::RunEvent::Exit = event {
                     if let Ok(paths) = Paths::discover() {
                         control::remove(&control::socket_path(&paths));
+                        control::remove(&alwaysbot_core::agent_calls::socket_path(&paths));
                     }
                 }
             })

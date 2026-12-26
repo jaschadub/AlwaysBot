@@ -1270,7 +1270,9 @@
     panel.classList.toggle("bubble-only", !chatOpen);
     panel.hidden = vanished || !(chatOpen || speaking);
     // A card said out loud needs no words under it: they are in the chat.
-    panel.classList.toggle("card-voiced", carded && willSpeak(bot));
+    // One without words gets no empty bubble around it.
+    const wordless = say.textContent.trim() === "";
+    panel.classList.toggle("card-voiced", carded && (wordless || willSpeak(bot)));
     drawFace();
     placePanel();
   }
@@ -1290,7 +1292,26 @@
     carded = false;
     cardView.hidden = true;
     cardView.replaceChildren();
+    // A coding agent's question stays up until it is answered.
+    question.restore();
   }
+
+  const question = window.AlwaysBotQuestion.attach({
+    card: cardView,
+    input,
+    addLine,
+    call,
+    hold: () => {
+      cardView.hidden = false;
+      carded = true;
+      replyDone = false;
+      showBubble();
+    },
+    write: () => {
+      openChat();
+      input.focus();
+    },
+  });
 
   // Whether replies are said out loud now.
   function willSpeak(face) {
@@ -1524,7 +1545,14 @@
         replyDone = false;
         showBubble();
         break;
+      case "question":
+        // A coding agent asks something: held up like a tool's question.
+        streaming = null;
+        say.textContent = "";
+        question.show(event);
+        break;
       case "asked":
+        if (question.asked(event.id)) replyDone = true;
         questions.get(event.id)?.querySelector(".answers")?.remove();
         questions.delete(event.id);
         if (cardView.dataset.ask === event.id) dropCard();
@@ -1537,6 +1565,7 @@
         say.textContent = "";
         log.replaceChildren();
         questions.clear();
+        question.again();
         break;
       case "answered":
         // Who answered and where it runs, under the reply.
@@ -2006,6 +2035,11 @@
       call("send", { text });
       return;
     }
+    // Typed after "Type an answer" on a coding agent's question.
+    if (text && question.take(text)) {
+      input.value = "";
+      return;
+    }
     if (busy && !answering) {
       // Enter with a message typed keeps it for when the reply is in; the
       // Stop button, Esc and Enter in an empty box stop the reply.
@@ -2047,6 +2081,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (question.stopReplying()) return;
     if (busy || stoppable) call("cancel");
     else closeChat();
   });

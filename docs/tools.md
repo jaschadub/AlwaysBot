@@ -165,6 +165,9 @@ yourself, run `alwaysbot search serve` beside it.
 
 ## Programs on your computer, through MCP
 
+This is the bot using other programs. For the other way around, see
+[Calls from coding agents](agent-calls.md).
+
 Many programs offer an [MCP](https://modelcontextprotocol.io/) server, such
 as a mail app. The bot can use the ones you add, one tool at a time:
 

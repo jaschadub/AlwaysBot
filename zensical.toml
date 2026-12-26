@@ -37,6 +37,7 @@ nav = [
     { "Morning brief" = "brief.md" },
     { "Watches" = "watches.md" },
     { "Time, weather and web APIs" = "tools.md" },
+    { "Calls from coding agents" = "agent-calls.md" },
     { "Security" = "security.md" },
   ] },
   { "Reference" = [

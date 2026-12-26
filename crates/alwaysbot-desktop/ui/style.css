@@ -1218,6 +1218,51 @@ textarea:focus-visible {
   display: grid;
   grid-template-columns: repeat(4, auto);
 }
+/* A coding agent's question (question.js): its text in full, its choices,
+   and two quieter buttons for anything else. */
+.answer-card.ask-card .card-question {
+  grid-column: 1 / -1;
+  max-height: 110px;
+  margin-top: 4px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.answers.to-agent button,
+#log li.ask .answers.to-agent button {
+  min-width: 0;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  overflow-wrap: anywhere;
+}
+.answers.to-agent button.own,
+#log li.ask .answers.to-agent button.own {
+  border-color: currentcolor;
+  background: none;
+  color: inherit;
+  opacity: 0.8;
+}
+.answer-card .answers.to-agent button.own {
+  padding: 3px 2px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+#log li.ask .answers.to-agent {
+  grid-template-columns: 1fr 1fr;
+}
+/* Over the face it grows upward from the window's bottom edge, so every
+   button is in reach; a very long one scrolls. */
+#app.collapsed #card:has(.to-agent) {
+  position: absolute;
+  bottom: 4px;
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+}
+/* Its buttons reach into the corner that resizes the window. */
+#app.collapsed:has(#card .to-agent) #face-grip {
+  display: none;
+}
 
 /* An envelope the bot carries: a reminder that came due or a reply that
    came while the user was away. A click opens it; hovering shows what it

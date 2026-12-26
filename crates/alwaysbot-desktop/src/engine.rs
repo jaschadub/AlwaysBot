@@ -102,6 +102,14 @@ pub enum Command {
         allow: bool,
         always: bool,
     },
+    /// A coding agent calls (`agent_calls.rs`).
+    AgentCall(crate::agent_calls::Incoming),
+    /// The user's answer to a coding agent's question: a choice or their
+    /// own words, or `None` to put it away.
+    AnswerAgent {
+        id: String,
+        text: Option<String>,
+    },
     /// Something was dropped on the bot: it catches it and asks what to do.
     Catch(Handed),
     /// What to do with the thing held, by the choice's id.
@@ -262,6 +270,16 @@ pub enum ChatEvent {
         /// What the call sends, one line for each value, for the card.
         #[serde(skip_serializing_if = "Vec::is_empty")]
         details: Vec<String>,
+    },
+    /// A coding agent asks the user something: `from` names it and the
+    /// folder it works in. Answered with [`Command::AnswerAgent`]; the
+    /// question goes away with [`ChatEvent::Asked`].
+    Question {
+        id: String,
+        from: String,
+        text: String,
+        /// Answers to pick from; the user may always type their own.
+        choices: Vec<String>,
     },
     /// The question with this id is settled; its buttons go away.
     Asked {
@@ -2047,6 +2065,7 @@ pub async fn run(
     mut voice: Option<VoiceLink>,
     mut hint: Option<crate::voicehint::VoiceHint>,
     told: &mut crate::voicenews::Told,
+    desk: &mut crate::agent_calls::Desk,
     commands: &mut UnboundedReceiver<Command>,
     mut emit: impl FnMut(Update),
 ) -> Ended {
@@ -2243,6 +2262,37 @@ pub async fn run(
         .then(|| SongWatcher::start(config));
     // Music paused while the user talks to the bot.
     let mut music_hush = MusicHush::default();
+    // How things stand, for calls from coding agents.
+    macro_rules! scene {
+        () => {{
+            let voice_busy = voice.as_ref().is_some_and(|link| {
+                let view = link.view();
+                view.speaking || link.listening() || link.thinking() || hearing.is_some()
+            });
+            crate::agent_calls::Scene {
+                paths,
+                now: presence.ticks(),
+                free: !voice_busy
+                    && turn.is_none()
+                    && asking.is_none()
+                    && peeks.pending.is_none()
+                    && holding.is_none()
+                    && said_so_far.is_none()
+                    && briefing.is_none()
+                    && answering.is_none()
+                    && finding.is_none()
+                    && watch_asking.is_none()
+                    && mic_hearing.is_none()
+                    && mic_alone.is_none()
+                    && presence.ticks().saturating_sub(busy_at) >= AGENT_QUIET_TICKS,
+                hold: dnd.is_some() || call.is_some(),
+                quiet: quiet_now(dnd.is_some(), call.is_some(), text_only, &voice),
+                media: media.any(),
+                voice_busy,
+                ask_ticks,
+            }
+        }};
+    }
 
     // `/brain` or `/name` changed the settings: start again with them once
     // the answer was said.
@@ -2358,7 +2408,7 @@ pub async fn run(
             dance_to_music: media.music && config.bot.pet_music,
             watching_video: media.video && config.bot.pet_video,
             media_playing: media.any(),
-            asking: asking.is_some() || peeks.pending.is_some(),
+            asking: asking.is_some() || peeks.pending.is_some() || desk.asking(),
         };
         if shown.as_ref() != Some(&view) {
             emit(Update::Face(view.clone()));
@@ -2408,6 +2458,8 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::Done));
                     }
                 }
+                let scene = scene!();
+                desk.tick(&scene, &name, &mut presence, &mut voice, &mut emit);
                 if let (Some(gate), true, None) = (gate, turn.is_some(), polling.as_ref()) {
                     if now >= next_poll {
                         polling = Some(Box::pin(gate.held()));
@@ -2952,6 +3004,16 @@ pub async fn run(
                     }
                     continue;
                 }
+                if desk.asking() {
+                    let text = heard.as_deref().unwrap_or_default().to_string();
+                    let scene = scene!();
+                    let heard =
+                        desk.heard(&text, &scene, &name, &mut presence, &mut voice, &mut emit);
+                    if heard != crate::agent_calls::Heard::NotMine {
+                        continue;
+                    }
+                }
+                let Some(link) = voice.as_mut() else { continue };
                 let heard = heard.map(|text| match said_so_far.take() {
                     // Heard without the wake word and the rest was not for
                     // the bot (or nothing came): the start is not either.
@@ -3177,7 +3239,7 @@ pub async fn run(
                 };
                 if !matches!(
                     command,
-                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Watched(_) | Command::Quit)
+                    None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Watched(_) | Command::AgentCall(_) | Command::Quit)
                 ) {
                     last_touch = presence.ticks();
                 }
@@ -3281,6 +3343,20 @@ pub async fn run(
                     }
                 }
                 Some(Command::Around) => {}
+                Some(Command::AgentCall(incoming)) => {
+                    let answering = turn.is_some().then_some(config.brain.kind);
+                    desk.arrive(incoming, answering, paths, config);
+                }
+                Some(Command::AnswerAgent { id, text }) => {
+                    presence.touch();
+                    if !desk.answered(&id, text.as_deref(), &mut voice, &mut emit) {
+                        // It was withdrawn or put away meanwhile.
+                        emit(Update::Chat(ChatEvent::Asked { id }));
+                        emit(Update::Chat(ChatEvent::Note {
+                            text: "that question is not open any more".to_string(),
+                        }));
+                    }
+                }
                 Some(Command::Watched(looked)) => {
                     for why in looked.failing {
                         emit(Update::Chat(ChatEvent::Note { text: why }));
@@ -3329,6 +3405,7 @@ pub async fn run(
                     for envelope in &carried {
                         emit(Update::Chat(envelope.event(true)));
                     }
+                    desk.refresh(&mut emit);
                 }
                 Some(Command::Touch) => {
                     presence.touch();
@@ -3387,6 +3464,10 @@ pub async fn run(
                                 &mut emit,
                             );
                         }
+                        None if turn.is_none() && !desk.asking() && {
+                            let scene = scene!();
+                            desk.open(None, &scene, &name, &mut presence, &mut voice, &mut emit)
+                        } => {}
                         _ => {
                             let doing = presence.doing();
                             if let Some(text) =
@@ -3499,6 +3580,14 @@ pub async fn run(
                         }
                     }
                 }
+                Some(Command::Answer { id, allow, always })
+                    if {
+                        let scene = scene!();
+                        let said = Said::new(allow, always);
+                        desk.permitted(
+                            &id, said, &scene, &name, &mut presence, &mut voice, &mut emit,
+                        )
+                    } => {}
                 Some(Command::Answer { id, allow, always }) => {
                     let matches = asking.as_ref().is_some_and(|a| a.held.id == id);
                     if matches && deciding.is_none() {
@@ -3893,7 +3982,12 @@ pub async fn run(
                     on_notice(Ok(notice), busy, &mut peeks, config, &mut notice_watcher, &mut emit);
                 }
                 Some(Command::Open(id)) => {
-                    if turn.is_none() {
+                    let scene = scene!();
+                    if turn.is_none()
+                        && !desk.open(
+                            Some(&id), &scene, &name, &mut presence, &mut voice, &mut emit,
+                        )
+                    {
                         open_envelope(
                             &id,
                             paths,
@@ -3911,6 +4005,7 @@ pub async fn run(
         }
     }
 
+    desk.restarted(presence.ticks());
     if let Some(held) = asking.take().map(|a| a.held) {
         // Closing down is no answer, and no answer is no.
         if let Some(gate) = gate {
@@ -3948,6 +4043,9 @@ const HINT_AFTER_TICKS: u64 = 3 * TICKS_PER_SECOND;
 const VOICE_NEWS_AFTER_TICKS: u64 = 8 * TICKS_PER_SECOND;
 /// ... and this long after the last reply, recording or speech.
 const VOICE_NEWS_QUIET_TICKS: u64 = 4 * TICKS_PER_SECOND;
+
+/// A call from a coding agent waits this long after the bot was last busy.
+const AGENT_QUIET_TICKS: u64 = 2 * TICKS_PER_SECOND;
 
 /// Shows a one-time voice hint in the bubble and the chat, never spoken,
 /// and remembers that it was shown.
@@ -4003,6 +4101,8 @@ pub fn run_blocking(
     // What was said about the voice going or coming back, kept across
     // restarts so a settings save does not say it again.
     let mut told = crate::voicenews::Told::default();
+    // Questions from coding agents stay open across restarts too.
+    let mut desk = crate::agent_calls::Desk::default();
     // The Symbiont runtime, started here when it is the brain; it stops
     // with the app.
     let mut symbiont = crate::symbiont_run::Keeper::default();
@@ -4061,6 +4161,7 @@ pub fn run_blocking(
             voice,
             hint,
             &mut told,
+            &mut desk,
             &mut commands,
             &mut emit,
         ));
@@ -4357,6 +4458,7 @@ mod tests {
         let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
         let mut told = crate::voicenews::Told::default();
+        let mut desk = crate::agent_calls::Desk::default();
         let engine = run(
             &bench.paths,
             &bench.config,
@@ -4365,6 +4467,7 @@ mod tests {
             voice,
             None,
             &mut told,
+            &mut desk,
             &mut commands,
             |update| updates.push(update),
         );
@@ -4426,6 +4529,7 @@ mod tests {
         let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
         let mut told = crate::voicenews::Told::default();
+        let mut desk = crate::agent_calls::Desk::default();
         let engine = run(
             &bench.paths,
             &bench.config,
@@ -4434,6 +4538,7 @@ mod tests {
             voice,
             None,
             &mut told,
+            &mut desk,
             &mut commands,
             |update| {
                 if let Update::Face(view) = &update {
@@ -6787,6 +6892,7 @@ mod tests {
         let (send, mut commands) = unbounded_channel();
         let mut updates = Vec::new();
         let mut told = crate::voicenews::Told::default();
+        let mut desk = crate::agent_calls::Desk::default();
         let engine = run(
             &bench.paths,
             &bench.config,
@@ -6798,6 +6904,7 @@ mod tests {
             None,
             hint,
             &mut told,
+            &mut desk,
             &mut commands,
             |update| updates.push(update),
         );
@@ -7172,5 +7279,333 @@ mod tests {
             let standing = Standing::load(&bench.paths.standing_answers());
             assert_eq!(standing.get("set_light"), None, "{words}");
         }
+    }
+
+    // --- Calls from coding agents
+
+    use crate::agent_calls::Incoming;
+    use alwaysbot_core::agent_calls::{Call, Caller, How, Settled, Want};
+
+    fn agent_bench() -> Bench {
+        let mut bench = bench();
+        bench.config.agent_calls.enabled = true;
+        bench.config.save(&bench.paths.config()).unwrap();
+        bench
+    }
+
+    fn agent_call(want: Want) -> (Command, std::sync::mpsc::Receiver<Settled>) {
+        let from = Caller {
+            name: "Codex".to_string(),
+            folder: Some("website".to_string()),
+        };
+        let (incoming, settled) = Incoming::new(Call { from, want });
+        (Command::AgentCall(incoming), settled)
+    }
+
+    fn agent_say(text: &str) -> (Command, std::sync::mpsc::Receiver<Settled>) {
+        agent_call(Want::Say {
+            text: text.to_string(),
+        })
+    }
+
+    fn agent_ask(choices: &[&str]) -> (Command, std::sync::mpsc::Receiver<Settled>) {
+        agent_call(Want::Ask {
+            question: "Where should it go?".to_string(),
+            choices: choices.iter().map(|c| c.to_string()).collect(),
+        })
+    }
+
+    /// Waits for how a call ended, for at most ten seconds.
+    async fn agent_end(settled: &std::sync::mpsc::Receiver<Settled>) -> Settled {
+        for _ in 0..500 {
+            match settled.try_recv() {
+                Ok(how) => return how,
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    tokio::time::sleep(Duration::from_millis(20)).await
+                }
+                Err(e) => panic!("the call was dropped: {e}"),
+            }
+        }
+        panic!("the call was never settled");
+    }
+
+    /// Waits past the quiet moment the bot wants before it takes a call.
+    async fn until_taken() {
+        tokio::time::sleep(Duration::from_millis(2600)).await;
+    }
+
+    fn agent_question(updates: &[Update]) -> Option<String> {
+        chat(updates).iter().find_map(|event| match event {
+            ChatEvent::Question { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+    }
+
+    /// The id the next call will not have, but the last one has: calls are
+    /// numbered across tests, so it is read from the command.
+    fn agent_id(command: &Command) -> String {
+        match command {
+            Command::AgentCall(incoming) => incoming.id().to_string(),
+            _ => unreachable!("only for calls"),
+        }
+    }
+
+    #[tokio::test]
+    async fn agents_are_turned_away_until_the_user_lets_them() {
+        let bench = bench();
+        let updates = play(&bench, &Scripted(&["Hi."]), |send| async move {
+            let (call, settled) = agent_say("Done");
+            send.send(call).unwrap();
+            let Settled::Unavailable { why } = agent_end(&settled).await else {
+                panic!("it was let in");
+            };
+            assert!(why.contains("alwaysbot mcp calls on"), "{why}");
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert!(said_by_bot(&chat(&updates)).is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agents_line_and_card_are_shown_with_its_name() {
+        let bench = agent_bench();
+        let updates = play(&bench, &Scripted(&["Hi."]), |send| async move {
+            let (line, said) = agent_say("The tests pass.");
+            let (card, shown) = agent_call(Want::Card {
+                icon: "check".to_string(),
+                big: "42 pass".to_string(),
+                small: "2 skipped".to_string(),
+            });
+            send.send(line).unwrap();
+            send.send(card).unwrap();
+            let without_voice = Settled::Shown { spoken: false };
+            assert_eq!(agent_end(&said).await, without_voice);
+            assert_eq!(agent_end(&shown).await, without_voice);
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        assert_eq!(said_by_bot(&chat), ["Codex: The tests pass."]);
+        assert!(chat.iter().any(|event| matches!(
+            event,
+            ChatEvent::Card(card) if card.big == "42 pass" && card.small == "Codex: 2 skipped"
+        )));
+        // It is no part of the conversation.
+        assert!(bench.memory.recent_turns(10).unwrap().is_empty());
+        let log = activity::recent(&bench.paths, 10);
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].entry.target.as_deref(), Some("Codex (website)"));
+        assert!(!format!("{log:?}").contains("42 pass"));
+    }
+
+    #[tokio::test]
+    async fn only_the_questions_own_buttons_answer_an_agent() {
+        let bench = agent_bench();
+        let updates = play(&bench, &Scripted(&["Good."]), |send| async move {
+            let (ask, settled) = agent_ask(&["Yes", "No"]);
+            let id = agent_id(&ask);
+            send.send(ask).unwrap();
+            until_taken().await;
+            // A "yes" typed in the chat is for the bot.
+            send.send(Command::Send("yes".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert!(settled.try_recv().is_err());
+            send.send(Command::AnswerAgent {
+                id,
+                text: Some("No".to_string()),
+            })
+            .unwrap();
+            assert_eq!(
+                agent_end(&settled).await,
+                Settled::Answered {
+                    answer: "No".to_string(),
+                    how: How::Clicked
+                }
+            );
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let id = agent_question(&updates).expect("the question");
+        let chat = chat(&updates);
+        assert!(chat.contains(&ChatEvent::Asked { id }));
+        assert_eq!(said_by_bot(&chat), ["Good."]);
+        assert!(faces(&updates).iter().any(|face| face.asking));
+        assert!(!faces(&updates).last().unwrap().asking);
+    }
+
+    #[tokio::test]
+    async fn own_words_and_not_now_reach_the_agent_too() {
+        let bench = agent_bench();
+        play(&bench, &Scripted(&["Hi."]), |send| async move {
+            for (text, wanted) in [
+                (
+                    Some(" the blue one "),
+                    Settled::Answered {
+                        answer: "the blue one".to_string(),
+                        how: How::Typed,
+                    },
+                ),
+                (None, Settled::Dismissed),
+            ] {
+                let (ask, settled) = agent_ask(&[]);
+                let id = agent_id(&ask);
+                send.send(ask).unwrap();
+                until_taken().await;
+                send.send(Command::AnswerAgent {
+                    id,
+                    text: text.map(str::to_string),
+                })
+                .unwrap();
+                assert_eq!(agent_end(&settled).await, wanted);
+            }
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn with_ask_first_the_user_is_asked_before_a_line_and_always_stands() {
+        let bench = agent_bench();
+        permissions::apply(&bench.paths.symbiont(), Preset::Ask).unwrap();
+        let updates = play(&bench, &Scripted(&["Hi."]), |send| async move {
+            let (line, settled) = agent_say("One");
+            let id = agent_id(&line);
+            send.send(line).unwrap();
+            until_taken().await;
+            assert!(settled.try_recv().is_err());
+            send.send(Command::Answer {
+                id,
+                allow: true,
+                always: true,
+            })
+            .unwrap();
+            assert_eq!(agent_end(&settled).await, Settled::Shown { spoken: false });
+            let (line, settled) = agent_say("Two");
+            send.send(line).unwrap();
+            assert_eq!(agent_end(&settled).await, Settled::Shown { spoken: false });
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let asks = chat.iter().filter(|event| {
+            matches!(event, ChatEvent::Ask { title: Some(title), details, .. }
+                if title == "May Codex say something?" && details == &["text: One"])
+        });
+        assert_eq!(asks.count(), 1);
+        assert_eq!(said_by_bot(&chat), ["Codex: One", "Codex: Two"]);
+    }
+
+    #[tokio::test]
+    async fn in_do_not_disturb_agents_wait_in_envelopes() {
+        let bench = agent_bench();
+        dnd::DndSwitch::on(None).save(&bench.paths.dnd()).unwrap();
+        let updates = play(&bench, &Scripted(&["Hi."]), |send| async move {
+            let (line, kept) = agent_say("Done");
+            let (ask, settled) = agent_ask(&["Staging"]);
+            let (line_id, ask_id) = (agent_id(&line), agent_id(&ask));
+            send.send(line).unwrap();
+            send.send(ask).unwrap();
+            assert_eq!(agent_end(&kept).await, Settled::Kept);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            assert!(settled.try_recv().is_err());
+            send.send(Command::Open(line_id)).unwrap();
+            send.send(Command::Open(ask_id.clone())).unwrap();
+            send.send(Command::AnswerAgent {
+                id: ask_id,
+                text: Some("Staging".to_string()),
+            })
+            .unwrap();
+            assert!(matches!(
+                agent_end(&settled).await,
+                Settled::Answered { .. }
+            ));
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let envelopes: Vec<(&str, bool)> = chat
+            .iter()
+            .filter_map(|event| match event {
+                ChatEvent::Envelope { label, quiet, .. } => Some((label.as_str(), *quiet)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(envelopes, [("From Codex", true), ("Codex asks", true)]);
+        assert_eq!(said_by_bot(&chat), ["Codex: Done"]);
+    }
+
+    #[tokio::test]
+    async fn a_question_nobody_answers_becomes_an_envelope_and_a_withdrawn_one_goes() {
+        let mut bench = agent_bench();
+        bench.config.brain.symbiont.ask_seconds = 1;
+        let updates = play(&bench, &Scripted(&["Hi."]), |send| async move {
+            let (ask, settled) = agent_ask(&[]);
+            let Command::AgentCall(incoming) = &ask else {
+                unreachable!()
+            };
+            let incoming = incoming.clone();
+            send.send(ask).unwrap();
+            until_taken().await;
+            tokio::time::sleep(Duration::from_millis(1500)).await;
+            assert!(settled.try_recv().is_err(), "it is still open");
+            incoming.withdraw();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let id = agent_question(&updates).unwrap();
+        let chat = chat(&updates);
+        let at = |wanted: &dyn Fn(&ChatEvent) -> bool| chat.iter().position(wanted).unwrap();
+        let away = at(&|e| *e == ChatEvent::Asked { id: id.clone() });
+        let carried = at(&|e| matches!(e, ChatEvent::Envelope { id: i, .. } if *i == id));
+        let gone = at(&|e| matches!(e, ChatEvent::Opened { id: i, .. } if *i == id));
+        assert!(away < carried && carried < gone);
+    }
+
+    #[tokio::test]
+    async fn the_brain_that_is_answering_cannot_call_the_bot() {
+        let mut bench = agent_bench();
+        bench.config.brain.kind = alwaysbot_core::config::BrainKind::Codex;
+        play(&bench, &Stuck, |send| async move {
+            send.send(Command::Send("hello".to_string())).unwrap();
+            let (line, settled) = agent_say("Done");
+            send.send(line).unwrap();
+            assert!(matches!(
+                agent_end(&settled).await,
+                Settled::Unavailable { .. }
+            ));
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agents_question_is_read_out_and_a_spoken_choice_answers_it() {
+        let mut bench = agent_bench();
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone, synth) = link(&bench, "the first one", Duration::ZERO);
+        let updates = play_with(&bench, &Scripted(&["Hi."]), Some(link), |send| async move {
+            let (ask, settled) = agent_ask(&["Staging", "Live"]);
+            send.send(ask).unwrap();
+            until_taken().await;
+            for frame in no_wake_word() {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+            }
+            assert_eq!(
+                agent_end(&settled).await,
+                Settled::Answered {
+                    answer: "Staging".to_string(),
+                    how: How::Spoken
+                }
+            );
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        assert_eq!(synth.said(), ["Codex asks: Where should it go?"]);
+        assert_eq!(you_said(&updates), ["the first one"]);
+        assert!(
+            said_by_bot(&chat(&updates)).is_empty(),
+            "the brain stayed out"
+        );
     }
 }

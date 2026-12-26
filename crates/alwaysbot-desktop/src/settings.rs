@@ -211,6 +211,9 @@ pub struct Settings {
     /// Notice desktop notifications.
     #[serde(default)]
     pub notifications: bool,
+    /// Let coding agents show cards, say lines and ask through the bot.
+    #[serde(default)]
+    pub agent_calls: bool,
     /// Programs whose notifications are never looked at, comma separated.
     #[serde(default)]
     pub notification_ignore: String,
@@ -1214,6 +1217,7 @@ impl Settings {
             screen_questions: config.screenshot.enabled,
             vision_model: config.screenshot.vision_model.clone(),
             notifications: config.notifications.enabled,
+            agent_calls: config.agent_calls.enabled,
             notification_ignore: config.notifications.ignore.join(", "),
             pet_monitor: config.pet.monitor.clone(),
             pet_workspace: config.pet.workspace.as_str().to_string(),
@@ -1462,6 +1466,7 @@ impl Settings {
         }
         next.screenshot.vision_model = vision.to_string();
         next.notifications.enabled = self.notifications;
+        next.agent_calls.enabled = self.agent_calls;
         next.notifications.ignore = words_list(&self.notification_ignore);
         next.pet.monitor = match self.pet_monitor.trim() {
             "" => "follow".to_string(),
@@ -1688,11 +1693,14 @@ mod tests {
             !settings.notifications,
             "notifications are off unless turned on"
         );
+        assert!(!settings.agent_calls, "agents cannot call until allowed");
+        settings.agent_calls = true;
         settings.notifications = true;
         settings.notification_ignore = "Spotify, Steam ,".to_string();
         settings.vision_model = " qwen2.5vl:7b ".to_string();
         settings.clipboard_help = false;
         settings.apply(&mut config).unwrap();
+        assert!(config.agent_calls.enabled);
         assert!(config.notifications.enabled);
         assert_eq!(config.notifications.ignore, ["Spotify", "Steam"]);
         assert_eq!(config.screenshot.vision_model, "qwen2.5vl:7b");

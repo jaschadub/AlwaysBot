@@ -13,6 +13,8 @@ mod face;
 mod hearbench;
 mod lookup;
 mod mcp;
+mod mcp_connect;
+mod mcp_serve;
 mod paths;
 mod pipe;
 mod remind;
@@ -265,7 +267,8 @@ enum Command {
         #[command(subcommand)]
         action: watch::WatchAction,
     },
-    /// Programs on this computer that speak MCP: add them, turn tools on
+    /// Programs on this computer that speak MCP: add them, turn tools on;
+    /// and let coding agents call AlwaysBot
     Mcp {
         #[command(subcommand)]
         action: mcp::McpAction,

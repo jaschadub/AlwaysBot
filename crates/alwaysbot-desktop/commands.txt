@@ -25,6 +25,7 @@ sheet_open_source
 open_note_link
 chat_commands
 answer
+answer_agent
 music_button
 cancel
 talk
