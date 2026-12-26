@@ -30,6 +30,7 @@ pub mod piper;
 pub mod player;
 mod ready;
 mod resample;
+mod room;
 pub mod server;
 pub mod silence;
 mod speech;

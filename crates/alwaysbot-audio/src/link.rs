@@ -361,9 +361,6 @@ pub struct VoiceLink {
     /// A video plays: replies the user did not ask for out loud are only
     /// shown (see [`VoiceLink::set_hushed`]).
     hushed: bool,
-    /// Music or a video plays: no follow-up window, since the microphone
-    /// would take the singing or the dialogue for the user going on.
-    media_playing: bool,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -716,7 +713,6 @@ impl VoiceLink {
             muted: false,
             call_muted: false,
             hushed: false,
-            media_playing: false,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -875,16 +871,18 @@ impl VoiceLink {
 
     /// Asks the wake word for a surer match while music or a video plays,
     /// so lyrics and dialogue do not wake the bot; `None` goes back to the
-    /// configured threshold.
+    /// configured threshold. It only counts while the microphone picks the
+    /// music or video up (see [`VoiceLink::set_media_playing`]).
     pub fn set_wake_bar(&mut self, bar: Option<f32>) {
         self.core.set_wake_bar(bar);
     }
 
-    /// Tells the link whether music or a video plays. While it does, no
-    /// follow-up window opens after a spoken reply: the wake word is
-    /// needed again, so singing or dialogue is never taken for the user.
+    /// Tells the link whether music or a video plays. While it does and the
+    /// microphone picks it up, no follow-up window opens after a spoken
+    /// reply: the wake word is needed again, so singing or dialogue is not
+    /// taken for the user. With headphones on nothing changes.
     pub fn set_media_playing(&mut self, on: bool) {
-        self.media_playing = on;
+        self.core.set_media_playing(on);
     }
 
     /// Whether the user's own mute is on, leaving a call aside.
@@ -1068,13 +1066,13 @@ impl VoiceLink {
     }
 
     /// Whether a follow-up window may open now: the voice may speak (not
-    /// muted, not on a call, no do-not-disturb), no music or video plays
-    /// and the microphone test does not run.
+    /// muted, not on a call, no do-not-disturb), the microphone picks up no
+    /// music or video and the microphone test does not run.
     fn may_follow_up(&self) -> bool {
         self.follow_up.is_some()
             && self.speaks()
             && !self.hushed
-            && !self.media_playing
+            && !self.core.hears_media()
             && self.check.is_none()
     }
 
@@ -1971,9 +1969,15 @@ mod tests {
     }
 
     #[test]
-    fn no_follow_up_window_while_music_plays() {
+    fn no_follow_up_window_while_the_microphone_hears_music() {
         let (mut link, _synth) = link(true, true);
+        // Music in headphones: the microphone hears nothing of it.
         link.set_media_playing(true);
+        answer_a_spoken_question(&mut link);
+        assert!(link.listening());
+        link.hush();
+        // The same music with its singing in the room.
+        link.core.room_hears_voices();
         answer_a_spoken_question(&mut link);
         assert!(!link.listening());
         // Once it stops, the window is back.
