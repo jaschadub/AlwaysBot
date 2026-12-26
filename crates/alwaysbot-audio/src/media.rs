@@ -417,6 +417,7 @@ pub struct FullWindow {
 }
 
 /// A program's sound stream that is running.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Stream {
     program: String,
@@ -428,6 +429,7 @@ struct Stream {
 /// What a stream's role says when its sound is no film, and programs whose
 /// sound is not either, for [`film_in_full_screen`]: games fill the screen
 /// and play sound just like a film.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const NO_FILM_ROLES: &[&str] = &[
     "game",
     "notification",
@@ -439,6 +441,7 @@ const NO_FILM_ROLES: &[&str] = &[
     "production",
     "assistant",
 ];
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const NO_FILM_PROGRAMS: &[&str] = &[
     "steam",
     "wine",
@@ -490,6 +493,7 @@ pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Pla
 /// whose window fills the screen. Known music players, games, calls and
 /// notifications are left out, and so is a program other than the one the
 /// window belongs to, where the desktop says whose it is.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn film_in_full_screen(streams: &[Stream], window: &FullWindow) -> Option<Playing> {
     streams
         .iter()
@@ -514,6 +518,7 @@ fn film_in_full_screen(streams: &[Stream], window: &FullWindow) -> Option<Playin
 /// process often differs (a browser plays through a helper, a sandboxed
 /// app counts its own processes), so a matching name is enough. A window
 /// the desktop says nothing about could be anyone's.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn belongs(stream: &Stream, window: &FullWindow) -> bool {
     if stream.pid.is_some() && stream.pid == window.pid {
         return true;
