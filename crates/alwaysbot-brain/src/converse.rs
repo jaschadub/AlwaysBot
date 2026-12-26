@@ -158,13 +158,7 @@ pub async fn take_turn_full(
     alwaysbot_core::timing::begin_unless_running("message goes to the bot");
     let now = Local::now();
     let hours_now = (hours::for_config(config), (now.hour(), now.minute()));
-    let eggs = EggContext {
-        bot_name: &config.bot.name,
-        born: config.bot.born,
-        today: now.date_naive(),
-        hour: now.hour(),
-        entropy: u64::from(now.timestamp_subsec_nanos()),
-    };
+    let eggs = egg_context(config, &now);
     let mut parser = ReplyParser::with_sheet(config.bot.info_sheet);
     let mut events = Vec::new();
     let private = memory.private()?;
@@ -392,61 +386,6 @@ pub async fn take_turn_full(
             events.push(event);
         }
     } else {
-        let mut recent = memory.recent_turns(
-            config
-                .memory
-                .history_turns
-                .saturating_add(usize::from(replaces)),
-        )?;
-        if replaces {
-            // The answer being replaced is not shown to the brain, which
-            // would only repeat it.
-            if Memory::ends_with_exchange(&recent, stored_as) {
-                recent.truncate(recent.len() - 2);
-            }
-            let fits = config.memory.history_turns.saturating_mul(2);
-            recent.drain(..recent.len().saturating_sub(fits));
-        }
-        let history = stamped(recent, &now, hours::for_config(config));
-        // Every request carries the pinned and newest facts; once there
-        // are more than fit, the rest are looked up for this message.
-        let chosen = lookup::choose_facts(
-            &memory.facts(usize::MAX)?,
-            user_text,
-            config.memory.max_facts,
-        );
-        let facts = chosen.standing.clone();
-        let entries = memory.latest_summaries(journal::LOOKBACK)?;
-        let recall = journal::recall(&entries, now.to_utc());
-        // The bot introduces itself only when it has truly never talked
-        // with this user: nothing said, kept or summarized, the conversation
-        // never cleared, and not a private one (a private conversation
-        // leaves nothing behind, so it would greet every time).
-        let first_conversation = !private
-            && history.is_empty()
-            && entries.is_empty()
-            && facts.is_empty()
-            && memory.turn_count()? == 0
-            && memory.cleared_at()?.is_none();
-        // The clock comes first: every brain knows the time without a tool.
-        let mut day = vec![clock::now_note(
-            &now,
-            clock::zone_name().as_deref(),
-            hours::for_config(config),
-        )];
-        day.extend(clock::place_note(&config.bot.location));
-        day.push(alwaysbot_core::units::note(
-            alwaysbot_core::units::for_config(config),
-        ));
-        // While the history does not reach back past a clear, the brain is
-        // told about it, so "was it cleared?" gets a true answer.
-        let full = config.memory.history_turns.saturating_mul(2);
-        if let Some(at) = memory.cleared_at()?.filter(|_| history.len() < full) {
-            day.push(commands::cleared_note(&at.with_timezone(&Local), &now));
-        }
-        if private {
-            day.push(commands::PRIVATE_NOTE.to_string());
-        }
         // The page reader may open links the user sent; only the addresses
         // are kept, for a few hours, and nothing in a private conversation.
         if !private {
@@ -454,94 +393,32 @@ pub async fn take_turn_full(
                 alwaysbot_core::links::note_user_links(&paths, user_text);
             }
         }
-        let reminders = alwaysbot_core::paths::Paths::discover()
-            .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
-            .unwrap_or_default();
-        day.push(alwaysbot_core::reminders::prompt_note(
-            &reminders,
-            now.with_timezone(&Local),
-        ));
-        day.extend(alwaysbot_core::playing::note());
-        day.extend(day_notes(&eggs, first_conversation));
-        let vaults = &config.memory.vaults;
-        let found = (!vaults.is_empty()).then(|| {
-            // A handed file is looked up by its short line, not its whole
-            // text: that would pull in unrelated notes and crowd the
-            // model's context.
-            notes::look_up(
-                vaults,
-                stored_as,
-                config.memory.note_excerpts,
-                config.memory.note_excerpt_chars,
-                RECENT_NOTES_IN_PROMPT,
-            )
-        });
-        if let Some(found) = &found {
-            alwaysbot_core::timing::mark("notes searched");
-            if !found.excerpts.is_empty() {
-                let titles: Vec<&str> = found.excerpts.iter().map(|e| e.title.as_str()).collect();
-                activity::record_for(
-                    memory,
-                    Entry::new(
-                        activity::Kind::Read,
-                        format!("read {} matching note(s) for the brain", titles.len()),
-                    )
-                    .target(titles.join(", "))
-                    .allowed_by(AllowedBy::Setting("a connected notes folder".to_string()))
-                    .reach(brain.reach()),
-                );
-            }
-        }
-        let (shelf, excerpts) = match &found {
-            Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
-            None => (None, &[][..]),
-        };
-        given = excerpts.to_vec();
-        // The time of this message sits right next to it, so the brain
-        // does not take the time from an earlier answer in the history.
-        let user = format!(
-            "{} {user_text}",
-            clock::sent_mark(&now, &now, hours::for_config(config))
-        );
-        // What changes every message (the clock, matching notes) goes with
-        // the message, so everything before it stays the same and a model
-        // server can reuse its work on it (`prompt::turn_context`).
-        // A message that reaches back to an earlier conversation gets the
-        // best matching exchanges older than the history sent anyway.
-        let past = if lookup::reaches_back(user_text) {
-            let found = lookup::past_exchanges(
+        let composed = compose(
+            memory,
+            config,
+            user_text,
+            stored_as,
+            &extras,
+            replaces,
+            &eggs,
+            &now,
+            alwaysbot_core::timing::mark,
+        )?;
+        let request = composed.request;
+        given = composed.given;
+        if !given.is_empty() {
+            let titles: Vec<&str> = given.iter().map(|e| e.title.as_str()).collect();
+            activity::record_for(
                 memory,
-                user_text,
-                config.memory.history_turns.saturating_mul(2),
-                lookup::PAST_EXCHANGES,
-            )?;
-            alwaysbot_core::timing::mark("earlier conversations searched");
-            found
-        } else {
-            Vec::new()
-        };
-        let mut context = turn_context(&day, shelf, excerpts);
-        context.push_str(&lookup::context(&chosen.related, &past));
-        let sent = format!(
-            "{CONTEXT_HEAD}{context}\n\n{MESSAGE_HEAD}\n{user}",
-            context = context.trim_end()
-        );
-        let request = BrainRequest {
-            system: {
-                let mut system = system_prompt(&config.bot, &facts, &recall, &[], None, &[]);
-                if chosen.more {
-                    system.push_str(lookup::MORE_FACTS);
-                }
-                system
-            },
-            history,
-            user: sent,
-            question_only: (!extras.only_this_brain)
-                .then(|| Box::new(question_only(config, &now, user))),
-            self_report: true,
-            images: extras.images,
-            vision_model: extras.vision_model,
-        };
+                Entry::new(
+                    activity::Kind::Read,
+                    format!("read {} matching note(s) for the brain", titles.len()),
+                )
+                .target(titles.join(", "))
+                .allowed_by(AllowedBy::Setting("a connected notes folder".to_string()))
+                .reach(brain.reach()),
+            );
+        }
         alwaysbot_core::timing::mark(&format!(
             "prompt ready ({} characters of instructions, {} earlier messages); asking the brain",
             request.system.chars().count(),
@@ -808,6 +685,194 @@ fn no_web(brain: &BrainConfig) -> Option<&'static str> {
             )
         }
         _ => None,
+    }
+}
+
+/// A request and the note excerpts in it.
+struct Composed {
+    request: BrainRequest,
+    given: Vec<notes::Excerpt>,
+}
+
+/// Puts the request for `user_text` together from what is remembered. It
+/// only reads: nothing is stored, logged or sent. `mark` gets the timing
+/// lines.
+#[allow(clippy::too_many_arguments)]
+fn compose(
+    memory: &Memory,
+    config: &Config,
+    user_text: &str,
+    stored_as: &str,
+    extras: &Extras,
+    replaces: bool,
+    eggs: &EggContext<'_>,
+    now: &DateTime<Local>,
+    mark: fn(&str),
+) -> Result<Composed, MemoryError> {
+    let private = memory.private()?;
+    let mut recent = memory.recent_turns(
+        config
+            .memory
+            .history_turns
+            .saturating_add(usize::from(replaces)),
+    )?;
+    if replaces {
+        // The answer being replaced is not shown to the brain, which
+        // would only repeat it.
+        if Memory::ends_with_exchange(&recent, stored_as) {
+            recent.truncate(recent.len() - 2);
+        }
+        let fits = config.memory.history_turns.saturating_mul(2);
+        recent.drain(..recent.len().saturating_sub(fits));
+    }
+    let history = stamped(recent, now, hours::for_config(config));
+    // Every request carries the pinned and newest facts; once there
+    // are more than fit, the rest are looked up for this message.
+    let chosen = lookup::choose_facts(
+        &memory.facts(usize::MAX)?,
+        user_text,
+        config.memory.max_facts,
+    );
+    let facts = chosen.standing.clone();
+    let entries = memory.latest_summaries(journal::LOOKBACK)?;
+    let recall = journal::recall(&entries, now.to_utc());
+    // The bot introduces itself only when it has truly never talked
+    // with this user: nothing said, kept or summarized, the conversation
+    // never cleared, and not a private one (a private conversation
+    // leaves nothing behind, so it would greet every time).
+    let first_conversation = !private
+        && history.is_empty()
+        && entries.is_empty()
+        && facts.is_empty()
+        && memory.turn_count()? == 0
+        && memory.cleared_at()?.is_none();
+    // The clock comes first: every brain knows the time without a tool.
+    let mut day = vec![clock::now_note(
+        now,
+        clock::zone_name().as_deref(),
+        hours::for_config(config),
+    )];
+    day.extend(clock::place_note(&config.bot.location));
+    day.push(alwaysbot_core::units::note(
+        alwaysbot_core::units::for_config(config),
+    ));
+    // While the history does not reach back past a clear, the brain is
+    // told about it, so "was it cleared?" gets a true answer.
+    let full = config.memory.history_turns.saturating_mul(2);
+    if let Some(at) = memory.cleared_at()?.filter(|_| history.len() < full) {
+        day.push(commands::cleared_note(&at.with_timezone(&Local), now));
+    }
+    if private {
+        day.push(commands::PRIVATE_NOTE.to_string());
+    }
+    let reminders = alwaysbot_core::paths::Paths::discover()
+        .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
+        .unwrap_or_default();
+    day.push(alwaysbot_core::reminders::prompt_note(
+        &reminders,
+        now.with_timezone(&Local),
+    ));
+    day.extend(alwaysbot_core::playing::note());
+    day.extend(day_notes(eggs, first_conversation));
+    let vaults = &config.memory.vaults;
+    let found = (!vaults.is_empty()).then(|| {
+        // A handed file is looked up by its short line, not its whole
+        // text: that would pull in unrelated notes and crowd the
+        // model's context.
+        notes::look_up(
+            vaults,
+            stored_as,
+            config.memory.note_excerpts,
+            config.memory.note_excerpt_chars,
+            RECENT_NOTES_IN_PROMPT,
+        )
+    });
+    if found.is_some() {
+        mark("notes searched");
+    }
+    let (shelf, excerpts) = match &found {
+        Some(found) => (Some(&found.shelf), found.excerpts.as_slice()),
+        None => (None, &[][..]),
+    };
+    let given = excerpts.to_vec();
+    // The time of this message sits right next to it, so the brain
+    // does not take the time from an earlier answer in the history.
+    let user = format!(
+        "{} {user_text}",
+        clock::sent_mark(now, now, hours::for_config(config))
+    );
+    // What changes every message (the clock, matching notes) goes with
+    // the message, so everything before it stays the same and a model
+    // server can reuse its work on it (`prompt::turn_context`).
+    // A message that reaches back to an earlier conversation gets the
+    // best matching exchanges older than the history sent anyway.
+    let past = if lookup::reaches_back(user_text) {
+        let found = lookup::past_exchanges(
+            memory,
+            user_text,
+            config.memory.history_turns.saturating_mul(2),
+            lookup::PAST_EXCHANGES,
+        )?;
+        mark("earlier conversations searched");
+        found
+    } else {
+        Vec::new()
+    };
+    let mut context = turn_context(&day, shelf, excerpts);
+    context.push_str(&lookup::context(&chosen.related, &past));
+    let sent = format!(
+        "{CONTEXT_HEAD}{context}\n\n{MESSAGE_HEAD}\n{user}",
+        context = context.trim_end()
+    );
+    let request = BrainRequest {
+        system: {
+            let mut system = system_prompt(&config.bot, &facts, &recall, &[], None, &[]);
+            if chosen.more {
+                system.push_str(lookup::MORE_FACTS);
+            }
+            system
+        },
+        history,
+        user: sent,
+        question_only: (!extras.only_this_brain)
+            .then(|| Box::new(question_only(config, now, user))),
+        self_report: true,
+        images: extras.images.clone(),
+        vision_model: extras.vision_model.clone(),
+    };
+    Ok(Composed { request, given })
+}
+
+/// The request a message would make right now, for starting on it before
+/// the user is done talking ([`crate::early`]). It leaves no trace.
+pub(crate) fn request_for(
+    memory: &Memory,
+    config: &Config,
+    user_text: &str,
+    stored_as: &str,
+) -> Result<BrainRequest, MemoryError> {
+    let now = Local::now();
+    compose(
+        memory,
+        config,
+        user_text,
+        stored_as,
+        &Extras::default(),
+        false,
+        &egg_context(config, &now),
+        &now,
+        |_| {},
+    )
+    .map(|composed| composed.request)
+}
+
+fn egg_context<'a>(config: &'a Config, now: &DateTime<Local>) -> EggContext<'a> {
+    EggContext {
+        bot_name: &config.bot.name,
+        born: config.bot.born,
+        today: now.date_naive(),
+        hour: now.hour(),
+        entropy: u64::from(now.timestamp_subsec_nanos()),
     }
 }
 

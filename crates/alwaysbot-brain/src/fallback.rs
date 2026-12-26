@@ -2,6 +2,7 @@
 
 use alwaysbot_core::config::CloudFallback;
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::{Answer, Brain, BrainError, BrainRequest};
@@ -84,6 +85,23 @@ impl Brain for FallbackBrain {
 
     fn reach(&self) -> alwaysbot_core::reach::Reach {
         self.primary.reach()
+    }
+
+    fn can_start_early(&self) -> bool {
+        self.primary.can_start_early()
+    }
+
+    /// On the primary alone: the secondary may be in the cloud, or act.
+    async fn start_early(
+        &self,
+        request: &BrainRequest,
+        sink: &UnboundedSender<String>,
+    ) -> Result<Answer, BrainError> {
+        self.primary.start_early(request, sink).await
+    }
+
+    fn get_ready(&self, request: &BrainRequest) -> Option<BoxFuture<'static, ()>> {
+        self.primary.get_ready(request)
     }
 
     async fn reply(

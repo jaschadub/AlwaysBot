@@ -226,6 +226,14 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
   waits and time to text on recordings with known words; run it before and
   after any change to this path.
+  Pauses queue behind a running recognition; only the newest is done.
+- Starting early (`alwaysbot-brain/src/early.rs`): while a recording the
+  user asked for runs, `Early` makes the model ready (`Brain::get_ready`)
+  and begins an answer at each short pause (`VoiceLink::pause`). The turn
+  takes it through `WithHeadStart` only when its `BrainRequest` equals the
+  one it was begun for, so `converse::compose` must stay free of side
+  effects. Only brains without tools and not in the cloud may return true
+  from `Brain::can_start_early`: a tool could act on half a sentence.
 - Listening without the wake word after the bot's voice stops is one slot
   in `VoiceLink` (`listen_after`): the answer to a question it asked
   (`ask`, with the chime) and the follow-up window after a spoken reply
@@ -307,6 +315,12 @@ Check current model listings before changing the default; they move fast.
   (`NOT_LESSON`) are dropped and, already stored, never recalled; Topics
   under `TOPIC_WORDS` words are quick checks and dropped. Rows without a label are
   summaries from older versions and count as recent conversations.
+- Reminders: every program shares `reminders.json` and changes it only
+  through `Reminders::change` (under a lock); `take_due` hands each due one
+  to a single program. What is said about them is in
+  `alwaysbot-core/src/reminding.rs`, used by the desktop engine and by the
+  terminal's `Desk` (`alwaysbot-cli/src/remind.rs`), which leaves ringing to
+  the program holding `running.lock` (`instance::running`).
 - The activity log (`alwaysbot-core/src/activity.rs`, `activity.jsonl`):
   anything that acts for the user (a tool, an answer to ask-first, a file
   handed over, a reminder, a message sent off this computer, a change to

@@ -1,6 +1,7 @@
 //! Voice for a front end that has its own event loop.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 
@@ -399,6 +400,8 @@ pub struct VoiceLink {
     inputs_tx: UnboundedSender<VoiceInput>,
     /// What was said up to a short pause, being recognized ahead.
     ahead: Option<Ahead>,
+    /// How many recognitions ahead were asked for: the newest one's number.
+    aheads: Arc<AtomicU64>,
     /// Answer on a whole request after the short pause.
     quick_finish: bool,
     /// Recognition ahead that covers the utterance just handed out, and
@@ -463,6 +466,17 @@ struct Ahead {
     result: AheadResult,
     /// Its text was looked at and did not read as whole.
     checked: bool,
+    /// Its text was handed out by [`VoiceLink::pause`].
+    told: bool,
+}
+
+/// What the user said up to the short pause going on now.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Pause {
+    /// The user has not said more since.
+    pub on: bool,
+    /// The text, once per pause, as soon as it is recognized.
+    pub said: Option<String>,
 }
 
 impl VoiceLink {
@@ -730,6 +744,7 @@ impl VoiceLink {
             mute_file: None,
             mic_trouble: None,
             ahead: None,
+            aheads: Arc::default(),
             quick_finish: false,
             recognized: Arc::new(Mutex::new(None)),
             heard_language: Arc::new(Mutex::new(None)),
@@ -1185,20 +1200,21 @@ impl VoiceLink {
     /// Recognizes what was said up to a short pause, on its own thread, so
     /// the text is ready if the pause turns out to be the end.
     fn recognize_ahead(&mut self, samples: Vec<f32>, mark: u64) {
-        if self
-            .ahead
-            .as_ref()
-            .is_some_and(|ahead| lock(&ahead.result).is_none())
-        {
-            // The last one is still running; the full pause will do.
-            return;
-        }
+        // One may still run for an earlier pause; this one waits its turn.
+        // When yet another pause comes meanwhile, only the newest matters.
+        let turn = self.aheads.fetch_add(1, Ordering::SeqCst) + 1;
+        let newest = Arc::clone(&self.aheads);
         let result = Arc::new(Mutex::new(None));
         let done = Arc::clone(&result);
         let transcriber = Arc::clone(&self.transcriber);
         let heard = Arc::clone(&self.heard_language);
         std::thread::spawn(move || {
             let mut transcriber = lock(&transcriber);
+            if newest.load(Ordering::SeqCst) != turn {
+                // Whoever still waits for this one goes on without it.
+                *lock(&done) = Some(Ok(String::new()));
+                return;
+            }
             let text = transcriber.transcribe(&samples);
             let text = speech_only(text, transcriber.sureness());
             *lock(&heard) = transcriber.heard_language();
@@ -1209,7 +1225,25 @@ impl VoiceLink {
             mark,
             result,
             checked: false,
+            told: false,
         });
+    }
+
+    /// What was said up to a short pause, for starting on an answer while
+    /// the full pause goes on.
+    pub fn pause(&mut self) -> Pause {
+        let on = |ahead: &Ahead| self.core.current_mark() == Some(ahead.mark);
+        let Some(ahead) = self.ahead.as_ref().filter(|ahead| on(ahead)) else {
+            return Pause::default();
+        };
+        let said = match lock(&ahead.result).as_ref() {
+            Some(Ok(text)) if !ahead.told && !text.trim().is_empty() => Some(text.clone()),
+            _ => None,
+        };
+        if let (Some(ahead), true) = (self.ahead.as_mut(), said.is_some()) {
+            ahead.told = true;
+        }
+        Pause { on: true, said }
     }
 
     /// Ends the recording when the text recognized ahead reads as a whole
@@ -1453,7 +1487,7 @@ mod tests {
     use super::*;
     use crate::testing::{FixedTranscriber, MarkerWake, PausingPlayer, RecordingSynth};
     use alwaysbot_core::config::VoiceConfig;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     /// A home with only a Piper voice file, nothing answering as a speech
     /// server and no `piper` program.
@@ -1600,6 +1634,26 @@ mod tests {
         let text = link.transcribe(utterance).await.unwrap().unwrap();
         assert_eq!(text, "What's the weather?");
         assert_eq!(calls.load(Ordering::SeqCst), 1, "recognized once, ahead");
+    }
+
+    #[tokio::test]
+    async fn a_short_pause_tells_its_text_once_until_the_user_goes_on() {
+        let (mut link, _calls) = ahead_link("Tell me a joke.", false);
+        assert!(feed_frames(&mut link, 0.3, 6).is_none());
+        assert_eq!(link.pause(), Pause::default());
+        assert!(feed_frames(&mut link, 0.0, 5).is_none());
+        let told = link.pause();
+        assert!(told.on);
+        assert_eq!(told.said.as_deref(), Some("Tell me a joke."));
+        assert_eq!(
+            link.pause(),
+            Pause {
+                on: true,
+                said: None
+            }
+        );
+        assert!(feed_frames(&mut link, 0.3, 1).is_none());
+        assert_eq!(link.pause(), Pause::default());
     }
 
     #[tokio::test]

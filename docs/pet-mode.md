@@ -104,8 +104,8 @@ the pet picks up an envelope and taps once, softly (silently during
 do-not-disturb, a call or with the mic off). During a full-screen film or
 presentation it waits until the window is gone.
 
-Notes and "mute until" also work in `alwaysbot chat` and the terminal
-face; reminders are set only by the desktop app.
+All of these also work in `alwaysbot chat` and the terminal face
+([In the terminal](desktop.md#in-the-terminal)).
 
 ## Moves and tricks
 

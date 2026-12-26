@@ -87,6 +87,7 @@
     "now_playing",
     "share_now_playing",
     "quick_finish",
+    "start_early",
     "pet_surprises",
     "pet_stunts",
     "pet_visitors",

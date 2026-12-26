@@ -115,6 +115,9 @@ pub struct Settings {
     /// Answer right after a short pause when a request is clearly whole.
     #[serde(default)]
     pub quick_finish: bool,
+    /// Begin on an answer while the user pauses.
+    #[serde(default = "on")]
+    pub start_early: bool,
     /// Names and words to expect, comma separated.
     #[serde(default)]
     pub hearing_words: String,
@@ -1180,6 +1183,7 @@ impl Settings {
             wake_threshold: config.voice.wake_threshold,
             pause_seconds: config.voice.silence_seconds,
             quick_finish: config.voice.quick_finish,
+            start_early: config.voice.start_early,
             hearing_words: config.voice.words.join(", "),
             echo_cancel: config.voice.echo_cancel,
             talk_over: config.voice.talk_over,
@@ -1393,6 +1397,7 @@ impl Settings {
         }
         next.voice.follow_up_seconds = self.follow_up_seconds;
         next.voice.quick_finish = self.quick_finish;
+        next.voice.start_early = self.start_early;
         next.voice.words = words_list(&self.hearing_words);
         next.voice.echo_cancel = self.echo_cancel;
         next.voice.talk_over = self.talk_over;
@@ -1969,6 +1974,7 @@ mod tests {
         settings.talk_over = false;
         settings.mute_during_calls = false;
         settings.quick_finish = true;
+        settings.start_early = false;
         settings.hearing_words = " Hyprland,  Priya\nOllama , ,".to_string();
         settings.quiet_hours = "22:00 - 07:00; 13:00-14:00".to_string();
         settings.apply(&mut config).unwrap();
@@ -2003,6 +2009,7 @@ mod tests {
         assert!(!config.voice.talk_over);
         assert!(!config.voice.mute_during_calls);
         assert!(config.voice.quick_finish);
+        assert!(!config.voice.start_early);
         assert_eq!(config.voice.words, vec!["Hyprland", "Priya", "Ollama"]);
         assert_eq!(config.dnd.quiet_hours.len(), 2);
         assert_eq!(config.dnd.quiet_hours[0].end, "07:00");

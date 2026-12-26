@@ -2148,7 +2148,8 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
 }
 
 async fn run(cli: Cli) -> Result<ExitCode> {
-    // Only the desktop app rings reminders: the brain must not say it set one.
+    // A command that ends at once cannot ring a reminder: the brain must not
+    // say it set one. Programs that stay open turn this on (`remind::Desk`).
     alwaysbot_core::reminders::set_can_set(false);
     // Before anything touches the user's files: the jail has no business
     // with them.

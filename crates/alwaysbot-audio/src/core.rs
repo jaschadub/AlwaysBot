@@ -296,6 +296,12 @@ impl VoiceCore {
         self.last_mark
     }
 
+    /// The speech count of the recording running now: when it is the one a
+    /// short pause came with, the user has not gone on since.
+    pub fn current_mark(&self) -> Option<u64> {
+        self.recorder.as_ref().map(Recorder::speech_frames)
+    }
+
     /// The voice settings the core works with.
     pub fn settings(&self) -> &VoiceConfig {
         &self.settings
