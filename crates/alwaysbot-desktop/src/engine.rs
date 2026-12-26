@@ -366,6 +366,10 @@ pub enum Update {
     PetMode,
     /// Open the settings window, as `/settings` asked.
     Settings,
+    /// `/name` gave the bot this name and saved it.
+    Renamed(String),
+    /// Quit AlwaysBot, as `/quit` asked.
+    Quit,
     /// `/character` chose this character and saved it: show it.
     Character(String),
     /// The engine has saved what it had to and is gone.
@@ -2240,7 +2244,19 @@ pub async fn run(
     // Music paused while the user talks to the bot.
     let mut music_hush = MusicHush::default();
 
+    // `/brain` or `/name` changed the settings: start again with them once
+    // the answer was said.
+    let mut start_over = false;
+
     loop {
+        if start_over
+            && turn.is_none()
+            && hearing.is_none()
+            && !voice.as_ref().is_some_and(|link| link.view().speaking)
+        {
+            ended = Ended::Reload;
+            break;
+        }
         if voice_back && turn.is_none() && hearing.is_none() {
             // The speech models take a while to load: say so instead of
             // still showing "text only" until they are in.
@@ -3139,6 +3155,26 @@ pub async fn run(
                 } else {
                     command
                 };
+                // `/stop` is the Stop button, whatever the bot is doing.
+                let command = match command {
+                    Some(Command::Send(text))
+                        if commands::parse(&text) == Some(commands::Command::Stop) =>
+                    {
+                        emit(Update::Chat(ChatEvent::You { text }));
+                        let busy = turn.is_some()
+                            || asking.is_some()
+                            || holding.is_some()
+                            || peeks.pending.is_some()
+                            || voice.as_ref().is_some_and(|link| link.view().speaking);
+                        if !busy {
+                            emit(Update::Chat(ChatEvent::Note {
+                                text: "there is nothing to stop".to_string(),
+                            }));
+                        }
+                        Some(Command::Cancel)
+                    }
+                    command => command,
+                };
                 if !matches!(
                     command,
                     None | Some(Command::Refresh | Command::Reload | Command::Call(_) | Command::Media(_) | Command::Notified(_) | Command::Brief { asked: false } | Command::Watched(_) | Command::Quit)
@@ -3632,6 +3668,31 @@ pub async fn run(
                                 Update::Settings
                             });
                             emit(Update::Chat(ChatEvent::Done));
+                            continue;
+                        }
+                        Some(commands::Command::Quit) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            emit(Update::Quit);
+                            emit(Update::Chat(ChatEvent::Done));
+                            continue;
+                        }
+                        Some(asked @ (commands::Command::Brain(_) | commands::Command::Name(_))) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let Some(mut change) = alwaysbot_core::switching::change(paths, asked)
+                            else {
+                                continue;
+                            };
+                            if change.changed && matches!(asked, commands::Command::Name(_)) {
+                                // The start with the new name says what wakes
+                                // it (`voicehint::renamed`).
+                                change.events.retain(|e| !matches!(e, ReplyEvent::Shown(_)));
+                                if let Ok(fresh) = Config::load(&paths.config()) {
+                                    emit(Update::Renamed(fresh.bot.name));
+                                }
+                            }
+                            presence.asked();
+                            local_reply(&name, &mut presence, &mut voice, &change.events, &mut emit);
+                            start_over |= change.changed;
                             continue;
                         }
                         Some(commands::Command::Character(wanted)) => {
@@ -4604,6 +4665,74 @@ mod tests {
         assert!(Standing::load(&bench.paths.standing_answers())
             .tools
             .is_empty());
+    }
+
+    #[tokio::test]
+    async fn brain_and_name_are_saved_and_the_engine_starts_over() {
+        let bench = bench();
+        bench.config.save(&bench.paths.config()).unwrap();
+        for (text, changes) in [("/brain", false), ("/name Nova", true)] {
+            let updates = play(&bench, &Scripted(&[]), |send| async move {
+                send.send(Command::Send(text.to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let _ = send.send(Command::Quit);
+            })
+            .await;
+            let reloaded = updates
+                .iter()
+                .any(|u| matches!(u, Update::Chat(ChatEvent::Note { text }) if text == "reload"));
+            assert_eq!(reloaded, changes, "{text}");
+            assert_eq!(
+                updates.contains(&Update::Renamed("Nova".to_string())),
+                changes
+            );
+        }
+        let saved = Config::load(&bench.paths.config()).unwrap();
+        assert_eq!(saved.bot.name, "Nova");
+    }
+
+    #[tokio::test]
+    async fn stop_cuts_a_reply_off_and_quit_asks_the_app() {
+        let bench = bench();
+        let updates = play(&bench, &Never, |send| async move {
+            send.send(Command::Send("/stop".to_string())).unwrap();
+            send.send(Command::Send("a long story".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send("/stop".to_string())).unwrap();
+            send.send(Command::Send("/quit".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let notes: Vec<&str> = updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::Chat(ChatEvent::Note { text }) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes, ["there is nothing to stop", "stopped"]);
+        assert!(updates.contains(&Update::Quit));
+        assert!(bench.memory.recent_turns(5).unwrap().is_empty());
+    }
+
+    /// A brain that never answers.
+    struct Never;
+
+    #[async_trait::async_trait]
+    impl Brain for Never {
+        fn name(&self) -> &str {
+            "never"
+        }
+
+        async fn reply(
+            &self,
+            _request: &alwaysbot_brain::BrainRequest,
+            _sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            std::future::pending().await
+        }
     }
 
     #[tokio::test]

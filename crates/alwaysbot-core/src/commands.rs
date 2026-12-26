@@ -60,6 +60,28 @@ pub enum Command {
     Screen,
     /// Open the settings window. Desktop only.
     Settings,
+    /// Say what answers, or switch the brain or its model; see
+    /// [`crate::switching`]. `/model x` arrives as `model x`.
+    Brain(Option<String>),
+    /// Run the checks of `alwaysbot doctor` and say what is missing.
+    Doctor,
+    /// Answer the last message again, in place of the answer it got.
+    Retry,
+    /// Put the last answer on the clipboard.
+    Copy,
+    /// Cut off the reply, spoken or still being written. The front ends
+    /// do it themselves.
+    Stop,
+    /// Save a fact, word for word.
+    Remember(Option<String>),
+    /// Look something up on the web.
+    Search(Option<String>),
+    /// Say the bot's name, or give it a new one.
+    Name(Option<String>),
+    /// Which AlwaysBot this is.
+    Version,
+    /// Leave the chat; in the desktop app, quit AlwaysBot.
+    Quit,
     /// A slash word the bot does not know, without its slash.
     Unknown(String),
 }
@@ -82,12 +104,36 @@ pub struct CommandInfo {
 /// Every chat command, in the order `/help` and the suggestion list show
 /// them. `parse`, `/help` and the chats' completion all read this list, so
 /// a new command only needs adding here (and a `Command` for it).
-pub const COMMANDS: [CommandInfo; 17] = [
+pub const COMMANDS: [CommandInfo; 27] = [
     CommandInfo {
         name: "/clear",
         aliases: &["/reset", "/new"],
         takes: "",
         what: "starts our conversation fresh; what you asked me to remember stays",
+    },
+    CommandInfo {
+        name: "/retry",
+        aliases: &["/again"],
+        takes: "",
+        what: "answers your last message again, in place of the answer it got",
+    },
+    CommandInfo {
+        name: "/copy",
+        aliases: &[],
+        takes: "",
+        what: "puts my last answer on the clipboard",
+    },
+    CommandInfo {
+        name: "/stop",
+        aliases: &["/hush"],
+        takes: "",
+        what: "cuts me off, while I talk or while I think",
+    },
+    CommandInfo {
+        name: "/search",
+        aliases: &["/web"],
+        takes: "<what>",
+        what: "looks something up on the web, like /search tide times in Porto",
     },
     CommandInfo {
         name: "/private",
@@ -114,6 +160,12 @@ pub const COMMANDS: [CommandInfo; 17] = [
         takes: "[30m, until 3pm, off]",
         what: "do not disturb: no wake word and no talking, for a while or until you \
                turn it off; alone it switches on or off",
+    },
+    CommandInfo {
+        name: "/remember",
+        aliases: &[],
+        takes: "<what>",
+        what: "saves something for good, word for word, like /remember my bike is a Brompton",
     },
     CommandInfo {
         name: "/forget",
@@ -175,6 +227,19 @@ pub const COMMANDS: [CommandInfo; 17] = [
         what: "lists the characters I can be, or switches to one, like /character tux",
     },
     CommandInfo {
+        name: "/name",
+        aliases: &["/rename"],
+        takes: "[new name]",
+        what: "gives me a new name, like /name Nova",
+    },
+    CommandInfo {
+        name: "/brain",
+        aliases: &["/model"],
+        takes: "[name]",
+        what: "says what answers you and where it runs, or switches it, like /brain codex; \
+               /model and a name picks its model",
+    },
+    CommandInfo {
         name: "/pet",
         aliases: &["/roam"],
         takes: "",
@@ -185,6 +250,24 @@ pub const COMMANDS: [CommandInfo; 17] = [
         aliases: &["/preferences", "/prefs"],
         takes: "",
         what: "opens the settings window",
+    },
+    CommandInfo {
+        name: "/doctor",
+        aliases: &[],
+        takes: "",
+        what: "checks that everything I need is in place and says what is missing",
+    },
+    CommandInfo {
+        name: "/version",
+        aliases: &["/about"],
+        takes: "",
+        what: "says which AlwaysBot this is",
+    },
+    CommandInfo {
+        name: "/quit",
+        aliases: &["/exit"],
+        takes: "",
+        what: "ends this chat; in the desktop app it quits AlwaysBot",
     },
     CommandInfo {
         name: "/help",
@@ -234,6 +317,14 @@ pub fn parse(text: &str) -> Option<Command> {
             "/forget" => Some(Command::Forget(Some(rest.to_string()))),
             "/reminders" => Some(Command::Reminders(Some(rest.to_string()))),
             "/watches" => Some(Command::Watches(Some(rest.to_string()))),
+            // "/model x" names a model even where x is not one we know.
+            "/brain" if word.eq_ignore_ascii_case("/model") => {
+                Some(Command::Brain(Some(format!("model {rest}"))))
+            }
+            "/brain" => Some(Command::Brain(Some(rest.to_string()))),
+            "/remember" => Some(Command::Remember(Some(rest.to_string()))),
+            "/search" => Some(Command::Search(Some(rest.to_string()))),
+            "/name" => Some(Command::Name(Some(rest.to_string()))),
             _ => None,
         };
     }
@@ -263,6 +354,16 @@ pub fn parse(text: &str) -> Option<Command> {
         Some("/watches") => Command::Watches(None),
         Some("/screen") => Command::Screen,
         Some("/settings") => Command::Settings,
+        Some("/brain") => Command::Brain(None),
+        Some("/doctor") => Command::Doctor,
+        Some("/retry") => Command::Retry,
+        Some("/copy") => Command::Copy,
+        Some("/stop") => Command::Stop,
+        Some("/remember") => Command::Remember(None),
+        Some("/search") => Command::Search(None),
+        Some("/name") => Command::Name(None),
+        Some("/version") => Command::Version,
+        Some("/quit") => Command::Quit,
         _ => Command::Unknown(word.to_ascii_lowercase()),
     })
 }
@@ -510,6 +611,29 @@ pub fn reply(command: &Command, count: usize) -> String {
         Command::Character(_) => "[neutral] /character lists the characters I can be, and \
              /character and a name switches."
             .to_string(),
+        Command::Brain(_) => "[neutral] /brain says what answers you, and /brain and a name \
+             switches."
+            .to_string(),
+        Command::Name(_) => "[neutral] /name and a new name renames me.".to_string(),
+        Command::Doctor => "[neutral] `alwaysbot doctor` runs the checks.".to_string(),
+        Command::Retry => "[neutral] There's nothing I can try again right now. If it was \
+             about a file or a picture, hand it to me once more."
+            .to_string(),
+        Command::Copy => "[neutral] I haven't answered anything yet, so there's nothing to \
+             copy."
+            .to_string(),
+        Command::Stop => "[neutral] I wasn't saying anything.".to_string(),
+        Command::Remember(_) => "[neutral] Tell me what to remember, like /remember my bike \
+             is a Brompton."
+            .to_string(),
+        Command::Search(_) => "[neutral] Tell me what to look up, like /search tide times in \
+             Porto."
+            .to_string(),
+        Command::Version => format!(
+            "[happy] I'm running AlwaysBot {}.",
+            crate::build_info::VERSION
+        ),
+        Command::Quit => "[neutral] There's no chat open here to leave.".to_string(),
         Command::Unknown(word) => {
             format!("[confused] I don't know /{word}. Type /help to see the commands I understand.")
         }
@@ -732,12 +856,12 @@ mod tests {
         assert_eq!(names("/").len(), COMMANDS.len());
         assert_eq!(
             names("/c"),
-            ["/clear", "/character", "/help"],
+            ["/clear", "/copy", "/character", "/help"],
             "/commands is /help's alias"
         );
         assert_eq!(
             names("/d"),
-            ["/dnd", "/activity"],
+            ["/dnd", "/activity", "/doctor"],
             "/done is /activity's alias"
         );
         assert_eq!(names("/CL"), ["/clear"]);
@@ -794,6 +918,35 @@ mod tests {
         );
         // Commands that take nothing are still ordinary messages with words.
         assert_eq!(parse("/mute the music"), None);
+        assert_eq!(parse("/stop doing that"), None);
+        assert_eq!(parse("/quit smoking tips"), None);
+        assert_eq!(parse("/brain"), Some(Command::Brain(None)));
+        assert_eq!(parse("/model"), Some(Command::Brain(None)));
+        assert_eq!(
+            parse("/brain codex"),
+            Some(Command::Brain(Some("codex".into())))
+        );
+        assert_eq!(
+            parse("/Model gpt-6-luna"),
+            Some(Command::Brain(Some("model gpt-6-luna".into())))
+        );
+        assert_eq!(
+            parse("/remember my bike is a Brompton"),
+            Some(Command::Remember(Some("my bike is a Brompton".into())))
+        );
+        assert_eq!(
+            parse("/web tide times"),
+            Some(Command::Search(Some("tide times".into())))
+        );
+        assert_eq!(
+            parse("/rename Nova"),
+            Some(Command::Name(Some("Nova".into())))
+        );
+        assert_eq!(parse("/again"), Some(Command::Retry));
+        assert_eq!(parse("/hush"), Some(Command::Stop));
+        assert_eq!(parse("/exit"), Some(Command::Quit));
+        // Enter on "/q" fills in a suggestion; it never quits by itself.
+        assert_eq!(parse("/q"), Some(Command::Unknown("q".into())));
         assert_eq!(parse("/settings are confusing"), None);
     }
 

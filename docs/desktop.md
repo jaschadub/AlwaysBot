@@ -143,27 +143,49 @@ and never sent to the brain. A few take words after them.
 | Command | Also | What it does |
 |---|---|---|
 | `/clear` | `/reset`, `/new` | Start the conversation fresh; saved facts stay ([Memory](memory.md)) |
+| `/retry` | `/again` | Answer your last message again, in place of the answer it got |
+| `/copy` | | Put the last answer on the clipboard |
+| `/stop` | `/hush` | Cut off the reply, while it is spoken or still being written |
+| `/search` | `/web` | Look something up on the web: `/search tide times in Porto` |
 | `/private` | `/incognito` | A [private conversation](memory.md#private-conversation): nothing is saved |
 | `/text` | `/textonly`, `/typing` | [Text-only chat](voice.md#text-only-chat) on or off |
 | `/mute` | `/unmute`, `/mic` | Microphone off, or back on |
 | `/dnd` | `/quiet`, `/donotdisturb` | Do not disturb: `/dnd` switches it, `/dnd 30m`, `/dnd until 3pm`, `/dnd off` |
+| `/remember` | | Save a fact word for word: `/remember my bike is a Brompton` |
 | `/forget` | | Forget something everywhere it was saved: `/forget my address` |
 | `/known` | `/aboutme`, `/remembered` | What the bot [knows about you](memory.md#what-i-know-about-you) |
 | `/activity` | `/log`, `/done` | The [activity log](activity.md) |
 | `/reminders` | `/remind`, `/alarms`, `/timers` | List reminders; `/reminders clear` cancels them; `/remind 5pm call Sam` sets one |
+| `/watches` | `/watch`, `/alerts` | What the bot watches for you; `/watch Dana`, `/watch calendar`, `/watches stop Dana` |
 | `/brief` | `/morning` | The morning brief, now |
 | `/screen` | `/screenshot` | Ask about a part of the screen you pick |
 | `/move` | `/trick` | Show off a move: `/move dance`, `/move kick`, or any |
 | `/character` | `/char`, `/look` | List the characters, or switch: `/character tux` |
+| `/name` | `/rename` | Give the bot a new name: `/name Nova` |
+| `/brain` | `/model` | Say what answers and where it runs, or switch: `/brain codex`, `/model gemma4:12b` |
 | `/pet` | `/roam` | Switch between the pet and the face in its window |
 | `/settings` | `/preferences`, `/prefs` | Open the settings window |
+| `/doctor` | | Run the [checks](troubleshooting.md) and say what is missing |
+| `/version` | `/about` | Which AlwaysBot this is |
+| `/quit` | `/exit` | Leave the chat; in the desktop app, quit AlwaysBot |
 | `/help` | `/commands` | List the commands |
 
 Most work in every chat. `/pet`, `/brief`, `/screen` and `/settings` need
 the desktop app; elsewhere the bot says so. `/mute` needs a microphone, so
 `alwaysbot chat` has none.
 
-Type `/` and a list of commands opens; Tab or a click fills one in.
+- `/retry` forgets the old answer only once a new one has arrived. A
+  message that came with a file or a picture has to be handed over again.
+- `/search` needs a brain that can [search the web](tools.md#looking-things-up-on-the-web); the bot
+  says so when yours cannot.
+- `/brain` and `/model` change your saved settings and take effect at once.
+  A brain that is not installed or set up is refused, with what to do. When
+  the new brain is not on this computer, the bot says where it runs.
+- After `/name`, the wake phrase you recorded still wakes the bot; teach it
+  the new one in Settings, Voice.
+
+Type `/` and a list of commands opens; Tab or a click fills one in. In
+`alwaysbot chat`, Tab fills in the command, or shows the ones that fit.
 
 ## In the terminal
 
