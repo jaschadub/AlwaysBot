@@ -540,11 +540,14 @@
     input.placeholder = "Add a line";
     input.setAttribute("aria-label", "Add a line");
     form.append(input);
+    let adding = false;
+    let had = 0;
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const label = input.value.trim();
       if (!label) return;
       input.value = "";
+      adding = true;
       tools.add(id, label);
     });
     node.append(count, list, form);
@@ -592,6 +595,13 @@
         count.hidden = items.length === 0;
         set(count, done === items.length ? "All done" : `${done} of ${items.length} done`);
         form.hidden = own.length >= 40 || sheet.busy;
+        // The new line pushed the box down: it is wanted for the next one.
+        // The sheet has grown as far as it can by the next frame.
+        if (adding && own.length > had) {
+          adding = false;
+          requestAnimationFrame(() => (form.hidden ? list : form).scrollIntoView({ block: "nearest" }));
+        }
+        had = own.length;
       },
     };
   }

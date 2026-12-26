@@ -170,6 +170,9 @@ pub struct Sheet {
     /// The user put it there, so it is not moved to make room.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub moved: bool,
+    /// The user gave it its size, so it no longer follows its text.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sized: bool,
     /// Higher lies in front.
     #[serde(default)]
     pub z: u64,
@@ -320,6 +323,7 @@ impl Board {
             edits: Edits::default(),
             place: None,
             moved: false,
+            sized: false,
             z,
             pinned: false,
             rolled: false,
@@ -461,6 +465,7 @@ impl Board {
         // From here on they lie where they were put for the user.
         for sheet in &mut self.sheets {
             sheet.moved = false;
+            sheet.sized = false;
         }
         for i in 0..self.sheets.len() {
             if !self.sheets[i].rolled && !self.sheets[i].pinned {
@@ -572,7 +577,11 @@ impl Board {
             self.sheets[sheet].place = seen;
         }
         if let Some(sheet) = self.sheet_mut(id) {
-            sheet.place = Some(layout::clamp(place, room));
+            let place = layout::clamp(place, room);
+            sheet.sized |= sheet
+                .place
+                .is_some_and(|was| (was.w, was.h) != (place.w, place.h));
+            sheet.place = Some(place);
             sheet.moved = true;
         }
     }
@@ -945,6 +954,16 @@ mod tests {
         board.put(&id, Rect::new(10.0, 10.0, 300.0, 200.0), small);
         let after: Vec<Rect> = board.shown(small).0.into_iter().flatten().collect();
         assert_eq!(after[0], Rect::new(10.0, 10.0, 300.0, 200.0));
+        assert!(board.sheets[0].sized);
+        // Only moved, it still follows its text.
+        let other = board.sheets[1].id.clone();
+        let mut only_moved = board.clone();
+        let place = Rect {
+            x: 30.0,
+            ..after[1]
+        };
+        only_moved.put(&other, place, small);
+        assert!(only_moved.sheets[1].moved && !only_moved.sheets[1].sized);
         assert_eq!(after[1..], seen[1..]);
         // Too small for them all: they are to scroll.
         assert!(board.shown(Rect::new(0.0, 0.0, 730.0, 200.0)).1);

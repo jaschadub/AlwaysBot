@@ -913,6 +913,7 @@ th[aria-sort="descending"] button::after {
 }
 .checklist form {
   margin-top: 6px;
+  scroll-margin-bottom: 12px;
 }
 .checklist form input {
   width: 100%;

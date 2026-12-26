@@ -175,7 +175,7 @@
     return Math.ceil(height);
   }
 
-  // A new sheet asks for a place; one nobody moved yet follows its text.
+  // A new sheet asks for a place; one nobody resized yet follows its text.
   function settle(sheet, nodes) {
     if (narrow() || sheet.rolled) return;
     const most = room().h - 36;
@@ -193,7 +193,7 @@
     if (sheet.elsewhere) return;
     // These places are for a window that has changed since.
     if (Math.abs(view.room.w - room().w) > 1 || Math.abs(view.room.h - room().h) > 1) return;
-    if (sheet.moved || sheet.pinned || nodes.dragging) return;
+    if (sheet.sized || sheet.pinned || nodes.dragging) return;
     if (sheet.busy || sheet.waiting) return;
     // It grows down, then up, but not over a sheet it did not cover before.
     const beside = view.sheets
@@ -205,10 +205,13 @@
     const under = beside.filter((p) => p.y >= place.y + place.h).map((p) => p.y - 18);
     const over = beside.filter((p) => p.y + p.h <= place.y).map((p) => p.y + p.h + 18);
     const low = Math.min(room().h - 18, ...under);
-    const high = Math.min(Math.max(18, ...over), place.y);
-    const h = Math.min(Math.max(Math.min(natural(nodes, place.w), low - high), MIN.h), most);
+    // Moved by the user, it grows down only, from where they put it.
+    const high = sheet.moved ? place.y : Math.min(Math.max(18, ...over), place.y);
+    const free = Math.max(low - high, sheet.moved ? place.h : 0);
+    const h = Math.min(Math.max(Math.min(natural(nodes, place.w), free), MIN.h), most);
     if (Math.abs(h - place.h) < 3) return;
-    const next = { ...place, h, y: Math.max(Math.min(place.y, low - h), 0) };
+    const y = sheet.moved ? place.y : Math.max(Math.min(place.y, low - h), 0);
+    const next = { ...place, h, y };
     sheet.place = next;
     lay(nodes, next);
     act({ do: "move", id: sheet.id, place: next });
@@ -336,7 +339,10 @@
     };
     lay(nodes, next);
     const sheet = current(id);
-    if (sheet) Object.assign(sheet, { place: next, moved: true });
+    if (sheet) {
+      const sized = sheet.sized || (was && (was.w !== wide || was.h !== high));
+      Object.assign(sheet, { place: next, moved: true, sized });
+    }
     act({ do: "move", id, place: next, by_user: true });
   }
 
