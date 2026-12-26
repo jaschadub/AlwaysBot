@@ -1,9 +1,9 @@
 # Windows
 
-> **Status: experimental, unsigned, not in releases yet.** Windows support
-> is in main and builds and passes its tests on GitHub's Windows runners on
-> every push. It has barely been tried on a real Windows PC. Expect rough
-> edges.
+> **Status: new, and not signed with a Windows certificate yet.** Releases
+> after 0.4.0-rc.2 carry a Windows installer. AlwaysBot builds and passes
+> its tests on GitHub's Windows runners on every push, but has had little
+> use on real Windows PCs so far. Expect rough edges.
 
 ## What to expect
 
@@ -20,18 +20,17 @@
 | Pet mode | Walks on the taskbar's top edge and the exposed tops of windows on the primary display. Drop the pet above a window with room for it to stand. Big stunts wait for an idle desktop. |
 | Symbiont tools, `alwaysbot symbiont up` | Not available: Symbiont confines tools with Linux kernel features (Landlock), so Settings and the welcome window do not offer the Symbiont brain, as on a Mac. Use a local model (Ollama), an API key or a coding agent |
 | Not on Windows yet | Muting during calls, noticing music, now-playing controls, start at login, clipboard help, screenshot questions, notifications, selected text, the pet on another display, the pet sweating under load; each says so when asked |
-| Signed download | Not yet. The test installer is unsigned (see below) |
+| Signed download | With cosign, like every release file; not with a Windows certificate yet (see below) |
 
-## Trying the test build
+## Installing
 
 The build is for 64-bit Intel and AMD PCs with Windows 11. Windows 10 and
 ARM laptops are not supported yet.
 
-1. Open the [Windows workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/windows.yml?query=branch%3Amain),
-   pick the newest green run and download `alwaysbot-windows-x64` at the
-   bottom of its page (you need to be signed in to GitHub). Unzip it to
-   get `AlwaysBot_<version>_x64-setup.exe`.
-2. The installer is not signed, so Windows SmartScreen says "Windows
+1. Download `AlwaysBot_<version>_x64-setup.exe` from the
+   [newest release](https://github.com/jaschadub/AlwaysBot/releases). To
+   check it first, see [Checking a download](install.md#checking-a-download).
+2. The installer has no Windows certificate, so Windows SmartScreen says "Windows
    protected your PC". Press **More info**, then **Run anyway**.
 3. It installs for your user only, without administrator rights, into
    `%LOCALAPPDATA%\AlwaysBot`, and downloads Microsoft's WebView2 runtime
@@ -47,6 +46,15 @@ to use `alwaysbot doctor`, `alwaysbot chat` and the rest.
 Coding agents installed with npm (`codex.cmd`) are run through Windows'
 command processor, which cannot pass every character safely; prefer an
 agent's own Windows installer (`claude.exe`) where it has one.
+
+To update, press **Look now** and then **Download and verify** in Settings
+under Privacy, or run `alwaysbot update download`. It checks the new
+installer and shows the command that starts it; it keeps your settings.
+
+For the newest build from main instead, open the
+[Windows workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/windows.yml?query=branch%3Amain),
+pick the newest green run and download `alwaysbot-windows-x64` at the bottom
+of its page (you need to be signed in to GitHub).
 
 ## Building from source
 

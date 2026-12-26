@@ -38,7 +38,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Lint install.sh
-        run: shellcheck install.sh
+        run: shellcheck install.sh packaging/repository/*.sh
       - name: Dry run of install.sh against the newest release
         env:
           # Shared runners often hit GitHub's anonymous API limit.

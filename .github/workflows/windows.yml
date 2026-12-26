@@ -1,8 +1,7 @@
 name: Windows
 
-# Builds and tests AlwaysBot on Windows (x64), and builds an unsigned
-# installer for trying it out. Windows support is experimental and the
-# installer is not in releases yet (see docs/windows.md).
+# Builds and tests AlwaysBot on Windows (x64), and builds an installer of the
+# newest code for trying it out. Releases get theirs from release.yml.
 
 on:
   push:
