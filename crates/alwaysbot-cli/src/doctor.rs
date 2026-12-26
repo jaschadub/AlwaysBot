@@ -820,14 +820,15 @@ fn check_speech_with(
             server.url
         )
     };
-    let program_ok = installed(&voice.piper);
+    let program = alwaysbot_audio::piper_app::program(paths, config);
+    let program_ok = installed(&program);
     let model = paths.voice_model(config);
     let model_ok = model.exists();
     if program_ok && model_ok {
         if voice.engine == VoiceEngine::Auto {
             report.note(&no_server("Piper"));
         }
-        report.ok(&format!("spoken replies: Piper (`{}`)", voice.piper));
+        report.ok(&format!("spoken replies: Piper (`{program}`)"));
         return true;
     }
     let install = alwaysbot_audio::piper_install();

@@ -43,7 +43,23 @@ pub struct SetupPage {
     pub symbiont_project: bool,
     /// How to get to a Symbiont project from here, when there is none.
     pub symbiont_steps: Option<String>,
+    /// Whether the window can make the project itself, with a button.
+    pub symbiont_can_set_up: bool,
+    /// The user's own model server from before, to start from.
+    pub server: OwnServer,
 }
+
+/// The user's own model server, as saved.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct OwnServer {
+    /// Whether it answers now.
+    pub on: bool,
+    pub address: String,
+    pub model: String,
+}
+
+/// The brain name the page uses for the user's own server.
+const MY_SERVER: &str = crate::settings::MY_SERVER;
 
 /// Whether the Symbiont project is there.
 pub fn symbiont_project() -> bool {
@@ -58,7 +74,7 @@ pub struct SetupChoice {
     pub name: String,
     /// A persona's name, or empty to keep the personality as it is.
     pub persona: String,
-    /// `direct` or a coding agent's brain name.
+    /// `direct`, `my-server` or a coding agent's brain name.
     pub brain: String,
     /// For `direct`: a cloud service's id, or empty for a model on this
     /// computer.
@@ -129,6 +145,12 @@ pub async fn page(config: &Config, first_run: bool) -> SetupPage {
         symbiont_offered: alwaysbot_core::symbiont_setup::supported(),
         symbiont_project: symbiont_project(),
         symbiont_steps: alwaysbot_core::symbiont_setup::Readiness::here().steps(),
+        symbiont_can_set_up: crate::symbiont_run::can_set_up(),
+        server: OwnServer {
+            on: config.brain.kind == BrainKind::Direct && config.brain.server.on,
+            address: config.brain.server.base_url.clone(),
+            model: config.brain.server.model.clone(),
+        },
     }
 }
 
@@ -209,7 +231,7 @@ pub fn apply(
 }
 
 /// Applies the picks. Symbiont can be picked once its project is there
-/// (`symbiont_project`); it is made with `alwaysbot symbiont init`.
+/// (`symbiont_project`).
 pub fn apply_to(
     config: &mut Config,
     choice: &SetupChoice,
@@ -225,11 +247,37 @@ pub fn apply_to(
         let persona: Persona = choice.persona.parse()?;
         next.bot.personality = persona.personality().to_string();
     }
-    let kind: BrainKind = choice
-        .brain
-        .parse()
-        .map_err(|e: alwaysbot_core::config::ConfigError| e.to_string())?;
+    let own_server = choice.brain == MY_SERVER;
+    let kind = if own_server {
+        // The user's server answers through the direct brain.
+        BrainKind::Direct
+    } else {
+        choice
+            .brain
+            .parse()
+            .map_err(|e: alwaysbot_core::config::ConfigError| e.to_string())?
+    };
+    if kind == BrainKind::Direct {
+        next.brain.server.on = own_server;
+        next.brain.agent.on = false;
+    }
     match kind {
+        BrainKind::Direct if own_server => {
+            let model = choice.model.trim();
+            if model.is_empty() {
+                return Err("pick a model on your server first".to_string());
+            }
+            let server = &mut next.brain.server;
+            let base_url = alwaysbot_core::endpoints::server_base_url(&choice.base_url)
+                .map_err(|e| e.to_string())?;
+            if base_url != server.base_url {
+                // Where it runs and its key belonged to the old address.
+                server.reach = None;
+                server.api_key_env.clear();
+            }
+            server.base_url = base_url;
+            server.model = model.to_string();
+        }
         BrainKind::Direct => {
             let picked = direct_config(&choice.service, &choice.base_url, &choice.model)?;
             if picked.model.is_empty() {
@@ -301,6 +349,36 @@ mod tests {
         assert_eq!(config.brain.kind, BrainKind::Direct);
         assert_eq!(config.brain.direct.model, "gemma4:e4b");
         assert_eq!(config.bot.born, Some(day()));
+    }
+
+    #[test]
+    fn the_users_own_server_can_be_picked_and_left_again() {
+        let mut config = Config::default();
+        let choice = SetupChoice {
+            brain: "my-server".to_string(),
+            base_url: "192.168.1.20".to_string(),
+            ..local("qwen3:32b")
+        };
+        apply(&mut config, &choice, day()).unwrap();
+        assert_eq!(config.brain.kind, BrainKind::Direct);
+        assert!(config.brain.server.on);
+        assert_eq!(config.brain.server.base_url, "http://192.168.1.20:11434/v1");
+        assert_eq!(config.brain.server.model, "qwen3:32b");
+        // The model on this computer stays as the stand-in.
+        assert_eq!(config.brain.direct, Config::default().brain.direct);
+
+        let before = config.clone();
+        let nothing = SetupChoice {
+            model: String::new(),
+            ..choice
+        };
+        assert!(apply(&mut config, &nothing, day()).is_err());
+        assert_eq!(config, before);
+
+        // Back to this computer: the server is off, its address is kept.
+        apply(&mut config, &local("gemma4:e4b"), day()).unwrap();
+        assert!(!config.brain.server.on);
+        assert_eq!(config.brain.server.model, "qwen3:32b");
     }
 
     #[test]

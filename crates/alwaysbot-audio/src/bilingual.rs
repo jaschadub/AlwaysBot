@@ -50,7 +50,7 @@ pub fn second_synth(paths: &Paths, config: &Config) -> Option<Result<Box<dyn Syn
     Pair::from_config(&config.voice)?;
     let voice = paths.second_voice_model(config)?;
     Some(
-        crate::piper::PiperSynth::new(&config.voice.piper, &voice)
+        crate::piper::PiperSynth::open(paths, config, &voice)
             .map(|synth| Box::new(synth) as Box<dyn Synth>)
             .map_err(|e| {
                 AudioError::Missing(format!(

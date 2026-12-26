@@ -9,6 +9,9 @@
   const face = document.getElementById("face");
   const extra = document.getElementById("extra");
 
+  window.AlwaysBotCharacter.live(pet, ["breath", "ear", "tail"]);
+  window.AlwaysBotCharacter.live(face, ["blink", "breath"]);
+
   // What the preview shows in turn: the pet's act, mood and trick.
   const SHOW = [
     ["stand", "neutral", null, 2500],

@@ -314,11 +314,18 @@
     if (!setup) return;
     byId("get_hearing_row").hidden = setup.hearing_mb === 0;
     byId("get_hearing").textContent = `Download speech recognition (${setup.hearing_mb} MB)`;
-    // A Piper voice is no use without the program that speaks it, so it
-    // is offered only once Piper is installed.
-    byId("get_voice_row").hidden = setup.voice_mb === 0 || !setup.piper_found;
+    // A Piper voice is no use without the program that speaks it: the
+    // download brings it along, or, where it cannot, the voice is offered
+    // once Piper is installed.
+    const piperReady = setup.piper_found || setup.piper_comes_along;
+    byId("get_voice_row").hidden = setup.voice_mb === 0 || !piperReady;
     byId("get_voice").textContent = `Download a voice (${setup.voice_mb} MB)`;
-    byId("piper_missing").hidden = setup.piper_found;
+    byId("get_voice_hint").textContent = setup.piper_comes_along
+      ? "Amy, a US English voice, and Piper, the program that speaks it, so the bot answers " +
+        "out loud. It runs on this computer." +
+        (setup.system_voice ? ` Until then the bot speaks with ${setup.system_voice}.` : "")
+      : "Amy, a US English voice for Piper, so the bot answers out loud.";
+    byId("piper_missing").hidden = piperReady;
     byId("piper_missing_lead").textContent = setup.voice_mb === 0
       ? "The Piper voice is downloaded, but Piper, the program that speaks it, is not " +
         "installed. In a terminal:"
@@ -613,6 +620,7 @@
     byId("direct").hidden = mode === null;
     byId("server_row").hidden = brain !== "my-server";
     byId("agent_row").hidden = !(brain in AGENT_HINTS);
+    showSymbiont();
     byId("agent_hint").textContent = AGENT_HINTS[brain] ?? "";
     // Only the Symbiont brain runs tools, so only it reads the preset.
     byId("permissions").disabled = brain !== "symbiont";
@@ -724,6 +732,37 @@
     } catch (error) {
       found.textContent = String(error);
       found.classList.add("bad");
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // Symbiont answers through a project of its own. Without one, a button
+  // makes it.
+  let symbiont = null;
+
+  function showSymbiont() {
+    const used = [byId("brain").value, byId("fallback").value].includes("symbiont");
+    byId("symbiont_row").hidden = !used || !symbiont || symbiont.project;
+    if (!symbiont || symbiont.project) return;
+    byId("symbiont_set_up").hidden = !symbiont.can_set_up;
+    byId("symbiont_state").textContent = symbiont.can_set_up
+      ? "Symbiont answers through a project of its own, which is not there yet."
+      : `There is no Symbiont project yet. To make one, ${symbiont.steps ?? "see the docs"}.`;
+  }
+
+  async function setUpSymbiont() {
+    const state = byId("symbiont_state");
+    const button = byId("symbiont_set_up");
+    button.disabled = true;
+    state.classList.remove("bad");
+    state.textContent = "Setting Symbiont up…";
+    try {
+      state.textContent = await invoke("symbiont_set_up");
+      button.hidden = true;
+    } catch (error) {
+      state.textContent = `Symbiont could not be set up: ${error}`;
+      state.classList.add("bad");
     } finally {
       button.disabled = false;
     }
@@ -1031,6 +1070,7 @@
     deviceNotice.textContent = page.choices.device_notice ?? "";
     deviceNotice.hidden = !page.choices.device_notice;
     showVoiceStatus(page.voice_status);
+    symbiont = page.symbiont;
     showVoiceSetup(page.voice_setup);
     for (const choice of personas) {
       const option = document.createElement("option");
@@ -1831,6 +1871,7 @@
   byId("direct_service").addEventListener("change", pickService);
   byId("direct_url").addEventListener("input", showService);
   byId("server_test").addEventListener("click", testServer);
+  byId("symbiont_set_up").addEventListener("click", setUpSymbiont);
   // Typing the address is enough: the server's models are asked for at once.
   byId("server_url").addEventListener("change", () => {
     if (byId("server_url").value.trim()) testServer();

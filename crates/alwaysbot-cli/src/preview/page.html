@@ -29,6 +29,7 @@
       <label>Trick <select id="trick"></select></label>
       <label>Facing <select id="facing"><option>right</option><option>left</option></select></label>
       <label>Look <select id="theme"><option>dark</option><option>light</option></select></label>
+      <label>Playing <select id="media"><option value="">nothing</option><option>music</option><option>video</option></select></label>
       <label><input id="talking" type="checkbox" /> Talking</label>
       <label><input id="muted" type="checkbox" /> Mic off</label>
       <label><input id="dnd" type="checkbox" /> Do not disturb</label>
@@ -54,6 +55,8 @@
       are in the Trick list after the usual tricks (<code>?trick=kick&amp;at=400</code>).
       A pack's state looks (<code>states.toml</code>) show with mood listening,
       with talking ticked (speaking) and with mood thinking (working).
+      What it does during music and films (<code>media.toml</code>) shows with
+      Playing, sitting for a film: <code>?act=sit&amp;media=video</code>.
       Mic off puts on the headphones AlwaysBot draws for every character, and
       do not disturb the sleep mask (over the eyes with mood asleep or act
       sleep, pushed up otherwise): <code>?muted=1&amp;dnd=1&amp;mood=asleep</code>.
@@ -95,7 +98,7 @@
         }
         const query = new URLSearchParams(location.search);
         if (query.get("embed") === "1") document.documentElement.dataset.embed = "";
-        for (const id of ["act", "mood", "trick", "facing", "theme"]) {
+        for (const id of ["act", "mood", "trick", "facing", "theme", "media"]) {
           if (query.has(id)) byId(id).value = query.get(id);
         }
         byId("talking").checked = query.get("talking") === "1";
@@ -133,6 +136,10 @@
           // or working (mood thinking), as the pet window shows it.
           const state = act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(mood, byId("talking").checked);
           window.AlwaysBotCharacter.showState(pet, face, spec, state);
+          // Music and films (media.toml), at rest while it is busy.
+          const media = state ? null : byId("media").value || null;
+          if (media) pet.classList.add(`enjoys-${media}`, "munching");
+          window.AlwaysBotCharacter.enjoy(pet, spec, media, true, byId("facing").value === "left");
           byId("extra").textContent = EXTRAS[mood] ?? "";
           // The sleep scene: in, asleep for a while, out, and again.
           clearTimeout(sleepTimer);
@@ -158,10 +165,15 @@
             window.AlwaysBotCharacter.stop(pet);
           }
         }
-        for (const id of ["act", "mood", "trick", "facing", "theme", "talking", "box", "muted", "dnd"]) {
+        for (const id of ["act", "mood", "trick", "facing", "theme", "media", "talking", "box", "muted", "dnd"]) {
           byId(id).addEventListener("change", draw);
         }
         draw();
+        // A still shows the pet at rest, with no blink or twitch by chance.
+        if (!query.has("at")) {
+          window.AlwaysBotCharacter.live(pet, ["breath", "ear", "tail"]);
+          window.AlwaysBotCharacter.live(face, ["blink", "breath"]);
+        }
         if (query.has("at")) {
           const at = Number(query.get("at"));
           requestAnimationFrame(() => {

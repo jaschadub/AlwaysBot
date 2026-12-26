@@ -451,7 +451,9 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot calls --watch` shows what it sees.
 - Music and video (`alwaysbot-audio/src/media.rs`): MPRIS players that
   say "Playing" (`busctl --user`), else PipeWire playback streams from
-  known players or with a music/film `media.role`. `kind_of` guesses music
+  known players or with a music/film `media.role`, else a program with
+  sound whose window is full screen (`film_in_full_screen`, asked through
+  `desk::full_screen_window`). `kind_of` guesses music
   or video (file extension, known player, music site or album in a
   browser, else music); titles and artists are dropped where the metadata
   is read and must never reach the engine, journal, memory or brain.
@@ -751,6 +753,17 @@ Check current model listings before changing the default; they move fast.
   the body without them. The store sends `props.toml` and pictures only
   props use in `extras.json`, so released versions install the pack
   without them.
+- Music and film looks: a pack's optional `media.toml`
+  (`alwaysbot-core/src/media_looks.rs`), with props of its own. Roaming
+  decides (`Pet::enjoying`: `PetView.media`, and `media_moves` for whether
+  the loop plays now), `Presence::joining` does the same for the face
+  window, and the page draws it (`enjoy` and `popcorn` in
+  `ui/character.js`). Loops play in bouts with rests, to keep idle CPU low.
+  Headphones stay the sign for "microphone off". The store sends the file
+  and pictures only it uses as `media_files` in `extras.json`.
+- Endless CSS animations keep a window drawing 60 times a second, so
+  nothing at rest may have one: blinks, breaths, ear and tail twitches are
+  single beats started by `live` in `ui/character.js`.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute), the helicopter
   backpack (crashing into the top of the screen, or into a side, which

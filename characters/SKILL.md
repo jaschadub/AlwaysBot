@@ -367,6 +367,50 @@ How scenes play:
 The Blobby pack in the character store is a worked example: its locker,
 door, the eyes in the vent and a sleepy "z" are all props.
 
+### Music and films (optional)
+
+Every character dances to music, sways between dances and gets a bag of
+popcorn beside it for a film. `media.toml` makes that its own. Versions of
+AlwaysBot from before it ignore the file.
+
+```toml
+# media.toml
+restless = true      # wanders off during a film; most sit through it
+popcorn = false      # it brings a snack of its own instead
+
+[[props]]            # as in props.toml, but they show only here
+name = "bowl"
+image = "bowl.svg"
+x = 84
+y = 80
+width = 24
+height = 20
+
+[music]              # played in bouts of 5 to 9 seconds, between dances
+seconds = 1.6        # one round, 0.4 to 8 seconds
+[[music.poses]]
+at = 0.5
+parts.head = { turn = 6 }
+
+[video]              # shows while it sits and watches
+props = ["bowl"]
+seconds = 2.0        # the loop plays for a few seconds now and then
+[[video.poses]]
+at = 0.4
+parts.arm-right = { turn = -55 }   # AlwaysBot's popcorn is on this side
+```
+
+- Poses are those of moves and may name the props. They are added to how it
+  sits, so give shifts from rest as usual.
+- Prop places are not: a prop on a sitting character's head or body goes as
+  many pixels lower as it sinks when it sits (8, or its `crouch`).
+- No headphones: those mean "the microphone is off".
+- Let it start and end at rest, or give matching poses at 0 and 1.
+- Look at both in the preview page: `?act=sit&media=video` and
+  `?act=stand&media=music`.
+
+The robot (cardboard 3D glasses) and the cat (restless) are examples.
+
 ## 7. Show what the bot is doing (required)
 
 Someone glancing at the pet must know, without reading anything, whether

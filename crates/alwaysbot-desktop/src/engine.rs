@@ -207,6 +207,8 @@ pub struct FaceView {
     /// Anything plays at all, whatever the settings say about it: the pet
     /// keeps its big stunts for a quiet desktop.
     pub media_playing: bool,
+    /// How the face joins in with what plays, if it does right now.
+    pub joining: Option<alwaysbot_core::presence::Joining>,
     /// The bot waits for the user's yes or no, such as to use a tool or
     /// read the clipboard: the pet stays where it is until it is answered.
     pub asking: bool,
@@ -1476,7 +1478,7 @@ impl MediaWatcher {
         std::thread::spawn(move || {
             let mut watch = MediaWatch::new();
             while !stopped.load(Ordering::Relaxed) {
-                let probe = media::probe(&ignore);
+                let probe = media::probe_with(&ignore, &crate::desk::full_screen_window);
                 if let Some(change) = watch.observe(std::time::Instant::now(), &probe) {
                     if send.send(change).is_err() {
                         return;
@@ -2043,6 +2045,9 @@ pub async fn run(
         })
     };
     let mut ticker = tokio::time::interval(TICK);
+    // After a stall or the computer's sleep, go on from here instead of
+    // making up for the ticks that were missed.
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut exchanges = 0;
     let mut shown: Option<FaceView> = None;
     let mut ended = Ended::Quit;
@@ -2198,6 +2203,10 @@ pub async fn run(
                 || voice.as_ref().is_some_and(VoiceLink::thinking);
             music_hush.follow(listening, engaged, config);
         }
+        presence.set_media(
+            media.music && config.bot.pet_music,
+            media.video && config.bot.pet_video,
+        );
         let view = FaceView {
             name: name.clone(),
             mood: presence.mood().as_str(),
@@ -2218,6 +2227,7 @@ pub async fn run(
             dance_to_music: media.music && config.bot.pet_music,
             watching_video: media.video && config.bot.pet_video,
             media_playing: media.any(),
+            joining: presence.joining(),
             asking: asking.is_some() || peeks.pending.is_some(),
             cold: cold_room,
         };
@@ -2252,6 +2262,9 @@ pub async fn run(
         tokio::select! {
             _ = ticker.tick() => {
                 presence.tick();
+                if let Some(link) = voice.as_mut() {
+                    link.tend_microphone();
+                }
                 let now = presence.ticks();
                 // The page asks for the face once it listens; this is for a
                 // page that was already open, after a restart of the engine.

@@ -213,6 +213,9 @@ welcome window comes up next to the face:
    OpenRouter: paste the key, press **Check key**, pick a model) or **A
    coding agent** that is installed. Both send what you say to that service,
    which bills your own key or plan; the window says so next to them.
+   **Your own server** takes the address of a bigger computer of yours that
+   runs models, and **Symbiont** has a button that sets it up once `symbi`
+   is installed.
 3. **Say hello** asks the model for one sentence, so you know it answers
    before you start. The first answer can take a minute while the model
    loads.

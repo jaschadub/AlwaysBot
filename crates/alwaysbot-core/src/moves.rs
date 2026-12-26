@@ -190,6 +190,8 @@ pub struct Repertoire {
     /// How long it takes to come out of its sleep scene, in seconds; 0
     /// without one. The pet stays put that long after waking.
     pub wake_seconds: f64,
+    /// The type to wander off during a film (`media.toml`).
+    pub restless: bool,
 }
 
 /// One move, as roaming sees it: how long it takes and when it is done.
@@ -233,6 +235,7 @@ pub fn repertoire(moves: &[Move], traits: Option<Traits>) -> Repertoire {
             .collect(),
         traits: traits.unwrap_or_default(),
         wake_seconds: 0.0,
+        restless: false,
     }
 }
 

@@ -352,7 +352,7 @@ pub fn check_file(file: &PropsFile, fit: &Fit, problems: &mut Vec<String>) {
     );
 }
 
-fn check_prop(prop: &Prop, fit: &Fit, earlier: &[&str], found: &mut Vec<String>) {
+pub(crate) fn check_prop(prop: &Prop, fit: &Fit, earlier: &[&str], found: &mut Vec<String>) {
     let label = format!("prop \"{}\"", prop.name);
     if !moves::name_ok(&prop.name) {
         found.push(format!(
@@ -497,7 +497,7 @@ fn check_scene(
 
 /// Checks poses that may name the pack's parts and its props: the parts
 /// and the body within the limits of moves, the props within their own.
-fn check_scene_poses(
+pub(crate) fn check_scene_poses(
     label: &str,
     poses: &[Pose],
     fit: &Fit,

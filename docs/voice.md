@@ -26,8 +26,9 @@ Voice comes in steps, and each works without the ones after it:
 **The easy way:** in the desktop app, open Settings, **Voice**:
 
 - **Download speech recognition** fetches the Whisper model.
-- **Download a voice** fetches a Piper voice. It shows once the `piper`
-  program is installed; until then Settings shows the install command.
+- **Download a voice** fetches a Piper voice and, on Linux and Windows,
+  the Piper program with it if you have none (kept in AlwaysBot's own
+  folder). On a Mac, install `piper` first; Settings shows the command.
 - **Teach it "hey <name>"** records you five times and picks how strict
   to be from those recordings.
 - **Try the wake word** (once one is taught) records you saying it once and
@@ -257,6 +258,14 @@ GNOME Boxes, VirtualBox, VMware) hold the microphone for the guest while
 they run, so they never count. A call on your phone is not noticed; use
 mute or do-not-disturb for that.
 
+## Sleep and headsets
+
+After the computer slept, the sound server restarted, or a headset was
+plugged in or out, the bot opens the microphone again by itself within a few
+seconds and speaks on the device your desktop now uses. It says once when
+the microphone is gone and once when it is back. A microphone you picked by
+name in Settings is the one it waits for.
+
 ## Music and video
 
 The desktop app notices when music or a video plays:
@@ -267,8 +276,8 @@ The desktop app notices when music or a video plays:
   the wake word. It goes by whether the microphone picks up voices for a
   while, so with headphones on it hears you as usual. If it misses you over
   loud speakers, turn "Harder to wake" off.
-- The [pet](pet-mode.md#music-and-video) dances to music and settles down
-  for a video.
+- The [pet and the face](pet-mode.md#music-and-video) move to music and
+  settle down for a video.
 - The pet's chat shows what is playing, with previous, play/pause and next.
 - Music pauses while you talk to the bot, then plays again.
 - Say or type "next song", "skip this one", "previous song", "pause the
@@ -280,7 +289,11 @@ desktop's media keys do), and guesses music or video from the player and
 the site or file. Image viewers (some, such as Gwenview, act like a player
 for their slideshows) and pictures never count, and a player it does not
 know counts only when it names an artist or album or the length of what it
-plays. Song titles and artists are shown in the now-playing line
+plays. A program that says nothing at all counts as a video while it plays
+sound and its window is full screen; games, calls and music players do not.
+Hyprland and Sway say whose window that is. On other desktops it goes by any
+full-screen window, and only while the pet is out. If it gets a program
+wrong, add it to `media_ignore`. Song titles and artists are shown in the now-playing line
 only; they are not saved or sent to the brain unless you turn on "Tell the
 brain what's playing". No sound is kept.
 

@@ -12,6 +12,8 @@
     "allow-setup-scan",
     "allow-setup-download",
     "allow-setup-hello",
+    "allow-server-test",
+    "allow-symbiont-set-up",
     "allow-check-service-key",
     "allow-setup-start-ollama",
     "allow-open-known-page",

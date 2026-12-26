@@ -297,10 +297,10 @@
         </fieldset>
         <fieldset>
           <legend>Music and video</legend>
-          <label class="check"><input id="pet_music" type="checkbox" /> Dance now and then while music plays</label>
-          <p class="hint">Mixed in with what it usually does, never all the time, and it stops when the music does.</p>
+          <label class="check"><input id="pet_music" type="checkbox" /> Dance and sway along while music plays</label>
+          <p class="hint">Now and then, never all the time, and it stops when the music does. The face joins in too.</p>
           <label class="check"><input id="pet_video" type="checkbox" /> Settle down to watch while a video plays</label>
-          <p class="hint">No stunts or tricks, mostly sitting. Over a full-screen video it always keeps out of sight.</p>
+          <p class="hint">No stunts or tricks, mostly sitting with some popcorn. The face joins in too. Over a full-screen video it always keeps out of sight.</p>
           <p class="hint">AlwaysBot only reads whether a player or browser says it is playing, never the sound itself. Titles are not kept, shown or sent anywhere.</p>
         </fieldset>
       </section>
@@ -340,6 +340,10 @@
               the recent conversation and the note excerpts that match. When the server is away,
               the chat says “Home GPU unavailable” and the model below, on this computer, answers.
             </p>
+          </div>
+          <div id="symbiont_row" hidden>
+            <p id="symbiont_state" class="hint" role="status" aria-live="polite"></p>
+            <button id="symbiont_set_up" type="button" class="secondary" hidden>Set up Symbiont</button>
           </div>
           <div id="direct">
             <p id="standin_head" class="subhead" hidden>

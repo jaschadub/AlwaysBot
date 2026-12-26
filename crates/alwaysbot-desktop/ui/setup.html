@@ -44,6 +44,11 @@
             <span><strong>A coding agent</strong> <span class="tag">cloud</span><br />
               <span class="hint">Claude Code, Codex, Cursor or opencode, with your own sign-in.</span></span>
           </label>
+          <label class="source">
+            <input type="radio" name="source" value="server" />
+            <span><strong>Your own server</strong><br />
+              <span class="hint">A bigger computer of yours that runs models, through Ollama or alike.</span></span>
+          </label>
           <label class="source" id="symbiont_source" hidden>
             <input type="radio" name="source" value="symbiont" />
             <span><strong>Symbiont</strong><br />
@@ -118,8 +123,24 @@
           </ul>
         </div>
 
+        <div id="server_part" class="part" hidden>
+          <label for="server_url">Its address</label>
+          <div class="key-row">
+            <input id="server_url" type="text" spellcheck="false" placeholder="192.168.1.20 or gpu-box:11434" />
+            <button id="server_check" type="button" class="secondary">Check</button>
+          </div>
+          <p id="server_found" class="hint" role="status" aria-live="polite"></p>
+          <label for="server_model">Model</label>
+          <select id="server_model" disabled></select>
+          <p class="hint">
+            Each message sends your server what the bot remembers and the recent conversation.
+            When it is away, a model on this computer answers if there is one.
+          </p>
+        </div>
+
         <div id="symbiont_part" class="part" hidden>
-          <p id="symbiont_found" class="hint"></p>
+          <p id="symbiont_found" class="hint" role="status" aria-live="polite"></p>
+          <button id="symbiont_set_up" type="button" class="secondary" hidden>Set up Symbiont</button>
         </div>
 
         <div class="buttons">
@@ -131,8 +152,8 @@
       <fieldset>
         <legend>Later</legend>
         <p class="hint">
-          Voice: the bot answers in text until a speech model is set up; see Settings and
-          <code>alwaysbot doctor</code>.
+          Voice: the bot answers in text until you download speech recognition and a voice in
+          Settings, under Voice.
         </p>
         <p id="symbiont_hint" class="hint">
           Tools such as the weather run inside Symbiont, under permissions you control.

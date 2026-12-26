@@ -92,6 +92,11 @@ pub struct EntryExtras {
     /// `index.json` (see [`Entry::more_files`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileRef>,
+    /// `media.toml` and the pictures only it shows, apart from `files`:
+    /// an AlwaysBot that knows props but not this file would take such a
+    /// picture from there and refuse the pack over it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub media_files: Vec<FileRef>,
 }
 
 /// One pack in the store.
@@ -136,6 +141,9 @@ pub struct Entry {
     /// AlwaysBot reads it. Never written into `index.json`.
     #[serde(default, skip_serializing)]
     pub more_files: Vec<FileRef>,
+    /// The same for `media.toml` (see [`EntryExtras::media_files`]).
+    #[serde(default, skip_serializing)]
+    pub media_files: Vec<FileRef>,
 }
 
 fn is_zero(number: &u64) -> bool {
@@ -257,6 +265,7 @@ fn file_name_ok(name: &str) -> bool {
         || name == crate::lines::LINES
         || name == crate::sheet_style::SHEET
         || name == crate::props::PROPS
+        || name == crate::media_looks::MEDIA
         || character::picture_name_ok(name)
 }
 
@@ -354,11 +363,13 @@ impl Index {
                 entry.featured = more.featured.filter(|rank| *rank > 0);
                 // Only files this AlwaysBot expects there, checked like the
                 // index's own; anything else is left out.
-                for file in &more.files {
+                for file in more.files.iter().chain(&more.media_files) {
                     // Pictures here are those only a pack's props show,
                     // which versions from before props would refuse as
                     // unused; `verify` still wants every one used.
-                    let fits = (later_file(&file.name) || character::picture_name_ok(&file.name))
+                    let fits = (later_file(&file.name)
+                        || file.name == crate::media_looks::MEDIA
+                        || character::picture_name_ok(&file.name))
                         && file.bytes <= MAX_FILE_BYTES
                         && sha_ok(&file.sha256)
                         && !entry.files.iter().any(|known| known.name == file.name);
@@ -385,6 +396,7 @@ impl Index {
                             popularity: entry.popularity,
                             featured: entry.featured,
                             files: entry.more_files.clone(),
+                            media_files: entry.media_files.clone(),
                         },
                     )
                 })
@@ -646,13 +658,14 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
     let unused = pack.unused(folder);
     if !unused.is_empty() {
         problems.push(format!(
-            "files the manifest does not use: {} (only {}, {}, {}, {}, {}, the pictures it names, README, LICENSE and {PREVIEW} may sit beside it)",
+            "files the manifest does not use: {} (only {}, {}, {}, {}, {}, {}, the pictures it names, README, LICENSE and {PREVIEW} may sit beside it)",
             unused.join(", "),
             crate::moves::MOVES,
             crate::states::STATES,
             crate::lines::LINES,
             crate::sheet_style::SHEET,
-            crate::props::PROPS
+            crate::props::PROPS,
+            crate::media_looks::MEDIA
         ));
     }
     // Only one preview name, so the store's list knows where to look.
@@ -671,9 +684,13 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
         fs::read(folder.join(MANIFEST)).map_err(|error| vec![error.to_string()])?;
     let mut files = vec![file_ref(MANIFEST, &manifest_bytes)];
     let mut more_files = Vec::new();
+    let mut media_files = Vec::new();
+    let media_only = pack.media_only_pictures();
     let prop_only = pack.prop_only_pictures();
     for (name, bytes) in pack.pictures() {
-        if later_file(name) || prop_only.contains(&name.as_str()) {
+        if name == crate::media_looks::MEDIA || media_only.contains(&name.as_str()) {
+            media_files.push(file_ref(name, bytes));
+        } else if later_file(name) || prop_only.contains(&name.as_str()) {
             more_files.push(file_ref(name, bytes));
         } else {
             files.push(file_ref(name, bytes));
@@ -705,13 +722,21 @@ fn index_entry(folder: &Path, built_in: &BTreeSet<String>) -> Result<Entry, Vec<
         author: manifest.author.clone(),
         license: manifest.license.clone(),
         source: manifest.source.clone(),
-        revision: revision(&[files.as_slice(), more_files.as_slice()].concat()),
+        revision: revision(
+            &[
+                files.as_slice(),
+                more_files.as_slice(),
+                media_files.as_slice(),
+            ]
+            .concat(),
+        ),
         files,
         preview,
         added: None,
         popularity: 0,
         featured: None,
         more_files,
+        media_files,
     })
 }
 
@@ -916,7 +941,37 @@ mod tests {
         // The cat's lines travel in extras.json, not the index.
         let mut published = index.clone();
         published.packs[0].more_files.clear();
+        published.packs[0].media_files.clear();
         assert_eq!(again, published);
+    }
+
+    /// An AlwaysBot that knows props but not `media.toml` would refuse a
+    /// pack with a picture nothing it knows uses, so both stay out of the
+    /// lists it reads.
+    #[test]
+    fn media_looks_travel_apart_and_still_install() {
+        let store = store_with_kitten();
+        let kitten = store.path().join("kitten");
+        let robot = repo_characters().join("robot");
+        fs::copy(robot.join("glasses.svg"), kitten.join("glasses.svg")).expect("glasses");
+        fs::copy(robot.join("media.toml"), kitten.join("media.toml")).expect("media");
+        let looks = fs::read_to_string(kitten.join("media.toml")).expect("read");
+        fs::write(kitten.join("media.toml"), looks.replace("antenna", "tail")).expect("write");
+        let index = build_index(store.path()).expect("index");
+        let entry = &index.packs[0];
+        let named = |files: &[FileRef]| -> Vec<String> {
+            files.iter().map(|file| file.name.clone()).collect()
+        };
+        assert!(named(&entry.media_files).contains(&"media.toml".to_string()));
+        assert!(named(&entry.media_files).contains(&"glasses.svg".to_string()));
+        for file in named(&entry.files).iter().chain(&named(&entry.more_files)) {
+            assert!(file != "media.toml" && file != "glasses.svg", "{file}");
+        }
+        let mut read = Index::parse(index.to_json().as_bytes()).expect("parse");
+        read.apply_extras(index.extras_json().as_bytes());
+        let files = download(store.path(), &read.packs[0]);
+        let pack = read.packs[0].verify(&files).expect("fits");
+        assert_eq!(pack.media.props[0].name, "glasses");
     }
 
     /// AlwaysBot 0.4.0-beta.2 and older read the index with
@@ -1178,6 +1233,7 @@ mod tests {
             popularity: votes,
             featured,
             more_files: Vec::new(),
+            media_files: Vec::new(),
         }
     }
 

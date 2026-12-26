@@ -175,8 +175,12 @@ with "Sweat when the computer works hard" (`pet_sweat = false`).
 On Linux the pet notices music and video playing:
 
 - **Music:** it dances along now and then, starting a few seconds after the
-  music does.
-- **Video:** it settles down to watch, with no stunts.
+  music does, and sways where it is in between.
+- **Video:** it settles down to watch with a bag of popcorn, and does no
+  stunts. Some characters can't sit still: the cat wanders off during a film.
+
+Each character has its own way of doing both. The face window joins in too:
+it sways to music now and then and watches films with popcorn.
 
 Turn either off on the Pet tab ("Music and video"; `pet_music` and
 `pet_video`). How it tells them apart is on [the voice page](voice.md#music-and-video).
@@ -303,7 +307,7 @@ AlwaysBot never reports which characters you add.
 A character is a folder with a `character.toml` and one picture per moving
 part. AlwaysBot moves the parts and draws the face, so every mood and trick
 works. Optional files add its own looks while it listens, speaks and works
-(`states.toml`), its own moves (`moves.toml`), what it says as it starts
+(`states.toml`), its own way with music and films (`media.toml`), its own moves (`moves.toml`), what it says as it starts
 one (`lines.toml`), the style of its Info Sheet (`sheet.toml`) and props
 it brings into short scenes (`props.toml`): a locker it climbs into to
 sleep, or something it plays with now and then while you are away. Packs
