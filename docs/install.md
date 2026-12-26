@@ -1,6 +1,7 @@
 # Install
 
-AlwaysBot runs on Linux (64-bit x86) for now. Run the
+AlwaysBot runs on Linux (64-bit x86), with newer and less tried builds
+for [Windows 11](#windows) and Apple silicon Macs. On Linux or a Mac, run the
 [install script](#install-script), install a ready-built package yourself,
 or build it from source.
 
@@ -16,7 +17,9 @@ installed, the signature on `SHA256SUMS` (see
 [Checking a download](#checking-a-download)). A mismatch stops it before
 anything is installed.
 
-By default it installs only AlwaysBot. Then it lists the optional parts
+By default it installs only AlwaysBot. For a package it asks whether new
+versions should [come with your system's updates](#updates-with-your-system)
+(the default is no). Then it lists the optional parts
 it found and the ones missing (gtk-layer-shell for
 [pet mode](pet-mode.md) on Wayland, the speech recognition model, Piper
 and its voice, Ollama with a model) and asks one question, "Set up the
@@ -48,6 +51,8 @@ one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-r
 |---|---|
 | `--dry-run` | Shows every step and command, changes nothing. |
 | `--yes` | Does not ask about installing AlwaysBot itself. Installs no optional parts on its own. |
+| `--with-updates` | Adds [AlwaysBot's package source](#updates-with-your-system) without asking. |
+| `--no-updates` | Does not ask about the package source. |
 | `--with-extras` | Installs every missing optional part without asking. |
 | `--with-ollama` | Installs Ollama and a model picked by your computer's memory, without asking. |
 | `--with-voice` | Installs the speech recognition model and Piper with its voice, without asking. |
@@ -139,9 +144,18 @@ skips them.
 The speech recognition built into the packages needs a processor with AVX2
 (Intel since 2013, AMD since 2015). On an older one, build from source.
 
-The packages are built by the release workflow in this repository and are
-not on a package server yet, so updates come from the releases page (see
-[Updates](#updates)).
+The packages are built by the release workflow in this repository. To get
+new versions with your system's updates, add
+[AlwaysBot's package source](#updates-with-your-system).
+
+### Windows
+
+Releases after 0.4.0-rc.2 carry `AlwaysBot_<version>_x64-setup.exe` for
+64-bit Intel and AMD PCs with Windows 11. It installs for your user only,
+without administrator rights. It is signed with cosign like every other
+file, but not with a Windows certificate yet, so SmartScreen says "Windows
+protected your PC": press **More info**, then **Run anyway**. The
+[Windows notes](windows.md) say what works there and what does not yet.
 
 ### Experimental Mac test build
 
@@ -280,8 +294,10 @@ with **Look now** and **Download and verify**:
 
 1. It works out how AlwaysBot was installed: from an AppImage, the .deb
    package (`dpkg -S`), the .rpm package (`rpm -qf`) or the Arch Linux
-   package (`pacman -Qo`). Built from source or
-   from the tarball, it only shows the release page.
+   package (`pacman -Qo`), or on Windows with the installer. Built from
+   source or from the tarball, and on a Mac, it only shows the release page.
+   With [AlwaysBot's package source](#updates-with-your-system) set up it
+   downloads nothing, and shows your system's own update command.
 2. It downloads the matching file into `~/Downloads`, with its
    `.sigstore.json` signature.
 3. It checks the file's SHA-256 against the release's `SHA256SUMS`, then
@@ -301,7 +317,8 @@ with **Look now** and **Download and verify**:
 
    (`sudo dnf install …` for the .rpm, `sudo pacman -U …` for the Arch
    package; for an AppImage, `chmod +x` and a
-   move over the old file.)
+   move over the old file; on Windows, a PowerShell command that starts
+   the installer.)
 
 From a terminal:
 
@@ -309,6 +326,66 @@ From a terminal:
 alwaysbot update check       # look now, whatever the daily setting
 alwaysbot update download    # download, check and show the install command
 ```
+
+### Updates with your system
+
+AlwaysBot has a package source for apt, dnf, zypper and pacman. With it, new
+versions arrive when you update the rest of your system. The install script
+offers to add it (`--with-updates` does so without asking), or add it
+yourself.
+
+Debian, Ubuntu and their relatives:
+
+```sh
+sudo install -d -m 755 /etc/apt/keyrings
+sudo curl -fsSL -o /etc/apt/keyrings/alwaysbot.asc https://docs.alwaysbot.org/packages/alwaysbot.asc
+sudo curl -fsSL -o /etc/apt/sources.list.d/alwaysbot.sources https://docs.alwaysbot.org/packages/apt/alwaysbot.sources
+sudo apt update && sudo apt install always-bot
+```
+
+Fedora:
+
+```sh
+sudo curl -fsSL -o /etc/yum.repos.d/alwaysbot.repo https://docs.alwaysbot.org/packages/rpm/alwaysbot.repo
+sudo dnf install always-bot
+```
+
+openSUSE:
+
+```sh
+sudo curl -fsSL -o /etc/zypp/repos.d/alwaysbot.repo https://docs.alwaysbot.org/packages/rpm/alwaysbot.repo
+sudo zypper install always-bot
+```
+
+Arch Linux and its relatives:
+
+```sh
+curl -fsSLO https://docs.alwaysbot.org/packages/alwaysbot.asc
+sudo pacman-key --add alwaysbot.asc
+sudo pacman-key --lsign-key "$(gpg --show-keys --with-colons alwaysbot.asc | awk -F: '$1 == "fpr" { print $10; exit }')"
+printf '\n[alwaysbot]\nServer = https://docs.alwaysbot.org/packages/arch/stable\n' | sudo tee -a /etc/pacman.conf
+sudo pacman -Syu alwaysbot
+```
+
+This source is the `stable` channel: final releases, or the newest release
+of any kind until the first final one is out. For betas too, change `stable`
+to `beta` in the file you added (`/etc/pacman.conf` on Arch).
+
+Every package and list there is signed with AlwaysBot's package key, and a
+package gets in only after its release signature was checked. The `.rpm`
+there carries that key's signature inside, so its checksum differs from the
+one on the releases page.
+
+Your system decides when it updates. Ubuntu's automatic updates cover only
+Ubuntu's own packages at first; to include AlwaysBot, put this in
+`/etc/apt/apt.conf.d/52alwaysbot`:
+
+```
+Unattended-Upgrade::Origins-Pattern:: "origin=AlwaysBot";
+```
+
+To stop, delete the file you added (on Arch, the `[alwaysbot]` lines).
+AlwaysBot stays installed.
 
 ## From source
 

@@ -19,6 +19,15 @@ Hyprland:
 Every step of it comes with 0.4.0-rc.2. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
 
+## Built since 0.4.0-rc.2
+
+These come with the next release.
+
+- A [Windows 11 installer](install.md#windows) in every release, and
+  **Download and verify** for it in Settings.
+- [Updates with your system](install.md#updates-with-your-system): a
+  package source for apt, dnf, zypper and pacman.
+
 ## New in 0.4.0-rc.2
 
 These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
@@ -350,7 +359,8 @@ Proposed, not built.
 
 ### Also planned
 
-- Packages in a package repository, so updates come by themselves.
+- Apps signed with an Apple Developer ID and a Windows certificate, so
+  macOS and Windows open them without a warning.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
 - MCP servers called through Symbiont itself rather than AlwaysBot's
   bridge, once Symbiont can reach servers on a local address and run a
@@ -360,10 +370,8 @@ Proposed, not built.
 - Voice polish: in-process speech output.
 - Votes for the store's Popular order: the sorting is built, and counting
   starts once each character has its vote issue.
-- Windows: an experimental, unsigned Windows 11 x64 build is in main and
-  built by CI on every push ([Windows notes](windows.md)); next are trying
-  it on real PCs and adding it to releases. macOS has an experimental,
-  unsigned build with every release ([Mac notes](macos.md)).
+- Windows and macOS: more use on real PCs and Macs ([Windows notes](windows.md),
+  [Mac notes](macos.md)).
 
 ## On hold
 

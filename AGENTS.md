@@ -24,6 +24,7 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-layer` | Native window calls: puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time, and on a Mac reads where the other windows are from Core Graphics. The only crate allowed `unsafe`. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 | `docs/` | User documentation, one page per subject, linked from the README and published at docs.alwaysbot.org (`zensical.toml`, `.github/workflows/docs.yml`); screenshots in `docs/images/`. |
+| `packaging/` | What the release workflow uses: the Arch package, Windows settings, and the apt, rpm and pacman repositories served at docs.alwaysbot.org/packages (`repository/README.md`). |
 | `characters/` | Character packs for the pet, built into the program (`alwaysbot-core/build.rs`), with the guide to making one (`SKILL.md`). |
 
 ## Build and check
@@ -873,13 +874,13 @@ personal agent brains, the morning brief, watches, the activity log, "What I kno
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
-Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, code signing). macOS
 support (experimental, Apple silicon, unsigned) is in main: Mac-only code
 sits behind `cfg(target_os = "macos")`, native calls live in
 `alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the
 `macOS` workflow checks it on every push (see `docs/macos.md`). Windows
-support (experimental, Windows 11 x64, unsigned installer, not in releases
-yet) is in main too (`docs/windows.md`, the `Windows` workflow on every
+support (new, Windows 11 x64, an installer without a Windows certificate in
+releases) is in main too (`docs/windows.md`, the `Windows` workflow on every
 push): Windows-only code sits behind `cfg(windows)`;
 click-through shares the Mac's pointer watcher (`native/watched.rs`);
 programs are looked up with `alwaysbot_core::program`, which tries the
