@@ -62,6 +62,7 @@ pub fn is_open() -> bool {
 pub fn wanted(text: &str) -> Option<Ask> {
     let place = Place {
         on_canvas: false,
+        open: is_open(),
         trying: TRYING.load(Ordering::Relaxed),
     };
     let named = text.to_lowercase().contains("canvas");
@@ -1338,6 +1339,7 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
     }
     let place = Place {
         on_canvas: true,
+        open: true,
         trying: TRYING.load(Ordering::Relaxed),
     };
     match understand(&text, place, true) {

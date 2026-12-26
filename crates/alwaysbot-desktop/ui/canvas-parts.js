@@ -133,6 +133,20 @@
       };
     },
 
+    Chart() {
+      const node = el("div", "chart");
+      let shown = "";
+      return {
+        node,
+        update(slot, sheet, label) {
+          const key = JSON.stringify([slot, label]);
+          if (key === shown) return;
+          shown = key;
+          node.replaceChildren(slot.shape === "pie" ? pie(slot, label) : bars(slot));
+        },
+      };
+    },
+
     Trend: trend,
     Table: table,
     Log: log,
@@ -222,6 +236,72 @@
       };
     },
   };
+
+  // The names and numbers stand beside the pie, so no slice is told by its
+  // color alone.
+  const SLICES = 8;
+  function pie({ points, unit }, label) {
+    const sum = points.reduce((all, point) => all + point.value, 0);
+    let slices = [...points].sort((a, b) => b.value - a.value);
+    if (slices.length > SLICES) {
+      const rest = slices.slice(SLICES - 1);
+      const value = rest.reduce((all, point) => all + point.value, 0);
+      slices = [...slices.slice(0, SLICES - 1), { label: `${rest.length} others`, value, muted: true }];
+    }
+    // Shares that leave something out show how much.
+    const whole = unit === "pct" ? Math.max(sum, 100) : sum;
+    if (whole - sum > 1) slices.push({ label: "Not listed", value: whole - sum, muted: true });
+    const round = svg("svg", { viewBox: "-52 -52 104 104", role: "img", "aria-label": label });
+    const key = el("ul");
+    const at = (turn) => {
+      const angle = (turn - 0.25) * 2 * Math.PI;
+      return `${(50 * Math.cos(angle)).toFixed(3)} ${(50 * Math.sin(angle)).toFixed(3)}`;
+    };
+    let from = 0;
+    slices.forEach((slice, n) => {
+      const share = slice.value / whole;
+      const kind = slice.muted ? "slice muted" : `slice s${n + 1}`;
+      const percent = `${(share * 100).toFixed(share < 0.0995 ? 1 : 0)}%`;
+      const said = unit === "pct" ? written(Math.round(slice.value * 100) / 100, unit) : written(slice.value, unit);
+      if (share > 0) {
+        const path =
+          share > 0.9999
+            ? svg("circle", { r: 50, class: kind })
+            : svg("path", {
+                d: `M0 0L${at(from)}A50 50 0 ${share > 0.5 ? 1 : 0} 1 ${at(from + share)}Z`,
+                class: kind,
+              });
+        const tip = svg("title", {});
+        tip.textContent = `${slice.label}: ${said}${unit === "pct" ? "" : ` (${percent})`}`;
+        path.append(tip);
+        round.append(path);
+      }
+      from += share;
+      const row = el("li");
+      row.append(el("span", `${kind} dot`), el("span", "name", slice.label), el("span", "value", said));
+      if (unit !== "pct") row.append(el("span", "faint", percent));
+      key.append(row);
+    });
+    const node = el("div", "pie");
+    node.append(round, key);
+    return node;
+  }
+
+  // One measure, so one color; the longest bar is the largest number.
+  function bars({ points, unit }) {
+    const node = el("ul", "meters");
+    const top = Math.max(unit === "pct" ? 100 : 0, ...points.map((point) => point.value));
+    for (const point of points) {
+      const row = el("li");
+      const track = el("span", "track");
+      const fill = el("span", "fill");
+      fill.style.width = `${top ? (point.value / top) * 100 : 0}%`;
+      track.append(fill);
+      row.append(el("span", "name", point.label), el("span", "value", written(point.value, unit)), track);
+      node.append(row);
+    }
+    return node;
+  }
 
   // A line over time. One series, so no legend: its label names it, the
   // ends are labeled, and the pointer or the arrow keys read any point.

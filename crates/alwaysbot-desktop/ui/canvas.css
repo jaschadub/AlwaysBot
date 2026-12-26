@@ -46,6 +46,14 @@
   --tok-keyword: #8a2ba3;
   --tok-type: #1c5c9e;
   --tok-func: #0f6577;
+  --slice-1: #257de0;
+  --slice-2: #f47230;
+  --slice-3: #00b894;
+  --slice-4: #f2a600;
+  --slice-5: #ee7fac;
+  --slice-6: #008a17;
+  --slice-7: #6a4ce2;
+  --slice-8: #ec4647;
   --letters: "Inter", "Cantarell", "Ubuntu", system-ui, sans-serif;
   --round: 12px;
   color-scheme: light;
@@ -67,6 +75,14 @@
   --tok-keyword: #d6a6f5;
   --tok-type: #8fc6ff;
   --tok-func: #7fd8e3;
+  --slice-1: #338ced;
+  --slice-2: #e76624;
+  --slice-3: #00a888;
+  --slice-4: #d28e05;
+  --slice-5: #e24d8b;
+  --slice-6: #0aac23;
+  --slice-7: #9887ef;
+  --slice-8: #eb6263;
   color-scheme: dark;
 }
 
@@ -580,6 +596,17 @@ button[aria-pressed="true"] {
 .sheet[data-charts="mono"] {
   --mark: var(--faint);
 }
+[data-charts="mono"] .sheet:not([data-charts]) .pie,
+.sheet[data-charts="mono"] .pie {
+  --slice-1: color-mix(in srgb, var(--ink) 85%, var(--paper));
+  --slice-2: color-mix(in srgb, var(--ink) 45%, var(--paper));
+  --slice-3: color-mix(in srgb, var(--ink) 70%, var(--paper));
+  --slice-4: color-mix(in srgb, var(--ink) 32%, var(--paper));
+  --slice-5: color-mix(in srgb, var(--ink) 60%, var(--paper));
+  --slice-6: color-mix(in srgb, var(--ink) 25%, var(--paper));
+  --slice-7: color-mix(in srgb, var(--ink) 52%, var(--paper));
+  --slice-8: color-mix(in srgb, var(--ink) 38%, var(--paper));
+}
 .meters {
   display: grid;
   gap: 10px;
@@ -609,6 +636,78 @@ button[aria-pressed="true"] {
   border-radius: 4px;
   background: var(--mark);
   transition: width 500ms ease;
+}
+.pie {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 20px;
+}
+.pie svg {
+  flex: 1 1 130px;
+  max-width: 190px;
+  min-width: 110px;
+}
+.pie ul {
+  flex: 2 1 150px;
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pie li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.pie li .name {
+  flex: 1;
+}
+.pie li .value {
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.pie .slice {
+  fill: var(--slice);
+  stroke: var(--paper);
+  stroke-width: 1.6;
+}
+.pie .dot {
+  flex: none;
+  align-self: center;
+  width: 0.75em;
+  height: 0.75em;
+  border-radius: 3px;
+  background: var(--slice);
+}
+/* Neighbors stay apart for color-blind eyes too, on light and on dark. */
+.pie .s1 {
+  --slice: var(--slice-1);
+}
+.pie .s2 {
+  --slice: var(--slice-2);
+}
+.pie .s3 {
+  --slice: var(--slice-3);
+}
+.pie .s4 {
+  --slice: var(--slice-4);
+}
+.pie .s5 {
+  --slice: var(--slice-5);
+}
+.pie .s6 {
+  --slice: var(--slice-6);
+}
+.pie .s7 {
+  --slice: var(--slice-7);
+}
+.pie .s8 {
+  --slice: var(--slice-8);
+}
+.pie .muted {
+  --slice: color-mix(in srgb, var(--faint) 45%, var(--paper));
 }
 .trend p {
   margin: 0;

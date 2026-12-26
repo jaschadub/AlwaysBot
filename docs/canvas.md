@@ -23,6 +23,7 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | Say or type | What comes up |
 |---|---|
 | "compare three tents for rainy weather on the canvas" | The answer, written by your brain, as a sheet |
+| "pie chart of the votes", "show that as a bar chart" | A chart, drawn from the numbers in your brain's answer |
 | "put that on the canvas" | The bot's last answer |
 | "show my day on the canvas" | Today's and tomorrow's calendar |
 | "put this computer on the canvas" | How busy the processor and memory are, live |
@@ -36,14 +37,18 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 
 Type these in the box at the bottom of the canvas, or pick one with **▾**
 beside it. There you can leave out "on the canvas" for all but the first. By
-voice and in the bot's chat, only a message that names the canvas counts.
+voice and in the bot's chat, only a message that names the canvas counts, or
+one that asks for a chart while the canvas is open.
 
 Anything else you type in the box is a message for the bot: its chat opens
 with your words in it, and nothing is sent until you send it.
 
 Any brain works. It writes Markdown as always, and AlwaysBot turns tables,
 `- [ ]` lines, "Name: 42%" lines and values over time into parts you can
-use. What it does not recognize stays the text it was.
+use. What it does not recognize stays the text it was. Under a title or a
+heading with "pie chart" or "bar chart" in it, names with numbers are drawn as
+that chart, also from `alwaysbot canvas put`. A pie of shares that do not add
+up to 100% shows what is missing as "Not listed".
 
 ## Live sheets
 

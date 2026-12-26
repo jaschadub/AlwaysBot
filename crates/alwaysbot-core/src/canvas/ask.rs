@@ -1,12 +1,15 @@
 //! What the user wants of the canvas, from their words. Read on this
 //! computer. In the chat and by voice only a message that names the canvas
-//! counts, so no ordinary message is taken for one; in the canvas's own
+//! counts, or one that asks for a chart while the canvas is open, so no
+//! ordinary message is taken for one; in the canvas's own
 //! box for adding sheets the short forms do too.
 
+use super::chart;
 use super::cut;
 use super::facts::Topic;
 use super::feeds::{self, Feed};
 use super::look::{self, Said, Wish};
+use super::surface::Shape;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
@@ -88,6 +91,8 @@ impl Ask {
 pub struct Place {
     /// In the canvas's own box for adding sheets.
     pub on_canvas: bool,
+    /// The canvas is in sight, so a chart is meant for it.
+    pub open: bool,
     /// A look is waiting to be kept.
     pub trying: bool,
 }
@@ -120,7 +125,7 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
         }
     }
     if !named && !place.on_canvas {
-        return None;
+        return (place.open && chart::wanted(text)).then(|| write(text));
     }
     let polite = strip_start(
         &clean,
@@ -149,13 +154,44 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     }
     // Only a request that says where: "is the canvas nice" is for the
     // bot's chat, as is anything else typed in the canvas's box.
-    end?;
+    if end.is_none() && !(place.on_canvas && chart::wanted(text)) {
+        return None;
+    }
     let request = without_end(text);
-    let words = request.split_whitespace().count();
-    (words >= 2).then(|| Ask::Write {
-        title: title_of(&request),
-        request,
-    })
+    (request.split_whitespace().count() >= 2).then(|| write(&request))
+}
+
+/// Has the brain write what was asked onto a sheet. For a chart it is told
+/// what the numbers have to look like.
+fn write(request: &str) -> Ask {
+    let mut title = title_of(request);
+    if !chart::wanted(request) {
+        return Ask::Write {
+            title,
+            request: request.to_string(),
+        };
+    }
+    // The title says which chart it is, so that it is drawn as one.
+    if let Some(shape) = chart::named(request).filter(|shape| chart::named(&title) != Some(*shape))
+    {
+        let kind = match shape {
+            Shape::Pie => "Pie chart",
+            Shape::Bars => "Bar chart",
+        };
+        // "make it a pie chart" is about the answer before.
+        let bare = ["It ", "That ", "This "]
+            .iter()
+            .any(|w| title.starts_with(w));
+        title = if bare {
+            kind.to_string()
+        } else {
+            cut(&format!("{kind}: {title}"), 60)
+        };
+    }
+    Ask::Write {
+        title,
+        request: format!("{request}\n\n{}", chart::HINT),
+    }
 }
 
 /// The request without its "on the canvas", as the user wrote it.
@@ -545,6 +581,7 @@ mod tests {
 
     fn bar(text: &str) -> Option<Ask> {
         let place = Place {
+            open: true,
             on_canvas: true,
             trying: false,
         };
@@ -613,6 +650,29 @@ mod tests {
     }
 
     #[test]
+    fn a_chart_goes_on_the_canvas_that_is_open() {
+        let text = "pie graph showing the two candidates for LA mayor vote tallies from 2026";
+        assert_eq!(chat(text), None);
+        let open = Place {
+            open: true,
+            ..Place::default()
+        };
+        for asked in [understand(text, open), bar(text)] {
+            let Some(Ask::Write { title, request }) = asked else {
+                panic!("{asked:?}");
+            };
+            assert_eq!(chart::named(&title), Some(Shape::Pie), "{title}");
+            assert!(request.starts_with(text) && request.ends_with(chart::HINT));
+        }
+        let Some(Ask::Write { title, .. }) = understand("show that as a pie chart", open) else {
+            panic!();
+        };
+        assert_eq!(chart::named(&title), Some(Shape::Pie), "{title}");
+        assert_eq!(understand("what is a pie chart?", open), None);
+        assert_eq!(understand("how are you", open), None);
+    }
+
+    #[test]
     fn ordinary_messages_are_left_alone() {
         for text in [
             "what is a canvas tent made of?",
@@ -635,6 +695,7 @@ mod tests {
         assert!(matches!(bar("bigger text"), Some(Ask::Look(_))));
         assert_eq!(bar("hide the warnings"), Some(Ask::MustStay));
         let trying = Place {
+            open: false,
             on_canvas: false,
             trying: true,
         };

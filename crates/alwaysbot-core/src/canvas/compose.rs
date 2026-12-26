@@ -8,6 +8,7 @@
 //! in: parts already complete keep their names.
 
 use super::board::Edits;
+use super::chart;
 use super::cut;
 use super::surface::{
     Check, Meter, Point, Row, Slot, Surface, Tone, Unit, MAX_CELL, MAX_CHECK, MAX_CHECKS,
@@ -20,11 +21,14 @@ use super::surface::{
 pub const PROMPT_NOTE: &str = "The user has the canvas open: what follows a [sheet: ...] tag \
     becomes a sheet they can work with. There, use a Markdown table for things to compare, \
     \"- [ ] step\" lines for things to do, \"- Name: 42%\" lines for shares, and \"- Name: \
-    value\" lines for facts. Never make up numbers to fill one.";
+    value\" lines for facts. Under a \"## Pie chart of ...\" or \"## Bar chart of ...\" \
+    heading such lines are drawn as that chart. Never make up numbers to fill one.";
 
 /// Parts past this many are left as text, so that the parts and what is
 /// left of the longest answer fit on one sheet.
-const MOST_PARTS: usize = 26;
+const MOST_PARTS: usize = 22;
+/// Charts can come on top of the numbers they are drawn from.
+const MOST_CHARTS: usize = 4;
 
 /// A sheet named `id` from an answer in Markdown.
 pub fn sheet(id: &str, title: &str, markdown: &str) -> Surface {
@@ -39,11 +43,29 @@ pub fn sheet(id: &str, title: &str, markdown: &str) -> Surface {
         };
         items.push((id, cut(label.trim(), MAX_LABEL), slot));
     };
+    // A sheet called "Pie chart of ..." gets its first numbers drawn as one.
+    let asked = chart::named(title);
+    let mut charted = 0;
     let blocks = blocks(markdown);
     let (kept, rest) = blocks.split_at(blocks.len().min(MOST_PARTS));
     for block in kept {
         match &block.slot {
-            Some(slot) => add(&block.label, slot.clone()),
+            Some(slot) => {
+                let shape = chart::named(&block.label).or(asked.filter(|_| charted == 0));
+                let drawn = shape
+                    .filter(|_| charted < MOST_CHARTS)
+                    .and_then(|shape| chart::drawn(slot, shape));
+                charted += usize::from(drawn.is_some());
+                let whole = drawn.as_ref().is_some_and(|(_, whole)| *whole);
+                let mut label = block.label.as_str();
+                if let Some((chart, _)) = drawn {
+                    add(label, chart);
+                    label = "The numbers";
+                }
+                if !whole {
+                    add(label, slot.clone());
+                }
+            }
             None => {
                 for text in pieces(&block.text) {
                     add(&block.label, Slot::Text { text });
@@ -527,7 +549,7 @@ fn metric(lines: &[&str]) -> Option<(Slot, usize)> {
 
 /// A number with a unit the canvas can draw. "€40", "3 of 5" and "about
 /// 7" are not.
-fn number(text: &str) -> Option<(f64, Unit)> {
+pub(super) fn number(text: &str) -> Option<(f64, Unit)> {
     let text = text.trim();
     let (sign, text) = match text.strip_prefix('-').or_else(|| text.strip_prefix('−')) {
         Some(rest) => (-1.0, rest),
@@ -730,6 +752,11 @@ pub fn markdown(surface: &Surface, edits: &Edits) -> String {
                 items
                     .iter()
                     .map(|m| format!("- {}: {}", m.label, written(m.percent, Unit::Pct))),
+            ),
+            Slot::Chart { unit, points, .. } => lines.extend(
+                points
+                    .iter()
+                    .map(|p| format!("- {}: {}", p.label, written(p.value, *unit))),
             ),
             Slot::Trend { unit, points } => {
                 lines.push(format!("| When | {} |\n|---|---|", cell(label)));

@@ -22,6 +22,7 @@
 pub mod agents;
 pub mod ask;
 pub mod board;
+pub mod chart;
 pub mod compose;
 pub mod facts;
 pub mod feeds;

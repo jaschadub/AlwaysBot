@@ -39,6 +39,8 @@ pub const MAX_LABEL: usize = 96;
 pub const MAX_ROWS: usize = 32;
 pub const MAX_POINTS: usize = 180;
 pub const MAX_METERS: usize = 24;
+/// The most entries of a pie or of bars.
+pub const MAX_SLICES: usize = 24;
 pub const MAX_COLUMNS: usize = 10;
 pub const MAX_TABLE_ROWS: usize = 100;
 pub const MAX_COLUMN: usize = 48;
@@ -159,6 +161,11 @@ pub enum Part {
         label: String,
         data: Binding,
     },
+    Chart {
+        id: String,
+        label: String,
+        data: Binding,
+    },
     Table {
         id: String,
         label: String,
@@ -211,6 +218,7 @@ impl Part {
             | Part::Rows { id, .. }
             | Part::Trend { id, .. }
             | Part::Meters { id, .. }
+            | Part::Chart { id, .. }
             | Part::Table { id, .. }
             | Part::Checklist { id, .. }
             | Part::Notes { id, .. }
@@ -233,6 +241,7 @@ impl Part {
             Part::Rows { .. } => "Rows",
             Part::Trend { .. } => "Trend",
             Part::Meters { .. } => "Meters",
+            Part::Chart { .. } => "Chart",
             Part::Table { .. } => "Table",
             Part::Checklist { .. } => "Checklist",
             Part::Notes { .. } => "Notes",
@@ -261,6 +270,7 @@ impl Part {
             | Part::Rows { label, data, .. }
             | Part::Trend { label, data, .. }
             | Part::Meters { label, data, .. }
+            | Part::Chart { label, data, .. }
             | Part::Table { label, data, .. }
             | Part::Checklist { label, data, .. }
             | Part::Notes { label, data, .. }
@@ -282,6 +292,14 @@ pub enum Unit {
     Ms,
     Gib,
     Seconds,
+}
+
+/// How a chart is drawn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shape {
+    Pie,
+    Bars,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -367,6 +385,11 @@ pub enum Slot {
     Meters {
         items: Vec<Meter>,
     },
+    Chart {
+        shape: Shape,
+        unit: Unit,
+        points: Vec<Point>,
+    },
     Table {
         columns: Vec<String>,
         rows: Vec<Vec<String>>,
@@ -400,6 +423,7 @@ impl Slot {
             Slot::Rows { .. } => "Rows",
             Slot::Trend { .. } => "Trend",
             Slot::Meters { .. } => "Meters",
+            Slot::Chart { .. } => "Chart",
             Slot::Table { .. } => "Table",
             Slot::Checklist { .. } => "Checklist",
             Slot::Notes { .. } => "Notes",
@@ -421,6 +445,7 @@ impl Slot {
             Slot::Rows { .. } => Part::Rows { id, label, data },
             Slot::Trend { .. } => Part::Trend { id, label, data },
             Slot::Meters { .. } => Part::Meters { id, label, data },
+            Slot::Chart { .. } => Part::Chart { id, label, data },
             Slot::Table { .. } => Part::Table { id, label, data },
             Slot::Checklist { .. } => Part::Checklist { id, label, data },
             Slot::Notes { .. } => Part::Notes { id, label, data },
@@ -465,6 +490,17 @@ impl Slot {
                     } else {
                         refuse("invalid_schema", at, "a percentage is not from 0 to 100")
                     }
+                })
+            }
+            Slot::Chart { points, .. } => {
+                count(points.len(), 1, MAX_SLICES, at)?;
+                points.iter().try_for_each(|point| {
+                    length(&point.label, 1, MAX_ROW_LABEL, at)?;
+                    value(point.value)?;
+                    if point.value < 0.0 {
+                        return refuse("invalid_schema", at, "a chart has no negative numbers");
+                    }
+                    Ok(())
                 })
             }
             Slot::Table { columns, rows } => {
