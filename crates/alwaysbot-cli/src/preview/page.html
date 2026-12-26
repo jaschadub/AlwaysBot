@@ -162,6 +162,11 @@
           byId(id).addEventListener("change", draw);
         }
         draw();
+        // A still shows the pet at rest, with no blink or twitch by chance.
+        if (!query.has("at")) {
+          window.AlwaysBotCharacter.live(pet, ["breath", "ear", "tail"]);
+          window.AlwaysBotCharacter.live(face, ["blink", "breath"]);
+        }
         if (query.has("at")) {
           const at = Number(query.get("at"));
           requestAnimationFrame(() => {

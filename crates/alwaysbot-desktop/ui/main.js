@@ -31,6 +31,7 @@
       whole,
     );
   }
+  window.AlwaysBotCharacter.live(face, ["blink", "breath"]);
   const log = document.getElementById("log");
   const logView = window.AlwaysBotFollow.follow(log);
   const form = document.getElementById("form");

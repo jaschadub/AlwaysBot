@@ -93,7 +93,11 @@ body {
     width 0.18s ease,
     border-radius 0.18s ease,
     background 0.3s ease;
-  animation: blink 4.3s infinite;
+}
+/* One blink, when character.js (`live`) says so. An endless blink animation keeps the
+   window drawing 60 times a second for an eye that is open nearly always. */
+[data-blink] .eye {
+  animation: blink 0.28s;
 }
 
 .mouth {
@@ -123,11 +127,10 @@ body {
 
 @keyframes blink {
   0%,
-  94%,
   100% {
     transform: scaleY(1);
   }
-  97% {
+  50% {
     transform: scaleY(0.08);
   }
 }
@@ -257,7 +260,10 @@ body {
   border-radius: 0 0 10px 10px;
 }
 .mood-asleep .face-extra {
-  animation: snore 2.4s ease-in-out infinite;
+  opacity: 0;
+}
+[data-breath].mood-asleep .face-extra {
+  animation: snore 2.4s ease-in-out;
 }
 
 .mood-listening .eye {

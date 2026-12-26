@@ -52,6 +52,13 @@
   const dndButton = document.getElementById("dnd");
   const grip = document.getElementById("grip");
 
+  // Blinks, twitches and breaths while it rests.
+  for (const [body, itsFace] of [[pet, face], [visitor, visitorFace]]) {
+    const unseen = () => body.hidden;
+    window.AlwaysBotCharacter.live(body, ["breath", "ear", "tail"], unseen);
+    window.AlwaysBotCharacter.live(itsFace, ["blink", "breath"], unseen);
+  }
+
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
   // Enough lines to fill a chat made as tall as the screen.
   const KEEP_LINES = 100;

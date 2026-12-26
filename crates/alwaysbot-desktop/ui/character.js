@@ -468,6 +468,42 @@
     return AWAKE_ACTS.has(act) && DROWSY.has(mood) ? "neutral" : mood;
   }
 
+  // ---- Small signs of life for a bot at rest: a blink, a twitch of the
+  // ears, a sway of the tail, a breath with its drifting Zz. Each plays
+  // once and then nothing moves until the next, so in between the window
+  // has nothing to draw. As endless CSS animations they kept the page
+  // drawing 60 times a second all day, even while the eyes were simply
+  // open. A beat is an attribute (`data-blink`) set for as long as its
+  // animation lasts; the style sheets say what it looks like, and whether
+  // it shows at all in a mood or an act.
+  //
+  // How long each lasts, and the shortest and longest rest before the
+  // next, in milliseconds.
+  const BEATS = {
+    blink: { lasts: 300, rest: [2800, 5600] },
+    breath: { lasts: 3100, rest: [2500, 4500] },
+    ear: { lasts: 700, rest: [6000, 16000] },
+    tail: { lasts: 3300, rest: [7000, 18000] },
+  };
+
+  // Keeps `element` going with the named beats, except while `unseen`.
+  function live(element, names, unseen = () => false) {
+    for (const name of names) {
+      const { lasts, rest } = BEATS[name];
+      const key = `data-${name}`;
+      const later = () => setTimeout(play, rest[0] + Math.random() * (rest[1] - rest[0]));
+      const play = () => {
+        if (document.hidden || unseen()) return later();
+        element.setAttribute(key, "");
+        setTimeout(() => {
+          element.removeAttribute(key);
+          later();
+        }, lasts);
+      };
+      later();
+    }
+  }
+
   // What the bot is doing, as far as the body shows it: speaking while the
   // mouth moves, listening, or working on an answer (thinking, tools).
   // Null otherwise.
@@ -777,5 +813,5 @@
     return animatePoses(pet, look.poses, 1, timing, "state");
   }
 
-  window.AlwaysBotCharacter = { build, moodFor, play, sleepScene, stop, stateFor, showState, wear };
+  window.AlwaysBotCharacter = { build, live, moodFor, play, sleepScene, stop, stateFor, showState, wear };
 })();
