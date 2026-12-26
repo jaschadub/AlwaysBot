@@ -370,6 +370,10 @@ pub enum Update {
     PetMode,
     /// Open the settings window, as `/settings` asked.
     Settings,
+    /// `/name` gave the bot this name and saved it.
+    Renamed(String),
+    /// Quit AlwaysBot, as `/quit` asked.
+    Quit,
     /// `/character` chose this character and saved it: show it.
     Character(String),
     /// The engine has saved what it had to and is gone.
@@ -416,6 +420,14 @@ struct Asking {
 
 type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioError>>;
 
+/// How old the bot's last reply may be to count as what a follow-up
+/// answers.
+const LAST_REPLY_MINUTES: i64 = 10;
+
+/// How long the follow-up window stays shut after the user said the bot
+/// answered talk that was not for it.
+const FOLLOW_UP_PAUSE: Duration = Duration::from_secs(15 * 60);
+
 /// How long a loaded model is taken to stay loaded: Ollama unloads one
 /// after five idle minutes unless told otherwise.
 const CHECKER_WARM_AGAIN: Duration = Duration::from_secs(4 * 60);
@@ -444,11 +456,14 @@ impl FollowUpCheck {
         memory: &Memory,
         before: Option<&str>,
     ) -> Self {
+        // Only a reply from just now: one from yesterday is no reason to
+        // take what is said in the room for a follow-up.
+        let since = chrono::Utc::now() - chrono::Duration::minutes(LAST_REPLY_MINUTES);
         let last_reply = memory.recent_turns(1).ok().and_then(|turns| {
             turns
                 .into_iter()
                 .rev()
-                .find(|turn| turn.role == alwaysbot_core::memory::Role::Bot)
+                .find(|turn| turn.role == alwaysbot_core::memory::Role::Bot && turn.at >= since)
                 .map(|turn| turn.text)
         });
         Self {
@@ -2159,7 +2174,7 @@ pub async fn run(
     let follow_up_checker = config
         .voice
         .check_follow_up
-        .then(|| alwaysbot_brain::addressed::Checker::for_config(&config.brain))
+        .then(|| alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont()))
         .flatten();
     let mut checker_warmed: Option<std::time::Instant> = None;
     let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
@@ -2284,7 +2299,19 @@ pub async fn run(
     // Music paused while the user talks to the bot.
     let mut music_hush = MusicHush::default();
 
+    // `/brain` or `/name` changed the settings: start again with them once
+    // the answer was said.
+    let mut start_over = false;
+
     loop {
+        if start_over
+            && turn.is_none()
+            && hearing.is_none()
+            && !voice.as_ref().is_some_and(|link| link.view().speaking)
+        {
+            ended = Ended::Reload;
+            break;
+        }
         if voice_back && turn.is_none() && hearing.is_none() {
             // The speech models take a while to load: say so instead of
             // still showing "text only" until they are in.
@@ -2886,7 +2913,7 @@ pub async fn run(
                                 said_so_far.as_deref(),
                             )
                         });
-                        if link.asked() {
+                        {
                             // Load the model while the reply is worked out
                             // and said, so the follow-up check is quick.
                             if let Some(checker) = follow_up_checker.as_ref() {
@@ -3016,6 +3043,18 @@ pub async fn run(
                         let text = text.trim().to_string();
                         // Said in the second language: the brain hears so.
                         let heard_in = link.heard_language();
+                        if holding.is_none() && alwaysbot_core::addressed::told_off(&text) {
+                            // It answered talk with someone else: a word of
+                            // sorry, and only its name for a while.
+                            home_talk = Default::default();
+                            link.pause_follow_up(FOLLOW_UP_PAUSE);
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let sorry = ReplyEvent::Sentence(
+                                "Sorry, I'll wait for my name.".to_string(),
+                            );
+                            local_reply(&name, &mut presence, &mut voice, &[sorry], &mut emit);
+                            continue;
+                        }
                         // A yes or no to a question about the house comes
                         // before anything else it could mean.
                         if holding.is_none()
@@ -3200,6 +3239,26 @@ pub async fn run(
                     Some(Command::Send("/private".to_string()))
                 } else {
                     command
+                };
+                // `/stop` is the Stop button, whatever the bot is doing.
+                let command = match command {
+                    Some(Command::Send(text))
+                        if commands::parse(&text) == Some(commands::Command::Stop) =>
+                    {
+                        emit(Update::Chat(ChatEvent::You { text }));
+                        let busy = turn.is_some()
+                            || asking.is_some()
+                            || holding.is_some()
+                            || peeks.pending.is_some()
+                            || voice.as_ref().is_some_and(|link| link.view().speaking);
+                        if !busy {
+                            emit(Update::Chat(ChatEvent::Note {
+                                text: "there is nothing to stop".to_string(),
+                            }));
+                        }
+                        Some(Command::Cancel)
+                    }
+                    command => command,
                 };
                 if !matches!(
                     command,
@@ -3734,6 +3793,31 @@ pub async fn run(
                                 Update::Settings
                             });
                             emit(Update::Chat(ChatEvent::Done));
+                            continue;
+                        }
+                        Some(commands::Command::Quit) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            emit(Update::Quit);
+                            emit(Update::Chat(ChatEvent::Done));
+                            continue;
+                        }
+                        Some(asked @ (commands::Command::Brain(_) | commands::Command::Name(_))) => {
+                            emit(Update::Chat(ChatEvent::You { text: text.clone() }));
+                            let Some(mut change) = alwaysbot_core::switching::change(paths, asked)
+                            else {
+                                continue;
+                            };
+                            if change.changed && matches!(asked, commands::Command::Name(_)) {
+                                // The start with the new name says what wakes
+                                // it (`voicehint::renamed`).
+                                change.events.retain(|e| !matches!(e, ReplyEvent::Shown(_)));
+                                if let Ok(fresh) = Config::load(&paths.config()) {
+                                    emit(Update::Renamed(fresh.bot.name));
+                                }
+                            }
+                            presence.asked();
+                            local_reply(&name, &mut presence, &mut voice, &change.events, &mut emit);
+                            start_over |= change.changed;
                             continue;
                         }
                         Some(commands::Command::Character(wanted)) => {
@@ -4736,6 +4820,74 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn brain_and_name_are_saved_and_the_engine_starts_over() {
+        let bench = bench();
+        bench.config.save(&bench.paths.config()).unwrap();
+        for (text, changes) in [("/brain", false), ("/name Nova", true)] {
+            let updates = play(&bench, &Scripted(&[]), |send| async move {
+                send.send(Command::Send(text.to_string())).unwrap();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                let _ = send.send(Command::Quit);
+            })
+            .await;
+            let reloaded = updates
+                .iter()
+                .any(|u| matches!(u, Update::Chat(ChatEvent::Note { text }) if text == "reload"));
+            assert_eq!(reloaded, changes, "{text}");
+            assert_eq!(
+                updates.contains(&Update::Renamed("Nova".to_string())),
+                changes
+            );
+        }
+        let saved = Config::load(&bench.paths.config()).unwrap();
+        assert_eq!(saved.bot.name, "Nova");
+    }
+
+    #[tokio::test]
+    async fn stop_cuts_a_reply_off_and_quit_asks_the_app() {
+        let bench = bench();
+        let updates = play(&bench, &Never, |send| async move {
+            send.send(Command::Send("/stop".to_string())).unwrap();
+            send.send(Command::Send("a long story".to_string()))
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Send("/stop".to_string())).unwrap();
+            send.send(Command::Send("/quit".to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let notes: Vec<&str> = updates
+            .iter()
+            .filter_map(|u| match u {
+                Update::Chat(ChatEvent::Note { text }) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notes, ["there is nothing to stop", "stopped"]);
+        assert!(updates.contains(&Update::Quit));
+        assert!(bench.memory.recent_turns(5).unwrap().is_empty());
+    }
+
+    /// A brain that never answers.
+    struct Never;
+
+    #[async_trait::async_trait]
+    impl Brain for Never {
+        fn name(&self) -> &str {
+            "never"
+        }
+
+        async fn reply(
+            &self,
+            _request: &alwaysbot_brain::BrainRequest,
+            _sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
     async fn the_clipboard_is_left_alone_on_a_typed_no() {
         let bench = bench();
         let brain = Scripted(&["[sad] The brain should not be asked. "]);
@@ -5690,6 +5842,21 @@ mod tests {
     }
 
     async fn ask_then_say_waiting(then: &'static str, check: bool, wait: Duration) -> Vec<String> {
+        ask_then_say_events(then, check, wait)
+            .await
+            .into_iter()
+            .filter_map(|event| match event {
+                ChatEvent::You { text } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn ask_then_say_events(
+        then: &'static str,
+        check: bool,
+        wait: Duration,
+    ) -> Vec<ChatEvent> {
         let mut bench = bench();
         bench.config.voice.silence_seconds = 0.2;
         bench.config.voice.check_follow_up = check;
@@ -5729,12 +5896,27 @@ mod tests {
         })
         .await;
         chat(&updates)
-            .into_iter()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn being_told_it_was_not_meant_gets_a_word_of_sorry_not_an_argument() {
+        let chat =
+            ask_then_say_events("I was not talking to you", true, Duration::from_millis(800)).await;
+        let said: Vec<&str> = chat
+            .iter()
             .filter_map(|event| match event {
-                ChatEvent::You { text } => Some(text),
+                ChatEvent::Bot { text } => Some(text.as_str()),
                 _ => None,
             })
-            .collect()
+            .collect();
+        assert_eq!(
+            said,
+            [
+                "Sunny tomorrow in Lisbon, about 18 degrees.",
+                "Sorry, I'll wait for my name."
+            ],
+            "{chat:?}"
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]

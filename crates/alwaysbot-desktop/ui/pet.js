@@ -2003,6 +2003,11 @@
     // While a question waits, what is typed is the answer.
     const answering = questions.size > 0 && input.value.trim() !== "";
     const text = input.value.trim();
+    if (busy && window.isStopCommand(text)) {
+      input.value = "";
+      call("send", { text });
+      return;
+    }
     if (busy && !answering) {
       // Enter with a message typed keeps it for when the reply is in; the
       // Stop button, Esc and Enter in an empty box stop the reply.

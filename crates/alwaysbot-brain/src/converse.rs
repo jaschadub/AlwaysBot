@@ -4,16 +4,19 @@
 use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::clock;
 use alwaysbot_core::commands::{self, Command};
-use alwaysbot_core::config::Config;
+use alwaysbot_core::config::{BrainConfig, BrainKind, Config};
 use alwaysbot_core::eggs::{day_notes, local_reply, EggContext};
+use alwaysbot_core::endpoints::DirectTarget;
 use alwaysbot_core::forgetting::{self, Target};
 use alwaysbot_core::hours::{self, Hours};
 use alwaysbot_core::journal::{self, Kind, Recall};
+use alwaysbot_core::languages;
 use alwaysbot_core::lookup;
-use alwaysbot_core::memory::{Memory, MemoryError, Role, Turn};
+use alwaysbot_core::memory::{Asked, Memory, MemoryError, Role, Turn};
 use alwaysbot_core::notes;
 use alwaysbot_core::prompt::{system_prompt, turn_context};
 use alwaysbot_core::reply::{stored_text, ReplyEvent, ReplyParser};
+use alwaysbot_core::told;
 use chrono::{DateTime, Local, Timelike};
 use tokio::sync::mpsc::unbounded_channel;
 
@@ -33,6 +36,10 @@ pub struct TurnOutcome {
     /// answered by itself (a chat command, the time or an easter egg).
     pub origin: Option<Origin>,
 }
+
+/// The longest fact `/remember` keeps: every request carries facts, so a
+/// whole page belongs in a note.
+const LONGEST_FACT: usize = 500;
 
 /// Told to a brain that gets only the question.
 pub(crate) const QUESTION_ONLY_NOTE: &str =
@@ -169,8 +176,43 @@ pub async fn take_turn_full(
         }
     };
 
-    let command =
+    let mut command =
         commands::parse(user_text).or_else(|| commands::asked_for(user_text, &config.bot.name));
+    // `/retry` and `/search` are questions for the brain after all: the
+    // last message once more, and the words asking for the web.
+    let mut again: Option<Asked> = None;
+    let mut cannot_search = None;
+    match &command {
+        Some(Command::Retry) => again = memory.asked(),
+        Some(Command::Search(Some(what))) => match no_web(&config.brain) {
+            Some(why) => cannot_search = Some(why),
+            None => {
+                again = Some(Asked {
+                    text: format!("Search the web for {}", what.trim()),
+                    answered: false,
+                })
+            }
+        },
+        _ => {}
+    }
+    let retrying = again.is_some() && command == Some(Command::Retry);
+    let (user_text, stored_as) = match &again {
+        Some(asked) => {
+            command = None;
+            (asked.text.as_str(), asked.text.as_str())
+        }
+        None => (user_text, stored_as),
+    };
+    // The exchange the new answer replaces, if there was an answer.
+    let replaces = retrying && again.as_ref().is_some_and(|asked| asked.answered);
+    if retrying {
+        let event = ReplyEvent::Note(format!(
+            "trying again: {}",
+            alwaysbot_core::card::plain(user_text, 60)
+        ));
+        on_event(&event);
+        events.push(event);
+    }
     if let Some(command) = command {
         let cleared = match command {
             Command::Activity => memory.folder().map_or(0, |folder| {
@@ -199,7 +241,47 @@ pub async fn take_turn_full(
             _ => 0,
         };
         let mut note = None;
+        // Lines under the answer: shown, never said.
+        let mut under: Vec<ReplyEvent> = Vec::new();
         let reply = match &command {
+            Command::Brain(_) | Command::Name(_) => {
+                match alwaysbot_core::paths::Paths::discover() {
+                    Ok(paths) => {
+                        let change = alwaysbot_core::switching::change(&paths, &command);
+                        under = change.map(|change| change.events).unwrap_or_default();
+                        String::new()
+                    }
+                    Err(e) => format!("[sad] I couldn't find AlwaysBot's folder: {e}."),
+                }
+            }
+            Command::Doctor => match crate::checkup::run(config.voice.text_only).await {
+                Ok(checkup) => {
+                    under = checkup.lines.into_iter().map(ReplyEvent::Shown).collect();
+                    checkup.said
+                }
+                Err(why) => format!("[sad] {why}"),
+            },
+            Command::Copy => match last_answer(memory)? {
+                Some(answer) => match crate::copy::to_clipboard(&answer).await {
+                    Ok(()) => "[happy] Copied.".to_string(),
+                    Err(why) => format!("[sad] I couldn't copy that. {why}"),
+                },
+                None => commands::reply(&command, 0),
+            },
+            Command::Search(_) if cannot_search.is_some() => {
+                cannot_search.unwrap_or_default().to_string()
+            }
+            Command::Remember(Some(fact)) if !fact.trim().is_empty() => {
+                let (line, kept) = remember(memory, config, fact, eggs.today)?;
+                under.extend(kept.map(ReplyEvent::Remember));
+                line.to_string()
+            }
+            Command::Version => {
+                under.push(ReplyEvent::Shown(
+                    alwaysbot_core::build_info::ID.to_string(),
+                ));
+                commands::reply(&command, 0)
+            }
             Command::Move(name) => commands::move_reply(
                 name.as_deref(),
                 &config.bot.moves,
@@ -238,7 +320,8 @@ pub async fn take_turn_full(
             },
             _ => commands::reply(&command, cleared),
         };
-        for event in parser.push(&reply).into_iter().chain(parser.finish()) {
+        let said = parser.push(&reply).into_iter().chain(parser.finish());
+        for event in said.chain(under) {
             on_event(&event);
             events.push(event);
         }
@@ -274,6 +357,18 @@ pub async fn take_turn_full(
         && user_text == stored_as
         && extras.images.is_empty()
         && sheet.is_none();
+    // What `/retry` can send again: the user's words, also when a line
+    // asking for the answer in another language followed them, but not a
+    // file or a picture handed over with them.
+    let repeatable = plain
+        || (!extras.only_this_brain
+            && extras.images.is_empty()
+            && sheet.is_none()
+            && languages::is_for_brain(user_text, stored_as));
+    memory.set_asked(repeatable.then(|| Asked {
+        text: stored_as.to_string(),
+        answered: replaces,
+    }));
     // The time and the date come straight from the clock: a model can have
     // both in front of it and still say it cannot see them.
     let told = plain
@@ -297,11 +392,22 @@ pub async fn take_turn_full(
             events.push(event);
         }
     } else {
-        let history = stamped(
-            memory.recent_turns(config.memory.history_turns)?,
-            &now,
-            hours::for_config(config),
-        );
+        let mut recent = memory.recent_turns(
+            config
+                .memory
+                .history_turns
+                .saturating_add(usize::from(replaces)),
+        )?;
+        if replaces {
+            // The answer being replaced is not shown to the brain, which
+            // would only repeat it.
+            if Memory::ends_with_exchange(&recent, stored_as) {
+                recent.truncate(recent.len() - 2);
+            }
+            let fits = config.memory.history_turns.saturating_mul(2);
+            recent.drain(..recent.len().saturating_sub(fits));
+        }
+        let history = stamped(recent, &now, hours::for_config(config));
         // Every request carries the pinned and newest facts; once there
         // are more than fit, the rest are looked up for this message.
         let chosen = lookup::choose_facts(
@@ -509,8 +615,27 @@ pub async fn take_turn_full(
         events.push(event);
     }
 
+    if replaces {
+        memory.drop_last_exchange(stored_as)?;
+    }
+
+    // A model can promise to remember and leave out the tag that saves it.
+    if plain && origin.is_some() {
+        for fact in missed_facts(memory, &config.bot.name, user_text, &events, private)? {
+            let event = ReplyEvent::Remember(fact);
+            on_event(&event);
+            events.push(event);
+        }
+    }
+
     let source = memory.add_turn(session, Role::User, stored_as)?;
     memory.add_turn(session, Role::Bot, &stored_text(&events))?;
+    if let Some(asked) = memory.asked() {
+        memory.set_asked(Some(Asked {
+            answered: true,
+            ..asked
+        }));
+    }
     let writable = || config.memory.vaults.iter().filter(|vault| vault.write);
     let mut notes_after = Vec::new();
     for event in &events {
@@ -572,6 +697,118 @@ pub async fn take_turn_full(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// Facts the user asked to keep, or the reply promised to, that the brain
+/// did not tag with `[remember: …]` (see [`told`]). A brain that tagged
+/// anything is trusted to have tagged what matters. Facts already saved are
+/// left out. In a private conversation only a plain request counts, so its
+/// "not saved" note answers a request and nothing else.
+fn missed_facts(
+    memory: &Memory,
+    bot_name: &str,
+    user_text: &str,
+    events: &[ReplyEvent],
+    private: bool,
+) -> Result<Vec<String>, MemoryError> {
+    let handled = |event: &ReplyEvent| {
+        matches!(
+            event,
+            ReplyEvent::Remember(_) | ReplyEvent::Forget(_) | ReplyEvent::Remind { .. }
+        )
+    };
+    if events.iter().any(handled) {
+        return Ok(Vec::new());
+    }
+    let asked = told::asked(user_text, bot_name);
+    let mut facts = asked.facts;
+    if asked.earlier {
+        let before = memory.recent_turns(1)?;
+        let before = before.iter().find(|turn| turn.role == Role::User);
+        facts.extend(before.and_then(|turn| told::earlier(&turn.text, bot_name)));
+    }
+    if facts.is_empty() && !private && told::promised(&stored_text(events)) {
+        facts.extend(told::statement(user_text, bot_name));
+    }
+    let known = memory.facts(usize::MAX)?;
+    facts.retain(|fact| {
+        let fact = fact.to_lowercase();
+        !known.iter().any(|known| known.text.to_lowercase() == fact)
+    });
+    Ok(facts)
+}
+
+/// Saves the fact `/remember` names, the way one the brain asks to keep
+/// is saved. Returns the answer and the fact, when it is a new one.
+fn remember(
+    memory: &Memory,
+    config: &Config,
+    fact: &str,
+    today: chrono::NaiveDate,
+) -> Result<(&'static str, Option<String>), MemoryError> {
+    let fact = fact.split_whitespace().collect::<Vec<_>>().join(" ");
+    let fact = match fact.get(..5) {
+        Some(lead) if lead.eq_ignore_ascii_case("that ") => fact[5..].to_string(),
+        _ => fact,
+    };
+    if memory.private()? {
+        return Ok((
+            "[neutral] This conversation is private, so I'm not saving anything. /private \
+             ends it.",
+            None,
+        ));
+    }
+    if fact.chars().count() > LONGEST_FACT {
+        return Ok((
+            "[neutral] That's too long to keep in mind. Say \"take a note:\" and the words, \
+             and I'll save it in your notes.",
+            None,
+        ));
+    }
+    if !memory.remember_from(&fact, None)? {
+        return Ok(("[happy] I knew that already.", None));
+    }
+    for vault in config.memory.vaults.iter().filter(|vault| vault.write) {
+        // The vault is a mirror; a failed write must not lose the fact.
+        let _ = notes::write_fact(vault, &fact, today);
+    }
+    Ok(("[happy] Got it, I'll remember that.", Some(fact)))
+}
+
+/// The bot's newest answer in the conversation, for `/copy`.
+fn last_answer(memory: &Memory) -> Result<Option<String>, MemoryError> {
+    Ok(memory
+        .recent_turns(1)?
+        .into_iter()
+        .rev()
+        .find(|turn| turn.role == Role::Bot && !turn.text.trim().is_empty())
+        .map(|turn| turn.text))
+}
+
+/// Why the brain in use cannot look anything up on the web, for `/search`;
+/// `None` when it can. Sending the question anyway would get an answer
+/// from the model's training that reads like a search.
+fn no_web(brain: &BrainConfig) -> Option<&'static str> {
+    match brain.kind {
+        BrainKind::Direct if !matches!(brain.direct_target(), DirectTarget::Agent(_)) => Some(
+            "[neutral] What answers you now is a plain model that can't search the web. A \
+             coding agent can, and so can Symbiont with a search tool; /brain switches.",
+        ),
+        BrainKind::Symbiont => {
+            let has_search = alwaysbot_core::paths::Paths::discover().is_ok_and(|paths| {
+                paths
+                    .symbiont()
+                    .join("tools")
+                    .join(format!("{}.clad.toml", alwaysbot_core::web::SEARCH_TOOL))
+                    .exists()
+            });
+            (!has_search).then_some(
+                "[neutral] I have no search tool yet. `alwaysbot search use` in a terminal \
+                 adds one.",
+            )
+        }
+        _ => None,
+    }
 }
 
 /// A card with its clock times written the user's way (`hours::Hours`), so
@@ -974,6 +1211,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_promise_to_remember_without_the_tag_is_kept() {
+        let brain = Scripted::new(&["[happy] I will remember that your nickname is Ziggy."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let said = "My nickname is Ziggy. Please remember that.";
+
+        let mut seen = Vec::new();
+        let events = take_turn(&brain, &memory, &config, "s1", said, |e| {
+            seen.push(e.clone());
+        })
+        .await
+        .unwrap()
+        .events;
+        let fact = "the user's nickname is Ziggy".to_string();
+        assert!(events.contains(&ReplyEvent::Remember(fact.clone())));
+        assert_eq!(events, seen, "the chat says it was remembered");
+        let facts = memory.facts(5).unwrap();
+        assert_eq!(facts[0].text, fact);
+        assert!(facts[0].source.is_some());
+
+        // Said again, it is neither saved nor announced twice.
+        let events = take_turn(&brain, &memory, &config, "s1", said, |_| {})
+            .await
+            .unwrap()
+            .events;
+        assert!(!events.iter().any(|e| matches!(e, ReplyEvent::Remember(_))));
+
+        // A promise alone is kept too, but not one about a question.
+        for said in ["What is my nickname?", "I'm vegetarian"] {
+            take_turn(&brain, &memory, &config, "s1", said, |_| {})
+                .await
+                .unwrap();
+        }
+        let texts: Vec<_> = memory
+            .facts(9)
+            .unwrap()
+            .into_iter()
+            .map(|f| f.text)
+            .collect();
+        assert_eq!(texts, [fact.as_str(), "the user is vegetarian"]);
+    }
+
+    #[tokio::test]
+    async fn remember_that_on_its_own_keeps_the_message_before() {
+        let brain = Scripted::new(&["[happy] Okay."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        for said in ["The gate code is 4417.", "Remember that."] {
+            take_turn(&brain, &memory, &config, "s1", said, |_| {})
+                .await
+                .unwrap();
+        }
+        assert_eq!(memory.facts(5).unwrap()[0].text, "The gate code is 4417");
+    }
+
+    #[tokio::test]
+    async fn a_brain_that_tags_the_fact_is_left_to_it() {
+        let brain = Scripted::new(&["[happy] Hi! [remember: goes by Ziggy]"]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        take_turn(&brain, &memory, &config, "s1", "My name is Ziggy", |_| {})
+            .await
+            .unwrap();
+        let facts = memory.facts(5).unwrap();
+        assert_eq!(facts.len(), 1);
+        assert_eq!(facts[0].text, "goes by Ziggy");
+    }
+
+    #[tokio::test]
+    async fn a_missed_fact_is_not_kept_in_a_private_conversation() {
+        let brain = Scripted::new(&["[happy] I'll remember that."]);
+        let memory = Memory::in_memory().unwrap();
+        memory.set_private(true).unwrap();
+        let config = Config::default();
+        let events = take_turn(
+            &brain,
+            &memory,
+            &config,
+            "s1",
+            "Remember that I'm vegetarian",
+            |_| {},
+        )
+        .await
+        .unwrap()
+        .events;
+        assert!(memory.facts(5).unwrap().is_empty());
+        assert!(events
+            .iter()
+            .any(|e| matches!(e, ReplyEvent::Note(n) if n.contains("not saved"))));
+    }
+
+    #[tokio::test]
     async fn easter_eggs_are_answered_without_the_brain() {
         let brain = Scripted::new(&[]);
         let memory = Memory::in_memory().unwrap();
@@ -1012,6 +1341,161 @@ mod tests {
         assert!(events.contains(&ReplyEvent::Trick(alwaysbot_core::Trick::Dance)));
         assert!(brain.seen.lock().unwrap().is_empty());
         assert!(memory.recent_turns(5).unwrap().is_empty(), "not stored");
+    }
+
+    /// Runs one turn and returns its events.
+    async fn turn(
+        brain: &dyn Brain,
+        memory: &Memory,
+        config: &Config,
+        text: &str,
+    ) -> Vec<ReplyEvent> {
+        take_turn(brain, memory, config, "s1", text, |_| {})
+            .await
+            .unwrap()
+            .events
+    }
+
+    #[tokio::test]
+    async fn retry_replaces_the_last_answer_and_hides_it_from_the_brain() {
+        let brain = Scripted::new(&["[happy] Tea."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let none = turn(&brain, &memory, &config, "/retry").await;
+        assert!(stored_text(&none).contains("nothing I can try again"));
+        assert!(brain.seen.lock().unwrap().is_empty());
+
+        turn(&brain, &memory, &config, "hello there").await;
+        turn(&brain, &memory, &config, "coffee or tea?").await;
+        let events = turn(&brain, &memory, &config, "/retry").await;
+        assert!(
+            matches!(&events[0], ReplyEvent::Note(note) if note.contains("coffee or tea?")),
+            "{events:?}"
+        );
+        // Again after a retry works too.
+        turn(&brain, &memory, &config, "/again").await;
+        {
+            let seen = brain.seen.lock().unwrap();
+            assert_eq!(seen.len(), 4);
+            for request in &seen[2..] {
+                assert!(request.user.contains("coffee or tea?"));
+                assert_eq!(request.history.len(), 2, "only the exchange before it");
+            }
+        }
+        let kept: Vec<_> = memory.recent_turns(9).unwrap();
+        assert_eq!(kept.len(), 4, "{kept:?}");
+        assert_eq!(kept[2].text, "coffee or tea?");
+
+        // Something to be forgotten is not brought back.
+        turn(&brain, &memory, &config, "/forget coffee").await;
+        assert!(memory.asked().is_none());
+    }
+
+    #[tokio::test]
+    async fn retry_sends_a_message_again_whose_answer_failed() {
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        turn(&Scripted::new(&["Hi."]), &memory, &config, "hello there").await;
+        let broken = Scripted::new(&[]);
+        for text in ["what is up?", "/retry"] {
+            let failed = take_turn(&broken, &memory, &config, "s1", text, |_| {}).await;
+            assert!(failed.is_err());
+        }
+        assert_eq!(memory.recent_turns(9).unwrap().len(), 2, "nothing is lost");
+        turn(&Scripted::new(&["The sky."]), &memory, &config, "/retry").await;
+        let kept = memory.recent_turns(9).unwrap();
+        assert_eq!(kept.len(), 4);
+        assert_eq!(kept[3].text, "The sky.");
+
+        // An answer whose retry fails stays.
+        let failed = take_turn(&broken, &memory, &config, "s1", "/retry", |_| {}).await;
+        assert!(failed.is_err());
+        assert_eq!(memory.recent_turns(9).unwrap().len(), 4);
+        turn(&Scripted::new(&["The roof."]), &memory, &config, "/retry").await;
+        let kept = memory.recent_turns(9).unwrap();
+        assert_eq!(kept.len(), 4);
+        assert_eq!(kept[3].text, "The roof.");
+    }
+
+    #[tokio::test]
+    async fn a_file_handed_over_is_not_retried_by_its_label() {
+        let brain = Scripted::new(&["Done."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        turn(&brain, &memory, &config, "hello there").await;
+        let (sent, label) = ("Summarize this: a long file", "Summarize notes.md");
+        take_turn_as(&brain, &memory, &config, "s1", sent, label, |_| {})
+            .await
+            .unwrap();
+        let events = turn(&brain, &memory, &config, "/retry").await;
+        assert!(stored_text(&events).contains("hand it to me once more"));
+        assert_eq!(brain.seen.lock().unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn remember_saves_word_for_word_and_nothing_in_private() {
+        let brain = Scripted::new(&[]);
+        let memory = Memory::in_memory().unwrap();
+        let vault = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.memory.vaults = vec![notes::Vault {
+            path: vault.path().to_path_buf(),
+            write: true,
+        }];
+        let events = turn(&brain, &memory, &config, "/remember that my bike  is red").await;
+        assert!(events.contains(&ReplyEvent::Remember("my bike is red".to_string())));
+        assert_eq!(memory.facts(5).unwrap()[0].text, "my bike is red");
+        let mirror = vault.path().join(notes::BOT_FOLDER).join("Memory.md");
+        assert!(std::fs::read_to_string(mirror).unwrap().contains("bike"));
+
+        let events = turn(&brain, &memory, &config, "/remember my bike is red").await;
+        assert!(stored_text(&events).contains("knew that already"));
+        let long = format!("/remember {}", "a ".repeat(400));
+        turn(&brain, &memory, &config, &long).await;
+        turn(&brain, &memory, &config, "/remember").await;
+        turn(&brain, &memory, &config, "/private").await;
+        let events = turn(&brain, &memory, &config, "/remember my cat is Tom").await;
+        assert!(stored_text(&events).contains("not saving anything"));
+        assert_eq!(memory.facts(5).unwrap().len(), 1);
+        assert!(brain.seen.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn search_asks_a_brain_that_can_and_says_so_when_it_cannot() {
+        let brain = Scripted::new(&["At noon."]);
+        let memory = Memory::in_memory().unwrap();
+        let mut config = Config::default();
+        let events = turn(&brain, &memory, &config, "/search tides in Porto").await;
+        assert!(stored_text(&events).contains("can't search the web"));
+        assert!(brain.seen.lock().unwrap().is_empty());
+
+        config.brain.kind = BrainKind::Codex;
+        turn(&brain, &memory, &config, "/search tides in Porto").await;
+        let seen = brain.seen.lock().unwrap();
+        let asked = "Search the web for tides in Porto";
+        assert!(seen[0].user.contains(asked));
+        assert!(alwaysbot_core::web::asks_for_web(asked));
+        assert_eq!(memory.recent_turns(1).unwrap()[0].text, asked);
+    }
+
+    #[tokio::test]
+    async fn version_and_the_last_answer_need_no_brain() {
+        let brain = Scripted::new(&["[happy] Forty-two."]);
+        let memory = Memory::in_memory().unwrap();
+        let config = Config::default();
+        let events = turn(&brain, &memory, &config, "/version").await;
+        let text = stored_text(&events);
+        assert!(text.contains(
+            alwaysbot_core::build_info::LONG_VERSION
+                .split(' ')
+                .next()
+                .unwrap()
+        ));
+        assert!(!spoken_text(&events).contains("built"), "{events:?}");
+        let events = turn(&brain, &memory, &config, "/copy").await;
+        assert!(stored_text(&events).contains("nothing to copy"));
+        turn(&brain, &memory, &config, "the answer?").await;
+        assert_eq!(last_answer(&memory).unwrap().as_deref(), Some("Forty-two."));
     }
 
     #[tokio::test]

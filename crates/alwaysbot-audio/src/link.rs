@@ -361,6 +361,9 @@ pub struct VoiceLink {
     /// A video plays: replies the user did not ask for out loud are only
     /// shown (see [`VoiceLink::set_hushed`]).
     hushed: bool,
+    /// No follow-up window until then: the user said the bot answered
+    /// talk that was not for it.
+    follow_up_paused_until: Option<std::time::Instant>,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -713,6 +716,7 @@ impl VoiceLink {
             muted: false,
             call_muted: false,
             hushed: false,
+            follow_up_paused_until: None,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -825,6 +829,16 @@ impl VoiceLink {
     }
 
     /// Whether the bot is recording what the user says right now.
+    /// No follow-up window after replies for `how_long`: only the wake word
+    /// or push-to-talk start listening. For when the user says the bot took
+    /// talk with someone else for a question.
+    pub fn pause_follow_up(&mut self, how_long: std::time::Duration) {
+        self.follow_up_paused_until = Some(std::time::Instant::now() + how_long);
+        if self.listen_after == Some(AfterVoice::FollowUp) {
+            self.listen_after = None;
+        }
+    }
+
     /// Whether the utterance just handed out was asked for with the wake
     /// word or push-to-talk. False for one heard in the follow-up window
     /// after a reply, or by talking over the bot: that can be someone else
@@ -1070,6 +1084,9 @@ impl VoiceLink {
     /// music or video and the microphone test does not run.
     fn may_follow_up(&self) -> bool {
         self.follow_up.is_some()
+            && self
+                .follow_up_paused_until
+                .is_none_or(|until| std::time::Instant::now() >= until)
             && self.speaks()
             && !self.hushed
             && !self.core.hears_media()
@@ -1966,6 +1983,17 @@ mod tests {
         let frames = quiet_until_idle(&mut link);
         assert!((82..=86).contains(&frames), "{frames}");
         assert!(!link.thinking());
+    }
+
+    #[test]
+    fn no_follow_up_window_while_paused() {
+        let (mut link, _synth) = link(true, true);
+        link.pause_follow_up(std::time::Duration::from_secs(600));
+        answer_a_spoken_question(&mut link);
+        assert!(!link.listening());
+        link.pause_follow_up(std::time::Duration::ZERO);
+        answer_a_spoken_question(&mut link);
+        assert!(link.listening());
     }
 
     #[test]

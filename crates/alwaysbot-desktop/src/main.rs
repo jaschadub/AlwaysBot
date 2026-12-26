@@ -1843,7 +1843,13 @@ fn main() {
                             let _ = handle.emit("face", view);
                         }
                         Update::Move(name) => {
-                            handle.state::<PetLink>().tell(Input::Move(name));
+                            if in_pet_mode(&handle) {
+                                handle.state::<PetLink>().tell(Input::Move(name));
+                            } else {
+                                // The face has no limbs for a character's own
+                                // move, so it joins in with a trick.
+                                let _ = handle.emit("face-move", name);
+                            }
                         }
                         Update::Chat(event) => match &event {
                             // The sheet's text goes to the sheet only.
@@ -1892,6 +1898,15 @@ fn main() {
                                     eprintln!("The settings window could not be opened: {e}");
                                 }
                             });
+                        }
+                        Update::Renamed(name) => {
+                            if let Some(window) = main_window(&handle) {
+                                let _ = window.set_title(&name);
+                            }
+                        }
+                        Update::Quit => {
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || quit_app(&app));
                         }
                         Update::Character(_) => {
                             let app = handle.clone();

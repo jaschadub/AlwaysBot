@@ -92,10 +92,24 @@
     call("set_click_areas", { areas });
   }
 
+  // A character's own move belongs to the pet; the face wiggles along.
+  let ownMove = 0;
+  let lastView = null;
+  listen("face-move", () => {
+    clearTimeout(ownMove);
+    ownMove = setTimeout(() => {
+      ownMove = 0;
+      if (lastView) showFace(lastView);
+    }, 2400);
+    if (lastView) showFace(lastView);
+  });
+
   function showFace(view) {
+    lastView = view;
     const classes = [`mood-${view.mood}`];
     if (view.talking) classes.push("talking");
     if (view.trick) classes.push(`trick-${view.trick}`);
+    else if (ownMove) classes.push("trick-wiggle");
     const wanted = classes.join(" ");
     // Leaving the classes alone keeps a running trick from starting over.
     if (face.className !== wanted) face.className = wanted;
@@ -435,6 +449,11 @@
     // While a question waits, what is typed is the answer.
     const answering = questions.size > 0 && input.value.trim() !== "";
     const text = input.value.trim();
+    if (busy && window.isStopCommand(text)) {
+      input.value = "";
+      call("send", { text });
+      return;
+    }
     if (busy && !answering) {
       // Enter with a message typed keeps it for when the reply is in; the
       // Stop button, Esc and Enter in an empty box stop the reply.
