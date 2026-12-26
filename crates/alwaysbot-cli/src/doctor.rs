@@ -878,6 +878,35 @@ fn check_speech_with(
 }
 
 /// Whether the desktop app can notice music and video playing.
+/// Which model tells talk meant for the bot from talk in the room.
+async fn check_overheard(report: &mut Report, paths: &Paths, config: &Config) {
+    if !(config.bot.follow_up || config.voice.talk_over) {
+        return;
+    }
+    if !config.voice.check_follow_up {
+        report.note(
+            "talk heard without the wake word is answered unchecked (voice.check_follow_up is off)",
+        );
+        return;
+    }
+    let checker = alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont());
+    let Some(checker) = checker else {
+        report.note(
+            "talk heard without the wake word is checked by simple rules only: no model on              this computer or your server; set [brain.direct] to a local model for a better check",
+        );
+        return;
+    };
+    match checker.which().await {
+        Ok((model, url)) => report.ok(&format!(
+            "talk heard without the wake word is checked by {model} ({url}) before it is answered"
+        )),
+        Err(why) => report.warn(&format!(
+            "talk heard without the wake word is checked by simple rules only, since no              checking model answers ({why}); pull one, such as `ollama pull {}`",
+            alwaysbot_core::config::DEFAULT_LOCAL_MODEL
+        )),
+    }
+}
+
 fn check_media(report: &mut Report, config: &Config) {
     use alwaysbot_audio::media::{probe, Ignore, Probe};
     let (bot, voice) = (&config.bot, &config.voice);
@@ -1131,6 +1160,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     if report.can_hear {
         check_calls(&mut report, config);
         check_media(&mut report, config);
+        check_overheard(&mut report, paths, config).await;
     }
     let voice = &config.voice;
     let have_canceller = alwaysbot_audio::echo_canceller().is_some();

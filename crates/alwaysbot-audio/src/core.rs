@@ -476,7 +476,11 @@ impl VoiceCore {
                             eprintln!("wake word check: too slow, waking anyway");
                         }
                         let id = pending.id;
-                        return self.wake_checked(id, true);
+                        let out = self.wake_checked(id, true);
+                        // Its name was never heard: what is said next is
+                        // checked like talk heard without the wake word.
+                        self.asked = false;
+                        return out;
                     }
                     return Vec::new();
                 }
@@ -859,6 +863,19 @@ mod tests {
                 CoreOutput::Effect(Effect::StartCapture)
             ]
         );
+        // Unconfirmed, so what follows is not taken as asked for.
+        assert!(!core.asked());
+    }
+
+    #[test]
+    fn a_confirmed_wake_word_counts_as_asked() {
+        let mut core = keeping_core(true);
+        let id = match core.feed(&wake_word()).as_slice() {
+            [CoreOutput::CheckWake(_, id)] => *id,
+            other => panic!("{other:?}"),
+        };
+        core.wake_checked(id, true);
+        assert!(core.asked());
     }
 
     #[test]
