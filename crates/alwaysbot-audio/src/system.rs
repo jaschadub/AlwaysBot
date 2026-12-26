@@ -201,14 +201,14 @@ impl SystemSynth {
 
 /// Keeps a console window from flashing up for the program on Windows.
 #[cfg(windows)]
-fn no_window(command: &mut Command) {
+pub(crate) fn no_window(command: &mut Command) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     command.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-fn no_window(_command: &mut Command) {}
+pub(crate) fn no_window(_command: &mut Command) {}
 
 /// The language as `espeak-ng` names its voices, when it is a plain
 /// language code.

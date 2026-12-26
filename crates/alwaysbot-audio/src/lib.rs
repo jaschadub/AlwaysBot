@@ -27,6 +27,7 @@ mod link;
 pub mod media;
 pub mod miccheck;
 pub mod piper;
+pub mod piper_app;
 pub mod player;
 mod ready;
 mod resample;

@@ -7,6 +7,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use alwaysbot_core::paths::Paths;
+use alwaysbot_core::Config;
+
 use crate::speech::{Pcm, Synth};
 use crate::AudioError;
 
@@ -16,6 +19,8 @@ const DEFAULT_SAMPLE_RATE: u32 = 22_050;
 pub struct PiperSynth {
     program: String,
     voice: PathBuf,
+    /// Settings to use instead of those next to the voice.
+    settings: Option<PathBuf>,
     sample_rate: u32,
 }
 
@@ -29,6 +34,15 @@ fn voice_sample_rate(voice: &Path) -> Option<u32> {
 }
 
 impl PiperSynth {
+    /// The voice at `voice`, spoken by the Piper there is: the user's own
+    /// or the one AlwaysBot set up.
+    pub fn open(paths: &Paths, config: &Config, voice: &Path) -> Result<Self, AudioError> {
+        let program = crate::piper_app::program(paths, config);
+        let mut synth = Self::new(&program, voice)?;
+        synth.settings = crate::piper_app::settings_for(paths, &program, voice);
+        Ok(synth)
+    }
+
     pub fn new(program: &str, voice: &Path) -> Result<Self, AudioError> {
         if !voice.exists() {
             return Err(AudioError::Speak(format!(
@@ -39,6 +53,7 @@ impl PiperSynth {
         Ok(Self {
             program: program.to_string(),
             voice: voice.to_path_buf(),
+            settings: None,
             sample_rate: voice_sample_rate(voice).unwrap_or(DEFAULT_SAMPLE_RATE),
         })
     }
@@ -46,9 +61,13 @@ impl PiperSynth {
 
 impl Synth for PiperSynth {
     fn synthesise(&mut self, text: &str) -> Result<Pcm, AudioError> {
-        let mut child = Command::new(&self.program)
-            .arg("--model")
-            .arg(&self.voice)
+        let mut command = Command::new(&self.program);
+        command.arg("--model").arg(&self.voice);
+        if let Some(settings) = &self.settings {
+            command.arg("--config").arg(settings);
+        }
+        crate::system::no_window(&mut command);
+        let mut child = command
             .arg("--output-raw")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

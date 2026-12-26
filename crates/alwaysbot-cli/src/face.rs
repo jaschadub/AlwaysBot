@@ -858,6 +858,7 @@ where
     let mut spoken_turn = false;
     let mut hearing: Option<Hearing> = None;
     let mut ticker = tokio::time::interval(TICK);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // `/character` was sent: another character has other moves.
     let mut start_over = false;
     // Tool calls that ask first: looking for them, and passing an answer on.
@@ -922,6 +923,9 @@ where
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
+                if let Some(link) = voice.as_mut() {
+                    link.tend_microphone();
+                }
                 let now = Instant::now();
                 if let (Some(gate), true, None, None, false) =
                     (gate, turn.is_some(), polling.as_ref(), deciding.as_ref(), asker.asking())

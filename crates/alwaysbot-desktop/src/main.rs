@@ -688,6 +688,26 @@ struct SettingsPage {
     voice_status: Vec<mictest::FeatureLine>,
     /// What can be downloaded or taught from the Voice tab.
     voice_setup: voicesetup::VoiceSetup,
+    /// What is missing before Symbiont can answer.
+    symbiont: SymbiontState,
+}
+
+/// Where the Symbiont project stands, for the Brain tab.
+#[derive(serde::Serialize)]
+struct SymbiontState {
+    project: bool,
+    can_set_up: bool,
+    steps: Option<String>,
+}
+
+impl SymbiontState {
+    fn here() -> Self {
+        Self {
+            project: setup::symbiont_project(),
+            can_set_up: symbiont_run::can_set_up(),
+            steps: alwaysbot_core::symbiont_setup::Readiness::here().steps(),
+        }
+    }
 }
 
 /// The Voice tab's status after something was set up there.
@@ -720,8 +740,8 @@ async fn voice_download(
     downloading: State<'_, voicesetup::Downloading>,
     part: alwaysbot_audio::fetch::Part,
 ) -> Result<(), String> {
-    let (_, config) = load_config()?;
-    if let Some(refused) = voicesetup::refusal(part, &config) {
+    let (paths, config) = load_config()?;
+    if let Some(refused) = voicesetup::refusal(part, &paths, &config) {
         return Err(refused);
     }
     let stop = downloading
@@ -796,6 +816,7 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
         let choices = Choices::gather(&paths, &config);
         let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
         Ok(SettingsPage {
+            symbiont: SymbiontState::here(),
             voice_status: mictest::feature_lines(&readiness),
             voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
             settings: Settings::from_config(&config)
@@ -1108,6 +1129,20 @@ async fn check_service_key(service: String, key: String) -> Result<Vec<String>, 
 #[tauri::command]
 fn open_known_page(url: String) -> Result<(), String> {
     services::open_page(&url)
+}
+
+/// Makes the Symbiont project; with Symbiont as the brain it is started
+/// right away.
+#[tauri::command]
+async fn symbiont_set_up(app: AppHandle) -> Result<String, String> {
+    let said = tauri::async_runtime::spawn_blocking(symbiont_run::set_up)
+        .await
+        .map_err(|e| e.to_string())??;
+    let (_, config) = load_config()?;
+    if config.brain.kind == alwaysbot_core::config::BrainKind::Symbiont {
+        app.state::<Link>().tell(Command::Reload);
+    }
+    Ok(said)
 }
 
 /// Starts an installed Ollama in the background.
@@ -1997,6 +2032,7 @@ fn main() {
             setup_hello,
             check_service_key,
             setup_start_ollama,
+            symbiont_set_up,
             open_known_page,
             setup_finish,
             open_setup,

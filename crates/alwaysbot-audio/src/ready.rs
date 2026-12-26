@@ -146,10 +146,16 @@ impl VoiceReadiness {
                 Ok(SpeechEngine::Server) => Ok("Spoken by the speech server (Kokoro).".to_string()),
                 Ok(SpeechEngine::Piper) => Ok("Spoken by Piper.".to_string()),
                 Ok(SpeechEngine::System(voice)) => Ok(format!(
-                    "Spoken by {}. For a more natural voice, install Piper (`{}`) and \
-                     download a voice.",
+                    "Spoken by {}. For a more natural voice, {}.",
                     voice.name(),
-                    crate::link::piper_install()
+                    if crate::piper_app::release().is_some() {
+                        "download one here in Settings".to_string()
+                    } else {
+                        format!(
+                            "install Piper (`{}`) and download a voice",
+                            crate::link::piper_install()
+                        )
+                    }
                 )),
                 Err(why) => Err(why.clone()),
             },
@@ -305,7 +311,7 @@ mod tests {
             spoken.detail
         );
         assert!(
-            spoken.detail.contains("pipx install piper-tts"),
+            spoken.detail.contains("For a more natural voice"),
             "{}",
             spoken.detail
         );

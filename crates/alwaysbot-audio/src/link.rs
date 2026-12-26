@@ -1,8 +1,8 @@
 //! Voice for a front end that has its own event loop.
 
-use std::path::Path;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime};
 
 use alwaysbot_core::config::VoiceEngine;
 use alwaysbot_core::paths::Paths;
@@ -76,11 +76,11 @@ fn speech_engine_with(
 ) -> Result<SpeechEngine, String> {
     let voice = &config.voice;
     let piper_voice = paths.voice_model(config);
-    let piper_ready = || piper_voice.exists() && program_found(&voice.piper);
+    let piper_ready = || piper_voice.exists() && crate::piper_app::installed(paths, config);
     match voice.engine {
         VoiceEngine::Server => Ok(SpeechEngine::Server),
         VoiceEngine::Piper if piper_ready() => Ok(SpeechEngine::Piper),
-        VoiceEngine::Piper => Err(piper_missing(&voice.piper, &piper_voice)),
+        VoiceEngine::Piper => Err(piper_missing(paths, config)),
         VoiceEngine::Auto if crate::server::reachable(&voice.server) => Ok(SpeechEngine::Server),
         VoiceEngine::Auto if piper_ready() => Ok(SpeechEngine::Piper),
         VoiceEngine::Auto => {
@@ -90,7 +90,7 @@ fn speech_engine_with(
             let mut text = format!(
                 "There is no voice: no speech server answers at {}, and {}",
                 voice.server.url,
-                lowercase_first(&piper_missing(&voice.piper, &piper_voice)),
+                lowercase_first(&piper_missing(paths, config)),
             );
             if voice.system_voice && !cfg!(target_os = "macos") {
                 text.push_str(
@@ -103,9 +103,9 @@ fn speech_engine_with(
     }
 }
 
-/// The command that installs the Piper program on this system. It is not
-/// downloaded by the app: it is a program with its own runtime, installed
-/// like any other.
+/// The command that installs the Piper program on this system, for people
+/// who want their own and for systems the app has none for (see
+/// [`crate::piper_app`]).
 pub fn piper_install() -> &'static str {
     if cfg!(target_os = "macos") {
         if program_found("brew") {
@@ -124,8 +124,29 @@ pub fn piper_install() -> &'static str {
 
 /// Says which half of Piper (the program or the voice file) is missing,
 /// and how to get it.
-fn piper_missing(program: &str, voice_file: &Path) -> String {
-    let program_there = program_found(program);
+fn piper_missing(paths: &Paths, config: &Config) -> String {
+    let program = &config.voice.piper;
+    let voice_file = &paths.voice_model(config);
+    let program_there = crate::piper_app::installed(paths, config);
+    if crate::piper_app::can_set_up(paths, config) {
+        let what = if voice_file.exists() {
+            format!(
+                "The Piper voice is in place at {}, but the `{program}` program that speaks it \
+                 is not installed",
+                voice_file.display()
+            )
+        } else {
+            format!(
+                "The `{program}` program is not installed and there is no Piper voice at {}",
+                voice_file.display()
+            )
+        };
+        return format!(
+            "{what}. Settings under Voice downloads what is missing (or install Piper yourself \
+             with `{}`). See {VOICE_DOCS}.",
+            piper_install()
+        );
+    }
     let voice_there = voice_file.exists();
     let install = piper_install();
     let text = match (program_there, voice_there) {
@@ -246,8 +267,9 @@ fn open_engine(
         SpeechEngine::Server => Ok(Box::new(crate::server::ServerSynth::new(
             &config.voice.server,
         )?)),
-        SpeechEngine::Piper => Ok(Box::new(crate::piper::PiperSynth::new(
-            &config.voice.piper,
+        SpeechEngine::Piper => Ok(Box::new(crate::piper::PiperSynth::open(
+            paths,
+            config,
             &paths.voice_model(config),
         )?)),
         SpeechEngine::System(voice) => Ok(Box::new(crate::system::SystemSynth::new(
@@ -325,6 +347,69 @@ pub type OpenMic = Box<dyn std::any::Any>;
 pub type MicOpener =
     Box<dyn FnMut(UnboundedSender<VoiceInput>) -> Result<(OpenMic, Option<String>), AudioError>>;
 
+/// Names the microphone that would be opened now, if that can be told.
+type MicNow = Box<dyn FnMut() -> Option<String>>;
+
+/// Keeps an eye on the open microphone. A headset that is unplugged, or a
+/// sound system that comes back after the computer slept, can leave a
+/// stream that is open and never sends anything again. A working
+/// microphone sends sound many times a second, silence included, so one
+/// that sends nothing is opened again: soon at first, then less and less
+/// often until it works.
+#[derive(Debug, Default)]
+struct MicWatch {
+    /// The last sign of life: a frame, or the moment the stream was
+    /// opened. `None` right after one, until the next look says when.
+    alive: Option<Instant>,
+    /// Whether this stream has sent anything yet.
+    heard: bool,
+    /// How often it was opened again since the last sound.
+    tries: u32,
+    /// The user was told that it does not work.
+    told: bool,
+    /// The clock on the wall at the last look, which goes on while the
+    /// computer sleeps.
+    looked: Option<SystemTime>,
+    /// When the system's choice of microphone was last asked for, and what
+    /// it was.
+    choice: Option<(Instant, Option<String>)>,
+}
+
+/// A microphone that was sending sound and sends none for this long is
+/// opened again.
+const MIC_SILENT: Duration = Duration::from_secs(3);
+/// How long one that was just opened may take to send its first sound. A
+/// Bluetooth headset switching over needs a few seconds. Doubles with every
+/// try, up to [`MIC_RETRY_MOST`].
+const MIC_STARTING: Duration = Duration::from_secs(8);
+/// The first wait after it could not even be opened, doubled the same way:
+/// the sound system may be back in a moment.
+const MIC_REFUSED: Duration = Duration::from_secs(2);
+const MIC_RETRY_MOST: Duration = Duration::from_secs(60);
+/// The wall clock moving on this much between two looks, which come many
+/// times a second, means the computer slept.
+const SLEPT: Duration = Duration::from_secs(10);
+/// How often the system's choice of microphone is asked for.
+const MIC_CHOICE_EVERY: Duration = Duration::from_secs(5);
+
+impl MicWatch {
+    /// How long the microphone may stay silent, or closed because opening
+    /// it failed, before it is opened again.
+    fn patience(&self, open: bool) -> Duration {
+        if !open {
+            return MIC_REFUSED
+                .saturating_mul(1 << self.tries.saturating_sub(1).min(6))
+                .min(MIC_RETRY_MOST);
+        }
+        if self.heard {
+            return MIC_SILENT;
+        }
+        MIC_STARTING
+            .saturating_mul(1 << self.tries.min(6))
+            .min(MIC_RETRY_MOST)
+    }
+}
+
 /// Voice for a front end that has its own event loop, such as the face: the
 /// wake word, recording, speech recognition and speech output, without the
 /// brain. The front end feeds it inputs and tells it how each reply went.
@@ -393,8 +478,14 @@ pub struct VoiceLink {
     microphone: Option<OpenMic>,
     /// Where the mute choice is kept, so it survives a restart.
     mute_file: Option<std::path::PathBuf>,
-    /// The microphone could not be opened again; tell the user once.
+    /// Something about the microphone to tell the user once: it could not
+    /// be opened, went silent, or works again.
     mic_trouble: Option<String>,
+    /// Watches that the open microphone still sends sound.
+    mic_watch: MicWatch,
+    /// Names the microphone that would be opened now, where a running
+    /// stream does not follow the system's choice by itself.
+    mic_now: Option<MicNow>,
     /// A clone of the sender the microphone's frames go to.
     inputs_tx: UnboundedSender<VoiceInput>,
     /// What was said up to a short pause, being recognized ahead.
@@ -655,6 +746,12 @@ impl VoiceLink {
             Ok((Box::new(microphone) as OpenMic, note))
         });
         link.notes = notes;
+        if cfg!(any(target_os = "macos", windows)) {
+            let wanted = voice.input_device.clone();
+            link.mic_now = Some(Box::new(move || {
+                crate::devices::microphone_now(wanted.as_deref())
+            }));
+        }
         let mut link = link.with_microphone(opener, Some(paths.mic()));
         if let Some(trouble) = link.mic_trouble.take() {
             return Err(AudioError::Missing(trouble));
@@ -729,6 +826,8 @@ impl VoiceLink {
             microphone: None,
             mute_file: None,
             mic_trouble: None,
+            mic_watch: MicWatch::default(),
+            mic_now: None,
             ahead: None,
             quick_finish: false,
             recognized: Arc::new(Mutex::new(None)),
@@ -766,6 +865,111 @@ impl VoiceLink {
     /// Why the microphone could not be opened again, once.
     pub fn take_mic_trouble(&mut self) -> Option<String> {
         self.mic_trouble.take()
+    }
+
+    /// Looks after the microphone; call it on every tick of the front end's
+    /// clock. Opens it again when it stopped sending sound, could not be
+    /// opened, or the system moved to another one, and after the computer
+    /// slept, when half a question from before is dropped too.
+    pub fn tend_microphone(&mut self) {
+        self.tend(Instant::now(), SystemTime::now());
+    }
+
+    fn tend(&mut self, now: Instant, wall: SystemTime) {
+        let looked = self.mic_watch.looked.replace(wall);
+        let slept = looked
+            .and_then(|before| wall.duration_since(before).ok())
+            .is_some_and(|gap| gap > SLEPT);
+        if self.opener.is_none() {
+            return;
+        }
+        if slept && self.listening() && self.check.is_none() {
+            // What was being said when the lid closed is long over.
+            self.hush();
+        }
+        if !self.wants_microphone() {
+            self.mic_watch = MicWatch {
+                looked: Some(wall),
+                ..MicWatch::default()
+            };
+            return;
+        }
+        if slept {
+            // As a first try: the sound system may need a moment itself.
+            self.mic_watch.tries = 1;
+            self.reopen_microphone(now);
+            return;
+        }
+        if self.microphone.is_some() && self.choice_changed(now) {
+            self.reopen_microphone(now);
+            return;
+        }
+        // Sound is waiting to be handled: the front end was busy, not the
+        // microphone silent.
+        if !self.inputs.is_empty() {
+            return;
+        }
+        let alive = *self.mic_watch.alive.get_or_insert(now);
+        if now.saturating_duration_since(alive)
+            <= self.mic_watch.patience(self.microphone.is_some())
+        {
+            return;
+        }
+        self.mic_watch.tries += 1;
+        if self.mic_watch.tries == 1 {
+            eprintln!("The microphone sends no sound; opening it again");
+        }
+        if self.mic_watch.tries == 2 && self.microphone.is_some() && !self.mic_watch.told {
+            self.mic_watch.told = true;
+            self.mic_trouble = Some(
+                "I can't hear anything: the microphone sends no sound. I'll keep trying. \
+                 If you unplugged a headset, check which microphone your desktop's sound \
+                 settings use."
+                    .to_string(),
+            );
+        }
+        if self.listening() && self.check.is_none() {
+            // Nothing arrives, so the recording would never end by itself.
+            self.hush();
+        }
+        self.reopen_microphone(now);
+    }
+
+    /// Closes the microphone and opens it afresh.
+    fn reopen_microphone(&mut self, now: Instant) {
+        self.microphone = None;
+        self.mic_watch.heard = false;
+        self.sync_microphone();
+        // Also when it could not be opened: the next try waits from here.
+        self.mic_watch.alive = Some(now);
+    }
+
+    /// Whether the system would now pick another microphone than when this
+    /// was last asked.
+    fn choice_changed(&mut self, now: Instant) -> bool {
+        let Some(mic_now) = self.mic_now.as_mut() else {
+            return false;
+        };
+        if let Some((asked, _)) = &self.mic_watch.choice {
+            if now.saturating_duration_since(*asked) < MIC_CHOICE_EVERY {
+                return false;
+            }
+        }
+        let choice = mic_now();
+        let before = self.mic_watch.choice.replace((now, choice.clone()));
+        // Not knowing, for a moment or at first, is no change.
+        matches!((before, choice), (Some((_, Some(old))), Some(new)) if old != new)
+    }
+
+    /// Notes that the microphone sent sound.
+    fn heard_microphone(&mut self) {
+        let watch = &mut self.mic_watch;
+        watch.alive = None;
+        watch.heard = true;
+        watch.tries = 0;
+        if std::mem::take(&mut watch.told) {
+            self.mic_trouble = Some("The microphone works again.".to_string());
+        }
     }
 
     /// Whether the microphone is needed now: never while muted; under
@@ -811,11 +1015,19 @@ impl VoiceLink {
         match opener(self.inputs_tx.clone()) {
             Ok((microphone, note)) => {
                 self.microphone = Some(microphone);
+                self.mic_watch.alive = None;
+                self.mic_watch.heard = false;
                 if let Some(note) = note.filter(|note| !self.notes.contains(note)) {
                     self.notes.push(note);
                 }
             }
-            Err(e) => self.mic_trouble = Some(format!("could not open the microphone: {e}")),
+            Err(e) => {
+                // Said once, not at every try, and not when opening it
+                // again fails for the first time: that often passes.
+                if self.mic_watch.tries != 1 && !std::mem::replace(&mut self.mic_watch.told, true) {
+                    self.mic_trouble = Some(format!("could not open the microphone: {e}"));
+                }
+            }
         }
     }
 
@@ -996,6 +1208,9 @@ impl VoiceLink {
     /// Handles one input. Returns what the user said once they finished, to
     /// be passed to [`VoiceLink::transcribe`].
     pub fn feed(&mut self, input: VoiceInput) -> Option<Vec<f32>> {
+        if matches!(input, VoiceInput::Frame(_)) {
+            self.heard_microphone();
+        }
         let outputs = match input {
             VoiceInput::Frame(frame) if self.check.is_some() => {
                 self.check_frame(&frame);
@@ -1096,6 +1311,10 @@ impl VoiceLink {
     /// Starts the microphone test: what is being said or recorded stops,
     /// and until the test ends the microphone's frames go to it.
     pub fn start_mic_check(&mut self, wait_seconds: f32) {
+        // Asked for just now, so say it again if the microphone fails.
+        if self.microphone.is_none() {
+            self.mic_watch.told = false;
+        }
         self.hush();
         self.check_events.clear();
         self.check = Some(crate::miccheck::MicCheck::new(
@@ -1401,6 +1620,10 @@ impl VoiceLink {
 
     /// Listens right now, without the wake word.
     pub fn push_to_talk(&mut self) {
+        // Asked for just now, so say it again if the microphone fails.
+        if self.microphone.is_none() {
+            self.mic_watch.told = false;
+        }
         let outputs = self.core.event(Event::PushToTalk);
         self.apply(outputs);
     }
@@ -1851,6 +2074,154 @@ mod tests {
         let trouble = link.take_mic_trouble().unwrap();
         assert!(trouble.contains("no microphone"), "{trouble}");
         assert!(link.take_mic_trouble().is_none());
+    }
+
+    /// Lets time pass for a link: a look every tenth of a second.
+    struct Clock(Instant, SystemTime);
+
+    impl Clock {
+        fn new() -> Self {
+            Self(Instant::now(), SystemTime::now())
+        }
+
+        fn pass(&mut self, link: &mut VoiceLink, seconds: u64) {
+            for _ in 0..seconds * 10 {
+                self.0 += Duration::from_millis(100);
+                self.1 += Duration::from_millis(100);
+                link.tend(self.0, self.1);
+            }
+        }
+
+        /// The computer sleeps: only the clock on the wall goes on.
+        fn sleep(&mut self, link: &mut VoiceLink, seconds: u64) {
+            self.1 += Duration::from_secs(seconds);
+            link.tend(self.0, self.1);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_falls_silent_is_opened_again() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        let mut clock = Clock::new();
+        link.feed(VoiceInput::Frame(vec![0.0; 1600]));
+        clock.pass(&mut link, 2);
+        assert_eq!(device.opened(), 1, "a short gap is no reason");
+        clock.pass(&mut link, 3);
+        assert_eq!(device.opened(), 2);
+        assert!(link.take_mic_trouble().is_none(), "it may work already");
+        // It does not: the user hears about it once, and the tries thin out.
+        clock.pass(&mut link, 300);
+        assert!((5..=9).contains(&device.opened()), "{}", device.opened());
+        let trouble = link.take_mic_trouble().unwrap();
+        assert!(trouble.contains("sends no sound"), "{trouble}");
+        clock.pass(&mut link, 100);
+        assert!(link.take_mic_trouble().is_none());
+        // Never two streams at once.
+        assert_eq!(device.open_now.load(Ordering::SeqCst), 1);
+        link.feed(VoiceInput::Frame(vec![0.0; 1600]));
+        let news = link.take_mic_trouble().unwrap();
+        assert!(news.contains("works again"), "{news}");
+    }
+
+    #[tokio::test]
+    async fn a_recording_without_sound_ends() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        let mut clock = Clock::new();
+        link.push_to_talk();
+        link.feed(VoiceInput::Frame(vec![0.0; 1600]));
+        assert!(link.listening());
+        clock.pass(&mut link, 5);
+        assert!(!link.listening());
+        assert_eq!(device.opened(), 2);
+    }
+
+    #[tokio::test]
+    async fn after_the_computer_slept_the_microphone_starts_afresh() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        let mut clock = Clock::new();
+        clock.pass(&mut link, 1);
+        link.push_to_talk();
+        clock.sleep(&mut link, 3600);
+        assert_eq!(device.opened(), 2);
+        assert!(!link.listening(), "half a question from before is dropped");
+        assert!(link.take_mic_trouble().is_none());
+    }
+
+    #[tokio::test]
+    async fn a_muted_microphone_is_left_alone() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        let mut clock = Clock::new();
+        link.set_muted(true);
+        clock.pass(&mut link, 30);
+        clock.sleep(&mut link, 3600);
+        assert_eq!(device.opened(), 1);
+        assert!(!link.microphone_open());
+    }
+
+    #[tokio::test]
+    async fn sound_still_waiting_to_be_handled_is_no_silence() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        let mut clock = Clock::new();
+        link.inputs_tx
+            .send(VoiceInput::Frame(vec![0.0; 1600]))
+            .unwrap();
+        clock.pass(&mut link, 30);
+        assert_eq!(device.opened(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_microphone_that_could_not_be_opened_is_tried_again() {
+        let works = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (link, _inputs) = VoiceLink::from_parts(
+            Box::new(MarkerWake),
+            Box::new(FixedTranscriber("hi")),
+            Box::new(RecordingSynth::default()),
+            Box::new(PausingPlayer(Duration::ZERO)),
+            &Config::default(),
+        );
+        let ready = Arc::clone(&works);
+        let mut link = link.with_microphone(
+            Box::new(move |_| {
+                if ready.load(Ordering::SeqCst) {
+                    Ok((Box::new(()) as OpenMic, None))
+                } else {
+                    Err(AudioError::Missing("no microphone".to_string()))
+                }
+            }),
+            None,
+        );
+        let mut clock = Clock::new();
+        assert!(link.take_mic_trouble().is_some());
+        clock.pass(&mut link, 30);
+        assert!(link.take_mic_trouble().is_none(), "said once");
+        assert!(!link.microphone_open());
+        works.store(true, Ordering::SeqCst);
+        clock.pass(&mut link, 60);
+        assert!(link.microphone_open());
+    }
+
+    #[tokio::test]
+    async fn another_default_microphone_is_followed() {
+        let device = Device::default();
+        let mut link = mic_link(&device, None);
+        let choice = Arc::new(Mutex::new(Some("Built-in".to_string())));
+        let asked = Arc::clone(&choice);
+        link.mic_now = Some(Box::new(move || lock(&asked).clone()));
+        let mut clock = Clock::new();
+        clock.pass(&mut link, 6);
+        assert_eq!(device.opened(), 1);
+        link.feed(VoiceInput::Frame(vec![0.0; 1600]));
+        *lock(&choice) = Some("Headset".to_string());
+        for _ in 0..6 {
+            clock.pass(&mut link, 1);
+            link.feed(VoiceInput::Frame(vec![0.0; 1600]));
+        }
+        assert_eq!(device.opened(), 2);
     }
 
     fn link(hands_free: bool, voiced: bool) -> (VoiceLink, crate::testing::RecordingSynth) {

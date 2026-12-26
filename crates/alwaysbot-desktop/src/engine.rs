@@ -2189,6 +2189,9 @@ pub async fn run(
         })
     };
     let mut ticker = tokio::time::interval(TICK);
+    // After a stall or the computer's sleep, go on from here instead of
+    // making up for the ticks that were missed.
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut exchanges = 0;
     let mut shown: Option<FaceView> = None;
     let mut ended = Ended::Quit;
@@ -2391,6 +2394,9 @@ pub async fn run(
         tokio::select! {
             _ = ticker.tick() => {
                 presence.tick();
+                if let Some(link) = voice.as_mut() {
+                    link.tend_microphone();
+                }
                 let now = presence.ticks();
                 // The page asks for the face once it listens; this is for a
                 // page that was already open, after a restart of the engine.
