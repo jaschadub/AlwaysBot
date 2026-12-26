@@ -222,5 +222,13 @@ a chat.
 Once [voice](voice.md) is set up, it hears and speaks too.
 `alwaysbot face --no-voice` keeps it silent this once.
 
+Reminders and timers work here and in `alwaysbot chat` without the model:
+"remind me in 20 minutes to stretch", "what are my reminders?", "cancel my
+reminders". They are the same ones the desktop app has. They ring while
+AlwaysBot is open somewhere, once: a chat leaves it to the desktop app or
+the face when one of them runs. One that came due while nothing was open
+is told at the next start, with the time it was for. A single message
+(`alwaysbot chat "..."`) sets one only when something is open to ring it.
+
 Turning the microphone off really closes it, so your desktop's microphone
 indicator goes out, and it stays off after a restart until you turn it on.

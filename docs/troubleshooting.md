@@ -83,6 +83,9 @@ What the lines usually point to:
   The bot is told to search only for things that change.
 - **A long gap before "first words"** with a local model: the model is
   loading or too large for your machine (see above).
+- **"the answer was begun ... ms ago"**: the model
+  [started while you paused](voice.md#starting-on-the-answer-early).
+  "was for other words" means you went on, and it was asked again.
 - **"speech took" over a second**: the voice is slow to make. Kokoro on
   a speech server is usually quicker than Piper, which starts once per
   sentence.

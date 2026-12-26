@@ -19,6 +19,16 @@ Hyprland:
 Every step of it comes with 0.4.0-rc.2. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
 
+## Built since 0.4.0-rc.2
+
+- **An answer begun while you talk.** With a model on this computer or
+  your own server, the bot loads it when it starts listening and begins an
+  answer at each short pause. It is used only if you say nothing more
+  ([Starting on the answer early](voice.md#starting-on-the-answer-early)).
+- **Reminders in the terminal.** `alwaysbot chat` and the terminal face
+  set, list, cancel and ring them, shared with the desktop app
+  ([In the terminal](desktop.md#in-the-terminal)).
+
 ## New in 0.4.0-rc.2
 
 These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
@@ -217,12 +227,6 @@ from main.
 
 ## Still planned
 
-### Jobs that work without a model, everywhere
-
-Notes and "mute until 3" work without a model in the desktop app and the
-terminal. Still to come: reminders in `alwaysbot chat` and the terminal
-face, which today say they cannot set one there.
-
 ### The rest of the setup in the app
 
 Still done from a terminal: installing the `piper` program and
@@ -338,10 +342,6 @@ Proposed, not built.
   and runs on its own after a few seconds unless you cancel. Actions that
   always ask today (anything that sends, deletes or unlocks) would keep
   asking.
-- **Starting while you are still talking.** The brain begins on the
-  partial sentence as speech comes in, and checks its start against the
-  full sentence once you stop, so the answer arrives sooner. If you change
-  course mid-sentence, the early start is thrown away.
 - **AlwaysBot as an MCP server.** Claude Code, Codex and other coding
   agents could call AlwaysBot to have the pet show a card, say a line out
   loud or ask you something and wait for the answer. Every call goes

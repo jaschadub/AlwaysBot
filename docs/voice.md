@@ -303,6 +303,23 @@ or PulseAudio, choose them in your desktop's sound settings and leave
 `alwaysbot devices` lists the sound cards and the line to use, such as
 `input_device = "USB Webcam"`.
 
+## Starting on the answer early
+
+With a model on this computer or on your own server, the bot starts before
+you are done. It loads the model the moment it starts listening. At each
+short pause it begins an answer to what you have said so far. If you say
+nothing more, that answer is already on its way when the full pause ends;
+if you go on, it is thrown away. You never see or hear an answer to half a
+sentence, and none is kept.
+
+It works only for the built-in local brain (`kind = "direct"`), and only
+for what you say with the wake word or the talk key. Symbiont, coding
+agents and models in the cloud always wait for your whole sentence: the
+first two can act on what they hear, and the cloud would charge for answers
+nobody uses. Drafts go only where your messages go anyway. The model works
+a little more, so on a laptop you may want it off: `start_early = false`,
+or "Start on the answer while you are talking" on the Voice tab.
+
 ## Tuning
 
 Under `[voice]`, or on the Voice tab:
@@ -311,6 +328,7 @@ Under `[voice]`, or on the Voice tab:
 |---|---|
 | `silence_seconds` (0.8) | "Pause before it answers": how long a pause ends what you say. If you trail off ("remind me to call my…"), it waits a bit longer. |
 | `quick_finish` (off) | "Answer quickly when a request is clearly done": a little faster, but a pause between sentences may cut you off |
+| `start_early` (on) | "Start on the answer while you are talking": see [above](#starting-on-the-answer-early) |
 | `wake_threshold` | Set when you teach the wake word. Raise it if the bot wakes by accident, lower it if it misses you |
 | `check_wake_word` (on) | "Make sure it heard its name": each wake is checked with speech recognition first, which stops most false wakes from TV and talk. Turn it off only if the bot often misses you |
 | `check_follow_up` (on) | "Only answer what is said to it": what is heard without the wake word is checked first ([Talk that isn't for the bot](#talk-that-isnt-for-the-bot)) |
