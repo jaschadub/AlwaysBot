@@ -1135,6 +1135,12 @@ pub struct VoiceConfig {
     /// request, instead of waiting the full `silence_seconds`. Faster, but
     /// a pause between two sentences can end the request early.
     pub quick_finish: bool,
+    /// Load the model when the bot starts listening and begin an answer at
+    /// each short pause, used only when nothing more is said. Only with a
+    /// plain model on this computer or the user's own server. Left out of
+    /// the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub start_early: bool,
     /// Longest single request.
     #[serde(serialize_with = "tidy")]
     pub max_listen_seconds: f32,
@@ -1256,6 +1262,7 @@ impl Default for VoiceConfig {
             speech_level: 0.02,
             silence_seconds: 0.8,
             quick_finish: false,
+            start_early: true,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
             follow_up_seconds: 8.0,

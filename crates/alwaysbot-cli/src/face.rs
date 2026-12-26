@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
+use alwaysbot_brain::early::{Early, Heard, WithHeadStart};
 use alwaysbot_brain::Brain;
 use alwaysbot_brain::Gatekeeper;
 use alwaysbot_brain::Origin;
@@ -868,7 +869,9 @@ where
     let mut next_poll = Instant::now();
     let mut gate_trouble_shown = false;
 
-    let ask = |text: String| -> Turn<'_> {
+    // The answer begun while the user is still talking.
+    let mut early = Early::default();
+    let ask = |text: String, start| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
             // Reminders, notes and muting are done here, without the brain.
@@ -891,7 +894,8 @@ where
             // counts from now on.
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
-            take_turn(brain.get(), memory, &live, session, &text, |event| {
+            let brain = WithHeadStart::new(brain.get(), start);
+            take_turn(&brain, memory, &live, session, &text, |event| {
                 let _ = sink.send(event.clone());
             })
             .await
@@ -1033,7 +1037,24 @@ where
             }
             input = voice_input(voice) => {
                 let Some(link) = voice.as_mut() else { continue };
-                if let Some(samples) = link.feed(input) {
+                let utterance = link.feed(input);
+                // Not on the frame that ends the recording: what was begun
+                // waits for the recognized words.
+                if config.voice.start_early && utterance.is_none() && hearing.is_none() {
+                    let pause = link.pause();
+                    early.hear(
+                        brain,
+                        memory,
+                        || config.with_live_changes(&paths.config()).into_owned(),
+                        Heard {
+                            listening: turn.is_none() && link.listening() && link.asked(),
+                            pausing: pause.on,
+                            said: pause.said,
+                            ..Default::default()
+                        },
+                    );
+                }
+                if let Some(samples) = utterance {
                     if turn.is_some() || hearing.is_some() {
                         // One reply at a time, however the question arrives.
                         link.not_understood();
@@ -1042,13 +1063,15 @@ where
                     }
                 }
             }
+            _ = early.work() => {}
             heard = understood(&mut hearing) => {
                 hearing = None;
+                let begun = early.take();
                 let Some(link) = voice.as_mut() else { continue };
                 match heard {
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         app.on_heard(text.trim());
-                        turn = Some(ask(text.trim().to_string()));
+                        turn = Some(ask(text.trim().to_string(), begun));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -1182,7 +1205,7 @@ where
                             // A typed message takes over from listening.
                             link.hush();
                         }
-                        turn = Some(ask(text));
+                        turn = Some(ask(text, None));
                     }
                 }
             }

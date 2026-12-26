@@ -14,6 +14,7 @@ use alwaysbot_audio::player;
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 use alwaysbot_brain::approvals::Verdict;
 use alwaysbot_brain::converse::{summarise_session, take_turn_full, take_turn_with, TurnError};
+use alwaysbot_brain::early::{Early, Heard, WithHeadStart};
 use alwaysbot_brain::{Brain, BrainError, Gatekeeper, Origin};
 use alwaysbot_core::activity::{self, AllowedBy, Entry};
 use alwaysbot_core::approval::{self, Held, Said, Standing};
@@ -1925,7 +1926,9 @@ pub async fn run(
         .then(|| alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont()))
         .flatten();
     let mut checker_warmed: Option<std::time::Instant> = None;
-    let ask = |text: String, stored: String, sheet: Option<String>| -> Turn<'_> {
+    // The answer begun while the user is still talking.
+    let mut early = Early::default();
+    let ask = |text: String, stored: String, sheet: Option<String>, start| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
             // A vault connected or a model chosen while the face runs
@@ -1933,8 +1936,9 @@ pub async fn run(
             // It keeps the character's moves (`config.bot.moves`).
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
+            let brain = WithHeadStart::new(brain.get(), start);
             take_turn_with(
-                brain.get(),
+                &brain,
                 memory,
                 &live,
                 session,
@@ -2106,7 +2110,7 @@ pub async fn run(
                 emit(Update::Chat(ChatEvent::You {
                     text: shown.clone(),
                 }));
-                turn = Some(ask(sent, shown, sheet_for.take()));
+                turn = Some(ask(sent, shown, sheet_for.take(), None));
                 spoken_turn = false;
             }
             continue;
@@ -2609,6 +2613,32 @@ pub async fn run(
             input = voice_input(&mut voice) => {
                 let Some(link) = voice.as_mut() else { continue };
                 let utterance = link.feed(input);
+                // Not on the frame that ends the recording: what was begun
+                // waits for the recognized words.
+                if config.voice.start_early && utterance.is_none() && hearing.is_none() {
+                    let free = turn.is_none()
+                        && asking.is_none()
+                        && holding.is_none()
+                        && peeks.pending.is_none();
+                    let pause = link.pause();
+                    let made_ready = early.hear(
+                        brain,
+                        memory,
+                        || config.with_live_changes(&paths.config()).into_owned(),
+                        Heard {
+                            listening: free && link.listening() && link.asked(),
+                            pausing: pause.on,
+                            said: pause.said,
+                            language: link.heard_language(),
+                            before: said_so_far.as_deref(),
+                        },
+                    );
+                    if made_ready {
+                        // The same model checks talk nobody asked for, so
+                        // it needs no loading of its own.
+                        checker_warmed = Some(std::time::Instant::now());
+                    }
+                }
                 for event in link.take_check_events() {
                     use alwaysbot_audio::miccheck::CheckEvent;
                     match event {
@@ -2684,8 +2714,10 @@ pub async fn run(
                     }
                 }
             }
+            _ = early.work() => {}
             heard = understood(&mut hearing) => {
                 hearing = None;
+                let begun = early.take();
                 alwaysbot_core::timing::mark(&match &heard {
                     Ok(text) => format!("speech recognized ({} characters)", text.chars().count()),
                     Err(_) => "speech recognition failed".to_string(),
@@ -2911,7 +2943,7 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
                         }));
-                        turn = Some(ask(sent, shown, sheet_for.take()));
+                        turn = Some(ask(sent, shown, sheet_for.take(), begun));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -3638,7 +3670,7 @@ pub async fn run(
                             text: shown.clone(),
                         }));
                     }
-                    turn = Some(ask(sent, shown, sheet_for.take()));
+                    turn = Some(ask(sent, shown, sheet_for.take(), None));
                 }
                 Some(Command::Catch(item)) => {
                     presence.touch();
@@ -3671,7 +3703,7 @@ pub async fn run(
                         emit(Update::Chat(ChatEvent::You {
                             text: shown.clone(),
                         }));
-                        turn = Some(ask(sent, shown, sheet_for.take()));
+                        turn = Some(ask(sent, shown, sheet_for.take(), None));
                     }
                 }
                 Some(Command::AskScreen) => {
@@ -5498,6 +5530,86 @@ mod tests {
         })
         .await;
         chat(&updates)
+    }
+
+    /// A plain model at home, which may start early.
+    #[derive(Default)]
+    struct AtHome {
+        started: std::sync::atomic::AtomicUsize,
+        asked: std::sync::atomic::AtomicUsize,
+    }
+
+    #[async_trait::async_trait]
+    impl Brain for AtHome {
+        fn name(&self) -> &str {
+            "at-home"
+        }
+        fn can_start_early(&self) -> bool {
+            true
+        }
+        async fn start_early(
+            &self,
+            request: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<alwaysbot_brain::Answer, BrainError> {
+            self.started
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let answer = self.answer(request, sink).await;
+            self.asked.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            answer
+        }
+        async fn reply(
+            &self,
+            _: &BrainRequest,
+            sink: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            self.asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let _ = sink.send("[happy] Why did the crab blush?".to_string());
+            Ok("[happy] Why did the crab blush?".to_string())
+        }
+    }
+
+    /// Says one request with the wake word at the pace of real talk;
+    /// returns how often an answer was started early, how often the brain
+    /// was asked the usual way, and what the bot said.
+    async fn say_slowly(start_early: bool) -> (usize, usize, Vec<String>) {
+        let mut bench = bench();
+        bench.config.bot.follow_up = false;
+        bench.config.voice.start_early = start_early;
+        let (mut link, microphone, synth) = link(&bench, "tell me a joke", Duration::ZERO);
+        link.set_recognize_ahead(true, false);
+        let brain = AtHome::default();
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            let mut frames = spoken_request();
+            frames.extend(std::iter::repeat_n(vec![0.0; FRAME], 8));
+            for frame in frames {
+                microphone.send(VoiceInput::Frame(frame)).ok().unwrap();
+                tokio::time::sleep(Duration::from_millis(40)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(600)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let chat = chat(&updates);
+        let you = chat
+            .iter()
+            .filter(|e| matches!(e, ChatEvent::You { .. }))
+            .count();
+        assert_eq!(you, 1, "{chat:?}");
+        assert_eq!(bench.memory.recent_turns(10).unwrap().len(), 2);
+        let count =
+            |n: &std::sync::atomic::AtomicUsize| n.load(std::sync::atomic::Ordering::SeqCst);
+        (count(&brain.started), count(&brain.asked), synth.said())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_answer_begun_in_the_pause_is_said_once_the_user_is_done() {
+        let (started, _, said) = say_slowly(true).await;
+        assert_eq!(started, 1);
+        assert_eq!(said, ["Why did the crab blush?"]);
+        let (started, asked, said) = say_slowly(false).await;
+        assert_eq!((started, asked), (0, 1));
+        assert_eq!(said, ["Why did the crab blush?"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

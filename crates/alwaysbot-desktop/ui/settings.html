@@ -593,6 +593,14 @@
             of waiting the full pause. Faster, but a pause between two sentences can end your
             request early.
           </p>
+          <label class="check">
+            <input id="start_early" type="checkbox" /> Start on the answer while you are talking
+          </label>
+          <p class="hint">
+            Loads the model when it starts listening and begins an answer at each short pause. You
+            see and hear it only when you say nothing more. Works with a model on this computer or
+            your own server, and uses it a little more.
+          </p>
           <label for="hearing_words">Names and words it should know</label>
           <input id="hearing_words" type="text" placeholder="Hyprland, Priya, Ollama" />
           <p class="hint">

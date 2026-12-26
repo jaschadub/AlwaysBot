@@ -24,6 +24,7 @@ pub mod converse;
 pub mod copy;
 pub(crate) mod direct;
 pub mod discover;
+pub mod early;
 mod fallback;
 pub mod imap;
 pub mod mcp;
@@ -43,6 +44,7 @@ use alwaysbot_core::memory::{Role, Turn};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use tokio::sync::mpsc::UnboundedSender;
 
 pub use approvals::{gatekeeper, Gatekeeper, SymbiontGate};
@@ -81,7 +83,7 @@ impl BrainError {
 }
 
 /// Everything a brain needs for one reply.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct BrainRequest {
     /// Who the bot is and how to format replies.
     pub system: String,
@@ -235,6 +237,30 @@ pub trait Brain: Send + Sync {
         true
     }
 
+    /// Whether an answer may be begun before the user is done talking and
+    /// thrown away when they go on (see [`early`]). Only for a brain where
+    /// that does nothing and costs nothing: a plain model at home.
+    fn can_start_early(&self) -> bool {
+        false
+    }
+
+    /// [`Brain::answer`] for a request that may be thrown away. It never
+    /// hands the request on to another brain.
+    async fn start_early(
+        &self,
+        request: &BrainRequest,
+        sink: &UnboundedSender<String>,
+    ) -> Result<Answer, BrainError> {
+        self.answer(request, sink).await
+    }
+
+    /// Work that loads the model and has it read `request`, which has no
+    /// words of the user's yet, so the real one is answered sooner. `None`
+    /// when there is nothing to gain.
+    fn get_ready(&self, _request: &BrainRequest) -> Option<BoxFuture<'static, ()>> {
+        None
+    }
+
     /// Produces a reply. Text is sent to `sink` as it arrives and the whole
     /// reply is returned at the end. A closed sink is not an error.
     async fn reply(
@@ -294,6 +320,14 @@ impl Brain for Placed {
         sink: &UnboundedSender<String>,
     ) -> Result<String, BrainError> {
         self.brain.reply(&self.prepared(request), sink).await
+    }
+
+    fn can_start_early(&self) -> bool {
+        self.reach != Reach::Cloud && self.brain.can_start_early()
+    }
+
+    fn get_ready(&self, request: &BrainRequest) -> Option<BoxFuture<'static, ()>> {
+        self.brain.get_ready(&self.prepared(request))
     }
 
     /// The backend's own answer, which may say it looked something up, with
@@ -521,7 +555,7 @@ fn build_direct_elsewhere(config: &BrainConfig) -> Option<Box<dyn Brain>> {
         DirectTarget::MyServer => {
             let endpoint = config.server.as_direct(&config.direct);
             let server = Box::new(Placed {
-                brain: Box::new(DirectBrain::new(&endpoint, timeout)),
+                brain: Box::new(DirectBrain::new(&endpoint, timeout).starting_early()),
                 reach: config.server.reach(),
                 about,
                 abilities: String::new(),
