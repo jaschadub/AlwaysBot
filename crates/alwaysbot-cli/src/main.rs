@@ -26,6 +26,7 @@ mod setup;
 mod term;
 mod tools;
 mod trust;
+mod typed;
 mod update;
 mod voice;
 mod wakebench;
@@ -912,6 +913,24 @@ fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, 
     if config.brain.fallback == Some(kind) {
         config.brain.fallback = None;
     }
+}
+
+/// `config` with the moves of the chosen character, so the bot knows it has
+/// them and `/move` can name them.
+fn with_moves(paths: &Paths, mut config: Config) -> Config {
+    let character = alwaysbot_core::character::chosen(paths, &config.bot.character);
+    config.bot.moves = character.repertoire().names();
+    config.bot.move_lines = character.move_lines();
+    config
+}
+
+/// The configuration as `/brain`, `/name` or `/character` just saved it, or
+/// `old` when it cannot be read.
+fn started_over(paths: &Paths, old: &Config) -> Config {
+    with_moves(
+        paths,
+        Config::load(&paths.config()).unwrap_or_else(|_| old.clone()),
+    )
 }
 
 /// Turns text-only chat on or off, or says whether it is on. A desktop face
@@ -2146,18 +2165,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
             memory.set_learning(alwaysbot_core::memory::Learned::Typed);
-            let brain = alwaysbot_brain::build(&config.brain);
+            let config = with_moves(&paths, config);
             if message.is_empty() {
-                chat::interactive(&paths, brain.as_ref(), &memory, &config, &paths.config())
-                    .await?;
+                chat::interactive(&paths, &memory, config).await?;
             } else {
+                let brain = alwaysbot_brain::build(&config.brain);
                 chat::once(&paths, brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
         }
         Command::Face { voice, no_voice } => {
             let _running = only_one(&paths, "alwaysbot face")?;
             let memory = Memory::open(&paths.memory())?;
-            let brain = alwaysbot_brain::build(&config.brain);
+            let config = with_moves(&paths, config);
             let mode = match (voice, no_voice) {
                 (true, _) if config.voice.text_only => bail!(
                     "text-only chat is on; turn it off with `alwaysbot text-only off` to use voice"
@@ -2167,7 +2186,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 _ if config.voice.text_only => face::VoiceMode::Off,
                 _ => face::VoiceMode::Auto,
             };
-            face::run(&paths, &config, brain.as_ref(), &memory, mode).await?;
+            face::run(&paths, config, &memory, mode).await?;
         }
         Command::Listen => {
             if config.voice.text_only {

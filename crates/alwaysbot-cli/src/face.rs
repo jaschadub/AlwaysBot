@@ -255,8 +255,21 @@ impl App {
             self.expanded = true;
             return Action::None;
         }
-        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
+        let command = commands::parse(&text);
+        if command == Some(Command::Quit) || text == "/q" {
             return Action::Quit;
+        }
+        if command == Some(Command::Stop) {
+            // As Esc, but it never closes the chat.
+            self.input.clear();
+            if self.activity() == Activity::Thinking {
+                return Action::Cancel;
+            }
+            if self.voice().is_some_and(|v| v.speaking) {
+                return Action::Hush;
+            }
+            self.note("there is nothing to stop".to_string());
+            return Action::None;
         }
         if self.activity() != Activity::Idle {
             // One reply at a time; the text stays in the box until then.
@@ -330,6 +343,9 @@ impl App {
             }
             // Only a move the character has is claimed.
             ReplyEvent::Move(what) if self.moves.contains(what) => {
+                // The face has no limbs for it, so it joins in with a trick.
+                self.presence
+                    .on_reply(&ReplyEvent::Trick(alwaysbot_core::Trick::Wiggle));
                 self.note(format!("{} does a {what}", self.name))
             }
             ReplyEvent::Move(_) => {}
@@ -755,13 +771,83 @@ async fn event_loop<B>(
     session: &str,
     mut voice: Option<VoiceLink>,
     gate: Option<&dyn Gatekeeper>,
-    mut asker: Asker,
-) -> Result<usize>
+    asker: Asker,
+) -> Result<(usize, Config)>
 where
     B: Backend,
     B::Error: Send + Sync + 'static,
 {
     let mut app = App::new(&config.bot.name);
+    let mut exchanges = 0;
+    let mut next = stretch(
+        terminal,
+        &mut keys,
+        &mut app,
+        &mut exchanges,
+        paths,
+        config,
+        brain,
+        memory,
+        session,
+        &mut voice,
+        gate,
+        asker,
+    )
+    .await?;
+    let mut config = config.clone();
+    while next == Next::StartOver {
+        config = crate::started_over(paths, &config);
+        app.name.clone_from(&config.bot.name);
+        let brain = alwaysbot_brain::build(&config.brain);
+        let gate = alwaysbot_brain::gatekeeper(&config.brain);
+        next = stretch(
+            terminal,
+            &mut keys,
+            &mut app,
+            &mut exchanges,
+            paths,
+            &config,
+            brain.as_ref(),
+            memory,
+            session,
+            &mut voice,
+            gate.as_deref(),
+            Asker::new(ask::Rules::new(paths, &config)),
+        )
+        .await?;
+    }
+    Ok((exchanges, config))
+}
+
+/// Why a stretch of the chat ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Quit,
+    /// `/brain`, `/name` or `/character` changed the settings: go on with
+    /// them.
+    StartOver,
+}
+
+/// Runs with one brain and name until the user quits or changes them.
+#[allow(clippy::too_many_arguments)]
+async fn stretch<B>(
+    terminal: &mut Terminal<B>,
+    keys: &mut (impl Stream<Item = std::io::Result<Event>> + Unpin),
+    app: &mut App,
+    exchanges: &mut usize,
+    paths: &Paths,
+    config: &Config,
+    brain: &dyn Brain,
+    memory: &Memory,
+    session: &str,
+    voice: &mut Option<VoiceLink>,
+    gate: Option<&dyn Gatekeeper>,
+    mut asker: Asker,
+) -> Result<Next>
+where
+    B: Backend,
+    B::Error: Send + Sync + 'static,
+{
     app.set_moves(&config.bot.moves);
     let wake_phrase = config.bot.wake_phrase();
     let dnd = dnd_reason(paths, config);
@@ -776,7 +862,8 @@ where
     let mut spoken_turn = false;
     let mut hearing: Option<Hearing> = None;
     let mut ticker = tokio::time::interval(TICK);
-    let mut exchanges = 0;
+    // `/character` was sent: another character has other moves.
+    let mut start_over = false;
     // Tool calls that ask first: looking for them, and passing an answer on.
     let mut polling: Option<Pending<'_, Result<Vec<Held>, String>>> = None;
     let mut deciding: Option<Pending<'_, String>> = None;
@@ -830,7 +917,7 @@ where
             if turn.take().is_some() {
                 while events.try_recv().is_ok() {}
                 app.on_interrupted();
-                deciding = deciding.or(let_go(&mut app, &mut asker, gate));
+                deciding = deciding.or(let_go(app, &mut asker, gate));
             }
             spoken_turn = false;
             continue;
@@ -849,7 +936,7 @@ where
                 }
                 if let Some(answer) = asker.expired(now) {
                     app.on_asked();
-                    deciding = settle(&mut app, gate, answer);
+                    deciding = settle(app, gate, answer);
                 }
                 if app.presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     let dnd = dnd_reason(paths, config);
@@ -859,7 +946,7 @@ where
                     app.set_dnd(dnd);
                 }
             }
-            Some(event) = events.recv() => deliver(&mut app, &mut voice, &event),
+            Some(event) = events.recv() => deliver(app, voice, &event),
             found = settled(&mut polling) => {
                 polling = None;
                 let now = Instant::now();
@@ -868,7 +955,7 @@ where
                     Ok(held) => match asker.found(held, now) {
                         Some(Found::Ask(question)) => app.on_ask(question, asker.keys()),
                         Some(Found::Settle(answer)) => {
-                            deciding = settle(&mut app, gate, answer);
+                            deciding = settle(app, gate, answer);
                         }
                         None => {}
                     },
@@ -894,7 +981,7 @@ where
                 }
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
-                    deliver(&mut app, &mut voice, &event);
+                    deliver(app, voice, &event);
                 }
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
@@ -902,14 +989,17 @@ where
                 spoken_turn = false;
                 match result {
                     Ok(origin) => {
-                        exchanges += 1;
+                        *exchanges += 1;
                         app.on_turn_done(None);
                         app.on_answered_by(origin.as_ref());
                     }
                     Err(e) => app.on_turn_done(Some(e.to_string())),
                 }
+                if start_over {
+                    return Ok(Next::StartOver);
+                }
             }
-            input = voice_input(&mut voice) => {
+            input = voice_input(voice) => {
                 let Some(link) = voice.as_mut() else { continue };
                 if let Some(samples) = link.feed(input) {
                     if turn.is_some() || hearing.is_some() {
@@ -953,12 +1043,12 @@ where
                     Action::Answer(said) => {
                         if let Some(answer) = asker.answer(said) {
                             app.on_asked();
-                            deciding = settle(&mut app, gate, answer);
+                            deciding = settle(app, gate, answer);
                         }
                     }
                     Action::Cancel => {
                         turn = None;
-                        deciding = deciding.or(let_go(&mut app, &mut asker, gate));
+                        deciding = deciding.or(let_go(app, &mut asker, gate));
                         while events.try_recv().is_ok() {}
                         if let Some(link) = voice.as_mut() {
                             link.reply_done(false, spoken_turn);
@@ -1033,7 +1123,29 @@ where
                         }
                         app.on_turn_done(None);
                     }
+                    Action::Send(text)
+                        if matches!(
+                            commands::parse(&text),
+                            Some(Command::Brain(_) | Command::Name(_))
+                        ) =>
+                    {
+                        let change = commands::parse(&text)
+                            .and_then(|command| alwaysbot_core::switching::change(paths, &command));
+                        let Some(change) = change else { continue };
+                        for event in &change.events {
+                            deliver(app, voice, event);
+                        }
+                        if let Some(link) = voice.as_mut() {
+                            link.reply_done(true, false);
+                        }
+                        app.on_turn_done(None);
+                        if change.changed {
+                            return Ok(Next::StartOver);
+                        }
+                    }
                     Action::Send(text) => {
+                        start_over =
+                            matches!(commands::parse(&text), Some(Command::Character(Some(_))));
                         if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
                             // A typed message takes over from listening.
                             link.hush();
@@ -1048,7 +1160,7 @@ where
         // Closing down is no answer, and no answer is no.
         let _ = gate.decide(&held.id, false).await;
     }
-    Ok(exchanges)
+    Ok(Next::Quit)
 }
 
 /// Whether the face should hear and speak.
@@ -1096,28 +1208,23 @@ fn told_about(link: VoiceLink) -> VoiceLink {
 }
 
 /// Shows the face until the user quits, then saves a summary of the chat.
-pub async fn run(
-    paths: &Paths,
-    config: &Config,
-    brain: &dyn Brain,
-    memory: &Memory,
-    voice: VoiceMode,
-) -> Result<()> {
+pub async fn run(paths: &Paths, config: Config, memory: &Memory, voice: VoiceMode) -> Result<()> {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         bail!("the face needs a terminal; use `alwaysbot chat` for plain text");
     }
-    let voice = open_voice(paths, config, voice)?;
+    let voice = open_voice(paths, &config, voice)?;
+    let brain = alwaysbot_brain::build(&config.brain);
     let session = Uuid::new_v4().to_string();
     let gate = alwaysbot_brain::gatekeeper(&config.brain);
-    let asker = Asker::new(ask::Rules::new(paths, config));
+    let asker = Asker::new(ask::Rules::new(paths, &config));
     let mut terminal = ratatui::init();
     let keys = EventStream::new();
     let result = event_loop(
         &mut terminal,
         keys,
         paths,
-        config,
-        brain,
+        &config,
+        brain.as_ref(),
         memory,
         &session,
         voice,
@@ -1126,10 +1233,17 @@ pub async fn run(
     )
     .await;
     ratatui::restore();
-    let exchanges = result?;
+    let (exchanges, now) = result?;
+    // Another brain may have taken over in the meantime.
+    let brain = if now.brain == config.brain {
+        brain
+    } else {
+        alwaysbot_brain::build(&now.brain)
+    };
+    let config = now;
 
     let config = config.with_live_changes(&paths.config());
-    if let Err(e) = summarise_session(brain, memory, &config, &session, exchanges).await {
+    if let Err(e) = summarise_session(brain.as_ref(), memory, &config, &session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
     Ok(())
@@ -1176,6 +1290,53 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    /// `/name` goes on under the new name in the same window, `/stop` with
+    /// nothing running says so, and `/quit` leaves.
+    #[tokio::test]
+    async fn a_new_name_is_taken_without_restarting() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        config.save(&paths.config()).unwrap();
+        let memory = Memory::in_memory().unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let typing = async {
+            for line in ["/name Biscuit", "/stop", "/quit"] {
+                for c in line.chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
+                    press.send(Ok(Event::Key(key(c)))).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        let run = event_loop(
+            &mut terminal,
+            keys,
+            &paths,
+            &config,
+            &Scripted(&["unused"]),
+            &memory,
+            "session",
+            None,
+            None,
+            Asker::new(crate::ask::testing::rules(home.path(), true)),
+        );
+        let (ended, ()) =
+            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, typing) })
+                .await
+                .expect("/quit ends the chat");
+        let (exchanges, now) = ended.unwrap();
+        assert_eq!(exchanges, 0);
+        assert_eq!(now.bot.name, "Biscuit");
+        assert_eq!(Config::load(&paths.config()).unwrap().bot.name, "Biscuit");
+        let screen = buffer_text(&terminal);
+        assert!(screen.contains("nothing to stop"), "{screen}");
     }
 
     /// The whole loop, from key presses to the stored conversation, with a
@@ -1230,7 +1391,7 @@ mod tests {
             Asker::new(crate::ask::testing::rules(home.path(), true)),
         );
         let (exchanges, ()) = tokio::join!(run, typing);
-        assert_eq!(exchanges.unwrap(), 2);
+        assert_eq!(exchanges.unwrap().0, 2);
 
         let text = buffer_text(&terminal);
         assert!(text.contains("you: hello"), "{text}");
@@ -1322,7 +1483,7 @@ mod tests {
             result
         };
         let (exchanges, ()) = tokio::join!(run, typing);
-        assert_eq!(exchanges.unwrap(), 1);
+        assert_eq!(exchanges.unwrap().0, 1);
         let text = shown.into_inner().unwrap();
         assert!(text.contains("Pixel wants to use set_light"), "{text}");
         assert!(text.contains("(allowed)"), "{text}");
@@ -1497,7 +1658,7 @@ mod tests {
             Asker::new(crate::ask::testing::rules(home.path(), true)),
         );
         let (exchanges, ()) = tokio::join!(run, acting);
-        assert_eq!(exchanges.unwrap(), 2);
+        assert_eq!(exchanges.unwrap().0, 2);
 
         let text = buffer_text(&terminal);
         assert!(text.contains("you: good morning"), "{text}");

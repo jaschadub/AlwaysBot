@@ -18,9 +18,9 @@ use alwaysbot_brain::Gatekeeper;
 use alwaysbot_core::approval::{self, FirstStep, Held, Said, Standing};
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::Config;
-use futures_util::{Stream, StreamExt};
 
 use crate::paths::Paths;
+use crate::typed::Lines;
 
 /// How often held calls are looked for while a reply is on its way. Every
 /// look is a request symbi 3.0.0 logs, so not more often than this.
@@ -205,7 +205,7 @@ pub async fn while_running<T>(
     turn: impl Future<Output = T>,
     gate: Option<&dyn Gatekeeper>,
     asker: &mut Asker,
-    answers: &mut (impl Stream<Item = String> + Unpin),
+    answers: &mut impl Lines,
     mut show: impl FnMut(&str),
 ) -> T {
     let mut turn = pin!(turn);
@@ -250,7 +250,7 @@ pub async fn while_running<T>(
                         _ = tokio::time::sleep_until(until.into()) => {
                             break asker.expired(Instant::now());
                         }
-                        line = answers.next() => line,
+                        line = answers.next_line("") => line,
                     };
                     match line {
                         // The input closed: nobody is there to say yes.
@@ -325,7 +325,10 @@ pub mod testing {
 #[cfg(test)]
 mod tests {
     use super::testing::{rules, Queue};
+    use futures_util::StreamExt;
+
     use super::*;
+    use crate::typed::Piped;
 
     fn call(id: &str) -> Held {
         Held {
@@ -384,10 +387,12 @@ mod tests {
         let mut asker = Asker::new(rules(dir.path(), asks));
         let lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
         // Lines arrive a little after the question, as typed.
-        let mut answers = Box::pin(futures_util::stream::iter(lines).then(|line| async move {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-            line
-        }));
+        let mut answers = Piped(Box::pin(futures_util::stream::iter(lines).then(
+            |line| async move {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                line
+            },
+        )));
         let mut shown = Vec::new();
         let turn = async {
             // The reply waits until its tool call was answered.
@@ -433,7 +438,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let queue = Queue::holding("set_light");
         let mut asker = Asker::new(rules(dir.path(), true));
-        let mut answers = Box::pin(futures_util::stream::pending::<String>());
+        let mut answers = Piped(futures_util::stream::pending::<String>());
         let turn = async {
             while !queue.waiting.lock().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;

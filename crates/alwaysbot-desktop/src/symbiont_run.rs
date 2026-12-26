@@ -100,7 +100,7 @@ impl Keeper {
             port_taken: port_taken(&symbiont.url) || port_taken(&symbiont.api_url),
             project_exists: paths.symbiont().join("symbiont.toml").exists(),
             symbi_found: alwaysbot_audio::program_found("symbi"),
-            cli: cli_program(),
+            cli: alwaysbot_core::program::command_line(),
         };
         let note = match plan(&facts) {
             Plan::Stop => {
@@ -174,17 +174,6 @@ fn port_taken(url: &str) -> bool {
         return false;
     };
     std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-}
-
-/// The `alwaysbot` program: next to this app (as the packages install
-/// both), else on PATH.
-fn cli_program() -> Option<PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("alwaysbot")))
-        .filter(|path| path.is_file());
-    beside
-        .or_else(|| alwaysbot_audio::program_found("alwaysbot").then(|| PathBuf::from("alwaysbot")))
 }
 
 #[cfg(test)]
