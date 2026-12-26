@@ -50,6 +50,9 @@ On the main branch, in the next release:
   ([Proton Drive](tools.md#proton-drive)).
 - **A browser for pages that need one.** Opt-in, sandboxed and only for
   reading ([Tools](tools.md#a-browser-for-pages-that-need-one)).
+- **Calls from coding agents.** Claude Code, Codex and others can have the
+  pet show a card, say a line or ask you something and wait for the answer,
+  off until you turn it on ([Calls from coding agents](agent-calls.md)).
 
 ## New in 0.4.0-rc.2
 
@@ -307,11 +310,6 @@ Proposed, not built.
   and runs on its own after a few seconds unless you cancel. Actions that
   always ask today (anything that sends, deletes or unlocks) would keep
   asking.
-- **AlwaysBot as an MCP server.** Claude Code, Codex and other coding
-  agents could call AlwaysBot to have the pet show a card, say a line out
-  loud or ask you something and wait for the answer. Every call goes
-  through the same permission check as the bot's own tools, and the
-  server listens on this computer only.
 
 ### Also planned
 

@@ -50,15 +50,77 @@ pub fn remove(path: &Path) {
 
 /// Reads one line from `stream` and hands it on, trimmed.
 fn read_request(stream: impl std::io::Read, on_line: &impl Fn(&str)) {
-    let mut line = String::new();
     // Requests are a word or two; a longer line is cut there and dropped.
-    let stream = std::io::Read::take(stream, MAX_LINE);
-    if BufReader::new(stream).read_line(&mut line).is_ok() && (line.len() as u64) < MAX_LINE {
-        let line = line.trim();
-        if !line.is_empty() {
-            on_line(line);
-        }
+    if let Some(line) = read_line(stream, MAX_LINE) {
+        on_line(&line);
     }
+}
+
+/// One trimmed line of fewer than `max` bytes, unless it is empty.
+fn read_line(stream: impl std::io::Read, max: u64) -> Option<String> {
+    let mut line = String::new();
+    let stream = std::io::Read::take(stream, max);
+    let read = BufReader::new(stream).read_line(&mut line).is_ok();
+    let line = line.trim();
+    (read && (line.len() as u64) < max && !line.is_empty()).then(|| line.to_string())
+}
+
+// --- Calls that are answered ------------------------------------------------
+
+/// The longest call read by [`serve_calls`], in bytes.
+const MAX_CALL: u64 = 32 * 1024;
+
+/// Most calls answered at once; further ones are closed unanswered.
+const MAX_CALLS: usize = 32;
+
+/// How long a caller waits for the next line of an answer. The one who
+/// answers sends a line every second or so.
+#[cfg_attr(windows, allow(dead_code))]
+const NEXT_LINE: Duration = Duration::from_secs(15);
+
+/// Sends `line` to whoever serves calls at `path` and returns what the
+/// answer is read from, line by line. Dropping it takes the call back. An
+/// error means nobody listens.
+pub fn call(path: &Path, line: &str) -> std::io::Result<Box<dyn BufRead + Send>> {
+    platform::call(path, line)
+}
+
+/// Starts taking calls at `path`: `answer` gets each call's line and what
+/// to write the answer to, on a thread of the call's own. Reading and
+/// writing never overlap, which a Windows pipe would not allow; an error
+/// from a write means the caller has gone.
+pub fn serve_calls(
+    path: &Path,
+    answer: impl Fn(&str, &mut dyn Write) + Send + Sync + 'static,
+) -> std::io::Result<()> {
+    if answers(path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            "calls are already taken there",
+        ));
+    }
+    platform::serve_calls(path, std::sync::Arc::new(answer))
+}
+
+/// What [`serve_calls`] answers with.
+type Answer = std::sync::Arc<dyn Fn(&str, &mut dyn Write) + Send + Sync>;
+
+/// Answers one call on a thread of its own, unless too many are running.
+fn answer_call<S: std::io::Read + Write + Send + 'static>(
+    mut stream: S,
+    answer: &Answer,
+    running: &std::sync::Arc<()>,
+) {
+    if std::sync::Arc::strong_count(running) > MAX_CALLS {
+        return;
+    }
+    let (answer, running) = (answer.clone(), running.clone());
+    std::thread::spawn(move || {
+        if let Some(line) = read_line(&mut stream, MAX_CALL) {
+            answer(&line, &mut stream);
+        }
+        drop(running);
+    });
 }
 
 #[cfg(unix)]
@@ -90,6 +152,33 @@ mod platform {
                 // A caller that sends nothing must not hold up the next one.
                 let _ = stream.set_read_timeout(Some(WAIT));
                 read_request(stream, &on_line);
+            }
+        });
+        Ok(())
+    }
+
+    pub fn call(path: &Path, line: &str) -> std::io::Result<Box<dyn BufRead + Send>> {
+        let mut stream = UnixStream::connect(path)?;
+        stream.set_write_timeout(Some(WAIT))?;
+        stream.set_read_timeout(Some(NEXT_LINE))?;
+        writeln!(stream, "{line}")?;
+        Ok(Box::new(BufReader::new(stream)))
+    }
+
+    pub fn serve_calls(path: &Path, answer: Answer) -> std::io::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::remove_file(path);
+        if let Some(folder) = path.parent() {
+            crate::private::create_folder(folder)?;
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        std::thread::spawn(move || {
+            let running = std::sync::Arc::new(());
+            for stream in listener.incoming().flatten() {
+                let _ = stream.set_read_timeout(Some(WAIT));
+                let _ = stream.set_write_timeout(Some(WAIT));
+                answer_call(stream, &answer, &running);
             }
         });
         Ok(())
@@ -153,6 +242,25 @@ mod platform {
         Ok(())
     }
 
+    pub fn call(path: &Path, line: &str) -> std::io::Result<Box<dyn BufRead + Send>> {
+        let mut stream = connect(path)?;
+        writeln!(stream, "{line}")?;
+        stream.flush()?;
+        Ok(Box::new(BufReader::new(stream)))
+    }
+
+    pub fn serve_calls(path: &Path, answer: Answer) -> std::io::Result<()> {
+        let name = pipe_name(path).to_ns_name::<GenericNamespaced>()?;
+        let listener = ListenerOptions::new().name(name).create_sync()?;
+        std::thread::spawn(move || {
+            let running = Arc::new(());
+            for stream in listener.incoming().flatten() {
+                answer_call(stream, &answer, &running);
+            }
+        });
+        Ok(())
+    }
+
     /// A named pipe leaves nothing on disk.
     pub fn remove(_path: &Path) {}
 }
@@ -181,6 +289,51 @@ mod tests {
         assert_eq!(got, ["chat", "talk"]);
         assert!(answers(&path));
         assert!(serve(&path, |_| {}).is_err());
+    }
+
+    #[test]
+    fn a_call_is_answered_line_by_line_and_notices_a_caller_who_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("calls.sock");
+        assert!(call(&path, "hello").is_err());
+        let (gone, left) = mpsc::channel();
+        serve_calls(&path, move |line, out| {
+            writeln!(out, "one {line}").unwrap();
+            writeln!(out, "two {line}").unwrap();
+            if line == "stay" {
+                while writeln!(out, "waiting").and_then(|()| out.flush()).is_ok() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                gone.send(()).unwrap();
+            }
+        })
+        .unwrap();
+        let lines: Vec<String> = call(&path, "hello")
+            .unwrap()
+            .lines()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(lines, ["one hello", "two hello"]);
+
+        let mut answer = call(&path, "stay").unwrap();
+        let mut line = String::new();
+        answer.read_line(&mut line).unwrap();
+        answer.read_line(&mut line).unwrap();
+        assert_eq!(line, "one stay\ntwo stay\n");
+        assert!(left.try_recv().is_err());
+        drop(answer);
+        left.recv_timeout(Duration::from_secs(5)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_the_user_may_call() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("calls.sock");
+        serve_calls(&path, |_, _| {}).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     #[cfg(windows)]

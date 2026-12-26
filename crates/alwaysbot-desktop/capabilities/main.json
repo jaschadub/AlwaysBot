@@ -20,6 +20,7 @@
     "allow-open-note-link",
     "allow-chat-commands",
     "allow-answer",
+    "allow-answer-agent",
     "allow-cancel",
     "allow-talk",
     "allow-toggle-mute",

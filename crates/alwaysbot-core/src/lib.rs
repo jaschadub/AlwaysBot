@@ -8,6 +8,7 @@ pub mod activity;
 pub mod addressed;
 pub mod agenda;
 pub mod agent_access;
+pub mod agent_calls;
 pub mod agent_session;
 pub mod approval;
 pub mod autostart;

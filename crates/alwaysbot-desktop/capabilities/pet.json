@@ -21,6 +21,7 @@
     "allow-open-note-link",
     "allow-chat-commands",
     "allow-answer",
+    "allow-answer-agent",
     "allow-music-button",
     "allow-cancel",
     "allow-talk",

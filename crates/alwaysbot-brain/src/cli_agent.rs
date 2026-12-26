@@ -341,6 +341,9 @@ impl CliAgentBrain {
         }
         let mut child = command
             .args(rest)
+            // Not one of the user's own sessions: it must not call the bot
+            // it answers for.
+            .env(alwaysbot_core::agent_calls::OWN, "1")
             .stdin(if filled.stdin.is_some() {
                 Stdio::piped()
             } else {

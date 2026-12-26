@@ -101,6 +101,7 @@
     "clipboard_help",
     "screen_questions",
     "notifications",
+    "agent_calls",
     "updates_check",
     "autostart",
     "brief_enabled",
