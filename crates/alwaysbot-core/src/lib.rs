@@ -24,6 +24,8 @@ pub mod commands;
 pub mod config;
 pub mod control_channel;
 pub mod dnd;
+pub mod document;
+pub mod drive;
 pub mod eggs;
 pub mod endpoints;
 pub mod face;

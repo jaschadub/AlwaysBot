@@ -286,7 +286,9 @@ pub fn tool_entry(project: &Path, kind: Kind, what: impl Into<String>, tool: &st
     let place = crate::approval::destination(project, tool);
     // A host name has no spaces; "your shared folders" and "this computer"
     // stay here.
-    let reach = if place.contains(' ') {
+    let reach = if crate::drive::is_tool(tool) {
+        Reach::Cloud
+    } else if place.contains(' ') {
         Reach::ThisComputer
     } else {
         Reach::of_host(&place)

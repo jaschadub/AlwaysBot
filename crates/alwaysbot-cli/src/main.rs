@@ -8,6 +8,7 @@ mod chat;
 mod chores;
 mod doctor;
 mod doctor_fix;
+mod drive;
 mod echotest;
 mod face;
 mod hearbench;
@@ -270,7 +271,13 @@ enum Command {
         #[command(subcommand)]
         action: mcp::McpAction,
     },
-    /// Run AlwaysBot's bridge for MCP tools (started by
+    /// Your Proton Drive: let the bot look into it, through Proton's own
+    /// program
+    Drive {
+        #[command(subcommand)]
+        action: drive::DriveAction,
+    },
+    /// Run AlwaysBot's bridge for MCP and drive tools (started by
     /// `alwaysbot symbiont up` when something is turned on)
     Bridge {
         /// Stop when this process ends
@@ -2299,6 +2306,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             ];
             mcp::command(&paths, &paths.symbiont(), &reserved, action)?
         }
+        Command::Drive { action } => drive::command(&paths, config, action)?,
         Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
