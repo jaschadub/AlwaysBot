@@ -1,5 +1,5 @@
 //! `alwaysbot search`: choosing who answers the `search` tool, turning the
-//! page reader on and off, and saying how it all stands.
+//! page reader and the browser on and off, and saying how it all stands.
 //!
 //! What goes into the Symbiont project is worked out in
 //! `alwaysbot_core::web`; this writes it (a manifest in `tools/` and a
@@ -14,7 +14,9 @@ use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::symbiont_env;
 use alwaysbot_core::symbiont_setup::{self, Readiness};
-use alwaysbot_core::web::{self, Provider, ToolPlan, HELPER_TOKEN_ENV, READER_TOOL, SEARCH_TOOL};
+use alwaysbot_core::web::{
+    self, Provider, ToolPlan, BROWSER_TOOL, HELPER_TOKEN_ENV, READER_TOOL, SEARCH_TOOL,
+};
 use alwaysbot_core::Config;
 use anyhow::{bail, Context, Result};
 use toml_edit::{value, Array, Item, Table};
@@ -238,7 +240,9 @@ pub fn reader(paths: &Paths, mut config: Config, on: bool) -> Result<()> {
         ensure_token(&project)?;
     } else if project.join("symbiont.toml").exists() {
         tools::remove(&project, READER_TOOL)?;
-        alwaysbot_core::links::forget_user_links(paths);
+        if !config.search.browser {
+            alwaysbot_core::links::forget_user_links(paths);
+        }
     }
     config.search.reader = on;
     config
@@ -260,6 +264,98 @@ pub fn reader(paths: &Paths, mut config: Config, on: bool) -> Result<()> {
     }
     println!("Restart `symbi up` for it to take effect.");
     Ok(())
+}
+
+/// Whether the sandboxed browser can work here, as one line.
+#[cfg(target_os = "linux")]
+fn browser_found(config: &Config) -> Result<String, String> {
+    alwaysbot_core::browser::find(&config.search.browser_program)
+        .map(|program| program.display().to_string())
+        .map_err(|why| why.to_string())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn browser_found(_config: &Config) -> Result<String, String> {
+    Err("the browser works only on Linux so far: its sandbox is Landlock".to_string())
+}
+
+/// `alwaysbot search browser on|off`.
+pub fn browser(paths: &Paths, mut config: Config, on: bool, program: Option<String>) -> Result<()> {
+    let project = paths.symbiont();
+    if let Some(program) = program {
+        config.search.browser_program = program;
+    }
+    let mut found = String::new();
+    if on {
+        found = browser_found(&config).map_err(anyhow::Error::msg)?;
+        need_project(&project)?;
+        check_helper_port(&config)?;
+        write_tool(&project, &web::browser_tool(&config.search))?;
+        ensure_token(&project)?;
+    } else {
+        if project.join("symbiont.toml").exists() {
+            tools::remove(&project, BROWSER_TOOL)?;
+        }
+        if !config.search.reader {
+            alwaysbot_core::links::forget_user_links(paths);
+        }
+    }
+    config.search.browser = on;
+    config
+        .save(&paths.config())
+        .with_context(|| format!("could not save {}", paths.config().display()))?;
+    if on {
+        println!("The browser is on, using {found} with an empty profile of its own.");
+        println!(
+            "It never uses your own browser profile or sign-ins, only reads, and asks you before \
+             every page. `alwaysbot search browse <address>` shows what the bot would read."
+        );
+        println!(
+            "`alwaysbot symbiont up` starts its helper; if you start `symbi up` yourself, run \
+             `alwaysbot search serve` too."
+        );
+        print_brain_note(&config);
+    } else {
+        println!("The browser is off.");
+    }
+    println!("Restart `symbi up` for it to take effect.");
+    Ok(())
+}
+
+/// `alwaysbot search browse <url>`: the browser by hand.
+#[cfg(target_os = "linux")]
+pub async fn browse(config: &Config, url: &str) -> Result<()> {
+    let url = alwaysbot_core::links::normalize(url)?;
+    let page = crate::browser::Opener::new(&config.search.browser_program)
+        .map_err(anyhow::Error::msg)?
+        .open(&url)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    let text = |name: &str| page[name].as_str().unwrap_or_default().to_string();
+    println!("{}\n{}\n\n{}", text("title"), text("url"), text("text"));
+    if page["cut"] == true {
+        println!("[cut here]");
+    }
+    let links = page["links"].as_array().cloned().unwrap_or_default();
+    if !links.is_empty() {
+        println!("\nLinks:");
+        for link in links {
+            println!(
+                "  {}: {}",
+                link["text"].as_str().unwrap_or_default(),
+                link["url"].as_str().unwrap_or_default()
+            );
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub async fn browse(config: &Config, _url: &str) -> Result<()> {
+    match browser_found(config) {
+        Err(why) => bail!(why),
+        Ok(_) => Ok(()),
+    }
 }
 
 fn print_brain_note(config: &Config) {
@@ -358,6 +454,22 @@ pub async fn findings(paths: &Paths, config: &Config) -> Vec<(Level, String)> {
             ));
         }
     }
+    if search.browser {
+        if !installed(BROWSER_TOOL) {
+            found.push((
+                Level::Warn,
+                "the browser is on but its tool is missing; run `alwaysbot search browser on` again"
+                    .to_string(),
+            ));
+        }
+        found.push(match browser_found(config) {
+            Ok(program) => (
+                Level::Ok,
+                format!("browser: {program} with an empty profile; asks before every page"),
+            ),
+            Err(why) => (Level::Warn, format!("the browser cannot start: {why}")),
+        });
+    }
     if search.needs_helper() {
         if crate::lookup::helper_answers(search.helper_port).await {
             found.push((
@@ -375,7 +487,7 @@ pub async fn findings(paths: &Paths, config: &Config) -> Vec<(Level, String)> {
             ));
         }
     }
-    let any = search.provider != Provider::Off || search.reader;
+    let any = search.provider != Provider::Off || search.reader || search.browser;
     if any && config.brain.kind != BrainKind::Symbiont {
         found.push((
             Level::Note,
@@ -634,6 +746,26 @@ mod tests {
         assert_eq!(env.get(HELPER_TOKEN_ENV), Some(&token));
         assert!(tools::remove(dir.path(), READER_TOOL).unwrap());
         assert!(!dir.path().join("tools/read_page.clad.toml").exists());
+    }
+
+    #[test]
+    fn the_browser_asks_under_every_preset() {
+        let dir = project();
+        write_tool(
+            dir.path(),
+            &web::browser_tool(&web::SearchConfig::default()),
+        )
+        .unwrap();
+        let cap = &capabilities(dir.path())["capabilities"]["browse_page"];
+        assert_eq!(cap["origin"].as_str(), Some("http://127.0.0.1:8097"));
+        assert_eq!(cap["path_prefix"].as_str(), Some("/v1/browse"));
+        for preset in [Preset::Open, Preset::Ask, Preset::Locked, Preset::Open] {
+            permissions::apply(dir.path(), preset).unwrap();
+            let listed = tools::list(dir.path()).unwrap();
+            let tool = listed.iter().find(|t| t.name == BROWSER_TOOL).unwrap();
+            assert!(tool.asks, "{preset}");
+        }
+        assert!(!permissions::repeatable(dir.path(), BROWSER_TOOL));
     }
 
     #[test]

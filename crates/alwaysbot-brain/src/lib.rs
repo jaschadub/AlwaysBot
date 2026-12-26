@@ -466,6 +466,7 @@ pub fn web_abilities(project: &std::path::Path) -> String {
     alwaysbot_core::web::abilities(
         has(alwaysbot_core::web::SEARCH_TOOL),
         has(alwaysbot_core::web::READER_TOOL),
+        has(alwaysbot_core::web::BROWSER_TOOL),
     )
 }
 

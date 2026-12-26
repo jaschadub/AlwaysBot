@@ -240,16 +240,15 @@ Still done from a terminal: installing the `piper` program and
 `alwaysbot symbiont init`. The first-start window does not offer your own
 server yet either.
 
-### A browser, opt-in
+### Doing things in the browser
 
-Web search and the page reader are built for the `symbiont` brain. Some
-pages need JavaScript, though, and some jobs mean doing things on a site
-rather than reading it. For those, a headless browser could run inside the sandbox with its own empty profile, read-only
-at first, and asking first before each use. It is not the default
-because it is slow, small local models are unreliable at driving it, and
-page text can try to steer the bot. It would never use your own browser
-or the sites you are signed in to. Even with a browser, the bot still needs
-search to find pages.
+The bot can open a page in a [sandboxed browser](tools.md#a-browser-for-pages-that-need-one),
+opt-in and only to read it. Some jobs mean clicking and typing on a site
+instead. That would come later and one step at a time: small local models are
+unreliable at it, page text can try to steer the bot, and every step that
+sends something would ask first. It would still never use your own browser
+or the sites you are signed in to. Mac and Windows wait for a sandbox as
+strict as the one on Linux.
 
 ### Home Assistant and other local services
 

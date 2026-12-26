@@ -3,6 +3,8 @@
 mod ask;
 mod bridge;
 mod brief;
+#[cfg(target_os = "linux")]
+mod browser;
 mod character;
 mod chat;
 mod chores;
@@ -743,9 +745,32 @@ enum SearchAction {
     },
     /// Let the bot read web pages you send it or that a search found
     Reader { state: OnOff },
+    /// Let the bot open pages that need JavaScript in a sandboxed browser
+    /// with an empty profile. Off by default, reads only, asks every time
+    Browser {
+        state: OnOff,
+        /// The browser to use instead of the first Chrome, Chromium, Brave
+        /// or Edge found
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Open one address in the sandboxed browser and print what the bot
+    /// would read there
+    Browse { url: String },
+    /// Close the sandbox around the browser (started by the helper)
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    BrowserJail {
+        #[arg(long)]
+        program: PathBuf,
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        proxy_port: u16,
+    },
     /// Show how web lookups are set up and whether they work
     Status,
-    /// Run the helper behind the page reader and the agent provider
+    /// Run the helper behind the page reader, the browser and the agent provider
     /// (`alwaysbot symbiont up` starts it by itself)
     Serve {
         /// Stop when the program that started it ends
@@ -2089,6 +2114,20 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
 async fn run(cli: Cli) -> Result<ExitCode> {
     // Only the desktop app rings reminders: the brain must not say it set one.
     alwaysbot_core::reminders::set_can_set(false);
+    // Before anything touches the user's files: the jail has no business
+    // with them.
+    #[cfg(target_os = "linux")]
+    if let Command::Search {
+        action:
+            SearchAction::BrowserJail {
+                program,
+                profile,
+                proxy_port,
+            },
+    } = &cli.command
+    {
+        browser::jail::run(program, profile, *proxy_port)?;
+    }
     let paths = Paths::discover()?;
     let (config, unknown) = Config::load_reporting(&paths.config())?;
     if !matches!(cli.command, Command::Doctor { .. }) {
@@ -2265,6 +2304,12 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 key_env,
             } => search::use_provider(&paths, config, provider, url, key_env)?,
             SearchAction::Reader { state } => search::reader(&paths, config, state == OnOff::On)?,
+            SearchAction::Browser { state, program } => {
+                search::browser(&paths, config, state == OnOff::On, program)?
+            }
+            SearchAction::Browse { url } => search::browse(&config, &url).await?,
+            #[cfg(target_os = "linux")]
+            SearchAction::BrowserJail { .. } => unreachable!("answered above"),
             SearchAction::Status => search::status(&paths, &config).await,
             SearchAction::Serve { with_parent } => {
                 lookup::serve(&paths, &config, with_parent).await?

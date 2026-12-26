@@ -2663,7 +2663,7 @@ pub async fn run(
                                     to: approval::destination(&paths.symbiont(), &held.tool),
                                     title: None,
                                     line: None,
-                                    offer: (!whole).then(|| vec!["once", "no", "never"]),
+                                    offer: (!approval::may_stand(&held)).then(|| vec!["once", "no", "never"]),
                                     details: shown.lines,
                                 }));
                                 if let Some(link) = voice.as_mut() {

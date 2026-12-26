@@ -413,14 +413,14 @@ fn tool_run_names(body: &Value) -> Vec<String> {
 }
 
 /// Whether any of the runtime's `tool_runs` was a web lookup: the search
-/// tool or the page reader. Symbiont names a run that reached ToolClad
+/// tool, the page reader or the browser. Symbiont names a run that reached ToolClad
 /// `toolclad:<name>`, and a refused one by the bare name; both count, so
 /// the label errs on the side of saying words left this computer.
 fn looked_up(tool_runs: &Value) -> bool {
     tool_runs.as_array().into_iter().flatten().any(|run| {
         let tool = run["tool"].as_str().unwrap_or_default();
         let tool = tool.strip_prefix("toolclad:").unwrap_or(tool);
-        tool == alwaysbot_core::web::SEARCH_TOOL || tool == alwaysbot_core::web::READER_TOOL
+        [web::SEARCH_TOOL, web::READER_TOOL, web::BROWSER_TOOL].contains(&tool)
     })
 }
 
@@ -715,6 +715,7 @@ mod tests {
         assert!(answer.origin.looked_up);
 
         assert!(looked_up(&json!([{"tool": "read_page"}])));
+        assert!(looked_up(&json!([{"tool": "toolclad:browse_page"}])));
         assert!(!looked_up(&json!([{"tool": "toolclad:weather"}])));
         assert!(!looked_up(&json!([])));
         assert!(!looked_up(&Value::Null));

@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::paths::Paths;
-use crate::web::{EVIDENCE_FOLDER, READER_TOOL};
+use crate::web::{BROWSER_TOOL, EVIDENCE_FOLDER, READER_TOOL};
 
 /// How long a link stays openable: long enough for one conversation.
 pub const KEEP_SECONDS: u64 = 12 * 60 * 60;
@@ -27,6 +27,8 @@ const MAX_LINKS: usize = 300;
 /// The longest address taken.
 const MAX_URL: usize = 2048;
 const FILE: &str = "web-links.json";
+/// Links on pages the browser showed, which only the browser may open.
+const PAGE_FILE: &str = "browser-links.json";
 
 /// Why a link is not opened, in words for the model to pass on.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -236,6 +238,13 @@ impl Links {
         paths.home.join(FILE)
     }
 
+    /// The links on pages the browser opened. They count only for the
+    /// browser, which asks before each page: a page may point anywhere, and
+    /// the page reader does not ask.
+    pub fn page_path(paths: &Paths) -> PathBuf {
+        paths.home.join(PAGE_FILE)
+    }
+
     /// The list in a file; a missing or unreadable file is an empty list.
     pub fn load(path: &Path) -> Self {
         fs::read_to_string(path)
@@ -368,11 +377,12 @@ fn own_folder(folder: &Path, _uid: Option<u32>) -> bool {
 }
 
 /// Remembers the links in a message the user sent, for the page reader.
-/// Does nothing unless the reader is set up in the Symbiont project. The
+/// Does nothing unless the reader or the browser is set up in the Symbiont project. The
 /// file holds addresses only, never the message.
 pub fn note_user_links(paths: &Paths, text: &str) {
     let tools = paths.symbiont().join("tools");
-    if !tools.join(format!("{READER_TOOL}.clad.toml")).exists() {
+    let on = |tool: &str| tools.join(format!("{tool}.clad.toml")).exists();
+    if !on(READER_TOOL) && !on(BROWSER_TOOL) {
         return;
     }
     let found = find_links(text);
@@ -385,10 +395,11 @@ pub fn note_user_links(paths: &Paths, text: &str) {
     let _ = links.save(&path);
 }
 
-/// Forgets every link the user sent, as `/clear` does with the
-/// conversation.
+/// Forgets every link the user sent and every link on a page the browser
+/// opened, as `/clear` does with the conversation.
 pub fn forget_user_links(paths: &Paths) {
     let _ = fs::remove_file(Links::path(paths));
+    let _ = fs::remove_file(Links::page_path(paths));
 }
 
 #[cfg(test)]

@@ -177,10 +177,22 @@ pub fn question(bot: &str, held: &Held) -> String {
     text
 }
 
-/// The user's answer as it may count for `held`: an "always" for a call
-/// that was not shown in full is a yes for this one call only.
+/// Whether `tool` asks before every single call, so an "always" is never
+/// kept for it: the browser, which can open any page.
+pub fn every_time(tool: &str) -> bool {
+    tool == crate::web::BROWSER_TOOL
+}
+
+/// Whether "always" may be offered for `held`: not for a call that was not
+/// shown in full, nor for a tool that asks every time.
+pub fn may_stand(held: &Held) -> bool {
+    !every_time(&held.tool) && details(held).left_out == 0
+}
+
+/// The user's answer as it may count for `held`: an "always" that may not
+/// stand ([`may_stand`]) is a yes for this one call only.
 pub fn counted(held: &Held, said: Said) -> Said {
-    if said == Said::Always && details(held).left_out > 0 {
+    if said == Said::Always && !may_stand(held) {
         Said::Once
     } else {
         said
@@ -363,6 +375,15 @@ pub fn heard_said(text: &str) -> Option<Said> {
 /// The keys that answer a question in the terminal, as shown next to it.
 pub const KEYS_HINT: &str = "y yes · a always · n no · N never";
 
+/// The keys for `held`, without "always" where it would not be kept.
+pub fn keys_hint(held: &Held) -> &'static str {
+    if may_stand(held) {
+        KEYS_HINT
+    } else {
+        "y yes · n no · N never"
+    }
+}
+
 /// Reads one typed key or a typed line in the terminal: `y` yes this time,
 /// `a` always, `n` no, `N` never (the capital matters), or any answer
 /// [`answer_said`] understands. `None` is not an answer.
@@ -506,8 +527,8 @@ pub fn forget_tool(paths: &crate::paths::Paths, tool: &str) -> std::io::Result<(
 
 impl Standing {
     /// Reads the file; a missing or unreadable file stands for nothing.
-    /// An "always" for a tool that is not the same any more is left out, so
-    /// the tool asks again. A "never" always stands.
+    /// An "always" for a tool that is not the same any more, or that asks
+    /// every time, is left out, so the tool asks again. A "never" always stands.
     pub fn load(path: &Path) -> Standing {
         let mut standing: Standing = std::fs::read_to_string(path)
             .ok()
@@ -518,7 +539,8 @@ impl Standing {
             .tools
             .iter()
             .filter(|(tool, allow)| {
-                **allow && mark(&home, tool) != standing.marks.get(*tool).cloned()
+                **allow
+                    && (every_time(tool) || mark(&home, tool) != standing.marks.get(*tool).cloned())
             })
             .map(|(tool, _)| tool.clone())
             .collect();
@@ -558,6 +580,9 @@ impl Standing {
     }
 }
 
+/// Where the page reader and the browser reach.
+pub const THE_WEB: &str = "the web";
+
 /// Where a tool reaches, in a few words, read from its manifest in the
 /// Symbiont project: the web address a web tool calls, "your shared
 /// folders" for the file tools, and "this computer" otherwise. Shown on the
@@ -578,6 +603,10 @@ pub fn destination(project: &Path, tool: &str) -> String {
     let Ok(manifest) = text.parse::<toml::Table>() else {
         return fallback;
     };
+    // These go through the helper on this computer, but on to any site.
+    if tool == crate::web::READER_TOOL || tool == crate::web::BROWSER_TOOL {
+        return THE_WEB.to_string();
+    }
     let url = manifest
         .get("http")
         .and_then(|http| http.get("url"))
@@ -704,6 +733,32 @@ mod tests {
         assert_eq!(destination(dir.path(), "read_file"), "your shared folders");
         assert_eq!(destination(dir.path(), "unknown"), "this computer");
         assert_eq!(destination(dir.path(), "../weather"), "this computer");
+    }
+
+    #[test]
+    fn the_browser_asks_every_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standing.json");
+        let page = Held {
+            id: "h1".to_string(),
+            tool: "browse_page".to_string(),
+            arguments: vec![("url".to_string(), "https://a.example/".to_string())],
+        };
+        assert_eq!(counted(&page, Said::Always), Said::Once);
+        assert_eq!(keep(&path, &page, Said::Always), None);
+        assert!(!keys_hint(&page).contains("always"));
+        assert!(question("Pixel", &page).contains("url: https://a.example/"));
+        // Not even when it was written into the file.
+        std::fs::write(&path, r#"{"tools": {"browse_page": true}}"#).unwrap();
+        assert_eq!(Standing::load(&path).get("browse_page"), None);
+        // "Never" is kept.
+        assert!(keep(&path, &page, Said::Never).is_some());
+        assert_eq!(Standing::load(&path).get("browse_page"), Some(false));
+        let tools = dir.path().join("tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        let plan = crate::web::browser_tool(&Default::default());
+        std::fs::write(tools.join("browse_page.clad.toml"), plan.manifest).unwrap();
+        assert_eq!(destination(dir.path(), "browse_page"), THE_WEB);
     }
 
     fn held(arguments: &[(&str, &str)]) -> Held {

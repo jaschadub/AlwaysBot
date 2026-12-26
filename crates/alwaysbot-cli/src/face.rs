@@ -94,6 +94,8 @@ pub struct App {
     wake_phrase: String,
     /// Whether a tool call waits for the user's answer.
     asking: bool,
+    /// The keys that answer that question.
+    ask_keys: &'static str,
     /// The character's own moves; any other move is not claimed.
     moves: Vec<String>,
 }
@@ -111,6 +113,7 @@ impl App {
             dnd: None,
             wake_phrase: String::new(),
             asking: false,
+            ask_keys: approval::KEYS_HINT,
             moves: Vec::new(),
         }
     }
@@ -163,8 +166,9 @@ impl App {
 
     /// Shows the question about a tool call; `y`, `a`, `n` and `N` answer
     /// it while the input line is empty.
-    pub fn on_ask(&mut self, question: String) {
+    pub fn on_ask(&mut self, question: String, keys: &'static str) {
         self.note(question);
+        self.ask_keys = keys;
         self.asking = true;
         self.expanded = true;
         self.scroll_back = 0;
@@ -400,7 +404,7 @@ impl App {
     fn hint(&self) -> String {
         let mut parts = Vec::new();
         if self.asking {
-            parts.push(format!("Allow it? {}", approval::KEYS_HINT));
+            parts.push(format!("Allow it? {}", self.ask_keys));
         }
         if self.activity() == Activity::Thinking {
             parts.push("Esc stop".to_string());
@@ -862,7 +866,7 @@ where
                 next_poll = now + asker.poll();
                 match found {
                     Ok(held) => match asker.found(held, now) {
-                        Some(Found::Ask(question)) => app.on_ask(question),
+                        Some(Found::Ask(question)) => app.on_ask(question, asker.keys()),
                         Some(Found::Settle(answer)) => {
                             deciding = settle(&mut app, gate, answer);
                         }
@@ -1338,7 +1342,10 @@ mod tests {
         let mut app = App::new("Pixel");
         assert_eq!(app.handle_key(key(KeyCode::Char('y'))), Action::None);
         app.input.clear();
-        app.on_ask("Pixel wants to use set_light. Allow it?".to_string());
+        app.on_ask(
+            "Pixel wants to use set_light. Allow it?".to_string(),
+            approval::KEYS_HINT,
+        );
         assert!(app.hint().contains("N never"));
         assert_eq!(
             app.handle_key(key(KeyCode::Char('N'))),

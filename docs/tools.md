@@ -17,6 +17,7 @@ the `symbiont` brain, because Symbiont keeps them in bounds.
 | `find_place`, `weather` | [Open-Meteo](https://open-meteo.com) (no account or key; the place you ask about is sent there) |
 | `list_files`, `read_file`, `grep_files` | The notes folders you shared, read only |
 | `search`, `read_page` | The web, once [set up](#looking-things-up-on-the-web) |
+| `browse_page` | The web, through a [sandboxed browser](#a-browser-for-pages-that-need-one) you turn on; asks every time |
 | `mcp_*` | [Programs on your computer](#programs-on-your-computer-through-mcp) you turned on |
 
 A Symbiont project made before a tool existed gets it from
@@ -149,8 +150,8 @@ another address: `--url http://192.168.1.5:8888` (by number, not
 
 ### The page reader
 
-`read_page` opens a link and reads its text. Since it is the one tool that
-takes an address, it has stricter rules:
+`read_page` opens a link and reads its text. Since it takes an address, it
+has stricter rules than other tools:
 
 - Only links from **your messages** or **a search result** in the last 12
   hours. A link the model made up, or one a page suggested, is refused.
@@ -159,9 +160,42 @@ takes an address, it has stricter rules:
 - Text only, at most 2 MB and about 16,000 characters to the model. PDFs and
   pictures are refused; pages that need JavaScript read nearly empty.
 
-`alwaysbot symbiont up` starts the small helper the reader and `agent` run
-in (`alwaysbot search serve`, on `127.0.0.1:8097`). If you start `symbi up`
+`alwaysbot symbiont up` starts the small helper the reader, the browser and
+`agent` run in (`alwaysbot search serve`, on `127.0.0.1:8097`). If you start `symbi up`
 yourself, run `alwaysbot search serve` beside it.
+
+### A browser, for pages that need one
+
+Some pages show nothing until their scripts have run. For those the bot can
+open the page in a browser. It is off until you turn it on, and works on
+Linux only:
+
+```sh
+alwaysbot search browser on                    # or off
+alwaysbot search browse https://example.com    # see what the bot would read
+```
+
+It starts your installed Chrome, Chromium, Brave or Edge without a window
+and with an empty profile, which is deleted after each page. `--program`
+picks another one. Snaps, such as Ubuntu's own Chromium, cannot start inside
+the sandbox, and Firefox is not supported.
+
+- **It asks before every page** and shows you the address, whatever your
+  [permissions](permissions.md). "Always" is not offered.
+- **Never your own browser profile.** The sandbox (Landlock) shuts the
+  browser out of your home folder, so your profile, tabs and sign-ins are
+  out of its reach. The browser's own sandbox stays on too.
+- **It only reads.** It does not click, fill in forms or sign in. What a
+  page tries to send is dropped, and so are downloads and new windows, so a
+  page that loads its text with such requests may stay empty.
+- **Which links:** the ones the page reader may open, plus links on a page
+  the browser has already shown. Never your own network.
+- Text and links only, with limits on time and size. Pictures are not
+  loaded.
+
+It takes a few seconds for each page and small local models use it less
+reliably, so the bot is told to try the page reader first. Some sites turn
+away browsers without a window.
 
 ## Programs on your computer, through MCP
 

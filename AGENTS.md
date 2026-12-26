@@ -509,7 +509,18 @@ Check current model listings before changing the default; they move fast.
   (`alwaysbot search reader on`): it reaches only the loopback lookup helper
   (`alwaysbot-cli/src/lookup.rs`), which opens only links from the user's
   messages or search results (`alwaysbot-core/src/links.rs`), public
-  addresses only, checked again after every redirect. Search providers
+  addresses only, checked again after every redirect. `browse_page`
+  (`alwaysbot search browser on`, Linux only) goes through the same helper
+  under the same rules, plus links on pages it showed. Its rules are in
+  `alwaysbot-core/src/browser.rs`; `alwaysbot-cli/src/browser/` runs an
+  installed Chrome or Chromium: `jail.rs` closes Landlock around it (no
+  home folder, TCP only to the proxy) and then becomes it, `proxy.rs` is its
+  only way out (public addresses), `devtools.rs` drives it over a pipe and
+  drops requests that do more than read. Never add `--no-sandbox` or a
+  debugging port, and never keep an "always" for it
+  (`approval::every_time`). Its tests with a real browser:
+  `cargo build -p alwaysbot && cargo test -p alwaysbot real_browser -- --ignored`,
+  not as root. Search providers
   (`alwaysbot-core/src/web.rs`) are ordinary one-origin manifests; Symbiont
   3.0 gives command tools no network under `[outbound]`, which is why the
   reader and the `agent` provider go through the helper. Check manifests with `symbi tools validate` (as a
@@ -862,12 +873,12 @@ approval (desktop face, terminal face, `alwaysbot chat` and `alwaysbot approvals
 behind that approval, the voice loop itself (all voice is little tested
 on real hardware), pet mode with its characters, stunts and the character
 store, reminders and timers, notes commands, the notes search index, web
-search and the page reader, the local MCP bridge, your own server and
+search, the page reader and the opt-in browser, the local MCP bridge, your own server and
 personal agent brains, the morning brief, watches, the activity log, "What I know
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
-Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+Next: see `docs/roadmap.md` (doing things in the browser, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
 support (experimental, Apple silicon, unsigned) is in main: Mac-only code
 sits behind `cfg(target_os = "macos")`, native calls live in
 `alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the
