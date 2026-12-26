@@ -5,6 +5,7 @@
 use alwaysbot_core::config::VoiceConfig;
 use alwaysbot_core::state::{Effect, Event, Machine, State};
 
+use crate::room::RoomVoices;
 use crate::talkover::TalkOverDetector;
 use crate::vad::{Recorder, RecorderSettings, RecorderStatus};
 use crate::{WakeDetector, SAMPLE_RATE};
@@ -79,6 +80,13 @@ pub struct VoiceCore {
     /// opened by itself (the follow-up window after a reply) or that
     /// talking over it started, which can be someone else in the room.
     asked: bool,
+    /// Music or a video plays on this computer.
+    media: bool,
+    /// The surer match asked for while it does (see
+    /// [`VoiceCore::set_wake_bar`]).
+    wake_bar: Option<f32>,
+    /// Whether the microphone picks up its singing or dialogue.
+    room: RoomVoices,
 }
 
 /// The short pause after which a clearly whole request is recognized
@@ -114,6 +122,9 @@ impl VoiceCore {
             checks: 0,
             quiet_window: false,
             asked: false,
+            media: false,
+            wake_bar: None,
+            room: RoomVoices::default(),
         }
     }
 
@@ -358,10 +369,57 @@ impl VoiceCore {
         &self.machine
     }
 
-    /// Asks the wake word for a surer match (see
-    /// [`WakeDetector::set_bar`]), or goes back to the threshold.
+    /// The surer match the wake word needs while music or a video can be
+    /// heard in the microphone (see [`WakeDetector::set_bar`]); `None` for
+    /// the usual threshold. With headphones on nothing of it reaches the
+    /// microphone, and the threshold stays as it is.
     pub fn set_wake_bar(&mut self, bar: Option<f32>) {
+        self.wake_bar = bar;
+        self.sync_wake_bar();
+    }
+
+    /// Tells the core whether music or a video plays, so it listens for
+    /// whether the microphone picks it up. What was found last is kept when
+    /// it stops, for a player that is only paused.
+    pub fn set_media_playing(&mut self, on: bool) {
+        self.media = on;
+        self.sync_wake_bar();
+    }
+
+    /// Whether music or a video plays and its singing or dialogue reaches
+    /// the microphone: from speakers, not from headphones.
+    pub fn hears_media(&self) -> bool {
+        self.media && self.room.voices()
+    }
+
+    fn sync_wake_bar(&mut self) {
+        let bar = self.wake_bar.filter(|_| self.hears_media());
         self.wake.set_bar(bar);
+    }
+
+    /// As if singing had been in the room for a while, for tests.
+    #[cfg(test)]
+    pub fn room_hears_voices(&mut self) {
+        self.room.fill();
+        self.sync_wake_bar();
+    }
+
+    /// Follows what the microphone picks up while music or a video plays.
+    fn hear_room(&mut self, frame: &[f32]) {
+        if !self.media || !self.room.push(frame) {
+            return;
+        }
+        if self.debug {
+            eprintln!(
+                "media: {}",
+                if self.room.voices() {
+                    "the microphone hears it, harder to wake"
+                } else {
+                    "the microphone does not hear it"
+                }
+            );
+        }
+        self.sync_wake_bar();
     }
 
     /// Feeds the next microphone frame.
@@ -405,6 +463,11 @@ impl VoiceCore {
             // through and interrupts; while it talks, so does the user
             // talking over it.
             State::Idle | State::Sleeping | State::Thinking | State::Speaking => {
+                // Not while the user is answered: the music is paused then,
+                // and the voice in the room is the bot's.
+                if matches!(self.machine.state(), State::Idle | State::Sleeping) {
+                    self.hear_room(frame);
+                }
                 if let Some(pending) = self.pending.as_mut() {
                     pending.after.extend_from_slice(frame);
                     pending.waited += frame.len();
@@ -585,6 +648,49 @@ mod tests {
         fn process(&mut self, samples: &[f32]) -> bool {
             samples.first() == Some(&9.0)
         }
+    }
+
+    /// Keeps the bar it was given last.
+    struct BarWake(std::sync::Arc<std::sync::Mutex<Option<f32>>>);
+
+    impl WakeDetector for BarWake {
+        fn process(&mut self, _: &[f32]) -> bool {
+            false
+        }
+
+        fn set_bar(&mut self, bar: Option<f32>) {
+            *self.0.lock().unwrap() = bar;
+        }
+    }
+
+    #[test]
+    fn music_only_makes_waking_harder_when_the_microphone_hears_it() {
+        let bar = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let mut core = VoiceCore::new(
+            Box::new(BarWake(bar.clone())),
+            VoiceConfig::default(),
+            false,
+        );
+        let now = || *bar.lock().unwrap();
+        // Music in headphones: a quiet microphone.
+        core.set_media_playing(true);
+        core.set_wake_bar(Some(0.65));
+        for _ in 0..300 {
+            core.feed(&quiet());
+        }
+        assert_eq!(now(), None);
+        // From speakers, with singing.
+        core.room_hears_voices();
+        assert_eq!(now(), Some(0.65));
+        // Headphones plugged in: back to the threshold within 20 seconds.
+        for _ in 0..200 {
+            core.feed(&quiet());
+        }
+        assert_eq!(now(), None);
+        // Nothing plays: never raised.
+        core.room_hears_voices();
+        core.set_media_playing(false);
+        assert_eq!(now(), None);
     }
 
     fn core(follow_up: bool) -> VoiceCore {

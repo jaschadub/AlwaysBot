@@ -95,8 +95,9 @@ can just reply. When you stay quiet it goes back to waiting for its name.
 
 There is no such window when the answer was not spoken (typed question,
 muted, on a call, do-not-disturb, [text-only chat](#text-only-chat)),
-while music or a video plays (the singing or the dialogue would be taken
-for you), or after you stopped it.
+while the microphone picks up music or a video (the singing or the dialogue
+would be taken for you; with headphones on the window opens as usual), or
+after you stopped it.
 
 Set the length with "Listen for an answer" in Settings
 (`follow_up_seconds` under `[voice]`; 0 turns it off).
@@ -255,8 +256,11 @@ mute or do-not-disturb for that.
 The desktop app notices when music or a video plays:
 
 - Over a video, answers to typed questions are only shown.
-- The wake word needs a surer match, so lyrics and dialogue don't wake it.
-- It doesn't listen for an answer back without the wake word.
+- From speakers, the wake word needs a slightly surer match, so lyrics and
+  dialogue don't wake it, and it doesn't listen for an answer back without
+  the wake word. It goes by whether the microphone picks up voices for a
+  while, so with headphones on it hears you as usual. If it misses you over
+  loud speakers, turn "Harder to wake" off.
 - The [pet](pet-mode.md#music-and-video) dances to music and settles down
   for a video.
 - The pet's chat shows what is playing, with previous, play/pause and next.
@@ -272,7 +276,7 @@ for their slideshows) and pictures never count, and a player it does not
 know counts only when it names an artist or album or the length of what it
 plays. Song titles and artists are shown in the now-playing line
 only; they are not saved or sent to the brain unless you turn on "Tell the
-brain what's playing". No sound is recorded.
+brain what's playing". No sound is kept.
 
 | Setting | Default | In Settings |
 |---|---|---|
