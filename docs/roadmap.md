@@ -74,6 +74,10 @@ These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
   Info Sheet ([Characters](pet-mode.md#characters)).
 - The time under every chat line, and one
   [time format](configuration.md#time-format) everywhere.
+- More [chat commands](desktop.md#chat-commands): `/retry`, `/copy`,
+  `/stop`, `/remember`, `/search`, `/name`, `/brain`, `/doctor` and
+  `/version`. They are the same in every chat, `/quit` included, and
+  `alwaysbot chat` completes them with Tab.
 - The pet shows at start on Wayland, and start at login works on Hyprland
   and Sway.
 
@@ -218,21 +222,6 @@ from main.
 Notes and "mute until 3" work without a model in the desktop app and the
 terminal. Still to come: reminders in `alwaysbot chat` and the terminal
 face, which today say they cannot set one there.
-
-### More chat commands
-
-Planned, not built:
-
-- `/brain` (or `/model`): say who is answering and switch brain or model
-  from the chat.
-- `/doctor`: run the checks and show what is missing, short enough for a
-  chat bubble.
-- The same commands in every chat: `/quit` listed in `/help` and the "/"
-  list, "/" completion in `alwaysbot chat`, and a character's own moves for
-  `/move` in the face as well as the pet.
-- `/retry` to answer the last message again, `/copy` for the last answer,
-  `/stop` to cut off a spoken reply, `/remember` to save a fact, `/search`
-  to look something up on the web, `/name` to rename the bot and `/version`.
 
 ### The rest of the setup in the app
 

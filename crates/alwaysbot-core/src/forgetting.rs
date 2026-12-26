@@ -261,6 +261,10 @@ pub fn forget(
     target: Target<'_>,
     apply: bool,
 ) -> Result<Forgotten, MemoryError> {
+    if apply {
+        // What /retry would send again may be the very thing to forget.
+        memory.set_asked(None);
+    }
     let mut report = Forgotten::default();
     let mut mentions = Vec::new();
     match target {
