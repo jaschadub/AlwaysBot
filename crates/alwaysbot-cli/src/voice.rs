@@ -25,6 +25,7 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 use uuid::Uuid;
 
 use crate::paths::Paths;
+use crate::remind::{Desk, Place};
 
 /// Microphone audio ignored after the chime, so the bot does not record its
 /// own "I'm listening" sound.
@@ -65,6 +66,8 @@ struct Session<'a> {
     voiced: bool,
     /// Whether the wake word starts listening; without it only Enter does.
     hands_free: bool,
+    /// Reminders set, listed and rung here.
+    desk: std::cell::RefCell<Desk>,
 }
 
 impl Session<'_> {
@@ -153,10 +156,13 @@ impl Session<'_> {
 
         let name = &self.config.bot.name;
         let may_speak = self.voiced && self.core.machine().may_speak();
-        // Reminders ring only in the desktop app: asking for one is
-        // answered here. Notes and muting are done here, as there.
+        // Reminders, notes and muting are done here, without the brain.
+        let reminded = self.desk.borrow_mut().answer(&text);
+        if let Some(events) = reminded {
+            self.tell(&events, may_speak);
+            return self.reply_started(may_speak);
+        }
         if let Some(line) = crate::watch::answer_here(&text)
-            .or_else(|| crate::remind::answer_here(&text))
             .or_else(|| crate::chores::answer_here(&text, self.memory))
         {
             println!("{name}: {line}");
@@ -205,12 +211,9 @@ impl Session<'_> {
                 ReplyEvent::Forget(_) => {}
                 ReplyEvent::Note(text) => println!("  ({})", crate::term::clean(text)),
                 ReplyEvent::Card(card) => println!("  [{}]", crate::term::clean(&card.line())),
-                ReplyEvent::Remind { when, what } => {
-                    println!(
-                        "  (reminders ring only in the desktop app; not set: {} {})",
-                        crate::term::clean(when),
-                        crate::term::clean(what)
-                    )
+                ReplyEvent::Remind { .. } => {
+                    let events = self.desk.borrow_mut().brain_asked(event.clone());
+                    self.tell(&events, may_speak);
                 }
                 ReplyEvent::Sheet(title) => {
                     println!("  [Info Sheet: {}]", crate::term::clean(title))
@@ -243,6 +246,43 @@ impl Session<'_> {
                 self.speech.finish_reply();
                 self.core.event(Event::ReplyFailed)
             }
+        }
+    }
+
+    /// Prints what the bot says by itself and, with `aloud`, says it.
+    fn tell(&self, events: &[ReplyEvent], aloud: bool) {
+        for event in events {
+            match event {
+                ReplyEvent::Sentence(text) => {
+                    println!("{}: {}", self.config.bot.name, crate::term::clean(text));
+                    if let Some(words) = alwaysbot_core::reply::speakable(text).filter(|_| aloud) {
+                        self.speech.say(&words);
+                    }
+                }
+                ReplyEvent::Note(text) => println!("  ({})", crate::term::clean(text)),
+                ReplyEvent::Card(card) => println!("  [{}]", crate::term::clean(&card.line())),
+                _ => {}
+            }
+        }
+    }
+
+    /// Prints and says the reminders that are due, unless something else is
+    /// going on.
+    fn ring(&mut self) {
+        if !matches!(self.core.machine().state(), State::Idle | State::Sleeping) {
+            return;
+        }
+        let rung = self.desk.borrow_mut().ring();
+        if rung.is_empty() {
+            return;
+        }
+        let aloud = self.voiced && self.core.machine().may_speak();
+        for events in &rung {
+            self.tell(events, aloud);
+        }
+        if aloud {
+            self.speech.finish_reply();
+            self.core.set_playing(true);
         }
     }
 
@@ -288,6 +328,7 @@ impl Session<'_> {
             Input::Speech(SpeechEvent::VoiceBack(_)) => Vec::new(),
             Input::PushToTalk => self.core.event(Event::PushToTalk),
             Input::Tick => {
+                self.ring();
                 let on = dnd_active(self.paths, self.config);
                 self.core.set_dnd(on)
             }
@@ -419,6 +460,7 @@ pub async fn listen(
         guard_samples: 0,
         voiced,
         hands_free,
+        desk: std::cell::RefCell::new(Desk::new(paths, Place::TheBot)),
     };
     session.core.set_talk_over(talk_over);
     session.core.set_voice_detector(true);

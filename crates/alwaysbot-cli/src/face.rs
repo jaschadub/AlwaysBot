@@ -35,6 +35,7 @@ use crate::ask::{self, Asker, Found, Settled};
 use crate::term::clean;
 
 use crate::paths::Paths;
+use crate::remind::{Desk, Place};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 
 /// How often the face moves.
@@ -319,9 +320,8 @@ impl App {
             }
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
             ReplyEvent::Card(card) => self.note(card.line()),
-            ReplyEvent::Remind { when, what } => self.note(format!(
-                "reminders ring only in the desktop app; not set: {when} {what}"
-            )),
+            // Set, and put in words, before it gets here.
+            ReplyEvent::Remind { .. } => {}
             ReplyEvent::Sheet(title) => {
                 self.streaming = false;
                 self.note(format!("Info Sheet: {title}"));
@@ -852,6 +852,8 @@ where
     }
     app.set_dnd(dnd);
 
+    // Reminders are set, listed and rung here.
+    let desk = &std::cell::RefCell::new(Desk::new(paths, Place::TheBot));
     let (events_in, mut events) = unbounded_channel::<ReplyEvent>();
     let mut turn: Option<Turn<'_>> = None;
     // Whether the running reply answers something said out loud.
@@ -869,12 +871,17 @@ where
     let ask = |text: String| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
-            // Reminders ring only in the desktop app: asking for one is
-            // answered here. Notes and muting are done here, as there.
+            // Reminders, notes and muting are done here, without the brain.
             let meant = crate::chores::meant(&text);
             let words = meant.as_deref().unwrap_or(&text);
+            let reminded = desk.borrow_mut().answer(words);
+            if let Some(events) = reminded {
+                for event in events {
+                    let _ = sink.send(event);
+                }
+                return Ok(None);
+            }
             if let Some(line) = crate::watch::answer_here(words)
-                .or_else(|| crate::remind::answer_here(words))
                 .or_else(|| crate::chores::answer_here(words, memory))
             {
                 let _ = sink.send(ReplyEvent::Sentence(line));
@@ -934,6 +941,29 @@ where
                     app.on_asked();
                     deciding = settle(app, gate, answer);
                 }
+                // Not in the middle of something else.
+                let free = turn.is_none()
+                    && hearing.is_none()
+                    && voice.as_ref().is_none_or(|link| {
+                        !link.listening() && !link.thinking() && !link.view().speaking
+                    });
+                if free && app.presence.ticks().is_multiple_of(TICKS_PER_SECOND) {
+                    let rung = desk.borrow_mut().ring();
+                    if !rung.is_empty() {
+                        if app.dnd.is_none() && std::io::stdout().is_terminal() {
+                            // The terminal's bell, for a face without a voice.
+                            print!("\u{7}");
+                        }
+                        app.presence.touch();
+                        for event in rung.iter().flatten() {
+                            deliver(app, voice, event);
+                        }
+                        if let Some(link) = voice.as_mut() {
+                            link.reply_done(true, false);
+                        }
+                        app.on_turn_done(None);
+                    }
+                }
                 if app.presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     let dnd = dnd_reason(paths, config);
                     if let Some(link) = voice.as_mut() {
@@ -942,7 +972,11 @@ where
                     app.set_dnd(dnd);
                 }
             }
-            Some(event) = events.recv() => deliver(app, voice, &event),
+            Some(event) = events.recv() => {
+                for event in desk.borrow_mut().brain_asked(event) {
+                    deliver(app, voice, &event);
+                }
+            }
             found = settled(&mut polling) => {
                 polling = None;
                 let now = Instant::now();
@@ -977,7 +1011,9 @@ where
                 }
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
-                    deliver(app, voice, &event);
+                    for event in desk.borrow_mut().brain_asked(event) {
+                        deliver(app, voice, &event);
+                    }
                 }
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
@@ -1406,6 +1442,61 @@ mod tests {
         assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
         assert_eq!(memory.facts(10).unwrap().len(), 1);
         assert!(dnd::DndSwitch::load(&paths.dnd()).on);
+    }
+
+    #[tokio::test]
+    async fn a_reminder_is_set_and_rung_in_the_face() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let memory = Memory::in_memory().unwrap();
+        // The brain hands one over too, with its tag.
+        let brain = Scripted(&["Sure. [remind: in 30 minutes | drink water]"]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let file = paths.reminders();
+        let typing = async {
+            for text in ["remind me in 20 minutes to stretch", "hello"] {
+                for c in text.chars() {
+                    press.send(Ok(Event::Key(key(KeyCode::Char(c))))).unwrap();
+                }
+                press.send(Ok(Event::Key(key(KeyCode::Enter)))).unwrap();
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            // Set somewhere else while the face runs, and due.
+            alwaysbot_core::reminders::Reminders::default()
+                .change(&file, |store| {
+                    store.add(chrono::Local::now().timestamp(), "call Sam")
+                })
+                .unwrap()
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(2300)).await;
+            press.send(Ok(Event::Key(ctrl('c')))).unwrap();
+        };
+        let config = Config::default();
+        let run = event_loop(
+            &mut terminal,
+            keys,
+            &paths,
+            &config,
+            &brain,
+            &memory,
+            "session",
+            None,
+            None,
+            Asker::new(crate::ask::testing::rules(home.path(), true)),
+        );
+        let (ended, ()) = tokio::join!(run, typing);
+        ended.unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Okay, I'll remind you"), "{text}");
+        assert!(text.contains("(reminder set"), "{text}");
+        assert_eq!(text.matches("Reminder: call Sam.").count(), 1, "{text}");
+        let waiting = alwaysbot_core::reminders::Reminders::load(&paths.reminders()).waiting;
+        let texts: Vec<_> = waiting.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["stretch", "drink water"]);
     }
 
     /// A brain whose reply waits until its tool call was answered.

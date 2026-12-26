@@ -62,6 +62,7 @@ pub mod props;
 pub mod reach;
 pub mod readable;
 pub mod reminders;
+pub mod reminding;
 pub mod reply;
 pub mod roam;
 pub mod saved;

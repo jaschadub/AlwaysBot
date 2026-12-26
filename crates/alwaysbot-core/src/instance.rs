@@ -25,6 +25,9 @@ use crate::paths::Paths;
 /// The lock's file name in AlwaysBot's folder.
 pub const FILE_NAME: &str = "running.lock";
 
+/// How often a taken lock is tried again before it counts as taken.
+const LOOKS: usize = 3;
+
 /// Held for as long as this AlwaysBot runs. Dropping it, or the process
 /// ending, lets the next one start.
 #[derive(Debug)]
@@ -83,7 +86,16 @@ fn claim_at(lock: &Path, who: &str) -> Result<Running, Taken> {
         open.mode(0o600);
     }
     let mut file = open.open(lock).map_err(Taken::Io)?;
-    match file.try_lock() {
+    let mut locked = file.try_lock();
+    for _ in 0..LOOKS {
+        // Perhaps only [`running`] looking, which holds it for a moment.
+        if !matches!(locked, Err(TryLockError::WouldBlock)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        locked = file.try_lock();
+    }
+    match locked {
         Ok(()) => {}
         Err(TryLockError::WouldBlock) => return Err(Taken::ByOther(holder(&mut file))),
         Err(TryLockError::Error(e)) => return Err(Taken::Io(e)),
@@ -96,6 +108,19 @@ fn claim_at(lock: &Path, who: &str) -> Result<Running, Taken> {
         file.flush()
     });
     Ok(Running { _file: Some(file) })
+}
+
+/// Whether the bot runs in another program: the desktop app, `alwaysbot
+/// face` or `alwaysbot listen`. It does not start or wait for anything.
+pub fn running(paths: &Paths) -> bool {
+    running_at(&paths.home.join(FILE_NAME))
+}
+
+fn running_at(lock: &Path) -> bool {
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(lock) else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(TryLockError::WouldBlock))
 }
 
 fn holder(file: &mut File) -> Option<String> {
@@ -127,6 +152,20 @@ mod tests {
         drop(second);
         let text = std::fs::read_to_string(&lock).unwrap();
         assert!(text.starts_with("alwaysbot listen (process "), "{text}");
+    }
+
+    #[test]
+    fn a_chat_can_tell_whether_the_bot_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let lock = folder.path().join(FILE_NAME);
+        assert!(!running_at(&lock));
+        assert!(!lock.exists());
+        let first = claim_at(&lock, "the desktop app").unwrap();
+        assert!(running_at(&lock));
+        drop(first);
+        assert!(!running_at(&lock));
+        // Looking leaves the lock free.
+        claim_at(&lock, "the desktop app").unwrap();
     }
 
     #[test]
