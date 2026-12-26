@@ -134,6 +134,9 @@ alwaysbot init --name Pixel --brain symbiont
 alwaysbot symbiont init        # the project: agent, tools, policy, tokens, model
 ```
 
+Or in the desktop app, with `symbi` installed: pick Symbiont in the welcome
+window or in Settings, **Brain**, and press **Set up Symbiont**.
+
 The desktop app starts Symbiont by itself while it is the brain (its log is
 `symbiont.log` in AlwaysBot's folder) and stops it on quit. Restart
 AlwaysBot after changing permissions. Without the desktop app, run

@@ -1616,13 +1616,18 @@
       // Headphones while the microphone is off, a sleep mask during
       // do-not-disturb (character.js placeGear).
       const gear = gearClasses(bot);
-      const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked}${gear} ${packClasses}`.trim();
-      if (pet.className !== wantedPet) pet.className = wantedPet;
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
       const state = view.act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(bot?.mood, bot?.talking);
+      // Swaying to music or watching a film (Rust says when), unless it is
+      // busy with the user.
+      const media = state ? null : view.media;
+      const enjoys = media ? ` enjoys-${media}${view.media_moves ? " munching" : ""}` : "";
+      const wantedPet =
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked}${gear}${enjoys} ${packClasses}`.trim();
+      if (pet.className !== wantedPet) pet.className = wantedPet;
       if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
+      if (spec) window.AlwaysBotCharacter.enjoy(pet, spec, media, view.media_moves, view.facing === "left");
       // A pack's sleep scene (props.toml): into its locker or tent as it
       // falls asleep, back out as it wakes. Roaming keeps it still while
       // it comes out.

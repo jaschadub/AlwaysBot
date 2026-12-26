@@ -43,6 +43,7 @@ pub mod links;
 pub mod look;
 pub mod lookup;
 pub mod maildir;
+pub mod media_looks;
 pub mod memory;
 pub mod mic;
 pub mod mood;

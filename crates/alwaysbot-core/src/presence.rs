@@ -6,6 +6,7 @@
 //! [`TICKS_PER_SECOND`] times a second.
 
 use crate::face::{Pose, TRICK_TICKS};
+use crate::media_looks;
 use crate::mood::{Mood, Trick};
 use crate::reply::ReplyEvent;
 use crate::state::State;
@@ -18,6 +19,21 @@ pub const SLEEPY_AFTER: u64 = 2 * 60 * TICKS_PER_SECOND;
 pub const ASLEEP_AFTER: u64 = 5 * 60 * TICKS_PER_SECOND;
 /// How long the bot looks startled when it is woken.
 const STARTLE_TICKS: u32 = 8;
+
+/// During music the face sways along this long, once in this long; during
+/// a video it moves (reaches for the popcorn) this long, once in this long.
+/// It rests in between, so a window nobody looks at draws little.
+const SWAY_TICKS: (u64, u64) = (7 * TICKS_PER_SECOND, 24 * TICKS_PER_SECOND);
+const MUNCH_TICKS: (u64, u64) = (4 * TICKS_PER_SECOND, 16 * TICKS_PER_SECOND);
+
+/// How a face joins in with what plays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct Joining {
+    /// "music" or "video", as in [`crate::media_looks`].
+    pub what: &'static str,
+    /// Whether it moves right now.
+    pub moves: bool,
+}
 
 /// What the bot is busy with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -53,6 +69,8 @@ pub struct Presence {
     dnd: bool,
     composing: bool,
     voice: Option<VoiceView>,
+    /// What plays that the face may join in with, and since which tick.
+    media: Option<(&'static str, u64)>,
     idle_ticks: u64,
     tick: u64,
 }
@@ -75,6 +93,7 @@ impl Presence {
             dnd: false,
             composing: false,
             voice: None,
+            media: None,
             idle_ticks: 0,
             // Start between blinks so the first frame has open eyes.
             tick: 10,
@@ -110,6 +129,42 @@ impl Presence {
 
     pub fn set_dnd(&mut self, on: bool) {
         self.dnd = on;
+    }
+
+    /// Tells the face what plays, as far as the user wants it to notice. A
+    /// video wins over music.
+    pub fn set_media(&mut self, music: bool, video: bool) {
+        let what = match (music, video) {
+            (_, true) => Some(media_looks::VIDEO),
+            (true, false) => Some(media_looks::MUSIC),
+            _ => None,
+        };
+        if what != self.media.map(|(what, _)| what) {
+            self.media = what.map(|what| (what, self.tick));
+        }
+    }
+
+    /// How the face joins in with what plays, if it does right now: it
+    /// sways to music now and then, and watches a video all through. A
+    /// drowsy or sleeping face wakes for it, but never in do-not-disturb,
+    /// and whatever the bot is doing or feeling comes first.
+    pub fn joining(&self) -> Option<Joining> {
+        let (what, since) = self.media?;
+        let free = !self.dnd
+            && self.trick.is_none()
+            && !self.talking()
+            && self.activity == Activity::Idle
+            && matches!(self.mood(), Mood::Neutral | Mood::Sleepy | Mood::Asleep);
+        if !free {
+            return None;
+        }
+        let (moving, every) = if what == media_looks::MUSIC {
+            SWAY_TICKS
+        } else {
+            MUNCH_TICKS
+        };
+        let moves = (self.tick - since) % every < moving;
+        (moves || what == media_looks::VIDEO).then_some(Joining { what, moves })
     }
 
     /// Shows what the voice side is doing. `None` means text only.
@@ -312,6 +367,39 @@ mod tests {
         let mut resting = Presence::new();
         resting.set_dnd(true);
         assert_eq!(resting.caption(), "asleep");
+    }
+
+    #[test]
+    fn it_joins_in_with_music_and_films_when_it_has_nothing_else_to_do() {
+        let mut bot = Presence::new();
+        assert_eq!(bot.joining(), None);
+        bot.set_media(true, false);
+        assert_eq!(
+            bot.joining(),
+            Some(Joining {
+                what: "music",
+                moves: true
+            })
+        );
+        for _ in 0..SWAY_TICKS.0 {
+            bot.tick();
+        }
+        assert_eq!(bot.joining(), None, "rests between bouts");
+        // Asleep, it still wakes for a film, and the answer comes first.
+        for _ in 0..ASLEEP_AFTER {
+            bot.tick();
+        }
+        assert_eq!(bot.mood(), Mood::Asleep);
+        bot.set_media(true, true);
+        assert_eq!(bot.joining().map(|j| j.what), Some("video"));
+        bot.asked();
+        assert_eq!(bot.joining(), None);
+        bot.cancelled();
+        bot.set_dnd(true);
+        assert_eq!(bot.joining(), None);
+        bot.set_dnd(false);
+        bot.set_media(false, false);
+        assert_eq!(bot.joining(), None);
     }
 
     #[test]

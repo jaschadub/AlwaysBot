@@ -119,6 +119,8 @@
     pet.querySelector(".rig")?.remove();
     delete pet.dataset.state;
     delete pet.dataset.sleepScene;
+    delete pet.dataset.media;
+    delete pet.dataset.mediaMoves;
     face.style.removeProperty("--eye");
     const rig = document.createElement("div");
     rig.className = "rig";
@@ -210,7 +212,7 @@
   // by mood). They sit just outside the pet's box, at the face's height,
   // so they never cover the drawing.
   function placeCues(pet, spec, holder) {
-    pet.querySelectorAll(".cue").forEach((cue) => cue.remove());
+    pet.querySelectorAll(".cue, :scope > .popcorn").forEach((cue) => cue.remove());
     // Where the face is in the pet's box: its part's place plus every
     // parent's.
     let top = spec.face.y;
@@ -240,7 +242,19 @@
     busy.setAttribute("aria-hidden", "true");
     for (let i = 0; i < 3; i++) busy.append(document.createElement("span"));
     pet.append(busy);
+    // A bag of popcorn for films, unless the pack brings a snack of its
+    // own (media.toml).
+    if (spec.media?.popcorn !== false) pet.append(popcorn());
     placeEggs(pet, spec, holder);
+  }
+
+  // The bag with a few kernels that hop while it is munched (style.css).
+  function popcorn() {
+    const bag = document.createElement("div");
+    bag.className = "popcorn";
+    bag.setAttribute("aria-hidden", "true");
+    for (let i = 0; i < 3; i++) bag.append(document.createElement("span"));
+    return bag;
   }
 
   // The props AlwaysBot draws for the pet's surprises, the same for every
@@ -813,5 +827,36 @@
     return animatePoses(pet, look.poses, 1, timing, "state");
   }
 
-  window.AlwaysBotCharacter = { build, live, moodFor, play, sleepScene, stop, stateFor, showState, wear };
+  // ---- Music and films (alwaysbot_core::media_looks). `what` is "music",
+  // "video" or null, and `moves` whether its loop plays now, both as Rust
+  // says. The look's own props show for as long as `what` lasts; a loop
+  // told to rest finishes the round it is in, so nothing snaps back.
+  function enjoy(pet, spec, what, moves, left) {
+    const look = what ? spec?.media?.looks?.[what] : null;
+    const ours = () => pet.getAnimations({ subtree: true }).filter((a) => a.id === "media");
+    if ((pet.dataset.media ?? "") !== (what ?? "")) {
+      for (const animation of ours()) animation.cancel();
+      pet.dataset.media = what ?? "";
+      delete pet.dataset.mediaMoves;
+      showProps(pet, look?.props ?? [], "on-media");
+    }
+    const wanted = Boolean(look?.poses?.length && moves);
+    if (wanted === (pet.dataset.mediaMoves !== undefined)) return;
+    if (wanted) {
+      for (const animation of ours()) animation.cancel();
+      pet.dataset.mediaMoves = "";
+      // Added to where the parts are: a sitting pet's head and arms are
+      // lowered (pet.css), and must stay so while it sways or munches.
+      const timing = { duration: look.seconds * 1000, iterations: Infinity, composite: "add" };
+      for (const animation of sceneAnimations(pet, spec, look.poses, left, timing)) animation.id = "media";
+    } else {
+      delete pet.dataset.mediaMoves;
+      for (const animation of ours()) {
+        const round = animation.effect.getComputedTiming().currentIteration ?? 0;
+        animation.effect.updateTiming({ iterations: round + 1 });
+      }
+    }
+  }
+
+  window.AlwaysBotCharacter = { build, enjoy, live, moodFor, play, popcorn, sleepScene, stop, stateFor, showState, wear };
 })();

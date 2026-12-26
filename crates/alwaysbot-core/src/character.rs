@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::lines::{self, LinesFile, LINES};
+use crate::media_looks::{self, MediaFile, MediaSpec, MEDIA};
 use crate::moves::{self, MoveSpec, MovesFile, Repertoire, Traits, MOVES};
 use crate::paths::Paths;
 use crate::props::{self, PropsFile, PropsSpec, PROPS};
@@ -274,6 +275,8 @@ pub struct Pack {
     /// Its props and the scenes it plays with them, from `props.toml`;
     /// none without one.
     pub props: PropsFile,
+    /// How it enjoys music and films, from `media.toml`.
+    pub media: MediaFile,
     files: BTreeMap<String, Vec<u8>>,
 }
 
@@ -308,6 +311,8 @@ pub struct Spec {
     pub states: StatesSpec,
     /// Its props and scenes.
     pub props: PropsSpec,
+    /// What it does during music and films.
+    pub media: MediaSpec,
     /// How much bigger than the sizes above the page draws the pet: 1 as
     /// the pack is, more or less for the user's pet size. Every size and
     /// place above stays in the pack's own units.
@@ -479,6 +484,51 @@ impl Pack {
                 Err(error) => problems.push(format!("{PROPS}: {error}")),
             }
         }
+        let mut own_media = MediaFile::default();
+        if let Some(bytes) = files.get(MEDIA) {
+            total += bytes.len() as u64;
+            match std::str::from_utf8(bytes)
+                .map_err(|_| "it is not UTF-8 text".to_string())
+                .and_then(|text| {
+                    toml::from_str::<MediaFile>(text).map_err(|e| e.message().to_string())
+                }) {
+                Ok(parsed) => {
+                    let parts: Vec<&str> = manifest.parts.iter().map(|p| p.name.as_str()).collect();
+                    let taken: Vec<&str> =
+                        own_props.props.iter().map(|p| p.name.as_str()).collect();
+                    let fit = props::Fit {
+                        width: manifest.width,
+                        height: manifest.height,
+                        parts: &parts,
+                        moves: &[],
+                    };
+                    media_looks::check_file(&parsed, &fit, &taken, &mut problems);
+                    // Pictures the parts or the scenes show are counted there.
+                    let mut counted: BTreeSet<&str> = manifest
+                        .parts
+                        .iter()
+                        .filter_map(|p| p.image.as_deref())
+                        .chain(own_props.pictures())
+                        .collect();
+                    for image in parsed.pictures() {
+                        if !picture_name_ok(image) || !counted.insert(image) {
+                            continue;
+                        }
+                        match files.get(image) {
+                            None => {
+                                problems.push(format!("{MEDIA}: the picture {image} is missing"))
+                            }
+                            Some(bytes) => {
+                                total += bytes.len() as u64;
+                                check_picture(image, bytes, &mut problems);
+                            }
+                        }
+                    }
+                    own_media = parsed;
+                }
+                Err(error) => problems.push(format!("{MEDIA}: {error}")),
+            }
+        }
         for part in &manifest.parts {
             let Some(image) = &part.image else { continue };
             match files.get(image) {
@@ -510,6 +560,7 @@ impl Pack {
                 lines: own_lines,
                 sheet: own_sheet,
                 props: own_props,
+                media: own_media,
                 files,
             })
         } else {
@@ -551,7 +602,7 @@ impl Pack {
             }
         }
         // The pack's own moves and state looks, if it has any.
-        for extra in [MOVES, STATES, LINES, SHEET, PROPS] {
+        for extra in [MOVES, STATES, LINES, SHEET, PROPS, MEDIA] {
             if fs::symlink_metadata(folder.join(extra)).is_ok() {
                 match read_small(&folder.join(extra), extra) {
                     Ok(bytes) => {
@@ -566,7 +617,12 @@ impl Pack {
             .get(PROPS)
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .and_then(|text| toml::from_str::<PropsFile>(text).ok());
-        for name in props.iter().flat_map(|file| file.pictures()) {
+        let media = files
+            .get(MEDIA)
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(|text| toml::from_str::<MediaFile>(text).ok());
+        let shown = props.iter().flat_map(|file| file.pictures());
+        for name in shown.chain(media.iter().flat_map(|file| file.pictures())) {
             if !picture_name_ok(name) || files.contains_key(name) {
                 continue;
             }
@@ -633,6 +689,7 @@ impl Pack {
                 || name == LINES
                 || name == SHEET
                 || name == PROPS
+                || name == MEDIA
                 || self.files.contains_key(&name)
                 || upper.starts_with("LICENSE")
                 || upper.starts_with("README")
@@ -749,14 +806,27 @@ impl Pack {
             moves: moves::specs(&self.moves.moves),
             traits: self.moves.traits.unwrap_or_default(),
             states: self.states.spec(&fills),
-            props: self.props.spec(|name| {
-                let bytes = self.files.get(name)?;
-                Some(format!(
-                    "data:{};base64,{}",
-                    media_type(name),
-                    base64(bytes)
-                ))
-            }),
+            props: {
+                let picture = |name: &str| {
+                    let bytes = self.files.get(name)?;
+                    Some(format!(
+                        "data:{};base64,{}",
+                        media_type(name),
+                        base64(bytes)
+                    ))
+                };
+                let mut props = self.props.spec(picture);
+                props.props.extend(self.media.prop_specs(picture));
+                props
+            },
+            media: {
+                let parts: Vec<(&str, &str)> = manifest
+                    .parts
+                    .iter()
+                    .map(|p| (p.name.as_str(), p.role.as_str()))
+                    .collect();
+                self.media.spec(&parts)
+            },
             scale: 1.0,
         }
     }
@@ -775,6 +845,7 @@ impl Pack {
             .props
             .sleep_scene()
             .map_or(0.0, props::Scene::wake_seconds);
+        repertoire.restless = self.media.restless;
         repertoire
     }
 
@@ -789,6 +860,22 @@ impl Pack {
             .filter_map(|p| p.image.as_deref())
             .collect();
         self.props
+            .pictures()
+            .into_iter()
+            .filter(|name| !named.contains(name) && self.files.contains_key(*name))
+            .collect()
+    }
+
+    /// Pictures only its music and film looks use, for the same reason.
+    pub fn media_only_pictures(&self) -> Vec<&str> {
+        let named: BTreeSet<&str> = self
+            .manifest
+            .parts
+            .iter()
+            .filter_map(|p| p.image.as_deref())
+            .chain(self.props.pictures())
+            .collect();
+        self.media
             .pictures()
             .into_iter()
             .filter(|name| !named.contains(name) && self.files.contains_key(*name))

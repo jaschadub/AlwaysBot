@@ -19,6 +19,25 @@ Hyprland:
 Every step of it comes with 0.4.0-rc.2. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
 
+## Since 0.4.0-rc.2
+
+On the main branch, in the next release:
+
+- **Lighter when idle.** The face and the pet rest between blinks and tail
+  flicks instead of drawing all day. Share of one CPU core, drawn without a
+  graphics card: the face 17% before and 3% now, a sitting pet 22% and 4%, a
+  floating one (the Orb) 19% and 7%, a pet roaming about 27% and 17%, hidden
+  to the tray 0.7% as before.
+- **Sound that comes back.** After sleep, a restarted sound server or a
+  headset plugged in or out, the bot opens the microphone and speakers again
+  by itself ([Voice](voice.md#sleep-and-headsets)).
+- **All of the setup in the app.** Settings downloads Piper with its voice
+  and sets up Symbiont, and the welcome window offers your own server.
+- **Music and films.** Characters sway to music between dances and bring
+  popcorn to a film, each in its own way (`media.toml`); the face joins in,
+  and a full-screen window with sound counts as a film
+  ([Pet mode](pet-mode.md#music-and-video)).
+
 ## New in 0.4.0-rc.2
 
 These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
@@ -223,12 +242,6 @@ Notes and "mute until 3" work without a model in the desktop app and the
 terminal. Still to come: reminders in `alwaysbot chat` and the terminal
 face, which today say they cannot set one there.
 
-### The rest of the setup in the app
-
-Still done from a terminal: installing the `piper` program and
-`alwaysbot symbiont init`. The first-start window does not offer your own
-server yet either.
-
 ### A browser, opt-in
 
 Web search and the page reader are built for the `symbiont` brain. Some
@@ -301,26 +314,12 @@ serves your mail as IMAP on this computer: set the brief's IMAP server to
 real Proton account. Mail in chat follows the plan for local mail apps
 (Thunderbird, Mailspring) through `alwaysbot mcp`.
 
-### Music and video, further
-
-The pet already dances to music and settles down for a video
-([Music and video](voice.md#music-and-video)). Still to come:
-
-- What a character brings: its own "watching" and "listening" looks, such
-  as headphones or a bowl of popcorn as extra parts that show only then,
-  and its own way of moving to music (nodding, swaying, tapping a foot),
-  or being the type to wander off during a film.
-- The face window joining in (today only the pet reacts).
-- A full-screen window plus sound as a sign of video, for players that say
-  nothing.
-
 ### Always on, lightly
 
-- Tested across suspend and resume, and when a headset is plugged in or
-  out.
-- Idle CPU measured and brought down for the pet, the face and a tray-only
-  mode. Today, drawn without a graphics card, the face takes about a fifth
-  of a CPU core and the pet about a third.
+Idle CPU is down and the microphone and speakers recover on their own
+(see "Since 0.4.0-rc.2" above). Still to come: trying a real suspend and
+resume, and a real headset plugged in and out, on more computers; and a
+lighter walk, which is what costs the most now.
 
 ### Quicker answers and surer judgment
 

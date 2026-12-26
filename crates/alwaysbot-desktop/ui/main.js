@@ -105,9 +105,14 @@
     if (lastView) showFace(lastView);
   });
 
+  head.append(window.AlwaysBotCharacter.popcorn());
+
   function showFace(view) {
     lastView = view;
-    const classes = [`mood-${view.mood}`];
+    // Joining in with a song or a film; Rust says when. It is awake for it.
+    const joining = ownMove ? null : view.joining;
+    const mood = joining ? "neutral" : view.mood;
+    const classes = [`mood-${mood}`];
     if (view.talking) classes.push("talking");
     if (view.trick) classes.push(`trick-${view.trick}`);
     else if (ownMove) classes.push("trick-wiggle");
@@ -118,9 +123,12 @@
     // Text-only chat is a way of talking, not a mute: no headphones for it.
     head.classList.toggle("gear-phones", Boolean(view.call || view.voice?.muted));
     head.classList.toggle("gear-mask", Boolean(view.dnd));
+    head.classList.toggle("enjoys-music", joining?.what === "music");
+    head.classList.toggle("enjoys-video", joining?.what === "video");
+    head.classList.toggle("munching", Boolean(joining?.moves));
     head.classList.toggle("gear-asleep", view.mood === "asleep");
 
-    extra.textContent = EXTRAS[view.mood] ?? "";
+    extra.textContent = joining?.what === "music" ? "♪" : (EXTRAS[mood] ?? "");
     nameLabel.textContent = view.name;
     document.title = view.name;
     const muted = Boolean(view.voice?.muted);

@@ -278,7 +278,7 @@ body.pet-page {
   position: absolute;
   display: none;
 }
-:is(#pet, #visitor) .prop:is(.on-move, .on-sleep) {
+:is(#pet, #visitor) .prop:is(.on-move, .on-sleep, .on-media) {
   display: block;
 }
 :is(#pet, #visitor) .prop > .art {
@@ -290,6 +290,20 @@ body.pet-page {
 }
 :is(#pet, #visitor) .prop > .art.flip {
   transform: scaleX(-1);
+}
+
+/* The popcorn for a film stands on the ground beside the pet, in front of
+   it, where a sitting pet can reach it. */
+:is(#pet, #visitor) > .popcorn {
+  left: calc(100% - 12px);
+  bottom: 0;
+}
+:is(#pet, #visitor).left:not(.no-mirror) > .popcorn {
+  left: auto;
+  right: calc(100% - 12px);
+}
+:is(#pet, #visitor).enjoys-video > .popcorn {
+  display: block;
 }
 
 /* A part: placed, sized and colored by its pack. */
@@ -1213,7 +1227,7 @@ body.pet-page {
   pointer-events: none;
   display: none;
 }
-:is(#pet, #visitor).trick-dance .notes {
+:is(#pet, #visitor):is(.trick-dance, .enjoys-music) .notes {
   display: block;
 }
 :is(#pet, #visitor) .notes span {

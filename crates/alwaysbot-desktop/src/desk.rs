@@ -60,6 +60,27 @@ mod windows;
 /// once it is gone. Only the pet looks, so without it nothing waits.
 pub static FULL_SCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The window that fills a screen in view, with whose it is, if one does.
+/// Hyprland and Sway say; elsewhere only the pet's own looks tell that
+/// there is one.
+pub fn full_screen_window() -> Option<alwaysbot_audio::media::FullWindow> {
+    #[cfg(target_os = "linux")]
+    {
+        if let Some(hyprland) = Hyprland::find() {
+            let read = |request| -> Option<Value> {
+                serde_json::from_str(&hyprland.ask(request).ok()?).ok()
+            };
+            return hyprland_full_screen(&read("j/monitors")?, &read("j/clients")?);
+        }
+        if let Some(sway) = Sway::find() {
+            return sway_full_screen(&sway.tree().ok()?);
+        }
+    }
+    FULL_SCREEN
+        .load(std::sync::atomic::Ordering::Relaxed)
+        .then(Default::default)
+}
+
 /// What a look at the desktop found, in logical pixels from the top left
 /// corner of the screen the pet is on.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -287,6 +308,55 @@ fn number(value: &Value) -> f64 {
 /// where 2 is full screen and 1 maximized.
 fn is_fullscreen(value: &Value) -> bool {
     value.as_bool().unwrap_or(false) || value.as_i64() == Some(2)
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn hyprland_full_screen(
+    monitors: &Value,
+    clients: &Value,
+) -> Option<alwaysbot_audio::media::FullWindow> {
+    let in_view: Vec<i64> = monitors
+        .as_array()?
+        .iter()
+        .flat_map(|monitor| ["activeWorkspace", "specialWorkspace"].map(|key| &monitor[key]["id"]))
+        .filter_map(Value::as_i64)
+        .filter(|id| *id != 0)
+        .collect();
+    clients
+        .as_array()?
+        .iter()
+        .find(|client| {
+            is_fullscreen(&client["fullscreen"])
+                && client["workspace"]["id"]
+                    .as_i64()
+                    .is_some_and(|id| in_view.contains(&id))
+        })
+        .map(|client| alwaysbot_audio::media::FullWindow {
+            pid: client["pid"].as_u64().and_then(|pid| pid.try_into().ok()),
+            class: client["class"].as_str().map(str::to_string),
+        })
+}
+
+/// The same from Sway's tree, or a part of it.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn sway_full_screen(node: &Value) -> Option<alwaysbot_audio::media::FullWindow> {
+    let window = node["pid"].is_i64()
+        && node["visible"].as_bool() == Some(true)
+        && node["fullscreen_mode"].as_i64().unwrap_or(0) > 0;
+    if window {
+        let class = [&node["app_id"], &node["window_properties"]["class"]]
+            .into_iter()
+            .find_map(Value::as_str);
+        return Some(alwaysbot_audio::media::FullWindow {
+            pid: node["pid"].as_u64().and_then(|pid| pid.try_into().ok()),
+            class: class.map(str::to_string),
+        });
+    }
+    ["nodes", "floating_nodes"]
+        .into_iter()
+        .filter_map(|key| node[key].as_array())
+        .flatten()
+        .find_map(sway_full_screen)
 }
 
 fn hyprland_sighting(monitor: &Value, clients: &Value, own_pid: i64) -> Sighting {
@@ -1293,5 +1363,36 @@ mod tests {
             sway_pin_command(7, "Info\"] exit; [Sheet", false),
             r#"[pid=7 title="^Info exit Sheet$"] floating enable, sticky disable"#
         );
+    }
+
+    #[test]
+    fn it_says_whose_window_fills_the_screen() {
+        let monitors = serde_json::json!([
+            {"activeWorkspace": {"id": 4}, "specialWorkspace": {"id": 0}}
+        ]);
+        let client = |workspace: i64, mode: i64| {
+            serde_json::json!([{"workspace": {"id": workspace}, "fullscreen": mode,
+                "pid": 31, "class": "oddplayer"}])
+        };
+        let found = hyprland_full_screen(&monitors, &client(4, 2)).unwrap();
+        assert_eq!(
+            (found.pid, found.class.as_deref()),
+            (Some(31), Some("oddplayer"))
+        );
+        // Maximized is not full screen, and another workspace is not in view.
+        assert_eq!(hyprland_full_screen(&monitors, &client(4, 1)), None);
+        assert_eq!(hyprland_full_screen(&monitors, &client(1, 2)), None);
+
+        let tree = |visible: bool| {
+            serde_json::json!({"nodes": [{"nodes": [{"pid": 9, "visible": visible,
+                "fullscreen_mode": 1, "app_id": null, "nodes": [],
+                "window_properties": {"class": "Oddplayer"}}]}]})
+        };
+        let found = sway_full_screen(&tree(true)).unwrap();
+        assert_eq!(
+            (found.pid, found.class.as_deref()),
+            (Some(9), Some("Oddplayer"))
+        );
+        assert_eq!(sway_full_screen(&tree(false)), None);
     }
 }
