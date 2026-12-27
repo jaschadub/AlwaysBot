@@ -2146,6 +2146,21 @@ mod tests {
             }
         }
 
+        /// The same, with what came in handled before each look, as a front
+        /// end does. Needed once the bot made a sound: the end of its chime
+        /// comes from the player's thread at a moment of its own, and while
+        /// anything waits the microphone does not count as silent.
+        fn pass_handling_inputs(&mut self, link: &mut VoiceLink, seconds: u64) {
+            for _ in 0..seconds * 10 {
+                while let Ok(input) = link.inputs.try_recv() {
+                    link.feed(input);
+                }
+                self.0 += Duration::from_millis(100);
+                self.1 += Duration::from_millis(100);
+                link.tend(self.0, self.1);
+            }
+        }
+
         /// The computer sleeps: only the clock on the wall goes on.
         fn sleep(&mut self, link: &mut VoiceLink, seconds: u64) {
             self.1 += Duration::from_secs(seconds);
@@ -2186,7 +2201,7 @@ mod tests {
         link.push_to_talk();
         link.feed(VoiceInput::Frame(vec![0.0; 1600]));
         assert!(link.listening());
-        clock.pass(&mut link, 5);
+        clock.pass_handling_inputs(&mut link, 5);
         assert!(!link.listening());
         assert_eq!(device.opened(), 2);
     }
