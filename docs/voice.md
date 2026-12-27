@@ -290,7 +290,11 @@ the site or file. Image viewers (some, such as Gwenview, act like a player
 for their slideshows) and pictures never count, and a player it does not
 know counts only when it names an artist or album or the length of what it
 plays. A program that says nothing at all counts as a video while it plays
-sound and its window is full screen; games, calls and music players do not.
+sound and its window is full screen; games, calls and music players do not,
+nor does a browser, which says itself when it plays. A video player with an
+audio file open counts as music. A player whose sound is muted does not
+count unless it says it is playing, and neither does one that froze with its
+sound left open.
 Hyprland and Sway say whose window that is. On other desktops it goes by any
 full-screen window, and only while the pet is out. If it gets a program
 wrong, add it to `media_ignore`. Song titles and artists are shown in the now-playing line
