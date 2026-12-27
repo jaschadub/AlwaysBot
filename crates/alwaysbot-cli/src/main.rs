@@ -823,6 +823,7 @@ async fn init(
     // A file that only holds settings changed before setup (no birthday
     // yet) still gets the full setup.
     let first_setup = Config::is_first_run(&paths.config());
+    let new_install = paths.is_new_install();
     let persona = match persona {
         Some(persona) => Some(persona),
         None if interactive && first_setup && personality.is_none() => {
@@ -855,6 +856,13 @@ async fn init(
         todo = setup::choose_local_model(&mut config, interactive && brain.is_none()).await?;
     }
     config.save(&paths.config())?;
+    if new_install {
+        // The desktop app's first start is still to come, and by then this
+        // is no longer a new install. Not worth failing the setup for.
+        if let Err(e) = paths.start_as_pet() {
+            eprintln!("could not set the desktop app to start as the pet: {e}");
+        }
+    }
 
     println!(
         "{} is set up. Wake phrase: \"{}\". Brain: {}.",

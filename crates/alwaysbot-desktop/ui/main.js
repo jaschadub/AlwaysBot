@@ -447,18 +447,23 @@
   // The face hides only once the pet is on screen. If the desktop refuses
   // the pet, the face stays and the reason goes to the chat, so the chat
   // opens to show it.
-  let petAsked = false;
-  document.getElementById("pet").addEventListener("click", () => {
-    petAsked = true;
-    call("set_pet", { on: true });
-  });
-  listen("pet-mode", (event) => {
-    if (petAsked && event.payload === false) setExpanded(true);
-    petAsked = false;
-  });
+  document.getElementById("pet").addEventListener("click", () => call("set_pet", { on: true }));
+  // Why the pet did not appear. The page asks once it listens too: at a
+  // start the pet may have been refused before that. Rust hands it out once.
   // Where the pet can only roam through XWayland (stock GNOME), the face
   // offers to start again that way, so nobody needs a terminal.
-  listen("pet-restart-offer", () => {
+  function showRefusal() {
+    invoke("take_pet_refusal")
+      .then((answer) => {
+        if (!answer) return;
+        const [refusal, open] = answer;
+        addLine("note", noteText(refusal.text));
+        if (refusal.restart) offerRestart();
+        if (open) setExpanded(true);
+      })
+      .catch((error) => console.error("take_pet_refusal", error));
+  }
+  function offerRestart() {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "restart-pet";
@@ -474,8 +479,8 @@
       });
     });
     addLine("note", button);
-    setExpanded(true);
-  });
+  }
+  listen("pet-refused", showRefusal).then(showRefusal);
   face.addEventListener("mousedown", () => call("touch"));
   face.addEventListener("dblclick", () => setExpanded(!expanded));
 

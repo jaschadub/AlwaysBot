@@ -1,13 +1,18 @@
 # The face
 
-AlwaysBot has a face with moods: a small window on your desktop, a
-[pet](pet-mode.md) that roams your screen, or two eyes and a mouth in a
+AlwaysBot has a face with moods: on a [pet](pet-mode.md) that roams your
+screen, in a simple window on your desktop, or as two eyes and a mouth in a
 terminal.
 
 ## On the desktop
 
-Start AlwaysBot from your app launcher, or run `alwaysbot-desktop`. The
-face is a small window that stays on top, with no frame: just the head.
+Start AlwaysBot from your app launcher, or run `alwaysbot-desktop`. A new
+install starts as the [pet](pet-mode.md); the simple window is for those who
+like a bot that stays put, and for desktops that cannot show the pet. Switch
+under Settings, **Pet**, or with `/pet`. The chat, the settings and the tray
+menu below are the same for both.
+
+The simple window stays on top, with no frame: just the head.
 Drag it where you like. Clicks on the see-through area around it go to the
 window underneath.
 
@@ -64,7 +69,7 @@ forward. `alwaysbot chat` and other commands work alongside it.
 |---|---|
 | **Bot** | Name, [personality](personality.md#writing-a-good-personality), easter eggs, start at login |
 | **Look** | Light or dark, the accent color, the Info Sheet's style |
-| **Pet** | Character, size, how active, surprises and stunts ([Pet mode](pet-mode.md#settings)) |
+| **Pet** | The pet or the simple window, character, size, how active, surprises and stunts ([Pet mode](pet-mode.md#settings)) |
 | **Brain** | [Who answers](brains.md), the fallback, models |
 | **Voice** | Downloads, wake word, microphone test, voice, talking over, hotkeys ([Voice](voice.md)) |
 | **Privacy** | What tools may do, your location, quiet hours, what it did and what it knows |
@@ -163,7 +168,7 @@ and never sent to the brain. A few take words after them.
 | `/character` | `/char`, `/look` | List the characters, or switch: `/character tux` |
 | `/name` | `/rename` | Give the bot a new name: `/name Nova` |
 | `/brain` | `/model` | Say what answers and where it runs, or switch: `/brain codex`, `/model gemma4:12b` |
-| `/pet` | `/roam` | Switch between the pet and the face in its window |
+| `/pet` | `/roam` | Switch between the pet and the simple window |
 | `/settings` | `/preferences`, `/prefs` | Open the settings window |
 | `/doctor` | | Run the [checks](troubleshooting.md) and say what is missing |
 | `/version` | `/about` | Which AlwaysBot this is |

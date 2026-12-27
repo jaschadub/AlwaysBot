@@ -23,6 +23,10 @@ to end on more real desktops, and the rest of the list below.
 
 On the main branch, in the next release:
 
+- **The pet comes first.** A new install starts as the pet wherever the
+  desktop can show it, and the face is a simple window you can pick instead.
+  Existing setups start as they did
+  ([Pet mode](pet-mode.md#turning-it-on-and-off)).
 - **Lighter when idle.** The face and the pet rest between blinks and tail
   flicks instead of drawing all day. Share of one CPU core, drawn without a
   graphics card: the face 17% before and 3% now, a sitting pet 22% and 4%, a
@@ -159,7 +163,7 @@ These came with 0.4.0-rc.1, on top of 0.4.0-beta.3 below.
 - A message box that grows to several lines, and colored code with a Copy
   button on the Info Sheet.
 - On stock GNOME, a **Restart as a pet** button on the face
-  ([Pet mode](pet-mode.md#turning-it-on)), and fixes that keep the chat
+  ([Pet mode](pet-mode.md#turning-it-on-and-off)), and fixes that keep the chat
   on screen there.
 
 **Mac**

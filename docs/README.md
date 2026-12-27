@@ -2,8 +2,8 @@
 
 AlwaysBot is a desktop buddy you talk to, not type at. Give it a name, say
 "hey Pixel" and it looks up, listens and answers out loud; talk over it and
-it stops to listen. It can live in a small face window or roam your screen
-as one of 19 characters, take notes and reminders, brief you in the
+it stops to listen. It can roam your screen as one of 19 characters or
+stay put in a simple window, take notes and reminders, brief you in the
 morning, catch files you drop on it, and keep quiet during your calls. The
 wake word, the ears, the voice and any brain you choose, from a local model
 to the coding agent you already use, can all run on your own machine.
@@ -19,8 +19,8 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Running fully local](local.md) | What runs where, and a setup where nothing leaves your machine |
 | [Voice](voice.md) | Wake word, speech recognition, Kokoro and Piper, talking over the bot, echo canceling, microphones |
 | [Brains and models](brains.md) | Local models with Ollama, your own server, cloud APIs, personal agents (OpenClaw, Hermes Agent), Symbiont, coding agents (Claude Code, Codex, Cursor, opencode) and their web search, fallback |
-| [The face](desktop.md) | The desktop window, its chat and chat commands, settings, light and dark looks, the terminal face, keys |
-| [Pet mode](pet-mode.md) | The face roaming your screen, characters, making your own |
+| [The face](desktop.md) | The simple window, the chat and chat commands, settings, light and dark looks, the terminal face, keys |
+| [Pet mode](pet-mode.md) | How a new install starts: the bot roaming your screen, characters, making your own |
 | [Character store](https://characters.alwaysbot.org/) | More characters, made by other people, to browse and watch move |
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |
 | [macOS](macos.md) | Mac support in progress: what works so far, trying the test build, building from source |

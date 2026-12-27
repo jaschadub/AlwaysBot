@@ -90,10 +90,10 @@ libraries no longer print their own device probing; set
 (Hyprland, Sway, KDE Plasma; not GNOME) and `libgtk-layer-shell0`. On
 Hyprland it is a layer surface with the namespace `alwaysbot-pet`, so
 `layerrule`s match it and window rules do not. On GNOME the pet roams
-through XWayland: press the paw button under the face, then **Restart as a
-pet** in its chat (or start `alwaysbot-desktop --x11` yourself); once
+through XWayland: press **Restart as a pet** in the welcome window, or the
+paw button under the face and then the same button in its chat (or start `alwaysbot-desktop --x11` yourself); once
 pet mode is on that way, later starts use XWayland by themselves until you
-switch back to the face. See [Pet mode](pet-mode.md).
+switch to the simple window. See [Pet mode](pet-mode.md).
 
 **GNOME: the tray and the chat.** Stock GNOME shows no tray icons, and some
 actions live only in the tray menu (Change who answers…, Quit). The pet switch

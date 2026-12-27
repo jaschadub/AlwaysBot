@@ -641,6 +641,16 @@ impl Notices {
     fn lines(&self) -> Vec<String> {
         self.hotkey.iter().chain(&self.window).cloned().collect()
     }
+
+    /// Those for the pet's chat or the window's: how to keep the window on
+    /// top says nothing about the pet.
+    fn lines_for(&self, as_pet: bool) -> Vec<String> {
+        if as_pet {
+            self.hotkey.iter().cloned().collect()
+        } else {
+            self.lines()
+        }
+    }
 }
 
 const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of its own, so the \
@@ -655,8 +665,18 @@ const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay 
 /// each note shows at the first start that has it, not at every start.
 /// Settings keeps showing them.
 #[tauri::command]
-fn startup_notes(notices: State<'_, Notices>) -> Vec<String> {
-    let lines = notices.lines();
+fn startup_notes(
+    app: AppHandle,
+    window: WebviewWindow,
+    notices: State<'_, Notices>,
+) -> Vec<String> {
+    let as_pet = window.label() == pet::LABEL;
+    if as_pet != in_pet_mode(&app) {
+        // The window's page loads behind the pet too. What nobody would
+        // read there must not count as shown.
+        return Vec::new();
+    }
+    let lines = notices.lines_for(as_pet);
     let Ok(paths) = Paths::discover() else {
         return lines;
     };
@@ -1219,8 +1239,10 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         return window.set_focus();
     }
     let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()));
+    // Keeps the floating face from covering the form. An owned window has no
+    // taskbar button, so behind a pet it would be hard to find again.
     #[cfg(windows)]
-    let window = match main_window(app) {
+    let window = match main_window(app).filter(|_| !in_pet_mode(app)) {
         Some(face) => window.owner(&face)?,
         None => window,
     };
@@ -1262,7 +1284,66 @@ fn bot_window(app: &AppHandle) -> Option<WebviewWindow> {
     }
 }
 
-/// Switches between the face in its window and the pet that roams.
+/// Why the pet did not appear the last time it was asked for. At a start
+/// the pet can be refused before any page listens, so it is kept here
+/// rather than only sent.
+#[derive(Default)]
+struct PetRefused(std::sync::Mutex<Refused>);
+
+#[derive(Default)]
+struct Refused {
+    why: Option<Refusal>,
+    /// Whether the bot's own chat has it already.
+    in_chat: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+struct Refusal {
+    text: String,
+    /// Whether Restart as a pet would help.
+    restart: bool,
+}
+
+/// Keeps why the pet did not appear and has the pages fetch it.
+fn pet_refused(app: &AppHandle, reason: &str) {
+    let refusal = Refusal {
+        text: pet_unavailable_note(reason),
+        restart: can_restart_as_pet(),
+    };
+    eprintln!("{}", refusal.text);
+    *app.state::<PetRefused>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Refused {
+        why: Some(refusal),
+        in_chat: false,
+    };
+    let _ = app.emit("pet-refused", ());
+}
+
+/// Why the pet did not appear, for the welcome window.
+#[tauri::command]
+fn pet_refusal(refused: State<'_, PetRefused>) -> Option<Refusal> {
+    let refused = refused.0.lock().unwrap_or_else(|e| e.into_inner());
+    refused.why.clone()
+}
+
+/// The same for the bot's own chat, once for each refusal, with whether the
+/// chat should open to show it: not over the welcome window, which says it
+/// itself.
+#[tauri::command]
+fn take_pet_refusal(app: AppHandle, refused: State<'_, PetRefused>) -> Option<(Refusal, bool)> {
+    let mut refused = refused.0.lock().unwrap_or_else(|e| e.into_inner());
+    if std::mem::replace(&mut refused.in_chat, true) {
+        return None;
+    }
+    let welcome = app
+        .get_webview_window("setup")
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    refused.why.clone().map(|why| (why, !welcome))
+}
+
+/// Switches between the simple window and the pet that roams.
 fn set_pet_mode(app: &AppHandle, on: bool) {
     let home = Paths::discover().map(|paths| paths.home).ok();
     let remember = move |on: bool| {
@@ -1303,12 +1384,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         forget(false);
         tray_pet_label(&handle, false);
         let _ = handle.emit("pet-mode", false);
-        let text = pet_unavailable_note(&reason);
-        eprintln!("{text}");
-        let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
-        if can_restart_as_pet() {
-            let _ = handle.emit_to("main", "pet-restart-offer", ());
-        }
+        pet_refused(&handle, &reason);
     };
     // The face is hidden and pet mode remembered only once the pet is
     // really on screen. Where the desktop refuses the pet, `failed` may run
@@ -1318,6 +1394,11 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.hide();
         }
+        *handle
+            .state::<PetRefused>()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Refused::default();
         remember(true);
         tray_pet_label(&handle, true);
         let _ = handle.emit("pet-mode", true);
@@ -1440,9 +1521,9 @@ struct TrayState {
 fn tray_pet_label(app: &AppHandle, pet_on: bool) {
     if let Some(state) = app.try_state::<TrayState>() {
         let _ = state.pet.set_text(if pet_on {
-            "Switch back to the face"
+            "Switch to the simple window"
         } else {
-            "Switch to pet mode"
+            "Switch to the pet"
         });
     }
 }
@@ -1534,7 +1615,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let pet = MenuItem::with_id(app, "pet", "Switch to pet mode", true, None::<&str>)?;
+    let pet = MenuItem::with_id(app, "pet", "Switch to the pet", true, None::<&str>)?;
     let screen = MenuItem::with_id(
         app,
         "ask_screen",
@@ -1854,7 +1935,14 @@ fn main() {
             app.manage(SettingsUnsaved::default());
             app.manage(voicesetup::Downloading::default());
             app.manage(pet::spawn(app.handle().clone()));
-            let start_as_pet = pet::remembered(&paths.home);
+            app.manage(PetRefused::default());
+            // Asked before the engine makes the memory, the sign of use.
+            let new_install = paths.is_new_install();
+            let start = pet::first_look(
+                pet::remembered(&paths.home),
+                new_install,
+                new_install.then(native::unfit_for_pet).flatten(),
+            );
             let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
             let configured = look_of(&pack, &config);
             app.state::<PetLink>()
@@ -1982,7 +2070,7 @@ fn main() {
                 // centers that smaller window, and the face then sits too
                 // low for the chat to fit below it. Starting as a pet, the
                 // face stays hidden unless the pet cannot appear.
-                if !start_as_pet {
+                if start != pet::Start::Pet {
                     let _ = window.show();
                 }
             }
@@ -1992,7 +2080,7 @@ fn main() {
                 hotkey: hotkeys(app, &keys, &ask_keys, wayland),
                 window: wayland.then(|| WAYLAND_WINDOW.to_string()),
             };
-            for line in notices.lines() {
+            for line in notices.lines_for(start == pet::Start::Pet) {
                 eprintln!("{line}");
             }
             app.manage(notices);
@@ -2004,8 +2092,10 @@ fn main() {
             let state = theme::LookState::new(desktop, choice, palette, sheet, hours);
             tray_icon(app.handle(), state.look().theme);
             app.manage(CurrentLook(std::sync::Mutex::new(state)));
-            if start_as_pet {
-                set_pet_mode(app.handle(), true);
+            match start {
+                pet::Start::Pet => set_pet_mode(app.handle(), true),
+                pet::Start::WindowBecause(reason) => pet_refused(app.handle(), &reason),
+                pet::Start::Window => {}
             }
             if first_run {
                 show_setup(app.handle())?;
@@ -2055,6 +2145,8 @@ fn main() {
             zoom_face,
             set_click_areas,
             startup_notes,
+            pet_refusal,
+            take_pet_refusal,
             hide,
             get_settings,
             save_settings,

@@ -173,9 +173,8 @@ the hotkey.
 
 The pet needs the layer-shell protocol on Wayland (Hyprland, Sway, KDE
 Plasma; not GNOME) and `libgtk-layer-shell0`; on X11 a compositor. Without
-them the face stays in its window and says why. On GNOME, start
-`alwaysbot-desktop --x11` and turn pet mode on: the pet roams through
-XWayland. See [Pet mode](pet-mode.md).
+them the simple window appears instead and says why. On GNOME, press
+**Restart as a pet** there: the pet roams through XWayland. See [Pet mode](pet-mode.md).
 
 If an older version left the face hidden after pet mode failed, run
 `alwaysbot-desktop --show`, then `echo face > ~/.config/alwaysbot/desktop-mode`.

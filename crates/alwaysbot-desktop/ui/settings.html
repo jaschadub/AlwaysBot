@@ -189,11 +189,20 @@
 
       <section class="tab-panel" id="tab_pet" role="tabpanel" aria-labelledby="tab_button_pet" tabindex="0" hidden>
         <fieldset>
-          <legend>Pet mode</legend>
-          <label class="check"><input id="pet_mode" type="checkbox" /> Let the bot roam the desktop as a pet</label>
-          <p class="hint">
-            Switches right away, without Save. The pet's window button brings the face back.
-          </p>
+          <legend>On your desktop</legend>
+          <div class="sources" role="radiogroup" aria-label="On your desktop">
+            <label class="source">
+              <input type="radio" name="desktop_mode" id="mode_pet" value="pet" />
+              <span><strong>A pet that roams</strong><br />
+                <span class="hint">Walks your screen. Set it down in a bottom corner and it sleeps there, with do-not-disturb on.</span></span>
+            </label>
+            <label class="source">
+              <input type="radio" name="desktop_mode" id="mode_window" value="window" />
+              <span><strong>A simple window</strong><br />
+                <span class="hint">Just the face, staying where you put it.</span></span>
+            </label>
+          </div>
+          <p class="hint">Switches right away, without Save.</p>
           <div class="notice" id="pet_restart" hidden>
             This desktop doesn't let apps float freely over other windows, so the pet can't roam here as it is.
             AlwaysBot can restart in compatibility mode (XWayland), where the pet can roam.

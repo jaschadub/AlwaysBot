@@ -2111,6 +2111,25 @@ pub fn remembered(home: &std::path::Path) -> bool {
     matches!(read_mode(home).as_str(), "pet" | "pet-x11")
 }
 
+/// How the bot starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Start {
+    Pet,
+    Window,
+    /// In the window, though a new install would start as the pet: why not.
+    WindowBecause(String),
+}
+
+/// As the pet or in its window: what the user had last, and the pet on a
+/// new install, unless `unfit` says why this desktop would show it badly.
+pub fn first_look(remembered: bool, new_install: bool, unfit: Option<String>) -> Start {
+    match (remembered, new_install, unfit) {
+        (true, _, _) | (false, true, None) => Start::Pet,
+        (false, true, Some(reason)) => Start::WindowBecause(reason),
+        (false, false, _) => Start::Window,
+    }
+}
+
 /// Whether the pet last roamed through XWayland, so this start should too.
 pub fn remembered_on_xwayland(home: &std::path::Path) -> bool {
     read_mode(home) == "pet-x11"
@@ -2427,6 +2446,32 @@ mod tests {
         let below = Rect::new(10.0, 288.0, 300.0, 150.0);
         assert_eq!(bridge(pet, below), Some(Rect::new(122.0, 280.0, 76.0, 8.0)));
         assert_eq!(bridge(pet, Rect::new(0.0, 200.0, 10.0, 10.0)), None);
+    }
+
+    #[test]
+    fn a_new_install_starts_as_the_pet_and_others_as_they_were() {
+        let unfit = || Some("no compositor".to_string());
+        assert_eq!(first_look(false, true, None), Start::Pet);
+        assert_eq!(first_look(false, false, None), Start::Window);
+        assert_eq!(first_look(false, false, unfit()), Start::Window);
+        assert_eq!(first_look(true, false, None), Start::Pet);
+        // Someone who chose the pet keeps it.
+        assert_eq!(first_look(true, false, unfit()), Start::Pet);
+        assert_eq!(
+            first_look(false, true, unfit()),
+            Start::WindowBecause("no compositor".to_string())
+        );
+    }
+
+    #[test]
+    fn a_setup_in_the_terminal_starts_the_app_as_the_pet() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        paths.start_as_pet().unwrap();
+        assert!(remembered(home.path()));
+        assert!(!remembered_on_xwayland(home.path()));
     }
 
     #[test]

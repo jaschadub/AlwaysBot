@@ -66,7 +66,8 @@ Use a throwaway home so your own setup is untouched:
    open the chat, Tab to close it, Ctrl+D for do-not-disturb, and leave it
    alone for a few minutes to see it nod off. `cargo run --locked -p
    alwaysbot-core --example faces` prints every mood.
-   `cargo run --locked -p alwaysbot-desktop` opens the same face as a
+   `cargo run --locked -p alwaysbot-desktop` opens the desktop app, as the
+   pet on a home set up by this version; `/pet` switches to the simple
    window: drag it, type to open the chat, Esc to close, try the moon button
    and the tray menu. Without a desktop, `xvfb-run` plus a screenshot shows
    that it starts; the tray needs a session bus.
@@ -706,6 +707,12 @@ Check current model listings before changing the default; they move fast.
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from
   user reports.
+- The pet is the default and the face in its window the "simple window":
+  build new things for the pet first. `Paths::is_new_install` (no birthday,
+  no memory, no `desktop-mode` file) decides a first start, `pet::first_look`
+  what to show; anyone who ran an earlier version keeps the window. A pet
+  the desktop refuses goes through `pet_refused` in `main.rs`, which the
+  welcome window and the face's chat fetch.
 - Pet mode: how the pet moves is `alwaysbot-core/src/roam.rs`
   (pure, tested); `pet.rs` steps it 20 times a second on its own thread and
   moves a small window with it (a window the size of the screen cost several

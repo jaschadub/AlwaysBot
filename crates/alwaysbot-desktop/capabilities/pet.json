@@ -30,6 +30,7 @@
     "allow-touch",
     "allow-composing",
     "allow-refresh",
+    "allow-startup-notes",
     "allow-open-settings",
     "allow-set-pet",
     "allow-pet-grab",
