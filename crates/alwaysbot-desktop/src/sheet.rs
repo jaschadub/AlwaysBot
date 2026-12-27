@@ -238,8 +238,9 @@ pub fn sheet_now(sheet: State<'_, Sheet>) -> Doc {
 }
 
 /// Opens the last sheet again, from the chat.
+// Async, as it may build the window: see `trust::open_trust`.
 #[tauri::command]
-pub fn show_sheet(app: AppHandle) {
+pub async fn show_sheet(app: AppHandle) {
     let now = doc(&app).clone();
     if now.number > 0 {
         show(&app);
