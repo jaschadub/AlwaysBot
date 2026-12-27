@@ -1,7 +1,7 @@
 # Windows
 
 > **Status: new, and not signed with a Windows certificate yet.** Releases
-> after 0.4.0-rc.2 carry a Windows installer. AlwaysBot builds and passes
+> from 0.4.0-rc.3 on carry a Windows installer. AlwaysBot builds and passes
 > its tests on GitHub's Windows runners on every push, but has had little
 > use on real Windows PCs so far. Expect rough edges.
 
