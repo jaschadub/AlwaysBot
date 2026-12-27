@@ -108,8 +108,11 @@
         const spec = window.SPEC;
         const packClasses = window.AlwaysBotCharacter.build(pet, face, spec);
         const stage = byId("stage");
-        // Room for props beside and above the pet, as in the pet window.
-        const roomy = (spec.props?.props ?? []).length > 0;
+        // Room for props beside and above the pet, as in the pet window. The
+        // store's gallery frame is 240 x 200 and plays no scenes with props,
+        // so there the pet keeps the usual stage, in the middle of its card.
+        const embedded = "embed" in document.documentElement.dataset;
+        const roomy = !embedded && (spec.props?.props ?? []).length > 0;
         const [stageWidth, stageHeight] = roomy ? [340, 260] : [240, 200];
         stage.style.width = `${stageWidth}px`;
         stage.style.height = `${stageHeight}px`;
