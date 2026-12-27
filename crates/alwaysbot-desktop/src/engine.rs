@@ -248,6 +248,8 @@ pub enum ChatEvent {
     Bot {
         text: String,
     },
+    /// A sentence that is only said: the card that follows shows the same.
+    Said,
     /// A line of the reply that is shown on a line of its own and never
     /// spoken, such as a source or a link.
     Shown {
@@ -775,6 +777,16 @@ const SETUP_HINT: &str = ". To pick who answers, open Settings (the gear button)
 const NO_VOICE: &str = "voice is not set up yet; Settings, under Voice, shows what is missing";
 const TEXT_ONLY: &str = "text-only chat is on; type /text to turn voice back on";
 
+/// Moves the face for a piece of the reply and, with a voice, says it.
+fn say(presence: &mut Presence, voice: &mut Option<VoiceLink>, event: &ReplyEvent) {
+    presence.on_reply(event);
+    if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
+        if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
+            link.say(&words);
+        }
+    }
+}
+
 /// Shows a piece of the reply and, with a voice, says it.
 fn deliver(
     name: &str,
@@ -783,12 +795,7 @@ fn deliver(
     event: &ReplyEvent,
     emit: &mut impl FnMut(Update),
 ) {
-    presence.on_reply(event);
-    if let (Some(link), ReplyEvent::Sentence(sentence)) = (voice, event) {
-        if let Some(words) = alwaysbot_core::reply::speakable(sentence) {
-            link.say(&words);
-        }
-    }
+    say(presence, voice, event);
     if let Some(line) = chat_line(name, event) {
         emit(Update::Chat(line));
     }
@@ -1153,6 +1160,28 @@ fn quiet_now(dnd: bool, call: bool, text_only: bool, voice: &Option<VoiceLink>) 
             .is_none_or(|link| link.muted_by_user() || link.hushed())
 }
 
+/// Like [`local_reply`], for a card that shows all that the sentence with
+/// it says: the sentence is said but not written, so that the chat does not
+/// have the same words twice. Without a card everything is written.
+pub(crate) fn card_reply(
+    name: &str,
+    presence: &mut Presence,
+    voice: &mut Option<VoiceLink>,
+    events: &[ReplyEvent],
+    emit: &mut impl FnMut(Update),
+) {
+    let carded = events.iter().any(|e| matches!(e, ReplyEvent::Card(_)));
+    for event in events {
+        if carded && matches!(event, ReplyEvent::Sentence(_)) {
+            say(presence, voice, event);
+            emit(Update::Chat(ChatEvent::Said));
+        } else {
+            deliver(name, presence, voice, event, emit);
+        }
+    }
+    local_reply(name, presence, voice, &[], emit);
+}
+
 /// A reply made here rather than by the brain: shown, said, and done.
 pub(crate) fn local_reply(
     name: &str,
@@ -1205,7 +1234,11 @@ fn open_envelope(
             )));
         }
         events.extend(reminding::read_out(&reminder));
-        local_reply(name, presence, voice, &events, emit);
+        if reminding::all_on_card(&reminder) {
+            card_reply(name, presence, voice, &events, emit);
+        } else {
+            local_reply(name, presence, voice, &events, emit);
+        }
     } else if let Carried::Update { version, page } = envelope.carried.clone() {
         let events = [
             ReplyEvent::Sentence(format!("Version {version} is out.")),
@@ -1218,7 +1251,7 @@ fn open_envelope(
         ];
         local_reply(name, presence, voice, &events, emit);
     } else if let Carried::Notices(held) = &envelope.carried {
-        local_reply(name, presence, voice, &peek::read_out(paths, held), emit);
+        card_reply(name, presence, voice, &peek::read_out(paths, held), emit);
     } else if let Carried::Brief(ready) = &envelope.carried {
         crate::brief::WAITING.store(false, std::sync::atomic::Ordering::Relaxed);
         local_reply(name, presence, voice, &ready.events(), emit);
@@ -1872,7 +1905,10 @@ fn use_held(
                         big: "Remembered".to_string(),
                         small: item.preview(),
                     })));
-                    emit(note(format!("remembered: {fact}")));
+                    // The card has a short one whole.
+                    if item.preview() != fact {
+                        emit(note(format!("remembered: {fact}")));
+                    }
                 }
                 Ok(false) if memory.private().unwrap_or(false) => {
                     emit(note("not saved: this conversation is private".to_string()))
@@ -4670,10 +4706,12 @@ mod tests {
             1,
             "{chat:?}"
         );
-        assert_eq!(said_by_bot(&chat), ["From Mail: Lunch?"]);
-        assert!(chat
-            .iter()
-            .any(|e| matches!(e, ChatEvent::Card(card) if card.big == "Mail")));
+        // Said, and in the chat once: on the card.
+        assert!(said_by_bot(&chat).is_empty(), "{chat:?}");
+        assert!(chat.contains(&ChatEvent::Said));
+        assert!(chat.iter().any(
+            |e| matches!(e, ChatEvent::Card(card) if card.big == "Mail" && card.small == "Lunch?")
+        ));
         assert!(!format!("{chat:?}").contains("a private body"));
         assert!(!chat.iter().any(|e| matches!(e, ChatEvent::Answered { .. })));
     }
@@ -5224,9 +5262,13 @@ mod tests {
             .position(|e| matches!(e, ChatEvent::Opened { id, .. } if id == "reminder-1"))
             .expect("opened");
         assert!(opened > envelope);
-        assert!(chat.contains(&ChatEvent::Bot {
-            text: "Reminder: water the plants.".to_string()
-        }));
+        // Said, and in the chat once: on the card.
+        assert_eq!(chat[opened + 1], ChatEvent::Said);
+        assert!(
+            matches!(&chat[opened + 2], ChatEvent::Card(card) if card.small == "water the plants"),
+            "{chat:?}"
+        );
+        assert!(said_by_bot(&chat).is_empty(), "{chat:?}");
         assert!(Reminders::load(&bench.paths.reminders()).waiting.is_empty());
     }
 
@@ -5713,9 +5755,12 @@ mod tests {
         })
         .await;
         let chat = chat(&updates);
-        assert!(chat.contains(&ChatEvent::Note {
-            text: "remembered: the gate code is 4411".to_string()
-        }));
+        // On the card, and not again in a note.
+        assert!(chat.iter().any(|e| matches!(e, ChatEvent::Card(card)
+            if card.big == "Remembered" && card.small == "the gate code is 4411")));
+        assert!(!chat
+            .iter()
+            .any(|e| matches!(e, ChatEvent::Note { text } if text.starts_with("remembered"))));
         assert_eq!(bench.memory.facts(10).unwrap().len(), 1);
         assert!(chat.contains(&ChatEvent::You {
             text: "how long is it? (about this text)".to_string()

@@ -420,8 +420,9 @@ pub fn line(notice: &Notice) -> String {
 }
 
 /// What the bot says and shows for these notifications, oldest first: one
-/// short spoken sentence (the newest one's program and summary), a line
-/// each for the chat (never spoken), and a card. Bodies are not read out.
+/// short spoken sentence (the newest one's program and summary), a card with
+/// all that the sentence says, and a line for each of the others (never
+/// spoken). Bodies are not read out.
 pub fn readout(notices: &[Notice]) -> (String, Vec<String>, Option<Card>) {
     let Some(newest) = notices.last() else {
         return ("No notifications lately.".to_string(), Vec::new(), None);
@@ -452,20 +453,25 @@ pub fn readout(notices: &[Notice]) -> (String, Vec<String>, Option<Card>) {
             cut(&newest.app, 24)
         ),
     };
-    let lines = if notices.len() > 1 {
-        notices.iter().map(line).collect()
-    } else {
-        Vec::new()
-    };
+    let older = &notices[..notices.len() - 1];
+    let lines = older.iter().map(line).collect();
     let big = match notices.len() {
         1 if !newest.app.is_empty() => cut(&newest.app, crate::card::MAX_BIG),
         1 => "Notification".to_string(),
         n => format!("{n} new"),
     };
+    // The card stands in for the sentence in the chat, so nothing the
+    // sentence says is cut from it. A program named in full in the large
+    // type is not named again under it.
+    let small = if big == newest.app {
+        what
+    } else {
+        line(newest)
+    };
     let card = Card {
         icon: CardIcon::Info,
         big,
-        small: cut(&line(newest), crate::card::MAX_SMALL),
+        small,
     };
     (sentence, lines, Some(card))
 }
@@ -689,12 +695,27 @@ line\"
         let (said, lines, card) = readout(&[notice("Slack", "New message from Ana")]);
         assert_eq!(said, "From Slack: New message from Ana.");
         assert!(lines.is_empty());
-        assert_eq!(card.unwrap().big, "Slack");
-        let (said, lines, _) = readout(&[notice("Mail", "Invoice"), notice("Slack", "Hi")]);
+        let card = card.unwrap();
+        assert_eq!(
+            (&*card.big, &*card.small),
+            ("Slack", "New message from Ana")
+        );
+        let (said, lines, card) = readout(&[notice("Mail", "Invoice"), notice("Slack", "Hi")]);
         assert!(said.starts_with("2 notifications."));
         assert!(!said.contains("secret"));
-        assert_eq!(lines, ["Mail: Invoice", "Slack: Hi"]);
+        // The newest is on the card, the others on lines: each one once.
+        assert_eq!(lines, ["Mail: Invoice"]);
+        let card = card.unwrap();
+        assert_eq!((&*card.big, &*card.small), ("2 new", "Slack: Hi"));
         assert_eq!(readout(&[]).0, "No notifications lately.");
+        // Whatever the sentence says is whole on the card.
+        let title = "Dana mentioned you in the channel about the plans for the spring release";
+        let (said, _, card) = readout(&[notice("A Program With A Long Name", title)]);
+        assert!(said.contains(title));
+        assert_eq!(
+            card.unwrap().small,
+            format!("A Program With A Long N…: {title}")
+        );
     }
 
     #[test]

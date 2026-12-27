@@ -65,6 +65,8 @@
   let expanded = false;
   // The chat entry the reply is streaming into.
   let streaming = null;
+  // Pieces of a reply came and its end has not.
+  let replying = false;
   // Whether replies are said out loud now.
   let speaks = false;
   // Questions about tool calls that wait for a yes or no, by id.
@@ -224,6 +226,22 @@
     updateClickAreas();
   }
 
+  // Closes the card. Said out loud, it stood in for the words, so they do
+  // not come up in its place: they are in the chat.
+  function closeCard() {
+    if (app.classList.contains("card-voiced")) {
+      if (replying) app.classList.add("card-closed");
+      else bubble.textContent = "";
+    }
+    dropCard();
+  }
+
+  // A click closes a card, but not a question or something caught: those
+  // wait for an answer, and their buttons put them away.
+  function cardCloses() {
+    return !cardView.dataset.ask && choicesView.hidden;
+  }
+
   const question = window.AlwaysBotQuestion.attach({
     card: cardView,
     input,
@@ -241,6 +259,7 @@
   });
 
   function showChat(event) {
+    if (["bot", "said", "shown", "card", "sheet"].includes(event.kind)) replying = true;
     switch (event.kind) {
       case "sheet":
         // A long answer went onto the Info Sheet: the bot holds up a page,
@@ -280,6 +299,7 @@
         break;
       case "you":
         streaming = null;
+        app.classList.remove("card-closed");
         dropCard();
         bubble.textContent = "";
         bubbleView.jump();
@@ -304,6 +324,12 @@
         markBubble();
         break;
       }
+      case "said":
+        // Only said: the card that comes next has the same words.
+        streaming = null;
+        bubble.textContent = "";
+        markBubble();
+        break;
       case "note":
         streaming = null;
         addLine("note", noteText(event.text));
@@ -348,6 +374,12 @@
         break;
       case "done":
         streaming = null;
+        replying = false;
+        if (app.classList.contains("card-closed")) {
+          app.classList.remove("card-closed");
+          bubble.textContent = "";
+          updateClickAreas();
+        }
         break;
       case "timers":
         timers.set(event.timers);
@@ -372,13 +404,15 @@
   bubble.addEventListener("scroll", markBubble);
   new ResizeObserver(markBubble).observe(bubble);
   bubble.title = "Open the chat to read the whole answer";
-  cardView.title = "Open the chat";
+  cardView.addEventListener("pointerenter", () => {
+    cardView.title = cardCloses() ? "Close" : "Open the chat";
+  });
   cardView.addEventListener("click", (event) => {
-    // A press on an answer that slipped off its button is not a click to
-    // open the chat.
+    // A press on an answer that slipped off its button does nothing.
     if (event.target.closest?.(".answers")) return;
     call("touch");
-    setExpanded(true);
+    if (cardCloses()) closeCard();
+    else setExpanded(true);
   });
   bubble.addEventListener("click", () => {
     // Selecting text is not a click to open.

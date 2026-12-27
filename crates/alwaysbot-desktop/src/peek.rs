@@ -31,7 +31,7 @@ use alwaysbot_core::Config;
 use alwaysbot_audio::VoiceLink;
 use alwaysbot_core::presence::Presence;
 
-use crate::engine::{local_reply, ChatEvent, Update};
+use crate::engine::{card_reply, local_reply, ChatEvent, Update};
 
 /// What the user asked for that needs something read first.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -450,8 +450,8 @@ impl Job {
     }
 }
 
-/// The notifications read out: one short spoken sentence, a line each in
-/// the chat, a card. Every reading out of notifications passes here, and
+/// The notifications read out: one short spoken sentence, a card with the
+/// newest, a line in the chat for each of the others. Every reading out of notifications passes here, and
 /// each one is noted in the activity log (how many, from which apps).
 pub fn read_out(paths: &Paths, notices: &[Notice]) -> Vec<ReplyEvent> {
     if !notices.is_empty() {
@@ -614,7 +614,7 @@ pub fn peek_start(
     let wanted = match understood {
         Understood::ReadNotices => {
             let events = read_out(paths, &peeks.board.latest(5));
-            local_reply(name, presence, voice, &events, emit);
+            card_reply(name, presence, voice, &events, emit);
             return None;
         }
         Understood::Off(why) => {
