@@ -243,6 +243,13 @@ pub fn read_out(reminder: &Reminder) -> Vec<ReplyEvent> {
     ]
 }
 
+/// Whether the card of [`read_out`] shows all that its sentence says: what
+/// the reminder is for, uncut.
+pub fn all_on_card(reminder: &Reminder) -> bool {
+    reminder.text != reminders::NO_TEXT
+        && card::plain(&reminder.text, card::MAX_SMALL) == reminder.text
+}
+
 /// What a reminder says where it rings by itself, in the terminal: like
 /// [`read_out`], but one that comes late, because nothing was open to ring
 /// it, says when it was for.
@@ -288,6 +295,17 @@ fn capitalized(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reminder_is_all_on_its_card_unless_cut_or_nameless() {
+        let reminder = |text: &str| Reminder {
+            text: text.to_string(),
+            ..Reminders::default().add(4_000_000_000, "x").unwrap()
+        };
+        assert!(all_on_card(&reminder("stretch")));
+        assert!(!all_on_card(&reminder(reminders::NO_TEXT)));
+        assert!(!all_on_card(&reminder(&"very long ".repeat(10))));
+    }
 
     fn home() -> (tempfile::TempDir, Paths) {
         let dir = tempfile::tempdir().unwrap();

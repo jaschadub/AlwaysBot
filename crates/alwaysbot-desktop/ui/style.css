@@ -1193,7 +1193,7 @@ textarea:focus-visible {
 #app.expanded #card {
   display: none;
 }
-#app.card-voiced #bubble {
+#app:is(.card-voiced, .card-closed) #bubble {
   display: none;
 }
 
@@ -1306,6 +1306,11 @@ textarea:focus-visible {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* With no words under the card there is room for all of its line. */
+#app:has(#bubble:empty) #card .card-small {
+  white-space: normal;
 }
 
 /* A question's line says who sees what is asked for: it wraps instead. */

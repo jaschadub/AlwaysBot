@@ -93,8 +93,9 @@ if it is missing).
 - When one comes, the pet twitches its ears and glances up. It does not
   speak.
 - "What was that?" (shortly after one came) or "read my notifications" says
-  the newest one's program and title in one short sentence, shows the others
-  as lines in the chat, and holds up a card. Message texts are not read out.
+  the newest one's program and title in one short sentence, holds them up on
+  a card, and shows the others as lines in the chat. Message texts are not
+  read out.
 - While do-not-disturb is on, you are on a call, or the microphone is muted,
   notifications are held. When that ends, the bot carries one envelope: "3
   notifications, while you were busy". Open it to hear them.

@@ -107,6 +107,9 @@
   let streaming = null;
   // The reply holds up an answer card.
   let carded = false;
+  // The user closed what was over the pet's head: the rest of this reply
+  // goes to the chat only.
+  let closed = false;
   // Until when the pet looks up at a notification (a timestamp).
   let noticedUntil = 0;
   let noticedTimer = null;
@@ -1400,7 +1403,24 @@
     return item;
   }
 
+  // Closes the box over the pet's head, at once and whatever is left to say.
+  function closeCard() {
+    clearTimeout(bubbleTimer);
+    speaking = false;
+    closed = true;
+    // This may bring back a coding agent's open question.
+    dropCard();
+    showPanel();
+  }
+
+  // A click closes a card, but not a question or something caught: those
+  // wait for an answer, and their buttons put them away.
+  function cardCloses() {
+    return !cardView.dataset.ask && choicesView.hidden;
+  }
+
   function showBubble() {
+    closed = false;
     if (!speaking || replyDone) {
       // A new reply, perhaps while the last one still lingers.
       replyDone = false;
@@ -1442,11 +1462,14 @@
   say.addEventListener("scroll", markSay);
   new ResizeObserver(markSay).observe(say);
   say.title = "Open the chat to read the whole answer";
-  cardView.title = "Open the chat";
+  cardView.addEventListener("pointerenter", () => {
+    cardView.title = cardCloses() ? "Close" : "Open the chat";
+  });
   cardView.addEventListener("click", (event) => {
-    // A press on an answer that slipped off its button does not open it.
+    // A press on an answer that slipped off its button does nothing.
     if (event.target.closest?.(".answers")) return;
-    openChat();
+    if (cardCloses()) closeCard();
+    else openChat();
   });
   say.addEventListener("click", () => {
     // Selecting text is not a click to open.
@@ -1458,6 +1481,7 @@
     switch (event.kind) {
       case "you":
         streaming = null;
+        closed = false;
         dropCard();
         say.textContent = "";
         sayView.jump();
@@ -1478,11 +1502,17 @@
         );
         window.AlwaysBotMarkdown.render(say, text, openNote);
         logView.update();
-        showBubble();
+        if (!closed) showBubble();
         sayView.update();
         markSay();
         break;
       }
+      case "said":
+        // Only said: the card that comes next has the same words.
+        streaming = null;
+        say.textContent = "";
+        markSay();
+        break;
       case "note":
         streaming = null;
         addLine("note", noteText(event.text));
@@ -1590,6 +1620,7 @@
       case "done":
         streaming = null;
         replyDone = true;
+        closed = false;
         fadeBubble();
         break;
       case "timers":

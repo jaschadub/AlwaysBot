@@ -29,7 +29,7 @@ Every line in the chat has its time under it, and the date stands above the
 first line of each day. Times follow your
 [time format](configuration.md#time-format).
 
-Short answers come on a card the face holds up; long ones open on the
+Short answers come on a card the face holds up (click it to close it); long ones open on the
 [Info Sheet](pet-mode.md#talking-to-it) beside it.
 
 **The tray menu** brings the face back, opens the chat, switches
