@@ -1391,8 +1391,9 @@ fn restart_as_pet(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// Async, as it builds the pet window: see `trust::open_trust`.
 #[tauri::command]
-fn set_pet(app: AppHandle, on: bool) {
+async fn set_pet(app: AppHandle, on: bool) {
     set_pet_mode(&app, on);
 }
 

@@ -78,8 +78,10 @@ pub fn open(app: &AppHandle, view: View) -> Result<(), String> {
         .map_err(|e| format!("The activity window could not open: {e}"))
 }
 
+// Async: building a WebView2 window from a synchronous command can
+// deadlock the Windows UI thread, which leaves the new window blank.
 #[tauri::command]
-pub fn open_trust(app: AppHandle, view: String) -> Result<(), String> {
+pub async fn open_trust(app: AppHandle, view: String) -> Result<(), String> {
     let view = if view == "known" {
         View::Known
     } else {
