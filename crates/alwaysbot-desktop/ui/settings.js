@@ -1585,19 +1585,24 @@
   // The desktop turned light or dark: show the window's choice in the new
   // theme.
   // Pet mode is not a saved setting but a switch, like the tray's: it
-  // changes the moment it is ticked. On a desktop without a tray this is
+  // changes the moment it is picked. On a desktop without a tray this is
   // the only way to it.
-  const petMode = byId("pet_mode");
+  const modePet = byId("mode_pet");
+  const modeWindow = byId("mode_window");
+  function showMode(pet) {
+    modePet.checked = pet;
+    modeWindow.checked = !pet;
+  }
   invoke("pet_mode")
-    .then((on) => {
-      petMode.checked = on;
-    })
+    .then(showMode)
     .catch(() => {});
-  petMode.addEventListener("change", () => {
-    invoke("set_pet", { on: petMode.checked }).catch((error) => say(String(error), true));
-  });
+  for (const choice of [modePet, modeWindow]) {
+    choice.addEventListener("change", () => {
+      invoke("set_pet", { on: modePet.checked }).catch((error) => say(String(error), true));
+    });
+  }
   listen("pet-mode", (event) => {
-    petMode.checked = event.payload;
+    showMode(event.payload);
     if (event.payload) petRestart.hidden = true;
   });
   // Help with what was copied needs a program to read the clipboard.

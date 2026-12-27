@@ -40,6 +40,8 @@ resize_face
 zoom_face
 set_click_areas
 startup_notes
+pet_refusal
+take_pet_refusal
 hide
 get_settings
 save_settings

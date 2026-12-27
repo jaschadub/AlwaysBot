@@ -1,9 +1,10 @@
 # Pet mode
 
-The face can leave its window and roam your screen with a small body. It
-walks along the bottom of the screen and the tops of windows, climbs, falls
-off ledges, rides along when you move its window, naps, and keeps out of
-sight while something is full screen. Click it to talk; drag it to carry it.
+This is how a new install starts: the bot roams your screen with a small
+body. It walks along the bottom of the screen and the tops of windows,
+climbs, falls off ledges, rides along when you move its window, naps, and
+keeps out of sight while something is full screen. Click it to talk; drag it
+to carry it.
 Voice works just as with the window.
 
 <p align="center">
@@ -20,14 +21,24 @@ ride, a helicopter backpack and a rope swing.
   <img src="images/ferris-time.png" width="286" alt="Ferris the crab standing on the edge of a terminal window on a real desktop, with a speech bubble saying &quot;It is 9:50 AM right now.&quot;">
 </p>
 
-## Turning it on
+## Turning it on and off
 
+A new install starts as the pet wherever the desktop can show it. If you
+used AlwaysBot before, an update keeps what you had. The other choice is the
+[simple window](desktop.md): just the face, staying where you put it. To have
+the pet itself stay put, [set it down in a bottom corner](#touch-commands)
+and it sleeps there.
+
+Switch with any of these:
+
+- The welcome window, on the first start
 - The paw button (🐾) in the row under the face, which shows when the
   pointer is over the face. Where the desktop cannot show the pet, the face
   stays and its chat opens with the reason; on GNOME it also offers
   **Restart as a pet**.
-- The tray menu: **Pet mode on/off**
-- Settings, **Pet** tab
+- The tray menu: **Switch to the pet** or **Switch to the simple window**
+- Settings, **Pet** tab, under **On your desktop**
+- `/pet` in the chat
 - The window button in the pet's chat
 - `alwaysbot-desktop --toggle-pet`, for example from a key bind
 
@@ -244,8 +255,8 @@ bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
 
 On Wayland, pet mode needs the layer-shell protocol (Hyprland, Sway, KDE
 Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
-them the face stays in its window and says why. On GNOME the pet roams
-through XWayland: the face's chat offers **Restart as a pet**, which starts
+them the simple window appears instead and says why. On GNOME the pet roams
+through XWayland: the welcome window and the face's chat offer **Restart as a pet**, which starts
 AlwaysBot again that way (or start `alwaysbot-desktop --x11` yourself); later
 starts keep doing that while pet mode is on. On Hyprland the pet is a
 layer surface named `alwaysbot-pet`, so `layerrule`s match it, not window

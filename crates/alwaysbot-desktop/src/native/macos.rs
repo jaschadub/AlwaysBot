@@ -8,6 +8,12 @@ use tauri::WebviewWindow;
 
 pub use super::watched::set_click_areas;
 
+/// Why the pet would look wrong here though its window would open. Never on
+/// this system: see-through windows always work.
+pub fn unfit_for_pet() -> Option<String> {
+    None
+}
+
 /// Keeps the pet's window above the others, the Dock included, and on
 /// every desktop space. Above the Dock because with the Dock hidden the
 /// pet walks on the screen's bottom edge, where the Dock slides up over it.

@@ -2179,6 +2179,13 @@
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", openChat);
 
+  // Things this desktop does not let the app do, said once in the chat.
+  invoke("startup_notes")
+    .then((notes) => {
+      for (const note of notes) addLine("note", noteText(note));
+    })
+    .catch((error) => console.error("startup_notes", error));
+
   invoke("pet_chat_height_saved")
     .then((height) => {
       chatHeight = height ?? null;

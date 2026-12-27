@@ -204,13 +204,16 @@ use it wherever these pages say `~/.config/alwaysbot`.
 ## First start
 
 The first time AlwaysBot opens (there is no configuration file yet), a
-welcome window comes up next to the face:
+welcome window comes up next to the pet:
 
 <p align="center">
   <img src="images/first-start.png" width="400" alt="The welcome window: the bot's name and personality, the model found in Ollama, and the model's first hello">
 </p>
 
-1. **Your bot.** Its name, which is also its wake word, and a personality.
+1. **Your bot.** Its name, which is also its wake word, and a personality. **On your
+   desktop** picks the pet that roams or a simple window that stays put, and
+   shows it right away. Where the desktop cannot show the pet, the window
+   appears and the reason is there.
 2. **Who answers.** AlwaysBot looks for model servers on this computer only
    (127.0.0.1): Ollama, LM Studio, llama.cpp's server or LocalAI, vLLM and
    Jan, on their usual ports. It lists the chat models they have and picks
@@ -242,7 +245,7 @@ keeps the name and personality unless you change them.
 
 `alwaysbot init` does the same in a terminal: without `--brain` it looks for
 local models, asks which one when there are several, or says what to install
-and which model to download.
+and which model to download. The desktop app then starts as the pet too.
 
 A new install answers with a local model through the `direct` brain.
 Tools such as the weather and web APIs run inside Symbiont under your

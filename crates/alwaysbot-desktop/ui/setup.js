@@ -30,6 +30,7 @@
   const keyStatus = byId("key_status");
   const cloudModel = byId("cloud_model");
   const agent = byId("agent");
+  const desktopMode = byId("desktop_mode");
   let page = null;
   let downloading = false;
   let checking = false;
@@ -519,6 +520,43 @@
   byId("start_ollama").addEventListener("click", startOllama);
   tryIt.addEventListener("click", sayHello);
   downloadGo.addEventListener("click", startDownload);
+  // The pet or the simple window: a switch, not one of the picks to save,
+  // so it shows at once what it means. Where the pet cannot appear it goes
+  // back to the window, with the reason below it.
+  const refused = byId("pet_refused");
+  const showMode = (pet) => {
+    desktopMode.value = pet ? "pet" : "window";
+    if (pet) refused.hidden = true;
+  };
+  const showRefusal = () => {
+    invoke("pet_refusal")
+      .then((refusal) => {
+        if (!refusal) return;
+        const { text } = refusal;
+        byId("pet_refused_text").textContent = text.charAt(0).toUpperCase() + text.slice(1);
+        byId("pet_restart").hidden = !refusal.restart;
+        refused.hidden = false;
+      })
+      .catch((error) => console.error("pet_refusal", error));
+  };
+  const restart = byId("pet_restart").querySelector("button");
+  restart.addEventListener("click", () => {
+    restart.disabled = true;
+    restart.textContent = "Restarting…";
+    invoke("restart_as_pet").catch((error) => {
+      restart.disabled = false;
+      restart.textContent = "Restart as a pet";
+      say(String(error), true);
+    });
+  });
+  listen("pet-refused", showRefusal).then(showRefusal);
+  listen("pet-mode", (event) => showMode(event.payload))
+    .then(() => invoke("pet_mode"))
+    .then(showMode)
+    .catch((error) => console.error("pet_mode", error));
+  desktopMode.addEventListener("change", () => {
+    invoke("set_pet", { on: desktopMode.value === "pet" }).catch((error) => say(String(error), true));
+  });
   byId("rescan").addEventListener("click", () => scan());
   byId("later").addEventListener("click", () => {
     invoke("hide").catch((error) => say(String(error), true));

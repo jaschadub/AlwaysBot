@@ -24,6 +24,16 @@
         <p class="hint">To wake it by saying its name, teach it the wake word later in Settings, Voice.</p>
         <label for="persona">Personality</label>
         <select id="persona"></select>
+        <label for="desktop_mode">On your desktop</label>
+        <select id="desktop_mode">
+          <option value="pet">A pet that roams your screen</option>
+          <option value="window">A simple window that stays put</option>
+        </select>
+        <p class="hint">Changes right away. You can switch any time in Settings, Pet.</p>
+        <div class="notice" id="pet_refused" role="status" hidden>
+          <span id="pet_refused_text"></span>
+          <p id="pet_restart" hidden><button type="button" class="secondary">Restart as a pet</button></p>
+        </div>
       </fieldset>
 
       <fieldset>

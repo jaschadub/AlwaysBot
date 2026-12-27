@@ -41,7 +41,7 @@ pub enum Command {
     /// `30m`, `until 3pm`, `on` or `off`. Front ends turn it into words
     /// with [`as_words`] and answer it as "dnd for 30 minutes" is answered.
     Dnd(Option<String>),
-    /// Switch between the face in its window and the pet. Desktop only.
+    /// Switch between the simple window and the pet. Desktop only.
     Pet,
     /// The morning brief, now. Desktop only; `alwaysbot brief` elsewhere.
     Brief,
@@ -243,7 +243,7 @@ pub const COMMANDS: [CommandInfo; 27] = [
         name: "/pet",
         aliases: &["/roam"],
         takes: "",
-        what: "switches between the pet that roams your screen and the face in its window",
+        what: "switches between the pet that roams your screen and the simple window",
     },
     CommandInfo {
         name: "/settings",
