@@ -92,8 +92,20 @@ pub fn wanted(paths: &Paths) -> bool {
     load(paths).is_ok_and(|home| home.ready())
 }
 
-const RESTART: &str = "Commands such as \"lights off\" work at once. The bot's own tools \
-     change when Symbiont restarts (`alwaysbot symbiont up`).";
+/// What to say after the bot's home changes. Symbiont runs only on Linux, so
+/// elsewhere there is nothing to restart.
+fn restart_note() -> &'static str {
+    restart_note_for(alwaysbot_core::symbiont_setup::supported())
+}
+
+fn restart_note_for(symbiont: bool) -> &'static str {
+    if symbiont {
+        "Commands such as \"lights off\" work at once. The bot's own tools \
+         change when Symbiont restarts (`alwaysbot symbiont up`)."
+    } else {
+        "Commands such as \"lights off\" work at once."
+    }
+}
 
 pub async fn run(paths: &Paths, action: HomeAction) -> Result<()> {
     let mut home = load(paths)?;
@@ -190,7 +202,11 @@ pub async fn run(paths: &Paths, action: HomeAction) -> Result<()> {
             }
             home.devices.retain(|d| !ids.contains(&d.id));
             save(paths, &home)?;
-            println!("The bot no longer sees {}. {RESTART}", ids.join(", "));
+            println!(
+                "The bot no longer sees {}. {}",
+                ids.join(", "),
+                restart_note()
+            );
         }
         HomeAction::Try { words } => {
             if !home.ready() {
@@ -336,7 +352,7 @@ async fn pick(paths: &Paths, home: &mut Home, ids: &[String], may: May, ask: boo
             ),
         }
     }
-    println!("{RESTART}");
+    println!("{}", restart_note());
     Ok(())
 }
 
@@ -519,6 +535,12 @@ pub fn sync(paths: &Paths, project: &Path) -> Result<Vec<String>> {
 mod tests {
     use super::*;
     use alwaysbot_core::home::Device;
+
+    #[test]
+    fn symbiont_is_named_only_where_it_runs() {
+        assert!(restart_note_for(true).contains("alwaysbot symbiont up"));
+        assert!(!restart_note_for(false).contains("Symbiont"));
+    }
 
     fn device(id: &str, may: May) -> Device {
         Device {

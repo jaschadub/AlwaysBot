@@ -33,6 +33,7 @@ pub mod mcp;
 pub mod myserver;
 pub mod own_agent;
 pub mod store;
+pub mod switching;
 mod symbiont;
 pub mod tidy;
 pub mod update;

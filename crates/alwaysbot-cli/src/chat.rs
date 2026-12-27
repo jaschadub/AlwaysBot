@@ -437,10 +437,11 @@ async fn stretch(
             }
             continue;
         }
-        if let Some(change) = command
-            .as_ref()
-            .and_then(|command| alwaysbot_core::switching::change(paths, command))
-        {
+        let change = match command.as_ref() {
+            Some(command) => alwaysbot_brain::switching::change(paths, command).await,
+            None => None,
+        };
+        if let Some(change) = change {
             let mut printer = Printer::new(name, &config.bot.moves);
             let mut out = std::io::stdout().lock();
             for event in &change.events {

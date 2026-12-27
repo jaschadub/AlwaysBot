@@ -1199,8 +1199,12 @@ where
                             Some(Command::Brain(_) | Command::Name(_))
                         ) =>
                     {
-                        let change = commands::parse(&text)
-                            .and_then(|command| alwaysbot_core::switching::change(paths, &command));
+                        let change = match commands::parse(&text) {
+                            Some(command) => {
+                                alwaysbot_brain::switching::change(paths, &command).await
+                            }
+                            None => None,
+                        };
                         let Some(change) = change else { continue };
                         for event in &change.events {
                             deliver(app, voice, event);

@@ -488,6 +488,29 @@ pub fn asked(said: &str, bot_name: &str) -> Told {
     told
 }
 
+/// The user's own words for a fact the brain tagged too briefly. A tag whose
+/// words are all inside one of the facts the user asked to keep, and fewer
+/// of them, has lost what the fact is about: "oolong" for "my favorite tea
+/// is oolong". `None` keeps the tag as it is.
+pub fn fuller(tagged: &str, asked: &[String]) -> Option<String> {
+    let lower = |text: &str| -> Vec<String> {
+        words(&plain(text))
+            .map(|word| word.to_lowercase())
+            .collect()
+    };
+    let tag = lower(tagged);
+    if tag.is_empty() {
+        return None;
+    }
+    asked
+        .iter()
+        .find(|fact| {
+            let fact = lower(fact);
+            fact.len() > tag.len() && tag.iter().all(|word| fact.contains(word))
+        })
+        .cloned()
+}
+
 /// Whether the bot's reply says it will remember something.
 pub fn promised(reply: &str) -> bool {
     const PROMISES: &[&str] = &[
@@ -724,5 +747,17 @@ mod tests {
     fn long_facts_are_cut() {
         let said = format!("Remember that the list is {}", "é".repeat(500));
         assert_eq!(facts(&said)[0].chars().count(), MAX_FACT);
+    }
+
+    #[test]
+    fn a_tag_that_lost_its_subject_gives_way_to_the_users_words() {
+        let asked = asked("Please remember that my favorite tea is oolong.", "Nova").facts;
+        assert_eq!(asked, vec!["the user's favorite tea is oolong".to_string()]);
+        assert_eq!(fuller("oolong", &asked), Some(asked[0].clone()));
+        assert_eq!(fuller("Oolong tea", &asked), Some(asked[0].clone()));
+        // A tag in its own words, or one that says more, is kept.
+        assert_eq!(fuller("likes oolong", &asked), None);
+        assert_eq!(fuller("the user's favorite tea is oolong", &asked), None);
+        assert_eq!(fuller("oolong", &[]), None);
     }
 }
