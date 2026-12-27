@@ -241,7 +241,7 @@ pub async fn take_turn_full(
             Command::Brain(_) | Command::Name(_) => {
                 match alwaysbot_core::paths::Paths::discover() {
                     Ok(paths) => {
-                        let change = alwaysbot_core::switching::change(&paths, &command);
+                        let change = crate::switching::change(&paths, &command).await;
                         under = change.map(|change| change.events).unwrap_or_default();
                         String::new()
                     }
@@ -359,6 +359,19 @@ pub async fn take_turn_full(
             && extras.images.is_empty()
             && sheet.is_none()
             && languages::is_for_brain(user_text, stored_as));
+    // What the user plainly asked to keep, in their own words: a tag that
+    // dropped most of it is saved as they said it (`told::fuller`).
+    let asked_facts = if plain {
+        told::asked(user_text, &config.bot.name).facts
+    } else {
+        Vec::new()
+    };
+    let fuller = |event: ReplyEvent| match event {
+        ReplyEvent::Remember(fact) => {
+            ReplyEvent::Remember(told::fuller(&fact, &asked_facts).unwrap_or(fact))
+        }
+        event => event,
+    };
     memory.set_asked(repeatable.then(|| Asked {
         text: stored_as.to_string(),
         answered: replaces,
@@ -448,7 +461,7 @@ pub async fn take_turn_full(
                         held_cards.push(event);
                         continue;
                     }
-                    let event = timed(event, hours_now);
+                    let event = fuller(timed(event, hours_now));
                     on_event(&event);
                     events.push(event);
                 }
@@ -473,7 +486,7 @@ pub async fn take_turn_full(
 
     let tools_ran = origin.as_ref().and_then(|origin| origin.tools_ran.clone());
     for event in parser.finish() {
-        let event = timed(checked_card(event, tools_ran.as_deref()), hours_now);
+        let event = fuller(timed(checked_card(event, tools_ran.as_deref()), hours_now));
         on_event(&event);
         events.push(event);
     }

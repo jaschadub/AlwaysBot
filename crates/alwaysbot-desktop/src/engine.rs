@@ -3742,7 +3742,8 @@ pub async fn run(
                         }
                         Some(asked @ (commands::Command::Brain(_) | commands::Command::Name(_))) => {
                             emit(Update::Chat(ChatEvent::You { text: text.clone() }));
-                            let Some(mut change) = alwaysbot_core::switching::change(paths, asked)
+                            let Some(mut change) =
+                                alwaysbot_brain::switching::change(paths, asked).await
                             else {
                                 continue;
                             };

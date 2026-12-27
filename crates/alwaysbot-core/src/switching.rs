@@ -305,6 +305,65 @@ fn brain(paths: &Paths, wanted: Option<&str>, installed: impl Fn(&str) -> bool) 
     )
 }
 
+/// A model that `/brain` or `/model` just picked for the `direct` brain, and
+/// the server that has to have it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickedModel {
+    /// The server's address, ending in `/v1`.
+    pub base_url: String,
+    pub api_key_env: String,
+    pub model: String,
+}
+
+/// What to check after a change from `before` to `after`: the `direct`
+/// brain's model and server, when either is new. `None` for other brains and
+/// for a personal agent, which keeps its own models.
+pub fn picked_model(before: &BrainConfig, after: &BrainConfig) -> Option<PickedModel> {
+    let picked = |brain: &BrainConfig| {
+        if brain.kind != BrainKind::Direct {
+            return None;
+        }
+        match brain.direct_target() {
+            DirectTarget::Agent(_) => None,
+            DirectTarget::MyServer => Some(PickedModel {
+                base_url: brain.server.base_url.clone(),
+                api_key_env: brain.server.api_key_env.clone(),
+                model: brain.server.model.clone(),
+            }),
+            DirectTarget::Model => Some(PickedModel {
+                base_url: brain.direct.base_url.clone(),
+                api_key_env: brain.direct.api_key_env.clone(),
+                model: brain.direct.model.clone(),
+            }),
+        }
+    };
+    let now = picked(after)?;
+    (picked(before).as_ref() != Some(&now)).then_some(now)
+}
+
+/// The answer when the server lacks the model asked for. The caller has put
+/// the settings back as they were.
+pub fn missing_model(model: &str, listed: &[String]) -> Change {
+    let shown = if listed.is_empty() {
+        "It has no models I could chat with yet.".to_string()
+    } else {
+        let mut names: Vec<&str> = listed.iter().map(String::as_str).take(8).collect();
+        if listed.len() > names.len() {
+            names.push("and more");
+        }
+        format!("It has: {}.", names.join(", "))
+    };
+    Change::new(
+        Mood::Confused,
+        format!(
+            "The server doesn't have {}, so I kept everything as it was.",
+            crate::card::plain(model, 60)
+        ),
+        Some(shown),
+        false,
+    )
+}
+
 /// `/name`: alone it says the bot's name; with one, the bot takes it.
 fn name(paths: &Paths, wanted: Option<&str>) -> Change {
     let mut config = match Config::load(&paths.config()) {
@@ -463,5 +522,31 @@ mod tests {
             text.contains("\"hey nova two\" still wakes me") && text.contains("\"hey pixel\""),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_new_direct_model_is_picked_for_checking() {
+        let before = BrainConfig::default();
+        assert_eq!(picked_model(&before, &before), None);
+        let mut after = before.clone();
+        after.direct.model = "nosuch:1b".to_string();
+        let picked = picked_model(&before, &after).unwrap();
+        assert_eq!(picked.model, "nosuch:1b");
+        assert_eq!(picked.base_url, before.direct.base_url);
+        // Another brain has nothing to check.
+        let mut agent = before.clone();
+        agent.kind = BrainKind::Codex;
+        assert_eq!(picked_model(&before, &agent), None);
+    }
+
+    #[test]
+    fn a_missing_model_names_what_the_server_has() {
+        let listed = vec!["gemma4:e4b".to_string(), "llama3:latest".to_string()];
+        let told = missing_model("nosuch:1b", &listed);
+        assert!(!told.changed);
+        let text = said(&told);
+        assert!(text.contains("doesn't have nosuch:1b"), "{text}");
+        assert!(text.contains("gemma4:e4b, llama3:latest"), "{text}");
+        assert!(said(&missing_model("x", &[])).contains("no models"));
     }
 }

@@ -25,6 +25,9 @@ pub struct Report {
     /// Voice features that cannot be used yet. Text chat works without
     /// them, and each one that is there works without the others.
     pub voice_gaps: usize,
+    /// Things that work but cause trouble. They do not stop the bot, but the
+    /// closing line must not call them fine.
+    pub warnings: usize,
     /// Whether the bot can hear, which push-to-talk needs and every other
     /// voice feature builds on.
     pub can_hear: bool,
@@ -37,6 +40,7 @@ impl Report {
 
     /// Something that works but causes trouble; it does not stop the bot.
     fn warn(&mut self, what: &str) {
+        self.warnings += 1;
         println!("  WARNING  {what}");
     }
 
@@ -53,7 +57,11 @@ impl Report {
     /// One line that says how things stand.
     pub fn summary(&self) -> String {
         match (self.problems, self.voice_gaps, self.can_hear) {
-            (0, 0, _) => "Everything looks good.".to_string(),
+            (0, 0, _) => match self.warnings {
+                0 => "Everything looks good.".to_string(),
+                1 => "Ready, with 1 warning above.".to_string(),
+                warnings => format!("Ready, with {warnings} warnings above."),
+            },
             (0, _, true) => "Text chat and push-to-talk are ready. The lines marked \
                              `missing` above unlock more of voice, each on its own."
                 .to_string(),
@@ -1302,11 +1310,22 @@ mod tests {
             Report {
                 problems,
                 voice_gaps,
+                warnings: 0,
                 can_hear,
             }
             .summary()
         };
         assert_eq!(summary(0, 0, true), "Everything looks good.");
+        let warned = |warnings| {
+            Report {
+                warnings,
+                can_hear: true,
+                ..Report::default()
+            }
+            .summary()
+        };
+        assert_eq!(warned(1), "Ready, with 1 warning above.");
+        assert_eq!(warned(2), "Ready, with 2 warnings above.");
         assert!(summary(0, 2, false).contains("Voice is not ready"));
         assert!(!summary(0, 2, false).contains("good"));
         assert!(summary(1, 0, true).contains("1 problem"));
