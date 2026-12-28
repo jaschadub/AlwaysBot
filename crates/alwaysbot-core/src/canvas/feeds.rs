@@ -7,7 +7,7 @@
 //! What comes back was written by others: it is shown as text in the
 //! sheet's own parts and never followed.
 
-use chrono::{DateTime, Datelike, Local, NaiveDate};
+use chrono::{DateTime, Datelike, Local};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -19,7 +19,6 @@ use super::logs;
 use super::surface::{
     Row, Slot, Tone, Unit, MAX_CELL, MAX_COLUMN, MAX_LABEL, MAX_ROWS, MAX_ROW_LABEL, MAX_ROW_VALUE,
 };
-use crate::units;
 
 /// Rows of a table from a tool or GitHub: enough to look through.
 const MAX_LISTED: usize = 30;
@@ -258,7 +257,7 @@ fn spaced(name: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn capital(text: &str) -> String {
+pub(super) fn capital(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or_else(String::new, |first| {
         first.to_uppercase().collect::<String>() + chars.as_str()
@@ -285,81 +284,6 @@ impl From<String> for Trouble {
     fn from(why: String) -> Self {
         Self { why, wait: None }
     }
-}
-
-/// The weather at `place`: now, and the days in Open-Meteo's `answer`.
-pub fn weather(answer: &Value, place: &str, system: units::System) -> Result<Fetched, String> {
-    let now = crate::brief::parse_weather(answer, place)?.in_units(system);
-    let scale = if now.fahrenheit { "°F" } else { "°C" };
-    let degrees = |celsius: f64| {
-        let shown = if now.fahrenheit {
-            units::to_fahrenheit(celsius)
-        } else {
-            celsius
-        };
-        // Never "-0°".
-        format!("{:.0}°", shown.round() + 0.0)
-    };
-    let row = |label: &str, value: String| Row {
-        label: label.to_string(),
-        value,
-    };
-    let mut items = vec![
-        row(
-            "Temperature",
-            format!("{:.0} {scale}", now.now.round() + 0.0),
-        ),
-        row("Sky", capital(crate::brief::sky(now.code_now))),
-    ];
-    let current = &answer["current"];
-    if let Some(feels) = current["apparent_temperature"].as_f64() {
-        items.push(row("Feels like", degrees(feels)));
-    }
-    let metric = matches!(system, units::System::Metric);
-    if let Some(wind) = current["wind_speed_10m"].as_f64() {
-        let said = if metric {
-            format!("{wind:.0} km/h")
-        } else {
-            format!("{:.0} mph", wind / 1.609_344)
-        };
-        items.push(row("Wind", said));
-    }
-    let mut out = vec![("Now".to_string(), Slot::Rows { items })];
-
-    let daily = &answer["daily"];
-    let number = |key: &str, day: usize| daily[key].get(day).and_then(Value::as_f64);
-    let mut rows = Vec::new();
-    for (n, date) in daily["time"].as_array().into_iter().flatten().enumerate() {
-        let Some(date) = date
-            .as_str()
-            .and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok())
-        else {
-            continue;
-        };
-        let name = match n {
-            0 => "Today".to_string(),
-            _ => date.format("%A").to_string(),
-        };
-        let or_none = |text: Option<String>| text.unwrap_or_default();
-        rows.push(vec![
-            name,
-            or_none(number("weather_code", n).map(|code| capital(crate::brief::sky(code as u32)))),
-            or_none(number("temperature_2m_max", n).map(&degrees)),
-            or_none(number("temperature_2m_min", n).map(&degrees)),
-            or_none(number("precipitation_probability_max", n).map(|c| format!("{c:.0}%"))),
-        ]);
-    }
-    rows.truncate(MAX_LISTED);
-    if !rows.is_empty() {
-        let columns = ["Day", "Sky", "High", "Low", "Rain"]
-            .map(str::to_string)
-            .to_vec();
-        out.push(("Next days".to_string(), Slot::Table { columns, rows }));
-    }
-    Ok(Fetched {
-        title: Some(cut(&format!("Weather in {}", now.place), MAX_LABEL)),
-        items: out,
-    })
 }
 
 /// A repository's open issues, newest first, from GitHub's issue search.
@@ -805,31 +729,6 @@ mod tests {
             place: "x".repeat(200),
         };
         assert!(place.check().is_err());
-    }
-
-    #[test]
-    fn the_weather_has_now_and_the_days() {
-        let answer = json!({
-            "current": {"temperature_2m": -0.3, "weather_code": 3,
-                        "apparent_temperature": -4.0, "wind_speed_10m": 16.1},
-            "daily": {"time": ["2026-12-23", "2026-12-24"], "weather_code": [61, 0],
-                      "temperature_2m_max": [4.6, 7.0], "temperature_2m_min": [-0.2, null],
-                      "precipitation_probability_max": [80, 0]}
-        });
-        let metric = weather(&answer, "Oslo", units::System::Metric).unwrap();
-        checked(&metric);
-        assert_eq!(metric.title.as_deref(), Some("Weather in Oslo"));
-        let (_, rows) = table(&metric);
-        assert_eq!(rows[0], ["Today", "Rain", "5°", "0°", "80%"]);
-        assert_eq!(rows[1], ["Thursday", "Clear", "7°", "", "0%"]);
-        let Slot::Rows { items } = &metric.items[0].1 else {
-            panic!()
-        };
-        assert_eq!(items[0].value, "0 °C");
-        assert_eq!(items[3].value, "16 km/h");
-        let imperial = weather(&answer, "Oslo", units::System::Imperial).unwrap();
-        assert_eq!(table(&imperial).1[0][2], "40°");
-        assert!(weather(&json!({}), "Oslo", units::System::Metric).is_err());
     }
 
     #[test]

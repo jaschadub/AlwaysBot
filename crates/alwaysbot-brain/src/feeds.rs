@@ -23,10 +23,10 @@ use std::time::Duration;
 use alwaysbot_core::agent_hooks::{self, Tool};
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
-use alwaysbot_core::canvas::{agents, logs};
+use alwaysbot_core::canvas::{agents, logs, weather as sky};
 use alwaysbot_core::config::{BrainKind, Config};
 use alwaysbot_core::paths::{expand_home, Paths};
-use alwaysbot_core::{brief, units};
+use alwaysbot_core::{brief, hours, units};
 use chrono::Local;
 use serde_json::Value;
 
@@ -35,8 +35,6 @@ use crate::brief::{forecast, Live, OPEN_METEO_BUSY, PLACE_HINT};
 use crate::mcp;
 use crate::watch::{Bridge, Caller};
 
-/// Days on the weather sheet, today included.
-const DAYS: u32 = 5;
 const GITHUB: &str = "https://api.github.com/";
 const GITHUB_SECONDS: u64 = 20;
 /// Far above what thirty issues take.
@@ -282,8 +280,16 @@ async fn weather(live: &Live, config: &Config, place: &str) -> Result<Fetched, S
     if place.is_empty() {
         return Err(PLACE_HINT.to_string());
     }
-    let (answer, name) = forecast(live, place, query, DAYS).await?;
-    feeds::weather(&answer, &name, units::for_config(config))
+    let wanted = [
+        ("current", sky::CURRENT),
+        ("hourly", sky::HOURLY),
+        ("daily", sky::DAILY),
+        ("forecast_hours", &sky::HOURS.to_string()),
+        ("forecast_days", &sky::DAYS.to_string()),
+    ];
+    let (answer, name) = forecast(live, place, query, &wanted).await?;
+    let (units, hours) = (units::for_config(config), hours::for_config(config));
+    sky::card(&answer, &name, units, hours)
 }
 
 async fn issues(api: &str, repo: &str, token: Option<String>) -> Result<Fetched, Trouble> {
@@ -535,7 +541,7 @@ mod tests {
                 .await;
         }
         Mock::given(path("/forecast"))
-            .and(query_param("forecast_days", "5"))
+            .and(query_param("forecast_days", "7"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "current": {"temperature_2m": 3.0, "weather_code": 0}
             })))

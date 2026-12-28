@@ -67,7 +67,11 @@ They are refreshed only while the canvas is open and the sheet is not rolled
 up. ↻ does it now. The foot of a sheet says where it is from and when it was
 read; if a refresh fails, the last answer stays and the sheet says so.
 
-- **Weather** without a place uses the one in your settings.
+- **Weather** without a place uses the one in your settings. The card has the
+  weather now with a line on what is coming, the next 24 hours (point at an
+  hour for its details), the next 7 days, sunrise and sunset, wind, UV,
+  humidity, visibility, pressure and rain, in your units and clock. The hours
+  are the place's own.
 - **Issues** need no account for a public repository. For a private one, or
   many sheets, save a token with `alwaysbot mcp key GITHUB_TOKEN`. It is sent
   to `api.github.com` and nowhere else.

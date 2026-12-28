@@ -150,6 +150,7 @@
     Trend: trend,
     Table: table,
     Log: log,
+    Weather: weather,
     Checklist: checklist,
 
     Notes(id, tools) {
@@ -687,6 +688,281 @@
   }
 
   // ───────────── the sheet's tree ─────────────
+
+  // ───────────── weather ─────────────
+
+  const CLOUD = "M9.5 24a5.5 5.5 0 0 1-.6-10.97A7.5 7.5 0 0 1 23.4 14.6 4.8 4.8 0 0 1 23 24Z";
+  const HIGH_CLOUD = "M9.5 20a5.5 5.5 0 0 1-.6-10.97A7.5 7.5 0 0 1 23.4 10.6 4.8 4.8 0 0 1 23 20Z";
+
+  // A picture for a kind of weather, drawn here so nothing is fetched.
+  function sky(look, night) {
+    const picture = svg("svg", { viewBox: "0 0 32 32", class: "sky", "aria-hidden": "true" });
+    const add = (tag, kind, attributes) => picture.append(svg(tag, { class: kind, ...attributes }));
+    const lines = (kind, d) => add("path", kind, { d });
+    const light = (x, y, r) => {
+      if (night) {
+        const s = r / 6;
+        add("path", "moon", {
+          transform: `translate(${x} ${y}) scale(${s})`,
+          d: "M2.2-6.6A7 7 0 1 0 6.8 2.6 5.6 5.6 0 0 1 2.2-6.6Z",
+        });
+        return;
+      }
+      add("circle", "sun", { cx: x, cy: y, r });
+      let rays = "";
+      for (let n = 0; n < 8; n += 1) {
+        const [c, s] = [Math.cos((n * Math.PI) / 4), Math.sin((n * Math.PI) / 4)];
+        const at = (far) => `${(x + c * far).toFixed(1)} ${(y + s * far).toFixed(1)}`;
+        rays += `M${at(r + 2.2)}L${at(r + 4.6)}`;
+      }
+      lines("rays", rays);
+    };
+    if (look === "clear") light(16, 16, 6.5);
+    if (look === "partly") {
+      light(21, 11, 4.6);
+      add("path", "cloud", { d: CLOUD, transform: "translate(-2 3)" });
+    }
+    if (look === "cloudy") {
+      add("path", "cloud back", { d: CLOUD, transform: "translate(8 -1.5) scale(.8)" });
+      add("path", "cloud", { d: CLOUD, transform: "translate(-2 2)" });
+    }
+    if (look === "fog") {
+      add("path", "cloud", { d: HIGH_CLOUD, transform: "translate(0 -2)" });
+      lines("mist", "M6 22.5h20M9 27h14");
+    }
+    if (["drizzle", "rain", "sleet", "snow", "storm"].includes(look)) {
+      add("path", "cloud", { d: HIGH_CLOUD });
+    }
+    if (look === "drizzle") lines("drops", "M12 23.5l-.7 2M20 23.5l-.7 2");
+    if (look === "rain") lines("drops", "M10.5 23l-1.8 5M16.5 23l-1.8 5M22.5 23l-1.8 5");
+    if (look === "sleet") lines("drops", "M11 23l-1.8 5M21.5 23l-1.8 5");
+    if (look === "sleet") add("circle", "flake", { cx: 16, cy: 25.5, r: 1.6 });
+    if (look === "snow") {
+      for (const [cx, cy] of [[10, 24], [16, 27.5], [22, 24]]) add("circle", "flake", { cx, cy, r: 1.6 });
+    }
+    if (look === "storm") lines("bolt", "M17.5 19l-4 5.5h4l-2.5 5 6-7h-4l2.5-3.5Z");
+    return picture;
+  }
+
+  const degrees = (value) => `${value}°`;
+  // Cold to warm, by degrees Celsius.
+  const WARMTH = [
+    [-15, [116, 92, 214]],
+    [0, [58, 134, 224]],
+    [10, [32, 168, 178]],
+    [18, [96, 178, 84]],
+    [25, [240, 170, 32]],
+    [35, [226, 76, 48]],
+  ];
+  function warmth(value, scale) {
+    const c = scale === "F" ? ((value - 32) * 5) / 9 : value;
+    const above = WARMTH.findIndex(([at]) => at >= c);
+    if (above === 0) return `rgb(${WARMTH[0][1].join(" ")})`;
+    if (above < 0) return `rgb(${WARMTH.at(-1)[1].join(" ")})`;
+    const [[a, from], [b, to]] = [WARMTH[above - 1], WARMTH[above]];
+    const share = (c - a) / (b - a);
+    return `rgb(${from.map((n, i) => Math.round(n + (to[i] - n) * share)).join(" ")})`;
+  }
+
+  function weather() {
+    const node = el("div", "weather");
+    // Which hour is looked at outlives fresh numbers.
+    let at = null;
+    let shown = "";
+
+    function top(card) {
+      const box = el("div", `now ${card.look}${card.night ? " night" : ""}`);
+      const words = el("div");
+      const big = el("p", "big", degrees(card.temperature));
+      big.append(el("small", "", card.scale));
+      const more = [];
+      if (card.feels !== null) more.push(`Feels like ${degrees(card.feels)}`);
+      if (card.high !== null) more.push(`High ${degrees(card.high)}`);
+      if (card.low !== null) more.push(`Low ${degrees(card.low)}`);
+      words.append(big, el("p", "say", card.sky), el("p", "more", more.join(" · ")));
+      box.append(words, sky(card.look, card.night));
+      if (card.note) box.append(el("p", "note", card.note));
+      return box;
+    }
+
+    function hours({ hours: list }) {
+      const box = el("section", "hours");
+      const read = el("p", "read");
+      const plot = el("div", "plot");
+      plot.tabIndex = 0;
+      plot.setAttribute("role", "img");
+      const values = list.map((hour) => hour.temperature);
+      const [least, most] = [Math.min(...values), Math.max(...values)];
+      // A few degrees over a day look like a few degrees.
+      const span = Math.max(most - least, 6);
+      const base = (least + most - span) / 2;
+      const x = (n) => ((n + 0.5) / list.length) * 100;
+      const y = (n) => 94 - ((values[n] - base) / span) * 84;
+      const picture = svg("svg", { preserveAspectRatio: "none", viewBox: "0 0 100 100" });
+      const path = values.map((_, n) => `${x(n).toFixed(2)} ${y(n).toFixed(2)}`).join(" L ");
+      picture.append(
+        svg("path", { class: "area", d: `M ${x(0)} 100 L ${path} L ${x(list.length - 1)} 100 Z` }),
+        svg("path", { class: "line", d: `M ${path}`, "vector-effect": "non-scaling-stroke" }),
+      );
+      const curve = el("div", "curve");
+      const [rule, dot] = [el("span", "rule"), el("span", "dot")];
+      curve.append(picture, rule, dot);
+      const marks = el("div", "marks");
+      const rain = el("div", "rain");
+      const times = el("div", "times");
+      list.forEach((hour, n) => {
+        const bar = el("span");
+        bar.style.height = `${hour.chance ?? 0}%`;
+        rain.append(bar);
+        if (n % 4 !== 0) return;
+        const mark = el("span");
+        mark.append(sky(hour.look, hour.night), el("b", "", degrees(hour.temperature)));
+        const label = el("span", "", hour.label);
+        for (const part of [mark, label]) part.style.left = `${x(n)}%`;
+        marks.append(mark);
+        times.append(label);
+      });
+      plot.append(marks, curve);
+      const wettest = Math.max(...list.map((hour) => hour.chance ?? 0));
+      if (wettest > 0) plot.append(rain);
+      plot.append(times);
+
+      function show() {
+        const n = Math.min(at ?? 0, list.length - 1);
+        rule.hidden = at === null;
+        for (const mark of [rule, dot]) mark.style.left = `${x(n)}%`;
+        dot.style.top = `${y(n)}%`;
+        [...rain.children].forEach((bar, i) => bar.classList.toggle("on", at !== null && i === n));
+        if (at === null) {
+          const drops = wettest > 0 ? el("span", "key", "Chance of rain or snow") : "";
+          read.replaceChildren(el("span", "title", `Next ${list.length} hours`), drops);
+          return;
+        }
+        const hour = list[n];
+        const wet = [hour.chance === null ? "" : `${hour.chance}%`, hour.amount].filter(Boolean).join(", ");
+        read.replaceChildren(
+          el("strong", "", `${hour.label} ${degrees(hour.temperature)}`),
+          el("span", "faint", [hour.sky, wet && `${hour.look === "snow" ? "snow" : "rain"} ${wet}`].filter(Boolean).join(" · ")),
+        );
+      }
+      plot.addEventListener("pointermove", (event) => {
+        const place = plot.getBoundingClientRect();
+        const share = Math.min(Math.max((event.clientX - place.left) / place.width, 0), 0.9999);
+        at = Math.floor(share * list.length);
+        show();
+      });
+      for (const gone of ["pointerleave", "blur"]) {
+        plot.addEventListener(gone, () => {
+          at = null;
+          show();
+        });
+      }
+      plot.addEventListener("keydown", (event) => {
+        const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+        if (!by) return;
+        event.preventDefault();
+        at = Math.min(Math.max((at ?? -1) + by, 0), list.length - 1);
+        show();
+        plot.setAttribute("aria-label", read.textContent);
+      });
+      plot.setAttribute(
+        "aria-label",
+        `Next ${list.length} hours: from ${degrees(least)} to ${degrees(most)}. Arrow keys read each hour.`,
+      );
+      show();
+      box.append(read, plot);
+      return box;
+    }
+
+    function days({ days: list, scale }) {
+      const box = el("section", "days");
+      const rows = el("ul");
+      const least = Math.min(...list.map((day) => day.low));
+      const span = Math.max(Math.max(...list.map((day) => day.high)) - least, 1);
+      for (const day of list) {
+        const row = el("li");
+        const wet = [day.chance === null ? "" : `${day.chance}%`, day.amount].filter(Boolean).join(", ");
+        row.title = [day.sky, wet].filter(Boolean).join(" · ");
+        const picture = el("span", "look");
+        picture.setAttribute("role", "img");
+        picture.setAttribute("aria-label", day.sky);
+        picture.append(sky(day.look, false));
+        const track = el("span", "range");
+        const fill = el("span");
+        fill.style.left = `${((day.low - least) / span) * 100}%`;
+        fill.style.right = `${100 - ((day.high - least) / span) * 100}%`;
+        fill.style.setProperty("--cool", warmth(day.low, scale));
+        fill.style.setProperty("--warm", warmth(day.high, scale));
+        track.append(fill);
+        row.append(
+          el("span", "day", day.label),
+          picture,
+          el("span", "chance", day.chance >= 10 ? `${day.chance}%` : ""),
+          el("span", "low", degrees(day.low)),
+          track,
+          el("span", "high", degrees(day.high)),
+        );
+        rows.append(row);
+      }
+      box.append(el("p", "title", `Next ${list.length} days`), rows);
+      return box;
+    }
+
+    function daylight({ rise, set: down, passed }) {
+      const box = el("section", "daylight");
+      const arc = svg("svg", { viewBox: "0 0 120 34", "aria-hidden": "true" });
+      arc.append(svg("path", { class: "way", d: "M8 30A54 40 0 0 1 112 30" }));
+      if (passed !== null) {
+        // Along the same ellipse, from its left end to its right one.
+        const wide = Math.acos(52 / 54);
+        const turn = Math.PI - wide - passed * (Math.PI - 2 * wide);
+        const [cx, cy] = [60 + 54 * Math.cos(turn), 30 + 40 * Math.sin(wide) - 40 * Math.sin(turn)];
+        arc.append(svg("circle", { class: "sun", cx: cx.toFixed(1), cy: cy.toFixed(1), r: 4.5 }));
+      }
+      const end = (name, time) => {
+        const side = el("p");
+        side.append(el("span", "faint", name), el("strong", "", time));
+        return side;
+      };
+      box.append(end("Sunrise", rise), arc, end("Sunset", down));
+      return box;
+    }
+
+    function facts(list) {
+      const box = el("dl", "facts");
+      for (const fact of list) {
+        const tile = el("div");
+        const value = el("dd", "", fact.value);
+        if (fact.turn !== null) {
+          const arrow = svg("svg", { viewBox: "-8 -8 16 16", class: "arrow", "aria-hidden": "true" });
+          arrow.append(svg("path", { d: "M0-6.5L4.5 5.5 0 3-4.5 5.5Z", transform: `rotate(${fact.turn})` }));
+          value.append(arrow);
+        }
+        tile.append(el("dt", "", fact.label), value);
+        if (fact.detail) tile.append(el("dd", "detail", fact.detail));
+        box.append(tile);
+      }
+      return box;
+    }
+
+    return {
+      node,
+      update({ card }) {
+        const key = JSON.stringify(card);
+        if (key === shown) return;
+        shown = key;
+        const held = node.contains(document.activeElement);
+        const left = el("div", "ahead");
+        if (card.hours.length > 1) left.append(hours(card));
+        if (card.sun) left.append(daylight(card.sun));
+        node.replaceChildren(top(card));
+        if (left.children.length) node.append(left);
+        if (card.days.length) node.append(days(card));
+        if (card.facts.length) node.append(facts(card.facts));
+        if (held) node.querySelector(".plot")?.focus();
+      },
+    };
+  }
 
   function body(root, tools) {
     let shape = "";

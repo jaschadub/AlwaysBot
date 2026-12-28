@@ -11,6 +11,7 @@
 //!   its load, the calendar or the reminders, with no brain involved.
 //! * [`feeds`] makes sheets that keep fetching: the weather, a GitHub
 //!   repository's issues, and what a read-only MCP tool answers.
+//! * [`weather`] is the weather card, out of the forecast.
 //! * [`logs`] reads logs into events: when, how bad, who, and what.
 //! * [`look`] is how the canvas looks, changed by saying so: a change is
 //!   shown first, then kept or taken back, and can be undone.
@@ -30,6 +31,7 @@ pub mod layout;
 pub mod logs;
 pub mod look;
 pub mod surface;
+pub mod weather;
 
 /// The canvas's file in AlwaysBot's folder.
 pub const FILE: &str = "canvas.json";

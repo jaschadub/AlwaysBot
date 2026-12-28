@@ -536,29 +536,31 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
 /// The place's coordinates (looked up by name unless given), then the
 /// forecast for today.
 pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<Weather, String> {
-    let (answer, name) = forecast(live, place, query, 1).await?;
+    let wanted = [
+        ("current", "temperature_2m,weather_code"),
+        (
+            "daily",
+            "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        ),
+        ("forecast_days", "1"),
+    ];
+    let (answer, name) = forecast(live, place, query, &wanted).await?;
     brief::parse_weather(&answer, &name)
 }
 
-/// Open-Meteo's answer for the next `days` days at `place`, and the
-/// place's name.
+/// Open-Meteo's answer to what is `wanted` of it, by its own names, at
+/// `place`, and the place's name.
 pub(crate) async fn forecast(
     live: &Live,
     place: &str,
     query: &str,
-    days: u32,
+    wanted: &[(&str, &str)],
 ) -> Result<(Value, String), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(WEATHER_SECONDS))
         .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
         .build()
         .map_err(|e| e.to_string())?;
-    // The brief needs less of now than a sheet does.
-    let current = if days == 1 {
-        "temperature_2m,weather_code"
-    } else {
-        "temperature_2m,weather_code,apparent_temperature,wind_speed_10m"
-    };
     let (latitude, longitude, name) = match brief::coordinates(place) {
         Some((lat, lon)) => (lat, lon, place.trim().to_string()),
         None => {
@@ -584,21 +586,12 @@ pub(crate) async fn forecast(
             }
         }
     };
-    let url = url::Url::parse_with_params(
-        &live.forecast_url,
-        [
-            ("latitude", latitude.to_string().as_str()),
-            ("longitude", longitude.to_string().as_str()),
-            ("current", current),
-            (
-                "daily",
-                "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-            ),
-            ("timezone", "auto"),
-            ("forecast_days", days.to_string().as_str()),
-        ],
-    )
-    .map_err(|e| e.to_string())?;
+    let mut url = url::Url::parse(&live.forecast_url).map_err(|e| e.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("latitude", &latitude.to_string())
+        .append_pair("longitude", &longitude.to_string())
+        .append_pair("timezone", "auto")
+        .extend_pairs(wanted);
     Ok((get_json(&client, url).await?, name))
 }
 

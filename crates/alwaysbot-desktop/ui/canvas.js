@@ -182,7 +182,9 @@
     if (!sheet.place) {
       if (nodes.asked) return;
       nodes.asked = true;
-      const wide = nodes.page.querySelector("th:nth-child(4)") ? 560 : WIDTH;
+      // Still being fetched, the weather already gets the room it needs.
+      const weather = sheet.origin.feed?.kind === "weather";
+      const wide = weather || nodes.page.querySelector("th:nth-child(4)") ? 560 : WIDTH;
       // An answer still to come gets room to grow into.
       const h = sheet.busy || sheet.waiting ? 300 : natural(nodes, wide);
       act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most) });

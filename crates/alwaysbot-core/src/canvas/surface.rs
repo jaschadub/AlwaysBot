@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::logs::{self, Event};
+use super::weather;
 
 /// The set of parts a sheet may use. A name, never fetched.
 pub const CATALOG: &str = "https://alwaysbot.org/schemas/canvas/v1/catalog.json";
@@ -201,6 +202,11 @@ pub enum Part {
         label: String,
         data: Binding,
     },
+    Weather {
+        id: String,
+        label: String,
+        data: Binding,
+    },
     Request {
         id: String,
         action: Action,
@@ -226,6 +232,7 @@ impl Part {
             | Part::Evidence { id, .. }
             | Part::Choice { id, .. }
             | Part::Log { id, .. }
+            | Part::Weather { id, .. }
             | Part::Request { id, .. } => id,
         }
     }
@@ -249,6 +256,7 @@ impl Part {
             Part::Evidence { .. } => "Evidence",
             Part::Choice { .. } => "Choice",
             Part::Log { .. } => "Log",
+            Part::Weather { .. } => "Weather",
             Part::Request { .. } => "Request",
         }
     }
@@ -277,7 +285,8 @@ impl Part {
             | Part::Playlist { label, data, .. }
             | Part::Evidence { label, data, .. }
             | Part::Choice { label, data, .. }
-            | Part::Log { label, data, .. } => Some((label, data)),
+            | Part::Log { label, data, .. }
+            | Part::Weather { label, data, .. } => Some((label, data)),
             _ => None,
         }
     }
@@ -413,6 +422,9 @@ pub enum Slot {
     Log {
         events: Vec<Event>,
     },
+    Weather {
+        card: weather::Card,
+    },
 }
 
 impl Slot {
@@ -431,6 +443,7 @@ impl Slot {
             Slot::Evidence { .. } => "Evidence",
             Slot::Choice { .. } => "Choice",
             Slot::Log { .. } => "Log",
+            Slot::Weather { .. } => "Weather",
         }
     }
 
@@ -453,6 +466,7 @@ impl Slot {
             Slot::Evidence { .. } => Part::Evidence { id, label, data },
             Slot::Choice { .. } => Part::Choice { id, label, data },
             Slot::Log { .. } => Part::Log { id, label, data },
+            Slot::Weather { .. } => Part::Weather { id, label, data },
         }
     }
 
@@ -559,6 +573,9 @@ impl Slot {
                     count(event.times as usize, 1, logs::MAX_TIMES as usize, at)
                 })
             }
+            Slot::Weather { card } => card
+                .check()
+                .or_else(|why| refuse("invalid_schema", at, why)),
             Slot::Choice { items, selected } => {
                 count(items.len(), 2, 8, at)?;
                 for item in items {
