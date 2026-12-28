@@ -393,17 +393,8 @@ fn is_address(value: &Value) -> bool {
         ["https://", "http://", "file:///", "~/", "/"]
             .iter()
             .any(|start| text.starts_with(start))
-            || on_a_drive(text)
+            || crate::pictures::on_a_drive(text)
     })
-}
-
-/// `C:\Photos\cat.png`, as Windows writes a path. One on another computer
-/// (`\\server`) is left out: only asking for it would sign in there.
-fn on_a_drive(text: &str) -> bool {
-    let mut start = text.chars();
-    start.next().is_some_and(|c| c.is_ascii_alphabetic())
-        && start.next() == Some(':')
-        && matches!(start.next(), Some('\\' | '/'))
 }
 
 fn is_picture(name: &str, value: &Value) -> bool {
