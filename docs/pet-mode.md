@@ -138,6 +138,10 @@ or mouse for 30 seconds and nothing is playing, it may pull a big stunt:
 | Shower in ones and zeros at a side of the screen, then get blown dry | "take a shower", "binary shower" |
 | A friend (another of your characters) drops by to wave | "invite a friend" |
 
+After each one it rests, and it waits a good while before doing the same one
+again: at the middle activity setting 3 minutes and half an hour, less when
+livelier. Ask, and it does any of them right away.
+
 Come back mid-stunt and it finishes the one under way, then settles down.
 Switching desktops never plays an animation.
 
