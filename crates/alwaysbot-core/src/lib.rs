@@ -74,6 +74,7 @@ pub mod roam;
 pub mod saved;
 pub mod screenshot;
 pub mod sheet_style;
+pub mod skills;
 pub mod source_page;
 pub mod state;
 pub mod states;

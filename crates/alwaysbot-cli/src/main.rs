@@ -27,6 +27,7 @@ mod scaffold;
 mod search;
 mod server;
 mod setup;
+mod skills;
 mod term;
 mod tools;
 mod trust;
@@ -287,6 +288,12 @@ enum Command {
     Drive {
         #[command(subcommand)]
         action: drive::DriveAction,
+    },
+    /// Skills in the SKILL.md format: give them to the bot, and say what
+    /// their scripts may reach
+    Skills {
+        #[command(subcommand)]
+        action: skills::SkillsAction,
     },
     /// Run AlwaysBot's bridge for MCP and drive tools (started by
     /// `alwaysbot symbiont up` when something is turned on)
@@ -2115,6 +2122,9 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 for note in home::sync(paths, &dir)? {
                     println!("  {note}");
                 }
+                if skills::sync(paths, &dir)? {
+                    println!("  skills on; `alwaysbot skills list` shows them");
+                }
                 bridge::start_beside_runtime(paths)?;
             }
             runtime::up(&dir, config).await?
@@ -2174,6 +2184,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     } = &cli.command
     {
         browser::jail::run(program, profile, *proxy_port)?;
+    }
+    #[cfg(target_os = "linux")]
+    if let Command::Skills {
+        action:
+            skills::SkillsAction::Jail {
+                bounds,
+                program,
+                args,
+            },
+    } = &cli.command
+    {
+        skills::jail::run(bounds, program, args)?;
     }
     let paths = Paths::discover()?;
     let (config, unknown) = Config::load_reporting(&paths.config())?;
@@ -2374,6 +2396,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             mcp::command(&paths, &paths.symbiont(), &reserved, action)?
         }
         Command::Drive { action } => drive::command(&paths, config, action)?,
+        Command::Skills { action } => {
+            let code = skills::command(&paths, config, action).await?;
+            return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
+        }
         Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),
