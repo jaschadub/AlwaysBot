@@ -81,7 +81,7 @@ pub(super) async fn answer(
             .allowed_by(AllowedBy::Setting("brief.chat_weather".into())),
     );
     let live = Live::new(memory.folder().unwrap_or_else(|| std::path::Path::new(".")));
-    Ok(Some(match open_meteo(&live, &city, &city).await {
+    Ok(Some(match open_meteo(&live, &city).await {
         Ok(weather) => {
             let w = weather.in_units(units::for_config(config));
             let unit = if w.fahrenheit {
