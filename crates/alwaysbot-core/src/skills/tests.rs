@@ -72,7 +72,10 @@ fn commands_are_split_without_a_shell() {
 fn only_the_skills_own_scripts_are_commands() {
     let dir = home();
     let files = load(dir.path(), "records").unwrap().files();
-    let full = format!("python3 {}/scripts/records.py search blue", files.display());
+    let full = format!(
+        "python3 '{}/scripts/records.py' search blue",
+        files.display()
+    );
     for good in [
         "python3 scripts/records.py search blue",
         "scripts/records.py search blue",
@@ -147,16 +150,25 @@ fn sites_and_folders_stay_narrow() {
     ] {
         assert!(site(bad).is_err(), "{bad}");
     }
-    let (home, own) = (
-        Path::new("/home/dana"),
-        Path::new("/home/dana/.config/alwaysbot"),
-    );
-    let ok = |given: &str| reachable(given, home, own);
+    // Paths of this system, from how Linux writes them.
+    let drive = if cfg!(windows) { "C:" } else { "" };
+    let home = PathBuf::from(format!("{drive}/home/dana"));
+    let own = home.join(".config/alwaysbot");
+    let ok = |given: &str| {
+        let given = match given.strip_prefix('/') {
+            Some(rest) => format!("{drive}/{rest}"),
+            None => given.to_string(),
+        };
+        reachable(&given, &home, &own)
+    };
     assert_eq!(
         ok("~/.config/records/").unwrap(),
-        Path::new("/home/dana/.config/records")
+        home.join(".config/records")
     );
-    assert_eq!(ok("/mnt/music").unwrap(), Path::new("/mnt/music"));
+    assert_eq!(
+        ok("/mnt/music").unwrap(),
+        PathBuf::from(format!("{drive}/mnt/music"))
+    );
     for bad in [
         "~/",
         "/",
@@ -167,11 +179,67 @@ fn sites_and_folders_stay_narrow() {
         "~/.local/share",
         "~/.ssh",
         "~/.ssh/keys",
+        "~/.SSH",
+        "~/.Config",
+        "/HOME/Dana",
+        "~/AppData/Roaming",
+        "~/AppData/Local/Microsoft/Credentials",
         "~/.config/alwaysbot",
         "~/.config/alwaysbot/skills",
         "~/Music/../.ssh",
         "Music",
         "",
+    ] {
+        assert!(ok(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn names_windows_reads_as_another_are_told_apart() {
+    for bad in [
+        ".ssh.",
+        ".ssh ",
+        ".ssh::$INDEX_ALLOCATION",
+        "PASSWO~1",
+        "SSH~12",
+    ] {
+        assert!(another_name(bad), "{bad}");
+    }
+    for good in [".ssh", "My Records", "a.b", "~x", "notes~old"] {
+        assert!(!another_name(good), "{good}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn folders_on_windows_stay_narrow() {
+    let home = Path::new(r"C:\Users\Dana");
+    let own = home.join(r"AppData\Roaming\alwaysbot");
+    let ok = |given: &str| reachable(given, home, &own);
+    assert_eq!(
+        ok(r"D:\Music\Records").unwrap(),
+        Path::new(r"D:\Music\Records")
+    );
+    assert!(ok(r"~/AppData\Local\records").is_ok());
+    for bad in [
+        r"C:\",
+        r"C:\Windows",
+        r"C:\Users",
+        r"c:\users\dana",
+        r"C:\USERS\DANA\.SSH",
+        r"C:\Users\Dana\.ssh.\x",
+        r"C:\Users\Dana\.ssh \x",
+        r"C:\Users\Dana\SSH~1",
+        r"C:\Users\Dana\.ssh::$INDEX_ALLOCATION",
+        r"C:\Users\Dana\Music\..\.ssh",
+        r"~/appdata\roaming\AlwaysBot\skills",
+        r"~/AppData\Local\Google\Chrome",
+        r"\\server\share\folder\a",
+        r"\\?\C:\Users\Dana\.ssh",
+        r"\\.\C:\Users\Dana\Music",
+        r"\Users\Dana\Music",
+        r"C:Music\Records",
+        "/mnt/music",
     ] {
         assert!(ok(bad).is_err(), "{bad}");
     }
@@ -196,7 +264,11 @@ fn files_outside_the_skill_are_not_opened() {
 
 #[test]
 fn a_known_skill_gets_a_narrow_suggestion() {
-    let home = Path::new("/home/dana");
+    let home = Path::new(if cfg!(windows) {
+        "C:/home/dana"
+    } else {
+        "/home/dana"
+    });
     let access = suggested(
         "discogs-toolkit",
         "https://github.com/jaschadub/discogs-toolkit",
