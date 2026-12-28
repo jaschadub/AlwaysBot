@@ -156,11 +156,31 @@ pub fn quick(heard: &str, bot_name: &str, last_reply: Option<&str>) -> Verdict {
     if thanks && said.len() <= SHORT_ANSWER_WORDS {
         return Verdict::ForMe("thanks the bot");
     }
-    let asked = last_reply.is_some_and(|reply| reply.trim_end().ends_with('?'));
-    if asked && said.len() <= SHORT_ANSWER_WORDS {
-        return Verdict::ForMe("a short answer to the bot's question");
+    // Yes or no to its question. Any other short line is left to the
+    // model: the bot's replies often end on a question, and "Yeah, I
+    // really." from a phone call would otherwise always pass.
+    if asked_something(last_reply) && plain_yes_or_no(&said) {
+        return Verdict::ForMe("yes or no to the bot's question");
     }
     Verdict::Unsure
+}
+
+fn asked_something(last_reply: Option<&str>) -> bool {
+    last_reply.is_some_and(|reply| reply.trim_end().ends_with('?'))
+}
+
+/// "Yes", "no thanks", "sure, go ahead": an answer and nothing more.
+fn plain_yes_or_no(said: &[String]) -> bool {
+    const ANSWERS: &[&str] = &[
+        "yes", "yeah", "yep", "yup", "no", "nope", "nah", "sure", "okay", "ok", "please",
+    ];
+    const MORE: &[&str] = &[
+        "yes", "no", "please", "thanks", "thank", "you", "go", "ahead", "do", "it", "sure", "okay",
+        "ok", "not", "now",
+    ];
+    said.len() <= 4
+        && said.first().is_some_and(|w| ANSWERS.contains(&w.as_str()))
+        && said.iter().skip(1).all(|w| MORE.contains(&w.as_str()))
 }
 
 /// Decides what [`quick`] could not, without a model: a line counts as for
@@ -168,6 +188,9 @@ pub fn quick(heard: &str, bot_name: &str, last_reply: Option<&str>) -> Verdict {
 /// about"). Talk with someone else in the room seldom starts that way.
 pub fn by_rule(heard: &str, last_reply: Option<&str>) -> Verdict {
     let said = words(heard);
+    if asked_something(last_reply) && said.len() <= SHORT_ANSWER_WORDS {
+        return Verdict::ForMe("a short answer to the bot's question");
+    }
     for opener in ASKING_OPENERS {
         let opener = words(opener);
         if said.starts_with(&opener) {
@@ -178,7 +201,6 @@ pub fn by_rule(heard: &str, last_reply: Option<&str>) -> Verdict {
     // talk about what the bot just said ("The weakness."). Without a model
     // the bot would rather miss a follow-up, which its name brings back,
     // than answer a conversation.
-    let _ = last_reply;
     Verdict::NotForMe("not asked of the bot")
 }
 
