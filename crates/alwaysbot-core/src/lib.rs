@@ -58,6 +58,7 @@ pub mod notices;
 pub mod paths;
 pub mod permissions;
 pub mod persona;
+pub mod pictures;
 pub mod placement;
 pub mod playing;
 pub mod presence;

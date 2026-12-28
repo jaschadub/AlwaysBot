@@ -31,6 +31,11 @@
       if (following) toBottom();
     }).observe(log);
 
+    // A picture in the log got its height (picture.js).
+    window.addEventListener("picture-drawn", () => {
+      if (following) toBottom();
+    });
+
     return {
       // New text arrived: scroll only if the user has not scrolled away.
       update() {

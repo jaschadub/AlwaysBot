@@ -16,6 +16,7 @@ use alwaysbot_audio::{
 use alwaysbot_brain::converse::take_turn;
 use alwaysbot_brain::Brain;
 use alwaysbot_core::dnd::{active_reason, DndSwitch};
+use alwaysbot_core::pictures::in_words;
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::state::{Effect, Event, State};
 use alwaysbot_core::{Config, Memory};
@@ -204,7 +205,7 @@ impl Session<'_> {
                 }
                 // The mood is a face's to show; the terminal has none.
                 ReplyEvent::Mood(_) => {}
-                ReplyEvent::Shown(line) => println!("  {}", crate::term::clean(line)),
+                ReplyEvent::Shown(line) => println!("  {}", crate::term::clean(&in_words(line))),
                 ReplyEvent::Trick(trick) => println!("  *{name} does a {trick}*"),
                 // Only a move the character has is claimed.
                 ReplyEvent::Move(what) if config.bot.moves.contains(what) => {

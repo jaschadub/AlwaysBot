@@ -15,9 +15,9 @@
     return node;
   };
 
-  // Inline: `code`, **bold**, *italic*, [text](url). Underscores are left
-  // alone: they are in too many names.
-  const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/;
+  // Inline: ![caption](picture), `code`, **bold**, *italic*, [text](url).
+  // Underscores are left alone: they are in too many names.
+  const INLINE = /(!\[[^\]\n]*\]\([^)\s]+\))|(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(\[[^\]\n]+\]\([^)\s]+\))/;
 
   // Whether `onLink` takes this address. It may list what it takes in
   // `accepts`; other links then show their address as text.
@@ -100,8 +100,14 @@
         break;
       }
       if (m.index > 0) plain(parent, rest.slice(0, m.index), onLink);
-      const [whole, code, bold, italic, link] = m;
-      if (code) {
+      const [whole, picture, code, bold, italic, link] = m;
+      if (picture) {
+        const close = picture.indexOf("](");
+        const caption = picture.slice(2, close);
+        const source = picture.slice(close + 2, -1);
+        const pictures = window.AlwaysBotPicture;
+        parent.append(pictures ? pictures.build(source, caption) : `${caption} (${source})`);
+      } else if (code) {
         const node = el("code");
         node.textContent = code.slice(1, -1);
         parent.append(node);

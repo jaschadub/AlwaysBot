@@ -52,7 +52,13 @@ pub fn system_prompt(
          asides and no extra facts they did not ask for; they can ask for more. \
          When you used sources or links, put them at the very end after a [sources] tag, \
          one per line, like [sources] Wikipedia: https://en.wikipedia.org/wiki/Moon. \
-         Everything after that tag is shown in the chat and never spoken.\n\
+         Everything after that tag is shown in the chat and never spoken. Write each \
+         link only once.\n\
+         You can show a picture in the chat with a tag like \
+         [picture: https://example.com/cover.jpg | Kind of Blue]: the address of the \
+         picture itself, not of a page it is on, or the full path of a picture on this \
+         computer, and a short caption. When the user asks to see something, get such an \
+         address with your tools; never make one up, and without one say so.\n\
          Start every reply with one mood tag in square brackets that fits it. \
          Allowed tags: {moods}. Example: [happy] Good morning!\n\
          When the user tells you something worth keeping across conversations, such as \

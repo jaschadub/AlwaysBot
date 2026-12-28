@@ -18,6 +18,8 @@
     "allow-show-sheet",
     "allow-sheet-open-link",
     "allow-open-note-link",
+    "allow-picture",
+    "allow-open-picture",
     "allow-chat-commands",
     "allow-answer",
     "allow-answer-agent",
