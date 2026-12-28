@@ -16,12 +16,61 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it comes with 0.4.0-rc.2. What is left is trying it end
+Every step of it comes with 0.4.0-rc.3. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
 
-## Since 0.4.0-rc.2
+## New in 0.4.0-rc.3
 
-On the main branch, in the next release:
+These come with 0.4.0-rc.3, on top of 0.4.0-rc.2 below.
+
+**Installing**
+
+- **Windows in every release.** A [Windows 11 installer](install.md#windows),
+  and **Download and verify** for it in Settings.
+- **Updates with your system.** A package source for apt, dnf, zypper and
+  pacman ([Install](install.md#updates-with-your-system)).
+- **All of the setup in the app.** Settings downloads Piper with its voice
+  and sets up Symbiont, and the welcome window offers your own server.
+
+**Connections**
+
+- **Home Assistant.** See and switch the devices you pick, also without a
+  model, and a pet that reacts to the house ([Home Assistant](home.md)).
+- **Proton Drive.** Find, read and save files through Proton's own program
+  ([Proton Drive](tools.md#proton-drive)).
+- **A browser for pages that need one.** Opt-in, sandboxed and only for
+  reading ([Tools](tools.md#a-browser-for-pages-that-need-one)).
+- **Calls from coding agents.** Claude Code, Codex and others can have the
+  pet show a card, say a line or ask you something and wait for the answer,
+  off until you turn it on ([Calls from coding agents](agent-calls.md)).
+
+**Voice and answers**
+
+- **An answer begun while you talk.** With a model on this computer or
+  your own server, the bot loads it when it starts listening and begins an
+  answer at each short pause. It is used only if you say nothing more
+  ([Starting on the answer early](voice.md#starting-on-the-answer-early)).
+- **Sound that comes back.** After sleep, a restarted sound server or a
+  headset plugged in or out, the bot opens the microphone and speakers again
+  by itself ([Voice](voice.md#sleep-and-headsets)).
+- The wake word is heard again while music plays, and more talk that
+  [isn't for the bot](voice.md#talk-that-isnt-for-the-bot) is left alone.
+- The time and the date come straight from the clock, with any brain.
+
+**Chat, reminders and memory**
+
+- More [chat commands](desktop.md#chat-commands): `/retry`, `/copy`,
+  `/stop`, `/remember`, `/search`, `/name`, `/brain`, `/doctor` and
+  `/version`. They are the same in every chat, `/quit` included, and
+  `alwaysbot chat` completes them with Tab.
+- **Reminders in the terminal.** `alwaysbot chat` and the terminal face
+  set, list, cancel and ring them, shared with the desktop app
+  ([In the terminal](desktop.md#in-the-terminal)).
+- What you ask it to remember is saved even when a small model forgets to
+  say so, and the window with what it did and knows is easier to read.
+- A notification shows once in the chat, and a click closes its card.
+
+**The pet**
 
 - **The pet comes first.** A new install starts as the pet wherever the
   desktop can show it, and the face is a simple window you can pick instead.
@@ -32,39 +81,15 @@ On the main branch, in the next release:
   graphics card: the face 17% before and 3% now, a sitting pet 22% and 4%, a
   floating one (the Orb) 19% and 7%, a pet roaming about 27% and 17%, hidden
   to the tray 0.7% as before.
-- **Sound that comes back.** After sleep, a restarted sound server or a
-  headset plugged in or out, the bot opens the microphone and speakers again
-  by itself ([Voice](voice.md#sleep-and-headsets)).
-- **All of the setup in the app.** Settings downloads Piper with its voice
-  and sets up Symbiont, and the welcome window offers your own server.
 - **Music and films.** Characters sway to music between dances and bring
   popcorn to a film, each in its own way (`media.toml`); the face joins in,
   and a full-screen window with sound counts as a film
   ([Pet mode](pet-mode.md#music-and-video)).
-- **An answer begun while you talk.** With a model on this computer or
-  your own server, the bot loads it when it starts listening and begins an
-  answer at each short pause. It is used only if you say nothing more
-  ([Starting on the answer early](voice.md#starting-on-the-answer-early)).
-- **Reminders in the terminal.** `alwaysbot chat` and the terminal face
-  set, list, cancel and ring them, shared with the desktop app
-  ([In the terminal](desktop.md#in-the-terminal)).
-- **Home Assistant.** See and switch the devices you pick, also without a
-  model, and a pet that reacts to the house ([Home Assistant](home.md)).
-- **Proton Drive.** Find, read and save files through Proton's own program
-  ([Proton Drive](tools.md#proton-drive)).
-- **A browser for pages that need one.** Opt-in, sandboxed and only for
-  reading ([Tools](tools.md#a-browser-for-pages-that-need-one)).
-- **Calls from coding agents.** Claude Code, Codex and others can have the
-  pet show a card, say a line or ask you something and wait for the answer,
-  off until you turn it on ([Calls from coding agents](agent-calls.md)).
-- **Windows in every release.** A [Windows 11 installer](install.md#windows),
-  and **Download and verify** for it in Settings.
-- **Updates with your system.** A package source for apt, dnf, zypper and
-  pacman ([Install](install.md#updates-with-your-system)).
+- Two new big stunts: a helicopter backpack and a shower of ones and zeros.
 
 ## New in 0.4.0-rc.2
 
-These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
+These came with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
 
 **Asking first and staying safe**
 
@@ -117,17 +142,13 @@ These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
   Info Sheet ([Characters](pet-mode.md#characters)).
 - The time under every chat line, and one
   [time format](configuration.md#time-format) everywhere.
-- More [chat commands](desktop.md#chat-commands): `/retry`, `/copy`,
-  `/stop`, `/remember`, `/search`, `/name`, `/brain`, `/doctor` and
-  `/version`. They are the same in every chat, `/quit` included, and
-  `alwaysbot chat` completes them with Tab.
 - The pet shows at start on Wayland, and start at login works on Hyprland
   and Sway.
 
 **Windows**
 
-- An experimental build for Windows 11, made by CI but not part of
-  releases yet ([Windows notes](windows.md)).
+- An experimental build for Windows 11, made by CI but not part of that
+  release ([Windows notes](windows.md)).
 
 ## New in 0.4.0-rc.1
 
@@ -298,7 +319,7 @@ real Proton account. Mail in chat follows the plan for local mail apps
 ### Always on, lightly
 
 Idle CPU is down and the microphone and speakers recover on their own
-(see "Since 0.4.0-rc.2" above). Still to come: trying a real suspend and
+(see "New in 0.4.0-rc.3" above). Still to come: trying a real suspend and
 resume, and a real headset plugged in and out, on more computers; and a
 lighter walk, which is what costs the most now.
 
