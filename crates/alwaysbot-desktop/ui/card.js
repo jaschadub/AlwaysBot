@@ -16,12 +16,38 @@
     fog: "🌫️",
     wind: "💨",
     clock: "🕒",
-    calendar: "📅",
     note: "📝",
     star: "⭐",
     check: "✅",
     info: "ℹ️",
   };
+
+  const SVG = "http://www.w3.org/2000/svg";
+
+  // A calendar page with squares for the days. The calendar emoji has a
+  // fixed day drawn on it by the font (often July 17), which reads as a
+  // wrong date beside the right one, so the page is drawn here and names
+  // no day.
+  function calendar() {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("viewBox", "0 0 26 26");
+    const shape = (name, attributes) => {
+      const node = document.createElementNS(SVG, name);
+      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+      svg.append(node);
+    };
+    shape("rect", { x: 2, y: 4, width: 22, height: 20, rx: 3, fill: "#fff", stroke: "#8a909c" });
+    shape("path", { d: "M2 10V7a3 3 0 0 1 3-3h16a3 3 0 0 1 3 3v3z", fill: "#d9433b" });
+    for (const x of [8, 18]) {
+      shape("path", { d: `M${x} 2v4`, stroke: "#545b69", "stroke-width": 2, "stroke-linecap": "round" });
+    }
+    for (const y of [12, 16, 20]) {
+      for (const x of [5, 9.5, 14, 18.5]) {
+        shape("rect", { x, y, width: 2.5, height: 2.5, rx: 0.5, fill: "#9aa1ae" });
+      }
+    }
+    return svg;
+  }
 
   // Fills `element` with the card: picture, value and line.
   function draw(element, card) {
@@ -33,7 +59,8 @@
     const picture = document.createElement("span");
     picture.className = "card-picture";
     picture.setAttribute("aria-hidden", "true");
-    picture.textContent = PICTURES[card.icon] ?? PICTURES.info;
+    if (card.icon === "calendar") picture.append(calendar());
+    else picture.textContent = PICTURES[card.icon] ?? PICTURES.info;
     const big = document.createElement("strong");
     big.className = "card-big";
     big.textContent = card.big;
