@@ -16,7 +16,7 @@ use crate::touch::Side;
 
 mod big;
 
-use big::{Balloon, Big, Cannon, Copter, Flag, Hop, Leftover, Shower, Visit, Zip};
+use big::{Balloon, Big, Cannon, Copter, Flag, Hop, Leftover, Shower, Since, Visit, Zip};
 pub use big::{Guest, PropView, VisitorView};
 
 /// The space the pet takes up, in the screen's logical pixels. Each
@@ -891,6 +891,8 @@ pub struct Pet {
     desk_playing: bool,
     /// A big stunt the user asked for; it starts at the next chance.
     wanted: Option<Big>,
+    /// How long ago each big stunt was, so none comes back too soon.
+    since: Since,
     /// The big stunt under way was asked for: it goes on while the user
     /// talks with the pet.
     asked: bool,
@@ -977,6 +979,7 @@ impl Pet {
             desk_idle: None,
             desk_playing: false,
             wanted: None,
+            since: Since::never(),
             asked: false,
             asking: false,
             approach: None,
@@ -1747,6 +1750,7 @@ impl Pet {
         self.mood_rest = self.mood_rest.saturating_sub(1);
         self.groove_rest = self.groove_rest.saturating_sub(1);
         self.sway = self.sway.saturating_sub(1);
+        self.since.tick();
         // Dazed from the time it hits the side until a moment after it is
         // down again.
         if self.act.grounded() {
@@ -2225,6 +2229,7 @@ impl Pet {
         self.trick = None;
         self.act = Act::Shoot;
         self.left = SHOOT_STEPS;
+        self.since.started(None);
         true
     }
 
@@ -2405,10 +2410,13 @@ impl Pet {
         let calm = strain == Strain::Calm && !self.under_load();
         // Big stunts, visits and laps are kept for a desktop nobody uses.
         let show = calm && self.desk_free;
+        // And they rest a while after each one.
+        let rested = self.since.rested(lively);
         // Now and then, when nothing else is going on, a big stunt: the
         // rope swing or one of the others, whichever fits where it is.
         let stunt = lively.pick(big::STUNT_ODDS);
         if show
+            && rested
             && self.extras.stunts
             && stunt > 0
             && self.chance(stunt)
@@ -2418,7 +2426,11 @@ impl Pet {
         }
         // Very rarely, a visitor.
         let visit = lively.pick(big::VISIT_ODDS);
-        let can_visit = show && self.extras.visitors && !self.guests.is_empty();
+        let can_visit = show
+            && rested
+            && self.since.fresh(Some(Big::Visit), lively)
+            && self.extras.visitors
+            && !self.guests.is_empty();
         if can_visit && self.between(0, 999) < visit && self.start_visit(scene, false) {
             return;
         }
@@ -3806,8 +3818,8 @@ mod tests {
     #[test]
     fn scenes_with_props_wait_for_a_free_desktop() {
         let scene = screen(vec![]);
-        let played = |away: bool| {
-            let mut pet = Pet::new(&scene, 11);
+        let played = |seed: u64, away: bool| {
+            let mut pet = Pet::new(&scene, seed);
             pet.set_repertoire(locker_owner());
             pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
             pet.set_desktop(Some(away), false);
@@ -3819,8 +3831,18 @@ mod tests {
             }
             seen
         };
-        assert_eq!(played(false), 0, "not while the user is at the computer");
-        assert!(played(true) > 0, "now and then while they are away");
+        let mut away = Vec::new();
+        for seed in 11..=16 {
+            assert_eq!(
+                played(seed, false),
+                0,
+                "not while the user is at the computer"
+            );
+            away.push(played(seed, true));
+        }
+        // Chance may leave it out of one stretch, not of most of them.
+        let some = away.iter().filter(|seen| **seen > 0).count();
+        assert!(some >= 4, "now and then while they are away: {away:?}");
         // Asked for, it plays whatever the desktop is doing.
         let mut pet = Pet::new(&scene, 11);
         pet.set_repertoire(locker_owner());
