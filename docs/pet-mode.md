@@ -3,8 +3,9 @@
 This is how a new install starts: the bot roams your screen with a small
 body. It walks along the bottom of the screen and the tops of windows,
 climbs, falls off ledges, rides along when you move its window, naps, and
-keeps out of sight while something is full screen. Click it to talk; drag it
-to carry it.
+keeps out of sight while something is full screen, a screen saver included.
+An open chat goes with it and comes back as you left it. Click the pet to
+talk; drag it to carry it.
 Voice works just as with the window.
 
 <p align="center">
