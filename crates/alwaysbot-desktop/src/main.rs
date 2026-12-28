@@ -1812,6 +1812,8 @@ fn claim_or_hand_over() -> Option<instance::Running> {
         Ok(running) => {
             // Copies from answers of the last run.
             alwaysbot_core::pictures::clear(&paths.home);
+            // It stays open, so work may go on after an answer.
+            alwaysbot_core::jobs::set_reports_here(true);
             return Some(running);
         }
         Err(instance::Taken::Io(e)) => {

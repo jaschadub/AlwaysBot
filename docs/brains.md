@@ -294,6 +294,19 @@ but that is an instruction, not a lock, and nothing in Symbiont covers it.
 For a bot that only looks things up, allow only `WebSearch` and
 `WebFetch`, or use the `symbiont` brain.
 
+Claude Code brings its own skills and plugins too. Since it starts in your
+home folder, it sees those installed for your whole account (user scope),
+not those of one project, and a skill's script runs only if you allowed that
+command in Claude Code's settings. To have AlwaysBot ask you instead, give
+the skill to the bot ([Skills](skills.md)).
+
+When Claude Code starts something long in the background, the desktop app
+lets it finish after the answer, for up to three hours, and the bot tells you
+how it went. It ends with AlwaysBot: quit the app and the job stops, and the
+bot says so at the next start. In the terminal, and with the other coding
+agents, nothing goes on after the answer. When a reply promises to come back
+and nothing is there to do it, the chat says so.
+
 ## A fallback brain
 
 `fallback` under `[brain]` names a second brain, such as `direct` with a

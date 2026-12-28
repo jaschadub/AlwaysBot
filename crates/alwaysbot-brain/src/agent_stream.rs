@@ -53,6 +53,8 @@ pub struct StreamReader {
     wrote: bool,
     /// Whether any text was passed on at all.
     pub any_text: bool,
+    /// Claude Code: what still runs in the background, in its own words.
+    pub background: Vec<String>,
     /// opencode: the session the run answers in, from its first event.
     session: Option<String>,
     /// opencode: whether its first event was seen.
@@ -72,6 +74,15 @@ impl StreamReader {
         }
         match value["type"].as_str() {
             Some("system") if value["subtype"] == "init" => vec![Piece::Ready],
+            Some("system") if value["subtype"] == "background_tasks_changed" => {
+                self.background = value["tasks"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|task| task["description"].as_str().unwrap_or("a job").to_string())
+                    .collect();
+                Vec::new()
+            }
             Some("stream_event") => self.event(&value["event"]),
             Some("result") => vec![Piece::Done(finish(&value))],
             _ => Vec::new(),
@@ -220,6 +231,16 @@ fn finish(value: &Value) -> Finish {
 #[cfg(test)]
 mod session_tests {
     use super::*;
+
+    #[test]
+    fn what_runs_in_the_background_is_followed() {
+        let mut reader = StreamReader::default();
+        let line = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","description":"Fetch the prices"}]}"#;
+        assert!(reader.read(line).is_empty());
+        assert_eq!(reader.background, ["Fetch the prices"]);
+        reader.read(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+        assert!(reader.background.is_empty());
+    }
 
     #[test]
     fn a_missing_conversation_is_told_apart() {

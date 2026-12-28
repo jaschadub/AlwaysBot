@@ -19,6 +19,14 @@ Hyprland:
 Every step of it comes with 0.4.0-rc.3. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
 
+## Coming after 0.4.0-rc.3
+
+- **Skills.** Give the bot skills in the `SKILL.md` format, for local models
+  through Symbiont and for Claude Code ([Skills](skills.md)).
+- **Long jobs that report back**, also those Claude Code starts
+  ([Long jobs](skills.md#long-jobs)).
+- **Pictures in the chat** ([The face](desktop.md#pictures-in-the-chat)).
+
 ## New in 0.4.0-rc.3
 
 These come with 0.4.0-rc.3, on top of 0.4.0-rc.2 below.

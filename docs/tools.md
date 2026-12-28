@@ -9,7 +9,8 @@ Answers come in your [measurement units](configuration.md#measurement-units),
 worked out from that place or your computer's region, or chosen in Settings.
 
 **Tools** let the bot reach beyond the conversation. They exist only for
-the `symbiont` brain, because Symbiont keeps them in bounds.
+the `symbiont` brain, because Symbiont keeps them in bounds; only
+[skills](skills.md) also work with Claude Code.
 `alwaysbot tools list` shows each tool and exactly what it reaches:
 
 | Tool | Reaches |
@@ -19,6 +20,7 @@ the `symbiont` brain, because Symbiont keeps them in bounds.
 | `search`, `read_page` | The web, once [set up](#looking-things-up-on-the-web) |
 | `browse_page` | The web, through a [sandboxed browser](#a-browser-for-pages-that-need-one) you turn on; asks every time |
 | `drive_*` | Your [Proton Drive](#proton-drive), once set up |
+| `skill_*` | What each [skill](skills.md) was given |
 | `mcp_*` | [Programs on your computer](#programs-on-your-computer-through-mcp) you turned on |
 
 A Symbiont project made before a tool existed gets it from

@@ -24,6 +24,22 @@ fn folder(home: &Path) -> PathBuf {
     super::folder(home).join(".asks")
 }
 
+/// Shows that a front end is there to ask the user; it does so every time
+/// it looks for calls.
+pub fn attend(home: &Path) {
+    if super::folder(home).is_dir() {
+        let _ = private::create_folder(&folder(home));
+        let _ = private::write(&folder(home).join(".attended"), "");
+    }
+}
+
+/// Whether a front end looked for calls just now.
+pub fn attended(home: &Path) -> bool {
+    std::fs::metadata(folder(home).join(".attended"))
+        .and_then(|about| about.modified())
+        .is_ok_and(|at| at.elapsed().map_or(true, |age| age < STALE))
+}
+
 fn is_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
@@ -185,6 +201,16 @@ mod tests {
         assert_eq!(waiting.answer(), Some(Err("the user said no".into())));
         assert!(put(home, "../x", "t", "s", "c").is_err());
         assert!(!settle(home, "../x", Ok(())).unwrap());
+    }
+
+    #[test]
+    fn a_front_end_shows_that_it_can_ask() {
+        let dir = tempfile::tempdir().unwrap();
+        attend(dir.path());
+        assert!(!attended(dir.path()), "nothing is made without skills");
+        std::fs::create_dir(super::super::folder(dir.path())).unwrap();
+        attend(dir.path());
+        assert!(attended(dir.path()));
     }
 
     #[test]

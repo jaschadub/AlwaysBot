@@ -174,6 +174,7 @@ pub struct SkillGate {
 #[async_trait]
 impl Gatekeeper for SkillGate {
     async fn held(&self) -> Result<Vec<Held>, String> {
+        queue::attend(&self.home);
         Ok(queue::held(&self.home))
     }
 

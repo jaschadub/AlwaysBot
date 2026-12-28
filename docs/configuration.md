@@ -175,6 +175,14 @@ enabled = false         # let coding agents show cards, say lines and ask you th
 `alwaysbot mcp calls on` and the settings window, under Privacy, set it.
 See [Calls from coding agents](agent-calls.md).
 
+## Pictures in answers
+
+```toml
+[pictures]
+# Pictures from these sites load by themselves; others wait for a click
+sites = ["i.discogs.com", "upload.wikimedia.org"]
+```
+
 ## Updates
 
 ```toml
