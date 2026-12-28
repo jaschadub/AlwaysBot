@@ -96,6 +96,17 @@ something you did not want to send. If the bot can read things you would not
 want to leave the computer, use `alwaysbot symbiont permissions ask`, where
 every call asks and shows what it sends, or share fewer folders.
 
+**Skills.** A skill's scripts are somebody's program, so they run in a
+sandbox: only the folders, web sites and keys you gave the skill, whichever
+brain asks. Commands you did not list as lookups ask every time, and an
+"always" is never kept ([Skills](skills.md#what-a-skill-can-reach)).
+
+**Pictures in answers.** A picture's address can carry words away, so only
+pictures from the sites under `[pictures]` load by themselves. Any other
+shows a button with the site's name first. AlwaysBot fetches them itself,
+over https, from public addresses, and keeps only real PNG, JPEG, GIF and
+WebP files.
+
 **Coding agents calling the bot.** Off until you turn it on. Then an agent
 can show a card, say a line or ask you something, and nothing else; it
 reaches the bot through a socket only you can open, never the network

@@ -246,6 +246,41 @@ const SONG: [&str; 14] = [
     "the tune",
 ];
 
+/// "Save this song to my notes", "keep the album", "add this artist to my
+/// notes": what of the song that plays goes into the notes.
+pub fn keep_music(text: &str) -> Option<crate::canvas::music::Part> {
+    use crate::canvas::music::Part;
+    let lower = text.trim().to_lowercase();
+    let words = strip_opening(lower.trim_end_matches(['.', '!', '?']).trim());
+    let rest = [
+        "save ",
+        "keep ",
+        "add ",
+        "note down ",
+        "write down ",
+        "note ",
+    ]
+    .iter()
+    .find_map(|verb| words.strip_prefix(verb))?;
+    let (what, to_notes) = [" to my notes", " to the notes", " in my notes", " to notes"]
+        .iter()
+        .find_map(|end| rest.strip_suffix(end))
+        .map_or((rest, false), |what| (what, true));
+    // "add this song" alone may mean a playlist.
+    if !to_notes && words.starts_with("add ") {
+        return None;
+    }
+    let what = ["this ", "the ", "that ", "the current "]
+        .iter()
+        .find_map(|start| what.strip_prefix(start))?;
+    match what.trim() {
+        "song" | "track" | "tune" => Some(Part::Song),
+        "album" | "record" => Some(Part::Album),
+        "artist" | "band" | "singer" => Some(Part::Artist),
+        _ => None,
+    }
+}
+
 /// Words a music request is made of, for mending a one-letter slip.
 const MUSIC_WORDS: [&str; 12] = [
     "play", "next", "skip", "song", "track", "music", "pause", "resume", "previous", "unpause",
@@ -558,6 +593,23 @@ mod tests {
             "next steps",
         ] {
             assert_eq!(music(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_song_that_plays_can_be_kept_in_the_notes() {
+        use crate::canvas::music::Part;
+        for (text, part) in [
+            ("Save this song to my notes", Some(Part::Song)),
+            ("save this track", Some(Part::Song)),
+            ("please keep the album", Some(Part::Album)),
+            ("add this artist to my notes.", Some(Part::Artist)),
+            ("add this song", None),
+            ("add this song to my playlist", None),
+            ("save this to my notes", None),
+            ("save the date", None),
+        ] {
+            assert_eq!(keep_music(text), part, "{text}");
         }
     }
 }

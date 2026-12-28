@@ -33,10 +33,12 @@ pub enum Signal {
     Quit,
     /// Hand the selected text (the primary selection) to the bot.
     AskSelection,
+    /// Open the canvas.
+    Canvas,
 }
 
 impl Signal {
-    pub const ALL: [Signal; 12] = [
+    pub const ALL: [Signal; 13] = [
         Signal::Talk,
         Signal::ToggleMute,
         Signal::ToggleDnd,
@@ -49,6 +51,7 @@ impl Signal {
         Signal::AskScreen,
         Signal::Quit,
         Signal::AskSelection,
+        Signal::Canvas,
     ];
 
     /// The word on the wire, and the flag without its dashes.
@@ -66,6 +69,7 @@ impl Signal {
             Signal::AskScreen => "ask-screen",
             Signal::Quit => "quit",
             Signal::AskSelection => "ask-selection",
+            Signal::Canvas => "canvas",
         }
     }
 
@@ -99,7 +103,7 @@ Usage: alwaysbot-desktop [--no-voice] [--x11]
        alwaysbot-desktop --talk | --toggle-mute | --toggle-dnd | --show | --chat
                          | --toggle-pet | --toggle-text-only | --text-only-on
                          | --text-only-off | --ask-screen | --ask-selection
-                         | --quit
+                         | --canvas | --quit
 
   --no-voice     start without the microphone and the voice, this time only
                  (text-only chat in the settings keeps them off for good)
@@ -119,6 +123,7 @@ Usage: alwaysbot-desktop [--no-voice] [--x11]
   --ask-selection
                  hand the text selected in any window to the bot, which
                  catches it and asks what to do with it
+  --canvas       open the canvas, where answers stay as sheets
   --quit         quit the running face, as Quit in its tray menu does
 
 The second form talks to a face that is already running. Bind a key to

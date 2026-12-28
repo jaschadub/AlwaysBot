@@ -27,6 +27,23 @@ pub struct NowPlaying {
     pub playing: bool,
 }
 
+/// What a player says about its song besides the title.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Details {
+    pub album: String,
+    /// The cover's address, on the web or in a file.
+    pub cover: String,
+    /// The song's page.
+    pub link: String,
+    /// Seconds; 0 when the player does not say.
+    pub length: i64,
+    /// Seconds into the song.
+    pub position: i64,
+    /// Whether there is a song to go back or on to.
+    pub previous: bool,
+    pub next: bool,
+}
+
 /// A button for the player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -83,6 +100,29 @@ pub fn song_from_metadata(json: &str) -> Option<(String, String)> {
         _ => String::new(),
     };
     Some((title, artist))
+}
+
+/// Reads [`Details`] from all the player's properties, as
+/// `busctl --json=short call ... GetAll` prints them.
+pub fn details_from_properties(json: &str) -> Details {
+    let value: Value = serde_json::from_str(json.trim()).unwrap_or_default();
+    let property = |name: &str| &value["data"][0][name]["data"];
+    let field = |key: &str| &property("Metadata")[key]["data"];
+    let text = |key: &str| field(key).as_str().unwrap_or_default().trim().to_string();
+    // Microseconds; some players write them as text.
+    let seconds = |time: &Value| {
+        let time = time.as_i64().or_else(|| time.as_str()?.parse().ok());
+        time.unwrap_or(0).max(0) / 1_000_000
+    };
+    Details {
+        album: clean(&text("xesam:album")),
+        cover: text("mpris:artUrl"),
+        link: text("xesam:url"),
+        length: seconds(field("mpris:length")),
+        position: seconds(property("Position")),
+        previous: property("CanGoPrevious").as_bool().unwrap_or(true),
+        next: property("CanGoNext").as_bool().unwrap_or(true),
+    }
 }
 
 /// One line, no control characters, at most 120 characters: what a player
@@ -155,7 +195,7 @@ impl Hushed {
 /// How far a stream that cannot be paused is turned down.
 pub const LOWERED_VOLUME: f32 = 0.2;
 
-pub use platform::{control, hush, now_playing, restore};
+pub use platform::{control, details, hush, now_playing, restore, with_music};
 
 #[cfg(target_os = "linux")]
 mod platform {
@@ -235,37 +275,70 @@ mod platform {
         media::kind_of(program, &described).is_some_and(|(kind, _)| kind == Kind::Music)
     }
 
+    /// Every player that plays music or holds it paused, the ones that
+    /// play first.
+    pub fn with_music(ignore: &Ignore) -> Vec<NowPlaying> {
+        let mut found: Vec<NowPlaying> = players(ignore)
+            .into_iter()
+            .filter_map(|(bus, program)| held(bus, program))
+            .collect();
+        found.sort_by_key(|song| !song.playing);
+        found
+    }
+
+    fn held(bus: String, program: String) -> Option<NowPlaying> {
+        let state = status(&bus);
+        let playing = state.as_deref() == Some("Playing");
+        if !playing && state.as_deref() != Some("Paused") {
+            return None;
+        }
+        if !is_music(&bus, &program) {
+            return None;
+        }
+        let (title, artist) = property(&bus, "Metadata").and_then(|m| song_from_metadata(&m))?;
+        Some(NowPlaying {
+            bus,
+            program,
+            title,
+            artist,
+            playing,
+        })
+    }
+
     /// The music that plays now, or else music held paused by a player.
     /// `None` when no player has music.
     pub fn now_playing(ignore: &Ignore) -> Option<NowPlaying> {
         let mut paused = None;
         for (bus, program) in players(ignore) {
-            let state = status(&bus);
-            let playing = state.as_deref() == Some("Playing");
-            if !playing && state.as_deref() != Some("Paused") {
-                continue;
+            match held(bus, program) {
+                Some(found) if found.playing => return Some(found),
+                Some(found) => {
+                    paused.get_or_insert(found);
+                }
+                None => {}
             }
-            if !is_music(&bus, &program) {
-                continue;
-            }
-            let Some((title, artist)) =
-                property(&bus, "Metadata").and_then(|m| song_from_metadata(&m))
-            else {
-                continue;
-            };
-            let found = NowPlaying {
-                bus,
-                program,
-                title,
-                artist,
-                playing,
-            };
-            if playing {
-                return Some(found);
-            }
-            paused.get_or_insert(found);
         }
         paused
+    }
+
+    /// The rest about the song at `bus`.
+    pub fn details(bus: &str) -> Details {
+        let all = run(
+            "busctl",
+            &[
+                "--user",
+                "--json=short",
+                "--timeout=1",
+                "call",
+                bus,
+                "/org/mpris/MediaPlayer2",
+                "org.freedesktop.DBus.Properties",
+                "GetAll",
+                "s",
+                "org.mpris.MediaPlayer2.Player",
+            ],
+        );
+        details_from_properties(&all.unwrap_or_default())
     }
 
     /// Sends a button to the player at `bus`.
@@ -342,6 +415,14 @@ mod platform {
         None
     }
 
+    pub fn with_music(_ignore: &Ignore) -> Vec<NowPlaying> {
+        Vec::new()
+    }
+
+    pub fn details(_bus: &str) -> Details {
+        details_from_properties("")
+    }
+
     pub fn control(_bus: &str, _button: Control) -> Result<(), String> {
         Err("music controls work on Linux only".to_string())
     }
@@ -416,5 +497,24 @@ mod tests {
     #[test]
     fn controls_go_only_to_music_players() {
         assert!(control("org.freedesktop.Notifications", Control::Next).is_err());
+    }
+
+    #[test]
+    fn everything_else_about_the_song_is_read() {
+        let json = r#"{"type":"a{sv}","data":[{
+            "Metadata":{"type":"a{sv}","data":{
+                "xesam:album":{"type":"s","data":"Kind of Blue"},
+                "mpris:artUrl":{"type":"s","data":"https://i.scdn.co/image/ab"},
+                "xesam:url":{"type":"s","data":"https://open.spotify.com/track/1"},
+                "mpris:length":{"type":"t","data":337000000}}},
+            "Position":{"type":"x","data":61500000},
+            "CanGoNext":{"type":"b","data":false}}]}"#;
+        let details = details_from_properties(json);
+        assert_eq!(details.album, "Kind of Blue");
+        assert_eq!(details.cover, "https://i.scdn.co/image/ab");
+        assert_eq!((details.position, details.length), (61, 337));
+        // What a player does not say is tried.
+        assert!(details.previous && !details.next);
+        assert_eq!(details_from_properties("nothing").length, 0);
     }
 }

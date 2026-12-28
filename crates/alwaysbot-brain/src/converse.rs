@@ -140,6 +140,9 @@ pub struct Extras {
     /// question-only version, so it never goes on to a fallback in the
     /// cloud.
     pub only_this_brain: bool,
+    /// The canvas is open: a long answer lands there, and the brain is
+    /// told what makes a good sheet.
+    pub canvas: bool,
 }
 
 /// [`take_turn_with`] with [`Extras`].
@@ -221,6 +224,8 @@ pub async fn take_turn_full(
                 // Links pasted before the clear may no longer be opened.
                 if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
                     alwaysbot_core::links::forget_user_links(&paths);
+                    alwaysbot_core::pictures::clear(&paths.home);
+                    alwaysbot_core::jobs::clear(&paths.home);
                     // A kept Claude Code conversation starts over too; the
                     // old one stays in Claude Code's own list.
                     alwaysbot_core::agent_session::drop(&paths);
@@ -330,13 +335,19 @@ pub async fn take_turn_full(
         });
     }
     let mut origin = None;
+    // Said once the answer comes: before that it may still fail.
+    let mut here = None;
+    let began = chrono::Utc::now().timestamp();
     if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
-        let line = ReplyEvent::Sentence("Here it is, on the Info Sheet.".to_string());
+        let place = if extras.canvas {
+            "canvas"
+        } else {
+            "Info Sheet"
+        };
+        here = Some(ReplyEvent::Sentence(format!("Here it is, on the {place}.")));
         let open = parser.open_sheet(title);
-        for event in [line, open] {
-            on_event(&event);
-            events.push(event);
-        }
+        on_event(&open);
+        events.push(open);
     }
 
     // The note excerpts the brain was given, for the source lines.
@@ -461,6 +472,10 @@ pub async fn take_turn_full(
                         held_cards.push(event);
                         continue;
                     }
+                    if let Some(line) = here.take_if(|_| on_sheet(&event)) {
+                        on_event(&line);
+                        events.push(line);
+                    }
                     let event = fuller(timed(event, hours_now));
                     on_event(&event);
                     events.push(event);
@@ -486,6 +501,10 @@ pub async fn take_turn_full(
 
     let tools_ran = origin.as_ref().and_then(|origin| origin.tools_ran.clone());
     for event in parser.finish() {
+        if let Some(line) = here.take_if(|_| on_sheet(&event)) {
+            on_event(&line);
+            events.push(line);
+        }
         let event = fuller(timed(checked_card(event, tools_ran.as_deref()), hours_now));
         on_event(&event);
         events.push(event);
@@ -576,6 +595,13 @@ pub async fn take_turn_full(
             | ReplyEvent::Note(_) => {}
         }
     }
+    if broken_promise(memory, &events, began) {
+        notes_after.push(
+            "nothing runs in the background, so I can't come back to this by myself; ask me \
+             again, or ask for a reminder"
+                .to_string(),
+        );
+    }
     if private {
         // Nothing was kept, so nothing is handed back as remembered either:
         // the note above says so instead.
@@ -587,6 +613,28 @@ pub async fn take_turn_full(
         events.push(event);
     }
     Ok(TurnOutcome { events, origin })
+}
+
+/// Whether this puts words on a sheet.
+fn on_sheet(event: &ReplyEvent) -> bool {
+    matches!(event, ReplyEvent::SheetText(text) if !text.trim().is_empty())
+}
+
+/// Whether the reply says it will come back by itself and nothing is there
+/// to make that true: no reminder in it, and no job that runs or began
+/// with it.
+fn broken_promise(memory: &Memory, events: &[ReplyEvent], began: i64) -> bool {
+    use alwaysbot_core::jobs;
+    let reminds = |event: &ReplyEvent| matches!(event, ReplyEvent::Remind { .. });
+    if events.iter().any(reminds) || !jobs::promises_to_return(&stored_text(events)) {
+        return false;
+    }
+    let working = memory.folder().is_some_and(|home| {
+        jobs::all(home)
+            .iter()
+            .any(|job| job.ended.is_none() || job.started >= began)
+    });
+    !working
 }
 
 /// Facts the user asked to keep, or the reply promised to, that the brain
@@ -778,6 +826,9 @@ fn compose(
     if private {
         day.push(commands::PRIVATE_NOTE.to_string());
     }
+    if extras.canvas {
+        day.push(alwaysbot_core::canvas::compose::PROMPT_NOTE.to_string());
+    }
     let reminders = alwaysbot_core::paths::Paths::discover()
         .map(|paths| alwaysbot_core::reminders::Reminders::load(&paths.reminders()))
         .unwrap_or_default();
@@ -792,7 +843,10 @@ fn compose(
         // A handed file is looked up by its short line, not its whole
         // text: that would pull in unrelated notes and crowd the
         // model's context.
-        notes::look_up(
+        // Tests keep out of the user's own search index.
+        let index = notes::default_index().filter(|_| !cfg!(test));
+        notes::look_up_in(
+            index.as_deref(),
             vaults,
             stored_as,
             config.memory.note_excerpts,
@@ -857,12 +911,14 @@ fn compose(
 }
 
 /// The request a message would make right now, for starting on it before
-/// the user is done talking ([`crate::early`]). It leaves no trace.
+/// the user is done talking ([`crate::early`]), with the canvas open or not.
+/// It leaves no trace.
 pub(crate) fn request_for(
     memory: &Memory,
     config: &Config,
     user_text: &str,
     stored_as: &str,
+    canvas: bool,
 ) -> Result<BrainRequest, MemoryError> {
     let now = Local::now();
     compose(
@@ -870,7 +926,10 @@ pub(crate) fn request_for(
         config,
         user_text,
         stored_as,
-        &Extras::default(),
+        &Extras {
+            canvas,
+            ..Extras::default()
+        },
         false,
         &egg_context(config, &now),
         &now,
@@ -1286,6 +1345,24 @@ mod tests {
         let requests = brain.seen.lock().unwrap();
         assert!(requests[1].full().contains("- name is Sam"));
         assert_eq!(requests[1].history.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_promise_to_come_back_needs_something_that_does() {
+        use alwaysbot_core::jobs;
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Memory::open(&dir.path().join("memory.db")).unwrap();
+        let config = Config::default();
+        let warned = |events: &[ReplyEvent]| {
+            events
+                .iter()
+                .any(|e| matches!(e, ReplyEvent::Note(note) if note.contains("can't come back")))
+        };
+        let brain = Scripted::new(&["[happy] I'll tell you when it's finished."]);
+        assert!(warned(&turn(&brain, &memory, &config, "fetch them").await));
+        let owner = jobs::this_program();
+        jobs::start(dir.path(), jobs::Kind::Skill, "records", "sync", &owner).unwrap();
+        assert!(!warned(&turn(&brain, &memory, &config, "fetch them").await));
     }
 
     #[tokio::test]
@@ -2426,6 +2503,7 @@ mod tests {
             }],
             vision_model: Some("llava".to_string()),
             only_this_brain: true,
+            canvas: true,
         };
         take_turn_full(
             &brain,
@@ -2443,6 +2521,9 @@ mod tests {
         let seen = brain.seen.lock().unwrap();
         assert_eq!(seen[0].images.len(), 1);
         assert_eq!(seen[0].vision_model.as_deref(), Some("llava"));
+        // An open canvas is mentioned, so the answer can use its parts.
+        let note = alwaysbot_core::canvas::compose::PROMPT_NOTE;
+        assert!(seen[0].full().contains(note));
         assert!(seen[0].question_only.is_none());
         drop(seen);
         // Only the words are kept.

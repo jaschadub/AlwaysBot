@@ -369,6 +369,14 @@ pub fn holds(types: &str) -> Holds {
     }
 }
 
+/// Whether a password manager marked what it copied as a secret.
+pub fn marked_secret(types: &str) -> bool {
+    types.lines().map(str::trim).any(|t| {
+        t.eq_ignore_ascii_case("x-kde-passwordManagerHint")
+            || t.eq_ignore_ascii_case("org.nspasteboard.ConcealedType")
+    })
+}
+
 /// What to tell the user when the clipboard holds a picture.
 pub const PICTURE: &str = "Your clipboard holds a picture, and I only read text from it. Say \
      \"look at my screen\" and pick the part you mean instead.";

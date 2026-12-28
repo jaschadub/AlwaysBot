@@ -12,6 +12,7 @@ mod test_program;
 mod agenda;
 mod agent_calls;
 mod brief;
+mod canvas;
 mod clipboard;
 mod control;
 mod desk;
@@ -27,6 +28,7 @@ mod notices;
 mod outputs;
 mod peek;
 mod pet;
+mod pictures;
 mod restart;
 mod screen;
 mod selection;
@@ -1497,10 +1499,18 @@ fn show_or_hide(app: &AppHandle) {
 }
 
 fn open_chat(app: &AppHandle) {
+    fill_chat(app, None);
+}
+
+/// Opens the chat, with something from elsewhere waiting in its box.
+fn fill_chat(app: &AppHandle, fill: Option<canvas::Fill>) {
     if let Some(window) = bot_window(app) {
         let _ = window.show();
         let _ = window.set_focus();
         let _ = app.emit_to(window.label(), "open-chat", ());
+        if let Some(fill) = fill {
+            let _ = app.emit_to(window.label(), "chat-fill", fill);
+        }
     }
 }
 
@@ -1625,14 +1635,15 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         None::<&str>,
     )?;
     let brief = MenuItem::with_id(app, "brief", "Morning brief", true, None::<&str>)?;
+    let canvas = MenuItem::with_id(app, "canvas", "Canvas", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
     let setup = MenuItem::with_id(app, "setup", "Change who answers…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
         &[
-            &show, &chat, &screen, &brief, &dnd, &mute, &text_only, &private, &pet, &settings,
-            &setup, &quit,
+            &show, &chat, &canvas, &screen, &brief, &dnd, &mute, &text_only, &private, &pet,
+            &settings, &setup, &quit,
         ],
     )?;
 
@@ -1642,6 +1653,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_or_hide(app),
             "chat" => open_chat(app),
+            "canvas" => canvas::open(app),
             "dnd" => app.state::<Link>().tell(Command::ToggleDnd),
             "mute" => app.state::<Link>().tell(Command::ToggleMute),
             "text_only" => app.state::<Link>().tell(Command::TextOnly(None)),
@@ -1757,6 +1769,9 @@ fn ask_about_selection(app: &AppHandle) {
 /// `Update::Stopped`). Only a quit asked for waits for the puff; a kill or
 /// a logout ends the app at once, as ever.
 fn quit_app(app: &AppHandle) {
+    if let Ok(paths) = Paths::discover() {
+        instance::leaving(&paths);
+    }
     if in_pet_mode(app) {
         app.state::<PetLink>().vanish();
     }
@@ -1786,6 +1801,7 @@ fn obey(app: &AppHandle, signal: Signal) {
         Signal::AskScreen => app.state::<Link>().tell(Command::AskScreen),
         Signal::Quit => quit_app(app),
         Signal::AskSelection => ask_about_selection(app),
+        Signal::Canvas => canvas::open(app),
     }
 }
 
@@ -1807,8 +1823,25 @@ fn claim_or_hand_over() -> Option<instance::Running> {
         // The setup below reports this properly.
         Err(_) => return Some(instance::Running::none()),
     };
-    let taken = match instance::claim(&paths, "the desktop app") {
-        Ok(running) => return Some(running),
+    let mut claimed = instance::claim(&paths, "the desktop app");
+    // Started again right after Quit: the one before is still putting its
+    // things away, and showing that one would leave none running.
+    let start = std::time::Instant::now();
+    while matches!(claimed, Err(instance::Taken::ByOther(_)))
+        && instance::is_leaving(&paths)
+        && start.elapsed() < LEAVING_WAIT
+    {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        claimed = instance::claim(&paths, "the desktop app");
+    }
+    let taken = match claimed {
+        Ok(running) => {
+            // Copies from answers of the last run.
+            alwaysbot_core::pictures::clear(&paths.home);
+            // It stays open, so work may go on after an answer.
+            alwaysbot_core::jobs::set_reports_here(true);
+            return Some(running);
+        }
         Err(instance::Taken::Io(e)) => {
             eprintln!("{e}; starting anyway.");
             return Some(instance::Running::none());
@@ -1828,6 +1861,10 @@ fn claim_or_hand_over() -> Option<instance::Running> {
     eprintln!("{taken}. Quit it first; only one AlwaysBot runs at a time.");
     std::process::exit(1);
 }
+
+/// How long a start waits for one that is quitting; it may still be writing
+/// its summary of the chat.
+const LEAVING_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How often a second start asks the running face to show itself, a
 /// quarter second apart.
@@ -1896,6 +1933,7 @@ fn main() {
             }
             app.manage(FirstRun(first_run));
             app.manage(sheet::Sheet::default());
+            canvas::start(app.handle(), &paths);
             let name = config.bot.name.clone();
             let keys = config.voice.hotkey.clone();
             let ask_keys = config.voice.selection_hotkey.clone();
@@ -1978,6 +2016,7 @@ fn main() {
                                 asking: view.asking,
                             });
                             tray_follow(&handle, &view);
+                            canvas::private(&handle, view.private);
                             let _ = handle.emit("face", view);
                         }
                         Update::Move(name) => {
@@ -1989,6 +2028,8 @@ fn main() {
                                 let _ = handle.emit("face-move", name);
                             }
                         }
+                        Update::Chat(event) if canvas::took(&handle, &event) => {}
+                        Update::Canvas(ask) => canvas::act(&handle, ask),
                         Update::Chat(event) => match &event {
                             // The sheet's text goes to the sheet only.
                             engine::ChatEvent::SheetText { text } => {
@@ -2129,6 +2170,8 @@ fn main() {
             sheet::sheet_open_link,
             sheet::sheet_open_source,
             sheet::open_note_link,
+            pictures::picture,
+            pictures::open_picture,
             chat_commands,
             answer,
             answer_agent,
@@ -2219,7 +2262,21 @@ fn main() {
             trust::backup_now,
             updates::update_status,
             updates::update_check_now,
-            updates::update_download
+            updates::update_download,
+            canvas::canvas_now,
+            canvas::canvas_do,
+            canvas::canvas_say,
+            canvas::canvas_to_chat,
+            canvas::canvas_ask,
+            canvas::canvas_offers,
+            canvas::canvas_text,
+            canvas::canvas_save,
+            canvas::canvas_page,
+            canvas::canvas_close,
+            canvas::canvas_pin,
+            canvas::canvas_resize,
+            canvas::items::canvas_shape,
+            canvas::items::canvas_export
         ])
         .build(tauri::generate_context!())
         .map(|app| {
@@ -2293,6 +2350,7 @@ mod tests {
             ("setup", "setup"),
             ("sheet", "sheet"),
             ("trust", "trust"),
+            ("canvas", "canvas"),
         ] {
             let html = read(format!("ui/{page}.html"));
             let scripts: String = html

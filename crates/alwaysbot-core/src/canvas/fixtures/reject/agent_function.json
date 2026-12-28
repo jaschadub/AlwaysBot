@@ -1,0 +1,7 @@
+{
+  "case": "wire",
+  "payload": {
+    "version": "1.0",
+    "callRendererFunction": {}
+  }
+}

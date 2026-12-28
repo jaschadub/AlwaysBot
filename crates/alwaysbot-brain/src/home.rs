@@ -400,6 +400,17 @@ impl Talk {
         })
     }
 
+    /// A press on the canvas's home card that needs a yes: asks as if it
+    /// had been said, and returns the question.
+    pub fn ask(&mut self, device: Device, act: Act, now: i64) -> String {
+        let question = act.question(&device.name);
+        self.waiting = Some(Waiting {
+            acts: vec![(device, act)],
+            until: now + alwaysbot_core::home::ASK_SECONDS,
+        });
+        question
+    }
+
     /// Whether a question waits for its answer.
     pub fn waits(&self, now: i64) -> bool {
         self.waiting.as_ref().is_some_and(|w| now <= w.until)
@@ -774,6 +785,22 @@ mod tests {
         let (events, log) = carry_out(folder.path(), &home, &job).await;
         assert_eq!(said(&events), "Okay, unlocking Front Door.");
         assert_eq!(log.unwrap().allowed_by, AllowedBy::YouOnce);
+    }
+
+    #[tokio::test]
+    async fn a_press_on_the_canvas_asks_first_too() {
+        let (_server, _folder, home) = house().await;
+        let door = home.devices.iter().find(|d| d.kind() == "lock").unwrap();
+        let mut talk = Talk::default();
+        assert_eq!(talk.ask(door.clone(), Act::Unlock, 0), "Unlock Front Door?");
+        assert!(talk.waits(1));
+        assert!(matches!(
+            talk.hear("yes", "", &home, 2),
+            Some(Heard::Job(Job::Do {
+                confirmed: true,
+                ..
+            }))
+        ));
     }
 
     #[tokio::test]

@@ -52,6 +52,10 @@ workspace. Other Wayland desktops do not let an app keep a window in
 front, so the button is hidden there; GNOME's window menu (Alt+Space) has
 "Always on Top". On X11 and a Mac it keeps the sheet in front.
 
+**The canvas.** The [canvas](canvas.md) floats, resizes and pins the same
+way. If your desktop tiles it anyway, use the same rules with the title
+`AlwaysBot canvas`.
+
 Copy buttons put text on the clipboard through the window itself, and
 where that is blocked through `wl-copy` (Wayland) or `xclip` (X11), so
 install `wl-clipboard` if copying fails.

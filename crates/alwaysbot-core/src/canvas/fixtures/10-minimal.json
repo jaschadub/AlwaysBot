@@ -1,0 +1,34 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "s_one",
+    "catalogId": "https://alwaysbot.org/schemas/canvas/v1/catalog.json",
+    "sendDataModel": false,
+    "components": [
+      {
+        "id": "root",
+        "component": "InfoSheet",
+        "title": "Build status",
+        "children": [
+          "status"
+        ]
+      },
+      {
+        "id": "status",
+        "component": "Text",
+        "label": "Latest build",
+        "data": {
+          "@path": "/slots/status"
+        }
+      }
+    ],
+    "dataModel": {
+      "slots": {
+        "status": {
+          "kind": "Text",
+          "text": "Linux tests passed. macOS is pending."
+        }
+      }
+    }
+  }
+}

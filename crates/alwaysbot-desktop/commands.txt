@@ -23,6 +23,8 @@ sheet_save
 sheet_open_link
 sheet_open_source
 open_note_link
+picture
+open_picture
 chat_commands
 answer
 answer_agent
@@ -114,3 +116,17 @@ backup_now
 update_status
 update_check_now
 update_download
+canvas_now
+canvas_do
+canvas_say
+canvas_to_chat
+canvas_ask
+canvas_offers
+canvas_text
+canvas_save
+canvas_page
+canvas_close
+canvas_pin
+canvas_resize
+canvas_shape
+canvas_export

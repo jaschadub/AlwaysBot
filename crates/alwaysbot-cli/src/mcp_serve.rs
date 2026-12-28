@@ -257,13 +257,23 @@ fn settled(how: &Settled) -> Value {
 /// A request being worked on: how it is canceled.
 type Canceled = Arc<AtomicBool>;
 
+/// Which tools the server has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// The pet, for coding agents at work.
+    Pet,
+    /// None: the bot's own brain started the server for the pet.
+    Nothing,
+    /// The user's skills, for a coding agent that is the bot's brain.
+    Skills,
+}
+
 struct Server<W: Write + Send + 'static> {
     paths: Paths,
     /// The folder the agent works in, and the user's home.
     folder: Option<PathBuf>,
     home: Option<PathBuf>,
-    /// The bot's own brain started this: offer nothing.
-    own: bool,
+    offer: Offer,
     out: Mutex<W>,
     /// The client named in `initialize`, for versions with a handshake.
     client: Mutex<String>,
@@ -345,7 +355,7 @@ impl<W: Write + Send + 'static> Server<W> {
                     "ttlMs": 0,
                     "cacheScope": "private",
                 });
-                if !self.own {
+                if self.offer == Offer::Pet {
                     about["instructions"] = INSTRUCTIONS.into();
                 }
                 self.result(&id, about, true);
@@ -362,14 +372,18 @@ impl<W: Write + Send + 'static> Server<W> {
                     "capabilities": {"tools": {}},
                     "serverInfo": server_info(),
                 });
-                if !self.own {
+                if self.offer == Offer::Pet {
                     about["instructions"] = INSTRUCTIONS.into();
                 }
                 self.result(&id, about, false);
             }
             "ping" => self.result(&id, json!({}), modern),
             "tools/list" => {
-                let mut list = json!({"tools": if self.own { json!([]) } else { tools() }});
+                let mut list = json!({"tools": match self.offer {
+                    Offer::Pet => tools(),
+                    Offer::Nothing => json!([]),
+                    Offer::Skills => crate::skills::offered(&self.paths.home),
+                }});
                 if modern {
                     list["ttlMs"] = 0.into();
                     list["cacheScope"] = "private".into();
@@ -415,8 +429,16 @@ impl<W: Write + Send + 'static> Server<W> {
         let text = |key: &str| given[key].as_str().unwrap_or_default().to_string();
         let wait =
             Duration::from_secs(given["wait_seconds"].as_u64().unwrap_or(WAIT).min(MAX_WAIT));
-        if self.own {
-            return Ok(failed("AlwaysBot's own brain cannot call AlwaysBot"));
+        match self.offer {
+            Offer::Pet => {}
+            Offer::Nothing => return Ok(failed("AlwaysBot's own brain cannot call AlwaysBot")),
+            Offer::Skills => {
+                let done = crate::skills::answer_agent(&self.paths, name, given, canceled);
+                return Ok(match done {
+                    Ok(value) => outcome(value, false),
+                    Err(why) => outcome(json!({"error": why}), true),
+                });
+            }
         }
         let want = match name {
             "show_card" => Want::Card {
@@ -592,11 +614,21 @@ fn run<W: Write + Send + 'static>(server: Arc<Server<W>>, mut input: impl BufRea
 
 /// Serves the agent that started this until it closes stdin.
 pub fn serve(paths: &Paths) -> Result<()> {
+    let own = std::env::var_os(agent_calls::OWN).is_some_and(|v| !v.is_empty());
+    serve_offer(paths, if own { Offer::Nothing } else { Offer::Pet })
+}
+
+/// Serves the user's skills to the coding agent that is the bot's brain.
+pub fn serve_skills(paths: &Paths) -> Result<()> {
+    serve_offer(paths, Offer::Skills)
+}
+
+fn serve_offer(paths: &Paths, offer: Offer) -> Result<()> {
     let server = Arc::new(Server {
         paths: paths.clone(),
         folder: std::env::current_dir().ok(),
         home: Some(alwaysbot_core::paths::expand_home("~")),
-        own: std::env::var_os(agent_calls::OWN).is_some_and(|v| !v.is_empty()),
+        offer,
         out: Mutex::new(std::io::stdout()),
         client: Mutex::default(),
         running: Mutex::default(),
@@ -646,7 +678,7 @@ mod tests {
             paths: paths.clone(),
             folder: Some("/work/website".into()),
             home: None,
-            own,
+            offer: if own { Offer::Nothing } else { Offer::Pet },
             out: Mutex::new(Out(send, Vec::new())),
             client: Mutex::default(),
             running: Mutex::default(),

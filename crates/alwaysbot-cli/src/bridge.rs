@@ -1,6 +1,6 @@
 //! AlwaysBot's bridge: a small web server on 127.0.0.1 that calls local
-//! MCP servers and Proton's Drive program (`drive.rs`) on behalf of
-//! Symbiont tools.
+//! MCP servers, Proton's Drive program (`drive.rs`) and the scripts of
+//! skills (`skills.rs`) on behalf of Symbiont tools.
 //!
 //! Symbiont runs command tools in its sandbox, with no network, no home
 //! folder and no session bus, so a program that needs the keyring or a
@@ -34,7 +34,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 
 use crate::paths::Paths;
-use crate::{drive, mcp};
+use crate::{drive, mcp, skills};
 
 /// The variable that holds the bridge's token, in the Symbiont project's
 /// `.env` (where `symbi up` reads it for the tools' header) and nowhere
@@ -390,6 +390,22 @@ fn handle(mut stream: TcpStream, paths: &Paths, token: &str) {
         reply(&mut stream, status, &body);
         return;
     }
+    if let Some(name) = request.path.strip_prefix("/skill/") {
+        let (status, body) = match turned_away(&request, token) {
+            Some(refused) => refused,
+            None => match skills::answer_bridge(paths, name, &request.query) {
+                Some((body, entry)) => {
+                    if let Some(entry) = entry {
+                        activity::record(paths, entry);
+                    }
+                    (200, body)
+                }
+                None => refuse(404, "that tool is not turned on"),
+            },
+        };
+        reply(&mut stream, status, &body);
+        return;
+    }
     // Read the settings for every request, so turning something off takes
     // effect at once.
     let (status, body) = match Settings::load(paths) {
@@ -476,7 +492,8 @@ pub fn serve(paths: &Paths, project: &Path, parent: Option<u32>) -> Result<()> {
 pub fn start_beside_runtime(paths: &Paths) -> Result<()> {
     let settings = Settings::load(paths)?;
     let drive_on = Config::load(&paths.config()).is_ok_and(|config| config.drive.on);
-    if !settings.anything_on() && !drive_on && !crate::home::wanted(paths) {
+    let skills_on = !alwaysbot_core::skills::names(&paths.home).is_empty();
+    if !settings.anything_on() && !drive_on && !skills_on && !crate::home::wanted(paths) {
         return Ok(());
     }
     if TcpListener::bind(("127.0.0.1", settings.port)).is_err() {

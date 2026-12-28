@@ -15,6 +15,7 @@ use alwaysbot_core::approval::{self, Held, Said};
 use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::dnd;
 use alwaysbot_core::face::{self, Pose};
+use alwaysbot_core::pictures::in_words;
 use alwaysbot_core::presence::{Activity, Presence, VoiceView, TICKS_PER_SECOND};
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::state::State;
@@ -320,7 +321,7 @@ impl App {
                 self.streaming = false;
                 self.transcript.push(Entry {
                     who: Who::Bot,
-                    text: clean(line).into_owned(),
+                    text: clean(&in_words(line)).into_owned(),
                 });
             }
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),

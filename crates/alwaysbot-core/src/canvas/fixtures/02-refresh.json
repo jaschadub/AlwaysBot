@@ -1,0 +1,28 @@
+{
+  "version": "1.0",
+  "updateDataModel": {
+    "surfaceId": "s_ops",
+    "path": "/slots/hosts",
+    "value": {
+      "kind": "Meters",
+      "items": [
+        {
+          "label": "Desktop",
+          "percent": 39
+        },
+        {
+          "label": "us-west-2",
+          "percent": 24
+        },
+        {
+          "label": "us-east-2",
+          "percent": 51
+        },
+        {
+          "label": "eu-west-1",
+          "percent": 19
+        }
+      ]
+    }
+  }
+}

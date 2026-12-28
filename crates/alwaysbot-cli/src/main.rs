@@ -1,10 +1,12 @@
 //! The `alwaysbot` command line.
 
+mod agents;
 mod ask;
 mod bridge;
 mod brief;
 #[cfg(target_os = "linux")]
 mod browser;
+mod canvas;
 mod character;
 mod chat;
 mod chores;
@@ -27,6 +29,7 @@ mod scaffold;
 mod search;
 mod server;
 mod setup;
+mod skills;
 mod term;
 mod tools;
 mod trust;
@@ -288,6 +291,12 @@ enum Command {
         #[command(subcommand)]
         action: drive::DriveAction,
     },
+    /// Skills in the SKILL.md format: give them to the bot, and say what
+    /// their scripts may reach
+    Skills {
+        #[command(subcommand)]
+        action: skills::SkillsAction,
+    },
     /// Run AlwaysBot's bridge for MCP and drive tools (started by
     /// `alwaysbot symbiont up` when something is turned on)
     Bridge {
@@ -319,6 +328,16 @@ enum Command {
         /// With --clear, do not ask first
         #[arg(long, requires = "clear")]
         yes: bool,
+    },
+    /// Which coding agents the canvas's agents sheet watches
+    Agents {
+        #[command(subcommand)]
+        action: agents::Action,
+    },
+    /// Put sheets on the canvas from a script, and see what is on it
+    Canvas {
+        #[command(subcommand)]
+        action: CanvasAction,
     },
     /// Save memory, settings, reminders, standing answers and characters
     /// in one file (secrets left out unless asked)
@@ -368,6 +387,48 @@ enum Command {
         #[command(subcommand)]
         action: UpdateAction,
     },
+}
+
+#[derive(Subcommand)]
+enum CanvasAction {
+    /// Put a Markdown file on the canvas as a sheet, or apply A2UI
+    /// messages; `-` reads what is piped in
+    Put {
+        file: PathBuf,
+        /// The sheet's title; the file's name by default (Markdown only)
+        #[arg(long)]
+        title: Option<String>,
+        /// The sheet's name, such as s_build, to replace it later; made
+        /// from the title by default (Markdown only)
+        #[arg(long)]
+        name: Option<String>,
+        /// The board to put it on; the open one by default
+        #[arg(long)]
+        board: Option<String>,
+    },
+    /// Put a sheet on the canvas that keeps itself up to date while the
+    /// canvas is open. No model is asked
+    Live {
+        #[command(subcommand)]
+        what: canvas::Live,
+        /// The board to put it on; the open one by default
+        #[arg(long, global = true)]
+        board: Option<String>,
+    },
+    /// Items made by describing them: list them, or pass them on as files
+    Items {
+        #[command(subcommand)]
+        action: canvas::Items,
+        /// The board to put an item on; the open one by default
+        #[arg(long, global = true)]
+        board: Option<String>,
+    },
+    /// Say whether the canvas understands a file, and change nothing
+    Check { file: PathBuf },
+    /// List the sheets, board by board
+    List,
+    /// Open the canvas in the desktop app that is running
+    Open,
 }
 
 #[derive(Subcommand)]
@@ -1347,6 +1408,9 @@ async fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<
                     report.activity
                 );
             }
+            if report.sheets > 0 {
+                println!("  {} sheet(s) on the canvas that mention it", report.sheets);
+            }
             if !dry_run {
                 alwaysbot_core::activity::record(
                     paths,
@@ -1503,6 +1567,10 @@ async fn memory(paths: &Paths, config: &Config, action: MemoryAction) -> Result<
                 bail!("this erases every conversation, fact and summary; add --yes to confirm");
             }
             memory.wipe()?;
+            if let Some(folder) = memory.folder() {
+                alwaysbot_core::canvas::board::wipe_in(folder)
+                    .context("the answers on the canvas could not be erased")?;
+            }
             println!("Memory erased.");
         }
     }
@@ -2115,6 +2183,9 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 for note in home::sync(paths, &dir)? {
                     println!("  {note}");
                 }
+                if skills::sync(paths, &dir)? {
+                    println!("  skills on; `alwaysbot skills list` shows them");
+                }
                 bridge::start_beside_runtime(paths)?;
             }
             runtime::up(&dir, config).await?
@@ -2175,7 +2246,27 @@ async fn run(cli: Cli) -> Result<ExitCode> {
     {
         browser::jail::run(program, profile, *proxy_port)?;
     }
+    #[cfg(target_os = "linux")]
+    if let Command::Skills {
+        action:
+            skills::SkillsAction::Jail {
+                bounds,
+                program,
+                args,
+            },
+    } = &cli.command
+    {
+        skills::jail::run(bounds, program, args)?;
+    }
     let paths = Paths::discover()?;
+    // Runs at every step of a coding agent, so before anything is loaded.
+    if let Command::Agents {
+        action: agents::Action::Heard { tool },
+    } = &cli.command
+    {
+        agents::heard(&paths, *tool);
+        return Ok(ExitCode::SUCCESS);
+    }
     let (config, unknown) = Config::load_reporting(&paths.config())?;
     if !matches!(cli.command, Command::Doctor { .. }) {
         for key in &unknown {
@@ -2336,6 +2427,32 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             clear,
             yes,
         } => trust::activity(&paths, today, all, clear, yes)?,
+        Command::Agents { action } => agents::run(&paths, action)?,
+        Command::Canvas { action } => match action {
+            CanvasAction::Put {
+                file,
+                title,
+                name,
+                board,
+            } => canvas::put(
+                &paths.home,
+                &file,
+                title.as_deref(),
+                name.as_deref(),
+                board.as_deref(),
+            )?,
+            CanvasAction::Live { what, board } => canvas::live(&paths, what, board.as_deref())?,
+            CanvasAction::Items { action, board } => {
+                canvas::items(&paths, action, board.as_deref())?
+            }
+            CanvasAction::Check { file } => canvas::check(&file)?,
+            CanvasAction::List => canvas::list(&paths.home)?,
+            CanvasAction::Open => {
+                if !tell_desktop(&paths, "canvas") {
+                    bail!("the desktop app is not running");
+                }
+            }
+        },
         Command::Backup {
             file,
             activity,
@@ -2374,6 +2491,10 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             mcp::command(&paths, &paths.symbiont(), &reserved, action)?
         }
         Command::Drive { action } => drive::command(&paths, config, action)?,
+        Command::Skills { action } => {
+            let code = skills::command(&paths, config, action).await?;
+            return Ok(ExitCode::from(u8::try_from(code).unwrap_or(1)));
+        }
         Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),

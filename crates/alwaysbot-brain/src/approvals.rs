@@ -26,6 +26,7 @@ pub fn late_answer(error: &str) -> String {
 use alwaysbot_core::approval::Held;
 use alwaysbot_core::config::{BrainConfig, BrainKind, SymbiontConfig};
 use alwaysbot_core::paths::Paths;
+use alwaysbot_core::skills::queue;
 use alwaysbot_core::symbiont_env;
 use async_trait::async_trait;
 use serde_json::{json, Value};
@@ -145,6 +146,28 @@ impl SymbiontGate {
             })
     }
 
+    /// Whether a token for the runtime API is set.
+    pub fn has_token(&self) -> bool {
+        self.token().is_ok()
+    }
+
+    /// Reads `what` from the runtime API, such as "agents".
+    pub async fn read(&self, what: &str) -> Result<Value, String> {
+        let response = self
+            .send(self.client.get(format!("{}/api/v1/{what}", self.base)))
+            .await?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "the runtime API answered {} when asked for {what}",
+                response.status()
+            ));
+        }
+        response
+            .json()
+            .await
+            .map_err(|e| format!("the runtime API sent something unreadable: {e}"))
+    }
+
     async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
         let response = request
             .bearer_auth(self.token()?)
@@ -163,11 +186,50 @@ impl SymbiontGate {
     }
 }
 
-/// Builds the gatekeeper for the configured brain: only a Symbiont brain
-/// has tools, so only it can have calls waiting.
+/// The commands of skills a coding agent wants to run for the bot
+/// ([`alwaysbot_core::skills::queue`]).
+pub struct SkillGate {
+    /// AlwaysBot's folder.
+    home: PathBuf,
+}
+
+#[async_trait]
+impl Gatekeeper for SkillGate {
+    async fn held(&self) -> Result<Vec<Held>, String> {
+        queue::attend(&self.home);
+        Ok(queue::held(&self.home))
+    }
+
+    async fn decide(&self, id: &str, allow: bool) -> Result<(), String> {
+        self.answer(id, Verdict::from_allow(allow)).await
+    }
+
+    async fn answer(&self, id: &str, answer: Verdict) -> Result<(), String> {
+        let said = if answer.allows() {
+            Ok(())
+        } else {
+            Err(answer.reason())
+        };
+        match queue::settle(&self.home, id, said) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(GONE.into()),
+            Err(e) => Err(format!("could not write the answer: {e}")),
+        }
+    }
+}
+
+/// Builds the gatekeeper for the configured brain: Symbiont holds the calls
+/// of its tools, and Claude Code gets the user's skills from AlwaysBot. The
+/// other brains have no tools AlwaysBot could ask about.
 pub fn gatekeeper(config: &BrainConfig) -> Option<Box<dyn Gatekeeper>> {
-    (config.kind == BrainKind::Symbiont)
-        .then(|| Box::new(SymbiontGate::new(&config.symbiont)) as Box<dyn Gatekeeper>)
+    match config.kind {
+        BrainKind::Symbiont => Some(Box::new(SymbiontGate::new(&config.symbiont))),
+        BrainKind::ClaudeCode => {
+            let home = Paths::discover().ok()?.home;
+            Some(Box::new(SkillGate { home }))
+        }
+        _ => None,
+    }
 }
 
 /// Text for one argument value: strings as they are, anything else as JSON.
@@ -219,19 +281,7 @@ pub fn parse_held(entry: &Value) -> Option<Held> {
 #[async_trait]
 impl Gatekeeper for SymbiontGate {
     async fn held(&self) -> Result<Vec<Held>, String> {
-        let response = self
-            .send(self.client.get(format!("{}/api/v1/approvals", self.base)))
-            .await?;
-        if !response.status().is_success() {
-            return Err(format!(
-                "the runtime API answered {} when asked for waiting tool calls",
-                response.status()
-            ));
-        }
-        let list: Value = response
-            .json()
-            .await
-            .map_err(|e| format!("the runtime API sent something unreadable: {e}"))?;
+        let list = self.read("approvals").await?;
         Ok(list
             .as_array()
             .map(|entries| entries.iter().filter_map(parse_held).collect())
@@ -372,6 +422,20 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("ALWAYSBOT_TEST_API_TOKEN_UNSET"), "{error}");
         assert!(error.contains("SYMBIONT_API_TOKEN"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn a_skills_command_is_held_and_answered() {
+        let dir = tempfile::tempdir().unwrap();
+        let gate = SkillGate {
+            home: dir.path().to_path_buf(),
+        };
+        let waiting = queue::put(dir.path(), "a1", "skill_run", "records", "add 5").unwrap();
+        assert_eq!(gate.held().await.unwrap()[0].id, "a1");
+        gate.answer("a1", Verdict::No).await.unwrap();
+        assert!(waiting.answer().unwrap().unwrap_err().contains("said no"));
+        drop(waiting);
+        assert_eq!(gate.decide("a1", true).await.unwrap_err(), GONE);
     }
 
     #[test]

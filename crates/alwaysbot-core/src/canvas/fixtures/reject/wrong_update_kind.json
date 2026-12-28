@@ -1,0 +1,14 @@
+{
+  "case": "state",
+  "payload": {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "s_ops",
+      "path": "/slots/hosts",
+      "value": {
+        "kind": "Text",
+        "text": "hidden"
+      }
+    }
+  }
+}

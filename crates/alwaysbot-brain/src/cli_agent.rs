@@ -23,6 +23,12 @@
 //! (`claude agents --json` lists it) AlwaysBot answers on a copy
 //! (`--fork-session`) that is not saved, and the kept conversation is left
 //! alone.
+//!
+//! Claude Code stays after its answer while something it put in the
+//! background runs, and then says how it went. In the desktop app, which
+//! can tell the user later, the answer counts as done at once and the run
+//! goes on by itself as a job (`alwaysbot_core::jobs`); elsewhere the reply
+//! lasts until it is over.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -31,15 +37,17 @@ use std::time::Duration;
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::agent_session::{self, KeptSession};
 use alwaysbot_core::config::{CliAgentConfig, SESSION_FOLDER};
+use alwaysbot_core::jobs;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
+use tokio::process::{Child, ChildStdout, Command};
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_stream::{self, Piece, StreamReader};
 use crate::{Brain, BrainError, BrainRequest};
+use alwaysbot_core::skills;
 use alwaysbot_core::timing;
 
 pub struct CliAgentBrain {
@@ -56,6 +64,9 @@ pub struct CliAgentBrain {
     /// Where the kept conversation's id is saved, while Claude Code keeps
     /// one (`keep_session`); `None` runs every message fresh.
     session: Option<Paths>,
+    /// Whose skills it gets, and how long a command of one may wait for the
+    /// user's yes; only for Claude Code.
+    skills: Option<(Paths, Duration)>,
 }
 
 /// The option that makes every run a fresh one, dropped while a
@@ -88,7 +99,43 @@ impl CliAgentBrain {
             timeout,
             activity: None,
             session: None,
+            skills: None,
         }
+    }
+
+    /// Gives the agent the skills in `paths`' folder, through an MCP server
+    /// of AlwaysBot's. Only for Claude Code, whose options it uses. A
+    /// command may wait `ask` for the user's yes on top of the reply.
+    pub fn with_skills(mut self, paths: Option<Paths>, ask: Duration) -> Self {
+        self.skills = paths.map(|paths| (paths, ask));
+        self
+    }
+
+    /// The options that bring the skills along in a conversation, when
+    /// there are any. The tools ask the user by themselves, so Claude Code
+    /// may use them without its own question, which nobody could answer.
+    fn skill_options(&self, request: &BrainRequest) -> Vec<String> {
+        let Some((paths, _)) = self.skills.as_ref().filter(|_| request.self_report) else {
+            return Vec::new();
+        };
+        if skills::names(&paths.home).is_empty() {
+            return Vec::new();
+        }
+        let Some(program) = alwaysbot_core::program::command_line() else {
+            timing::mark("no skills: the alwaysbot program was not found");
+            return Vec::new();
+        };
+        let servers = serde_json::json!({"mcpServers": {skills::SERVER: {
+            "type": "stdio",
+            "command": program,
+            "args": ["skills", "serve"],
+            "env": {"ALWAYSBOT_HOME": paths.home},
+        }}});
+        // With `=`, since both options would take the words after them too.
+        vec![
+            format!("--mcp-config={servers}"),
+            format!("--allowedTools=mcp__{}", skills::SERVER),
+        ]
     }
 
     /// Keeps one conversation, its id saved in `paths`' folder, instead of
@@ -109,6 +156,10 @@ impl CliAgentBrain {
     /// refused by the agent's settings. Only the tool's name is kept.
     fn record_tool(&self, tool: &str, refused: bool) {
         let Some(paths) = &self.activity else { return };
+        // AlwaysBot's own tools log what they ran.
+        if tool.starts_with(&format!("mcp__{}__", skills::SERVER)) {
+            return;
+        }
         let what = if refused {
             format!("{} was not allowed to use {tool}", self.name)
         } else {
@@ -148,7 +199,9 @@ impl CliAgentBrain {
     /// The arguments for a fresh run, with the history folded into the
     /// prompt.
     fn arguments(&self, request: &BrainRequest) -> Filled {
-        fill(self.command_with_model(), request, request.folded_prompt())
+        let mut command = self.command_with_model();
+        command.extend(self.skill_options(request));
+        fill(command, request, request.folded_prompt())
     }
 
     /// The arguments for a message to a kept conversation. A conversation
@@ -186,6 +239,7 @@ impl CliAgentBrain {
             }
         };
         command.extend(options);
+        command.extend(self.skill_options(request));
         if extras {
             command.extend(["--system-prompt-snapshot".to_string(), "off".to_string()]);
         }
@@ -213,6 +267,8 @@ impl CliAgentBrain {
         }
         let mut plan = match agent_session::load(paths, &folder) {
             None => Plan::Start(uuid::Uuid::new_v4().to_string()),
+            // Its last answer still has a job running in it.
+            Some(kept) if self.works_on() => Plan::Aside(kept.id),
             Some(kept) if self.open_elsewhere(&kept.id).await => {
                 timing::mark("the kept conversation is open elsewhere; answering on a copy");
                 Plan::Aside(kept.id)
@@ -277,6 +333,22 @@ impl CliAgentBrain {
         }
     }
 
+    /// AlwaysBot's folder, where a job is written down, when this program
+    /// can tell the user later how it went.
+    fn reports_to(&self) -> Option<&Path> {
+        let paths = self.activity.as_ref().filter(|_| jobs::reports_here())?;
+        Some(&paths.home)
+    }
+
+    /// Whether an earlier run still has a job going.
+    fn works_on(&self) -> bool {
+        self.reports_to().is_some_and(|home| {
+            jobs::running(home)
+                .iter()
+                .any(|job| job.kind == jobs::Kind::Agent)
+        })
+    }
+
     async fn run(&self, filled: Filled, sink: &UnboundedSender<String>) -> Result<String, Failure> {
         let inline = filled
             .system_file
@@ -288,6 +360,25 @@ impl CliAgentBrain {
                 self.run_once(inline, sink).await
             }
             (done, _) => done,
+        }
+    }
+
+    /// Writes down what still runs after the answer. `None` when nobody
+    /// could be told how it ends, so the reply waits for it.
+    fn keep_as_job(&self, tasks: &[String]) -> Option<AgentJob> {
+        let home = self.reports_to()?;
+        let owner = jobs::this_program();
+        let what = tasks.join(", ");
+        match jobs::start(home, jobs::Kind::Agent, &self.name, &what, &owner) {
+            Ok(job) => Some(AgentJob {
+                home: home.to_path_buf(),
+                id: job.id,
+                ended: false,
+            }),
+            Err(e) => {
+                timing::mark(&format!("no job: {e}"));
+                None
+            }
         }
     }
 
@@ -344,6 +435,11 @@ impl CliAgentBrain {
             // Not one of the user's own sessions: it must not call the bot
             // it answers for.
             .env(alwaysbot_core::agent_calls::OWN, "1")
+            .envs(self.reports_to().map(|_| {
+                // Its own limit on jobs that go on after the answer is
+                // shorter than ours.
+                (JOB_LIMIT, jobs::LONGEST.as_millis().to_string())
+            }))
             .stdin(if filled.stdin.is_some() {
                 Stdio::piped()
             } else {
@@ -382,8 +478,9 @@ impl CliAgentBrain {
         let mut finish = None;
         let mut refused: Vec<String> = Vec::new();
         let mut full = String::new();
+        let mut follow = None;
         let mut lines = BufReader::new(stdout).lines();
-        while let Some(line) = lines
+        'output: while let Some(line) = lines
             .next_line()
             .await
             .map_err(|e| BrainError::failed(&self.name, e))?
@@ -426,7 +523,14 @@ impl CliAgentBrain {
                                 self.record_tool(tool, true);
                             }
                         }
+                        let failed = done.error.is_some();
                         finish = Some(done);
+                        if !failed && !reader.background.is_empty() {
+                            follow = self.keep_as_job(&reader.background);
+                            if follow.is_some() {
+                                break 'output;
+                            }
+                        }
                     }
                 }
             }
@@ -451,6 +555,15 @@ impl CliAgentBrain {
             }
         }
 
+        if let Some(job) = follow {
+            timing::mark(&format!("{program} goes on with a job"));
+            tokio::spawn(job.finish(child, lines, reader, system_file));
+            if full.trim().is_empty() {
+                full.push_str("I'm on it.");
+                let _ = sink.send(full.clone());
+            }
+            return Ok(full.trim_end().to_string());
+        }
         let status = child
             .wait()
             .await
@@ -504,12 +617,77 @@ impl Brain for CliAgentBrain {
                 .await
                 .map_err(|failure| failure.into_error(&self.name))
         };
-        tokio::time::timeout(self.timeout, turn)
+        let ask = match &self.skills {
+            Some((paths, ask)) if !skills::names(&paths.home).is_empty() => *ask,
+            _ => Duration::ZERO,
+        };
+        let limit = self.timeout + ask;
+        tokio::time::timeout(limit, turn)
             .await
             .map_err(|_| BrainError::Timeout {
                 brain: self.name.clone(),
-                seconds: self.timeout.as_secs(),
+                seconds: limit.as_secs(),
             })?
+    }
+}
+
+/// How long Claude Code itself waits for its background work, in
+/// milliseconds.
+const JOB_LIMIT: &str = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
+
+/// A run that goes on after its answer. Dropped before it ended, as when
+/// the app closes, it counts as cut off.
+struct AgentJob {
+    home: PathBuf,
+    id: String,
+    ended: bool,
+}
+
+impl AgentJob {
+    /// Waits for the run to be over and keeps what the agent said last.
+    async fn finish(
+        mut self,
+        mut child: Child,
+        mut lines: Lines<BufReader<ChildStdout>>,
+        mut reader: StreamReader,
+        _system_file: Option<PrivateFile>,
+    ) {
+        let mut last: Option<agent_stream::Finish> = None;
+        let work = async {
+            while let Ok(Some(line)) = lines.next_line().await {
+                for piece in reader.read(&line) {
+                    if let Piece::Done(done) = piece {
+                        last = Some(done);
+                    }
+                }
+            }
+            child.wait().await.is_ok_and(|status| status.success())
+        };
+        let went_well = tokio::time::timeout(jobs::LONGEST, work).await;
+        let (ok, said) = match (went_well, last) {
+            (Err(_), _) => (false, "It took too long and was stopped.".to_string()),
+            (Ok(_), Some(done)) => match (done.result, done.error) {
+                (_, Some(error)) => (false, error),
+                (said, None) => (true, said.unwrap_or_default()),
+            },
+            (Ok(true), None) => (true, String::new()),
+            (Ok(false), None) => (false, "The coding agent stopped.".to_string()),
+        };
+        self.ended = true;
+        jobs::end(&self.home, &self.id, ok, &said);
+    }
+}
+
+impl Drop for AgentJob {
+    fn drop(&mut self) {
+        if !self.ended {
+            jobs::end(
+                &self.home,
+                &self.id,
+                false,
+                "It was cut off when I was closed.",
+            );
+        }
     }
 }
 
@@ -902,6 +1080,54 @@ mod tests {
         assert_eq!(reply, "[happy] It is sunny.");
         assert_eq!(rx.recv().await.unwrap(), "[happy] It is ");
         assert_eq!(rx.recv().await.unwrap(), "sunny.");
+    }
+
+    #[tokio::test]
+    async fn a_job_goes_on_after_the_answer_and_is_reported() {
+        jobs::set_reports_here(true);
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let answer = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"b1","description":"Fetch the prices"}]}
+{"type":"result","subtype":"success","is_error":false,"result":"[happy] I started it."}"#;
+        let report = r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}
+{"type":"result","subtype":"success","is_error":false,"result":"[happy] All 757 are priced."}"#;
+        let mut agent = brain(&[
+            program(),
+            "later",
+            answer,
+            report,
+            "{prompt}",
+            "--output-format",
+            "stream-json",
+        ])
+        .with_activity(Some(Paths { home: home.clone() }));
+        agent.folder = Some(dir.path().to_path_buf());
+        let (tx, _rx) = unbounded_channel();
+        let reply = agent.reply(&request(), &tx).await.unwrap();
+        assert_eq!(reply, "[happy] I started it.");
+        let running = jobs::running(&home);
+        assert_eq!(running[0].what, "Fetch the prices");
+        assert!(agent.works_on());
+        // The brain can go, as when the user picks another one.
+        drop(agent);
+        std::fs::write(dir.path().join("go"), "").unwrap();
+        for _ in 0..200 {
+            if !jobs::untold(&home).is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let ended = jobs::untold(&home);
+        assert!(ended[0].ok);
+        assert_eq!(ended[0].said, "[happy] All 757 are priced.");
+
+        let lost = jobs::start(&home, jobs::Kind::Agent, "a", "b", &jobs::this_program()).unwrap();
+        drop(AgentJob {
+            home: home.clone(),
+            id: lost.id.clone(),
+            ended: false,
+        });
+        assert!(!jobs::get(&home, &lost.id).unwrap().ok);
     }
 
     #[test]

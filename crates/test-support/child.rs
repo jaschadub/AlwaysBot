@@ -10,6 +10,15 @@ fn main() {
         ),
         "claude" => claude(args.collect()),
         "print" => print!("{}", args.next().unwrap()),
+        // Two parts of output, the second once the file `go` is there.
+        "later" => {
+            println!("{}", args.next().unwrap());
+            io::stdout().flush().unwrap();
+            while !Path::new("go").exists() {
+                thread::sleep(Duration::from_millis(20));
+            }
+            println!("{}", args.next().unwrap());
+        }
         "copy" => {
             let mut file = std::fs::File::create(args.next().unwrap()).unwrap();
             io::copy(&mut io::stdin(), &mut file).unwrap();

@@ -1,0 +1,35 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "canvas",
+  "description": "What the canvas may do",
+  "windows": [
+    "canvas"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "allow-canvas-now",
+    "allow-canvas-offers",
+    "allow-character",
+    "allow-canvas-do",
+    "allow-canvas-say",
+    "allow-canvas-to-chat",
+    "allow-canvas-text",
+    "allow-canvas-save",
+    "allow-canvas-page",
+    "allow-cancel",
+    "allow-refresh",
+    "allow-copy-text",
+    "allow-sheet-open-link",
+    "allow-open-note-link",
+    "allow-current-look",
+    "allow-canvas-close",
+    "allow-canvas-pin",
+    "allow-canvas-resize",
+    "allow-canvas-shape",
+    "allow-canvas-export",
+    "allow-picture",
+    "allow-open-picture",
+    "allow-sheet-pin-kind"
+  ]
+}

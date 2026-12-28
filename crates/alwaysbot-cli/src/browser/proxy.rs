@@ -2,6 +2,9 @@
 //! up every name itself and connects to public addresses only, so no page,
 //! redirect or script reaches this computer or the home network. It lives
 //! as long as one page.
+//!
+//! A skill's script (`skills/run.rs`) gets the same proxy, held to `https://`
+//! on the web sites the user allowed for it.
 
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,6 +19,8 @@ use tokio::task::JoinHandle;
 
 /// All of one page, both ways, its scripts included.
 const MAX_BYTES: u64 = 40 * 1024 * 1024;
+/// All of one command of a skill.
+const MAX_SKILL_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_HEAD: usize = 64 * 1024;
 const MAX_CONNECTIONS: usize = 128;
 /// The first byte of every `https://` connection.
@@ -35,10 +40,23 @@ impl Drop for Proxy {
 
 impl Proxy {
     pub async fn start(allow: fn(IpAddr) -> bool) -> std::io::Result<Self> {
+        Self::with(allow, None, MAX_BYTES).await
+    }
+
+    /// Only for tunnels to port 443 of `sites`, by their exact names.
+    pub async fn for_sites(sites: Vec<String>) -> std::io::Result<Self> {
+        Self::with(links::is_public, Some(sites.into()), MAX_SKILL_BYTES).await
+    }
+
+    async fn with(
+        allow: fn(IpAddr) -> bool,
+        sites: Option<Arc<[String]>>,
+        most: u64,
+    ) -> std::io::Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
         let port = listener.local_addr()?.port();
         let task = tokio::spawn(async move {
-            let left = Arc::new(AtomicU64::new(MAX_BYTES));
+            let left = Arc::new(AtomicU64::new(most));
             let room = Arc::new(Semaphore::new(MAX_CONNECTIONS));
             let mut connections = tokio::task::JoinSet::new();
             loop {
@@ -49,10 +67,10 @@ impl Proxy {
                 let Ok((stream, _)) = listener.accept().await else {
                     continue;
                 };
-                let left = left.clone();
+                let (left, sites) = (left.clone(), sites.clone());
                 connections.spawn(async move {
                     let _permit = permit;
-                    let _ = serve(stream, allow, &left).await;
+                    let _ = serve(stream, allow, sites.as_deref(), &left).await;
                 });
             }
         });
@@ -67,6 +85,20 @@ enum Wanted {
     Tunnel(url::Url),
     /// One plain `http://` request, as it goes on to the site.
     Plain(url::Url, String),
+}
+
+/// Whether `wanted` stays within `sites`, when there is such a list.
+fn within(wanted: &Wanted, sites: Option<&[String]>) -> bool {
+    let Some(sites) = sites else { return true };
+    match wanted {
+        Wanted::Tunnel(url) => {
+            url.port_or_known_default() == Some(443)
+                && url
+                    .host_str()
+                    .is_some_and(|host| sites.iter().any(|site| site == host))
+        }
+        Wanted::Plain(..) => false,
+    }
 }
 
 /// Reads the head of a request to the proxy. The address goes through the
@@ -112,6 +144,7 @@ fn wanted(head: &str) -> Option<Wanted> {
 async fn serve(
     mut browser: TcpStream,
     allow: fn(IpAddr) -> bool,
+    sites: Option<&[String]>,
     left: &AtomicU64,
 ) -> std::io::Result<()> {
     let mut head = Vec::new();
@@ -133,7 +166,7 @@ async fn serve(
     // plain request gets none, or the page would take the refusal for the
     // site's own words.
     let tunnel = head.starts_with(b"CONNECT ");
-    let request = wanted(&String::from_utf8_lossy(&head));
+    let request = wanted(&String::from_utf8_lossy(&head)).filter(|wanted| within(wanted, sites));
     let site = match &request {
         Some(Wanted::Tunnel(url) | Wanted::Plain(url, _)) => connect(url, allow).await,
         None => None,
@@ -251,6 +284,27 @@ mod tests {
             "",
         ] {
             assert_eq!(wanted(refused), None, "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_skill_reaches_only_its_own_sites() {
+        let sites = ["api.example.com".to_string()];
+        let ok = |head: &str| {
+            within(
+                &wanted(&format!("{head} HTTP/1.1\r\n\r\n")).unwrap(),
+                Some(&sites),
+            )
+        };
+        assert!(ok("CONNECT api.example.com:443"));
+        assert!(ok("CONNECT API.example.com:443"));
+        for refused in [
+            "CONNECT api.example.com:22",
+            "CONNECT example.com:443",
+            "CONNECT api.example.com.evil.example:443",
+            "GET http://api.example.com/",
+        ] {
+            assert!(!ok(refused), "{refused}");
         }
     }
 

@@ -39,7 +39,7 @@ pub struct HeadStart<'a> {
 
 impl<'a> HeadStart<'a> {
     /// Starts on `sent`, what the user said so far as the brain gets it;
-    /// `said` is their words alone. `None` when this brain does not start
+    /// `said` is their words alone; `canvas` is whether it is open. `None` when this brain does not start
     /// early, or the words get their answer without a brain.
     pub fn begin(
         brain: &'a dyn Brain,
@@ -47,11 +47,12 @@ impl<'a> HeadStart<'a> {
         config: &Config,
         sent: &str,
         said: &str,
+        canvas: bool,
     ) -> Option<Self> {
         if !brain.can_start_early() || answered_here(said, config) {
             return None;
         }
-        let request = request_for(memory, config, sent, said).ok()?;
+        let request = request_for(memory, config, sent, said, canvas).ok()?;
         let (sink, chunks) = unbounded_channel();
         let asked = request.clone();
         Some(Self {
@@ -124,6 +125,8 @@ pub struct Heard<'t> {
     pub language: Option<String>,
     /// What came before, when this goes on after an unfinished part.
     pub before: Option<&'t str>,
+    /// The canvas is open, which the brain is told with the message.
+    pub canvas: bool,
 }
 
 /// Follows a recording and keeps the head start that fits it.
@@ -151,7 +154,7 @@ impl<'a> Early<'a> {
         }
         let mut made_ready = false;
         if !std::mem::replace(&mut self.ready, true) {
-            let work = request_for(memory, &config(), "", "")
+            let work = request_for(memory, &config(), "", "", heard.canvas)
                 .ok()
                 .and_then(|request| brain.get_ready(&request));
             if let Some(work) = work {
@@ -175,7 +178,7 @@ impl<'a> Early<'a> {
                 let config = config();
                 let language = heard.language.as_deref();
                 let sent = languages::for_brain(said.clone(), language, &config.voice);
-                self.start = HeadStart::begin(brain, memory, &config, &sent, &said);
+                self.start = HeadStart::begin(brain, memory, &config, &sent, &said, heard.canvas);
             }
         }
         made_ready
@@ -403,6 +406,45 @@ mod tests {
             assert_eq!(said, "Early. And whole.");
         }
         assert_eq!(memory.recent_turns(9).unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn it_fits_the_request_sent_with_the_canvas_open() {
+        use crate::converse::{take_turn_full, Extras};
+        let (brain, memory) = (model(), Memory::in_memory().unwrap());
+        let text = "Why is the sky blue?";
+        let mut early = Early::default();
+        let heard = Heard {
+            canvas: true,
+            ..paused(text)
+        };
+        early.hear(&brain, &memory, Config::default, heard);
+        a_moment(&mut early).await;
+        let extras = Extras {
+            canvas: true,
+            ..Extras::default()
+        };
+        let (config, start) = (Config::default(), early.take());
+        let whole = WithHeadStart::new(&brain, start);
+        let turn = take_turn_full(
+            &whole,
+            &memory,
+            &config,
+            "s",
+            text,
+            text,
+            None,
+            extras,
+            |_| {},
+        );
+        turn.await.unwrap();
+        let started = brain.started.lock().unwrap()[0].clone();
+        assert!(started.user.contains("canvas"), "{}", started.user);
+        // A minute that ends right in between makes it ask again.
+        let now = Local::now().format("%H:%M").to_string();
+        if started.user.contains(&now) {
+            assert_eq!(brain.asked.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test]

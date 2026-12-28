@@ -1,0 +1,17 @@
+{
+  "version": "1.0",
+  "updateComponents": {
+    "surfaceId": "s_ops",
+    "components": [
+      {
+        "id": "top",
+        "component": "Columns",
+        "columns": 2,
+        "children": [
+          "summary",
+          "total"
+        ]
+      }
+    ]
+  }
+}

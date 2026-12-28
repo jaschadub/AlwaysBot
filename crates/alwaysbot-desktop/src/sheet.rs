@@ -207,7 +207,7 @@ fn show(app: &AppHandle) {
 /// left when there is no room on the right.
 /// The sheet grows downwards from its top left corner, so it is placed as
 /// if it had the largest height it may take.
-fn beside_the_bot(app: &AppHandle, width: f64, height: f64) -> Option<PhysicalPosition<i32>> {
+pub fn beside_the_bot(app: &AppHandle, width: f64, height: f64) -> Option<PhysicalPosition<i32>> {
     let bot = ["pet", "main"]
         .iter()
         .filter_map(|label| app.get_webview_window(label))
@@ -237,10 +237,14 @@ pub fn sheet_now(sheet: State<'_, Sheet>) -> Doc {
     sheet.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// Opens the last sheet again, from the chat.
+/// Opens the last sheet again, from the chat: the canvas when it is there.
 // Async, as it may build the window: see `trust::open_trust`.
 #[tauri::command]
-pub async fn show_sheet(app: AppHandle) {
+pub async fn show_sheet(app: AppHandle, canvas: Option<bool>) {
+    if canvas == Some(true) {
+        crate::canvas::open(&app);
+        return;
+    }
     let now = doc(&app).clone();
     if now.number > 0 {
         show(&app);
@@ -363,6 +367,12 @@ pub fn sheet_save(app: AppHandle) -> Result<String, String> {
         let doc = doc(&app);
         (doc.title.clone(), doc.text.clone())
     };
+    save_note(&title, &text)
+}
+
+/// Writes a sheet as a note in the first notes folder AlwaysBot may write
+/// to. Returns where it went.
+pub fn save_note(title: &str, text: &str) -> Result<String, String> {
     if text.trim().is_empty() {
         return Err("The sheet is empty.".to_string());
     }
@@ -379,7 +389,7 @@ pub fn sheet_save(app: AppHandle) -> Result<String, String> {
                 .to_string()
         })?;
     let today = chrono::Local::now().date_naive();
-    let path = alwaysbot_core::notes::write_sheet(vault, &title, &text, today)
+    let path = alwaysbot_core::notes::write_sheet(vault, title, text, today)
         .map_err(|e| format!("Could not save the note: {e}"))?;
     Ok(path.display().to_string())
 }
@@ -446,7 +456,7 @@ pub(crate) const APPIMAGE_ONLY: &[&str] = &[
 /// or `open` on a Mac), which starts the default browser or program; as
 /// one argument, never through a shell. Nothing is ever shown in one of
 /// AlwaysBot's own windows.
-fn hand_to_opener(target: &str) -> std::io::Result<()> {
+pub(crate) fn hand_to_opener(target: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {

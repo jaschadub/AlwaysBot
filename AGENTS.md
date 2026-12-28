@@ -122,6 +122,11 @@ Check current model listings before changing the default; they move fast.
   as thin adapters. New behavior comes with unit tests.
 - Never pass user or model text through a shell. Spawn programs with
   explicit arguments.
+- A skill's script runs only through `alwaysbot-cli/src/skills/run.rs`, in
+  its sandbox. Whether a command asks is decided in code
+  (`Command::asks`), never by the model.
+- Nothing may promise to come back later unless a reminder or a job
+  (`alwaysbot-core/src/jobs.rs`) does; every job that ends is told once.
 - A request that Symbiont refused must never be retried on another brain.
 - User-facing text is plain and short. Error messages say what to do next.
 - Replies from brains use tags: `[mood]`, `[remember: fact]`, `[forget: words]`,
@@ -730,6 +735,28 @@ Check current model listings before changing the default; they move fast.
   has stopped (the face's `talking`, which with a voice is true exactly
   while it plays), then lingers briefly; a reply that was only shown stays
   for a reading time by length (`pet.js`, `fadeBubble`).
+- The canvas (`docs/canvas.md`): everything it decides is in
+  `alwaysbot-core/src/canvas/` (pure, tested): `surface.rs` the closed
+  format, `compose.rs` Markdown to parts, `ask.rs` what the user's words
+  mean, `look.rs` looks and trying them, `layout.rs` places, `board.rs` the
+  sheets and their file, `facts.rs` sheets about this computer. The
+  desktop's `canvas.rs` holds the window and `ui/canvas*.js` only draws. A
+  new kind of part needs its `Slot` in `surface.rs`, a builder in
+  `canvas-parts.js`, and its way back to Markdown in `compose.rs`.
+  Live sheets from outside: `feeds.rs` in core decides what an answer looks
+  like, `alwaysbot-brain/src/feeds.rs` fetches it (no model; MCP tools only
+  when enabled, read-only and not refused), the desktop keeps the timer.
+  `logs.rs` turns the journal, log files and records into events;
+  `agents.rs` lists Claude Code's sessions (`claude agents --json`) and
+  Symbiont's agents (runtime API), and Codex and Antigravity sessions from
+  their hooks (`agent_hooks.rs`, `alwaysbot agents watch`; the hook must
+  print nothing that decides anything and always succeed), watched only. Tool answers, logs and
+  agents never go to a brain, and contents are never saved.
+  `Topic::may_be_asked_about` keeps calendar, reminders, watches and the
+  activity log away from brains: a new topic must decide it. The window
+  has no bot of its own: the pet or the face says the replies, and the page
+  shows one only while both are hidden. It is sized like the Info Sheet
+  (`crate::fix_size`), so tiling desktops float it.
 - Signature moves: a pack's optional `moves.toml` holds its moves and
   traits (`alwaysbot-core/src/moves.rs`; kept out of `character.toml`, which
   stays format 1, so released versions that read only the manifest and its

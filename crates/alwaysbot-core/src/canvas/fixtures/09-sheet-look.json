@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "intent": "preview",
+  "scope": "sheet",
+  "baseRevision": 12,
+  "changes": {
+    "style": "paper",
+    "fontScale": 130,
+    "chartPalette": "colorblind",
+    "contrast": "high"
+  }
+}

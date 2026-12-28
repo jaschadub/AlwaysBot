@@ -58,6 +58,8 @@ pub enum Command {
     Watches(Option<String>),
     /// Ask about a part of the screen. Desktop only.
     Screen,
+    /// Open the canvas, where answers stay as sheets. Desktop only.
+    Canvas,
     /// Open the settings window. Desktop only.
     Settings,
     /// Say what answers, or switch the brain or its model; see
@@ -104,7 +106,7 @@ pub struct CommandInfo {
 /// Every chat command, in the order `/help` and the suggestion list show
 /// them. `parse`, `/help` and the chats' completion all read this list, so
 /// a new command only needs adding here (and a `Command` for it).
-pub const COMMANDS: [CommandInfo; 27] = [
+pub const COMMANDS: [CommandInfo; 28] = [
     CommandInfo {
         name: "/clear",
         aliases: &["/reset", "/new"],
@@ -212,6 +214,12 @@ pub const COMMANDS: [CommandInfo; 27] = [
         aliases: &["/screenshot"],
         takes: "",
         what: "asks about a part of your screen you pick; I ask before I look",
+    },
+    CommandInfo {
+        name: "/canvas",
+        aliases: &["/sheets"],
+        takes: "",
+        what: "opens the canvas, where answers stay as sheets you can work with",
     },
     CommandInfo {
         name: "/move",
@@ -353,6 +361,7 @@ pub fn parse(text: &str) -> Option<Command> {
         Some("/reminders") => Command::Reminders(None),
         Some("/watches") => Command::Watches(None),
         Some("/screen") => Command::Screen,
+        Some("/canvas") => Command::Canvas,
         Some("/settings") => Command::Settings,
         Some("/brain") => Command::Brain(None),
         Some("/doctor") => Command::Doctor,
@@ -601,6 +610,9 @@ pub fn reply(command: &Command, count: usize) -> String {
             .to_string(),
         Command::Screen => "[neutral] Screen questions work in the desktop app, where you \
              pick the part of the screen."
+            .to_string(),
+        Command::Canvas => "[neutral] The canvas is a window of the desktop app. Here, \
+             `alwaysbot canvas list` shows what is on it."
             .to_string(),
         Command::Settings => "[neutral] The settings window is part of the desktop app. Here \
              they are in config.toml in AlwaysBot's folder, and `alwaysbot doctor` checks them."
@@ -856,7 +868,7 @@ mod tests {
         assert_eq!(names("/").len(), COMMANDS.len());
         assert_eq!(
             names("/c"),
-            ["/clear", "/copy", "/character", "/help"],
+            ["/clear", "/copy", "/canvas", "/character", "/help"],
             "/commands is /help's alias"
         );
         assert_eq!(
@@ -901,6 +913,7 @@ mod tests {
         assert_eq!(parse("/brief"), Some(Command::Brief));
         assert_eq!(parse("/screen"), Some(Command::Screen));
         assert_eq!(parse("/settings"), Some(Command::Settings));
+        assert_eq!(parse("/canvas"), Some(Command::Canvas));
         assert_eq!(parse("/character"), Some(Command::Character(None)));
         assert_eq!(
             parse("/char Professor Hoot"),

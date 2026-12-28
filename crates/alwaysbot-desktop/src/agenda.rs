@@ -23,43 +23,48 @@ pub fn wanted(text: &str) -> Option<Ask> {
     agenda::understand(text)
 }
 
-/// Reads today's and tomorrow's events and answers `ask`. Each source
-/// read goes in the activity log.
+/// Reads today's and tomorrow's events. Each source read goes in the
+/// activity log.
+pub async fn read(paths: &Paths, config: &Config) -> Result<Days, String> {
+    let mut called = Vec::new();
+    let read = calendar_days(
+        config,
+        &Live::new(&paths.home),
+        Local::now().date_naive(),
+        &mut called,
+    )
+    .await;
+    for source in &called {
+        let entry = if source.tool.is_empty() {
+            Entry::new(
+                Kind::Brief,
+                format!("read your calendar from {}", source.how),
+            )
+        } else {
+            Entry::new(
+                Kind::Brief,
+                format!(
+                    "read your calendar through a program on this computer ({})",
+                    source.how
+                ),
+            )
+            .target(source.tool.clone())
+        };
+        activity::record(
+            paths,
+            entry.allowed_by(AllowedBy::YouAsked).reach(source.reach),
+        );
+    }
+    read
+}
+
+/// Reads the calendar and answers `ask`.
 pub fn start(paths: &Paths, config: &Config, ask: Ask) -> Answering<'static> {
     let paths = paths.clone();
     let config = config.with_live_changes(&paths.config()).into_owned();
     Box::pin(async move {
         let now = Local::now();
-        let mut called = Vec::new();
-        let read = calendar_days(
-            &config,
-            &Live::new(&paths.home),
-            now.date_naive(),
-            &mut called,
-        )
-        .await;
-        for source in &called {
-            let entry = if source.tool.is_empty() {
-                Entry::new(
-                    Kind::Brief,
-                    format!("read your calendar from {}", source.how),
-                )
-            } else {
-                Entry::new(
-                    Kind::Brief,
-                    format!(
-                        "read your calendar through a program on this computer ({})",
-                        source.how
-                    ),
-                )
-                .target(source.tool.clone())
-            };
-            activity::record(
-                &paths,
-                entry.allowed_by(AllowedBy::YouAsked).reach(source.reach),
-            );
-        }
-        match read {
+        match read(&paths, &config).await {
             Ok(Days::Known { today, tomorrow }) => {
                 agenda::answer(ask, &today, &tomorrow, now.time(), &|t| {
                     alwaysbot_core::hours::time(&t)

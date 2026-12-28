@@ -18,11 +18,13 @@ use crate::{imap, mcp};
 use alwaysbot_core::brief::{
     self, BriefConfig, CalendarFrom, Called, Event, Found, Gathered, Got, Mail, MailFrom, Weather,
 };
+use alwaysbot_core::canvas::panel::clock::Tz;
 use alwaysbot_core::config::Config;
 use alwaysbot_core::paths::{expand_home, tilde, Paths};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::reminders::Reminders;
-use alwaysbot_core::{ics, keys, maildir, town};
+use alwaysbot_core::town::{self, Town};
+use alwaysbot_core::{ics, keys, maildir};
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde_json::Value;
@@ -489,6 +491,11 @@ fn worth_retrying(error: &reqwest::Error) -> bool {
     !error.is_timeout() && (error.is_connect() || error.is_request())
 }
 
+/// Open-Meteo counts requests by network address, so others behind the
+/// same one can use them up.
+pub(crate) const OPEN_METEO_BUSY: &str =
+    "Open-Meteo has had too many requests from this network and asks to wait";
+
 /// Pauses before the second and third try.
 const WEATHER_RETRIES: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(5)];
 
@@ -512,6 +519,9 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
             }
         }
     };
+    if response.status().as_u16() == 429 {
+        return Err(OPEN_METEO_BUSY.to_string());
+    }
     if !response.status().is_success() {
         return Err(format!("Open-Meteo answered {}", response.status()));
     }
@@ -524,40 +534,61 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
 /// The place's coordinates (looked up by name unless given), then the
 /// forecast for today.
 pub(crate) async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(WEATHER_SECONDS))
-        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let (latitude, longitude, name) = match brief::coordinates(place) {
-        Some((lat, lon)) => (lat, lon, place.trim().to_string()),
-        None => find_town(live, &client, place).await?,
-    };
-    let url = url::Url::parse_with_params(
-        &live.forecast_url,
-        [
-            ("latitude", latitude.to_string().as_str()),
-            ("longitude", longitude.to_string().as_str()),
-            ("current", "temperature_2m,weather_code"),
-            (
-                "daily",
-                "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-            ),
-            ("timezone", "auto"),
-            ("forecast_days", "1"),
-        ],
-    )
-    .map_err(|e| e.to_string())?;
-    let answer = get_json(&client, url).await?;
+    let wanted = [
+        ("current", "temperature_2m,weather_code"),
+        (
+            "daily",
+            "weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+        ),
+        ("forecast_days", "1"),
+    ];
+    let (answer, name) = forecast(live, place, &wanted).await?;
     brief::parse_weather(&answer, &name)
 }
 
-/// The coordinates and the full name of the town that `place` means.
-async fn find_town(
+/// Open-Meteo's answer to what is `wanted` of it, by its own names, at
+/// `place`, and the place's name.
+pub(crate) async fn forecast(
     live: &Live,
-    client: &reqwest::Client,
     place: &str,
-) -> Result<(f64, f64, String), String> {
+    wanted: &[(&str, &str)],
+) -> Result<(Value, String), String> {
+    let client = weather_client()?;
+    let (latitude, longitude, name) = match brief::coordinates(place) {
+        Some((lat, lon)) => (lat, lon, place.trim().to_string()),
+        None => {
+            let town = find_town(live, &client, place).await?;
+            (town.latitude, town.longitude, town.name)
+        }
+    };
+    let mut url = url::Url::parse(&live.forecast_url).map_err(|e| e.to_string())?;
+    url.query_pairs_mut()
+        .append_pair("latitude", &latitude.to_string())
+        .append_pair("longitude", &longitude.to_string())
+        .append_pair("timezone", "auto")
+        .extend_pairs(wanted);
+    Ok((get_json(&client, url).await?, name))
+}
+
+fn weather_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(WEATHER_SECONDS))
+        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The time zone of the town that `place` means.
+pub(crate) async fn zone_of(live: &Live, place: &str) -> Result<Tz, String> {
+    let client = weather_client()?;
+    let town = find_town(live, &client, place).await?;
+    town.zone
+        .parse()
+        .map_err(|_| "its time zone could not be read".to_string())
+}
+
+/// The town that `place` means.
+async fn find_town(live: &Live, client: &reqwest::Client, place: &str) -> Result<Town, String> {
     for search in town::searches(place) {
         let url = url::Url::parse_with_params(
             &live.geocoding_url,

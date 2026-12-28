@@ -1,0 +1,9 @@
+{
+  "case": "state",
+  "payload": {
+    "version": "1.0",
+    "deleteSurface": {
+      "surfaceId": "s_another"
+    }
+  }
+}

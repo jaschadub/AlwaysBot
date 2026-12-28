@@ -1,0 +1,45 @@
+{
+  "version": "1.0",
+  "createSurface": {
+    "surfaceId": "s_music",
+    "catalogId": "https://alwaysbot.org/schemas/canvas/v1/catalog.json",
+    "sendDataModel": false,
+    "components": [
+      {
+        "id": "root",
+        "component": "InfoSheet",
+        "title": "KISSA session",
+        "children": [
+          "tracks"
+        ]
+      },
+      {
+        "id": "tracks",
+        "component": "Playlist",
+        "label": "Late night jazz",
+        "data": {
+          "@path": "/slots/tracks"
+        }
+      }
+    ],
+    "dataModel": {
+      "slots": {
+        "tracks": {
+          "kind": "Playlist",
+          "tracks": [
+            {
+              "key": "blue",
+              "title": "Blue in Green",
+              "artist": "Miles Davis"
+            },
+            {
+              "key": "peace",
+              "title": "Peace",
+              "artist": "Horace Silver"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

@@ -651,6 +651,29 @@ pub fn write_fact(vault: &Vault, fact: &str, today: NaiveDate) -> std::io::Resul
     )
 }
 
+/// Adds a song, an album or an artist to `AlwaysBot/Music.md` in the vault.
+/// Returns false when it is there already.
+pub fn write_music(vault: &Vault, line: &str, today: NaiveDate) -> std::io::Result<bool> {
+    let path = vault.path.join(BOT_FOLDER).join("Music.md");
+    let line = one_line(line);
+    let there = match fs::read_to_string(&path) {
+        Ok(text) => text
+            .lines()
+            .filter_map(|old| old.strip_prefix("- ")?.rsplit_once(" ("))
+            .any(|(old, _)| old == line),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e),
+    };
+    if !there {
+        append(
+            &path,
+            "# Music\n\nSongs, albums and artists you kept. Edit freely.\n\n",
+            &format!("- {line} ({today})\n"),
+        )?;
+    }
+    Ok(!there)
+}
+
 /// Saves an Info Sheet as a note of its own in the vault's `AlwaysBot/Sheets`
 /// folder, named after the day and its title. A sheet saved twice on one day
 /// gets a number rather than replacing the first. Returns the note's path.
@@ -1221,5 +1244,23 @@ mod tests {
         // A heading that only repeats the title is left out.
         let found = search(std::slice::from_ref(&vault), "intro", 1, 200);
         assert_eq!(found[0].heading, None);
+    }
+
+    #[test]
+    fn music_is_kept_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = Vault {
+            path: dir.path().to_path_buf(),
+            write: true,
+        };
+        let day = NaiveDate::from_ymd_opt(2026, 12, 28).unwrap();
+        let song = "Song: So What by Miles Davis";
+        assert!(write_music(&vault, song, day).unwrap());
+        assert!(!write_music(&vault, song, day.succ_opt().unwrap()).unwrap());
+        assert!(write_music(&vault, "Artist: Miles\n# Davis", day).unwrap());
+        let text = fs::read_to_string(dir.path().join(BOT_FOLDER).join("Music.md")).unwrap();
+        assert!(text.ends_with(
+            "- Song: So What by Miles Davis (2026-12-28)\n- Artist: Miles # Davis (2026-12-28)\n"
+        ));
     }
 }

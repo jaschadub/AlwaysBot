@@ -137,8 +137,18 @@ the line yourself, since a new file would replace the compositor's defaults.
 
 A running face takes commands from outside: `alwaysbot-desktop --talk`,
 `--toggle-mute`, `--toggle-dnd`, `--show`, `--chat`, `--toggle-pet`,
-`--toggle-text-only`, `--ask-selection`, `--ask-screen` and `--quit`. On
+`--toggle-text-only`, `--ask-selection`, `--ask-screen`, `--canvas` and
+`--quit`. On
 Wayland, bind keys to these; see [Wayland and Hyprland](wayland.md).
+
+## Pictures in the chat
+
+An answer can show pictures: from the web or from this computer. Click one
+to open it in your usual image viewer. Pictures from a few known sites load
+by themselves; for any other the chat shows a button with the site's name
+first ([which sites](configuration.md#pictures-in-answers)). Copies are
+deleted with `/clear` and when AlwaysBot starts. The terminal shows the
+address instead.
 
 ## Chat commands
 
@@ -148,6 +158,7 @@ and never sent to the brain. A few take words after them.
 | Command | Also | What it does |
 |---|---|---|
 | `/clear` | `/reset`, `/new` | Start the conversation fresh; saved facts stay ([Memory](memory.md)) |
+| `/canvas` | `/sheets` | Open the [canvas](canvas.md) |
 | `/retry` | `/again` | Answer your last message again, in place of the answer it got |
 | `/copy` | | Put the last answer on the clipboard |
 | `/stop` | `/hush` | Cut off the reply, while it is spoken or still being written |

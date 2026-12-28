@@ -23,6 +23,7 @@ mod core;
 pub mod devices;
 pub mod echo;
 pub mod fetch;
+pub mod knobs;
 mod link;
 pub mod media;
 pub mod miccheck;

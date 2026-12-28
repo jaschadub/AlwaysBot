@@ -81,6 +81,18 @@ and allow the microphone when macOS asks:
 tccutil reset Microphone dev.alwaysbot.desktop
 ```
 
+### A model server on your network is not reached
+
+macOS asks before an app may connect to other devices on your network. Allow
+AlwaysBot under System Settings > Privacy & Security > Local Network. Servers
+on the Mac itself need no permission, and `alwaysbot` in Terminal is always
+allowed, so it can work there while the app is still kept out.
+
+macOS remembers this permission by the app's signature, which the test build
+does not have in a lasting form. If AlwaysBot is on that list, turned on and
+still kept out after an update, quit it, take it off the list with the minus
+button (macOS 27.2 or newer), start it again and allow it when macOS asks.
+
 ## Building from source
 
 ```sh

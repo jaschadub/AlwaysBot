@@ -81,10 +81,20 @@ pub fn searches(place: &str) -> Vec<Search> {
     searches
 }
 
+/// A town Open-Meteo knows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Town {
+    pub latitude: f64,
+    pub longitude: f64,
+    /// Its name with the state or country.
+    pub name: String,
+    /// Its time zone, such as "Europe/Lisbon", or empty.
+    pub zone: String,
+}
+
 impl Search {
-    /// The result meant, of Open-Meteo's `answer`: its coordinates and
-    /// its name with the state or country.
-    pub fn pick(&self, answer: &Value) -> Option<(f64, f64, String)> {
+    /// The result meant, of Open-Meteo's `answer`.
+    pub fn pick(&self, answer: &Value) -> Option<Town> {
         let results = answer["results"].as_array()?;
         let all = |is_in: fn(&str, &Value) -> bool| {
             results
@@ -95,11 +105,12 @@ impl Search {
         let found = all(in_state)
             .or_else(|| all(in_region))
             .or_else(|| results.first().filter(|_| self.lenient))?;
-        Some((
-            found["latitude"].as_f64()?,
-            found["longitude"].as_f64()?,
-            full_name(found)?,
-        ))
+        Some(Town {
+            latitude: found["latitude"].as_f64()?,
+            longitude: found["longitude"].as_f64()?,
+            name: full_name(found)?,
+            zone: found["timezone"].as_str().unwrap_or_default().to_string(),
+        })
     }
 }
 
@@ -196,7 +207,7 @@ mod tests {
             let known = search.count == MANY || knows.contains(&search.name.as_str());
             search
                 .pick(if known { towns } else { &Value::Null })
-                .map(|(_, _, name)| name)
+                .map(|town| town.name)
         })
     }
 

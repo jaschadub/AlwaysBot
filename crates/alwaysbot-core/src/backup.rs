@@ -4,6 +4,7 @@
 //! What goes in: the configuration (which also holds the notes folders
 //! connected, not the notes), memory (facts, journal, conversation), the
 //! reminders, the standing answers, the user's own and store characters,
+//! the skills (without what their scripts left in `work`),
 //! the Symbiont project's agent, tools, policies and `symbiont.toml`, and
 //! with [`Options::activity`] the activity log. Secrets (the Symbiont
 //! project's `.env`, which holds its tokens and keys) stay out unless
@@ -53,6 +54,7 @@ const FILES: &[&str] = &[
     "reminders.json",
     "watches.json",
     "brief.json",
+    crate::canvas::FILE,
     "home.json",
     "standing-answers.json",
     "symbiont/symbiont.toml",
@@ -60,6 +62,8 @@ const FILES: &[&str] = &[
 /// Folders a backup holds whole.
 const FOLDERS: &[&str] = &[
     "characters",
+    crate::canvas::item::FOLDER,
+    "skills",
     "symbiont/agents",
     "symbiont/tools",
     "symbiont/policies",
@@ -163,6 +167,12 @@ fn allowed(path: &str) -> bool {
         })
 }
 
+/// Whether `path` is something a skill's script left behind.
+fn is_skill_work(path: &str) -> bool {
+    let mut parts = path.split('/');
+    parts.next() == Some("skills") && parts.nth(1) == Some("work")
+}
+
 /// Whether `name` is a plain relative path: parts of ordinary names joined
 /// by `/`, nothing absolute, no `.` or `..`, no backslashes or drive
 /// letters.
@@ -231,6 +241,7 @@ pub fn contents(
     for folder in FOLDERS {
         walk(home, folder, &mut files)?;
     }
+    files.retain(|path| !is_skill_work(path));
     if options.activity {
         files.extend(
             ACTIVITY
@@ -450,7 +461,10 @@ fn powers(
         let path = listed.path.as_str();
         let project = path.starts_with("symbiont/");
         let known = ["config.toml", "standing-answers.json", crate::home::FILE];
-        if !(project || known.contains(&path)) {
+        let skill = path
+            .strip_prefix("skills/")
+            .and_then(|rest| rest.split('/').next());
+        if !(project || skill.is_some() || known.contains(&path)) {
             continue;
         }
         let mut entry = zip
@@ -463,6 +477,13 @@ fn powers(
         let new = read_entry(&mut entry, listed.bytes)?;
         let old = std::fs::read(paths.home.join(path)).unwrap_or_default();
         if new == old {
+            continue;
+        }
+        if let Some(skill) = skill {
+            let line = format!("the skill {skill} is different, with what its scripts may reach");
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
             continue;
         }
         let (new, old) = (
@@ -999,6 +1020,33 @@ mod tests {
         crafted(&bad, &[("characters/fox/character.toml", b"x")], None);
         assert!(restore(&paths, &bad, &dir.path().join("s.zip")).is_err());
         assert!(!outside.join("fox").exists());
+    }
+
+    #[test]
+    fn skills_come_along_without_their_work_and_are_named() {
+        let (dir, mine) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let from = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        let skill = from.home.join("skills/records");
+        for file in ["skill.toml", "files/SKILL.md", "work/left.txt"] {
+            let path = skill.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let (files, _) = contents(&from, Options::default()).unwrap();
+        assert_eq!(
+            files,
+            ["skills/records/files/SKILL.md", "skills/records/skill.toml"]
+        );
+        let out = dir.path().join("b.zip");
+        create(&from, &out, Options::default()).unwrap();
+        let to = Paths {
+            home: mine.path().to_path_buf(),
+        };
+        let powers = inspect(&to, &out).unwrap().powers;
+        assert_eq!(powers.len(), 1, "{powers:?}");
+        assert!(powers[0].contains("the skill records"));
     }
 
     #[test]

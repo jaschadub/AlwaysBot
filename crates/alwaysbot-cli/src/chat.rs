@@ -6,6 +6,7 @@ use std::io::Write;
 use alwaysbot_brain::converse::{summarise_session, take_turn};
 use alwaysbot_brain::{Brain, Gatekeeper};
 use alwaysbot_core::commands::{self, Command};
+use alwaysbot_core::pictures::in_words;
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::{Config, Memory};
 use anyhow::Result;
@@ -107,7 +108,7 @@ impl<'a> Printer<'a> {
             }
             // Sources, links and code: printed on lines of their own.
             ReplyEvent::Shown(line) => {
-                let _ = write!(out, "\n  {}", clean(line).replace('\n', "\n  "));
+                let _ = write!(out, "\n  {}", clean(&in_words(line)).replace('\n', "\n  "));
                 self.started = true;
                 self.mid_line = true;
             }

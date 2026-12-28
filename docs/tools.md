@@ -9,7 +9,8 @@ Answers come in your [measurement units](configuration.md#measurement-units),
 worked out from that place or your computer's region, or chosen in Settings.
 
 **Tools** let the bot reach beyond the conversation. They exist only for
-the `symbiont` brain, because Symbiont keeps them in bounds.
+the `symbiont` brain, because Symbiont keeps them in bounds; only
+[skills](skills.md) also work with Claude Code.
 `alwaysbot tools list` shows each tool and exactly what it reaches:
 
 | Tool | Reaches |
@@ -19,6 +20,7 @@ the `symbiont` brain, because Symbiont keeps them in bounds.
 | `search`, `read_page` | The web, once [set up](#looking-things-up-on-the-web) |
 | `browse_page` | The web, through a [sandboxed browser](#a-browser-for-pages-that-need-one) you turn on; asks every time |
 | `drive_*` | Your [Proton Drive](#proton-drive), once set up |
+| `skill_*` | What each [skill](skills.md) was given |
 | `mcp_*` | [Programs on your computer](#programs-on-your-computer-through-mcp) you turned on |
 
 A Symbiont project made before a tool existed gets it from
@@ -327,6 +329,19 @@ environment or the Symbiont `.env` works too. Only names are saved, `mcp
 list` never shows a key, and keys are hidden from answers and errors.
 Backups leave keys out unless you add `--include-secrets`. Prefer `--env`:
 other programs can see a program's arguments.
+
+Example: a server on the internet, such as [cve.bz](https://cve.bz/) for
+security holes. AlwaysBot only talks to programs on this computer, so a small
+one, `mcp-remote` (needs Node.js), carries the calls:
+
+```sh
+alwaysbot mcp add cve -- npx -y mcp-remote https://cve.bz/mcp --no-oauth
+alwaysbot mcp tools cve
+alwaysbot mcp enable cve list_feed
+```
+
+What you ask such a tool leaves this computer. A tool that only reads can
+also be a [live sheet](canvas.md#live-sheets) on the canvas: "cve feed".
 
 Example: Mailspring (1.23 or later) has an MCP server you turn on in its
 settings. Add it, check `alwaysbot mcp tools`, and turn on only searching

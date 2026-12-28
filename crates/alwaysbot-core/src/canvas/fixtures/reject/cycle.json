@@ -1,0 +1,174 @@
+{
+  "case": "graph",
+  "payload": {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "s_ops",
+      "catalogId": "https://alwaysbot.org/schemas/canvas/v1/catalog.json",
+      "sendDataModel": false,
+      "components": [
+        {
+          "id": "root",
+          "component": "InfoSheet",
+          "title": "Spend and host health",
+          "children": [
+            "top",
+            "cost",
+            "hosts",
+            "notes",
+            "proof",
+            "again"
+          ]
+        },
+        {
+          "id": "top",
+          "component": "Columns",
+          "columns": 2,
+          "children": [
+            "top",
+            "summary"
+          ]
+        },
+        {
+          "id": "total",
+          "component": "Metric",
+          "label": "7-day spend",
+          "data": {
+            "@path": "/slots/total"
+          }
+        },
+        {
+          "id": "summary",
+          "component": "Text",
+          "label": "Finding",
+          "data": {
+            "@path": "/slots/summary"
+          }
+        },
+        {
+          "id": "cost",
+          "component": "Trend",
+          "label": "Daily spend",
+          "data": {
+            "@path": "/slots/cost"
+          }
+        },
+        {
+          "id": "hosts",
+          "component": "Meters",
+          "label": "Host CPU",
+          "data": {
+            "@path": "/slots/hosts"
+          }
+        },
+        {
+          "id": "notes",
+          "component": "Notes",
+          "label": "My notes",
+          "data": {
+            "@path": "/slots/notes"
+          }
+        },
+        {
+          "id": "proof",
+          "component": "Evidence",
+          "label": "Sources",
+          "data": {
+            "@path": "/slots/proof"
+          }
+        },
+        {
+          "id": "again",
+          "component": "Request",
+          "action": {
+            "event": {
+              "name": "refresh"
+            }
+          }
+        }
+      ],
+      "dataModel": {
+        "slots": {
+          "total": {
+            "kind": "Metric",
+            "value": 428.6,
+            "unit": "usd",
+            "tone": "neutral"
+          },
+          "summary": {
+            "kind": "Text",
+            "text": "Three idle test instances were flagged for review."
+          },
+          "cost": {
+            "kind": "Trend",
+            "unit": "usd",
+            "points": [
+              {
+                "label": "Dec 16",
+                "value": 47.1
+              },
+              {
+                "label": "Dec 17",
+                "value": 54.3
+              },
+              {
+                "label": "Dec 18",
+                "value": 51.2
+              },
+              {
+                "label": "Dec 19",
+                "value": 64.4
+              },
+              {
+                "label": "Dec 20",
+                "value": 57.8
+              },
+              {
+                "label": "Dec 21",
+                "value": 68.4
+              },
+              {
+                "label": "Dec 22",
+                "value": 85.4
+              }
+            ]
+          },
+          "hosts": {
+            "kind": "Meters",
+            "items": [
+              {
+                "label": "Desktop",
+                "percent": 27
+              },
+              {
+                "label": "us-west-2",
+                "percent": 42
+              },
+              {
+                "label": "us-east-2",
+                "percent": 76
+              },
+              {
+                "label": "eu-west-1",
+                "percent": 18
+              }
+            ]
+          },
+          "notes": {
+            "kind": "Notes",
+            "initial": ""
+          },
+          "proof": {
+            "kind": "Evidence",
+            "items": [
+              {
+                "ref": "bill7",
+                "label": "Billing extract, Dec 16–22"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
