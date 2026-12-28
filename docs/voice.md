@@ -117,7 +117,8 @@ is dropped silently and the bot goes back to waiting for its name.
   unfinished start is still answered as it is.
 - **Decided at once:** its name at the start or end ("Nova, and
   Saturday?"), a word for it ("stop", "thanks", "say that again"), or a
-  short answer when it just asked you something.
+  plain yes or no when it just asked you something. Any other short line
+  goes to the model.
 - **Decided by a model:** everything else goes to a local model: with
   Symbiont as the brain, the model Symbiont answers with (already loaded),
   else the one in `[brain.direct]` (`gemma4:e4b` by default). It gets only
@@ -131,6 +132,17 @@ is dropped silently and the bot goes back to waiting for its name.
   decide, and they only let through a line that asks the bot for
   something ("can you…", "what about…"). `alwaysbot doctor` says which
   model does the check, or that only the rules do.
+
+Sounds that speech recognition writes down instead of words ("*sigh*",
+"*mumbles*", "[BLANK_AUDIO]", "(laughs)") are taken out of what it heard,
+and a line of only sounds is dropped. It never reaches a brain.
+
+So that a conversation or a call next to it cannot keep it talking, the
+bot answers at most two lines in a row heard without its name; the next
+needs the wake word. Once it has dropped a line as not meant for it,
+only its name starts listening for the next 5 minutes. It cannot tell
+that you are on a phone that is not part of the computer, so mute it
+or turn on do-not-disturb for such calls.
 
 Tell it "I wasn't talking to you" and it says sorry in a word, asks no
 brain, and listens only for its name for the next 15 minutes.
