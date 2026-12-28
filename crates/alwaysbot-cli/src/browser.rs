@@ -21,7 +21,7 @@
 
 mod devtools;
 pub mod jail;
-mod proxy;
+pub mod proxy;
 
 use std::net::IpAddr;
 use std::os::fd::OwnedFd;

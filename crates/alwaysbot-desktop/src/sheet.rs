@@ -456,7 +456,7 @@ pub(crate) const APPIMAGE_ONLY: &[&str] = &[
 /// or `open` on a Mac), which starts the default browser or program; as
 /// one argument, never through a shell. Nothing is ever shown in one of
 /// AlwaysBot's own windows.
-fn hand_to_opener(target: &str) -> std::io::Result<()> {
+pub(crate) fn hand_to_opener(target: &str) -> std::io::Result<()> {
     let opener = if cfg!(target_os = "macos") {
         "open"
     } else {

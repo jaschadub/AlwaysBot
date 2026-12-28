@@ -14,6 +14,8 @@
 //!   searched answer came from. A line that starts with "Sources:" does
 //!   the same, and so does a list item with a web address, for models that
 //!   forget the tag ([`ReplyEvent::Shown`]).
+//! * `[picture: https://… | The cover]` shows a picture in the chat, as does
+//!   Markdown's `![The cover](https://…)` (see [`crate::pictures`]).
 //! * `[trick: spin]` (any [`Trick`] name) makes the bot perform a trick;
 //!   any other move name, such as `[trick: kick]`, asks the pet for one of
 //!   its character's own moves ([`ReplyEvent::Move`]).
@@ -25,9 +27,12 @@
 
 use crate::card::Card;
 use crate::mood::{Mood, Trick};
+use crate::{links, pictures};
 
 /// Longest tag body the parser waits for before treating `[` as plain text.
 const MAX_TAG_LEN: usize = 256;
+/// The same for a picture's tag, whose address can be long.
+const MAX_PICTURE_TAG: usize = pictures::MAX_SOURCE + 256;
 /// The Info Sheet's title is cut to this many characters.
 pub const MAX_SHEET_TITLE: usize = 80;
 /// The Info Sheet holds at most this many characters; the rest is dropped.
@@ -100,15 +105,36 @@ pub struct ReplyParser {
     /// Text on the current line was already passed on as a sentence, so
     /// a fence that starts now is not at the start of its line.
     mid_line: bool,
+    /// Web addresses the reply has shown so far, so that a source does not
+    /// repeat one.
+    linked: Vec<String>,
 }
 
 /// Tag names that take a value after a colon, such as `[remember: …]`.
-const VALUE_TAGS: [&str; 10] = [
+const VALUE_TAGS: [&str; 12] = [
     "remember", "forget", "remind", "reminder", "card", "sheet", "trick", "cite", "sources",
-    "source",
+    "source", "picture", "image",
 ];
 /// Tags without a value besides the moods.
 const BARE_TAGS: [&str; 3] = ["sources", "source", "links"];
+
+/// How long the tag that starts with `body` may get.
+fn longest(body: &str) -> usize {
+    let is_picture = body
+        .split_once(':')
+        .is_some_and(|(key, _)| is_picture_tag(key));
+    if is_picture {
+        MAX_PICTURE_TAG
+    } else {
+        MAX_TAG_LEN
+    }
+}
+
+fn is_picture_tag(key: &str) -> bool {
+    ["picture", "image"]
+        .iter()
+        .any(|name| key.trim().eq_ignore_ascii_case(name))
+}
 
 /// Whether `text`, left at the end of a reply, is a tag the brain started
 /// and never closed, such as `[remember: likes tea` or `[happy`. Any other
@@ -260,9 +286,12 @@ impl ReplyParser {
             self.feed_text(&rest[..open], &mut out);
             let after = &rest[open + 1..];
             match after.find(']') {
-                Some(close) if close <= MAX_TAG_LEN => {
+                Some(close) if close <= longest(after) => {
                     let body = &after[..close];
-                    if !self.feed_tag(body, &mut out) {
+                    // `![Source: Discogs](…)` is a picture, not a tag.
+                    let captions =
+                        self.sentence.ends_with('!') && after[close + 1..].starts_with('(');
+                    if captions || !self.feed_tag(body, &mut out) {
                         self.feed_text(&rest[open..open + close + 2], &mut out);
                     }
                     rest = &after[close + 1..];
@@ -272,7 +301,7 @@ impl ReplyParser {
                         return out;
                     }
                 }
-                None if after.len() <= MAX_TAG_LEN => {
+                None if after.len() <= longest(after) => {
                     // The tag may still be closed by a later chunk.
                     self.pending = format!("{}{held}", &rest[open..]);
                     return out;
@@ -366,7 +395,16 @@ impl ReplyParser {
             self.quiet = true;
             let value = value.trim();
             if !value.is_empty() {
-                out.push(ReplyEvent::Shown(value.to_string()));
+                self.show(value, out);
+            }
+            return true;
+        }
+        if is_picture_tag(key) {
+            let (address, caption) = value.split_once('|').unwrap_or((value, ""));
+            self.flush_sentence(out);
+            // One that cannot be shown is dropped rather than read aloud.
+            if let Some(line) = pictures::line(address, caption) {
+                self.show(&line, out);
             }
             return true;
         }
@@ -490,6 +528,10 @@ impl ReplyParser {
 
     fn ends_sentence(&self) -> bool {
         let text = self.sentence.trim();
+        // "![Dr. No](…)" is one picture.
+        if pictures::unfinished(text) {
+            return false;
+        }
         // "1." alone starts a numbered item and stays with it.
         let item_number = text.len() <= 4
             && text.ends_with(['.', ')'])
@@ -498,8 +540,24 @@ impl ReplyParser {
         !item_number && text.ends_with(['.', '!', '?', '\u{2026}'])
     }
 
+    /// Shows a line that is not spoken: a picture, or a source or link
+    /// unless the reply has shown all its addresses already.
+    fn show(&mut self, line: &str, out: &mut Vec<ReplyEvent>) {
+        let line = Some(line)
+            .filter(|line| !line.starts_with("!["))
+            .and_then(pictures::from_link_line)
+            .unwrap_or_else(|| line.to_string());
+        let found = links::find_links(&line);
+        if !found.is_empty() && found.iter().all(|link| self.linked.contains(link)) {
+            return;
+        }
+        self.linked.extend(found);
+        out.push(ReplyEvent::Shown(line));
+    }
+
     fn flush_sentence(&mut self, out: &mut Vec<ReplyEvent>) {
-        let sentence = self.sentence.trim();
+        let (sentence, shown) = pictures::split(&self.sentence);
+        let sentence = sentence.as_str();
         // A tag taken out can leave only its sentence's full stop, as in
         // "[card: …].", which would show as a bubble holding ".".
         let only_stops = sentence.chars().all(|c| {
@@ -509,13 +567,16 @@ impl ReplyParser {
             if !self.quiet && starts_sources(sentence) {
                 self.quiet = true;
             }
-            let sentence = sentence.to_string();
-            out.push(if self.quiet || is_link_line(&sentence) {
-                ReplyEvent::Shown(sentence)
+            if self.quiet || is_link_line(sentence) {
+                self.show(sentence, out);
             } else {
+                self.linked.extend(links::find_links(sentence));
                 // Each tag taken out leaves the spaces around it behind.
-                ReplyEvent::Sentence(single_spaced(&sentence))
-            });
+                out.push(ReplyEvent::Sentence(single_spaced(sentence)));
+            }
+        }
+        for line in shown {
+            self.show(&line, out);
         }
         self.sentence.clear();
     }
@@ -746,6 +807,56 @@ pub fn spoken_text(events: &[ReplyEvent]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_source_does_not_repeat_a_link() {
+        let page = "https://www.discogs.com/release/6606263";
+        let events = parse_all(&format!(
+            "[happy] The cover is on Discogs: {page} [sources]\nDiscogs release: {page}\n\
+             Moon: https://en.wikipedia.org/wiki/Moon"
+        ));
+        let shown: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, ReplyEvent::Shown(_)))
+            .collect();
+        assert_eq!(
+            shown,
+            [&ReplyEvent::Shown(
+                "Moon: https://en.wikipedia.org/wiki/Moon".into()
+            )]
+        );
+        assert!(events.contains(&ReplyEvent::Sentence(format!(
+            "The cover is on Discogs: {page}"
+        ))));
+    }
+
+    #[test]
+    fn pictures_are_shown_and_never_said() {
+        let address = format!("https://i.discogs.com/{}.jpeg", "a".repeat(300));
+        let picture = ReplyEvent::Shown(format!("![Dr. No]({address})"));
+        let said = ReplyEvent::Sentence("Here it is.".into());
+        for reply in [
+            format!("Here it is. [picture: {address} | Dr. No]"),
+            format!("Here it is.\n![Dr. No]({address})"),
+            format!("Here it is. [sources]\n![Dr. No]({address})"),
+        ] {
+            assert_eq!(
+                parse_all(&reply),
+                [said.clone(), picture.clone()],
+                "{reply}"
+            );
+            // The same when it streams in piece by piece.
+            let mut parser = ReplyParser::new();
+            let mut events = Vec::new();
+            for c in reply.chars() {
+                events.extend(parser.push(&c.to_string()));
+            }
+            events.extend(parser.finish());
+            assert_eq!(events, [said.clone(), picture.clone()], "{reply}");
+        }
+        // Not a picture's address: nothing is read out.
+        assert_eq!(parse_all("[picture: cover.png | A]"), []);
+    }
 
     #[test]
     fn a_code_block_keeps_its_lines_and_is_not_spoken() {

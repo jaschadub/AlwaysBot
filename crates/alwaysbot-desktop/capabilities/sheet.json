@@ -19,6 +19,8 @@
     "allow-sheet-open-link",
     "allow-sheet-open-source",
     "allow-open-note-link",
+    "allow-picture",
+    "allow-open-picture",
     "allow-current-look"
   ]
 }

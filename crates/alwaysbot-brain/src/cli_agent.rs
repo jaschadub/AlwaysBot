@@ -40,6 +40,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::agent_stream::{self, Piece, StreamReader};
 use crate::{Brain, BrainError, BrainRequest};
+use alwaysbot_core::skills;
 use alwaysbot_core::timing;
 
 pub struct CliAgentBrain {
@@ -56,6 +57,9 @@ pub struct CliAgentBrain {
     /// Where the kept conversation's id is saved, while Claude Code keeps
     /// one (`keep_session`); `None` runs every message fresh.
     session: Option<Paths>,
+    /// Whose skills it gets, and how long a command of one may wait for the
+    /// user's yes; only for Claude Code.
+    skills: Option<(Paths, Duration)>,
 }
 
 /// The option that makes every run a fresh one, dropped while a
@@ -88,7 +92,43 @@ impl CliAgentBrain {
             timeout,
             activity: None,
             session: None,
+            skills: None,
         }
+    }
+
+    /// Gives the agent the skills in `paths`' folder, through an MCP server
+    /// of AlwaysBot's. Only for Claude Code, whose options it uses. A
+    /// command may wait `ask` for the user's yes on top of the reply.
+    pub fn with_skills(mut self, paths: Option<Paths>, ask: Duration) -> Self {
+        self.skills = paths.map(|paths| (paths, ask));
+        self
+    }
+
+    /// The options that bring the skills along in a conversation, when
+    /// there are any. The tools ask the user by themselves, so Claude Code
+    /// may use them without its own question, which nobody could answer.
+    fn skill_options(&self, request: &BrainRequest) -> Vec<String> {
+        let Some((paths, _)) = self.skills.as_ref().filter(|_| request.self_report) else {
+            return Vec::new();
+        };
+        if skills::names(&paths.home).is_empty() {
+            return Vec::new();
+        }
+        let Some(program) = alwaysbot_core::program::command_line() else {
+            timing::mark("no skills: the alwaysbot program was not found");
+            return Vec::new();
+        };
+        let servers = serde_json::json!({"mcpServers": {skills::SERVER: {
+            "type": "stdio",
+            "command": program,
+            "args": ["skills", "serve"],
+            "env": {"ALWAYSBOT_HOME": paths.home},
+        }}});
+        // With `=`, since both options would take the words after them too.
+        vec![
+            format!("--mcp-config={servers}"),
+            format!("--allowedTools=mcp__{}", skills::SERVER),
+        ]
     }
 
     /// Keeps one conversation, its id saved in `paths`' folder, instead of
@@ -109,6 +149,10 @@ impl CliAgentBrain {
     /// refused by the agent's settings. Only the tool's name is kept.
     fn record_tool(&self, tool: &str, refused: bool) {
         let Some(paths) = &self.activity else { return };
+        // AlwaysBot's own tools log what they ran.
+        if tool.starts_with(&format!("mcp__{}__", skills::SERVER)) {
+            return;
+        }
         let what = if refused {
             format!("{} was not allowed to use {tool}", self.name)
         } else {
@@ -148,7 +192,9 @@ impl CliAgentBrain {
     /// The arguments for a fresh run, with the history folded into the
     /// prompt.
     fn arguments(&self, request: &BrainRequest) -> Filled {
-        fill(self.command_with_model(), request, request.folded_prompt())
+        let mut command = self.command_with_model();
+        command.extend(self.skill_options(request));
+        fill(command, request, request.folded_prompt())
     }
 
     /// The arguments for a message to a kept conversation. A conversation
@@ -186,6 +232,7 @@ impl CliAgentBrain {
             }
         };
         command.extend(options);
+        command.extend(self.skill_options(request));
         if extras {
             command.extend(["--system-prompt-snapshot".to_string(), "off".to_string()]);
         }
@@ -504,11 +551,16 @@ impl Brain for CliAgentBrain {
                 .await
                 .map_err(|failure| failure.into_error(&self.name))
         };
-        tokio::time::timeout(self.timeout, turn)
+        let ask = match &self.skills {
+            Some((paths, ask)) if !skills::names(&paths.home).is_empty() => *ask,
+            _ => Duration::ZERO,
+        };
+        let limit = self.timeout + ask;
+        tokio::time::timeout(limit, turn)
             .await
             .map_err(|_| BrainError::Timeout {
                 brain: self.name.clone(),
-                seconds: self.timeout.as_secs(),
+                seconds: limit.as_secs(),
             })?
     }
 }

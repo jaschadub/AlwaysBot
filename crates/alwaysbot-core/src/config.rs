@@ -69,6 +69,10 @@ pub struct Config {
     /// file while default.
     #[serde(skip_serializing_if = "crate::agent_calls::AgentCallsConfig::is_default")]
     pub agent_calls: crate::agent_calls::AgentCallsConfig,
+    /// Pictures in answers (`pictures.rs`). Left out of the file while
+    /// default.
+    #[serde(skip_serializing_if = "crate::pictures::PicturesConfig::is_default")]
+    pub pictures: crate::pictures::PicturesConfig,
 }
 
 /// Who the bot is.

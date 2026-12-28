@@ -28,6 +28,7 @@ mod notices;
 mod outputs;
 mod peek;
 mod pet;
+mod pictures;
 mod restart;
 mod screen;
 mod selection;
@@ -1820,7 +1821,11 @@ fn claim_or_hand_over() -> Option<instance::Running> {
         Err(_) => return Some(instance::Running::none()),
     };
     let taken = match instance::claim(&paths, "the desktop app") {
-        Ok(running) => return Some(running),
+        Ok(running) => {
+            // Copies from answers of the last run.
+            alwaysbot_core::pictures::clear(&paths.home);
+            return Some(running);
+        }
         Err(instance::Taken::Io(e)) => {
             eprintln!("{e}; starting anyway.");
             return Some(instance::Running::none());
@@ -2145,6 +2150,8 @@ fn main() {
             sheet::sheet_open_link,
             sheet::sheet_open_source,
             sheet::open_note_link,
+            pictures::picture,
+            pictures::open_picture,
             chat_commands,
             answer,
             answer_agent,

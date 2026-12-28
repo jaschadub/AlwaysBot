@@ -28,20 +28,25 @@ getrandom = "0.4"
 ratatui.workspace = true
 reqwest.workspace = true
 tokio = { workspace = true, features = ["signal"] }
+toml.workspace = true
 toml_edit.workspace = true
 unicode-width.workspace = true
 url.workspace = true
 uuid.workspace = true
 
-# The sandbox around the opt-in browser, and its debugging pipe.
+# The sandbox around the opt-in browser and skills, and the browser's
+# debugging pipe.
 [target.'cfg(target_os = "linux")'.dependencies]
 command-fds = "0.3"
 landlock = "0.4.8"
+# The same for the scripts of skills, plus ending what they started.
+libc = "0.2"
+rustix = { version = "1", features = ["process"] }
+seccompiler = "0.5"
 
 [dev-dependencies]
 async-trait.workspace = true
 tempfile.workspace = true
-toml.workspace = true
 
 [lints]
 workspace = true

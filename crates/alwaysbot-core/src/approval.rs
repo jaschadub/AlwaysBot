@@ -180,10 +180,11 @@ pub fn question(bot: &str, held: &Held) -> String {
 /// Whether `tool` asks before every single call, so an "always" is never
 /// kept for it: the browser, which can open any page, uploading to or
 /// sharing from Proton Drive, and unlocking doors or turning alarms off at
-/// home.
+/// home, and commands of skills that are not known to only look.
 pub fn every_time(tool: &str) -> bool {
     tool == crate::web::BROWSER_TOOL
         || tool == crate::home::CONFIRM
+        || tool == crate::skills::RUN
         || crate::drive::asks_every_time(tool)
 }
 
@@ -216,6 +217,9 @@ pub fn spoken_question(held: &Held) -> String {
             "May I {} at home? Say yes or no.",
             crate::home::Act::asked_as(action)
         );
+    }
+    if held.tool == crate::skills::RUN {
+        return "May I run a command from a skill? It is in the chat. Say yes or no.".to_string();
     }
     format!("May I use {}? Say yes or no.", spoken_tool(&held.tool))
 }
@@ -609,6 +613,9 @@ pub const THE_WEB: &str = "the web";
 pub fn destination(project: &Path, tool: &str) -> String {
     if crate::drive::is_tool(tool) {
         return crate::drive::PLACE.to_string();
+    }
+    if crate::skills::is_tool(tool) {
+        return "a skill on this computer".to_string();
     }
     let fallback = "this computer".to_string();
     if tool.is_empty()

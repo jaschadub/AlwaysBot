@@ -1092,6 +1092,18 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
         }
     }
 
+    let skills = crate::skills::findings(paths, config).await;
+    if !skills.is_empty() {
+        println!("Skills");
+        for (good, line) in skills {
+            if good {
+                report.ok(&line);
+            } else {
+                report.warn(&line);
+            }
+        }
+    }
+
     if config.drive.on {
         println!("Proton Drive");
         for (good, line) in crate::drive::findings(paths, config) {

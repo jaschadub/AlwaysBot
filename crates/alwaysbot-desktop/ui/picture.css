@@ -1,0 +1,43 @@
+/* A picture in an answer (picture.js): a click opens it in the image
+   viewer. */
+.picture {
+  display: block;
+  margin: 4px 0;
+}
+.picture-open {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  cursor: zoom-in;
+}
+.picture-open img {
+  display: block;
+  max-width: 100%;
+  max-height: 200px;
+  border-radius: 8px;
+}
+.picture-ask {
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.picture-open:focus-visible,
+.picture-ask:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.picture-caption {
+  display: block;
+  color: var(--dim, inherit);
+  font-size: 0.9em;
+}
