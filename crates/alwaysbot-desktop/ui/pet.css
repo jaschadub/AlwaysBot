@@ -30,6 +30,13 @@ body.pet-page {
 #panel[hidden] {
   display: none;
 }
+/* The pet is out of sight, and its chat with it, at once. */
+#panel.unseen,
+#panel.unseen * {
+  visibility: hidden !important;
+  transition: none !important;
+  animation: none !important;
+}
 :is(#pet, #visitor).act-held {
   cursor: grabbing;
   transition: none;

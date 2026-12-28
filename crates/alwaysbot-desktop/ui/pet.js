@@ -1240,6 +1240,10 @@
   // The chat sits above the pet, or below it near the top of the screen;
   // the window was made the right size for it.
   function placePanel() {
+    // Out of sight with the pet, such as under a full-screen window or a
+    // screen saver. The class, unlike `hidden`, keeps the chat's scroll
+    // place, so it comes back as it was.
+    panel.classList.toggle("unseen", Boolean(view?.hidden));
     const showing = !panel.hidden && view && !view.hidden;
     if (!showing) {
       report(null);
