@@ -1883,12 +1883,6 @@ pub fn coordinates(place: &str) -> Option<(f64, f64)> {
     ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)).then_some((lat, lon))
 }
 
-/// The name to look a place up by: Open-Meteo's search takes a town's
-/// name, not "Lisbon, Portugal".
-pub fn search_name(place: &str) -> &str {
-    place.split(',').next().unwrap_or(place).trim()
-}
-
 /// The reminders, alarms and timers due on `day`, from the wall-clock
 /// times the caller worked out.
 pub fn due_on(day: NaiveDate, waiting: &[(NaiveDateTime, &reminders::Reminder)]) -> Vec<Due> {
@@ -2644,7 +2638,6 @@ mod tests {
         assert!(parse_weather(&serde_json::json!({}), "x").is_err());
         assert_eq!(coordinates("38.72, -9.14"), Some((38.72, -9.14)));
         assert_eq!(coordinates("Lisbon, Portugal"), None);
-        assert_eq!(search_name("Lisbon, Portugal"), "Lisbon");
     }
 
     #[test]

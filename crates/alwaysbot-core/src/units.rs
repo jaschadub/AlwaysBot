@@ -249,7 +249,7 @@ fn unit_after(before: &str, rest: &str) -> Option<(&'static str, &'static str)> 
     })
 }
 
-const US_STATES: [&str; 51] = [
+pub(crate) const US_STATES: [&str; 51] = [
     "alabama",
     "alaska",
     "arizona",
@@ -303,14 +303,15 @@ const US_STATES: [&str; 51] = [
     "district of columbia",
 ];
 
-const US_CODES: [&str; 51] = [
+/// The codes of [`US_STATES`], in the same order.
+pub(crate) const US_CODES: [&str; 51] = [
     "AL", "AK", "AZ", "AR", "CA", "CO", "CT", "DE", "FL", "GA", "HI", "ID", "IL", "IN", "IA", "KS",
     "KY", "LA", "ME", "MD", "MA", "MI", "MN", "MS", "MO", "MT", "NE", "NV", "NH", "NJ", "NM", "NY",
     "NC", "ND", "OH", "OK", "OR", "PA", "RI", "SC", "SD", "TN", "TX", "UT", "VT", "VA", "WA", "WV",
     "WI", "WY", "DC",
 ];
 
-const US_NAMES: [&str; 9] = [
+pub(crate) const US_NAMES: [&str; 9] = [
     "us",
     "usa",
     "united states",

@@ -92,6 +92,7 @@ pub mod tidy;
 pub mod timing;
 pub mod told;
 pub mod touch;
+pub mod town;
 pub mod unfinished;
 pub mod units;
 pub mod update;

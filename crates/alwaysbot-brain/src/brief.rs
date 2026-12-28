@@ -22,7 +22,7 @@ use alwaysbot_core::config::Config;
 use alwaysbot_core::paths::{expand_home, tilde, Paths};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::reminders::Reminders;
-use alwaysbot_core::{ics, keys, maildir};
+use alwaysbot_core::{ics, keys, maildir, town};
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde_json::Value;
@@ -200,7 +200,7 @@ impl Sources for Live {
         if place.trim().is_empty() {
             return Got::Missing(PLACE_HINT.to_string());
         }
-        match open_meteo(self, place, brief::search_name(place)).await {
+        match open_meteo(self, place).await {
             Ok(weather) => Got::Read(weather),
             Err(why) => Got::Failed(why),
         }
@@ -531,7 +531,7 @@ async fn get_json(client: &reqwest::Client, url: url::Url) -> Result<Value, Stri
 
 /// The place's coordinates (looked up by name unless given), then the
 /// forecast for today.
-pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<Weather, String> {
+pub(crate) async fn open_meteo(live: &Live, place: &str) -> Result<Weather, String> {
     let wanted = [
         ("current", "temperature_2m,weather_code"),
         (
@@ -540,7 +540,7 @@ pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<
         ),
         ("forecast_days", "1"),
     ];
-    let (answer, name) = forecast(live, place, query, &wanted).await?;
+    let (answer, name) = forecast(live, place, &wanted).await?;
     brief::parse_weather(&answer, &name)
 }
 
@@ -549,7 +549,6 @@ pub(crate) async fn open_meteo(live: &Live, place: &str, query: &str) -> Result<
 pub(crate) async fn forecast(
     live: &Live,
     place: &str,
-    query: &str,
     wanted: &[(&str, &str)],
 ) -> Result<(Value, String), String> {
     let client = reqwest::Client::builder()
@@ -559,28 +558,7 @@ pub(crate) async fn forecast(
         .map_err(|e| e.to_string())?;
     let (latitude, longitude, name) = match brief::coordinates(place) {
         Some((lat, lon)) => (lat, lon, place.trim().to_string()),
-        None => {
-            let url = url::Url::parse_with_params(
-                &live.geocoding_url,
-                [("name", query), ("count", "1"), ("format", "json")],
-            )
-            .map_err(|e| e.to_string())?;
-            let found = get_json(&client, url).await?;
-            let first = &found["results"][0];
-            match (first["latitude"].as_f64(), first["longitude"].as_f64()) {
-                (Some(lat), Some(lon)) => (
-                    lat,
-                    lon,
-                    match (query.contains(','), first["admin1"].as_str()) {
-                        (true, Some(region)) => {
-                            format!("{}, {region}", first["name"].as_str().unwrap_or(place))
-                        }
-                        _ => first["name"].as_str().unwrap_or(place).to_string(),
-                    },
-                ),
-                _ => return Err(format!("Open-Meteo does not know the place \"{place}\"")),
-            }
-        }
+        None => find_town(live, &client, place).await?,
     };
     let mut url = url::Url::parse(&live.forecast_url).map_err(|e| e.to_string())?;
     url.query_pairs_mut()
@@ -589,6 +567,29 @@ pub(crate) async fn forecast(
         .append_pair("timezone", "auto")
         .extend_pairs(wanted);
     Ok((get_json(&client, url).await?, name))
+}
+
+/// The coordinates and the full name of the town that `place` means.
+async fn find_town(
+    live: &Live,
+    client: &reqwest::Client,
+    place: &str,
+) -> Result<(f64, f64, String), String> {
+    for search in town::searches(place) {
+        let url = url::Url::parse_with_params(
+            &live.geocoding_url,
+            [
+                ("name", search.name.as_str()),
+                ("count", &search.count.to_string()),
+                ("format", "json"),
+            ],
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(found) = search.pick(&get_json(client, url).await?) {
+            return Ok(found);
+        }
+    }
+    Err(format!("Open-Meteo does not know the place \"{place}\""))
 }
 
 /// Calls the tool for `part` and reads its answer with `read`. Notes in
@@ -1306,9 +1307,7 @@ mod tests {
             forecast_url: format!("{}/v1/forecast", server.uri()),
             ..Live::new(Path::new("/nonexistent"))
         };
-        let w = open_meteo(&live, "pasadena, ca", "pasadena, ca")
-            .await
-            .unwrap();
+        let w = open_meteo(&live, "pasadena, ca").await.unwrap();
         assert_eq!(w.place, "Pasadena, California");
         assert_eq!(w.code_now, 2);
     }
@@ -1320,8 +1319,20 @@ mod tests {
             .and(path("/v1/search"))
             .and(query_param("name", "Lisbon"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "results": [{"name": "Lisbon", "latitude": 38.72, "longitude": -9.14}]
+                "results": [
+                    {"name": "Lisbon", "country": "United States", "country_code": "US",
+                     "admin1": "Ohio", "latitude": 40.77, "longitude": -80.77},
+                    {"name": "Lisbon", "country": "Portugal", "country_code": "PT",
+                     "latitude": 38.72, "longitude": -9.14}
+                ]
             })))
+            .mount(&server)
+            .await;
+        // Any other search finds nothing.
+        Mock::given(method("GET"))
+            .and(path("/v1/search"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
+            .with_priority(9)
             .mount(&server)
             .await;
         Mock::given(method("GET"))
@@ -1343,7 +1354,7 @@ mod tests {
         let weather = weather.read().expect("read");
         assert_eq!(
             (weather.place.as_str(), weather.code_day),
-            ("Lisbon", Some(61))
+            ("Lisbon, Portugal", Some(61))
         );
 
         let unknown = live.weather("Atlantis").await;

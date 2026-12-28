@@ -26,7 +26,7 @@ use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
 use alwaysbot_core::canvas::{agents, logs, weather as sky};
 use alwaysbot_core::config::{BrainKind, Config};
 use alwaysbot_core::paths::{expand_home, Paths};
-use alwaysbot_core::{brief, hours, units};
+use alwaysbot_core::{hours, units};
 use chrono::Local;
 use serde_json::Value;
 
@@ -269,13 +269,9 @@ fn ask_tool(
 }
 
 async fn weather(live: &Live, config: &Config, place: &str) -> Result<Fetched, String> {
-    let (place, query) = match place.trim() {
-        // The user's own place is written as for the brief.
-        "" => {
-            let own = config.brief.place(&config.bot.location);
-            (own, brief::search_name(own))
-        }
-        named => (named, named),
+    let place = match place.trim() {
+        "" => config.brief.place(&config.bot.location),
+        named => named,
     };
     if place.is_empty() {
         return Err(PLACE_HINT.to_string());
@@ -287,7 +283,7 @@ async fn weather(live: &Live, config: &Config, place: &str) -> Result<Fetched, S
         ("forecast_hours", &sky::HOURS.to_string()),
         ("forecast_days", &sky::DAYS.to_string()),
     ];
-    let (answer, name) = forecast(live, place, query, &wanted).await?;
+    let (answer, name) = forecast(live, place, &wanted).await?;
     let (units, hours) = (units::for_config(config), hours::for_config(config));
     sky::card(&answer, &name, units, hours)
 }
@@ -531,11 +527,12 @@ mod tests {
     #[tokio::test]
     async fn the_weather_sheet_uses_the_place_asked_for_or_the_users_own() {
         let server = MockServer::start().await;
-        for (name, latitude) in [("Oslo", 59.9), ("Lisbon", 38.7)] {
+        for (name, latitude) in [("Oslo", 59.9), ("Lisbon, Portugal", 38.7)] {
             Mock::given(path("/search"))
                 .and(query_param("name", name))
                 .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                    "results": [{"name": name, "latitude": latitude, "longitude": 1.0}]
+                    "results": [{"name": name.split(',').next(), "country": name.split(", ").nth(1), "country_code": "PT",
+                                 "latitude": latitude, "longitude": 1.0}]
                 })))
                 .mount(&server)
                 .await;
@@ -556,7 +553,10 @@ mod tests {
         let none = weather(&live, &config, "").await.unwrap_err();
         assert!(none.contains("Where you are"), "{none}");
         config.bot.location = "Lisbon, Portugal".into();
-        for (asked, title) in [("Oslo", "Weather in Oslo"), ("", "Weather in Lisbon")] {
+        for (asked, title) in [
+            ("Oslo", "Weather in Oslo"),
+            ("", "Weather in Lisbon, Portugal"),
+        ] {
             let fetched = weather(&live, &config, asked).await.unwrap();
             assert_eq!(fetched.title.as_deref(), Some(title));
         }
