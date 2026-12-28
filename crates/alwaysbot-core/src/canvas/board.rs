@@ -1,6 +1,10 @@
 //! What is on the canvas: the sheets, where they lie, what the user wrote
 //! on them, and the file that keeps it all.
 //!
+//! The user can have several boards, such as one for work. [`Board`] is the
+//! open one, with the others folded away in it: whatever goes over its
+//! sheets, such as reading them again, leaves the folded ones alone.
+//!
 //! `canvas.json` is the one saved copy. Every change loads it, changes it
 //! and saves it while holding a lock file, because more than the app
 //! writes it: `alwaysbot canvas put`, and forgetting. Three kinds of sheet
@@ -28,6 +32,12 @@ pub const MAX_SHEETS: usize = 12;
 const MAX_NOTE: usize = 20_000;
 /// Closed sheets that can be brought back while the app runs.
 const MAX_CLOSED: usize = 5;
+/// The most boards.
+pub const MAX_BOARDS: usize = 8;
+/// The longest name of a board.
+pub const MAX_NAME: usize = 24;
+/// What a board without a name is called.
+const UNNAMED: &str = "Main";
 
 /// What the user did on a sheet, kept apart from what it came with, so
 /// that new contents do not undo it.
@@ -255,25 +265,290 @@ impl Sheet {
     }
 }
 
-/// The canvas as saved.
+/// A board that is not open.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+struct Folded {
+    name: String,
+    sheets: Vec<Sheet>,
+    looks: Looks,
+}
+
+/// What can be brought back.
+#[derive(Debug, Clone, PartialEq)]
+enum Closed {
+    Sheet(Box<Sheet>),
+    Board(Box<Folded>),
+}
+
+/// The canvas as saved: the open board, and the others.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Board {
+    /// Empty until the user names it.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    name: String,
     pub sheets: Vec<Sheet>,
     pub looks: Looks,
     /// Counts up for new sheets' names and for what lies in front.
     counter: u64,
+    /// The other boards in their order, and where the open one is in it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    others: Vec<Folded>,
+    #[serde(skip_serializing_if = "is_first")]
+    at: usize,
     #[serde(skip)]
-    closed: Vec<Sheet>,
+    closed: Vec<Closed>,
+}
+
+fn is_first(at: &usize) -> bool {
+    *at == 0
+}
+
+fn called(name: &str) -> &str {
+    if name.is_empty() {
+        UNNAMED
+    } else {
+        name
+    }
+}
+
+/// A name as it is kept: one line, not too long, with a capital.
+fn tidy_name(name: &str) -> String {
+    let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = name.chars();
+    let first = chars.next().map(|c| c.to_uppercase().to_string());
+    cut(&(first.unwrap_or_default() + chars.as_str()), MAX_NAME)
+}
+
+/// The boards, for the tabs.
+impl Board {
+    /// The boards' names in their order.
+    pub fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self
+            .others
+            .iter()
+            .map(|b| called(&b.name).to_string())
+            .collect();
+        names.insert(self.at.min(names.len()), self.name().to_string());
+        names
+    }
+
+    /// How many sheets each board has, in the same order.
+    pub fn counts(&self) -> Vec<usize> {
+        let mut counts: Vec<usize> = self.others.iter().map(|b| b.sheets.len()).collect();
+        counts.insert(self.at.min(counts.len()), self.sheets.len());
+        counts
+    }
+
+    /// The open board's name, and its place among them.
+    pub fn name(&self) -> &str {
+        called(&self.name)
+    }
+
+    pub fn at(&self) -> usize {
+        self.at.min(self.others.len())
+    }
+
+    fn find(&self, name: &str) -> Result<usize, String> {
+        let wanted = name.trim().to_lowercase();
+        self.names()
+            .iter()
+            .position(|name| name.to_lowercase() == wanted)
+            .ok_or_else(|| format!("There is no board called {}.", name.trim()))
+    }
+
+    /// Where the board at `at` is among the folded ones.
+    fn folded(&self, at: usize) -> usize {
+        if at < self.at() {
+            at
+        } else {
+            at - 1
+        }
+    }
+
+    fn turn_to(&mut self, to: usize) {
+        if to == self.at() {
+            return;
+        }
+        // A look nobody kept is not left behind on trial.
+        self.looks.trial = None;
+        let open = Folded {
+            name: std::mem::take(&mut self.name),
+            sheets: std::mem::take(&mut self.sheets),
+            looks: std::mem::take(&mut self.looks),
+        };
+        self.others.insert(self.at(), open);
+        let next = self.others.remove(to);
+        self.at = to;
+        (self.name, self.sheets, self.looks) = (next.name, next.sheets, next.looks);
+    }
+
+    /// Opens the board called `name`.
+    pub fn switch(&mut self, name: &str) -> Result<(), String> {
+        self.turn_to(self.find(name)?);
+        Ok(())
+    }
+
+    /// Does `change` to the board called `name`; the open one stays open.
+    pub fn on<R>(&mut self, name: &str, change: impl FnOnce(&mut Self) -> R) -> Result<R, String> {
+        let open = self.at();
+        self.switch(name)?;
+        let out = change(self);
+        self.turn_to(open);
+        Ok(out)
+    }
+
+    /// Opens a new, empty board that looks like this one, or the one that
+    /// has the name already. Without a name it gets a number.
+    pub fn new_board(&mut self, name: &str) -> Result<(), String> {
+        let mut name = tidy_name(name);
+        if let Ok(there) = self.find(&name) {
+            self.turn_to(there);
+            return Ok(());
+        }
+        if self.others.len() + 1 >= MAX_BOARDS {
+            return Err(format!(
+                "The canvas has {MAX_BOARDS} boards. Remove one first."
+            ));
+        }
+        if name.is_empty() {
+            name = self.numbered();
+        }
+        let mut looks = Looks::default();
+        looks.canvas.clone_from(&self.looks.canvas);
+        self.others.push(Folded {
+            name,
+            looks,
+            ..Folded::default()
+        });
+        self.turn_to(self.others.len());
+        Ok(())
+    }
+
+    fn numbered(&self) -> String {
+        (self.others.len() + 2..)
+            .map(|n| format!("Board {n}"))
+            .find(|name| self.find(name).is_err())
+            .unwrap_or_default()
+    }
+
+    pub fn rename_board(&mut self, name: &str, to: &str) -> Result<(), String> {
+        let at = self.find(name)?;
+        let to = tidy_name(to);
+        if to.is_empty() {
+            return Err("A board needs a name.".to_string());
+        }
+        if self.find(&to).is_ok_and(|other| other != at) {
+            return Err(format!("There is a board called {to} already."));
+        }
+        if at == self.at() {
+            self.name = to;
+        } else {
+            let folded = self.folded(at);
+            self.others[folded].name = to;
+        }
+        Ok(())
+    }
+
+    /// Takes a board away with its sheets. It can be brought back while the
+    /// app runs.
+    pub fn remove_board(&mut self, name: &str) -> Result<(), String> {
+        let at = self.find(name)?;
+        if self.others.is_empty() {
+            return Err("It is the only board.".to_string());
+        }
+        if at == self.at() {
+            self.turn_to(if at == 0 { 1 } else { at - 1 });
+        }
+        let gone = self.others.remove(self.folded(at));
+        if at < self.at {
+            self.at -= 1;
+        }
+        self.put_aside(Closed::Board(Box::new(gone)));
+        Ok(())
+    }
+
+    /// Moves a sheet, with its look, to the board called `name`. It gets a
+    /// place there when that board is opened.
+    pub fn move_sheet(&mut self, id: &str, name: &str) -> Result<(), String> {
+        let to = self.find(name)?;
+        if self.whereabouts(id).ok_or("That sheet is gone.")? == to {
+            return Ok(());
+        }
+        if self.counts()[to] >= MAX_SHEETS {
+            return Err(format!("{} holds {MAX_SHEETS} sheets.", self.names()[to]));
+        }
+        let look = self.holder(id).and_then(|(_, l)| l.sheets.get(id).cloned());
+        let mut sheet = self.take_out(id).ok_or("That sheet is gone.")?;
+        sheet.place = None;
+        sheet.moved = false;
+        sheet.sized = false;
+        sheet.z = self.next();
+        let (sheets, looks) = if to == self.at() {
+            (&mut self.sheets, &mut self.looks)
+        } else {
+            let folded = self.folded(to);
+            let board = &mut self.others[folded];
+            (&mut board.sheets, &mut board.looks)
+        };
+        sheets.push(sheet);
+        if let Some(look) = look {
+            looks.sheets.insert(id.to_string(), look);
+        }
+        Ok(())
+    }
+
+    /// Which board the sheet `id` is on.
+    fn whereabouts(&self, id: &str) -> Option<usize> {
+        if self.has(id) {
+            return Some(self.at());
+        }
+        let on = |board: &Folded| board.sheets.iter().any(|sheet| sheet.id == id);
+        let at = self.others.iter().position(on)?;
+        Some(if at < self.at() { at } else { at + 1 })
+    }
+
+    /// The sheets and looks of the board that has the sheet `id`.
+    fn holder(&mut self, id: &str) -> Option<(&mut Vec<Sheet>, &mut Looks)> {
+        let open = (&mut self.sheets, &mut self.looks);
+        let others = self.others.iter_mut();
+        std::iter::once(open)
+            .chain(others.map(|board| (&mut board.sheets, &mut board.looks)))
+            .find(|(sheets, _)| sheets.iter().any(|sheet| sheet.id == id))
+    }
+
+    /// The sheets of every board.
+    pub fn everywhere(&self) -> impl Iterator<Item = &Sheet> {
+        let others = self.others.iter().flat_map(|board| &board.sheets);
+        self.sheets.iter().chain(others)
+    }
+
+    fn everywhere_mut(&mut self) -> impl Iterator<Item = &mut Sheet> {
+        let others = self.others.iter_mut().flat_map(|board| &mut board.sheets);
+        self.sheets.iter_mut().chain(others)
+    }
+
+    fn put_aside(&mut self, closed: Closed) {
+        self.closed.push(closed);
+        let extra = self.closed.len().saturating_sub(MAX_CLOSED);
+        self.closed.drain(..extra);
+    }
 }
 
 impl Board {
+    /// The sheet `id`, on whichever board it is.
     pub fn sheet(&self, id: &str) -> Option<&Sheet> {
-        self.sheets.iter().find(|sheet| sheet.id == id)
+        self.everywhere().find(|sheet| sheet.id == id)
     }
 
     pub fn sheet_mut(&mut self, id: &str) -> Option<&mut Sheet> {
-        self.sheets.iter_mut().find(|sheet| sheet.id == id)
+        self.everywhere_mut().find(|sheet| sheet.id == id)
+    }
+
+    /// Whether the sheet `id` is on the open board.
+    pub fn has(&self, id: &str) -> bool {
+        self.sheets.iter().any(|sheet| sheet.id == id)
     }
 
     /// The sheet the user means by "this one".
@@ -286,6 +561,11 @@ impl Board {
 
     pub fn can_bring_back(&self) -> bool {
         !self.closed.is_empty()
+    }
+
+    /// Whether what would be brought back is a whole board.
+    pub fn brings_back_board(&self) -> bool {
+        matches!(self.closed.last(), Some(Closed::Board(_)))
     }
 
     fn next(&mut self) -> u64 {
@@ -444,7 +724,7 @@ impl Board {
 
     /// The item called `name` is no longer among the user's.
     pub fn unkeep_item(&mut self, name: &str) {
-        for sheet in &mut self.sheets {
+        for sheet in self.everywhere_mut() {
             if let Origin::Item { item, kept, .. } = &mut sheet.origin {
                 *kept = *kept && item.name != name;
             }
@@ -498,54 +778,80 @@ impl Board {
         }
     }
 
+    fn take_out(&mut self, id: &str) -> Option<Sheet> {
+        let (sheets, looks) = self.holder(id)?;
+        let at = sheets.iter().position(|sheet| sheet.id == id)?;
+        looks.forget_sheet(id);
+        Some(sheets.remove(at))
+    }
+
     pub fn close(&mut self, id: &str) -> bool {
-        let Some(at) = self.sheets.iter().position(|s| s.id == id) else {
+        let Some(sheet) = self.take_out(id) else {
             return false;
         };
-        let sheet = self.sheets.remove(at);
-        self.looks.forget_sheet(id);
-        self.closed.push(sheet);
-        let extra = self.closed.len().saturating_sub(MAX_CLOSED);
-        self.closed.drain(..extra);
+        self.put_aside(Closed::Sheet(Box::new(sheet)));
         true
     }
 
     /// The private conversation is over: what was made in it goes, closed
     /// sheets too. True when there was any.
     pub fn end_private(&mut self) -> bool {
-        self.closed.retain(|sheet| !sheet.private);
+        self.closed.retain_mut(|closed| match closed {
+            Closed::Sheet(sheet) => !sheet.private,
+            Closed::Board(board) => {
+                board.sheets.retain(|sheet| !sheet.private);
+                true
+            }
+        });
         let gone: Vec<String> = self
-            .sheets
-            .iter()
+            .everywhere()
             .filter(|sheet| sheet.private)
             .map(|sheet| sheet.id.clone())
             .collect();
         for id in &gone {
-            self.looks.forget_sheet(id);
+            self.take_out(id);
         }
-        self.sheets.retain(|sheet| !sheet.private);
         !gone.is_empty()
     }
 
     /// Takes a sheet nothing was written on away for good.
     pub fn discard(&mut self, id: &str) {
-        self.looks.forget_sheet(id);
-        self.sheets.retain(|sheet| sheet.id != id);
+        self.take_out(id);
     }
 
-    /// Puts the last closed sheet back.
-    pub fn bring_back(&mut self) -> Result<String, String> {
-        if self.sheets.len() >= MAX_SHEETS {
+    /// Puts the last closed sheet on the open board, or opens the board that
+    /// was removed last.
+    pub fn bring_back(&mut self) -> Result<(), String> {
+        if self.brings_back_board() && self.others.len() + 1 >= MAX_BOARDS {
+            return Err(format!(
+                "The canvas has {MAX_BOARDS} boards. Remove one first."
+            ));
+        }
+        if !self.brings_back_board() && self.sheets.len() >= MAX_SHEETS {
             return Err(format!(
                 "The canvas holds {MAX_SHEETS} sheets. Close one first."
             ));
         }
-        let mut sheet = self.closed.pop().ok_or("There is no closed sheet.")?;
-        sheet.busy = false;
-        let id = sheet.id.clone();
-        self.sheets.push(sheet);
-        self.raise(&id);
-        Ok(id)
+        match self.closed.pop().ok_or("There is no closed sheet.")? {
+            Closed::Sheet(mut sheet) => {
+                sheet.busy = false;
+                let id = sheet.id.clone();
+                self.sheets.push(*sheet);
+                self.raise(&id);
+            }
+            Closed::Board(mut board) => {
+                // Another has its name by now.
+                if self.find(called(&board.name)).is_ok() {
+                    board.name = self.numbered();
+                }
+                for sheet in &mut board.sheets {
+                    sheet.busy = false;
+                }
+                self.others.push(*board);
+                self.turn_to(self.others.len());
+            }
+        }
+        Ok(())
     }
 
     /// Lays the open sheets side by side in `room`, around the pinned ones.
@@ -745,14 +1051,14 @@ impl Board {
     /// What goes in the file.
     fn saved(&self) -> Board {
         let mut out = self.clone();
-        out.sheets.retain(|sheet| !sheet.transient());
-        let kept: Vec<String> = out.sheets.iter().map(|s| s.id.clone()).collect();
-        for sheet in &self.sheets {
-            if !kept.contains(&sheet.id) {
-                out.looks.forget_sheet(&sheet.id);
+        let boards = out.others.iter_mut().map(|b| (&mut b.sheets, &mut b.looks));
+        for (sheets, looks) in std::iter::once((&mut out.sheets, &mut out.looks)).chain(boards) {
+            for sheet in sheets.iter().filter(|sheet| sheet.transient()) {
+                looks.forget_sheet(&sheet.id);
             }
+            sheets.retain(|sheet| !sheet.transient());
         }
-        for sheet in &mut out.sheets {
+        for sheet in out.everywhere_mut() {
             if matches!(
                 sheet.origin,
                 Origin::Computer { .. } | Origin::Live { .. } | Origin::Item { .. }
@@ -855,21 +1161,44 @@ impl Shelf {
     /// The file's sheets, with what only memory has. Closed sheets are
     /// dropped: the change may have been to forget what is on one.
     fn merge(&mut self, mut file: Board) {
-        let old = std::mem::take(&mut self.board);
-        for sheet in old.sheets {
-            let there = file.sheet_mut(&sheet.id);
-            match there {
-                Some(new) if new.surface.is_none() => new.surface = sheet.surface,
-                None if sheet.transient() => {
-                    if let Some(look) = old.looks.sheets.get(&sheet.id) {
-                        file.looks.sheets.insert(sheet.id.clone(), look.clone());
+        let mut old = std::mem::take(&mut self.board);
+        if old.name == file.name {
+            file.looks.trial = old.looks.trial.take();
+        }
+        let open = old.at();
+        for (at, name) in old.names().into_iter().enumerate() {
+            let (sheets, looks) = if at == open {
+                (std::mem::take(&mut old.sheets), &old.looks)
+            } else {
+                let board = old.folded(at);
+                let board = &mut old.others[board];
+                (std::mem::take(&mut board.sheets), &board.looks)
+            };
+            for sheet in sheets {
+                match file.sheet_mut(&sheet.id) {
+                    Some(new) if new.surface.is_none() => new.surface = sheet.surface,
+                    None if sheet.transient() => {
+                        let add = |board: &mut Board| {
+                            if let Some(look) = looks.sheets.get(&sheet.id) {
+                                board.looks.sheets.insert(sheet.id.clone(), look.clone());
+                            }
+                            board.sheets.push(sheet);
+                        };
+                        // Its board may have been removed or renamed.
+                        let there = file.find(&name).is_ok();
+                        let name = if there {
+                            name.clone()
+                        } else {
+                            file.name().to_string()
+                        };
+                        let trial = file.looks.trial.take();
+                        let _ = file.on(&name, add);
+                        file.looks.trial = trial;
                     }
-                    file.sheets.push(sheet);
+                    _ => {}
                 }
-                _ => {}
             }
         }
-        file.looks.trial = old.looks.trial;
         file.counter = file.counter.max(old.counter);
         self.board = file;
     }
@@ -923,8 +1252,7 @@ pub fn redact_in(
 ) -> std::io::Result<usize> {
     let hits = |board: &Board| -> Vec<String> {
         board
-            .sheets
-            .iter()
+            .everywhere()
             .filter(|sheet| sheet.words().lines().any(&mentioned))
             .map(|sheet| sheet.id.clone())
             .collect()
@@ -933,18 +1261,30 @@ pub fn redact_in(
         // An unreadable copy put aside earlier cannot be searched.
         let _ = std::fs::remove_file(folder.join(super::FILE).with_extension("json.broken"));
     }
-    let found = hits(&read_in(folder)?);
+    let named = |board: &Board| -> Vec<String> {
+        let others = board.others.iter().map(|board| &board.name);
+        let mut names: Vec<String> = others.chain([&board.name]).cloned().collect();
+        names.retain(|name| !name.is_empty() && mentioned(name));
+        names
+    };
+    let saved = read_in(folder)?;
+    let found = hits(&saved);
     // Written also when nothing is found: an app that runs then drops the
     // closed sheets it could bring back, which are not in the file.
     if !apply || !folder.join(super::FILE).exists() {
-        return Ok(found.len());
+        return Ok(found.len() + named(&saved).len());
     }
     change_in(folder, |board| {
         let found = hits(board);
         for id in &found {
             board.close(id);
         }
-        found.len()
+        // A board stays, under another name.
+        let names = named(board);
+        for name in &names {
+            let _ = board.rename_board(name, &board.numbered());
+        }
+        found.len() + names.len()
     })
 }
 
@@ -957,8 +1297,7 @@ pub fn wipe_in(folder: &Path) -> std::io::Result<usize> {
     }
     change_in(folder, |board| {
         let ids: Vec<String> = board
-            .sheets
-            .iter()
+            .everywhere()
             .filter(|sheet| matches!(sheet.origin, Origin::Bot { .. }))
             .map(|sheet| sheet.id.clone())
             .collect();
@@ -969,6 +1308,7 @@ pub fn wipe_in(folder: &Path) -> std::io::Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::super::compose;
+    use super::super::look::Changes;
     use super::super::surface::decode;
     use super::*;
 
@@ -1381,5 +1721,107 @@ mod tests {
         assert!(text.contains("BTC") && !text.contains("secret price"));
         let bad = renamed("");
         assert!(shelf.change(|b| b.change_item(&id, bad)).is_err());
+    }
+
+    #[test]
+    fn boards_keep_their_order_sheets_and_look() {
+        let mut board = Board::default();
+        let tent = written(&mut board, "Tent", "text");
+        assert_eq!(board.names(), ["Main"]);
+        board.rename_board("main", "personal").unwrap();
+        board.new_board("  work ").unwrap();
+        board.new_board("").unwrap();
+        assert_eq!(board.names(), ["Personal", "Work", "Board 3"]);
+        assert_eq!((board.name(), board.at()), ("Board 3", 2));
+        board.switch("WORK").unwrap();
+        assert!(board.sheets.is_empty());
+        let plan = written(&mut board, "Plan", "text");
+        assert_eq!(board.names(), ["Personal", "Work", "Board 3"]);
+        assert_eq!(board.counts(), [1, 1, 0]);
+        // A sheet on a folded board is still found, but not in front.
+        assert!(board.sheet(&tent).is_some() && !board.has(&tent));
+        assert_eq!(board.front().unwrap().id, plan);
+        // A name is not used twice.
+        assert!(board.rename_board("Work", "personal").is_err());
+        assert!(board.switch("Travel").is_err());
+        board.new_board("Personal").unwrap();
+        assert_eq!(board.at(), 0);
+        let on = board.on("Work", |b| b.sheets.len());
+        assert_eq!((on, board.name()), (Ok(1), "Personal"));
+        for n in 0..10 {
+            let _ = board.new_board(&format!("More {n}"));
+        }
+        assert_eq!(board.names().len(), MAX_BOARDS);
+    }
+
+    #[test]
+    fn a_sheet_moves_with_its_look_and_a_removed_board_comes_back() {
+        let mut board = Board::default();
+        let id = written(&mut board, "Tent", "text");
+        board.sheet_mut(&id).unwrap().place = Some(Rect::new(0.0, 0.0, 300.0, 200.0));
+        let look = Changes {
+            font_scale: Some(130),
+            ..Changes::default()
+        };
+        board.looks.sheets.insert(id.clone(), look.clone());
+        board.new_board("Work").unwrap();
+        board.move_sheet(&id, "Work").unwrap();
+        assert_eq!(board.counts(), [0, 1]);
+        assert_eq!(board.sheet(&id).unwrap().place, None);
+        assert_eq!(board.looks.sheets.get(&id), Some(&look));
+        // From the open board to a folded one, too.
+        board.move_sheet(&id, "Main").unwrap();
+        assert_eq!((board.counts(), board.name()), (vec![1, 0], "Work"));
+        assert!(board.looks.sheets.is_empty());
+
+        board.remove_board("Main").unwrap();
+        assert_eq!((board.names(), board.at()), (vec!["Work".to_string()], 0));
+        assert!(board.remove_board("Work").is_err());
+        assert!(board.sheet(&id).is_none() && board.brings_back_board());
+        board.bring_back().unwrap();
+        assert_eq!((board.names().len(), board.name()), (2, "Main"));
+        assert!(board.has(&id));
+        // The open one goes: the one beside it opens.
+        board.remove_board("Main").unwrap();
+        assert_eq!(board.name(), "Work");
+    }
+
+    #[test]
+    fn every_board_is_saved_merged_and_forgotten_from() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shelf = Shelf::open(folder.path());
+        let (dana, secret) = shelf.change(|board| {
+            let dana = written(board, "Tent", "Ask Dana");
+            let secret = written(board, "Secret", "x");
+            board.sheet_mut(&secret).unwrap().private = true;
+            board.new_board("Dana").unwrap();
+            (dana, secret)
+        });
+        let saved = read_in(folder.path()).unwrap();
+        assert_eq!((saved.names().len(), saved.at()), (2, 1));
+        assert!(saved.sheet(&dana).is_some() && saved.sheet(&secret).is_none());
+
+        let mentioned = |line: &str| line.contains("Dana");
+        assert_eq!(redact_in(folder.path(), false, mentioned).unwrap(), 2);
+        assert_eq!(redact_in(folder.path(), true, mentioned).unwrap(), 2);
+        assert!(shelf.sync());
+        assert_eq!(shelf.board().names(), ["Main", "Board 3"]);
+        assert!(shelf.board().sheet(&dana).is_none());
+        // What only memory has is still on its own board.
+        assert!(shelf.board().sheet(&secret).is_some() && !shelf.board().has(&secret));
+        assert!(shelf.change(Board::end_private));
+        assert!(shelf.board().sheet(&secret).is_none());
+
+        let bot = shelf.change(|board| {
+            let origin = Origin::Bot {
+                by: String::new(),
+                away: false,
+            };
+            let id = board.add("Answer", origin, |_| None, 0).unwrap();
+            board.switch("Main").unwrap();
+            id
+        });
+        assert_eq!(wipe_in(folder.path()).unwrap(), 1);
+        assert!(read_in(folder.path()).unwrap().sheet(&bot).is_none());
     }
 }

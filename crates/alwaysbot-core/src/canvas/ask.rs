@@ -4,6 +4,7 @@
 //! ordinary message is taken for one; in the canvas's own
 //! box for adding sheets the short forms do too.
 
+use super::boards;
 use super::chart;
 use super::cut;
 use super::facts::Topic;
@@ -49,6 +50,10 @@ pub enum Ask {
     CloseSheet,
     RollUp,
     RollUpAll,
+    /// Something about the boards themselves.
+    Board(boards::Wish),
+    /// Do this on the board of this name, which opens.
+    On(String, Box<Ask>),
 }
 
 impl Ask {
@@ -89,6 +94,8 @@ impl Ask {
             Ask::BringBack => "Here it is again.".to_string(),
             Ask::CloseSheet => "Closed.".to_string(),
             Ask::RollUp | Ask::RollUpAll => "Rolled up.".to_string(),
+            Ask::Board(wish) => wish.line(),
+            Ask::On(_, ask) => ask.line(),
         }
     }
 }

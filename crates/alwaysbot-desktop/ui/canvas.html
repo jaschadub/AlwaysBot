@@ -12,15 +12,21 @@
     <div id="frame">
       <header id="bar" data-tauri-drag-region>
         <h1 data-tauri-drag-region>Canvas</h1>
+        <nav id="boards" aria-label="Boards" data-tauri-drag-region></nav>
         <div id="window">
           <button id="pin" type="button" aria-label="Pin the canvas" aria-pressed="false" hidden>📌</button>
           <button id="close" type="button" aria-label="Close the canvas" title="Close. Your sheets stay. (Esc)">✕</button>
         </div>
+        <form id="board" aria-label="Board" hidden>
+          <input id="board-name" type="text" maxlength="24" autocomplete="off" spellcheck="false" aria-label="The board's name" />
+          <button id="board-yes" type="submit" class="main">Add</button>
+          <button id="board-remove" type="button">Remove</button>
+        </form>
       </header>
 
       <main id="desk" aria-label="Sheets">
         <section id="empty" hidden>
-          <h2>Nothing on the canvas yet</h2>
+          <h2 id="empty-title">Nothing on the canvas yet</h2>
           <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
           <div id="starters"></div>
           <p class="hint">Or say it below: “weather in Lisbon”, or “make me a card with …”. To talk with me, use my chat.</p>

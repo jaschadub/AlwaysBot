@@ -983,6 +983,11 @@ fn about_canvas(
         text: text.to_string(),
     }));
     emit(Update::Canvas(ask.clone()));
+    // Which board it goes on is the canvas's to see to.
+    let ask = match ask {
+        Ask::On(_, ask) => *ask,
+        ask => ask,
+    };
     match ask {
         Ask::Write { request, title } => Some((request, title)),
         ask => {

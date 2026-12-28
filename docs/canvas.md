@@ -39,7 +39,8 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 Type these in the box at the bottom of the canvas, or pick one with **▾**
 beside it. There you can leave out "on the canvas" for all but the first. By
 voice and in the bot's chat, only a message that names the canvas counts, or
-one that asks for a one that asks for a chart or an item while the canvas is open.
+one that asks for a chart or an item, or is about your
+[boards](#boards), while the canvas is open.
 Anything else you type in the box is a message for the bot: its chat opens
 with your words in it, and nothing is sent until you send it.
 
@@ -159,7 +160,34 @@ in the cloud are not listed.
 - **Ask about this** opens the bot's chat. The sheet, with your ticks and
   notes, goes along with the next message you send there.
 - **Copy** and **Save** (as a note) take your changes with them.
-- The canvas holds 12 sheets. In a narrow window they stack.
+- A board holds 12 sheets. In a narrow window they stack.
+
+## Boards
+
+One canvas can hold several boards, such as one for work and one at home.
+There is one to begin with. **+** in the top bar adds another, and from then
+on their names stand there.
+
+| Do this | Or say or type |
+|---|---|
+| Press **+** and give it a name | "new board Work" |
+| Click a name, or press Ctrl and its number | "switch to work", "next board" |
+| Drag a sheet by its bar onto a name | "move this to personal", "move the weather to work" |
+| Click the open board's name to rename or remove it | "rename this board to Home", "remove the work board" |
+
+![Dragging a sheet onto another board's name](images/canvas-boards.png)
+
+- New sheets land on the open board. Say where to put them elsewhere: "the
+  weather on my work board", "compare three tents on my personal board". That
+  board opens.
+- Each board keeps its own sheets, their places and its own look. A new one
+  starts with the look of the board you were on.
+- Only the open board is kept up to date. Another one catches up when you
+  open it. An answer that is still being written goes on where it began.
+- A removed board takes its sheets along. "Bring it back" undoes that until
+  AlwaysBot quits.
+- There is room for 8 boards with 12 sheets each. In a private conversation
+  none can be added or renamed, since names are saved.
 
 ## Changing how it looks
 
@@ -179,6 +207,7 @@ alwaysbot canvas put build.md --title "Night build"   # a Markdown file
 uptime | alwaysbot canvas put - --title "Server"         # what is piped in
 alwaysbot canvas put status.json                      # A2UI messages
 alwaysbot canvas check status.json                    # only say if it is fine
+alwaysbot canvas put build.md --board Work              # on that board
 alwaysbot canvas list
 alwaysbot canvas open
 ```
@@ -209,7 +238,8 @@ examples in `crates/alwaysbot-core/src/canvas/fixtures/`.
 - Sheets made in a [private conversation](memory.md#private-conversation)
   are marked, never saved, and gone when it ends.
 - [Forgetting](memory.md#what-forgetting-removes) something also takes away
-  sheets that mention it.
+  sheets that mention it, on every board, and a board named after it gets a
+  number for a name.
 
 ## Not there yet
 

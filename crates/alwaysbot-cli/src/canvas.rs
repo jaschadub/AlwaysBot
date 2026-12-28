@@ -7,7 +7,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use alwaysbot_brain::watch::{Bridge, Caller};
-use alwaysbot_core::canvas::board::{self, Origin};
+use alwaysbot_core::canvas::board::{self, Board, Origin};
 use alwaysbot_core::canvas::feeds::{self, Feed};
 use alwaysbot_core::canvas::item::{self, Item};
 use alwaysbot_core::canvas::surface::{self, Message};
@@ -15,6 +15,24 @@ use alwaysbot_core::canvas::{compose, facts, logs, look, short_hash, text_of};
 use alwaysbot_core::paths::Paths;
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
+
+/// Changes the board called `on`, or else the open one.
+fn change<R>(
+    home: &Path,
+    on: Option<&str>,
+    change: impl FnOnce(&mut Board) -> Result<R>,
+) -> Result<R> {
+    board::change_in(home, |board| match on {
+        None => change(board),
+        Some(name) => {
+            let names = board.names().join(", ");
+            board
+                .on(name, change)
+                .map_err(|why| anyhow::anyhow!("{why} There is: {names}."))?
+        }
+    })
+    .context("cannot change the canvas")?
+}
 
 /// The most that is read: far above what a sheet may hold.
 const MAX_INPUT: u64 = 4 * 1024 * 1024;
@@ -58,7 +76,7 @@ pub enum Items {
     Remove { name: String },
 }
 
-pub fn items(paths: &Paths, action: Items) -> Result<()> {
+pub fn items(paths: &Paths, action: Items, on: Option<&str>) -> Result<()> {
     let home = &paths.home;
     let find = |name: &str| {
         let same = |item: &Item| item.name.eq_ignore_ascii_case(name.trim());
@@ -72,9 +90,10 @@ pub fn items(paths: &Paths, action: Items) -> Result<()> {
     };
     let show = |item: Item, kept: bool| {
         let name = item.name.clone();
-        board::change_in(home, |board| board.show_item(item, kept, now()))
-            .context("cannot change the canvas")?
-            .map_err(anyhow::Error::msg)?;
+        change(home, on, |board| {
+            let shown = board.show_item(item, kept, now());
+            shown.map_err(anyhow::Error::msg)
+        })?;
         println!("{name} is on the canvas.");
         Ok(())
     };
@@ -124,7 +143,7 @@ pub fn items(paths: &Paths, action: Items) -> Result<()> {
 }
 
 /// Puts a live sheet on the canvas; the desktop app fetches it.
-pub fn live(paths: &Paths, what: Live) -> Result<()> {
+pub fn live(paths: &Paths, what: Live, on: Option<&str>) -> Result<()> {
     let feed = match what {
         Live::Weather { place } => Feed::Weather {
             place: place.join(" "),
@@ -167,8 +186,9 @@ pub fn live(paths: &Paths, what: Live) -> Result<()> {
             }
         }
     };
-    let (id, _) = board::change_in(&paths.home, |board| board.show_feed(&feed, now()))?
-        .map_err(anyhow::Error::msg)?;
+    let (id, _) = change(&paths.home, on, |board| {
+        board.show_feed(&feed, now()).map_err(anyhow::Error::msg)
+    })?;
     println!("{id}");
     Ok(())
 }
@@ -257,6 +277,7 @@ fn put_in(
     bytes: &[u8],
     title: Option<&str>,
     name: Option<&str>,
+    on: Option<&str>,
     now: i64,
 ) -> Result<Vec<String>> {
     let messages = match input(bytes)? {
@@ -278,7 +299,7 @@ fn put_in(
                 compose::sheet(&id, title, &text)
             };
             sheet.check()?;
-            return board::change_in(home, |board| {
+            return change(home, on, |board| {
                 match board.sheet(&id).map(|sheet| &sheet.origin) {
                     Some(Origin::Program) => {
                         board.fill(&id, sheet, now);
@@ -286,11 +307,11 @@ fn put_in(
                     }
                     _ => Ok(vec![board.take(Message::Create(sheet), now)?]),
                 }
-            })?;
+            });
         }
     };
     // All or nothing: a refused message leaves the canvas as it was.
-    board::change_in(home, |board| {
+    change(home, on, |board| {
         let mut next = board.clone();
         let mut touched = Vec::new();
         for message in messages {
@@ -301,15 +322,21 @@ fn put_in(
         }
         *board = next;
         Ok(touched)
-    })?
+    })
 }
 
-pub fn put(home: &Path, file: &Path, title: Option<&str>, name: Option<&str>) -> Result<()> {
+pub fn put(
+    home: &Path,
+    file: &Path,
+    title: Option<&str>,
+    name: Option<&str>,
+    on: Option<&str>,
+) -> Result<()> {
     let bytes = read(file)?;
     let stem = file.file_stem().and_then(|stem| stem.to_str());
     let markdown = !text_of(&bytes).trim_start().starts_with('{');
     let title = title.or(stem.filter(|stem| markdown && *stem != "-"));
-    for id in put_in(home, &bytes, title, name, now())? {
+    for id in put_in(home, &bytes, title, name, on, now())? {
         println!("{id}");
     }
     Ok(())
@@ -344,9 +371,23 @@ pub fn check(file: &Path) -> Result<()> {
 }
 
 pub fn list(home: &Path) -> Result<()> {
-    let board = board::read_in(home).context("cannot read the canvas")?;
+    let mut board = board::read_in(home).context("cannot read the canvas")?;
+    let names = board.names();
+    if let [_] = names.as_slice() {
+        list_sheets(&board, "");
+        return Ok(());
+    }
+    let open = board.at();
+    for (n, name) in names.iter().enumerate() {
+        println!("{name}{}", if n == open { " (open)" } else { "" });
+        let _ = board.on(name, |board| list_sheets(board, "  "));
+    }
+    Ok(())
+}
+
+fn list_sheets(board: &Board, before: &str) {
     if board.sheets.is_empty() {
-        println!("Nothing on the canvas.");
+        println!("{before}Nothing on the canvas.");
     }
     for sheet in &board.sheets {
         let from = match &sheet.origin {
@@ -358,9 +399,11 @@ pub fn list(home: &Path) -> Result<()> {
             Origin::You => "you",
         };
         let rolled = if sheet.rolled { ", rolled up" } else { "" };
-        println!("{}  {} (from {from}{rolled})", sheet.id, sheet.title);
+        println!(
+            "{before}{}  {} (from {from}{rolled})",
+            sheet.id, sheet.title
+        );
     }
-    Ok(())
 }
 
 fn now() -> i64 {
@@ -374,7 +417,16 @@ mod tests {
     #[test]
     fn markdown_put_again_replaces_its_sheet() {
         let home = tempfile::tempdir().unwrap();
-        let put = |text: &str| put_in(home.path(), text.as_bytes(), Some("Night Build!"), None, 5);
+        let put = |text: &str| {
+            put_in(
+                home.path(),
+                text.as_bytes(),
+                Some("Night Build!"),
+                None,
+                None,
+                5,
+            )
+        };
         assert_eq!(put("Linux: passed").unwrap(), ["s_night_build"]);
         assert_eq!(put("- [ ] Tag it").unwrap(), ["s_night_build"]);
         let board = board::read_in(home.path()).unwrap();
@@ -388,7 +440,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let text = "2026-12-23 08:00:00 INFO up\n2026-12-23 08:00:01 ERROR down\n\
                     2026-12-23 08:00:02 INFO up again\n";
-        put_in(home.path(), text.as_bytes(), Some("app"), None, 1).unwrap();
+        put_in(home.path(), text.as_bytes(), Some("app"), None, None, 1).unwrap();
         let board = board::read_in(home.path()).unwrap();
         assert!(board.sheets[0].markdown().contains("Error: down"));
     }
@@ -406,7 +458,7 @@ mod tests {
             format!(r#"{{"version":"1.0","deleteSurface":{{"surfaceId":"{id}"}}}}"#),
         ] {
             let name = (!text.starts_with('{')).then_some(id.as_str());
-            assert!(put_in(home.path(), text.as_bytes(), None, name, 2).is_err());
+            assert!(put_in(home.path(), text.as_bytes(), None, name, None, 2).is_err());
         }
         assert_eq!(board::read_in(home.path()).unwrap(), before);
     }
@@ -418,10 +470,10 @@ mod tests {
         let made = serde_json::json!({"version": "1.0", "createSurface": sheet}).to_string();
         let gone = r#"{"version":"1.0","deleteSurface":{"surfaceId":"s_none"}}"#;
         let both = format!("{made}\n{gone}\n");
-        assert!(put_in(home.path(), both.as_bytes(), None, None, 1).is_err());
+        assert!(put_in(home.path(), both.as_bytes(), None, None, None, 1).is_err());
         assert!(board::read_in(home.path()).unwrap().sheets.is_empty());
         assert_eq!(
-            put_in(home.path(), made.as_bytes(), None, None, 1).unwrap(),
+            put_in(home.path(), made.as_bytes(), None, None, None, 1).unwrap(),
             ["s_a"]
         );
     }
@@ -438,5 +490,22 @@ mod tests {
         for title in [long, "\u{65c5}\u{884c}", "Caf\u{e9}", "!"] {
             assert!(surface::is_surface_id(&name_of(title)), "{title}");
         }
+    }
+
+    #[test]
+    fn a_sheet_goes_on_the_board_that_is_named() {
+        let home = tempfile::tempdir().unwrap();
+        let put = |on| put_in(home.path(), b"- [ ] Ship", Some("Plan"), None, on, 1);
+        assert!(put(Some("Work")).unwrap_err().to_string().contains("Main"));
+        board::change_in(home.path(), |board| {
+            board.new_board("Work").unwrap();
+            board.switch("Main").unwrap();
+        })
+        .unwrap();
+        put(Some("work")).unwrap();
+        // Put again it is replaced where it is.
+        put(None).unwrap();
+        let board = board::read_in(home.path()).unwrap();
+        assert_eq!((board.counts(), board.name()), (vec![0, 1], "Main"));
     }
 }

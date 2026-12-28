@@ -142,6 +142,115 @@
     dress();
   }).observe(root, { attributes: true, attributeFilter: ["data-theme", "data-sheet"] });
 
+  // ───────────── boards ─────────────
+
+  const tabs = $("boards");
+  const boardForm = $("board");
+  const boardName = $("board-name");
+  let naming = null; // the board whose name is changed, or "" for a new one
+  let sure = false; // asked once whether to remove it
+
+  function drawBoards() {
+    const several = view.boards.length > 1;
+    $("empty-title").textContent = several
+      ? `Nothing on ${view.boards[view.board].name} yet`
+      : "Nothing on the canvas yet";
+    const key = JSON.stringify([view.boards, view.board]);
+    if (tabs.dataset.key === key) return;
+    tabs.dataset.key = key;
+    const focused = document.activeElement?.closest?.("#boards button")?.dataset.board;
+    const all = (several ? view.boards : []).map(({ name, sheets }, n) => {
+      const open = n === view.board;
+      const tab = el("button", "tab", name);
+      tab.type = "button";
+      tab.dataset.board = name;
+      if (open) tab.setAttribute("aria-current", "true");
+      const count = sheets === 1 ? "1 sheet" : `${sheets} sheets`;
+      tab.title = open
+        ? `${name}, ${count}. Click to rename or remove it`
+        : `Open ${name}, ${count}. Drop a sheet here to move it`;
+      tab.addEventListener("click", () => {
+        if (!open) {
+          showBoard(null);
+          act({ do: "board", name });
+        } else showBoard(naming === name ? null : name, tab);
+      });
+      return tab;
+    });
+    const add = el("button", "add-board", "+");
+    add.type = "button";
+    add.title = "Add a board, such as one for work";
+    add.setAttribute("aria-label", "Add a board");
+    add.addEventListener("click", () => showBoard(naming === "" ? null : "", add));
+    tabs.replaceChildren(...all, add);
+    // The one that was open may be gone.
+    if (naming && !view.boards.some(({ name }) => name === naming)) showBoard(null);
+    if (focused) {
+      [...tabs.children].find((tab) => tab.dataset.board === focused)?.focus();
+    }
+    openTabInSight();
+  }
+  const openTabInSight = () =>
+    tabs.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  new ResizeObserver(openTabInSight).observe(tabs);
+  tabs.addEventListener("wheel", (event) => {
+    tabs.scrollLeft += event.deltaX || event.deltaY;
+  }, { passive: true });
+
+  // Under its tab, and all of it in sight.
+  function placeBoard(left) {
+    boardForm.style.left = "0";
+    const most = $("bar").offsetWidth - boardForm.offsetWidth - 8;
+    boardForm.style.left = `${Math.max(Math.min(left, most), 8)}px`;
+  }
+  function showBoard(name, by) {
+    naming = name;
+    sure = false;
+    boardForm.hidden = name === null;
+    if (name === null) return;
+    boardName.value = name;
+    boardName.placeholder = "Such as Work";
+    $("board-yes").textContent = name ? "Rename" : "Add";
+    $("board-remove").hidden = !name;
+    $("board-remove").textContent = "Remove";
+    placeBoard(by.getBoundingClientRect().left - $("bar").getBoundingClientRect().left);
+    boardName.focus();
+    boardName.select();
+  }
+  boardForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const to = boardName.value.trim();
+    if (naming === "") act({ do: "newboard", name: to });
+    else if (to && to !== naming) act({ do: "renameboard", name: naming, to });
+    showBoard(null);
+  });
+  $("board-remove").addEventListener("click", async () => {
+    const name = naming;
+    const { sheets } = view.boards.find((board) => board.name === name) ?? { sheets: 0 };
+    if (sheets && !sure) {
+      sure = true;
+      $("board-remove").textContent = `Remove with ${sheets === 1 ? "its sheet" : `its ${sheets} sheets`}?`;
+      placeBoard(boardForm.offsetLeft);
+      return;
+    }
+    showBoard(null);
+    await act({ do: "removeboard", name });
+    if (!view.boards.some((board) => board.name === name)) {
+      say(`${name} is gone. “Bring it back” undoes that.`);
+    }
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (naming !== null && !event.target.closest("#board, #boards")) showBoard(null);
+  });
+
+  // The tab of another board under the pointer, for a sheet dragged there.
+  function tabAt(event) {
+    const tab = document.elementFromPoint(event.clientX, event.clientY)?.closest?.(".tab");
+    const over = tab && !tab.hasAttribute("aria-current") ? tab : null;
+    for (const other of tabs.children) other.classList.toggle("over", other === over);
+    return over?.dataset.board;
+  }
+
   // ───────────── sheets ─────────────
 
   // The scrollbar the desk has when the sheets are in rows does not count,
@@ -322,7 +431,7 @@
     node.addEventListener("pointerdown", () => {
       if (view.front !== id) act({ do: "raise", id });
     }, true);
-    drag(nodes, bar, (place, dx, dy) => ({ ...place, x: place.x + dx, y: place.y + dy }), id);
+    drag(nodes, bar, (place, dx, dy) => ({ ...place, x: place.x + dx, y: place.y + dy }), id, true);
     drag(nodes, grip, (place, dx, dy) => ({
       ...place,
       w: Math.max(place.w + dx, MIN.w),
@@ -365,7 +474,7 @@
     act({ do: "move", id, place: next, by_user: true });
   }
 
-  function drag(nodes, by, change, id) {
+  function drag(nodes, by, change, id, moves = false) {
     by.addEventListener("pointerdown", (event) => {
       const pressed = event.target.closest("button");
       if (event.button !== 0 || narrow() || (pressed && pressed !== nodes.handle)) return;
@@ -374,14 +483,24 @@
       by.setPointerCapture(event.pointerId);
       nodes.dragging = true;
       document.body.classList.add("holding");
-      const follow = (e) =>
+      let onto = null;
+      const follow = (e) => {
         lay(nodes, change(start.place, e.clientX - start.x, e.clientY - start.y));
+        onto = moves ? tabAt(e) : null;
+        nodes.node.classList.toggle("leaving", Boolean(onto));
+      };
       const drop = () => {
         by.removeEventListener("pointermove", follow);
         nodes.dragging = false;
         document.body.classList.remove("holding");
-        nodes.node.classList.remove("held");
-        if (nodes.place !== start.place) moved(nodes, id, nodes.place);
+        nodes.node.classList.remove("held", "leaving");
+        if (onto) {
+          for (const tab of tabs.children) tab.classList.remove("over");
+          lay(nodes, start.place);
+          act({ do: "moveto", id, board: onto }).then(() => {
+            if (!current(id)) say(`Moved to ${onto}.`);
+          });
+        } else if (nodes.place !== start.place) moved(nodes, id, nodes.place);
       };
       nodes.node.classList.add("held");
       by.addEventListener("pointermove", follow);
@@ -629,6 +748,7 @@
       nodes.node.remove();
       drawn.delete(id);
     }
+    drawBoards();
     flow();
     const known = new Set(drawn.keys());
     for (const sheet of view.sheets) drawSheet(sheet);
@@ -830,7 +950,9 @@
       ...(offers.agents ? [["Agents", live({ kind: "agents" })]] : []),
       ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
     ];
-    if (view?.closed) items.push(["The last closed sheet", { do: "back" }]);
+    if (view?.closed) {
+      items.push([view.closed_board ? "The last removed board" : "The last closed sheet", { do: "back" }]);
+    }
     items.push(["Your own"], ["Make an item…", () => begin("Make me a card with ")]);
     for (const name of offers.items ?? []) items.push([name, { do: "item", name, kept: true }]);
     items.push(["An item from a file…", () => $("item-file").click()], ["To start from"]);
@@ -895,12 +1017,24 @@
       else if (!menu.hidden) {
         showMenu(false);
         $("pick").focus();
+      } else if (naming !== null) {
+        showBoard(null);
+        words.focus();
       } else if (!$("look").hidden) {
         showLook(false);
         $("look-open").focus();
       } else if (view?.trial) act({ do: "undo" });
       else if (writes(document.activeElement)) document.activeElement.blur();
       else invoke("canvas_close");
+      return;
+    }
+    // Ctrl and a number opens that board.
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && /^[1-9]$/.test(event.key)) {
+      const board = view?.boards[Number(event.key) - 1];
+      if (board && view.boards.length > 1) {
+        event.preventDefault();
+        act({ do: "board", name: board.name });
+      }
       return;
     }
     // A letter typed on nothing in particular is for the box; it lands

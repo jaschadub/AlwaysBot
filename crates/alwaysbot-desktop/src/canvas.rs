@@ -21,6 +21,7 @@ use alwaysbot_brain::feeds as fetching;
 use alwaysbot_brain::watch::{Bridge, Days};
 use alwaysbot_core::canvas::ask::{self, Ask, Place};
 use alwaysbot_core::canvas::board::{Board, Origin, Page, Sheet, Shelf};
+use alwaysbot_core::canvas::boards::{self, Boards};
 use alwaysbot_core::canvas::compose;
 use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
@@ -54,6 +55,12 @@ static OPEN: AtomicBool = AtomicBool::new(false);
 /// A look is shown and waits to be kept.
 static TRYING: AtomicBool = AtomicBool::new(false);
 
+/// The user's boards, for reading what is said about them.
+static BOARDS: Mutex<Boards> = Mutex::new(Boards {
+    names: Vec::new(),
+    open: 0,
+});
+
 /// Whether the canvas window is open.
 pub fn is_open() -> bool {
     OPEN.load(Ordering::Relaxed)
@@ -74,6 +81,27 @@ pub fn wanted(text: &str) -> Option<Ask> {
 /// What `text` wants, the tools the user turned on included.
 /// `may_name_a_tool` is unset for words that are not about the canvas.
 fn understand(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
+    let boards = BOARDS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(wish) = boards.understand(text, place.on_canvas, place.open) {
+        return Some(Ask::Board(wish));
+    }
+    if place.on_canvas || place.open || may_name_a_tool {
+        if let Some((board, rest)) = boards.landing(text) {
+            // Read as if it were for the canvas, which it is.
+            let ask = on_open_board(&format!("{rest} on the canvas"), place, true);
+            return ask.map(|ask| Ask::On(board, Box::new(ask)));
+        }
+    }
+    on_open_board(text, place, may_name_a_tool).or_else(|| {
+        // Nothing else is called that.
+        let name = boards.names.iter();
+        let mut name = name.filter(|name| name.to_lowercase() == text.trim().to_lowercase());
+        let name = name.next().filter(|_| place.on_canvas)?;
+        Some(Ask::Board(boards::Wish::Switch(name.clone())))
+    })
+}
+
+fn on_open_board(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
     let ask = ask::understand(text, place);
     if place.open && matches!(ask, None | Some(Ask::Write { .. })) && items::shapes_front(text) {
         return Some(Ask::Shape(text.to_string()));
@@ -224,6 +252,9 @@ pub fn start(app: &AppHandle, paths: &Paths) {
         ticks: None,
         samples: Vec::new(),
     })));
+    if let Some(state) = state(app) {
+        state.note_front();
+    }
     let app = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_secs(1));
@@ -454,6 +485,13 @@ impl State {
         let board = self.shelf.board();
         let front = board.front().map(|sheet| sheet.id.clone());
         View {
+            boards: board
+                .names()
+                .into_iter()
+                .zip(board.counts())
+                .map(|(name, sheets)| Tab { name, sheets })
+                .collect(),
+            board: board.at(),
             sheets: board.sheets.iter().map(|sheet| self.sheet(sheet)).collect(),
             front,
             look: Dressed::new(board.looks.shown(None)),
@@ -463,6 +501,7 @@ impl State {
                 seconds: (trial.until - now()).max(0),
             }),
             closed: board.can_bring_back(),
+            closed_board: board.brings_back_board(),
             private: self.private,
             crowded: board.shown(self.room).1,
             room: self.room,
@@ -592,8 +631,18 @@ struct SheetView {
     item: Option<items::Shown>,
 }
 
+/// A board, as its tab shows it.
+#[derive(Debug, Clone, Serialize)]
+struct Tab {
+    name: String,
+    sheets: usize,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct View {
+    boards: Vec<Tab>,
+    /// Which of them is open. The sheets are that one's.
+    board: usize,
     sheets: Vec<SheetView>,
     /// The sheet "this one" means.
     front: Option<String>,
@@ -601,6 +650,8 @@ pub struct View {
     trial: Option<Trial>,
     /// A closed sheet can be brought back.
     closed: bool,
+    /// It is a whole board.
+    closed_board: bool,
     private: bool,
     /// There is no room for all the sheets, so they scroll.
     crowded: bool,
@@ -625,6 +676,7 @@ pub fn line(ask: &Ask) -> String {
         {
             "I can't tell how busy this computer is.".to_string()
         }
+        Ask::On(_, ask) => line(ask),
         ask => ask.line(),
     }
 }
@@ -636,6 +688,11 @@ pub fn act(app: &AppHandle, ask: Ask) {
             let _ = window.close();
         }
         return;
+    }
+    if let Ask::On(board, ask) = ask {
+        // Its board opens first, so everything lands there.
+        change(app, |state| state.turn_to(&board));
+        return act(app, *ask);
     }
     // Everything else is to be seen.
     open(app);
@@ -679,6 +736,11 @@ impl State {
             Ask::Open | Ask::Close | Ask::MustStay | Ask::WhichRepository | Ask::Write { .. } => {}
             // The brain may be needed, so these are begun apart.
             Ask::Item(_) | Ask::Shape(_) => {}
+            Ask::On(board, ask) => {
+                self.turn_to(&board)?;
+                self.act(*ask)?;
+            }
+            Ask::Board(wish) => self.boards(wish)?,
             Ask::Live(feed) => self.show_live(&feed)?,
             Ask::Tidy => {
                 self.board(|board| board.tidy(room));
@@ -743,6 +805,7 @@ impl State {
             }
             Ask::BringBack => {
                 self.board(|board| board.bring_back())?;
+                self.refill();
             }
             Ask::CloseSheet => {
                 let id = front.ok_or("There is no open sheet.")?;
@@ -757,6 +820,70 @@ impl State {
                     sheet.rolled = true;
                 }
             }),
+        }
+        Ok(())
+    }
+
+    /// Opens a board, with what is known by now on its sheets.
+    fn turn_to(&mut self, name: &str) -> Result<(), String> {
+        self.board(|board| board.switch(name))?;
+        self.refill();
+        Ok(())
+    }
+
+    /// The sheets of a board that was folded away were not kept up to date.
+    fn refill(&mut self) {
+        for id in self.names() {
+            let topics = self.topics(&id);
+            if !topics.is_empty() && topics.iter().all(|t| self.readings.contains_key(t)) {
+                self.fill(&id);
+            }
+            self.fill_live(&id);
+            self.fill_item(&id);
+        }
+    }
+
+    fn boards(&mut self, wish: boards::Wish) -> Result<(), String> {
+        use boards::Wish;
+        let kept_out = || {
+            if self.private {
+                return Err("A board's name is saved, and nothing is in a private \
+                     conversation. Do it afterwards."
+                    .to_string());
+            }
+            Ok(())
+        };
+        match wish {
+            Wish::Switch(name) => self.turn_to(&name)?,
+            Wish::New(name) => {
+                kept_out()?;
+                self.board(|board| board.new_board(&name))?;
+                self.refill();
+            }
+            Wish::Rename { board, to } => {
+                kept_out()?;
+                self.board(|b| b.rename_board(&board, &to))?;
+            }
+            Wish::Remove(name) => {
+                self.board(|board| board.remove_board(&name))?;
+                self.refill();
+            }
+            Wish::Move { sheet, to } => {
+                let board = self.shelf.board();
+                let found = match &sheet {
+                    None => board.front(),
+                    Some(title) => board.sheets.iter().find(|sheet| {
+                        let there = sheet.title.to_lowercase();
+                        there == *title || there.split(' ').any(|word| word == title)
+                    }),
+                };
+                let id = found.map(|sheet| sheet.id.clone()).ok_or(match sheet {
+                    None => "There is no open sheet.".to_string(),
+                    Some(title) => format!("There is no sheet called {title} on this board."),
+                })?;
+                self.board(|board| board.move_sheet(&id, &to))?;
+            }
+            Wish::Which(_) | Wish::Missing(_) => {}
         }
         Ok(())
     }
@@ -1208,10 +1335,29 @@ pub enum Deed {
     UndoItem {
         id: String,
     },
+    /// Open the board of this name.
+    Board {
+        name: String,
+    },
+    NewBoard {
+        name: String,
+    },
+    RenameBoard {
+        name: String,
+        to: String,
+    },
+    RemoveBoard {
+        name: String,
+    },
+    /// Put a sheet on another board.
+    MoveTo {
+        id: String,
+        board: String,
+    },
     Notes,
     List,
     Tidy,
-    /// Bring back the last closed sheet.
+    /// Bring back the last closed sheet or removed board.
     Back,
     Raise {
         id: String,
@@ -1298,6 +1444,9 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
             | Deed::Item { .. }
             | Deed::Import { .. }
             | Deed::Allow { .. }
+            | Deed::Board { .. }
+            | Deed::RemoveBoard { .. }
+            | Deed::Back
     );
     // The sheets are drawn elsewhere when the window becomes too small.
     if let Deed::Room { room } = deed {
@@ -1362,6 +1511,13 @@ impl State {
             Deed::UndoItem { id } => {
                 self.undo_item(&id);
             }
+            Deed::Board { name } => self.turn_to(&name)?,
+            Deed::NewBoard { name } => self.boards(boards::Wish::New(name))?,
+            Deed::RenameBoard { name: board, to } => {
+                self.boards(boards::Wish::Rename { board, to })?;
+            }
+            Deed::RemoveBoard { name } => self.boards(boards::Wish::Remove(name))?,
+            Deed::MoveTo { id, board } => self.board(|b| b.move_sheet(&id, &board))?,
             Deed::Notes => self.act(Ask::Notes("Notes".to_string()))?,
             Deed::List => self.act(Ask::List("List".to_string()))?,
             Deed::Tidy => self.act(Ask::Tidy)?,
@@ -1474,7 +1630,15 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
         open: true,
         trying: TRYING.load(Ordering::Relaxed),
     };
-    match understand(&text, place, true) {
+    let (board, ask) = match understand(&text, place, true) {
+        Some(Ask::On(board, ask)) => (Some(board), Some(*ask)),
+        ask => (None, ask),
+    };
+    // What goes to the bot is read again there, board and all.
+    if let Some(board) = board.filter(|_| !matches!(ask, Some(Ask::Write { .. }))) {
+        change(&app, |state| state.turn_to(&board)).unwrap_or(Ok(()))?;
+    }
+    match ask {
         None => {
             let fill = Fill { text, about: None };
             crate::fill_chat(&app, Some(fill));
@@ -1780,5 +1944,35 @@ mod tests {
         };
         assert_eq!(tiny.clamped(None).width, 400.0);
         assert_eq!(tiny.clamped(None).height, 764.0);
+    }
+
+    #[test]
+    fn a_request_says_which_board_it_is_for() {
+        *BOARDS.lock().unwrap() = Boards {
+            names: vec!["Main".to_string(), "Work".to_string()],
+            open: 0,
+        };
+        let place = Place {
+            on_canvas: true,
+            open: true,
+            trying: false,
+        };
+        let read = |text: &str| understand(text, place, true);
+        let on_work = |ask| Some(Ask::On("Work".to_string(), Box::new(ask)));
+        let weather = Ask::Live(Feed::Weather {
+            place: "Lisbon".into(),
+        });
+        assert_eq!(
+            read("weather in Lisbon on my work board"),
+            on_work(weather.clone())
+        );
+        assert_eq!(read("weather in Lisbon"), Some(weather));
+        assert_eq!(read("put that on the work board"), on_work(Ask::Last));
+        assert!(matches!(
+            read("compare three tents on my work board"),
+            Some(Ask::On(_, ask)) if matches!(*ask, Ask::Write { .. })
+        ));
+        let switch = Ask::Board(boards::Wish::Switch("Work".to_string()));
+        assert_eq!(read("work"), Some(switch));
     }
 }

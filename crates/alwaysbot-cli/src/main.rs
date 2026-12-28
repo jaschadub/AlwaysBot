@@ -402,21 +402,30 @@ enum CanvasAction {
         /// from the title by default (Markdown only)
         #[arg(long)]
         name: Option<String>,
+        /// The board to put it on; the open one by default
+        #[arg(long)]
+        board: Option<String>,
     },
     /// Put a sheet on the canvas that keeps itself up to date while the
     /// canvas is open. No model is asked
     Live {
         #[command(subcommand)]
         what: canvas::Live,
+        /// The board to put it on; the open one by default
+        #[arg(long, global = true)]
+        board: Option<String>,
     },
     /// Items made by describing them: list them, or pass them on as files
     Items {
         #[command(subcommand)]
         action: canvas::Items,
+        /// The board to put an item on; the open one by default
+        #[arg(long, global = true)]
+        board: Option<String>,
     },
     /// Say whether the canvas understands a file, and change nothing
     Check { file: PathBuf },
-    /// List the sheets
+    /// List the sheets, board by board
     List,
     /// Open the canvas in the desktop app that is running
     Open,
@@ -2420,11 +2429,22 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         } => trust::activity(&paths, today, all, clear, yes)?,
         Command::Agents { action } => agents::run(&paths, action)?,
         Command::Canvas { action } => match action {
-            CanvasAction::Put { file, title, name } => {
-                canvas::put(&paths.home, &file, title.as_deref(), name.as_deref())?
+            CanvasAction::Put {
+                file,
+                title,
+                name,
+                board,
+            } => canvas::put(
+                &paths.home,
+                &file,
+                title.as_deref(),
+                name.as_deref(),
+                board.as_deref(),
+            )?,
+            CanvasAction::Live { what, board } => canvas::live(&paths, what, board.as_deref())?,
+            CanvasAction::Items { action, board } => {
+                canvas::items(&paths, action, board.as_deref())?
             }
-            CanvasAction::Live { what } => canvas::live(&paths, what)?,
-            CanvasAction::Items { action } => canvas::items(&paths, action)?,
             CanvasAction::Check { file } => canvas::check(&file)?,
             CanvasAction::List => canvas::list(&paths.home)?,
             CanvasAction::Open => {

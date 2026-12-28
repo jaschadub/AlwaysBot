@@ -1737,7 +1737,7 @@ th[aria-sort="descending"] button::after {
   cursor: grab;
 }
 #bar h1 {
-  flex: 1;
+  flex: none;
   margin: 0;
   overflow: hidden;
   font-size: 14px;
@@ -1752,6 +1752,78 @@ th[aria-sort="descending"] button::after {
 }
 #window {
   display: flex;
+}
+#boards {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  overflow-x: auto;
+  scroll-padding-right: 36px;
+  scrollbar-width: none;
+}
+/* With more boards than fit, it stays in sight. */
+#boards .add-board {
+  position: sticky;
+  right: 0;
+  background: var(--ledge);
+}
+#boards::-webkit-scrollbar {
+  display: none;
+}
+#boards button {
+  flex: none;
+  max-width: 180px;
+  padding: 3px 10px;
+  border-color: transparent;
+  color: var(--faint);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  outline-offset: -2px;
+}
+#boards .tab[aria-current] {
+  background: var(--desk);
+  border-color: var(--edge);
+  color: var(--ink);
+  font-weight: 650;
+}
+/* A sheet held over it goes there. */
+#boards .tab.over {
+  border-color: var(--my-accent, var(--accent));
+  box-shadow: inset 0 0 0 1px var(--my-accent, var(--accent));
+  color: var(--ink);
+}
+.sheet.leaving {
+  opacity: 0.45;
+}
+#board {
+  position: absolute;
+  top: calc(100% + 6px);
+  display: flex;
+  gap: 6px;
+  max-width: calc(100% - 16px);
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--paper);
+  color: var(--ink);
+  cursor: default;
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--ink) 16%, transparent),
+    0 10px 30px var(--shade);
+}
+#board input {
+  width: 150px;
+  min-width: 60px;
+  padding: 5px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--desk);
+}
+#board button {
+  white-space: nowrap;
 }
 #window button {
   padding: 3px 9px;

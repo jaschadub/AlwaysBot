@@ -129,6 +129,10 @@ impl State {
         *FRONT.lock().unwrap_or_else(|e| e.into_inner()) = front;
         let trying = board.looks.trial.is_some() || self.undecided().is_some();
         TRYING.store(trying, Ordering::Relaxed);
+        *BOARDS.lock().unwrap_or_else(|e| e.into_inner()) = Boards {
+            names: board.names(),
+            open: board.at(),
+        };
     }
 
     /// The item "keep it" and "undo" are about.
@@ -137,7 +141,8 @@ impl State {
         if now() - at > TALKED_ABOUT {
             return None;
         }
-        match &self.shelf.board().sheet(id)?.origin {
+        let board = self.shelf.board();
+        match &board.sheet(id).filter(|_| board.has(id))?.origin {
             Origin::Item { before, kept, .. } if before.is_some() || !kept => Some(id.clone()),
             _ => None,
         }

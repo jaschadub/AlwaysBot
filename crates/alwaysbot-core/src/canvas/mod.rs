@@ -19,12 +19,14 @@
 //!   shown first, then kept or taken back, and can be undone.
 //! * [`board`] is what is on the canvas: the sheets, where they lie, the
 //!   user's own edits, and the file they are kept in.
+//! * [`boards`] reads what the user wants of their boards.
 //! * [`layout`] finds room for a sheet.
 //! * [`ask`] reads what the user wants of the canvas from their words.
 
 pub mod agents;
 pub mod ask;
 pub mod board;
+pub mod boards;
 pub mod chart;
 pub mod compose;
 pub mod facts;
