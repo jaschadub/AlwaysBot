@@ -21,6 +21,7 @@ use alwaysbot_core::approval::{self, Held, Said, Standing};
 use alwaysbot_core::commands;
 use alwaysbot_core::dnd;
 use alwaysbot_core::handed::{self, Action, Choice, Handed};
+use alwaysbot_core::jobs::{self, Job};
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::presence::{Activity, Presence, TICKS_PER_SECOND};
@@ -832,6 +833,8 @@ enum Carried {
     Watch(alwaysbot_core::watches::Alert),
     /// The washer or dryer is done, since the time given.
     Laundry(String),
+    /// Work that went on after an answer is over.
+    Job(Box<Job>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -850,6 +853,7 @@ impl Envelope {
             Carried::Brief(_) => "brief",
             Carried::Watch(_) => "watch",
             Carried::Laundry(_) => "laundry",
+            Carried::Job(_) => "job",
         }
     }
 
@@ -880,6 +884,7 @@ impl Envelope {
             Carried::Brief(ready) => ready.label(),
             Carried::Watch(alert) => (alert.label.clone(), alert.small.clone()),
             Carried::Laundry(at) => ("The laundry is done".to_string(), format!("at {at}")),
+            Carried::Job(job) => (job.label(), "what came of it is inside".to_string()),
         };
         ChatEvent::Envelope {
             id: self.id.clone(),
@@ -1297,6 +1302,9 @@ fn open_envelope(
     } else if let Carried::Laundry(_) = &envelope.carried {
         let said = ReplyEvent::Sentence("The laundry is done.".to_string());
         local_reply(name, presence, voice, &[said], emit);
+    } else if let Carried::Job(job) = &envelope.carried {
+        local_reply(name, presence, voice, &job.report(), emit);
+        jobs::told(&paths.home, &job.id);
     }
     true
 }
@@ -2530,6 +2538,63 @@ pub async fn run(
                         };
                         emit(Update::Chat(envelope.event(quiet)));
                         carried.push(envelope);
+                    }
+                }
+                // Jobs that ended: told at once when the bot is free, else
+                // carried until opened. One not heard about yet is found
+                // again after a restart, as its file says so.
+                if now.is_multiple_of(JOBS_TICKS) {
+                    jobs::looking(&paths.home);
+                    let fresh: Vec<Job> = jobs::untold(&paths.home)
+                        .into_iter()
+                        .filter(|job| {
+                            !carried.iter().any(
+                                |e| matches!(&e.carried, Carried::Job(held) if held.id == job.id),
+                            )
+                        })
+                        .collect();
+                    let quiet = quiet_now(dnd.is_some(), call.is_some(), text_only, &voice);
+                    let busy = peek::busy(
+                        dnd.is_some(),
+                        call.is_some(),
+                        voice.as_ref().is_some_and(VoiceLink::muted_by_user),
+                    );
+                    // While an answer runs or something is full screen, a
+                    // later look finds it again.
+                    if turn.is_none() && !held_back {
+                        for job in fresh {
+                            if !busy {
+                                local_reply(
+                                    &name,
+                                    &mut presence,
+                                    &mut voice,
+                                    &job.report(),
+                                    &mut emit,
+                                );
+                                jobs::told(&paths.home, &job.id);
+                                // Said into an empty room, perhaps: the
+                                // envelope leads back to it in the chat.
+                                if now.saturating_sub(last_touch) >= AWAY_TICKS
+                                    && !carried.iter().any(|e| e.carried == Carried::Reply)
+                                {
+                                    next_reply_envelope += 1;
+                                    let envelope = Envelope {
+                                        id: format!("reply-{next_reply_envelope}"),
+                                        carried: Carried::Reply,
+                                    };
+                                    emit(Update::Chat(envelope.event(quiet)));
+                                    carried.push(envelope);
+                                }
+                                // One at a time, so that each is heard.
+                                break;
+                            }
+                            let envelope = Envelope {
+                                id: format!("job-{}", job.id),
+                                carried: Carried::Job(Box::new(job)),
+                            };
+                            emit(Update::Chat(envelope.event(quiet)));
+                            carried.push(envelope);
+                        }
                     }
                 }
                 // A tidy-up still waiting on the brain stops when the user
@@ -4167,15 +4232,27 @@ pub async fn run(
     drop(deciding);
     drop(turn);
     let config = config.with_live_changes(&paths.config());
-    if exchanges >= 2 && !memory.private().unwrap_or(true) {
+    let saving = exchanges >= 2 && !memory.private().unwrap_or(true);
+    if saving {
         // A slow local model can take a minute over it; say why the bot
         // has not gone yet.
         emit(Update::Chat(ChatEvent::Note {
             text: "saving this conversation first…".to_string(),
         }));
     }
-    if let Err(e) = summarise_session(brain, memory, &config, session, exchanges).await {
+    let saved = summarise_session(brain, memory, &config, session, exchanges).await;
+    if let Err(e) = &saved {
         eprintln!("The session summary could not be saved: {e}");
+    }
+    if saving && ended != Ended::Quit {
+        emit(Update::Chat(ChatEvent::Note {
+            text: if saved.is_ok() {
+                "saved, go on"
+            } else {
+                "it could not be saved this time; go on"
+            }
+            .to_string(),
+        }));
     }
     ended
 }
@@ -4191,6 +4268,9 @@ const HINT_AFTER_TICKS: u64 = 3 * TICKS_PER_SECOND;
 const VOICE_NEWS_AFTER_TICKS: u64 = 8 * TICKS_PER_SECOND;
 /// ... and this long after the last reply, recording or speech.
 const VOICE_NEWS_QUIET_TICKS: u64 = 4 * TICKS_PER_SECOND;
+
+/// How often the jobs in the background are looked at.
+const JOBS_TICKS: u64 = 2 * TICKS_PER_SECOND;
 
 /// A call from a coding agent waits this long after the bot was last busy.
 const AGENT_QUIET_TICKS: u64 = 2 * TICKS_PER_SECOND;
@@ -5539,6 +5619,53 @@ mod tests {
             out_loud: true,
             spoken: "New mail from Dana.".into(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_job_that_ended_is_told_at_once_or_waits_in_do_not_disturb() {
+        let ended = |bench: &Bench| {
+            let home = &bench.paths.home;
+            let owner = jobs::this_program();
+            let job = jobs::start(home, jobs::Kind::Skill, "records", "sync", &owner).unwrap();
+            jobs::end(home, &job.id, true, "757 priced");
+        };
+        let tells = |e: &ChatEvent| matches!(e, ChatEvent::Bot { text } if text == "The records job is done.");
+        let bench_free = bench();
+        ended(&bench_free);
+        let updates = play(&bench_free, &Scripted(&[]), |send| async move {
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let shown = chat(&updates);
+        assert_eq!(shown.iter().filter(|e| tells(e)).count(), 1, "{shown:?}");
+        assert!(jobs::untold(&bench_free.paths.home).is_empty());
+
+        let bench_busy = bench();
+        let home = bench_busy.paths.home.clone();
+        let updates = play(&bench_busy, &Scripted(&[]), |send| async move {
+            send.send(Command::Dnd(true)).unwrap();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let owner = jobs::this_program();
+            let job = jobs::start(&home, jobs::Kind::Skill, "records", "sync", &owner).unwrap();
+            jobs::end(&home, &job.id, true, "757 priced");
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert_eq!(jobs::untold(&home).len(), 1, "not heard yet");
+            send.send(Command::Poke).unwrap();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let shown = chat(&updates);
+        let envelope = shown
+            .iter()
+            .position(
+                |e| matches!(e, ChatEvent::Envelope { what, quiet: true, .. } if what == "job"),
+            )
+            .expect("carried");
+        let said = shown.iter().position(tells).expect("said once opened");
+        assert!(envelope < said);
+        assert!(jobs::untold(&bench_busy.paths.home).is_empty());
     }
 
     #[tokio::test]

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use alwaysbot_core::activity::{self, AllowedBy, Entry, Kind};
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::config::BrainKind;
+use alwaysbot_core::jobs;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::skills::{self, queue, Access, Command, Skill, LOOK, READ, RUN};
@@ -114,6 +115,10 @@ pub enum SkillsAction {
     /// by AlwaysBot)
     #[command(hide = true)]
     Serve,
+    /// Do a long command that goes on after the answer (started by
+    /// AlwaysBot)
+    #[command(hide = true)]
+    Job { id: String },
     /// Close the sandbox around a skill's script (started by AlwaysBot)
     #[cfg(target_os = "linux")]
     #[command(hide = true)]
@@ -155,6 +160,7 @@ pub fn answer(own: &Path, tool: &str, query: &[(String, String)]) -> Answered {
         Ok(command) => command,
         Err(why) => return (Err(why), None),
     };
+    let background = get("background") == "yes";
     let by = match tool {
         RUN => AllowedBy::YouOnce,
         _ => AllowedBy::Setting("runs without asking".to_string()),
@@ -171,7 +177,12 @@ pub fn answer(own: &Path, tool: &str, query: &[(String, String)]) -> Answered {
     } else {
         Reach::Cloud
     });
-    (run_for_bot(own, &skill, &command), Some(entry))
+    let result = if background {
+        start_job(own, &skill, get("command"))
+    } else {
+        run_for_bot(own, &skill, &command)
+    };
+    (result, Some(entry))
 }
 
 /// Reads the command of a call and turns down what `tool` may not run.
@@ -208,6 +219,82 @@ fn read(skill: &Skill, file: &str, part: &str) -> Result<Value, String> {
 fn cut(text: &str, most: usize) -> (String, usize) {
     let more = text.chars().count().saturating_sub(most);
     (text.chars().take(most).collect(), more)
+}
+
+/// Starts `command` as a job (`alwaysbot_core::jobs`): a program of its
+/// own that goes on when the brain, the bridge or the app ends.
+#[cfg(target_os = "linux")]
+fn start_job(own: &Path, skill: &Skill, command: &str) -> Result<Value, String> {
+    if !jobs::somebody_looks(own) {
+        return Err(
+            "the desktop app is not open, so nobody could tell the user when this is done; run \
+             it without background, or tell the user to open the app first"
+                .to_string(),
+        );
+    }
+    let job = jobs::start(own, jobs::Kind::Skill, skill.name(), command, "")?;
+    let started = std::env::current_exe().and_then(|program| {
+        std::process::Command::new(program)
+            .args(["skills", "job", &job.id])
+            .env("ALWAYSBOT_HOME", own)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    });
+    match started {
+        Ok(mut child) => {
+            // Collected when it ends, if this program is still there.
+            std::thread::spawn(move || child.wait());
+            Ok(json!({
+                "started": true,
+                "note": "It runs in the background. AlwaysBot tells the user when it is done; \
+                         say only that it runs.",
+            }))
+        }
+        Err(e) => {
+            jobs::end(own, &job.id, false, &format!("It could not start: {e}"));
+            jobs::told(own, &job.id);
+            Err(format!("it could not start: {e}"))
+        }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn start_job(_: &Path, _: &Skill, _: &str) -> Result<Value, String> {
+    Err(ONLY_LINUX.to_string())
+}
+
+/// Does the job `id`, as the program that is there only for it.
+#[cfg(target_os = "linux")]
+async fn do_job(own: &Path, id: &str) -> Result<()> {
+    let mut job = jobs::get(own, id)
+        .filter(|job| job.owner.is_empty() && job.ended.is_none())
+        .context("there is no such job to start")?;
+    // On its own, so that ending the program that started it, or closing
+    // its terminal, does not end this too.
+    let _ = rustix::process::setsid();
+    job.owner = jobs::this_program();
+    jobs::save(own, &job)?;
+    let ran = async {
+        let skill = skills::load(own, &job.who)?;
+        let command = Command::read(&skill.files(), &job.what)?;
+        run::run(own, &skill, &command, Some(jobs::LONGEST), false).await
+    };
+    let (ok, said) = match ran.await {
+        Ok(ran) => {
+            let said = [ran.err.trim(), ran.out.trim()].join("\n");
+            (ran.code == Some(0), said)
+        }
+        Err(why) => (false, why),
+    };
+    jobs::end(own, id, ok, &said);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn do_job(_: &Path, _: &str) -> Result<()> {
+    bail!("{ONLY_LINUX}")
 }
 
 #[cfg(target_os = "linux")]
@@ -404,6 +491,18 @@ fn ask(
     // The front end counts the time; this is for when there is none.
     let until = Instant::now() + Duration::from_secs(seconds + 10);
     let failed = |e: std::io::Error| format!("the user could not be asked: {e}");
+    // One that answers looks several times a second.
+    let begun = Instant::now();
+    while !queue::attended(&paths.home) {
+        if begun.elapsed() > Duration::from_secs(3) {
+            return Err(
+                "nobody can be asked right now, so it was not run; tell the user to ask for it in \
+                 a chat window"
+                    .to_string(),
+            );
+        }
+        std::thread::sleep(queue::BEAT);
+    }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let waiting = queue::put(&paths.home, &id, tool, skill, command).map_err(failed)?;
     loop {
@@ -691,6 +790,7 @@ pub async fn command(paths: &Paths, config: Config, action: SkillsAction) -> Res
         }
         SkillsAction::Run { name, command } => return run_attached(own, &name, &command).await,
         SkillsAction::Look { name, command } => look(paths, &name, &command).await?,
+        SkillsAction::Job { id } => do_job(own, &id).await?,
         SkillsAction::Serve => crate::mcp_serve::serve_skills(paths)?,
         #[cfg(target_os = "linux")]
         SkillsAction::Jail { .. } => unreachable!("answered before the settings are read"),
@@ -898,6 +998,7 @@ mod tests {
         let (_dir, paths) = with_skill();
         let home = paths.home.clone();
         let user = std::thread::spawn(move || loop {
+            queue::attend(&home);
             if let Some(held) = queue::held(&home).first() {
                 assert_eq!(held.tool, RUN);
                 queue::settle(&home, &held.id, Err("the user said no")).unwrap();

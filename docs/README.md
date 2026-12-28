@@ -33,6 +33,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Watches](watches.md) | Be told when mail arrives from someone, before calendar events, or when a tool has something new |
 | [Home Assistant](home.md) | Lights, heat, locks and doors by voice, what asks first, and the pet reacting to the house |
 | [Time, weather and web APIs](tools.md) | The clock, the weather tool, web search and the page reader, MCP servers on this computer, adding your own API safely |
+| [Skills](skills.md) | Giving the bot skills in the `SKILL.md` format, what they can reach, long jobs |
 | [Calls from coding agents](agent-calls.md) | Letting Claude Code, Codex and others show a card, say a line or ask you something |
 | [Security](security.md) | What stays on your computer, how tools and packs are kept in check, reporting a vulnerability |
 | [Memory and notes](memory.md) | What the bot remembers, "What I know about you", `/clear`, Obsidian and other notes folders |

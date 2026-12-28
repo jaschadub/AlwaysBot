@@ -141,6 +141,15 @@ A running face takes commands from outside: `alwaysbot-desktop --talk`,
 `--quit`. On
 Wayland, bind keys to these; see [Wayland and Hyprland](wayland.md).
 
+## Pictures in the chat
+
+An answer can show pictures: from the web or from this computer. Click one
+to open it in your usual image viewer. Pictures from a few known sites load
+by themselves; for any other the chat shows a button with the site's name
+first ([which sites](configuration.md#pictures-in-answers)). Copies are
+deleted with `/clear` and when AlwaysBot starts. The terminal shows the
+address instead.
+
 ## Chat commands
 
 A word with a slash is a command for AlwaysBot itself, answered at once

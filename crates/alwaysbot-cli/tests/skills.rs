@@ -11,6 +11,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use alwaysbot_core::jobs;
 use alwaysbot_core::skills::queue;
 use serde_json::{json, Value};
 
@@ -184,6 +185,7 @@ fn a_change_waits_for_the_users_yes() {
         agent.call("skill_run", "scripts/go.py add 5");
         let until = Instant::now() + Duration::from_secs(10);
         let held = loop {
+            queue::attend(&own);
             if let Some(held) = queue::held(&own).pop() {
                 break held;
             }
@@ -197,4 +199,44 @@ fn a_change_waits_for_the_users_yes() {
         let done = agent.next().to_string();
         assert!(done.contains(expected), "{done}");
     }
+}
+
+#[test]
+fn a_long_command_goes_on_after_the_agent_and_is_reported() {
+    let Some(bench) = Bench::new() else { return };
+    let own = bench.home().join("bot");
+    let arguments =
+        json!({"skill": "records", "command": "scripts/go.py try 1", "background": "yes"});
+    let params = json!({"name": "skill_look", "arguments": arguments});
+    let mut agent = Agent::new(&bench);
+    agent.send("tools/call", params.clone());
+    let refused = agent.next().to_string();
+    assert!(refused.contains("app is not open"), "{refused}");
+
+    jobs::looking(&own);
+    agent.send("tools/call", params);
+    let started = agent.next().to_string();
+    assert!(started.contains("runs in the background"), "{started}");
+    drop(agent);
+    let until = Instant::now() + Duration::from_secs(20);
+    let done = loop {
+        if let Some(job) = jobs::untold(&own).pop() {
+            break job;
+        }
+        assert!(Instant::now() < until, "it never ended");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(done.ok, "{done:?}");
+    assert!(done.said.starts_with("read given,write mine"), "{done:?}");
+}
+
+#[test]
+fn a_change_is_not_run_when_nobody_can_be_asked() {
+    let Some(bench) = Bench::new() else { return };
+    let mut agent = Agent::new(&bench);
+    let begun = Instant::now();
+    agent.call("skill_run", "scripts/go.py add 5");
+    let refused = agent.next().to_string();
+    assert!(refused.contains("nobody can be asked"), "{refused}");
+    assert!(begun.elapsed() < Duration::from_secs(10));
 }

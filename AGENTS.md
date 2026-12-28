@@ -122,6 +122,11 @@ Check current model listings before changing the default; they move fast.
   as thin adapters. New behavior comes with unit tests.
 - Never pass user or model text through a shell. Spawn programs with
   explicit arguments.
+- A skill's script runs only through `alwaysbot-cli/src/skills/run.rs`, in
+  its sandbox. Whether a command asks is decided in code
+  (`Command::asks`), never by the model.
+- Nothing may promise to come back later unless a reminder or a job
+  (`alwaysbot-core/src/jobs.rs`) does; every job that ends is told once.
 - A request that Symbiont refused must never be retried on another brain.
 - User-facing text is plain and short. Error messages say what to do next.
 - Replies from brains use tags: `[mood]`, `[remember: fact]`, `[forget: words]`,

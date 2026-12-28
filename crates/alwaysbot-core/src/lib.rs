@@ -40,6 +40,7 @@ pub mod home;
 pub mod hours;
 pub mod ics;
 pub mod instance;
+pub mod jobs;
 pub mod journal;
 pub mod keys;
 pub mod known;

@@ -29,6 +29,7 @@ open, so it is done with the app closed.
 | When the last morning brief came | `brief.json` |
 | Standing "always" and "never" answers for tools | `standing-answers.json` |
 | Your own characters and those added from the store | `characters/` |
+| Your [skills](skills.md) and what each may use, without the files their scripts left | `skills/` |
 | The Symbiont project's agent, tools, policies and `symbiont.toml` | `symbiont/` |
 | The [activity log](activity.md), only with `--activity` (or the box in the settings) | `activity.jsonl` |
 | Secrets, only with `--include-secrets` | `symbiont/.env`, `keys.env` (cloud model, MCP server and Home Assistant keys) |

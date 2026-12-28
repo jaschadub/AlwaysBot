@@ -225,6 +225,7 @@ pub async fn take_turn_full(
                 if let Ok(paths) = alwaysbot_core::paths::Paths::discover() {
                     alwaysbot_core::links::forget_user_links(&paths);
                     alwaysbot_core::pictures::clear(&paths.home);
+                    alwaysbot_core::jobs::clear(&paths.home);
                     // A kept Claude Code conversation starts over too; the
                     // old one stays in Claude Code's own list.
                     alwaysbot_core::agent_session::drop(&paths);
@@ -336,6 +337,7 @@ pub async fn take_turn_full(
     let mut origin = None;
     // Said once the answer comes: before that it may still fail.
     let mut here = None;
+    let began = chrono::Utc::now().timestamp();
     if let Some(title) = sheet.filter(|_| config.bot.info_sheet) {
         let place = if extras.canvas {
             "canvas"
@@ -593,6 +595,13 @@ pub async fn take_turn_full(
             | ReplyEvent::Note(_) => {}
         }
     }
+    if broken_promise(memory, &events, began) {
+        notes_after.push(
+            "nothing runs in the background, so I can't come back to this by myself; ask me \
+             again, or ask for a reminder"
+                .to_string(),
+        );
+    }
     if private {
         // Nothing was kept, so nothing is handed back as remembered either:
         // the note above says so instead.
@@ -609,6 +618,23 @@ pub async fn take_turn_full(
 /// Whether this puts words on a sheet.
 fn on_sheet(event: &ReplyEvent) -> bool {
     matches!(event, ReplyEvent::SheetText(text) if !text.trim().is_empty())
+}
+
+/// Whether the reply says it will come back by itself and nothing is there
+/// to make that true: no reminder in it, and no job that runs or began
+/// with it.
+fn broken_promise(memory: &Memory, events: &[ReplyEvent], began: i64) -> bool {
+    use alwaysbot_core::jobs;
+    let reminds = |event: &ReplyEvent| matches!(event, ReplyEvent::Remind { .. });
+    if events.iter().any(reminds) || !jobs::promises_to_return(&stored_text(events)) {
+        return false;
+    }
+    let working = memory.folder().is_some_and(|home| {
+        jobs::all(home)
+            .iter()
+            .any(|job| job.ended.is_none() || job.started >= began)
+    });
+    !working
 }
 
 /// Facts the user asked to keep, or the reply promised to, that the brain
@@ -1316,6 +1342,24 @@ mod tests {
         let requests = brain.seen.lock().unwrap();
         assert!(requests[1].full().contains("- name is Sam"));
         assert_eq!(requests[1].history.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn a_promise_to_come_back_needs_something_that_does() {
+        use alwaysbot_core::jobs;
+        let dir = tempfile::tempdir().unwrap();
+        let memory = Memory::open(&dir.path().join("memory.db")).unwrap();
+        let config = Config::default();
+        let warned = |events: &[ReplyEvent]| {
+            events
+                .iter()
+                .any(|e| matches!(e, ReplyEvent::Note(note) if note.contains("can't come back")))
+        };
+        let brain = Scripted::new(&["[happy] I'll tell you when it's finished."]);
+        assert!(warned(&turn(&brain, &memory, &config, "fetch them").await));
+        let owner = jobs::this_program();
+        jobs::start(dir.path(), jobs::Kind::Skill, "records", "sync", &owner).unwrap();
+        assert!(!warned(&turn(&brain, &memory, &config, "fetch them").await));
     }
 
     #[tokio::test]

@@ -204,8 +204,9 @@ pub async fn run(
     let (status, out, err) = match wait {
         Some(wait) => tokio::time::timeout(wait, work).await.map_err(|_| {
             format!(
-                "it was not done after {} seconds and was stopped. For long work, the user can \
-                 run it in a terminal: alwaysbot skills run {} {}",
+                "it was not done after {} seconds and was stopped. Long work goes in the \
+                 background (background: yes), or the user runs it in a terminal: alwaysbot \
+                 skills run {} {}",
                 wait.as_secs(),
                 skill.name(),
                 command.script

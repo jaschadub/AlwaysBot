@@ -103,7 +103,7 @@ alwaysbot canvas items remove "My newest records"
 - What a skill, a tool or a file says stays on this computer. Such items, and
   ones with what you hold, have no "Ask about this".
 - Pictures load by the same rules as [pictures in the
-  chat](desktop.md): a site that is not on your list waits for a click.
+  chat](desktop.md#pictures-in-the-chat): a site that is not on your list waits for a click.
 - Kept items are files in `items/` in AlwaysBot's folder, readable only by
   you, and part of a [backup](backup.md). What they show is not saved. On a
   new computer they ask again before they read.
