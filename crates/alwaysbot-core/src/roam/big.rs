@@ -15,6 +15,13 @@ use super::*;
 pub(super) const STUNT_ODDS: [u32; 5] = [0, 1, 2, 4, 6];
 /// Chance per decision, per thousand by liveliness, of a visitor.
 pub(super) const VISIT_ODDS: [u32; 5] = [0, 1, 2, 3, 4];
+/// Minutes by liveliness from the start of one big stunt or visit until the
+/// pet starts another by itself,
+const ANY_REST: [u32; 5] = [6, 6, 3, 2, 1];
+/// and until it does the same one again. Where it stands may rule most of
+/// them out (high up on a window there is no room for the balloon), and
+/// without this the few that fit would come over and over.
+const SAME_REST: [u32; 5] = [45, 45, 30, 20, 15];
 
 /// Of a hop, the shortest; a higher step takes longer.
 const HOP_STEPS: f64 = 0.45 * STEPS_PER_SECOND as f64;
@@ -81,6 +88,46 @@ pub(super) enum Big {
     Copter,
     Shower,
     Visit,
+}
+
+/// How long ago each big stunt last started, in steps, asked for or not:
+/// one place for each [`Big`] and the last for the rope swing.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Since([u32; Since::KINDS]);
+
+impl Since {
+    const KINDS: usize = Big::Visit as usize + 2;
+
+    /// None of them yet.
+    pub(super) fn never() -> Self {
+        Self([u32::MAX; Self::KINDS])
+    }
+
+    /// `None` is the rope swing.
+    fn place(stunt: Option<Big>) -> usize {
+        stunt.map_or(Self::KINDS - 1, |big| big as usize)
+    }
+
+    pub(super) fn started(&mut self, stunt: Option<Big>) {
+        self.0[Self::place(stunt)] = 0;
+    }
+
+    pub(super) fn tick(&mut self) {
+        for steps in &mut self.0 {
+            *steps = steps.saturating_add(1);
+        }
+    }
+
+    /// Whether the last one, whichever it was, is long enough ago.
+    pub(super) fn rested(&self, lively: Liveliness) -> bool {
+        let rest = lively.pick(ANY_REST) * 60 * STEPS_PER_SECOND;
+        self.0.iter().all(|steps| *steps >= rest)
+    }
+
+    /// Whether this one is long enough ago to do again.
+    pub(super) fn fresh(&self, stunt: Option<Big>, lively: Liveliness) -> bool {
+        self.0[Self::place(stunt)] >= lively.pick(SAME_REST) * 60 * STEPS_PER_SECOND
+    }
 }
 
 impl Big {
@@ -557,7 +604,8 @@ impl Pet {
     }
 
     /// Starts one of the big stunts that fit where the pet is, the rope
-    /// swing among them, in a random order. Returns whether one started.
+    /// swing among them, in a random order, leaving out those it did not
+    /// long ago. Returns whether one started.
     pub(super) fn any_big_stunt(&mut self, scene: &Scene) -> bool {
         let Some((ledge, _)) = self.footing else {
             return false;
@@ -577,6 +625,9 @@ impl Pet {
             order.swap(i, j);
         }
         for pick in order {
+            if !self.since.fresh(pick, self.liveliness) {
+                continue;
+            }
             let started = match pick {
                 None => self.start_rope(scene),
                 Some(big) => self.start_big(big, ledge, &ledges, scene, false),
@@ -615,6 +666,9 @@ impl Pet {
         };
         if !started {
             self.asked = false;
+        } else if self.approach.is_none() {
+            // One it first walks to counts once it starts there.
+            self.since.started(Some(big));
         }
         started
     }
@@ -666,7 +720,9 @@ impl Pet {
             Big::Shower => self.begin_shower(ledge, scene) || self.step_off(ledge, scene),
             _ => false,
         };
-        if !started {
+        if started {
+            self.since.started(Some(big));
+        } else {
             self.stairs.clear();
             self.asked = false;
             self.stand();
@@ -1732,6 +1788,7 @@ impl Pet {
         let high = edge.max(self.x + w).min(scene.width);
         let top = (floor - tall - 0.6 * tall - 20.0).max(0.0);
         let stage = Rect::new(low, top, high - low, scene.height - top);
+        self.since.started(Some(Big::Visit));
         self.visit = Some(Visit {
             guest,
             x: edge,
@@ -2653,6 +2710,86 @@ mod tests {
             by_itself(&scene, Extras::default(), Mind::Free, 1, 10),
             Vec::<&str>::new()
         );
+    }
+
+    /// When each big stunt a pet does by itself in `hours` starts: the step
+    /// and its first act (hops up the same steps are one).
+    fn starts(
+        scene: &Scene,
+        scale: f64,
+        lively: u8,
+        seed: u64,
+        hours: u32,
+    ) -> Vec<(u32, &'static str)> {
+        let mut pet = landed(scene, 400.0, seed, scale);
+        pet.set_liveliness(Liveliness::new(lively));
+        pet.set_guests(vec![guest()]);
+        let mut starts: Vec<(u32, &'static str)> = Vec::new();
+        let mut before = "";
+        for step in 0..hours * 3600 * STEPS_PER_SECOND {
+            let act = pet.step(scene, Mind::Free).act;
+            let first = matches!(
+                act,
+                "hop" | "roll" | "rig" | "inflate" | "strap" | "shower" | "shoot" | "wave"
+            );
+            let same_steps = starts.last().is_some_and(|(then, last)| {
+                act == "hop" && *last == act && step - then < 30 * STEPS_PER_SECOND
+            });
+            if first && act != before && !same_steps {
+                starts.push((step, act));
+            }
+            before = act;
+        }
+        starts
+    }
+
+    #[test]
+    fn it_rests_after_a_stunt_and_does_not_do_the_same_one_again_soon() {
+        // High up on a window hardly any but the backpack fit a big pet.
+        let high = screen(vec![window(1, 0.0, 250.0, 1920.0, 830.0)]);
+        let mut done = Vec::new();
+        for lively in 2..=5 {
+            // The walk up to a visitor comes before its wave.
+            let slack = 30 * STEPS_PER_SECOND;
+            let minutes = |rest: [u32; 5]| rest[usize::from(lively) - 1] * 60 * STEPS_PER_SECOND;
+            let mut count = 0;
+            for scene in [&high, &zip_scene()] {
+                for seed in 1..=3 {
+                    let starts = starts(scene, 1.6, lively, seed, 3);
+                    count += starts.len();
+                    for (i, (step, act)) in starts.iter().enumerate() {
+                        if let Some((next, _)) = starts.get(i + 1) {
+                            assert!(
+                                next - step + slack >= minutes(ANY_REST),
+                                "{lively}: {starts:?}"
+                            );
+                        }
+                        if let Some((next, _)) = starts[i + 1..].iter().find(|(_, a)| a == act) {
+                            assert!(
+                                next - step + slack >= minutes(SAME_REST),
+                                "{lively}: {starts:?}"
+                            );
+                        }
+                    }
+                }
+            }
+            done.push(count);
+        }
+        // Livelier still means more of them.
+        assert!(done.windows(2).all(|pair| pair[0] < pair[1]), "{done:?}");
+    }
+
+    #[test]
+    fn asked_for_the_same_stunt_again_it_does_it_at_once() {
+        let scene = screen(vec![]);
+        let mut pet = landed(&scene, 1000.0, 3, 1.0);
+        for _ in 0..2 {
+            pet.perform("cannon");
+            let acts: Vec<_> = (0..12 * STEPS_PER_SECOND)
+                .map(|_| pet.step(&scene, Mind::Free).act)
+                .collect();
+            assert!(acts.contains(&"fired"), "{acts:?}");
+        }
     }
 
     #[test]

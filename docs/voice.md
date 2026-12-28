@@ -26,8 +26,9 @@ Voice comes in steps, and each works without the ones after it:
 **The easy way:** in the desktop app, open Settings, **Voice**:
 
 - **Download speech recognition** fetches the Whisper model.
-- **Download a voice** fetches a Piper voice. It shows once the `piper`
-  program is installed; until then Settings shows the install command.
+- **Download a voice** fetches a Piper voice and, on Linux and Windows,
+  the Piper program with it if you have none (kept in AlwaysBot's own
+  folder). On a Mac, install `piper` first; Settings shows the command.
 - **Teach it "hey <name>"** records you five times and picks how strict
   to be from those recordings.
 - **Try the wake word** (once one is taught) records you saying it once and
@@ -95,8 +96,9 @@ can just reply. When you stay quiet it goes back to waiting for its name.
 
 There is no such window when the answer was not spoken (typed question,
 muted, on a call, do-not-disturb, [text-only chat](#text-only-chat)),
-while music or a video plays (the singing or the dialogue would be taken
-for you), or after you stopped it.
+while the microphone picks up music or a video (the singing or the dialogue
+would be taken for you; with headphones on the window opens as usual), or
+after you stopped it.
 
 Set the length with "Listen for an answer" in Settings
 (`follow_up_seconds` under `[voice]`; 0 turns it off).
@@ -104,8 +106,9 @@ Set the length with "Listen for an answer" in Settings
 ### Talk that isn't for the bot
 
 The window hears whatever is said in the room, so the bot checks that what
-it heard there (or heard when someone talked over it) was said to it
-before answering ("Only answer what is said to it" in Settings,
+it heard there (or heard when someone talked over it, or after a wake word
+whose name check took too long to confirm) was said to it before
+answering ("Only answer what is said to it" in Settings,
 `check_follow_up` under `[voice]`, on by default). Talk that isn't for it
 is dropped silently and the bot goes back to waiting for its name.
 
@@ -115,17 +118,22 @@ is dropped silently and the bot goes back to waiting for its name.
 - **Decided at once:** its name at the start or end ("Nova, and
   Saturday?"), a word for it ("stop", "thanks", "say that again"), or a
   short answer when it just asked you something.
-- **Decided by a model:** everything else goes to the model in
-  `[brain.direct]` (`gemma4:e4b` by default), with only the bot's last
-  answer and the heard line, and only when that model runs on this computer
+- **Decided by a model:** everything else goes to a local model: with
+  Symbiont as the brain, the model Symbiont answers with (already loaded),
+  else the one in `[brain.direct]` (`gemma4:e4b` by default). It gets only
+  the bot's answer from the last ten minutes, if any, and the heard line, and only when that model runs on this computer
   or your own server. Whatever brain answers you, overheard talk never
   goes to the cloud to find out. With `gemma4:e4b` on four CPU cores and
   no GPU this adds about 2 seconds to such a follow-up; a GPU answers in a
   fraction of that. The model is loaded while the bot answers your first
   question, so the check does not wait for it.
 - **Without such a model**, or when it takes over 3 seconds, simple rules
-  decide: a line counts as for the bot when it asks it for something
-  ("can you…", "what about…") or picks up a word from its last answer.
+  decide, and they only let through a line that asks the bot for
+  something ("can you…", "what about…"). `alwaysbot doctor` says which
+  model does the check, or that only the rules do.
+
+Tell it "I wasn't talking to you" and it says sorry in a word, asks no
+brain, and listens only for its name for the next 15 minutes.
 
 The wake word always works, so when the bot drops something you meant
 for it, say its name. `ALWAYSBOT_VOICE_DEBUG=1` prints each check and why.
@@ -250,15 +258,26 @@ GNOME Boxes, VirtualBox, VMware) hold the microphone for the guest while
 they run, so they never count. A call on your phone is not noticed; use
 mute or do-not-disturb for that.
 
+## Sleep and headsets
+
+After the computer slept, the sound server restarted, or a headset was
+plugged in or out, the bot opens the microphone again by itself within a few
+seconds and speaks on the device your desktop now uses. It says once when
+the microphone is gone and once when it is back. A microphone you picked by
+name in Settings is the one it waits for.
+
 ## Music and video
 
 The desktop app notices when music or a video plays:
 
 - Over a video, answers to typed questions are only shown.
-- The wake word needs a surer match, so lyrics and dialogue don't wake it.
-- It doesn't listen for an answer back without the wake word.
-- The [pet](pet-mode.md#music-and-video) dances to music and settles down
-  for a video.
+- From speakers, the wake word needs a slightly surer match, so lyrics and
+  dialogue don't wake it, and it doesn't listen for an answer back without
+  the wake word. It goes by whether the microphone picks up voices for a
+  while, so with headphones on it hears you as usual. If it misses you over
+  loud speakers, turn "Harder to wake" off.
+- The [pet and the face](pet-mode.md#music-and-video) move to music and
+  settle down for a video.
 - The pet's chat shows what is playing, with previous, play/pause and next.
 - Music pauses while you talk to the bot, then plays again.
 - Say or type "next song", "skip this one", "previous song", "pause the
@@ -270,9 +289,17 @@ desktop's media keys do), and guesses music or video from the player and
 the site or file. Image viewers (some, such as Gwenview, act like a player
 for their slideshows) and pictures never count, and a player it does not
 know counts only when it names an artist or album or the length of what it
-plays. Song titles and artists are shown in the now-playing line
+plays. A program that says nothing at all counts as a video while it plays
+sound and its window is full screen; games, calls and music players do not,
+nor does a browser, which says itself when it plays. A video player with an
+audio file open counts as music. A player whose sound is muted does not
+count unless it says it is playing, and neither does one that froze with its
+sound left open.
+Hyprland and Sway say whose window that is. On other desktops it goes by any
+full-screen window, and only while the pet is out. If it gets a program
+wrong, add it to `media_ignore`. Song titles and artists are shown in the now-playing line
 only; they are not saved or sent to the brain unless you turn on "Tell the
-brain what's playing". No sound is recorded.
+brain what's playing". No sound is kept.
 
 | Setting | Default | In Settings |
 |---|---|---|
@@ -293,6 +320,23 @@ or PulseAudio, choose them in your desktop's sound settings and leave
 `alwaysbot devices` lists the sound cards and the line to use, such as
 `input_device = "USB Webcam"`.
 
+## Starting on the answer early
+
+With a model on this computer or on your own server, the bot starts before
+you are done. It loads the model the moment it starts listening. At each
+short pause it begins an answer to what you have said so far. If you say
+nothing more, that answer is already on its way when the full pause ends;
+if you go on, it is thrown away. You never see or hear an answer to half a
+sentence, and none is kept.
+
+It works only for the built-in local brain (`kind = "direct"`), and only
+for what you say with the wake word or the talk key. Symbiont, coding
+agents and models in the cloud always wait for your whole sentence: the
+first two can act on what they hear, and the cloud would charge for answers
+nobody uses. Drafts go only where your messages go anyway. The model works
+a little more, so on a laptop you may want it off: `start_early = false`,
+or "Start on the answer while you are talking" on the Voice tab.
+
 ## Tuning
 
 Under `[voice]`, or on the Voice tab:
@@ -301,6 +345,7 @@ Under `[voice]`, or on the Voice tab:
 |---|---|
 | `silence_seconds` (0.8) | "Pause before it answers": how long a pause ends what you say. If you trail off ("remind me to call my…"), it waits a bit longer. |
 | `quick_finish` (off) | "Answer quickly when a request is clearly done": a little faster, but a pause between sentences may cut you off |
+| `start_early` (on) | "Start on the answer while you are talking": see [above](#starting-on-the-answer-early) |
 | `wake_threshold` | Set when you teach the wake word. Raise it if the bot wakes by accident, lower it if it misses you |
 | `check_wake_word` (on) | "Make sure it heard its name": each wake is checked with speech recognition first, which stops most false wakes from TV and talk. Turn it off only if the bot often misses you |
 | `check_follow_up` (on) | "Only answer what is said to it": what is heard without the wake word is checked first ([Talk that isn't for the bot](#talk-that-isnt-for-the-bot)) |

@@ -24,8 +24,12 @@ url.workspace = true
 rrule = "0.14"
 chrono-tz = "0.10"
 mailparse = "0.16"
-# Checks the pictures in character packs.
+# Checks the pictures in character packs, and reads Word and OpenDocument
+# files with `zip`.
 quick-xml = "0.42"
+# Text out of PDFs and older Windows-encoded files.
+pdf-extract = "0.12"
+encoding_rs = "0.8"
 
 # The control channel is a named pipe on Windows.
 [target.'cfg(windows)'.dependencies]

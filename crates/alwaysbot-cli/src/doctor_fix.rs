@@ -270,7 +270,8 @@ pub fn plan(paths: &Paths, config: &Config, unknown: &[String], facts: &Facts) -
             plan.needs_you.push(if voice_file {
                 format!(
                     "spoken replies: the Piper voice is downloaded, but the `piper` program \
-                     that speaks it is not installed: `{}`",
+                     that speaks it is not installed: Settings, Voice in the app downloads it where \
+                     it can, or `{}`",
                     alwaysbot_audio::piper_install()
                 )
             } else {
@@ -473,7 +474,7 @@ fn restrict(_path: &Path, _mode: u32) -> Result<()> {
 }
 
 /// Finds out what `plan` needs to know about this computer.
-pub async fn gather(config: &Config) -> Facts {
+pub async fn gather(paths: &Paths, config: &Config) -> Facts {
     let direct = &config.brain.direct;
     let uses_direct =
         config.brain.kind == BrainKind::Direct || config.brain.fallback == Some(BrainKind::Direct);
@@ -496,7 +497,7 @@ pub async fn gather(config: &Config) -> Facts {
         missing_ollama_model,
         earlier_on_path: earlier_on_path(),
         layer_shell_missing: layer_shell_missing(),
-        piper_installed: doctor::installed(&config.voice.piper),
+        piper_installed: alwaysbot_audio::piper_app::installed(paths, config),
         system_voice: config.voice.system_voice
             && config.voice.engine == alwaysbot_core::config::VoiceEngine::Auto
             && alwaysbot_audio::SystemVoice::find().is_some(),
@@ -583,7 +584,7 @@ fn confirm(question: &str) -> bool {
 
 /// `alwaysbot doctor --fix`.
 pub async fn run(paths: &Paths, config: &Config, unknown: &[String], mode: Mode) -> Result<()> {
-    let facts = gather(config).await;
+    let facts = gather(paths, config).await;
     let plan = plan(paths, config, unknown, &facts);
     if plan.fixes.is_empty() {
         println!("Nothing to repair.");

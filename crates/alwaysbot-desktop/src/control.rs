@@ -20,7 +20,7 @@ pub enum Signal {
     Show,
     /// Show the face with the chat open.
     Chat,
-    /// Switch between the face in its window and the pet that roams.
+    /// Switch between the simple window and the pet that roams.
     TogglePet,
     /// Text-only chat: no microphone, no spoken replies.
     TextOnlyOn,
@@ -96,7 +96,7 @@ pub enum Invocation {
 }
 
 pub const USAGE: &str = "\
-AlwaysBot's face as a small desktop window.
+AlwaysBot on your desktop, as a pet that roams or in a simple window.
 
 Usage: alwaysbot-desktop [--no-voice] [--x11]
        alwaysbot-desktop --version
@@ -115,7 +115,7 @@ Usage: alwaysbot-desktop [--no-voice] [--x11]
   --toggle-dnd   switch do not disturb on or off
   --show         bring the running face back when it is hidden
   --chat         show the running face with its chat open
-  --toggle-pet   switch between the face's window and the pet that roams the screen
+  --toggle-pet   switch between the pet that roams the screen and the simple window
   --toggle-text-only, --text-only-on, --text-only-off
                  typing only: close the microphone and stop speaking replies,
                  or bring voice back; kept for the next start

@@ -25,6 +25,9 @@ pub struct Report {
     /// Voice features that cannot be used yet. Text chat works without
     /// them, and each one that is there works without the others.
     pub voice_gaps: usize,
+    /// Things that work but cause trouble. They do not stop the bot, but the
+    /// closing line must not call them fine.
+    pub warnings: usize,
     /// Whether the bot can hear, which push-to-talk needs and every other
     /// voice feature builds on.
     pub can_hear: bool,
@@ -37,6 +40,7 @@ impl Report {
 
     /// Something that works but causes trouble; it does not stop the bot.
     fn warn(&mut self, what: &str) {
+        self.warnings += 1;
         println!("  WARNING  {what}");
     }
 
@@ -53,7 +57,11 @@ impl Report {
     /// One line that says how things stand.
     pub fn summary(&self) -> String {
         match (self.problems, self.voice_gaps, self.can_hear) {
-            (0, 0, _) => "Everything looks good.".to_string(),
+            (0, 0, _) => match self.warnings {
+                0 => "Everything looks good.".to_string(),
+                1 => "Ready, with 1 warning above.".to_string(),
+                warnings => format!("Ready, with {warnings} warnings above."),
+            },
             (0, _, true) => "Text chat and push-to-talk are ready. The lines marked \
                              `missing` above unlock more of voice, each on its own."
                 .to_string(),
@@ -820,14 +828,15 @@ fn check_speech_with(
             server.url
         )
     };
-    let program_ok = installed(&voice.piper);
+    let program = alwaysbot_audio::piper_app::program(paths, config);
+    let program_ok = installed(&program);
     let model = paths.voice_model(config);
     let model_ok = model.exists();
     if program_ok && model_ok {
         if voice.engine == VoiceEngine::Auto {
             report.note(&no_server("Piper"));
         }
-        report.ok(&format!("spoken replies: Piper (`{}`)", voice.piper));
+        report.ok(&format!("spoken replies: Piper (`{program}`)"));
         return true;
     }
     let install = alwaysbot_audio::piper_install();
@@ -878,6 +887,35 @@ fn check_speech_with(
 }
 
 /// Whether the desktop app can notice music and video playing.
+/// Which model tells talk meant for the bot from talk in the room.
+async fn check_overheard(report: &mut Report, paths: &Paths, config: &Config) {
+    if !(config.bot.follow_up || config.voice.talk_over) {
+        return;
+    }
+    if !config.voice.check_follow_up {
+        report.note(
+            "talk heard without the wake word is answered unchecked (voice.check_follow_up is off)",
+        );
+        return;
+    }
+    let checker = alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont());
+    let Some(checker) = checker else {
+        report.note(
+            "talk heard without the wake word is checked by simple rules only: no model on              this computer or your server; set [brain.direct] to a local model for a better check",
+        );
+        return;
+    };
+    match checker.which().await {
+        Ok((model, url)) => report.ok(&format!(
+            "talk heard without the wake word is checked by {model} ({url}) before it is answered"
+        )),
+        Err(why) => report.warn(&format!(
+            "talk heard without the wake word is checked by simple rules only, since no              checking model answers ({why}); pull one, such as `ollama pull {}`",
+            alwaysbot_core::config::DEFAULT_LOCAL_MODEL
+        )),
+    }
+}
+
 fn check_media(report: &mut Report, config: &Config) {
     use alwaysbot_audio::media::{probe, Ignore, Probe};
     let (bot, voice) = (&config.bot, &config.voice);
@@ -1054,6 +1092,17 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
         }
     }
 
+    if config.drive.on {
+        println!("Proton Drive");
+        for (good, line) in crate::drive::findings(paths, config) {
+            if good {
+                report.ok(&line);
+            } else {
+                report.warn(&line);
+            }
+        }
+    }
+
     // Voice is optional: text chat works without it, so what is missing
     // is not a problem, but it is never reported as fine either. Each
     // feature works as soon as its own part is in place.
@@ -1131,6 +1180,7 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     if report.can_hear {
         check_calls(&mut report, config);
         check_media(&mut report, config);
+        check_overheard(&mut report, paths, config).await;
     }
     let voice = &config.voice;
     let have_canceller = alwaysbot_audio::echo_canceller().is_some();
@@ -1260,11 +1310,22 @@ mod tests {
             Report {
                 problems,
                 voice_gaps,
+                warnings: 0,
                 can_hear,
             }
             .summary()
         };
         assert_eq!(summary(0, 0, true), "Everything looks good.");
+        let warned = |warnings| {
+            Report {
+                warnings,
+                can_hear: true,
+                ..Report::default()
+            }
+            .summary()
+        };
+        assert_eq!(warned(1), "Ready, with 1 warning above.");
+        assert_eq!(warned(2), "Ready, with 2 warnings above.");
         assert!(summary(0, 2, false).contains("Voice is not ready"));
         assert!(!summary(0, 2, false).contains("good"));
         assert!(summary(1, 0, true).contains("1 problem"));

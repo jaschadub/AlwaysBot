@@ -99,6 +99,11 @@ notifications are off unless you turn them on, and reach a brain in the
 cloud only after asking. Each card names the brain that will see it and
 where it runs. See [Clipboard, screen and notifications](context.md).
 
+**Calls from coding agents.** The preset also counts for coding agents you
+let call the bot, with any brain: open shows their cards and lines, ask
+asks first, locked turns them down. See
+[Calls from coding agents](agent-calls.md#permissions).
+
 AlwaysBot answers through Symbiont's runtime API (`/api/v1/approvals` on
 port 8080), which needs the token `symbi up` was started with in
 `SYMBIONT_API_TOKEN`. `alwaysbot symbiont init` keeps it in the Symbiont

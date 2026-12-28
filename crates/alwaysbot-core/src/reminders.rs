@@ -6,6 +6,8 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::SystemTime;
 
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone};
 use serde::{Deserialize, Serialize};
@@ -19,8 +21,12 @@ pub const NO_TEXT: &str = "the reminder you asked for";
 /// How far ahead a reminder may be set.
 const MAX_AHEAD_DAYS: i64 = 7;
 
-/// Whether this process can set reminders. Only the desktop app rings
-/// them; the terminal program turns this off at startup.
+/// One change at a time in this process; a lock file keeps other
+/// AlwaysBot programs out (see [`Reminders::change`]).
+static FILE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Whether this process can set reminders: something has to stay open to
+/// ring them. A one-off command in the terminal turns this off.
 static CAN_SET: AtomicBool = AtomicBool::new(true);
 
 /// Says whether reminders can be set in this process.
@@ -99,6 +105,69 @@ impl Reminders {
         // Reminders hold what the user said; only they may read them.
         crate::private::write(&partial, text)?;
         std::fs::rename(&partial, path)
+    }
+
+    /// Loads the file, changes it and saves it under a lock, so the desktop
+    /// app and a chat in a terminal never undo each other's change; this
+    /// copy is then what the file holds. When it cannot be saved, nothing
+    /// changes here either.
+    pub fn change<R>(
+        &mut self,
+        path: &Path,
+        change: impl FnOnce(&mut Reminders) -> R,
+    ) -> std::io::Result<R> {
+        let _here = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(folder) = path.parent() {
+            crate::private::create_folder(folder)?;
+        }
+        let lock = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(path.with_extension("lock"))?;
+        lock.lock()?;
+        let mut fresh = Self::load(path);
+        fresh.asking = self.asking.take();
+        let out = change(&mut fresh);
+        let saved = fresh.save(path);
+        if let Err(e) = saved {
+            self.asking = fresh.asking;
+            return Err(e);
+        }
+        *self = fresh;
+        Ok(out)
+    }
+
+    /// Takes over what the file holds, keeping an open question.
+    pub fn reload(&mut self, path: &Path) {
+        let asking = self.asking.take();
+        *self = Self::load(path);
+        self.asking = asking;
+    }
+
+    /// [`Reminders::reload`] when the file changed since `seen`. Says
+    /// whether it did.
+    pub fn reload_if_changed(&mut self, path: &Path, seen: &mut Seen) -> bool {
+        let now = Seen::of(path);
+        if now == *seen {
+            return false;
+        }
+        *seen = now;
+        self.reload(path);
+        true
+    }
+
+    /// Takes the reminders due at `now` out of the file to ring them here:
+    /// one that repeats moves on to its next time. Two programs that look
+    /// at once never both get the same one.
+    pub fn take_due(&mut self, path: &Path, now: i64) -> std::io::Result<Vec<Reminder>> {
+        self.change(path, |store| {
+            let due: Vec<Reminder> = store.due(now).cloned().collect();
+            for reminder in &due {
+                store.done(reminder.id, now);
+            }
+            due
+        })
     }
 
     /// Adds a reminder and returns it, or says why it was not added.
@@ -182,6 +251,17 @@ impl Reminders {
         self.waiting
             .iter()
             .filter(move |r| r.kind == Kind::Timer && r.due > now)
+    }
+}
+
+/// What the reminders file looked like when it was last read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Seen(Option<(SystemTime, u64)>);
+
+impl Seen {
+    fn of(path: &Path) -> Self {
+        let meta = std::fs::metadata(path).ok();
+        Self(meta.and_then(|m| Some((m.modified().ok()?, m.len()))))
     }
 }
 
@@ -1307,10 +1387,11 @@ pub fn prompt_note(reminders: &Reminders, now: DateTime<Local>) -> String {
 }
 
 /// What the model is told when reminders cannot be set where it runs.
-const CANNOT_SET_RULE: &str = "Reminders, alarms and timers work only in the AlwaysBot \
-                desktop app (the face or the pet), not in this terminal. If asked for \
-                one, say so in one short line. Never use a reminder tag and never say \
-                one is set.";
+const CANNOT_SET_RULE: &str = "Reminders, alarms and timers cannot be set right now: \
+                nothing stays open to ring them. They work in the AlwaysBot desktop \
+                app, `alwaysbot face` and an open `alwaysbot chat`. If asked for one, \
+                say so in one short line. Never use a reminder tag and never say one \
+                is set.";
 
 fn note_for(reminders: &Reminders, now: DateTime<Local>, can_set: bool) -> String {
     if !can_set {
@@ -1319,7 +1400,7 @@ fn note_for(reminders: &Reminders, now: DateTime<Local>, can_set: bool) -> Strin
             format!("{CANNOT_SET_RULE} No reminders are set right now.")
         } else {
             format!(
-                "{CANNOT_SET_RULE} Reminders set in the desktop app right now: {}.",
+                "{CANNOT_SET_RULE} Reminders set earlier: {}.",
                 set.join("; ")
             )
         };
@@ -1769,7 +1850,7 @@ mod tests {
         let now = at(10, 0);
         let mut reminders = Reminders::default();
         let note = note_for(&reminders, now, false);
-        assert!(note.contains("only in the AlwaysBot desktop app"), "{note}");
+        assert!(note.contains("nothing stays open to ring them"), "{note}");
         assert!(!note.contains("[remind:"), "{note}");
         assert!(note.ends_with("No reminders are set right now."), "{note}");
         reminders.add(at(14, 0).timestamp(), "take a walk").unwrap();

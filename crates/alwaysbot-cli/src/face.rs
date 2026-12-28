@@ -7,6 +7,7 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use alwaysbot_brain::converse::{summarise_session, take_turn, TurnError};
+use alwaysbot_brain::early::{Early, Heard, WithHeadStart};
 use alwaysbot_brain::Brain;
 use alwaysbot_brain::Gatekeeper;
 use alwaysbot_brain::Origin;
@@ -35,6 +36,7 @@ use crate::ask::{self, Asker, Found, Settled};
 use crate::term::clean;
 
 use crate::paths::Paths;
+use crate::remind::{Desk, Place};
 use alwaysbot_audio::{VoiceInput, VoiceLink};
 
 /// How often the face moves.
@@ -94,6 +96,8 @@ pub struct App {
     wake_phrase: String,
     /// Whether a tool call waits for the user's answer.
     asking: bool,
+    /// The keys that answer that question.
+    ask_keys: &'static str,
     /// The character's own moves; any other move is not claimed.
     moves: Vec<String>,
 }
@@ -111,6 +115,7 @@ impl App {
             dnd: None,
             wake_phrase: String::new(),
             asking: false,
+            ask_keys: approval::KEYS_HINT,
             moves: Vec::new(),
         }
     }
@@ -163,8 +168,9 @@ impl App {
 
     /// Shows the question about a tool call; `y`, `a`, `n` and `N` answer
     /// it while the input line is empty.
-    pub fn on_ask(&mut self, question: String) {
+    pub fn on_ask(&mut self, question: String, keys: &'static str) {
         self.note(question);
+        self.ask_keys = keys;
         self.asking = true;
         self.expanded = true;
         self.scroll_back = 0;
@@ -251,8 +257,21 @@ impl App {
             self.expanded = true;
             return Action::None;
         }
-        if matches!(text.as_str(), "/quit" | "/exit" | "/q") {
+        let command = commands::parse(&text);
+        if command == Some(Command::Quit) || text == "/q" {
             return Action::Quit;
+        }
+        if command == Some(Command::Stop) {
+            // As Esc, but it never closes the chat.
+            self.input.clear();
+            if self.activity() == Activity::Thinking {
+                return Action::Cancel;
+            }
+            if self.voice().is_some_and(|v| v.speaking) {
+                return Action::Hush;
+            }
+            self.note("there is nothing to stop".to_string());
+            return Action::None;
         }
         if self.activity() != Activity::Idle {
             // One reply at a time; the text stays in the box until then.
@@ -306,9 +325,8 @@ impl App {
             }
             ReplyEvent::Trick(trick) => self.note(format!("{} does a {trick}", self.name)),
             ReplyEvent::Card(card) => self.note(card.line()),
-            ReplyEvent::Remind { when, what } => self.note(format!(
-                "reminders ring only in the desktop app; not set: {when} {what}"
-            )),
+            // Set, and put in words, before it gets here.
+            ReplyEvent::Remind { .. } => {}
             ReplyEvent::Sheet(title) => {
                 self.streaming = false;
                 self.note(format!("Info Sheet: {title}"));
@@ -326,6 +344,9 @@ impl App {
             }
             // Only a move the character has is claimed.
             ReplyEvent::Move(what) if self.moves.contains(what) => {
+                // The face has no limbs for it, so it joins in with a trick.
+                self.presence
+                    .on_reply(&ReplyEvent::Trick(alwaysbot_core::Trick::Wiggle));
                 self.note(format!("{} does a {what}", self.name))
             }
             ReplyEvent::Move(_) => {}
@@ -400,7 +421,7 @@ impl App {
     fn hint(&self) -> String {
         let mut parts = Vec::new();
         if self.asking {
-            parts.push(format!("Allow it? {}", approval::KEYS_HINT));
+            parts.push(format!("Allow it? {}", self.ask_keys));
         }
         if self.activity() == Activity::Thinking {
             parts.push("Esc stop".to_string());
@@ -751,13 +772,83 @@ async fn event_loop<B>(
     session: &str,
     mut voice: Option<VoiceLink>,
     gate: Option<&dyn Gatekeeper>,
-    mut asker: Asker,
-) -> Result<usize>
+    asker: Asker,
+) -> Result<(usize, Config)>
 where
     B: Backend,
     B::Error: Send + Sync + 'static,
 {
     let mut app = App::new(&config.bot.name);
+    let mut exchanges = 0;
+    let mut next = stretch(
+        terminal,
+        &mut keys,
+        &mut app,
+        &mut exchanges,
+        paths,
+        config,
+        brain,
+        memory,
+        session,
+        &mut voice,
+        gate,
+        asker,
+    )
+    .await?;
+    let mut config = config.clone();
+    while next == Next::StartOver {
+        config = crate::started_over(paths, &config);
+        app.name.clone_from(&config.bot.name);
+        let brain = alwaysbot_brain::build(&config.brain);
+        let gate = alwaysbot_brain::gatekeeper(&config.brain);
+        next = stretch(
+            terminal,
+            &mut keys,
+            &mut app,
+            &mut exchanges,
+            paths,
+            &config,
+            brain.as_ref(),
+            memory,
+            session,
+            &mut voice,
+            gate.as_deref(),
+            Asker::new(ask::Rules::new(paths, &config)),
+        )
+        .await?;
+    }
+    Ok((exchanges, config))
+}
+
+/// Why a stretch of the chat ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Quit,
+    /// `/brain`, `/name` or `/character` changed the settings: go on with
+    /// them.
+    StartOver,
+}
+
+/// Runs with one brain and name until the user quits or changes them.
+#[allow(clippy::too_many_arguments)]
+async fn stretch<B>(
+    terminal: &mut Terminal<B>,
+    keys: &mut (impl Stream<Item = std::io::Result<Event>> + Unpin),
+    app: &mut App,
+    exchanges: &mut usize,
+    paths: &Paths,
+    config: &Config,
+    brain: &dyn Brain,
+    memory: &Memory,
+    session: &str,
+    voice: &mut Option<VoiceLink>,
+    gate: Option<&dyn Gatekeeper>,
+    mut asker: Asker,
+) -> Result<Next>
+where
+    B: Backend,
+    B::Error: Send + Sync + 'static,
+{
     app.set_moves(&config.bot.moves);
     let wake_phrase = config.bot.wake_phrase();
     let dnd = dnd_reason(paths, config);
@@ -766,30 +857,48 @@ where
     }
     app.set_dnd(dnd);
 
+    // Reminders are set, listed and rung here.
+    let desk = &std::cell::RefCell::new(Desk::new(paths, Place::TheBot));
     let (events_in, mut events) = unbounded_channel::<ReplyEvent>();
     let mut turn: Option<Turn<'_>> = None;
     // Whether the running reply answers something said out loud.
     let mut spoken_turn = false;
     let mut hearing: Option<Hearing> = None;
     let mut ticker = tokio::time::interval(TICK);
-    let mut exchanges = 0;
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // `/character` was sent: another character has other moves.
+    let mut start_over = false;
     // Tool calls that ask first: looking for them, and passing an answer on.
     let mut polling: Option<Pending<'_, Result<Vec<Held>, String>>> = None;
     let mut deciding: Option<Pending<'_, String>> = None;
     let mut next_poll = Instant::now();
     let mut gate_trouble_shown = false;
 
-    let ask = |text: String| -> Turn<'_> {
+    // The answer begun while the user is still talking.
+    let mut early = Early::default();
+    let ask = |text: String, start| -> Turn<'_> {
         let sink = events_in.clone();
         Box::pin(async move {
-            // Reminders ring only in the desktop app: asking for one is
-            // answered here. Notes and muting are done here, as there.
+            // Watches, reminders, notes and muting are done here, without
+            // the brain. Watches come first: "remind me before my meetings"
+            // is one.
             let meant = crate::chores::meant(&text);
             let words = meant.as_deref().unwrap_or(&text);
-            if let Some(line) = crate::watch::answer_here(words)
-                .or_else(|| crate::remind::answer_here(words))
-                .or_else(|| crate::chores::answer_here(words, memory))
-            {
+            let watched = crate::watch::answer_here(words);
+            if watched.is_none() {
+                let reminded = desk.borrow_mut().answer(words);
+                if let Some(events) = reminded {
+                    for event in events {
+                        let _ = sink.send(event);
+                    }
+                    return Ok(None);
+                }
+            }
+            if let Some(line) = watched.or_else(|| crate::chores::answer_here(words, memory)) {
+                let _ = sink.send(ReplyEvent::Sentence(line));
+                return Ok(None);
+            }
+            if let Some(line) = crate::home::answer_here(words, &config.bot.name).await {
                 let _ = sink.send(ReplyEvent::Sentence(line));
                 return Ok(None);
             }
@@ -797,7 +906,8 @@ where
             // counts from now on.
             let live = config.with_live_changes(&paths.config());
             let brain = alwaysbot_brain::for_turn(brain, &config.brain, &live.brain);
-            take_turn(brain.get(), memory, &live, session, &text, |event| {
+            let brain = WithHeadStart::new(brain.get(), start);
+            take_turn(&brain, memory, &live, session, &text, |event| {
                 let _ = sink.send(event.clone());
             })
             .await
@@ -826,7 +936,7 @@ where
             if turn.take().is_some() {
                 while events.try_recv().is_ok() {}
                 app.on_interrupted();
-                deciding = deciding.or(let_go(&mut app, &mut asker, gate));
+                deciding = deciding.or(let_go(app, &mut asker, gate));
             }
             spoken_turn = false;
             continue;
@@ -835,6 +945,9 @@ where
         tokio::select! {
             _ = ticker.tick() => {
                 app.on_tick();
+                if let Some(link) = voice.as_mut() {
+                    link.tend_microphone();
+                }
                 let now = Instant::now();
                 if let (Some(gate), true, None, None, false) =
                     (gate, turn.is_some(), polling.as_ref(), deciding.as_ref(), asker.asking())
@@ -845,7 +958,30 @@ where
                 }
                 if let Some(answer) = asker.expired(now) {
                     app.on_asked();
-                    deciding = settle(&mut app, gate, answer);
+                    deciding = settle(app, gate, answer);
+                }
+                // Not in the middle of something else.
+                let free = turn.is_none()
+                    && hearing.is_none()
+                    && voice.as_ref().is_none_or(|link| {
+                        !link.listening() && !link.thinking() && !link.view().speaking
+                    });
+                if free && app.presence.ticks().is_multiple_of(TICKS_PER_SECOND) {
+                    let rung = desk.borrow_mut().ring();
+                    if !rung.is_empty() {
+                        if app.dnd.is_none() && std::io::stdout().is_terminal() {
+                            // The terminal's bell, for a face without a voice.
+                            print!("\u{7}");
+                        }
+                        app.presence.touch();
+                        for event in rung.iter().flatten() {
+                            deliver(app, voice, event);
+                        }
+                        if let Some(link) = voice.as_mut() {
+                            link.reply_done(true, false);
+                        }
+                        app.on_turn_done(None);
+                    }
                 }
                 if app.presence.ticks().is_multiple_of(DND_REFRESH_TICKS) {
                     let dnd = dnd_reason(paths, config);
@@ -855,16 +991,20 @@ where
                     app.set_dnd(dnd);
                 }
             }
-            Some(event) = events.recv() => deliver(&mut app, &mut voice, &event),
+            Some(event) = events.recv() => {
+                for event in desk.borrow_mut().brain_asked(event) {
+                    deliver(app, voice, &event);
+                }
+            }
             found = settled(&mut polling) => {
                 polling = None;
                 let now = Instant::now();
                 next_poll = now + asker.poll();
                 match found {
                     Ok(held) => match asker.found(held, now) {
-                        Some(Found::Ask(question)) => app.on_ask(question),
+                        Some(Found::Ask(question)) => app.on_ask(question, asker.keys()),
                         Some(Found::Settle(answer)) => {
-                            deciding = settle(&mut app, gate, answer);
+                            deciding = settle(app, gate, answer);
                         }
                         None => {}
                     },
@@ -890,7 +1030,9 @@ where
                 }
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
-                    deliver(&mut app, &mut voice, &event);
+                    for event in desk.borrow_mut().brain_asked(event) {
+                        deliver(app, voice, &event);
+                    }
                 }
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
@@ -898,16 +1040,36 @@ where
                 spoken_turn = false;
                 match result {
                     Ok(origin) => {
-                        exchanges += 1;
+                        *exchanges += 1;
                         app.on_turn_done(None);
                         app.on_answered_by(origin.as_ref());
                     }
                     Err(e) => app.on_turn_done(Some(e.to_string())),
                 }
+                if start_over {
+                    return Ok(Next::StartOver);
+                }
             }
-            input = voice_input(&mut voice) => {
+            input = voice_input(voice) => {
                 let Some(link) = voice.as_mut() else { continue };
-                if let Some(samples) = link.feed(input) {
+                let utterance = link.feed(input);
+                // Not on the frame that ends the recording: what was begun
+                // waits for the recognized words.
+                if config.voice.start_early && utterance.is_none() && hearing.is_none() {
+                    let pause = link.pause();
+                    early.hear(
+                        brain,
+                        memory,
+                        || config.with_live_changes(&paths.config()).into_owned(),
+                        Heard {
+                            listening: turn.is_none() && link.listening() && link.asked(),
+                            pausing: pause.on,
+                            said: pause.said,
+                            ..Default::default()
+                        },
+                    );
+                }
+                if let Some(samples) = utterance {
                     if turn.is_some() || hearing.is_some() {
                         // One reply at a time, however the question arrives.
                         link.not_understood();
@@ -916,13 +1078,15 @@ where
                     }
                 }
             }
+            _ = early.work() => {}
             heard = understood(&mut hearing) => {
                 hearing = None;
+                let begun = early.take();
                 let Some(link) = voice.as_mut() else { continue };
                 match heard {
                     Ok(text) if !text.trim().is_empty() && turn.is_none() && link.thinking() => {
                         app.on_heard(text.trim());
-                        turn = Some(ask(text.trim().to_string()));
+                        turn = Some(ask(text.trim().to_string(), begun));
                         spoken_turn = true;
                     }
                     Ok(_) => link.not_understood(),
@@ -949,12 +1113,12 @@ where
                     Action::Answer(said) => {
                         if let Some(answer) = asker.answer(said) {
                             app.on_asked();
-                            deciding = settle(&mut app, gate, answer);
+                            deciding = settle(app, gate, answer);
                         }
                     }
                     Action::Cancel => {
                         turn = None;
-                        deciding = deciding.or(let_go(&mut app, &mut asker, gate));
+                        deciding = deciding.or(let_go(app, &mut asker, gate));
                         while events.try_recv().is_ok() {}
                         if let Some(link) = voice.as_mut() {
                             link.reply_done(false, spoken_turn);
@@ -1029,12 +1193,38 @@ where
                         }
                         app.on_turn_done(None);
                     }
+                    Action::Send(text)
+                        if matches!(
+                            commands::parse(&text),
+                            Some(Command::Brain(_) | Command::Name(_))
+                        ) =>
+                    {
+                        let change = match commands::parse(&text) {
+                            Some(command) => {
+                                alwaysbot_brain::switching::change(paths, &command).await
+                            }
+                            None => None,
+                        };
+                        let Some(change) = change else { continue };
+                        for event in &change.events {
+                            deliver(app, voice, event);
+                        }
+                        if let Some(link) = voice.as_mut() {
+                            link.reply_done(true, false);
+                        }
+                        app.on_turn_done(None);
+                        if change.changed {
+                            return Ok(Next::StartOver);
+                        }
+                    }
                     Action::Send(text) => {
+                        start_over =
+                            matches!(commands::parse(&text), Some(Command::Character(Some(_))));
                         if let Some(link) = voice.as_mut().filter(|link| link.listening()) {
                             // A typed message takes over from listening.
                             link.hush();
                         }
-                        turn = Some(ask(text));
+                        turn = Some(ask(text, None));
                     }
                 }
             }
@@ -1044,7 +1234,7 @@ where
         // Closing down is no answer, and no answer is no.
         let _ = gate.decide(&held.id, false).await;
     }
-    Ok(exchanges)
+    Ok(Next::Quit)
 }
 
 /// Whether the face should hear and speak.
@@ -1092,28 +1282,23 @@ fn told_about(link: VoiceLink) -> VoiceLink {
 }
 
 /// Shows the face until the user quits, then saves a summary of the chat.
-pub async fn run(
-    paths: &Paths,
-    config: &Config,
-    brain: &dyn Brain,
-    memory: &Memory,
-    voice: VoiceMode,
-) -> Result<()> {
+pub async fn run(paths: &Paths, config: Config, memory: &Memory, voice: VoiceMode) -> Result<()> {
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         bail!("the face needs a terminal; use `alwaysbot chat` for plain text");
     }
-    let voice = open_voice(paths, config, voice)?;
+    let voice = open_voice(paths, &config, voice)?;
+    let brain = alwaysbot_brain::build(&config.brain);
     let session = Uuid::new_v4().to_string();
     let gate = alwaysbot_brain::gatekeeper(&config.brain);
-    let asker = Asker::new(ask::Rules::new(paths, config));
+    let asker = Asker::new(ask::Rules::new(paths, &config));
     let mut terminal = ratatui::init();
     let keys = EventStream::new();
     let result = event_loop(
         &mut terminal,
         keys,
         paths,
-        config,
-        brain,
+        &config,
+        brain.as_ref(),
         memory,
         &session,
         voice,
@@ -1122,10 +1307,17 @@ pub async fn run(
     )
     .await;
     ratatui::restore();
-    let exchanges = result?;
+    let (exchanges, now) = result?;
+    // Another brain may have taken over in the meantime.
+    let brain = if now.brain == config.brain {
+        brain
+    } else {
+        alwaysbot_brain::build(&now.brain)
+    };
+    let config = now;
 
     let config = config.with_live_changes(&paths.config());
-    if let Err(e) = summarise_session(brain, memory, &config, &session, exchanges).await {
+    if let Err(e) = summarise_session(brain.as_ref(), memory, &config, &session, exchanges).await {
         eprintln!("The session summary could not be saved: {e}");
     }
     Ok(())
@@ -1172,6 +1364,53 @@ mod tests {
             text.push('\n');
         }
         text
+    }
+
+    /// `/name` goes on under the new name in the same window, `/stop` with
+    /// nothing running says so, and `/quit` leaves.
+    #[tokio::test]
+    async fn a_new_name_is_taken_without_restarting() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let mut config = Config::default();
+        config.bot.name = "Pixel".to_string();
+        config.save(&paths.config()).unwrap();
+        let memory = Memory::in_memory().unwrap();
+        let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let typing = async {
+            for line in ["/name Biscuit", "/stop", "/quit"] {
+                for c in line.chars().map(KeyCode::Char).chain([KeyCode::Enter]) {
+                    press.send(Ok(Event::Key(key(c)))).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+        };
+        let run = event_loop(
+            &mut terminal,
+            keys,
+            &paths,
+            &config,
+            &Scripted(&["unused"]),
+            &memory,
+            "session",
+            None,
+            None,
+            Asker::new(crate::ask::testing::rules(home.path(), true)),
+        );
+        let (ended, ()) =
+            tokio::time::timeout(Duration::from_secs(10), async { tokio::join!(run, typing) })
+                .await
+                .expect("/quit ends the chat");
+        let (exchanges, now) = ended.unwrap();
+        assert_eq!(exchanges, 0);
+        assert_eq!(now.bot.name, "Biscuit");
+        assert_eq!(Config::load(&paths.config()).unwrap().bot.name, "Biscuit");
+        let screen = buffer_text(&terminal);
+        assert!(screen.contains("nothing to stop"), "{screen}");
     }
 
     /// The whole loop, from key presses to the stored conversation, with a
@@ -1226,7 +1465,7 @@ mod tests {
             Asker::new(crate::ask::testing::rules(home.path(), true)),
         );
         let (exchanges, ()) = tokio::join!(run, typing);
-        assert_eq!(exchanges.unwrap(), 2);
+        assert_eq!(exchanges.unwrap().0, 2);
 
         let text = buffer_text(&terminal);
         assert!(text.contains("you: hello"), "{text}");
@@ -1245,6 +1484,61 @@ mod tests {
         assert_eq!(memory.recent_turns(10).unwrap().len(), 4);
         assert_eq!(memory.facts(10).unwrap().len(), 1);
         assert!(dnd::DndSwitch::load(&paths.dnd()).on);
+    }
+
+    #[tokio::test]
+    async fn a_reminder_is_set_and_rung_in_the_face() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: home.path().to_path_buf(),
+        };
+        let memory = Memory::in_memory().unwrap();
+        // The brain hands one over too, with its tag.
+        let brain = Scripted(&["Sure. [remind: in 30 minutes | drink water]"]);
+        let mut terminal = Terminal::new(TestBackend::new(80, 30)).unwrap();
+        let (press, mut pressed) = unbounded_channel::<std::io::Result<Event>>();
+        let keys = futures_util::stream::poll_fn(move |cx| pressed.poll_recv(cx));
+        let file = paths.reminders();
+        let typing = async {
+            for text in ["remind me in 20 minutes to stretch", "hello"] {
+                for c in text.chars() {
+                    press.send(Ok(Event::Key(key(KeyCode::Char(c))))).unwrap();
+                }
+                press.send(Ok(Event::Key(key(KeyCode::Enter)))).unwrap();
+                tokio::time::sleep(Duration::from_millis(400)).await;
+            }
+            // Set somewhere else while the face runs, and due.
+            alwaysbot_core::reminders::Reminders::default()
+                .change(&file, |store| {
+                    store.add(chrono::Local::now().timestamp(), "call Sam")
+                })
+                .unwrap()
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(2300)).await;
+            press.send(Ok(Event::Key(ctrl('c')))).unwrap();
+        };
+        let config = Config::default();
+        let run = event_loop(
+            &mut terminal,
+            keys,
+            &paths,
+            &config,
+            &brain,
+            &memory,
+            "session",
+            None,
+            None,
+            Asker::new(crate::ask::testing::rules(home.path(), true)),
+        );
+        let (ended, ()) = tokio::join!(run, typing);
+        ended.unwrap();
+        let text = buffer_text(&terminal);
+        assert!(text.contains("Okay, I'll remind you"), "{text}");
+        assert!(text.contains("(reminder set"), "{text}");
+        assert_eq!(text.matches("Reminder: call Sam.").count(), 1, "{text}");
+        let waiting = alwaysbot_core::reminders::Reminders::load(&paths.reminders()).waiting;
+        let texts: Vec<_> = waiting.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(texts, ["stretch", "drink water"]);
     }
 
     /// A brain whose reply waits until its tool call was answered.
@@ -1318,7 +1612,7 @@ mod tests {
             result
         };
         let (exchanges, ()) = tokio::join!(run, typing);
-        assert_eq!(exchanges.unwrap(), 1);
+        assert_eq!(exchanges.unwrap().0, 1);
         let text = shown.into_inner().unwrap();
         assert!(text.contains("Pixel wants to use set_light"), "{text}");
         assert!(text.contains("(allowed)"), "{text}");
@@ -1338,7 +1632,10 @@ mod tests {
         let mut app = App::new("Pixel");
         assert_eq!(app.handle_key(key(KeyCode::Char('y'))), Action::None);
         app.input.clear();
-        app.on_ask("Pixel wants to use set_light. Allow it?".to_string());
+        app.on_ask(
+            "Pixel wants to use set_light. Allow it?".to_string(),
+            approval::KEYS_HINT,
+        );
         assert!(app.hint().contains("N never"));
         assert_eq!(
             app.handle_key(key(KeyCode::Char('N'))),
@@ -1490,7 +1787,7 @@ mod tests {
             Asker::new(crate::ask::testing::rules(home.path(), true)),
         );
         let (exchanges, ()) = tokio::join!(run, acting);
-        assert_eq!(exchanges.unwrap(), 2);
+        assert_eq!(exchanges.unwrap().0, 2);
 
         let text = buffer_text(&terminal);
         assert!(text.contains("you: good morning"), "{text}");

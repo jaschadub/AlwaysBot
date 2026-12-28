@@ -11,7 +11,8 @@
 //!
 //! Players that do not speak MPRIS are found as PipeWire playback streams
 //! (`pw-dump`, as for calls), counted only when the program is a known
-//! player or the stream says it carries music or a film.
+//! player or the stream says it carries music or a film. A stream that is
+//! muted, or whose program has stopped working ([`Pulse`]), does not count.
 //!
 //! On a Mac (macOS 14 or newer) Core Audio says which programs play sound;
 //! only known players count, by their bundle id (see [`MAC_PLAYERS`]).
@@ -114,6 +115,9 @@ const VIDEO_PLAYERS: &[&str] = &[
     "io.github.celluloid_player",
     "org.gnome.totem",
 ];
+
+/// Why a known video player counts as video when nothing says more.
+const VIDEO_PLAYER: &str = "a video player";
 
 /// Image viewers. Some speak MPRIS for their slideshows (Gwenview stays
 /// on the bus as a "player" whenever it is open) or open a sound stream
@@ -319,7 +323,7 @@ pub fn kind_of(program: &str, described: &Described) -> Option<(Kind, &'static s
         return Some((Kind::Music, "a music player"));
     }
     if listed(program, VIDEO_PLAYERS) {
-        return Some((Kind::Video, "a video player"));
+        return Some((Kind::Video, VIDEO_PLAYER));
     }
     if listed(program, BROWSERS) {
         let site = described.url.as_deref().and_then(host);
@@ -368,9 +372,13 @@ pub fn players_from_names(json: &str) -> Result<Vec<String>, String> {
 /// Whether `busctl --json=short get-property ... PlaybackStatus` said
 /// "Playing".
 pub fn is_playing(json: &str) -> bool {
+    has_status(json, "Playing")
+}
+
+fn has_status(json: &str, status: &str) -> bool {
     serde_json::from_str::<Value>(json.trim())
         .ok()
-        .and_then(|v| v.get("data")?.as_str().map(|s| s == "Playing"))
+        .and_then(|v| v.get("data")?.as_str().map(|s| s == status))
         .unwrap_or(false)
 }
 
@@ -407,11 +415,338 @@ pub fn described_from_metadata(json: &str) -> Described {
     }
 }
 
+/// The window filling a screen, as the desktop described it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FullWindow {
+    /// Its process, when the desktop says.
+    pub pid: Option<u32>,
+    /// Its class or app id, such as "mpv" or "org.gnome.Showtime".
+    pub class: Option<String>,
+}
+
+/// A program's sound stream that is running.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Stream {
+    program: String,
+    name: String,
+    role: String,
+    pid: Option<u32>,
+}
+
+/// What a stream's role says when its sound is no film, and programs whose
+/// sound is not either, for [`film_in_full_screen`]: games fill the screen
+/// and play sound just like a film.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const NO_FILM_ROLES: &[&str] = &[
+    "game",
+    "notification",
+    "event",
+    "communication",
+    "phone",
+    "a11y",
+    "accessibility",
+    "production",
+    "assistant",
+];
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+const NO_FILM_PROGRAMS: &[&str] = &[
+    "steam",
+    "wine",
+    "wine64",
+    "proton",
+    "gamescope",
+    "lutris",
+    "heroic",
+    "retroarch",
+    "dolphin-emu",
+    "java",
+    "zoom",
+    "teams",
+    "discord",
+    "webex",
+    "skype",
+    "slack",
+    "signal",
+    "telegram",
+];
+
+/// What a stream from a known player, or one that says what it carries,
+/// plays. Players such as VLC and MPlayer say "film" whatever they play, or
+/// nothing, so for those the file they have open decides when it is audio
+/// (`open`, see [`file_open`]).
+fn stream_kind(
+    stream: &Stream,
+    open: &dyn Fn(&Stream) -> Option<Kind>,
+) -> Option<(Kind, &'static str)> {
+    let video = match stream.role.as_str() {
+        "Music" => return Some((Kind::Music, "the stream says music")),
+        "Movie" | "Video" => "the stream says film",
+        _ if listed(&stream.program, MUSIC_PLAYERS) => {
+            return Some((Kind::Music, "a music player"));
+        }
+        _ if listed(&stream.program, VIDEO_PLAYERS) => VIDEO_PLAYER,
+        _ => return None,
+    };
+    Some(match open(stream) {
+        Some(Kind::Music) => (Kind::Music, "an audio file"),
+        _ => (Kind::Video, video),
+    })
+}
+
+/// Music or video by the names of the files a program has open; video wins,
+/// as a film may come with its sound in a file of its own.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kind_of_files<'a>(files: impl IntoIterator<Item = &'a str>) -> Option<Kind> {
+    let mut found = None;
+    for ext in files.into_iter().filter_map(extension) {
+        if VIDEO_FILES.contains(&ext.as_str()) {
+            return Some(Kind::Video);
+        }
+        if AUDIO_FILES.contains(&ext.as_str()) {
+            found = Some(Kind::Music);
+        }
+    }
+    found
+}
+
+/// The process behind a stream, once it is sure to be the right one: a
+/// sandboxed app gives the number it has inside its sandbox, which outside
+/// is some other program's.
+#[cfg(target_os = "linux")]
+fn process_of(stream: &Stream) -> Option<u32> {
+    let pid = stream.pid?;
+    let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let path = path.to_string_lossy().to_lowercase();
+    let binary = path.trim_end_matches(" (deleted)").rsplit('/').next()?;
+    let names = [&stream.program, &stream.name];
+    names
+        .iter()
+        .any(|name| name.to_lowercase().contains(binary))
+        .then_some(pid)
+}
+
+/// Whether the stream's program has an audio or a video file open. Only the
+/// extension is looked at; the name is not kept.
+#[cfg(target_os = "linux")]
+fn file_open(stream: &Stream) -> Option<Kind> {
+    let files: Vec<String> = std::fs::read_dir(format!("/proc/{}/fd", process_of(stream)?))
+        .ok()?
+        .flatten()
+        .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    kind_of_files(files.iter().map(String::as_str))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn file_open(_stream: &Stream) -> Option<Kind> {
+    None
+}
+
+/// Tells a player that plays from one that froze. A frozen player leaves
+/// its sound stream open, and PipeWire calls such a stream running for as
+/// long as the program is there, days if need be. Playing takes a little
+/// processor time all the while (measured: 2 to 19 ms a second), a frozen
+/// player takes next to none (up to 0.25 ms).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+#[derive(Debug, Default)]
+struct Pulse {
+    /// For each process: when it was last measured, the processor time it
+    /// had used, and whether it seemed frozen.
+    seen: std::collections::HashMap<u32, (Instant, Duration, bool)>,
+}
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+impl Pulse {
+    /// The shortest time to measure over, and the longest after which an
+    /// earlier measurement says nothing about now.
+    const SHORTEST: Duration = Duration::from_secs(1);
+    const LONGEST: Duration = Duration::from_secs(10);
+    /// Less processor time than this, per second, is frozen.
+    const FROZEN_BELOW: Duration = Duration::from_micros(400);
+
+    /// Whether the process seems frozen, `None` when it takes another
+    /// measurement, [`Self::SHORTEST`] from now, to say.
+    fn frozen(&mut self, pid: u32, now: Instant, used: Duration) -> Option<bool> {
+        self.seen
+            .retain(|_, (at, ..)| now.duration_since(*at) <= Self::LONGEST);
+        let Some(&(at, before, verdict)) = self.seen.get(&pid) else {
+            self.seen.insert(pid, (now, used, false));
+            return None;
+        };
+        let passed = now.duration_since(at);
+        if passed < Self::SHORTEST {
+            return Some(verdict);
+        }
+        let frozen = used.saturating_sub(before) < Self::FROZEN_BELOW.mul_f64(passed.as_secs_f64());
+        self.seen.insert(pid, (now, used, frozen));
+        Some(frozen)
+    }
+}
+
+/// The processor time all threads of a process have used.
+#[cfg(target_os = "linux")]
+fn processor_time(pid: u32) -> Option<Duration> {
+    let mut used = 0;
+    for thread in std::fs::read_dir(format!("/proc/{pid}/task")).ok()? {
+        let Ok(stat) = std::fs::read_to_string(thread.ok()?.path().join("schedstat")) else {
+            continue; // The thread ended meanwhile.
+        };
+        used += stat.split_whitespace().next()?.parse::<u64>().ok()?;
+    }
+    (used > 0).then(|| Duration::from_nanos(used))
+}
+
+/// Whether the stream's program still works. One that cannot be measured
+/// is taken to. Waits a second the first time it sees a program.
+#[cfg(target_os = "linux")]
+fn alive(stream: &Stream) -> bool {
+    static PULSE: std::sync::LazyLock<std::sync::Mutex<Pulse>> =
+        std::sync::LazyLock::new(Default::default);
+    let Some(pid) = process_of(stream) else {
+        return true;
+    };
+    let measure = || {
+        let used = processor_time(pid)?;
+        let mut pulse = PULSE.lock().unwrap_or_else(|e| e.into_inner());
+        Some(pulse.frozen(pid, Instant::now(), used))
+    };
+    match measure() {
+        Some(None) => {
+            std::thread::sleep(Pulse::SHORTEST + Duration::from_millis(10));
+            measure().flatten() != Some(true)
+        }
+        Some(Some(frozen)) => !frozen,
+        None => true,
+    }
+}
+
 /// Programs that play, from `pw-dump` output: playback streams that are
 /// running, from a known player, or that say they carry music or a film.
 /// Browsers and other programs that do not say are left to MPRIS, so a
 /// game or a notification sound is not taken for music.
 pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Playing>, String> {
+    let streams = running_streams(json, own_pid, ignore)?;
+    Ok(from_streams(&streams, &file_open, &|_| true))
+}
+
+fn from_streams(
+    streams: &[Stream],
+    open: &dyn Fn(&Stream) -> Option<Kind>,
+    alive: &dyn Fn(&Stream) -> bool,
+) -> Vec<Playing> {
+    let mut found: Vec<Playing> = Vec::new();
+    for stream in streams {
+        let Some((kind, because)) = stream_kind(stream, open) else {
+            continue;
+        };
+        let playing = Playing {
+            program: stream.program.to_lowercase(),
+            kind,
+            because,
+        };
+        if !found.contains(&playing) && alive(stream) {
+            found.push(playing);
+        }
+    }
+    found
+}
+
+/// Makes music of a video player whose own stream says music, as mpv's does
+/// when there is no picture.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn music_by_stream(found: &mut [Playing], streams: &[Stream]) {
+    for playing in found.iter_mut().filter(|p| p.because == VIDEO_PLAYER) {
+        let mut own = streams
+            .iter()
+            .filter(|s| same_program(&playing.program, s))
+            .peekable();
+        if own.peek().is_some() && own.all(|s| s.role == "Music") {
+            playing.kind = Kind::Music;
+            playing.because = "the stream says music";
+        }
+    }
+}
+
+/// Whether an MPRIS player's name and a stream belong to one program.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn same_program(player: &str, stream: &Stream) -> bool {
+    [&stream.program, &stream.name].iter().any(|name| {
+        let name = name.to_lowercase();
+        name == player || (player.len() > 2 && name.contains(player))
+    })
+}
+
+/// A film from a player that says nothing: a program that plays sound and
+/// whose window fills the screen. Known music players, games, calls and
+/// notifications are left out, and so is a program other than the one the
+/// window belongs to, where the desktop says whose it is. A browser is left
+/// out where MPRIS works (`mpris`): it says there when it plays, and keeps a
+/// silent stream open for a muted advertisement or a video just paused.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn film_in_full_screen(
+    streams: &[Stream],
+    window: &FullWindow,
+    mpris: bool,
+    alive: &dyn Fn(&Stream) -> bool,
+) -> Option<Playing> {
+    streams
+        .iter()
+        .find(|stream| {
+            let role = stream.role.to_lowercase();
+            let names = [&stream.program, &stream.name];
+            !NO_FILM_ROLES.contains(&role.as_str())
+                && !stream.program.to_lowercase().ends_with(".exe")
+                && !names
+                    .iter()
+                    .any(|name| listed(name, MUSIC_PLAYERS) || listed(name, NO_FILM_PROGRAMS))
+                && !(mpris && names.iter().any(|name| listed(name, BROWSERS)))
+                && belongs(stream, window)
+                && alive(stream)
+        })
+        .map(|stream| Playing {
+            program: stream.program.to_lowercase(),
+            kind: Kind::Video,
+            because: "its window is full screen",
+        })
+}
+
+/// Whether the stream comes from the program the window belongs to. The
+/// process often differs (a browser plays through a helper, a sandboxed
+/// app counts its own processes), so a matching name is enough. A window
+/// the desktop says nothing about could be anyone's.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn belongs(stream: &Stream, window: &FullWindow) -> bool {
+    if stream.pid.is_some() && stream.pid == window.pid {
+        return true;
+    }
+    let Some(class) = window.class.as_deref().filter(|class| !class.is_empty()) else {
+        return window.pid.is_none();
+    };
+    let class = class.to_lowercase();
+    let last = class.rsplit('.').next().unwrap_or(&class);
+    [&stream.program, &stream.name].iter().any(|name| {
+        let name = name.to_lowercase();
+        name.len() > 2 && last.len() > 2 && (class.contains(&name) || name.contains(last))
+    })
+}
+
+/// Whether a stream is muted or turned all the way down.
+fn muted(info: &Value) -> bool {
+    let params = info.get("params").and_then(|p| p.get("Props"));
+    params.and_then(Value::as_array).is_some_and(|all| {
+        all.iter().any(|props| {
+            let volumes = props.get("channelVolumes").and_then(Value::as_array);
+            props.get("mute").and_then(Value::as_bool) == Some(true)
+                || volumes.is_some_and(|v| {
+                    !v.is_empty() && v.iter().all(|volume| volume.as_f64() == Some(0.0))
+                })
+        })
+    })
+}
+
+fn running_streams(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Stream>, String> {
     let objects: Vec<Value> =
         serde_json::from_str(json).map_err(|e| format!("pw-dump gave something odd: {e}"))?;
     let text = |props: &Value, key: &str| -> Option<String> {
@@ -433,7 +768,7 @@ pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Pla
             Some((id, o.get("info")?.get("props")?))
         })
         .collect();
-    let mut found: Vec<Playing> = Vec::new();
+    let mut found = Vec::new();
     for object in &objects {
         if object.get("type").and_then(Value::as_str) != Some("PipeWire:Interface:Node") {
             continue;
@@ -445,7 +780,7 @@ pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Pla
             continue;
         }
         let props = info.get("props").cloned().unwrap_or(Value::Null);
-        if text(&props, "media.class").as_deref() != Some("Stream/Output/Audio") {
+        if text(&props, "media.class").as_deref() != Some("Stream/Output/Audio") || muted(info) {
             continue;
         }
         let client = text(&props, "client.id").and_then(|id| clients.get(&id).copied());
@@ -470,21 +805,12 @@ pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Pla
             continue;
         }
         let role = text(&props, "media.role").unwrap_or_default();
-        let (kind, because) = match role.as_str() {
-            "Music" => (Kind::Music, "the stream says music"),
-            "Movie" | "Video" => (Kind::Video, "the stream says film"),
-            _ if listed(&program, MUSIC_PLAYERS) => (Kind::Music, "a music player"),
-            _ if listed(&program, VIDEO_PLAYERS) => (Kind::Video, "a video player"),
-            _ => continue,
-        };
-        let playing = Playing {
-            program: program.to_lowercase(),
-            kind,
-            because,
-        };
-        if !found.contains(&playing) {
-            found.push(playing);
-        }
+        found.push(Stream {
+            program,
+            name,
+            role,
+            pid,
+        });
     }
     Ok(found)
 }
@@ -492,7 +818,14 @@ pub fn from_pw_dump(json: &str, own_pid: u32, ignore: &Ignore) -> Result<Vec<Pla
 /// Looks once for music and video. Takes a few dozen milliseconds, so
 /// call it away from anything that must not wait.
 pub fn probe(ignore: &Ignore) -> Probe {
-    platform::probe(ignore)
+    probe_with(ignore, &|| None)
+}
+
+/// The same, where `full_screen` says which window fills a screen, if one
+/// does. It is asked only when something plays sound that is no known
+/// player, and counts such a program as playing a video.
+pub fn probe_with(ignore: &Ignore, full_screen: &dyn Fn() -> Option<FullWindow>) -> Probe {
+    platform::probe(ignore, full_screen)
 }
 
 #[cfg(target_os = "linux")]
@@ -521,9 +854,9 @@ mod platform {
         )
     }
 
-    /// What MPRIS players play, or `None` when the session bus does not
-    /// answer.
-    fn from_mpris(ignore: &Ignore) -> Option<Vec<Playing>> {
+    /// What MPRIS players play, and the programs that say they are paused,
+    /// or `None` when the session bus does not answer.
+    fn from_mpris(ignore: &Ignore) -> Option<(Vec<Playing>, Vec<String>)> {
         let names = run(
             "busctl",
             &[
@@ -539,6 +872,7 @@ mod platform {
         )?;
         let players = players_from_names(&names).ok()?;
         let mut found = Vec::new();
+        let mut paused = Vec::new();
         for bus_name in players {
             let Some(program) = program_of(&bus_name) else {
                 continue;
@@ -546,7 +880,13 @@ mod platform {
             if ignore.skips(&program) {
                 continue;
             }
-            if !player_property(&bus_name, "PlaybackStatus").is_some_and(|s| is_playing(&s)) {
+            let Some(status) = player_property(&bus_name, "PlaybackStatus") else {
+                continue;
+            };
+            if !is_playing(&status) {
+                if has_status(&status, "Paused") {
+                    paused.push(program);
+                }
                 continue;
             }
             let described = player_property(&bus_name, "Metadata")
@@ -564,21 +904,42 @@ mod platform {
                 found.push(playing);
             }
         }
-        Some(found)
+        Some((found, paused))
     }
 
-    pub fn probe(ignore: &Ignore) -> Probe {
+    pub fn probe(ignore: &Ignore, full_screen: &dyn Fn() -> Option<FullWindow>) -> Probe {
+        let own = std::process::id();
         let mpris = from_mpris(ignore);
-        if let Some(found) = &mpris {
-            if !found.is_empty() {
-                return Probe::Seen(found.clone());
+        let answers = mpris.is_some();
+        let (mut found, paused) = mpris.unwrap_or_default();
+        if !found.is_empty() {
+            // A video player that names no file, as for a radio station: its
+            // stream may say that it is music.
+            if found.iter().any(|p| p.because == VIDEO_PLAYER) {
+                let dump = run("pw-dump", &[]).unwrap_or_default();
+                let streams = running_streams(&dump, own, ignore).unwrap_or_default();
+                music_by_stream(&mut found, &streams);
             }
+            return Probe::Seen(found);
         }
         // Nothing announced itself: a player without MPRIS may still play.
-        match run("pw-dump", &[]).map(|dump| from_pw_dump(&dump, std::process::id(), ignore)) {
+        let looked = run("pw-dump", &[]).map(|dump| {
+            let mut streams = running_streams(&dump, own, ignore)?;
+            // Some players keep their stream going while they are paused.
+            streams.retain(|s| !paused.iter().any(|player| same_program(player, s)));
+            let mut found = from_streams(&streams, &file_open, &alive);
+            if found.is_empty() && !streams.is_empty() {
+                found
+                    .extend(full_screen().and_then(|window| {
+                        film_in_full_screen(&streams, &window, answers, &alive)
+                    }));
+            }
+            Ok(found)
+        });
+        match looked {
             Some(Ok(found)) => Probe::Seen(found),
-            Some(Err(e)) if mpris.is_none() => Probe::Unavailable(e),
-            _ if mpris.is_some() => Probe::Seen(Vec::new()),
+            Some(Err(e)) if !answers => Probe::Unavailable(e),
+            _ if answers => Probe::Seen(Vec::new()),
             _ => Probe::Unavailable(
                 "neither the session bus (`busctl --user`) nor `pw-dump` (package \
                  pipewire-bin) answers, so what plays cannot be seen"
@@ -592,7 +953,7 @@ mod platform {
 mod platform {
     use super::*;
 
-    pub fn probe(ignore: &Ignore) -> Probe {
+    pub fn probe(ignore: &Ignore, _full_screen: &dyn Fn() -> Option<FullWindow>) -> Probe {
         match alwaysbot_layer::macos::audio_processes() {
             Ok(found) => {
                 let own = i32::try_from(std::process::id()).unwrap_or(-1);
@@ -611,7 +972,7 @@ mod platform {
 mod platform {
     use super::*;
 
-    pub fn probe(_ignore: &Ignore) -> Probe {
+    pub fn probe(_ignore: &Ignore, _full_screen: &dyn Fn() -> Option<FullWindow>) -> Probe {
         Probe::Unavailable("music and video are only noticed on Linux and macOS so far".to_string())
     }
 }
@@ -1149,5 +1510,175 @@ mod tests {
             watch.observe(t0 + Duration::from_secs(12), &broken),
             Some(Media::default())
         );
+    }
+
+    #[test]
+    fn a_full_screen_window_with_sound_is_a_film() {
+        let stream = |program: &str, role: &str, pid: u32| Stream {
+            program: program.into(),
+            name: String::new(),
+            role: role.into(),
+            pid: Some(pid),
+        };
+        let window = |pid: u32, class: &str| FullWindow {
+            pid: Some(pid),
+            class: Some(class.into()),
+        };
+        let film = |streams: &[Stream], window: &FullWindow| {
+            film_in_full_screen(streams, window, false, &|_| true)
+                .map(|playing| (playing.program, playing.kind))
+        };
+        let some = |program: &str| Some((program.to_string(), Kind::Video));
+        let player = stream("Oddplayer", "", 7);
+        assert_eq!(
+            film(std::slice::from_ref(&player), &window(7, "x")),
+            some("oddplayer")
+        );
+        // A sandboxed app or a browser's helper has another process.
+        let helper = stream("firefox", "", 2);
+        assert_eq!(
+            film(&[helper], &window(9, "org.mozilla.firefox")),
+            some("firefox")
+        );
+        // The window is an editor's, the sound another program's.
+        assert_eq!(
+            film(std::slice::from_ref(&player), &window(9, "code")),
+            None
+        );
+        // A desktop that does not say whose window it is.
+        assert_eq!(film(&[player], &FullWindow::default()), some("oddplayer"));
+        for (program, role) in [
+            ("oddgame", "Game"),
+            ("Hades.exe", ""),
+            ("wine64-preloader", ""),
+            ("Discord", ""),
+            ("spotify", ""),
+            ("bell", "Notification"),
+        ] {
+            let stream = stream(program, role, 7);
+            assert_eq!(film(&[stream], &window(7, program)), None, "{program}");
+        }
+    }
+
+    fn stream(program: &str, role: &str) -> Stream {
+        Stream {
+            program: program.into(),
+            name: String::new(),
+            role: role.into(),
+            pid: Some(7),
+        }
+    }
+
+    #[test]
+    fn a_frozen_player_does_not_count() {
+        let streams = [stream("gmplayer", ""), stream("mpv", "Movie")];
+        let found = from_streams(&streams, &|_| None, &|s| s.program != "gmplayer");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].program, "mpv");
+        let window = FullWindow {
+            pid: Some(7),
+            class: None,
+        };
+        let odd = [stream("oddplayer", "")];
+        assert!(film_in_full_screen(&odd, &window, true, &|_| true).is_some());
+        assert_eq!(film_in_full_screen(&odd, &window, true, &|_| false), None);
+    }
+
+    #[test]
+    fn a_program_that_uses_no_processor_time_is_frozen() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let used = Duration::from_micros;
+        let mut pulse = Pulse::default();
+        assert_eq!(pulse.frozen(1, at(0), used(9_000)), None);
+        // A stuck one still wakes now and then.
+        assert_eq!(pulse.frozen(1, at(1_000), used(9_250)), Some(true));
+        assert_eq!(pulse.frozen(1, at(1_100), used(9_250)), Some(true));
+        assert_eq!(pulse.frozen(1, at(3_100), used(9_300)), Some(true));
+        // It goes on: a buffer had just been full.
+        assert_eq!(pulse.frozen(1, at(5_100), used(13_300)), Some(false));
+        // Another process is another matter, and old news does not count.
+        assert_eq!(pulse.frozen(2, at(5_100), used(1)), None);
+        assert_eq!(pulse.frozen(1, at(60_000), used(13_300)), None);
+    }
+
+    #[test]
+    fn a_video_player_with_an_audio_file_plays_music() {
+        let audio = |_: &Stream| Some(Kind::Music);
+        let kind = |s: Stream, open: &dyn Fn(&Stream) -> Option<Kind>| {
+            stream_kind(&s, open).map(|(kind, _)| kind)
+        };
+        assert_eq!(kind(stream("gmplayer", ""), &audio), Some(Kind::Music));
+        assert_eq!(kind(stream("vlc", "Movie"), &audio), Some(Kind::Music));
+        assert_eq!(kind(stream("gmplayer", ""), &|_| None), Some(Kind::Video));
+        assert_eq!(kind(stream("firefox", ""), &audio), None);
+
+        assert_eq!(
+            kind_of_files(["/dev/null", "/a/One.FLAC"]),
+            Some(Kind::Music)
+        );
+        assert_eq!(
+            kind_of_files(["/a/film.mka", "/a/film.mkv"]),
+            Some(Kind::Video)
+        );
+        assert_eq!(kind_of_files(["/dev/snd", "socket:[1]"]), None);
+    }
+
+    #[test]
+    fn a_video_player_whose_stream_says_music_plays_music() {
+        let playing = |program: &str| Playing {
+            program: program.into(),
+            kind: Kind::Video,
+            because: VIDEO_PLAYER,
+        };
+        let mut found = [playing("mpv"), playing("vlc"), playing("totem")];
+        let streams = [stream("mpv", "Music"), stream("vlc", "Movie")];
+        music_by_stream(&mut found, &streams);
+        assert_eq!(
+            found.map(|p| p.kind),
+            [Kind::Music, Kind::Video, Kind::Video]
+        );
+    }
+
+    #[test]
+    fn a_muted_stream_does_not_count() {
+        let dump = |props: &str| {
+            format!(
+                r#"[{{"id": 5, "type": "PipeWire:Interface:Node", "info": {{"state": "running",
+                "props": {{"media.class": "Stream/Output/Audio", "application.name": "mpv"}},
+                "params": {{"Props": [{props}, {{"params": []}}]}}}}}}]"#
+            )
+        };
+        let count = |props: &str| {
+            let found = from_pw_dump(&dump(props), 1, &Ignore::default()).unwrap();
+            found.len()
+        };
+        assert_eq!(count(r#"{"mute": false, "channelVolumes": [0.1, 0.1]}"#), 1);
+        assert_eq!(count(r#"{"mute": true, "channelVolumes": [0.1, 0.1]}"#), 0);
+        assert_eq!(count(r#"{"mute": false, "channelVolumes": [0.0, 0.0]}"#), 0);
+        assert_eq!(count(r#"{"mute": false, "channelVolumes": [0.0, 0.5]}"#), 1);
+    }
+
+    #[test]
+    fn a_silent_browser_in_full_screen_is_no_film_where_it_says_when_it_plays() {
+        let window = FullWindow {
+            pid: None,
+            class: Some("firefox".into()),
+        };
+        let film = |mpris| {
+            film_in_full_screen(&[stream("firefox", "")], &window, mpris, &|_| true).is_some()
+        };
+        assert!(film(false));
+        assert!(!film(true));
+    }
+
+    #[test]
+    fn a_paused_player_is_matched_with_its_stream() {
+        assert!(has_status(r#"{"type":"s","data":"Paused"}"#, "Paused"));
+        assert!(!has_status(r#"{"type":"s","data":"Stopped"}"#, "Paused"));
+        let mut vlc = stream("vlcr", "Movie");
+        vlc.name = "VLC media player".into();
+        assert!(same_program("vlc", &vlc));
+        assert!(!same_program("spotify", &vlc));
     }
 }

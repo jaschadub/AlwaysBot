@@ -30,11 +30,15 @@
   const keyStatus = byId("key_status");
   const cloudModel = byId("cloud_model");
   const agent = byId("agent");
+  const desktopMode = byId("desktop_mode");
   let page = null;
   let downloading = false;
   let checking = false;
   let scanning = false;
   let sourceChosen = false;
+  // The server address the model list came from; the pick counts only for it.
+  let serverListed = "";
+  let settingUp = false;
   // Models each service listed for a key that worked.
   const listed = {};
 
@@ -81,6 +85,12 @@
       const s = currentService();
       if (!s || !cloudModel.value || !s.has_key) return null;
       return { brain: "direct", service: s.id, base_url: s.base_url, model: cloudModel.value };
+    }
+    if (kind === "server") {
+      const address = byId("server_url").value.trim();
+      const chosen = byId("server_model").value;
+      if (!address || !chosen || address !== serverListed) return null;
+      return { brain: "my-server", service: "", base_url: address, model: chosen };
     }
     if (kind === "symbiont") {
       if (!page.symbiont_project) return null;
@@ -217,19 +227,85 @@
     byId("local_part").hidden = kind !== "local";
     byId("cloud_part").hidden = kind !== "cloud";
     byId("agent_part").hidden = kind !== "agent";
+    byId("server_part").hidden = kind !== "server";
     byId("symbiont_part").hidden = kind !== "symbiont";
-    byId("symbiont_found").textContent = page?.symbiont_project
-      ? "Answers with the model set in your Symbiont project. What it may do is under Settings, Privacy."
-      : `There is no Symbiont project yet. To make one, ${page?.symbiont_steps ?? "see the docs"}, then open this window again.`;
+    showSymbiont();
     showLocal();
     showCloud();
     showAgents();
     update();
   }
 
+  function showSymbiont() {
+    if (settingUp) return;
+    byId("symbiont_set_up").hidden = !page?.symbiont_can_set_up;
+    const found = byId("symbiont_found");
+    if (found.classList.contains("bad")) return;
+    found.textContent = page?.symbiont_project
+      ? "Answers with the model set in your Symbiont project. What it may do is under Settings, Privacy."
+      : page?.symbiont_can_set_up
+        ? "Symbiont is installed. It answers through a project of its own, which this makes."
+        : `There is no Symbiont project yet. To make one, ${page?.symbiont_steps ?? "see the docs"}, then open this window again.`;
+  }
+
+  async function setUpSymbiont() {
+    const found = byId("symbiont_found");
+    const button = byId("symbiont_set_up");
+    settingUp = true;
+    button.disabled = true;
+    found.classList.remove("bad");
+    found.textContent = "Setting Symbiont up…";
+    try {
+      await invoke("symbiont_set_up");
+      settingUp = false;
+      await scan(true);
+    } catch (error) {
+      found.textContent = `Symbiont could not be set up: ${error}`;
+      found.classList.add("bad");
+    }
+    settingUp = false;
+    button.disabled = false;
+    update();
+  }
+
+  // Asks the server for its models; the address becomes the full one.
+  async function checkServer() {
+    const address = byId("server_url");
+    const found = byId("server_found");
+    const models = byId("server_model");
+    if (!address.value.trim()) return;
+    byId("server_check").disabled = true;
+    checking = true;
+    hello.hidden = true;
+    found.classList.remove("bad");
+    found.textContent = "Asking your server…";
+    update();
+    try {
+      const result = await invoke("server_test", { address: address.value });
+      address.value = result.base_url;
+      serverListed = result.base_url;
+      const before = models.value || page?.server.model;
+      models.replaceChildren();
+      for (const m of result.models) models.append(option(m.value, m.label));
+      if (result.models.some((m) => m.value === before)) models.value = before;
+      models.disabled = result.models.length === 0;
+      found.textContent = result.summary;
+    } catch (error) {
+      serverListed = "";
+      models.replaceChildren();
+      models.disabled = true;
+      found.textContent = String(error);
+      found.classList.add("bad");
+    }
+    checking = false;
+    byId("server_check").disabled = false;
+    update();
+  }
+
   function update() {
     const choice = picked();
-    tryIt.disabled = !choice || choice.brain !== "direct" || downloading || checking;
+    const askable = choice && ["direct", "my-server"].includes(choice.brain);
+    tryIt.disabled = !askable || downloading || checking;
     save.disabled = !choice || downloading || checking;
     // A greyed-out button alone does not say what is missing.
     if (!status.classList.contains("bad")) {
@@ -249,6 +325,7 @@
       if (s && !s.has_key) return "Paste your key and press Check key first.";
       return "Pick a model first.";
     }
+    if (kind === "server") return "Give your server's address and press Check first.";
     if (kind === "symbiont") return "Make the Symbiont project first, or choose another way above.";
     return "Install a coding agent first, or choose another way above.";
   }
@@ -287,10 +364,16 @@
     byId("symbiont_source").hidden = !page.symbiont_offered;
     fillServices();
     // Open on what is already set up when nothing local is ready.
-    if (!sourceChosen && page.step.step !== "use") {
+    if (!sourceChosen && page.server.on) {
+      setSource("server");
+    } else if (!sourceChosen && page.step.step !== "use") {
       if (page.current_service) setSource("cloud");
     }
+    const address = byId("server_url");
+    const known = !address.value && page.server.address;
+    if (known) address.value = page.server.address;
     show();
+    if (known && source() === "server") checkServer();
   }
 
   async function sayHello() {
@@ -400,7 +483,7 @@
       if (page) show();
     });
   }
-  for (const picker of [model, cloudModel, agent]) {
+  for (const picker of [model, cloudModel, agent, byId("server_model")]) {
     picker.addEventListener("change", () => {
       hello.hidden = true;
       update();
@@ -420,6 +503,15 @@
     }
   });
   byId("check_key").addEventListener("click", checkKey);
+  byId("server_check").addEventListener("click", checkServer);
+  byId("server_url").addEventListener("input", update);
+  byId("server_url").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      checkServer();
+    }
+  });
+  byId("symbiont_set_up").addEventListener("click", setUpSymbiont);
   byId("key_page").addEventListener("click", () => {
     const s = currentService();
     if (s) openPage(s.key_page);
@@ -428,6 +520,43 @@
   byId("start_ollama").addEventListener("click", startOllama);
   tryIt.addEventListener("click", sayHello);
   downloadGo.addEventListener("click", startDownload);
+  // The pet or the simple window: a switch, not one of the picks to save,
+  // so it shows at once what it means. Where the pet cannot appear it goes
+  // back to the window, with the reason below it.
+  const refused = byId("pet_refused");
+  const showMode = (pet) => {
+    desktopMode.value = pet ? "pet" : "window";
+    if (pet) refused.hidden = true;
+  };
+  const showRefusal = () => {
+    invoke("pet_refusal")
+      .then((refusal) => {
+        if (!refusal) return;
+        const { text } = refusal;
+        byId("pet_refused_text").textContent = text.charAt(0).toUpperCase() + text.slice(1);
+        byId("pet_restart").hidden = !refusal.restart;
+        refused.hidden = false;
+      })
+      .catch((error) => console.error("pet_refusal", error));
+  };
+  const restart = byId("pet_restart").querySelector("button");
+  restart.addEventListener("click", () => {
+    restart.disabled = true;
+    restart.textContent = "Restarting…";
+    invoke("restart_as_pet").catch((error) => {
+      restart.disabled = false;
+      restart.textContent = "Restart as a pet";
+      say(String(error), true);
+    });
+  });
+  listen("pet-refused", showRefusal).then(showRefusal);
+  listen("pet-mode", (event) => showMode(event.payload))
+    .then(() => invoke("pet_mode"))
+    .then(showMode)
+    .catch((error) => console.error("pet_mode", error));
+  desktopMode.addEventListener("change", () => {
+    invoke("set_pet", { on: desktopMode.value === "pet" }).catch((error) => say(String(error), true));
+  });
   byId("rescan").addEventListener("click", () => scan());
   byId("later").addEventListener("click", () => {
     invoke("hide").catch((error) => say(String(error), true));

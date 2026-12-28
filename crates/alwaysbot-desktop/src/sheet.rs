@@ -238,6 +238,7 @@ pub fn sheet_now(sheet: State<'_, Sheet>) -> Doc {
 }
 
 /// Opens the last sheet again, from the chat: the canvas when it is there.
+// Async, as it may build the window: see `trust::open_trust`.
 #[tauri::command]
 pub async fn show_sheet(app: AppHandle, canvas: Option<bool>) {
     if canvas == Some(true) {

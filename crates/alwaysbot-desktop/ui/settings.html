@@ -14,6 +14,7 @@
         <button type="button" role="tab" id="tab_button_pet" aria-controls="tab_pet" aria-selected="false" tabindex="-1" data-tab="pet">Pet</button>
         <button type="button" role="tab" id="tab_button_brain" aria-controls="tab_brain" aria-selected="false" tabindex="-1" data-tab="brain">Brain</button>
         <button type="button" role="tab" id="tab_button_voice" aria-controls="tab_voice" aria-selected="false" tabindex="-1" data-tab="voice">Voice</button>
+        <button type="button" role="tab" id="tab_button_home" aria-controls="tab_home" aria-selected="false" tabindex="-1" data-tab="home">Home</button>
         <button type="button" role="tab" id="tab_button_privacy" aria-controls="tab_privacy" aria-selected="false" tabindex="-1" data-tab="privacy">Privacy</button>
       </nav>
 
@@ -188,11 +189,20 @@
 
       <section class="tab-panel" id="tab_pet" role="tabpanel" aria-labelledby="tab_button_pet" tabindex="0" hidden>
         <fieldset>
-          <legend>Pet mode</legend>
-          <label class="check"><input id="pet_mode" type="checkbox" /> Let the bot roam the desktop as a pet</label>
-          <p class="hint">
-            Switches right away, without Save. The pet's window button brings the face back.
-          </p>
+          <legend>On your desktop</legend>
+          <div class="sources" role="radiogroup" aria-label="On your desktop">
+            <label class="source">
+              <input type="radio" name="desktop_mode" id="mode_pet" value="pet" />
+              <span><strong>A pet that roams</strong><br />
+                <span class="hint">Walks your screen. Set it down in a bottom corner and it sleeps there, with do-not-disturb on.</span></span>
+            </label>
+            <label class="source">
+              <input type="radio" name="desktop_mode" id="mode_window" value="window" />
+              <span><strong>A simple window</strong><br />
+                <span class="hint">Just the face, staying where you put it.</span></span>
+            </label>
+          </div>
+          <p class="hint">Switches right away, without Save.</p>
           <div class="notice" id="pet_restart" hidden>
             This desktop doesn't let apps float freely over other windows, so the pet can't roam here as it is.
             AlwaysBot can restart in compatibility mode (XWayland), where the pet can roam.
@@ -296,10 +306,10 @@
         </fieldset>
         <fieldset>
           <legend>Music and video</legend>
-          <label class="check"><input id="pet_music" type="checkbox" /> Dance now and then while music plays</label>
-          <p class="hint">Mixed in with what it usually does, never all the time, and it stops when the music does.</p>
+          <label class="check"><input id="pet_music" type="checkbox" /> Dance and sway along while music plays</label>
+          <p class="hint">Now and then, never all the time, and it stops when the music does. The face joins in too.</p>
           <label class="check"><input id="pet_video" type="checkbox" /> Settle down to watch while a video plays</label>
-          <p class="hint">No stunts or tricks, mostly sitting. Over a full-screen video it always keeps out of sight.</p>
+          <p class="hint">No stunts or tricks, mostly sitting with some popcorn. The face joins in too. Over a full-screen video it always keeps out of sight.</p>
           <p class="hint">AlwaysBot only reads whether a player or browser says it is playing, never the sound itself. Titles are not kept, shown or sent anywhere.</p>
         </fieldset>
       </section>
@@ -339,6 +349,10 @@
               the recent conversation and the note excerpts that match. When the server is away,
               the chat says “Home GPU unavailable” and the model below, on this computer, answers.
             </p>
+          </div>
+          <div id="symbiont_row" hidden>
+            <p id="symbiont_state" class="hint" role="status" aria-live="polite"></p>
+            <button id="symbiont_set_up" type="button" class="secondary" hidden>Set up Symbiont</button>
           </div>
           <div id="direct">
             <p id="standin_head" class="subhead" hidden>
@@ -593,6 +607,14 @@
             of waiting the full pause. Faster, but a pause between two sentences can end your
             request early.
           </p>
+          <label class="check">
+            <input id="start_early" type="checkbox" /> Start on the answer while you are talking
+          </label>
+          <p class="hint">
+            Loads the model when it starts listening and begins an answer at each short pause. You
+            see and hear it only when you say nothing more. Works with a model on this computer or
+            your own server, and uses it a little more.
+          </p>
           <label for="hearing_words">Names and words it should know</label>
           <input id="hearing_words" type="text" placeholder="Hyprland, Priya, Ollama" />
           <p class="hint">
@@ -666,7 +688,7 @@
             <input id="stricter_wake_during_media" type="checkbox" /> Harder to wake while music or a video plays
           </label>
           <p class="hint">
-            The wake word has to be a surer match then, so lyrics and dialogue do not wake it.
+            From speakers, the wake word has to be a slightly surer match, so lyrics and dialogue do not wake it. With headphones on nothing changes.
           </p>
           <label class="check">
             <input id="pause_music_on_wake" type="checkbox" /> Pause the music while I talk to it
@@ -707,6 +729,61 @@
         </fieldset>
       </section>
 
+      <section class="tab-panel" id="tab_home" role="tabpanel" aria-labelledby="tab_button_home" tabindex="0" hidden>
+        <p class="hint">What you change on this page counts at once; it does not wait for Save.</p>
+        <fieldset>
+          <legend>Home Assistant</legend>
+          <p class="hint">
+            Say "lights off", "set the heat to 68" or "is the garage open?". It works without a
+            model, straight from this computer to your Home Assistant.
+          </p>
+          <label for="home_address">Address on your home network</label>
+          <input id="home_address" type="text" maxlength="200" spellcheck="false" autocomplete="off" placeholder="Such as http://homeassistant.local:8123" />
+          <label for="home_token">Access token</label>
+          <input id="home_token" type="password" maxlength="1000" spellcheck="false" autocomplete="off" />
+          <p class="hint">
+            In Home Assistant, open your profile, then Security, and create a long-lived access
+            token. It stays in AlwaysBot's folder, readable only by you, and no model sees it.
+          </p>
+          <div class="update-actions">
+            <button id="home_connect" type="button">Connect</button>
+            <button id="home_forget" type="button" class="secondary" hidden>Disconnect</button>
+          </div>
+          <p id="home_said" class="hint" role="status"></p>
+        </fieldset>
+        <fieldset id="home_devices_box" hidden>
+          <legend>What the bot may see and use</legend>
+          <p class="hint">
+            Everything starts off. Unlocking, opening doors and gates, and turning off an alarm
+            ask you every time.
+          </p>
+          <input id="home_search" type="search" aria-label="Find a device or room" placeholder="Find a device or room" spellcheck="false" autocomplete="off" />
+          <div id="home_devices" class="home-devices"></div>
+          <p id="home_none" class="hint" hidden>Nothing by that name.</p>
+          <p class="hint">
+            The Symbiont brain can use these too, after Symbiont restarts.
+          </p>
+        </fieldset>
+        <fieldset id="home_reacts_box" hidden>
+          <legend>The pet reacts</legend>
+          <label for="home_cold">Shivers when this is cold</label>
+          <select id="home_cold"></select>
+          <div id="home_below_row">
+            <label for="home_below">Below <span id="home_degrees"></span></label>
+            <input id="home_below" type="number" step="0.5" />
+          </div>
+          <label for="home_doorbell">Perks up when this rings</label>
+          <select id="home_doorbell"></select>
+          <label for="home_laundry">Brings an envelope when this is done</label>
+          <select id="home_laundry"></select>
+          <p class="hint">
+            For the laundry, pick the washer's status or the power its smart plug measures. Only
+            what you pick here is watched: the doorbell every few seconds, the rest once a minute.
+          </p>
+          <p id="home_react_said" class="hint" role="status"></p>
+        </fieldset>
+      </section>
+
       <section class="tab-panel" id="tab_privacy" role="tabpanel" aria-labelledby="tab_button_privacy" tabindex="0" hidden>
         <fieldset id="trust_box">
           <legend>What the bot did and knows</legend>
@@ -724,7 +801,7 @@
             <label for="permissions">What the bot may do</label>
             <select id="permissions"></select>
             <p class="notice" id="permissions_off" hidden>
-              Not used now: only the Symbiont brain uses tools. Pick it under Brain to change this.
+              Counts only for calls from coding agents now: only the Symbiont brain uses tools.
             </p>
             <p class="hint">
               Only the Symbiont brain uses tools. With "Ask first" the bot asks
@@ -801,6 +878,16 @@
           </p>
           <label for="notification_ignore">Never look at notifications from</label>
           <input id="notification_ignore" type="text" placeholder="Spotify, Steam" />
+        </fieldset>
+        <fieldset>
+          <legend>Coding agents</legend>
+          <label class="check"><input id="agent_calls" type="checkbox" /> Let coding agents call me</label>
+          <p class="hint">
+            Claude Code, Codex and others may have the bot show a card, say a line or ask you
+            something and wait for your answer. "What the bot may do" above counts for them too. Connect
+            one in a terminal: <code>alwaysbot mcp connect claude-code</code> or
+            <code>alwaysbot mcp connect codex</code>. Works on this computer only.
+          </p>
         </fieldset>
         <fieldset>
           <legend>What the bot is told</legend>
@@ -890,6 +977,7 @@
     </form>
     <script src="theme.js"></script>
     <script src="settings.js"></script>
+    <script src="home.js"></script>
     <script src="updates.js"></script>
   </body>
 </html>

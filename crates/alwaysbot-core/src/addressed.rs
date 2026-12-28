@@ -105,82 +105,6 @@ const ASKING_OPENERS: &[&str] = &[
     "another one",
 ];
 
-/// Words too common to tie a line to the bot's last answer.
-const COMMON: &[&str] = &[
-    "about",
-    "after",
-    "again",
-    "also",
-    "because",
-    "been",
-    "before",
-    "being",
-    "could",
-    "does",
-    "doing",
-    "done",
-    "even",
-    "every",
-    "from",
-    "going",
-    "gonna",
-    "have",
-    "here",
-    "into",
-    "just",
-    "know",
-    "like",
-    "make",
-    "maybe",
-    "more",
-    "much",
-    "need",
-    "only",
-    "really",
-    "right",
-    "should",
-    "some",
-    "something",
-    "sure",
-    "take",
-    "tell",
-    "than",
-    "that",
-    "their",
-    "them",
-    "then",
-    "there",
-    "these",
-    "they",
-    "thing",
-    "think",
-    "this",
-    "those",
-    "time",
-    "very",
-    "want",
-    "well",
-    "were",
-    "what",
-    "when",
-    "where",
-    "which",
-    "while",
-    "will",
-    "with",
-    "would",
-    "yeah",
-    "your",
-    "you're",
-    "it's",
-    "that's",
-    "what's",
-    "there's",
-    "don't",
-    "can't",
-    "okay",
-];
-
 fn words(text: &str) -> Vec<String> {
     text.split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| w.chars().any(char::is_alphanumeric))
@@ -214,6 +138,10 @@ pub fn quick(heard: &str, bot_name: &str, last_reply: Option<&str>) -> Verdict {
             Verdict::Unsure
         };
     }
+    if told_off(heard) {
+        // Answered with a word of sorry, never by the brain.
+        return Verdict::ForMe("tells the bot that was not for it");
+    }
     if said
         .iter()
         .all(|word| ONLY_JOINING.contains(&word.as_str()))
@@ -236,9 +164,8 @@ pub fn quick(heard: &str, bot_name: &str, last_reply: Option<&str>) -> Verdict {
 }
 
 /// Decides what [`quick`] could not, without a model: a line counts as for
-/// the bot when it asks the bot for something ("can you", "what about"),
-/// or picks up a word from what the bot just said. Talk with someone else
-/// in the room seldom does either.
+/// the bot only when it asks the bot for something ("can you", "what
+/// about"). Talk with someone else in the room seldom starts that way.
 pub fn by_rule(heard: &str, last_reply: Option<&str>) -> Verdict {
     let said = words(heard);
     for opener in ASKING_OPENERS {
@@ -247,18 +174,48 @@ pub fn by_rule(heard: &str, last_reply: Option<&str>) -> Verdict {
             return Verdict::ForMe("asks the bot for something");
         }
     }
-    if let Some(reply) = last_reply {
-        let reply = words(reply);
-        let picked_up = said.iter().any(|word| {
-            word.chars().count() >= 4
-                && !COMMON.contains(&word.as_str())
-                && reply.iter().any(|r| r == word)
-        });
-        if picked_up {
-            return Verdict::ForMe("picks up what the bot said");
-        }
-    }
-    Verdict::NotForMe("not asked of the bot and not about its answer")
+    // Sharing a word with the last answer is no sign: people in the room
+    // talk about what the bot just said ("The weakness."). Without a model
+    // the bot would rather miss a follow-up, which its name brings back,
+    // than answer a conversation.
+    let _ = last_reply;
+    Verdict::NotForMe("not asked of the bot")
+}
+
+/// What people say when the bot answered talk that was not for it.
+const TOLD_OFF: &[&str] = &[
+    "not talking to you",
+    "wasn't talking to you",
+    "was not talking to you",
+    "weren't talking to you",
+    "not talking to u",
+    "talking to someone else",
+    "talking to somebody else",
+    "wasn't for you",
+    "was not for you",
+    "not for you",
+    "that wasn't to you",
+    "that was not to you",
+    "not you",
+    "not meant for you",
+    "wasn't meant for you",
+    "stop listening",
+    "nobody asked you",
+    "no one asked you",
+    "nobody was talking to you",
+    "no one was talking to you",
+];
+
+/// Whether `heard` tells the bot it answered talk that was not meant for
+/// it ("I was not talking to you"). The bot then says sorry in a word,
+/// asks no brain, and leaves the follow-up window shut for a while.
+pub fn told_off(heard: &str) -> bool {
+    let said = words(heard).join(" ");
+    let said = format!(" {said} ");
+    TOLD_OFF.iter().any(|phrase| {
+        let phrase = format!(" {} ", words(phrase).join(" "));
+        said.contains(&phrase)
+    })
 }
 
 /// Longest part of the bot's last reply put in the question, in characters:
@@ -282,8 +239,10 @@ pub fn question(bot_name: &str, last_reply: Option<&str>, heard: &str) -> (Strin
          about what it said, an answer to it, or a new request it could carry out. Answer \
          no when the line speaks to another person (a name, \"hey\", \"honey\", asking \
          someone to do something by hand, asking if they are coming or joining), belongs to \
-         a call (\"I was muted\", \"share my screen\"), comments on {name} or its answer to \
-         someone else, or is a remark not meant for it. Short commands about what it is doing \
+         a call (\"I was muted\", \"share my screen\"), talks about {name}, \"the AI\", \
+         \"the computer\" or \"it\" in the third person, comments on its answer to someone \
+         else, is a bare phrase that asks nothing (\"The weakness.\") unless it answers a \
+         question {name} just asked, or is a remark not meant for it. Short commands about what it is doing \
          (\"skip this\", \"louder\", \"make it 6\") are for it. Answer with one word: yes or no."
     );
     let reply = last_reply
@@ -406,15 +365,18 @@ mod tests {
             "Can you check Porto too?",
             "And how windy will it be?",
             "And tomorrow?",
-            "Is that degrees Celsius in Lisbon?",
         ] {
             assert!(by_rule(heard, Some(WEATHER)).for_me(), "{heard}");
         }
+        // Talk about the answer is not taken for a question to the bot.
+        assert!(!by_rule("The weakness.", Some("Helicopters have a weak spot.")).for_me());
+        assert!(!by_rule("Is that degrees Celsius in Lisbon?", Some(WEATHER)).for_me());
         for heard in [
             "Did you pick up the kids already?",
             "I think we should leave at six, the traffic is bad.",
             "Honey, where did you put my keys?",
             "Yeah, I know, it's just that he never called back.",
+            "You know what the AI in this house.",
         ] {
             assert!(!by_rule(heard, Some(WEATHER)).for_me(), "{heard}");
         }
@@ -431,6 +393,33 @@ mod tests {
         assert!(user.chars().count() < MAX_REPLY_CHARS + 200);
         let (system, _) = question("", None, "hi");
         assert!(system.contains("the assistant"));
+    }
+
+    #[test]
+    fn being_told_it_was_not_meant_is_noticed() {
+        for heard in [
+            "i was not talking to you",
+            "I wasn't talking to you!",
+            "Not you, Nova.",
+            "Sorry, I was talking to someone else.",
+            "That wasn't for you.",
+            "Nobody asked you.",
+        ] {
+            assert!(told_off(heard), "{heard}");
+        }
+        for heard in [
+            "Are you talking to me?",
+            "Can you tell me about yourself?",
+            "Not yet.",
+            "Is it for you or for me?",
+        ] {
+            assert!(!told_off(heard), "{heard}");
+        }
+    }
+
+    #[test]
+    fn being_told_off_reaches_the_bot_without_a_model() {
+        assert!(quick("i was not talking to you", "Nova", Some(WEATHER)).for_me());
     }
 
     #[test]

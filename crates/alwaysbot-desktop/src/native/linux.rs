@@ -48,6 +48,20 @@ pub fn make_overlay(window: &WebviewWindow, wayland: bool) -> Result<(), String>
     Ok(())
 }
 
+/// Why the pet would look wrong here though its window would open, checked
+/// before a new install starts as the pet: on X11 without a compositor
+/// nothing can be see-through, and the pet would roam in a black box.
+pub fn unfit_for_pet() -> Option<String> {
+    if crate::control::on_wayland() || crate::control::on_xwayland() {
+        return None;
+    }
+    let composited = gtk::gdk::Screen::default().is_none_or(|screen| screen.is_composited());
+    (!composited).then(|| {
+        "this desktop runs no compositor (picom is one), so the pet would roam in a black box"
+            .to_string()
+    })
+}
+
 /// Shows a new layer window a second time right after it first appears.
 ///
 /// The first time a new layer window maps, GTK never draws it: the

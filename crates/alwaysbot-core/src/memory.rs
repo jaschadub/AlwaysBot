@@ -212,6 +212,16 @@ pub struct Memory {
     /// How facts from the conversation now running are learned: typed or
     /// spoken, as the front end says.
     learning: std::cell::RefCell<Learned>,
+    /// The last message that `/retry` can answer again.
+    asked: std::cell::RefCell<Option<Asked>>,
+}
+
+/// A message `/retry` can answer again. Kept only while the program runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asked {
+    pub text: String,
+    /// Whether it was answered, so it and its answer are in the log.
+    pub answered: bool,
 }
 
 const SCHEMA: &str = "
@@ -420,6 +430,7 @@ impl Memory {
             db,
             folder: None,
             learning: std::cell::RefCell::new(Learned::Conversation),
+            asked: std::cell::RefCell::new(None),
         })
     }
 
@@ -443,6 +454,44 @@ impl Memory {
             params![session, role.as_str(), &*text, Utc::now().to_rfc3339()],
         )?;
         Ok((table == "turns").then(|| self.db.last_insert_rowid()))
+    }
+
+    /// Keeps the message now being answered for `/retry`, or drops the
+    /// last one (`None`) when this message cannot be sent again as it is.
+    pub fn set_asked(&self, asked: Option<Asked>) {
+        *self.asked.borrow_mut() = asked;
+    }
+
+    /// The message `/retry` answers again, if there is one.
+    pub fn asked(&self) -> Option<Asked> {
+        self.asked.borrow().clone()
+    }
+
+    /// Whether `turns` end with `question` and an answer to it.
+    pub fn ends_with_exchange(turns: &[Turn], question: &str) -> bool {
+        matches!(turns, [.., user, bot] if user.role == Role::User
+            && bot.role == Role::Bot
+            && user.text == clean_controls(question))
+    }
+
+    /// Takes the newest exchange out of the log when it is `question` and
+    /// its answer, to put a new answer in its place. Returns whether it was.
+    pub fn drop_last_exchange(&self, question: &str) -> Result<bool, MemoryError> {
+        if !Self::ends_with_exchange(&self.recent_turns(1)?, question) {
+            return Ok(false);
+        }
+        let table = if self.private()? {
+            "private_turns"
+        } else {
+            "turns"
+        };
+        Ok(self.db.execute(
+            &format!(
+                "DELETE FROM {table} WHERE id IN \
+                 (SELECT id FROM {table} ORDER BY id DESC LIMIT 2)"
+            ),
+            [],
+        )? > 0)
     }
 
     /// Only accept a follow-up to the very last reply, in this session.
@@ -1095,6 +1144,7 @@ impl Memory {
         if self.private()? == on {
             return Ok(false);
         }
+        self.set_asked(None);
         if on {
             self.set_meta(PRIVATE, &Utc::now().to_rfc3339())?;
         } else {
@@ -1127,6 +1177,7 @@ impl Memory {
     /// and notes when that happened. Facts and session summaries stay.
     /// Returns how many messages were deleted.
     pub fn clear_conversation(&self) -> Result<usize, MemoryError> {
+        self.set_asked(None);
         let deleted = self.db.execute("DELETE FROM turns", [])?
             + self.db.execute("DELETE FROM private_turns", [])?;
         self.set_meta(CLEARED_AT, &Utc::now().to_rfc3339())?;
@@ -1140,6 +1191,7 @@ impl Memory {
 
     /// Erases everything the bot remembers.
     pub fn wipe(&self) -> Result<(), MemoryError> {
+        self.set_asked(None);
         self.db.execute_batch(
             "DELETE FROM turns; DELETE FROM private_turns; DELETE FROM facts; \
              DELETE FROM summaries; DELETE FROM tidied; DELETE FROM meta;",

@@ -6,6 +6,12 @@ use tauri::WebviewWindow;
 
 pub use super::watched::set_click_areas;
 
+/// Why the pet would look wrong here though its window would open. Never on
+/// this system: see-through windows always work.
+pub fn unfit_for_pet() -> Option<String> {
+    None
+}
+
 /// Keeps the pet's window above the others and out of the taskbar and the
 /// Alt+Tab list.
 pub fn make_overlay(window: &WebviewWindow, _wayland: bool) -> Result<(), String> {

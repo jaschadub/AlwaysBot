@@ -56,7 +56,9 @@ pub fn system_prompt(
          Start every reply with one mood tag in square brackets that fits it. \
          Allowed tags: {moods}. Example: [happy] Good morning!\n\
          When the user tells you something worth keeping across conversations, such as \
-         their name or a preference, add a tag like [remember: the user's name is Sam]. \
+         their name or a preference, or asks you to remember something, add a tag like \
+         [remember: the user's name is Sam]. Only the tag saves it: never say you will \
+         remember something without adding the tag. \
          When they ask you to forget something you remember, add a tag with a few words \
          from that fact, like [forget: green tea], or about what they want forgotten \
          even if you never saved it. AlwaysBot then removes it from everything it saved \

@@ -480,6 +480,46 @@ impl Microphone {
     }
 }
 
+/// What a running stream does with its errors. A device that goes away
+/// (unplugged, or not back yet after the computer slept) makes ALSA's
+/// stream fail over and over without a pause: the first error is printed,
+/// and each one after it holds the stream's own thread for a moment, so it
+/// neither fills the log nor keeps a processor core busy until the stream
+/// is given up. `gone` is set when the device is no longer there.
+fn stream_errors(
+    what: &'static str,
+    gone: Option<Arc<AtomicBool>>,
+) -> impl FnMut(cpal::StreamError) + Send + 'static {
+    let mut seen = 0u32;
+    move |e| {
+        if matches!(e, cpal::StreamError::DeviceNotAvailable) {
+            if let Some(gone) = &gone {
+                gone.store(true, Ordering::SeqCst);
+            }
+        }
+        seen = seen.saturating_add(1);
+        match seen {
+            1 => eprintln!("{what} error: {e}"),
+            // A few in a row can be an ordinary hiccup under load.
+            2..=5 => {}
+            _ => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+}
+
+/// The microphone that would be opened for `name` now, where that can
+/// change under a running stream without the system moving the stream along:
+/// on a Mac and on Windows, when a headset is plugged in or taken out.
+/// `None` on Linux, where the sound server moves the stream itself.
+pub fn microphone_now(name: Option<&str>) -> Option<String> {
+    if !cfg!(any(target_os = "macos", windows)) {
+        return None;
+    }
+    find(Direction::Capture, name)
+        .ok()
+        .and_then(|(device, _, _)| device.name().ok())
+}
+
 /// Opens a capture stream on `device` that hands mono 16 kHz frames to
 /// `send`, and starts it.
 fn capture(device: &Device, send: Deliver) -> Result<Stream, String> {
@@ -494,7 +534,7 @@ fn capture(device: &Device, send: Deliver) -> Result<Stream, String> {
             send(frame);
         }
     };
-    let on_error = |e| eprintln!("microphone error: {e}");
+    let on_error = stream_errors("microphone", None);
     let stream = quietly(|| match format {
         SampleFormat::F32 => device.build_input_stream(
             &config,
@@ -539,6 +579,10 @@ fn capture(device: &Device, send: Deliver) -> Result<Stream, String> {
 /// Plays synthesised speech on the speakers.
 pub struct SpeakerPlayer {
     device: Device,
+    /// The speakers the user named; `None` for the system default.
+    name: Option<String>,
+    /// The named speakers are in use, not the default in their place.
+    named: bool,
     /// Gets a copy of everything played, for the echo canceller.
     tap: Option<EchoTap>,
     /// Set when the named speakers could not be used and the system default
@@ -546,12 +590,27 @@ pub struct SpeakerPlayer {
     pub note: Option<String>,
 }
 
+/// How long the speakers may take nothing before they count as gone: a
+/// Bluetooth headset can need a moment to wake up.
+const SPEAKERS_STALL: Duration = Duration::from_secs(3);
+
+/// How a stretch of playing ended.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Played {
+    /// Everything was played, or the user stopped it.
+    Whole,
+    /// The speakers went away or took nothing more after this share of the
+    /// sound (0 to 1).
+    Until(f32),
+}
+
 impl SpeakerPlayer {
     pub fn new(device_name: Option<String>) -> Result<Self, AudioError> {
-        // Found once: looking for a device by name tries every device.
-        let (device, note, _) = find(Direction::Playback, device_name.as_deref())?;
+        let (device, note, named) = find(Direction::Playback, device_name.as_deref())?;
         Ok(Self {
             device,
+            name: device_name.filter(|name| resolve(Some(name), &[]).is_some()),
+            named,
             tap: None,
             note,
         })
@@ -562,13 +621,24 @@ impl SpeakerPlayer {
         self.tap = Some(tap);
         self
     }
-}
 
-impl Player for SpeakerPlayer {
-    fn play(&mut self, audio: &Pcm, stop: &AtomicBool) -> Result<(), AudioError> {
-        if audio.samples.is_empty() {
-            return Ok(());
+    /// Looks for the speakers again: the default may be another device
+    /// since a headset was plugged in or out, and named speakers may be
+    /// gone.
+    fn find_again(&mut self) {
+        if let Ok((device, _, named)) = find(Direction::Playback, self.name.as_deref()) {
+            self.device = device;
+            self.named = named;
         }
+    }
+
+    /// Plays `floats` (mono, at `rate`) on the device in use.
+    fn play_on_device(
+        &self,
+        floats: &[f32],
+        rate: u32,
+        stop: &AtomicBool,
+    ) -> Result<Played, AudioError> {
         let device = &self.device;
         let supported =
             quietly(|| device.default_output_config()).map_err(|e| explain("The speakers", e))?;
@@ -582,24 +652,21 @@ impl Player for SpeakerPlayer {
         let channels = usize::from(config.channels);
 
         // Convert once to the device's rate; every channel gets the same sound.
-        let floats: Vec<f32> = audio
-            .samples
-            .iter()
-            .map(|s| f32::from(*s) / 32768.0)
-            .collect();
-        let mono = Resampler::new(audio.sample_rate, 1, config.sample_rate.0).process(&floats);
-        let seconds = mono.len() as f32 / config.sample_rate.0 as f32;
+        let mono = Resampler::new(rate, 1, config.sample_rate.0).process(floats);
+        let total = mono.len();
+        let seconds = total as f32 / config.sample_rate.0 as f32;
         // The same sound at the microphone's rate, handed to the tap as the
         // speakers take it.
         let tap = self.tap.clone();
         let reference = match &tap {
-            Some(_) => Resampler::new(audio.sample_rate, 1, SAMPLE_RATE).process(&floats),
+            Some(_) => Resampler::new(rate, 1, SAMPLE_RATE).process(floats),
             None => Vec::new(),
         };
         let mut tapped = 0usize;
 
         let position = Arc::new(Mutex::new(0usize));
         let done = Arc::new(AtomicBool::new(false));
+        let gone = Arc::new(AtomicBool::new(false));
         let (cursor, finished) = (Arc::clone(&position), Arc::clone(&done));
         let stream = quietly(|| {
             device.build_output_stream(
@@ -623,22 +690,63 @@ impl Player for SpeakerPlayer {
                         finished.store(true, Ordering::SeqCst);
                     }
                 },
-                |e| eprintln!("speaker error: {e}"),
+                stream_errors("speaker", Some(Arc::clone(&gone))),
                 None,
             )
         })
         .map_err(|e| explain("The speakers", e))?;
         quietly(|| stream.play()).map_err(|e| explain("The speakers", e))?;
 
-        // Wait for the end, a stop request, or a stalled device.
-        let deadline = std::time::Instant::now() + Duration::from_secs_f32(seconds + 2.0);
-        while !done.load(Ordering::SeqCst)
-            && !stop.load(Ordering::SeqCst)
-            && std::time::Instant::now() < deadline
-        {
+        // Wait for the end, a stop request, or a device that went away or
+        // takes nothing more. The last limit is for one that crawls.
+        let started = std::time::Instant::now();
+        let limit = Duration::from_secs_f32(seconds * 2.0 + 10.0);
+        let (mut seen, mut moved) = (0usize, started);
+        while !done.load(Ordering::SeqCst) && !stop.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(10));
+            let at = *position.lock().unwrap_or_else(|e| e.into_inner());
+            if at != seen {
+                (seen, moved) = (at, std::time::Instant::now());
+            }
+            if gone.load(Ordering::SeqCst) || moved.elapsed() > SPEAKERS_STALL {
+                return Ok(Played::Until(seen.min(total) as f32 / total.max(1) as f32));
+            }
+            if started.elapsed() > limit {
+                break;
+            }
         }
-        Ok(())
+        Ok(Played::Whole)
+    }
+}
+
+impl Player for SpeakerPlayer {
+    /// Plays the sound on the speakers in use now. If they go away in the
+    /// middle, such as a headset being unplugged, the rest is played once
+    /// more on what there is then.
+    fn play(&mut self, audio: &Pcm, stop: &AtomicBool) -> Result<(), AudioError> {
+        if audio.samples.is_empty() {
+            return Ok(());
+        }
+        // Looking for a device by name tries every device, so speakers the
+        // user named are only looked for again when they fail or when the
+        // default stands in for them where looking is quick.
+        if self.name.is_none() || (!self.named && cfg!(any(target_os = "macos", windows))) {
+            self.find_again();
+        }
+        let floats: Vec<f32> = audio
+            .samples
+            .iter()
+            .map(|s| f32::from(*s) / 32768.0)
+            .collect();
+        let rest = match self.play_on_device(&floats, audio.sample_rate, stop) {
+            Ok(Played::Whole) => return Ok(()),
+            Ok(Played::Until(share)) => (share * floats.len() as f32) as usize,
+            Err(e) if self.name.is_none() => return Err(e),
+            Err(_) => 0,
+        };
+        self.find_again();
+        self.play_on_device(&floats[rest.min(floats.len())..], audio.sample_rate, stop)
+            .map(|_| ())
     }
 }
 

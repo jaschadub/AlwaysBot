@@ -1,0 +1,42 @@
+# How this character enjoys music and films. AlwaysBot puts the popcorn
+# beside every character. Versions of AlwaysBot from before media looks
+# ignore this file.
+
+# Music: castanets. The claws snap in turn and the shell rocks along.
+[music]
+seconds = 1.2
+
+[[music.poses]]
+at = 0.25
+body = { turn = 2, move = [2, 0] }
+parts.shell = { turn = -3, move = [0, 1] }
+parts.claw-left = { turn = 16, move = [0, -4] }
+parts.leg-right = { turn = 12 }
+
+[[music.poses]]
+at = 0.5
+parts.shell = { move = [0, -1] }
+
+[[music.poses]]
+at = 0.75
+body = { turn = -2, move = [-2, 0] }
+parts.shell = { turn = 3, move = [0, 1] }
+parts.claw-right = { turn = -16, move = [0, -4] }
+parts.leg-left = { turn = -12 }
+
+# A film: a claw dips into the popcorn, then goes to the mouth.
+[video]
+seconds = 2.0
+
+[[video.poses]]
+at = 0.3
+parts.claw-right = { turn = 60, move = [2, 6] }
+
+[[video.poses]]
+at = 0.45
+parts.claw-right = { turn = 54, move = [2, 7] }
+
+[[video.poses]]
+at = 0.75
+parts.shell = { move = [0, 1] }
+parts.claw-right = { turn = -26, move = [-6, 4] }

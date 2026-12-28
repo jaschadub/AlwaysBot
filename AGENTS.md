@@ -24,6 +24,7 @@ open source under Apache-2.0 and the repository is public.
 | `crates/alwaysbot-layer` | Native window calls: puts the pet's window on a Wayland overlay layer through the gtk-layer-shell C library, loaded at run time, and on a Mac reads where the other windows are from Core Graphics. The only crate allowed `unsafe`. |
 | `symbiont/` | The agent, tool manifests and policy presets installed into the user's Symbiont project. |
 | `docs/` | User documentation, one page per subject, linked from the README and published at docs.alwaysbot.org (`zensical.toml`, `.github/workflows/docs.yml`); screenshots in `docs/images/`. |
+| `packaging/` | What the release workflow uses: the Arch package, Windows settings, and the apt, rpm and pacman repositories served at docs.alwaysbot.org/packages (`repository/README.md`). |
 | `characters/` | Character packs for the pet, built into the program (`alwaysbot-core/build.rs`), with the guide to making one (`SKILL.md`). |
 
 ## Build and check
@@ -65,7 +66,8 @@ Use a throwaway home so your own setup is untouched:
    open the chat, Tab to close it, Ctrl+D for do-not-disturb, and leave it
    alone for a few minutes to see it nod off. `cargo run --locked -p
    alwaysbot-core --example faces` prints every mood.
-   `cargo run --locked -p alwaysbot-desktop` opens the same face as a
+   `cargo run --locked -p alwaysbot-desktop` opens the desktop app, as the
+   pet on a home set up by this version; `/pet` switches to the simple
    window: drag it, type to open the chat, Esc to close, try the moon button
    and the tray menu. Without a desktop, `xvfb-run` plus a screenshot shows
    that it starts; the tray needs a session bus.
@@ -226,6 +228,14 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot-cli/src/hearbench.rs`) measures word errors, end-of-speech
   waits and time to text on recordings with known words; run it before and
   after any change to this path.
+  Pauses queue behind a running recognition; only the newest is done.
+- Starting early (`alwaysbot-brain/src/early.rs`): while a recording the
+  user asked for runs, `Early` makes the model ready (`Brain::get_ready`)
+  and begins an answer at each short pause (`VoiceLink::pause`). The turn
+  takes it through `WithHeadStart` only when its `BrainRequest` equals the
+  one it was begun for, so `converse::compose` must stay free of side
+  effects. Only brains without tools and not in the cloud may return true
+  from `Brain::can_start_early`: a tool could act on half a sentence.
 - Listening without the wake word after the bot's voice stops is one slot
   in `VoiceLink` (`listen_after`): the answer to a question it asked
   (`ask`, with the chime) and the follow-up window after a spoken reply
@@ -265,10 +275,11 @@ Check current model listings before changing the default; they move fast.
   its own thread. Without a canceler, talking over is turned off unless
   the user turned `voice.echo_cancel` off (headset). The workspace needs
   Rust 1.95 (`rust-version` in `Cargo.toml`).
-- Chat commands (`/clear`, `/private`, `/text`, `/move`, `/help`; `alwaysbot-core/src/commands.rs`) are
+- Chat commands (`alwaysbot-core/src/commands.rs`) are
   listed once in `COMMANDS` (name, aliases, description): `parse`, `/help`,
   the desktop's suggestion list (`chat_commands`, `ui/slash.js`) and the
-  terminal face's Tab completion all read it. They are
+  Tab completion of the terminal face and `alwaysbot chat` (`typed.rs`)
+  all read it. They are
   answered in `take_turn` before any brain is asked and are not stored.
   `/clear` deletes the conversation log (`Memory::clear_conversation`) and
   keeps facts and summaries; until the history fills up again the prompt
@@ -277,6 +288,11 @@ Check current model listings before changing the default; they move fast.
   character whatever runs it; Claude Code gets it through `--system-prompt`
   in place of its own, and saved files with the old `--append-system-prompt`
   command are brought up to date on load.
+  `/brain` and `/name` are answered by the front ends through
+  `alwaysbot-core/src/switching.rs`, which saves the change; they then start
+  over with the new settings in the same window. `/stop` and `/quit` belong
+  to the front ends too. `/retry` answers `Memory::asked` again and swaps
+  the stored exchange only once the new answer is in.
 - Forgetting is `alwaysbot-core/src/forgetting.rs`, and every path (the
   `[forget: x]` tag in `take_turn`, `alwaysbot memory forget`) goes through
   it: the fact row, the saved messages that mention it or that it came
@@ -301,6 +317,12 @@ Check current model listings before changing the default; they move fast.
   (`NOT_LESSON`) are dropped and, already stored, never recalled; Topics
   under `TOPIC_WORDS` words are quick checks and dropped. Rows without a label are
   summaries from older versions and count as recent conversations.
+- Reminders: every program shares `reminders.json` and changes it only
+  through `Reminders::change` (under a lock); `take_due` hands each due one
+  to a single program. What is said about them is in
+  `alwaysbot-core/src/reminding.rs`, used by the desktop engine and by the
+  terminal's `Desk` (`alwaysbot-cli/src/remind.rs`), which leaves ringing to
+  the program holding `running.lock` (`instance::running`).
 - The activity log (`alwaysbot-core/src/activity.rs`, `activity.jsonl`):
   anything that acts for the user (a tool, an answer to ask-first, a file
   handed over, a reminder, a message sent off this computer, a change to
@@ -333,6 +355,21 @@ Check current model listings before changing the default; they move fast.
   The settings window's "Where to find it" steps per calendar service
   (`LINK_STEPS` in `ui/settings.js`) match `docs/brief.md`; keep both
   in step.
+- Home Assistant (`alwaysbot-core/src/home.rs`, `home.json`, token
+  `HOME_ASSISTANT_TOKEN` in `keys.env`): the devices the user picked, what
+  each can do (`Device::call`) and which acts need a yes every time
+  (`Device::needs_yes`, decided from what the device is, never by a model).
+  `home/words.rs` understands commands and questions without a model,
+  `home/react.rs` holds the rules for the cold room, the doorbell and the
+  laundry. `alwaysbot-brain/src/home.rs` talks to Home Assistant's REST API
+  through `homenet.rs`, which only connects to addresses at home; `Talk`
+  keeps a question waiting for its yes. The bot's tools `home_see`,
+  `home_do` and `home_confirm` are written by `home::sync` in the CLI at
+  `symbiont up` and answered by the bridge (`/home/<tool>`); "always" never
+  counts for `home_confirm` (`approval::always_counts`). The desktop's
+  `home.rs` has the settings page's commands and the thread that watches
+  what the pet reacts to (`Command::Home`). MCP servers on the home network
+  need `--home-network`. Tested only against a stand-in so far.
 - Watches (`alwaysbot-core/src/watches.rs`, `watches.json`): saved rules
   that call one read-only MCP tool on a clock and report what is new,
   with no model. Core holds the file (changed under a lock through
@@ -416,7 +453,9 @@ Check current model listings before changing the default; they move fast.
   `alwaysbot calls --watch` shows what it sees.
 - Music and video (`alwaysbot-audio/src/media.rs`): MPRIS players that
   say "Playing" (`busctl --user`), else PipeWire playback streams from
-  known players or with a music/film `media.role`. `kind_of` guesses music
+  known players or with a music/film `media.role`, else a program with
+  sound whose window is full screen (`film_in_full_screen`, asked through
+  `desk::full_screen_window`). `kind_of` guesses music
   or video (file extension, known player, music site or album in a
   browser, else music); titles and artists are dropped where the metadata
   is read and must never reach the engine, journal, memory or brain.
@@ -509,7 +548,18 @@ Check current model listings before changing the default; they move fast.
   (`alwaysbot search reader on`): it reaches only the loopback lookup helper
   (`alwaysbot-cli/src/lookup.rs`), which opens only links from the user's
   messages or search results (`alwaysbot-core/src/links.rs`), public
-  addresses only, checked again after every redirect. Search providers
+  addresses only, checked again after every redirect. `browse_page`
+  (`alwaysbot search browser on`, Linux only) goes through the same helper
+  under the same rules, plus links on pages it showed. Its rules are in
+  `alwaysbot-core/src/browser.rs`; `alwaysbot-cli/src/browser/` runs an
+  installed Chrome or Chromium: `jail.rs` closes Landlock around it (no
+  home folder, TCP only to the proxy) and then becomes it, `proxy.rs` is its
+  only way out (public addresses), `devtools.rs` drives it over a pipe and
+  drops requests that do more than read. Never add `--no-sandbox` or a
+  debugging port, and never keep an "always" for it
+  (`approval::every_time`). Its tests with a real browser:
+  `cargo build -p alwaysbot && cargo test -p alwaysbot real_browser -- --ignored`,
+  not as root. Search providers
   (`alwaysbot-core/src/web.rs`) are ordinary one-origin manifests; Symbiont
   3.0 gives command tools no network under `[outbound]`, which is why the
   reader and the `agent` provider go through the helper. Check manifests with `symbi tools validate` (as a
@@ -578,6 +628,19 @@ Check current model listings before changing the default; they move fast.
   listening one. `Server::resolve` fills keys in per session from the
   environment, `keys.env` (`alwaysbot mcp key`) or the Symbiont `.env`, and
   `withhold` takes the values out of descriptions, answers and errors.
+- Calls from coding agents (`docs/agent-calls.md`): `alwaysbot mcp serve`
+  (`alwaysbot-cli/src/mcp_serve.rs`) is an MCP server on stdin and stdout
+  for both the handshake versions and 2026-07-28, with four tools. It
+  hands each call to the desktop app over `calls.sock`
+  (`control_channel::call`, one call per connection; closing it takes the
+  call back). The app's `Desk` (`alwaysbot-desktop/src/agent_calls.rs`)
+  decides when the engine shows it. Keep these: off by default
+  (`[agent_calls]`); the permissions preset applies with every brain; only
+  the question's own buttons, its "Type an answer" box or speech right
+  after it was read out answer an agent; what agents write is shown as
+  text, named after its agent, and never reaches the conversation, memory
+  or the activity log. `ALWAYSBOT_ASKS` in the environment of the bot's
+  own brain keeps that one out.
 - Do not copy code from other projects without checking the license.
 
 ## Git
@@ -644,6 +707,12 @@ Check current model listings before changing the default; they move fast.
   (`quietly` in `devices.rs`); `ALWAYSBOT_AUDIO_DEBUG=1` turns that off.
 - Tested on X11 under a virtual display only. Wayland behavior comes from
   user reports.
+- The pet is the default and the face in its window the "simple window":
+  build new things for the pet first. `Paths::is_new_install` (no birthday,
+  no memory, no `desktop-mode` file) decides a first start, `pet::first_look`
+  what to show; anyone who ran an earlier version keeps the window. A pet
+  the desktop refuses goes through `pet_refused` in `main.rs`, which the
+  welcome window and the face's chat fetch.
 - Pet mode: how the pet moves is `alwaysbot-core/src/roam.rs`
   (pure, tested); `pet.rs` steps it 20 times a second on its own thread and
   moves a small window with it (a window the size of the screen cost several
@@ -727,6 +796,17 @@ Check current model listings before changing the default; they move fast.
   the body without them. The store sends `props.toml` and pictures only
   props use in `extras.json`, so released versions install the pack
   without them.
+- Music and film looks: a pack's optional `media.toml`
+  (`alwaysbot-core/src/media_looks.rs`), with props of its own. Roaming
+  decides (`Pet::enjoying`: `PetView.media`, and `media_moves` for whether
+  the loop plays now), `Presence::joining` does the same for the face
+  window, and the page draws it (`enjoy` and `popcorn` in
+  `ui/character.js`). Loops play in bouts with rests, to keep idle CPU low.
+  Headphones stay the sign for "microphone off". The store sends the file
+  and pictures only it uses as `media_files` in `extras.json`.
+- Endless CSS animations keep a window drawing 60 times a second, so
+  nothing at rest may have one: blinks, breaths, ear and tail twitches are
+  single beats started by `live` in `ui/character.js`.
 - Big stunts (`alwaysbot-core/src/roam/big.rs`): hopping up windows that form steps to plant a flag, the cannon,
   the zip line, the balloon ride (ending under the parachute), the helicopter
   backpack (crashing into the top of the screen, or into a side, which
@@ -884,18 +964,18 @@ approval (desktop face, terminal face, `alwaysbot chat` and `alwaysbot approvals
 behind that approval, the voice loop itself (all voice is little tested
 on real hardware), pet mode with its characters, stunts and the character
 store, reminders and timers, notes commands, the notes search index, web
-search and the page reader, the local MCP bridge, your own server and
-personal agent brains, the morning brief, watches, the activity log, "What I know
+search, the page reader and the opt-in browser, the local MCP bridge, your own server and
+personal agent brains, the morning brief, watches, Home Assistant, the activity log, "What I know
 about you", backup and restore, clipboard, screen and notification help,
 the update check and `doctor --fix`.
 
-Next: see `docs/roadmap.md` (browser use, Home Assistant, coding agents as Symbiont managed agents, Windows). macOS
+Next: see `docs/roadmap.md` (doing things in the browser, coding agents as Symbiont managed agents, code signing). macOS
 support (experimental, Apple silicon, unsigned) is in main: Mac-only code
 sits behind `cfg(target_os = "macos")`, native calls live in
 `alwaysbot-layer/src/macos.rs` and `alwaysbot-desktop/src/native/`, and the
 `macOS` workflow checks it on every push (see `docs/macos.md`). Windows
-support (experimental, Windows 11 x64, unsigned installer, not in releases
-yet) is in main too (`docs/windows.md`, the `Windows` workflow on every
+support (new, Windows 11 x64, an installer without a Windows certificate in
+releases) is in main too (`docs/windows.md`, the `Windows` workflow on every
 push): Windows-only code sits behind `cfg(windows)`;
 click-through shares the Mac's pointer watcher (`native/watched.rs`);
 programs are looked up with `alwaysbot_core::program`, which tries the

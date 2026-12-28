@@ -62,8 +62,8 @@ pub fn plan(facts: &Facts) -> Plan {
     }
     if !facts.project_exists {
         return Plan::Explain(format!(
-            "Symbiont is the brain but not set up yet: run `alwaysbot symbiont init` once \
-             (see {SETUP_DOCS}), then restart AlwaysBot."
+            "Symbiont is the brain but not set up yet: press \"Set up Symbiont\" in Settings \
+             under Brain, or run `alwaysbot symbiont init` once (see {SETUP_DOCS})."
         ));
     }
     match &facts.cli {
@@ -74,6 +74,54 @@ pub fn plan(facts: &Facts) -> Plan {
                 .to_string(),
         ),
     }
+}
+
+/// Whether the app can make the Symbiont project itself: `symbi` is
+/// installed, there is no project yet, and the `alwaysbot` program that
+/// makes one is there.
+pub fn can_set_up() -> bool {
+    use alwaysbot_core::symbiont_setup::Readiness;
+    Readiness::here() == Readiness::Installed
+        && !crate::setup::symbiont_project()
+        && alwaysbot_core::program::command_line().is_some()
+}
+
+/// Makes the Symbiont project, as `alwaysbot symbiont init` does in a
+/// terminal, with the permissions that start open. Takes a few seconds, so
+/// call it away from the window's thread. Returns what the bot answers
+/// with there.
+pub fn set_up() -> Result<String, String> {
+    let cli = alwaysbot_core::program::command_line().ok_or(
+        "the `alwaysbot` command line program was not found next to this app; run `alwaysbot \
+         symbiont init` yourself",
+    )?;
+    let output = Command::new(cli)
+        .args(["symbiont", "init"])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not start: {e}"))?;
+    let said = String::from_utf8_lossy(&output.stdout);
+    if output.status.success() {
+        return Ok(outcome(&said));
+    }
+    let errors = String::from_utf8_lossy(&output.stderr);
+    let why = errors
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("it did not say why");
+    Err(why.trim_start_matches("Error: ").to_string())
+}
+
+/// The line of `symbiont init`'s output that says which model answers.
+fn outcome(said: &str) -> String {
+    said.lines()
+        .map(str::trim)
+        .find(|line| {
+            line.starts_with("Symbiont will answer") || line.starts_with("Symbiont has no")
+        })
+        .unwrap_or("Symbiont is set up.")
+        .to_string()
 }
 
 /// The runtime this app started, if any. Dropping it stops the runtime.
@@ -100,7 +148,7 @@ impl Keeper {
             port_taken: port_taken(&symbiont.url) || port_taken(&symbiont.api_url),
             project_exists: paths.symbiont().join("symbiont.toml").exists(),
             symbi_found: alwaysbot_audio::program_found("symbi"),
-            cli: cli_program(),
+            cli: alwaysbot_core::program::command_line(),
         };
         let note = match plan(&facts) {
             Plan::Stop => {
@@ -176,17 +224,6 @@ fn port_taken(url: &str) -> bool {
     std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
 }
 
-/// The `alwaysbot` program: next to this app (as the packages install
-/// both), else on PATH.
-fn cli_program() -> Option<PathBuf> {
-    let beside = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("alwaysbot")))
-        .filter(|path| path.is_file());
-    beside
-        .or_else(|| alwaysbot_audio::program_found("alwaysbot").then(|| PathBuf::from("alwaysbot")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,12 +285,21 @@ mod tests {
             project_exists: false,
             ..ready()
         })
-        .contains("symbiont init"));
+        .contains("Set up Symbiont"));
         assert!(say(Facts {
             cli: None,
             ..ready()
         })
         .contains("alwaysbot symbiont up"));
+    }
+
+    #[test]
+    fn the_model_line_of_the_setup_is_shown() {
+        let said = "  wrote agents/alwaysbot.symbi\n\u{2500}\u{2500} AlwaysBot\n\
+                    Symbiont will answer with gemma4:e4b at http://127.0.0.1:11434/v1 (set in its .env).\n\
+                    Start it with ...\n";
+        assert!(outcome(said).contains("gemma4:e4b"));
+        assert_eq!(outcome(""), "Symbiont is set up.");
     }
 
     #[test]

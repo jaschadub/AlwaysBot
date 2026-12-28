@@ -25,6 +25,7 @@ sheet_open_source
 open_note_link
 chat_commands
 answer
+answer_agent
 music_button
 cancel
 talk
@@ -39,6 +40,8 @@ resize_face
 zoom_face
 set_click_areas
 startup_notes
+pet_refusal
+take_pet_refusal
 hide
 get_settings
 save_settings
@@ -52,6 +55,11 @@ wake_try
 wake_finish
 preview_voice
 server_test
+home_page
+home_connect
+home_pick
+home_react
+home_forget
 brief_find
 brief_test
 brief_forget
@@ -61,6 +69,7 @@ setup_download
 setup_hello
 check_service_key
 setup_start_ollama
+symbiont_set_up
 open_known_page
 setup_finish
 open_setup

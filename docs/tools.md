@@ -17,6 +17,8 @@ the `symbiont` brain, because Symbiont keeps them in bounds.
 | `find_place`, `weather` | [Open-Meteo](https://open-meteo.com) (no account or key; the place you ask about is sent there) |
 | `list_files`, `read_file`, `grep_files` | The notes folders you shared, read only |
 | `search`, `read_page` | The web, once [set up](#looking-things-up-on-the-web) |
+| `browse_page` | The web, through a [sandboxed browser](#a-browser-for-pages-that-need-one) you turn on; asks every time |
+| `drive_*` | Your [Proton Drive](#proton-drive), once set up |
 | `mcp_*` | [Programs on your computer](#programs-on-your-computer-through-mcp) you turned on |
 
 A Symbiont project made before a tool existed gets it from
@@ -55,7 +57,8 @@ How it is kept tight:
 - **Keys never reach the model.** You name the variable; Symbiont adds the
   key to the request itself.
 - **Your own network is off limits**, unless `--local` allows one exact
-  address and port, such as Home Assistant.
+  address and port. For Home Assistant there is a [page of its own](home.md),
+  with no tools to write.
 - `https://` only (plain `http://` only with `--local`), no redirects,
   small limits on calls and sizes.
 - Anything other than `GET` asks you first, every time.
@@ -149,8 +152,8 @@ another address: `--url http://192.168.1.5:8888` (by number, not
 
 ### The page reader
 
-`read_page` opens a link and reads its text. Since it is the one tool that
-takes an address, it has stricter rules:
+`read_page` opens a link and reads its text. Since it takes an address, it
+has stricter rules than other tools:
 
 - Only links from **your messages** or **a search result** in the last 12
   hours. A link the model made up, or one a page suggested, is refused.
@@ -159,11 +162,117 @@ takes an address, it has stricter rules:
 - Text only, at most 2 MB and about 16,000 characters to the model. PDFs and
   pictures are refused; pages that need JavaScript read nearly empty.
 
-`alwaysbot symbiont up` starts the small helper the reader and `agent` run
-in (`alwaysbot search serve`, on `127.0.0.1:8097`). If you start `symbi up`
+`alwaysbot symbiont up` starts the small helper the reader, the browser and
+`agent` run in (`alwaysbot search serve`, on `127.0.0.1:8097`). If you start `symbi up`
 yourself, run `alwaysbot search serve` beside it.
 
+### A browser, for pages that need one
+
+Some pages show nothing until their scripts have run. For those the bot can
+open the page in a browser. It is off until you turn it on, and works on
+Linux only:
+
+```sh
+alwaysbot search browser on                    # or off
+alwaysbot search browse https://example.com    # see what the bot would read
+```
+
+It starts your installed Chrome, Chromium, Brave or Edge without a window
+and with an empty profile, which is deleted after each page. `--program`
+picks another one. Snaps, such as Ubuntu's own Chromium, cannot start inside
+the sandbox, and Firefox is not supported.
+
+- **It asks before every page** and shows you the address, whatever your
+  [permissions](permissions.md). "Always" is not offered.
+- **Never your own browser profile.** The sandbox (Landlock) shuts the
+  browser out of your home folder, so your profile, tabs and sign-ins are
+  out of its reach. The browser's own sandbox stays on too.
+- **It only reads.** It does not click, fill in forms or sign in. What a
+  page tries to send is dropped, and so are downloads and new windows, so a
+  page that loads its text with such requests may stay empty.
+- **Which links:** the ones the page reader may open, plus links on a page
+  the browser has already shown. Never your own network.
+- Text and links only, with limits on time and size. Pictures are not
+  loaded.
+
+It takes a few seconds for each page and small local models use it less
+reliably, so the bot is told to try the page reader first. Some sites turn
+away browsers without a window.
+
+## Proton Drive
+
+With the `symbiont` brain, the bot can look into your Proton Drive: "find
+my lease in Proton Drive", "what does it say about pets?". It uses
+[Proton's own command line program](https://proton.me/support/drive-cli),
+which keeps your sign-in; the bot never sees it.
+
+```sh
+proton-drive auth login      # once, in your browser
+alwaysbot drive on           # --program ~/Downloads/proton-drive if it is not on your PATH
+alwaysbot drive status       # whether it works
+```
+
+Restart Symbiont after that. `alwaysbot drive off` takes the tools away.
+
+| Tool | Does | Asks first |
+|---|---|---|
+| `drive_list`, `drive_find` | Lists a folder, finds files by name | as your [permissions](permissions.md) say |
+| `drive_read` | Reads text, PDF, Word, OpenDocument and RTF files | as your permissions say |
+| `drive_download` | Saves a copy in your Downloads folder | as your permissions say |
+| `drive_upload` | Uploads one file from your home folder | every time |
+| `drive_share` | Shares with one person by email, to view or edit | every time |
+
+- **What is in your Drive stays here.** File names and contents go only to a
+  model on this computer. `alwaysbot drive models my-server` (or `cloud`)
+  allows one that runs elsewhere.
+- **"Always" does not count** for uploading and sharing. `alwaysbot drive on
+  --read-only` leaves both out.
+- **Nothing is replaced**, in Drive or in Downloads, and nothing is deleted.
+  Files in hidden folders are never uploaded.
+- It sees your own files (`/my-files`). Things others shared with you,
+  photos, and Proton Docs and Sheets are out of reach.
+- A search looks at names, in up to 40 folders. Name a folder to search
+  deeper.
+
+### Drive notes, with any brain
+
+To have the bot search a Drive folder of text or Markdown files the way it
+searches [your notes](memory.md), copy the folder to this computer. This
+needs no Symbiont and no `drive on`:
+
+```sh
+alwaysbot drive copy /my-files/Notes ~/DriveNotes
+alwaysbot notes add ~/DriveNotes
+```
+
+Run the first line again to refresh the copy. It replaces the whole folder,
+so edit the notes in Drive, not in the copy. Matching notes go to
+whichever brain answers, like any other notes. To refresh it every day on
+Linux:
+
+```sh
+mkdir -p ~/.config/systemd/user
+cat > ~/.config/systemd/user/drive-notes.service <<EOF
+[Service]
+Type=oneshot
+Environment="PATH=$PATH"
+ExecStart="$(command -v alwaysbot)" drive copy /my-files/Notes %h/DriveNotes
+EOF
+cat > ~/.config/systemd/user/drive-notes.timer <<EOF
+[Timer]
+OnCalendar=daily
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now drive-notes.timer
+```
+
 ## Programs on your computer, through MCP
+
+This is the bot using other programs. For the other way around, see
+[Calls from coding agents](agent-calls.md).
 
 Many programs offer an [MCP](https://modelcontextprotocol.io/) server, such
 as a mail app. The bot can use the ones you add, one tool at a time:
@@ -182,7 +291,9 @@ alwaysbot mcp remove mail
 Restart Symbiont after turning tools on or off.
 
 - **Only this computer:** a program AlwaysBot starts, or an address on
-  `127.0.0.1` or `::1`.
+  `127.0.0.1` or `::1`. Add `--home-network` for a server on another machine
+  at home, such as [Home Assistant's](home.md#through-home-assistants-mcp-server).
+  Addresses on the internet are refused.
 - **Everything starts off:** each tool is turned on by name.
 - **Every call goes through Symbiont**, so permissions and asking first
   apply. A tool asks every time unless its name starts with a lookup word

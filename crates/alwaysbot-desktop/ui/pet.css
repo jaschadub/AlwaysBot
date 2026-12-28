@@ -69,10 +69,10 @@ body.pet-page {
   inset: 0;
 }
 :is(#pet, #visitor).floats .float {
-  animation: pet-float var(--float-seconds, 3s) ease-in-out infinite;
+  animation: pet-float var(--float-seconds, 3s) steps(5) infinite;
 }
 :is(#pet, #visitor).floats .ground {
-  animation: pet-float-ground var(--float-seconds, 3s) ease-in-out infinite;
+  animation: pet-float-ground var(--float-seconds, 3s) steps(10) infinite;
 }
 :is(#pet, #visitor).floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-splat, .act-slide, .act-sleep)
   :is(.float, .ground) {
@@ -82,10 +82,17 @@ body.pet-page {
 :is(#pet, #visitor).floats:is(.act-fall, .act-held, .act-swing, .act-thrown, .act-parachute, .act-climb, .act-reel) .ground {
   opacity: 0;
 }
+/* In small steps, as often as the eye needs for so slow a drift: a smooth
+   animation keeps the window drawing 60 times a second all day. The height
+   follows a sine wave, a quarter at a time. */
 @keyframes pet-float {
   0%,
   100% {
     translate: 0 0;
+  }
+  25%,
+  75% {
+    translate: 0 calc(-0.5 * var(--float-bob, 3px));
   }
   50% {
     translate: 0 calc(-1 * var(--float-bob, 3px));
@@ -271,7 +278,7 @@ body.pet-page {
   position: absolute;
   display: none;
 }
-:is(#pet, #visitor) .prop:is(.on-move, .on-sleep) {
+:is(#pet, #visitor) .prop:is(.on-move, .on-sleep, .on-media) {
   display: block;
 }
 :is(#pet, #visitor) .prop > .art {
@@ -283,6 +290,20 @@ body.pet-page {
 }
 :is(#pet, #visitor) .prop > .art.flip {
   transform: scaleX(-1);
+}
+
+/* The popcorn for a film stands on the ground beside the pet, in front of
+   it, where a sitting pet can reach it. */
+:is(#pet, #visitor) > .popcorn {
+  left: calc(100% - 12px);
+  bottom: 0;
+}
+:is(#pet, #visitor).left:not(.no-mirror) > .popcorn {
+  left: auto;
+  right: calc(100% - 12px);
+}
+:is(#pet, #visitor).enjoys-video > .popcorn {
+  display: block;
 }
 
 /* A part: placed, sized and colored by its pack. */
@@ -568,7 +589,10 @@ body.pet-page {
   transform: rotate(9deg);
 }
 :is(#pet, #visitor).act-sleep .light {
-  animation: breathe 3s ease-in-out infinite;
+  opacity: 0.25;
+}
+:is(#pet, #visitor).act-sleep[data-breath] .light {
+  animation: breathe 3s ease-in-out;
 }
 
 /* Packs that sit by crouching (sit = "crouch"): legs fold under, the rest
@@ -760,11 +784,17 @@ body.pet-page {
   z-index: -1;
   --ear: -1;
   transition: transform 0.25s ease;
-  animation: twitch 7s ease-in-out infinite;
 }
 :is(#pet, #visitor) .ear.right {
   --ear: 1;
-  animation-delay: -3.1s;
+}
+/* A twitch now and then, when character.js (`live`) says so; the right
+   ear a little after the left. */
+:is(#pet, #visitor)[data-ear] .ear {
+  animation: twitch 0.42s ease-in-out;
+}
+:is(#pet, #visitor)[data-ear] .ear.right {
+  animation-delay: 0.18s;
 }
 :is(#pet, #visitor).mood-listening .ear,
 :is(#pet, #visitor).mood-surprised .ear,
@@ -809,7 +839,37 @@ body.pet-page {
   rotate: -5deg;
   transition: rotate 0.2s ease;
 }
+/* A cold room (Home Assistant): a shiver now and then while it stands or
+   sits. */
+#pet.shivering[data-shiver]:is(.act-stand, .act-sit, .act-attend):not(.strain-extreme) .rig {
+  animation: shiver 1.2s linear;
+}
+@keyframes shiver {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  8%,
+  24%,
+  40%,
+  56%,
+  72%,
+  88% {
+    translate: -1.2px 0;
+  }
+  16%,
+  32%,
+  48%,
+  64%,
+  80%,
+  95% {
+    translate: 1.2px 0;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  #pet.shivering .rig {
+    animation: none !important;
+  }
   #pet.noticed .ear,
   #pet.noticed .head {
     animation: none;
@@ -818,12 +878,10 @@ body.pet-page {
 }
 @keyframes twitch {
   0%,
-  88%,
-  94%,
   100% {
     transform: none;
   }
-  91% {
+  50% {
     transform: rotate(calc(var(--ear) * 16deg));
   }
 }
@@ -841,25 +899,42 @@ body.pet-page {
 :is(#pet, #visitor) .tail {
   --tail: 0deg;
   transition: transform 0.3s ease;
-  animation: tail-sway 3.2s ease-in-out infinite;
+  transform: rotate(calc(var(--tail) - 5deg));
+}
+/* At rest it sways once in a while (character.js `live`). */
+:is(#pet, #visitor)[data-tail] .tail {
+  animation: tail-sway 3.2s ease-in-out;
 }
 :is(#pet, #visitor).act-walk .tail,
 :is(#pet, #visitor).act-run .tail {
-  animation-duration: 1s;
+  animation: tail-sway 1s ease-in-out infinite;
 }
-:is(#pet, #visitor).mood-happy .tail,
-:is(#pet, #visitor).mood-excited .tail,
+/* A mood can last for minutes: the tail wags for a few seconds when it
+   comes, and again now and then. */
+:is(#pet, #visitor):is(.mood-happy, .mood-excited) .tail {
+  animation: wag 0.35s ease-in-out 12 alternate;
+}
+:is(#pet, #visitor):is(.mood-happy, .mood-excited):where([data-tail]) .tail {
+  animation: wag-more 0.35s ease-in-out 10 alternate;
+}
+:is(#pet, #visitor):is(.mood-happy, .mood-excited):is(.act-walk, .act-run) .tail,
 :is(#pet, #visitor).act-perform .tail {
   animation: wag 0.35s ease-in-out infinite alternate;
 }
 :is(#pet, #visitor).mood-angry .tail {
-  animation: wag 0.18s ease-in-out infinite alternate;
+  animation: wag 0.18s ease-in-out 24 alternate;
+}
+:is(#pet, #visitor).mood-angry:where([data-tail]) .tail {
+  animation: wag-more 0.18s ease-in-out 18 alternate;
 }
 :is(#pet, #visitor).mood-sad .tail,
 :is(#pet, #visitor).act-climb .tail,
 :is(#pet, #visitor).act-reel .tail {
   --tail: 45deg;
-  animation-duration: 4.5s;
+}
+:is(#pet, #visitor).act-climb .tail,
+:is(#pet, #visitor).act-reel .tail {
+  animation: tail-sway 4.5s ease-in-out infinite;
 }
 :is(#pet, #visitor).mood-surprised .tail,
 :is(#pet, #visitor).act-fall .tail,
@@ -885,6 +960,15 @@ body.pet-page {
   }
 }
 @keyframes wag {
+  from {
+    transform: rotate(-16deg);
+  }
+  to {
+    transform: rotate(14deg);
+  }
+}
+/* The same, under a name of its own so that it starts afresh. */
+@keyframes wag-more {
   from {
     transform: rotate(-16deg);
   }
@@ -940,8 +1024,8 @@ body.pet-page {
 :is(#pet, #visitor).act-stand.mood-thinking .head {
   animation: ponder 2.4s ease-in-out infinite;
 }
-:is(#pet, #visitor).act-stand.mood-sleepy .head {
-  animation: nod 3s ease-in-out infinite;
+:is(#pet, #visitor).act-stand.mood-sleepy[data-breath] .head {
+  animation: nod 3s ease-in-out;
 }
 :is(#pet, #visitor) .arm.left {
   --side: -1;
@@ -1173,7 +1257,7 @@ body.pet-page {
   pointer-events: none;
   display: none;
 }
-:is(#pet, #visitor).trick-dance .notes {
+:is(#pet, #visitor):is(.trick-dance, .enjoys-music) .notes {
   display: block;
 }
 :is(#pet, #visitor) .notes span {

@@ -1,9 +1,10 @@
 # Pet mode
 
-The face can leave its window and roam your screen with a small body. It
-walks along the bottom of the screen and the tops of windows, climbs, falls
-off ledges, rides along when you move its window, naps, and keeps out of
-sight while something is full screen. Click it to talk; drag it to carry it.
+This is how a new install starts: the bot roams your screen with a small
+body. It walks along the bottom of the screen and the tops of windows,
+climbs, falls off ledges, rides along when you move its window, naps, and
+keeps out of sight while something is full screen. Click it to talk; drag it
+to carry it.
 Voice works just as with the window.
 
 <p align="center">
@@ -20,14 +21,24 @@ ride, a helicopter backpack and a rope swing.
   <img src="images/ferris-time.png" width="286" alt="Ferris the crab standing on the edge of a terminal window on a real desktop, with a speech bubble saying &quot;It is 9:50 AM right now.&quot;">
 </p>
 
-## Turning it on
+## Turning it on and off
 
+A new install starts as the pet wherever the desktop can show it. If you
+used AlwaysBot before, an update keeps what you had. The other choice is the
+[simple window](desktop.md): just the face, staying where you put it. To have
+the pet itself stay put, [set it down in a bottom corner](#touch-commands)
+and it sleeps there.
+
+Switch with any of these:
+
+- The welcome window, on the first start
 - The paw button (🐾) in the row under the face, which shows when the
   pointer is over the face. Where the desktop cannot show the pet, the face
   stays and its chat opens with the reason; on GNOME it also offers
   **Restart as a pet**.
-- The tray menu: **Pet mode on/off**
-- Settings, **Pet** tab
+- The tray menu: **Switch to the pet** or **Switch to the simple window**
+- Settings, **Pet** tab, under **On your desktop**
+- `/pet` in the chat
 - The window button in the pet's chat
 - `alwaysbot-desktop --toggle-pet`, for example from a key bind
 
@@ -47,7 +58,7 @@ What it shows while you talk:
 | Sound arcs by its face, a hand to its ear | It is listening |
 | Gestures, moving mouth | It is speaking |
 | Three bouncing dots, a tap on its chin | It is working on an answer |
-| A card over its head | A short answer: the weather, a time, a date, a coin flip. Click it to open the chat. |
+| A card over its head | A short answer: the weather, a time, a date, a coin flip, a notification. Click it to close it; the chat keeps it. |
 | The **Info Sheet**, a page unrolling beside it | A long answer, formatted, with code in colors and a Copy button on each code block. It opens as tall as the answer needs; drag its corner to resize it. Pin it in front 📌 (see [Wayland](wayland.md) for what pinning does there), copy it, or save it to your notes; ✕ or Esc rolls it up. Turn it off with "Info Sheet for long answers" in Settings (`info_sheet = false`). |
 | A card with a key: **Yes, once**, **Always**, **No**, **Never** | A tool wants to run and asks first ([Permissions](permissions.md)). The pet stays put until you answer. |
 | An envelope | A reminder, or a reply you have not seen yet. Click it, or press the talk key, to open it. |
@@ -104,8 +115,8 @@ the pet picks up an envelope and taps once, softly (silently during
 do-not-disturb, a call or with the mic off). During a full-screen film or
 presentation it waits until the window is gone.
 
-Notes and "mute until" also work in `alwaysbot chat` and the terminal
-face; reminders are set only by the desktop app.
+All of these also work in `alwaysbot chat` and the terminal face
+([In the terminal](desktop.md#in-the-terminal)).
 
 ## Moves and tricks
 
@@ -126,6 +137,10 @@ or mouse for 30 seconds and nothing is playing, it may pull a big stunt:
 | Fly around on a helicopter backpack until it crashes into the top or a side | "helicopter backpack", "fly around" |
 | Shower in ones and zeros at a side of the screen, then get blown dry | "take a shower", "binary shower" |
 | A friend (another of your characters) drops by to wave | "invite a friend" |
+
+After each one it rests, and it waits a good while before doing the same one
+again: at the middle activity setting 3 minutes and half an hour, less when
+livelier. Ask, and it does any of them right away.
 
 Come back mid-stunt and it finishes the one under way, then settles down.
 Switching desktops never plays an animation.
@@ -175,8 +190,12 @@ with "Sweat when the computer works hard" (`pet_sweat = false`).
 On Linux the pet notices music and video playing:
 
 - **Music:** it dances along now and then, starting a few seconds after the
-  music does.
-- **Video:** it settles down to watch, with no stunts.
+  music does, and sways where it is in between.
+- **Video:** it settles down to watch with a bag of popcorn, and does no
+  stunts. Some characters can't sit still: the cat wanders off during a film.
+
+Each character has its own way of doing both. The face window joins in too:
+it sways to music now and then and watches films with popcorn.
 
 Turn either off on the Pet tab ("Music and video"; `pet_music` and
 `pet_video`). How it tells them apart is on [the voice page](voice.md#music-and-video).
@@ -240,8 +259,8 @@ bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
 
 On Wayland, pet mode needs the layer-shell protocol (Hyprland, Sway, KDE
 Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
-them the face stays in its window and says why. On GNOME the pet roams
-through XWayland: the face's chat offers **Restart as a pet**, which starts
+them the simple window appears instead and says why. On GNOME the pet roams
+through XWayland: the welcome window and the face's chat offer **Restart as a pet**, which starts
 AlwaysBot again that way (or start `alwaysbot-desktop --x11` yourself); later
 starts keep doing that while pet mode is on. On Hyprland the pet is a
 layer surface named `alwaysbot-pet`, so `layerrule`s match it, not window
@@ -303,7 +322,7 @@ AlwaysBot never reports which characters you add.
 A character is a folder with a `character.toml` and one picture per moving
 part. AlwaysBot moves the parts and draws the face, so every mood and trick
 works. Optional files add its own looks while it listens, speaks and works
-(`states.toml`), its own moves (`moves.toml`), what it says as it starts
+(`states.toml`), its own way with music and films (`media.toml`), its own moves (`moves.toml`), what it says as it starts
 one (`lines.toml`), the style of its Info Sheet (`sheet.toml`) and props
 it brings into short scenes (`props.toml`): a locker it climbs into to
 sleep, or something it plays with now and then while you are away. Packs

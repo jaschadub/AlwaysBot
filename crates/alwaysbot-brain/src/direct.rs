@@ -7,6 +7,7 @@ use alwaysbot_core::config::DirectConfig;
 use alwaysbot_core::memory::Role;
 use alwaysbot_core::reach::Reach;
 use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedSender;
@@ -43,7 +44,13 @@ pub struct DirectBrain {
     /// Whether whatever answers may have tools of its own: unknown for an
     /// agent or a server, none for a plain model.
     may_use_tools: bool,
+    /// Whether an answer may be begun and thrown away: a model server, not
+    /// an agent.
+    starts_early: bool,
 }
+
+/// How long the model may take to load and read what is known already.
+const READY_SECONDS: u64 = 120;
 
 impl DirectBrain {
     pub fn new(config: &DirectConfig, timeout: Duration) -> Self {
@@ -56,6 +63,7 @@ impl DirectBrain {
             temperature: config.temperature,
             timeout,
             may_use_tools: true,
+            starts_early: false,
         }
     }
 
@@ -64,6 +72,13 @@ impl DirectBrain {
     /// its training.
     pub fn plain_model(mut self) -> Self {
         self.may_use_tools = false;
+        self.starting_early()
+    }
+
+    /// A model server, where an answer begun too early does nothing but
+    /// keep the model busy.
+    pub fn starting_early(mut self) -> Self {
+        self.starts_early = true;
         self
     }
 
@@ -294,6 +309,30 @@ impl Brain for DirectBrain {
 
     fn may_use_tools(&self) -> bool {
         self.may_use_tools
+    }
+
+    fn can_start_early(&self) -> bool {
+        self.starts_early
+    }
+
+    /// Asks for a single token, so the server loads the model and keeps
+    /// its work on everything before the user's words.
+    fn get_ready(&self, request: &BrainRequest) -> Option<BoxFuture<'static, ()>> {
+        let mut body = self.body(request);
+        body["stream"] = json!(false);
+        body["max_tokens"] = json!(1);
+        let mut http = self
+            .client
+            .post(&self.url)
+            .timeout(Duration::from_secs(READY_SECONDS))
+            .json(&body);
+        if let Some(key) = &self.api_key {
+            http = authorize(http, &self.url, key);
+        }
+        Some(Box::pin(async move {
+            // A server that is not there shows when the message is sent.
+            let _ = http.send().await;
+        }))
     }
 
     async fn reply(

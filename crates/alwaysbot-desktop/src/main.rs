@@ -10,6 +10,7 @@
 mod test_program;
 
 mod agenda;
+mod agent_calls;
 mod brief;
 mod canvas;
 mod clipboard;
@@ -18,6 +19,7 @@ mod desk;
 mod dropped;
 mod engine;
 mod face_size;
+mod home;
 mod icon;
 mod idle;
 mod mictest;
@@ -92,6 +94,12 @@ fn answer(link: State<'_, Link>, id: String, allow: bool, always: Option<bool>) 
         allow,
         always: always.unwrap_or(false),
     });
+}
+
+/// The user's answer to a coding agent's question; none puts it away.
+#[tauri::command]
+fn answer_agent(link: State<'_, Link>, id: String, text: Option<String>) {
+    link.tell(Command::AnswerAgent { id, text });
 }
 
 /// A tool the user answered "always" or "never" for.
@@ -634,6 +642,16 @@ impl Notices {
     fn lines(&self) -> Vec<String> {
         self.hotkey.iter().chain(&self.window).cloned().collect()
     }
+
+    /// Those for the pet's chat or the window's: how to keep the window on
+    /// top says nothing about the pet.
+    fn lines_for(&self, as_pet: bool) -> Vec<String> {
+        if as_pet {
+            self.hotkey.iter().cloned().collect()
+        } else {
+            self.lines()
+        }
+    }
 }
 
 const WAYLAND_HOTKEY: &str = "Wayland does not let an app register a hotkey of its own, so the \
@@ -648,8 +666,18 @@ const WAYLAND_WINDOW: &str = "On Wayland the desktop decides which windows stay 
 /// each note shows at the first start that has it, not at every start.
 /// Settings keeps showing them.
 #[tauri::command]
-fn startup_notes(notices: State<'_, Notices>) -> Vec<String> {
-    let lines = notices.lines();
+fn startup_notes(
+    app: AppHandle,
+    window: WebviewWindow,
+    notices: State<'_, Notices>,
+) -> Vec<String> {
+    let as_pet = window.label() == pet::LABEL;
+    if as_pet != in_pet_mode(&app) {
+        // The window's page loads behind the pet too. What nobody would
+        // read there must not count as shown.
+        return Vec::new();
+    }
+    let lines = notices.lines_for(as_pet);
     let Ok(paths) = Paths::discover() else {
         return lines;
     };
@@ -689,6 +717,26 @@ struct SettingsPage {
     voice_status: Vec<mictest::FeatureLine>,
     /// What can be downloaded or taught from the Voice tab.
     voice_setup: voicesetup::VoiceSetup,
+    /// What is missing before Symbiont can answer.
+    symbiont: SymbiontState,
+}
+
+/// Where the Symbiont project stands, for the Brain tab.
+#[derive(serde::Serialize)]
+struct SymbiontState {
+    project: bool,
+    can_set_up: bool,
+    steps: Option<String>,
+}
+
+impl SymbiontState {
+    fn here() -> Self {
+        Self {
+            project: setup::symbiont_project(),
+            can_set_up: symbiont_run::can_set_up(),
+            steps: alwaysbot_core::symbiont_setup::Readiness::here().steps(),
+        }
+    }
 }
 
 /// The Voice tab's status after something was set up there.
@@ -721,8 +769,8 @@ async fn voice_download(
     downloading: State<'_, voicesetup::Downloading>,
     part: alwaysbot_audio::fetch::Part,
 ) -> Result<(), String> {
-    let (_, config) = load_config()?;
-    if let Some(refused) = voicesetup::refusal(part, &config) {
+    let (paths, config) = load_config()?;
+    if let Some(refused) = voicesetup::refusal(part, &paths, &config) {
         return Err(refused);
     }
     let stop = downloading
@@ -797,6 +845,7 @@ async fn get_settings(notices: State<'_, Notices>) -> Result<SettingsPage, Strin
         let choices = Choices::gather(&paths, &config);
         let readiness = alwaysbot_audio::VoiceReadiness::check(&paths, &config);
         Ok(SettingsPage {
+            symbiont: SymbiontState::here(),
             voice_status: mictest::feature_lines(&readiness),
             voice_setup: voicesetup::VoiceSetup::read(&paths, &config),
             settings: Settings::from_config(&config)
@@ -885,6 +934,33 @@ fn mic_test(link: State<'_, Link>) {
 async fn server_test(address: String) -> Result<settings::ServerFound, String> {
     let (_, config) = load_config()?;
     settings::test_server(&address, &config.brain.server.api_key_env).await
+}
+
+/// The Home page of the settings window: Home Assistant's devices and what
+/// the bot may do with them.
+#[tauri::command]
+async fn home_page() -> Result<home::Page, String> {
+    home::page(&load_config()?.0).await
+}
+
+#[tauri::command]
+async fn home_connect(address: String, token: String) -> Result<home::Page, String> {
+    home::connect(&load_config()?.0, &address, &token).await
+}
+
+#[tauri::command]
+async fn home_pick(id: String, may: String, ask: bool) -> Result<(), String> {
+    home::pick(&load_config()?.0, &id, &may, ask).await
+}
+
+#[tauri::command]
+fn home_react(reacts: alwaysbot_core::home::Reacts) -> Result<(), String> {
+    home::react(&load_config()?.0, reacts)
+}
+
+#[tauri::command]
+fn home_forget() -> Result<(), String> {
+    home::forget(&load_config()?.0)
 }
 
 /// Calendars and mail already on this computer, for the settings window
@@ -1111,6 +1187,20 @@ fn open_known_page(url: String) -> Result<(), String> {
     services::open_page(&url)
 }
 
+/// Makes the Symbiont project; with Symbiont as the brain it is started
+/// right away.
+#[tauri::command]
+async fn symbiont_set_up(app: AppHandle) -> Result<String, String> {
+    let said = tauri::async_runtime::spawn_blocking(symbiont_run::set_up)
+        .await
+        .map_err(|e| e.to_string())??;
+    let (_, config) = load_config()?;
+    if config.brain.kind == alwaysbot_core::config::BrainKind::Symbiont {
+        app.state::<Link>().tell(Command::Reload);
+    }
+    Ok(said)
+}
+
 /// Starts an installed Ollama in the background.
 #[tauri::command]
 fn setup_start_ollama() -> Result<(), String> {
@@ -1150,8 +1240,10 @@ fn show_setup(app: &AppHandle) -> tauri::Result<()> {
         return window.set_focus();
     }
     let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App("setup.html".into()));
+    // Keeps the floating face from covering the form. An owned window has no
+    // taskbar button, so behind a pet it would be hard to find again.
     #[cfg(windows)]
-    let window = match main_window(app) {
+    let window = match main_window(app).filter(|_| !in_pet_mode(app)) {
         Some(face) => window.owner(&face)?,
         None => window,
     };
@@ -1193,7 +1285,66 @@ fn bot_window(app: &AppHandle) -> Option<WebviewWindow> {
     }
 }
 
-/// Switches between the face in its window and the pet that roams.
+/// Why the pet did not appear the last time it was asked for. At a start
+/// the pet can be refused before any page listens, so it is kept here
+/// rather than only sent.
+#[derive(Default)]
+struct PetRefused(std::sync::Mutex<Refused>);
+
+#[derive(Default)]
+struct Refused {
+    why: Option<Refusal>,
+    /// Whether the bot's own chat has it already.
+    in_chat: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+struct Refusal {
+    text: String,
+    /// Whether Restart as a pet would help.
+    restart: bool,
+}
+
+/// Keeps why the pet did not appear and has the pages fetch it.
+fn pet_refused(app: &AppHandle, reason: &str) {
+    let refusal = Refusal {
+        text: pet_unavailable_note(reason),
+        restart: can_restart_as_pet(),
+    };
+    eprintln!("{}", refusal.text);
+    *app.state::<PetRefused>()
+        .0
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Refused {
+        why: Some(refusal),
+        in_chat: false,
+    };
+    let _ = app.emit("pet-refused", ());
+}
+
+/// Why the pet did not appear, for the welcome window.
+#[tauri::command]
+fn pet_refusal(refused: State<'_, PetRefused>) -> Option<Refusal> {
+    let refused = refused.0.lock().unwrap_or_else(|e| e.into_inner());
+    refused.why.clone()
+}
+
+/// The same for the bot's own chat, once for each refusal, with whether the
+/// chat should open to show it: not over the welcome window, which says it
+/// itself.
+#[tauri::command]
+fn take_pet_refusal(app: AppHandle, refused: State<'_, PetRefused>) -> Option<(Refusal, bool)> {
+    let mut refused = refused.0.lock().unwrap_or_else(|e| e.into_inner());
+    if std::mem::replace(&mut refused.in_chat, true) {
+        return None;
+    }
+    let welcome = app
+        .get_webview_window("setup")
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    refused.why.clone().map(|why| (why, !welcome))
+}
+
+/// Switches between the simple window and the pet that roams.
 fn set_pet_mode(app: &AppHandle, on: bool) {
     let home = Paths::discover().map(|paths| paths.home).ok();
     let remember = move |on: bool| {
@@ -1234,12 +1385,7 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         forget(false);
         tray_pet_label(&handle, false);
         let _ = handle.emit("pet-mode", false);
-        let text = pet_unavailable_note(&reason);
-        eprintln!("{text}");
-        let _ = handle.emit_to("main", "chat", engine::ChatEvent::Note { text });
-        if can_restart_as_pet() {
-            let _ = handle.emit_to("main", "pet-restart-offer", ());
-        }
+        pet_refused(&handle, &reason);
     };
     // The face is hidden and pet mode remembered only once the pet is
     // really on screen. Where the desktop refuses the pet, `failed` may run
@@ -1249,6 +1395,11 @@ fn set_pet_mode(app: &AppHandle, on: bool) {
         if let Some(window) = main_window(&handle) {
             let _ = window.hide();
         }
+        *handle
+            .state::<PetRefused>()
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Refused::default();
         remember(true);
         tray_pet_label(&handle, true);
         let _ = handle.emit("pet-mode", true);
@@ -1322,8 +1473,9 @@ fn restart_as_pet(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+// Async, as it builds the pet window: see `trust::open_trust`.
 #[tauri::command]
-fn set_pet(app: AppHandle, on: bool) {
+async fn set_pet(app: AppHandle, on: bool) {
     set_pet_mode(&app, on);
 }
 
@@ -1379,9 +1531,9 @@ struct TrayState {
 fn tray_pet_label(app: &AppHandle, pet_on: bool) {
     if let Some(state) = app.try_state::<TrayState>() {
         let _ = state.pet.set_text(if pet_on {
-            "Switch back to the face"
+            "Switch to the simple window"
         } else {
-            "Switch to pet mode"
+            "Switch to the pet"
         });
     }
 }
@@ -1473,7 +1625,7 @@ fn tray(app: &tauri::App, name: &str) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
-    let pet = MenuItem::with_id(app, "pet", "Switch to pet mode", true, None::<&str>)?;
+    let pet = MenuItem::with_id(app, "pet", "Switch to the pet", true, None::<&str>)?;
     let screen = MenuItem::with_id(
         app,
         "ask_screen",
@@ -1779,16 +1931,32 @@ fn main() {
 
             let (commands_in, commands) = unbounded_channel();
             app.manage(Link(commands_in));
+            // Calls from coding agents, through `alwaysbot mcp serve`.
+            let handle = app.handle().clone();
+            if let Err(e) =
+                agent_calls::listen(&paths, move |command| handle.state::<Link>().tell(command))
+            {
+                eprintln!("Coding agents cannot call AlwaysBot: {e}");
+            }
             updates::watch(app.handle().clone());
             let handle = app.handle().clone();
             brief::watch(move |command| handle.state::<Link>().tell(command));
             let handle = app.handle().clone();
             watches::watch(move |command| handle.state::<Link>().tell(command));
+            let handle = app.handle().clone();
+            home::watch(move |command| handle.state::<Link>().tell(command));
             app.manage(PetMode(std::sync::Mutex::new(false)));
             app.manage(SettingsUnsaved::default());
             app.manage(voicesetup::Downloading::default());
             app.manage(pet::spawn(app.handle().clone()));
-            let start_as_pet = pet::remembered(&paths.home);
+            app.manage(PetRefused::default());
+            // Asked before the engine makes the memory, the sign of use.
+            let new_install = paths.is_new_install();
+            let start = pet::first_look(
+                pet::remembered(&paths.home),
+                new_install,
+                new_install.then(native::unfit_for_pet).flatten(),
+            );
             let pack = alwaysbot_core::character::chosen(&paths, &config.bot.character);
             let configured = look_of(&pack, &config);
             app.state::<PetLink>()
@@ -1827,7 +1995,13 @@ fn main() {
                             let _ = handle.emit("face", view);
                         }
                         Update::Move(name) => {
-                            handle.state::<PetLink>().tell(Input::Move(name));
+                            if in_pet_mode(&handle) {
+                                handle.state::<PetLink>().tell(Input::Move(name));
+                            } else {
+                                // The face has no limbs for a character's own
+                                // move, so it joins in with a trick.
+                                let _ = handle.emit("face-move", name);
+                            }
                         }
                         Update::Chat(event) if canvas::took(&handle, &event) => {}
                         Update::Canvas(ask) => canvas::act(&handle, ask),
@@ -1879,6 +2053,15 @@ fn main() {
                                 }
                             });
                         }
+                        Update::Renamed(name) => {
+                            if let Some(window) = main_window(&handle) {
+                                let _ = window.set_title(&name);
+                            }
+                        }
+                        Update::Quit => {
+                            let app = handle.clone();
+                            let _ = handle.run_on_main_thread(move || quit_app(&app));
+                        }
                         Update::Character(_) => {
                             let app = handle.clone();
                             let _ = handle.run_on_main_thread(move || character_chosen(&app));
@@ -1904,7 +2087,7 @@ fn main() {
                 // centers that smaller window, and the face then sits too
                 // low for the chat to fit below it. Starting as a pet, the
                 // face stays hidden unless the pet cannot appear.
-                if !start_as_pet {
+                if start != pet::Start::Pet {
                     let _ = window.show();
                 }
             }
@@ -1914,7 +2097,7 @@ fn main() {
                 hotkey: hotkeys(app, &keys, &ask_keys, wayland),
                 window: wayland.then(|| WAYLAND_WINDOW.to_string()),
             };
-            for line in notices.lines() {
+            for line in notices.lines_for(start == pet::Start::Pet) {
                 eprintln!("{line}");
             }
             app.manage(notices);
@@ -1926,8 +2109,10 @@ fn main() {
             let state = theme::LookState::new(desktop, choice, palette, sheet, hours);
             tray_icon(app.handle(), state.look().theme);
             app.manage(CurrentLook(std::sync::Mutex::new(state)));
-            if start_as_pet {
-                set_pet_mode(app.handle(), true);
+            match start {
+                pet::Start::Pet => set_pet_mode(app.handle(), true),
+                pet::Start::WindowBecause(reason) => pet_refused(app.handle(), &reason),
+                pet::Start::Window => {}
             }
             if first_run {
                 show_setup(app.handle())?;
@@ -1962,6 +2147,7 @@ fn main() {
             sheet::open_note_link,
             chat_commands,
             answer,
+            answer_agent,
             music_button,
             cancel,
             talk,
@@ -1976,6 +2162,8 @@ fn main() {
             zoom_face,
             set_click_areas,
             startup_notes,
+            pet_refusal,
+            take_pet_refusal,
             hide,
             get_settings,
             save_settings,
@@ -1989,6 +2177,11 @@ fn main() {
             wake_finish,
             preview_voice,
             server_test,
+            home_page,
+            home_connect,
+            home_pick,
+            home_react,
+            home_forget,
             brief_find,
             brief_test,
             brief_forget,
@@ -1998,6 +2191,7 @@ fn main() {
             setup_hello,
             check_service_key,
             setup_start_ollama,
+            symbiont_set_up,
             open_known_page,
             setup_finish,
             open_setup,
@@ -2063,6 +2257,7 @@ fn main() {
                 if let tauri::RunEvent::Exit = event {
                     if let Ok(paths) = Paths::discover() {
                         control::remove(&control::socket_path(&paths));
+                        control::remove(&alwaysbot_core::agent_calls::socket_path(&paths));
                     }
                 }
             })

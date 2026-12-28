@@ -91,10 +91,19 @@ pub fn for_brain(text: String, heard: Option<&str>, voice: &VoiceConfig) -> Stri
     match heard {
         Some(code) if code == pair.second => {
             let language = name(code).unwrap_or(code);
-            format!("{text}\n\n(I said this in {language}. Answer in {language}.)")
+            format!("{text}{SAID_IN}{language}. Answer in {language}.)")
         }
         _ => text,
     }
+}
+
+/// What starts the line [`for_brain`] adds.
+const SAID_IN: &str = "\n\n(I said this in ";
+
+/// Whether `sent` is `text` with the line [`for_brain`] adds.
+pub fn is_for_brain(sent: &str, text: &str) -> bool {
+    sent.strip_prefix(text)
+        .is_some_and(|rest| rest.starts_with(SAID_IN))
 }
 
 /// A short line for trying a voice: who the bot is, in the voice's

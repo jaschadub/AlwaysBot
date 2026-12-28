@@ -15,7 +15,7 @@ use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
 use sha2::{Digest, Sha256};
 
-use crate::AudioError;
+use crate::{piper_app, AudioError};
 
 /// One file to download.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +47,21 @@ pub const PIPER_AMY_SETTINGS: Remote = Remote {
     bytes: 6_289,
 };
 
+/// The same voice as it was before the vowel pairs came in, for the Piper
+/// that AlwaysBot sets up, which does not know them.
+pub const PIPER_AMY_PLAIN: Remote = Remote {
+    url: "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx",
+    sha256: "b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18",
+    bytes: 63_201_294,
+};
+
+/// The settings that go with [`PIPER_AMY_PLAIN`].
+pub const PIPER_AMY_PLAIN_SETTINGS: Remote = Remote {
+    url: "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
+    sha256: "95a23eb4d42909d38df73bb9ac7f45f597dbfcde2d1bf9526fdeaf5466977d77",
+    bytes: 4_882,
+};
+
 /// What can be downloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -54,8 +69,9 @@ pub enum Part {
     /// Speech recognition: push-to-talk, the microphone test's words and
     /// (with a wake word) hands-free listening.
     Hearing,
-    /// A Piper voice for spoken replies. Piper itself is a program the
-    /// user installs.
+    /// A Piper voice for spoken replies, and Piper itself where it is
+    /// missing and there is one for this computer (see
+    /// [`crate::piper_app`]).
     Voice,
 }
 
@@ -68,16 +84,41 @@ impl Part {
             Part::Voice => {
                 let voice = paths.voice_model(config);
                 let settings = PathBuf::from(format!("{}.json", voice.display()));
-                vec![(PIPER_AMY, voice), (PIPER_AMY_SETTINGS, settings)]
+                if piper_app::uses_own(paths, config) {
+                    vec![
+                        (PIPER_AMY_PLAIN, voice),
+                        (PIPER_AMY_PLAIN_SETTINGS, settings),
+                    ]
+                } else {
+                    vec![(PIPER_AMY, voice), (PIPER_AMY_SETTINGS, settings)]
+                }
             }
         }
     }
 
+    /// The files still to download. The newer Amy, downloaded before for a
+    /// Piper that is gone, is replaced by the one the Piper here knows.
+    fn missing(self, paths: &Paths, config: &Config) -> Vec<(Remote, PathBuf)> {
+        let newer = |path: &Path, bytes: u64| {
+            std::fs::metadata(path).is_ok_and(|found| found.len() == bytes)
+        };
+        let mut files = self.files(paths, config);
+        files.retain(|(remote, path)| {
+            !path.exists()
+                || (*remote == PIPER_AMY_PLAIN && newer(path, PIPER_AMY.bytes))
+                || (*remote == PIPER_AMY_PLAIN_SETTINGS && newer(path, PIPER_AMY_SETTINGS.bytes))
+        });
+        if self == Part::Voice && piper_app::can_set_up(paths, config) {
+            // Last: until it is there nothing speaks with the voice.
+            files.extend(piper_app::release().map(|remote| (remote, piper_app::archive(paths))));
+        }
+        files
+    }
+
     /// Bytes still to download: files already in place are skipped.
     pub fn missing_bytes(self, paths: &Paths, config: &Config) -> u64 {
-        self.files(paths, config)
+        self.missing(paths, config)
             .iter()
-            .filter(|(_, path)| !path.exists())
             .map(|(remote, _)| remote.bytes)
             .sum()
     }
@@ -98,11 +139,8 @@ pub fn download(
     stop: &AtomicBool,
     mut progress: impl FnMut(u64, u64),
 ) -> Result<(), AudioError> {
-    let files: Vec<_> = part
-        .files(paths, config)
-        .into_iter()
-        .filter(|(_, path)| !path.exists())
-        .collect();
+    let files = part.missing(paths, config);
+    let archive = piper_app::archive(paths);
     let total: u64 = files.iter().map(|(remote, _)| remote.bytes).sum();
     let client = reqwest::blocking::Client::builder()
         .timeout(None)
@@ -121,6 +159,9 @@ pub fn download(
             progress(before + got, total);
         })?;
         done += remote.bytes;
+        if path == archive {
+            piper_app::unpack(paths)?;
+        }
     }
     progress(total, total);
     Ok(())
@@ -269,6 +310,9 @@ mod tests {
         let hearing = Part::Hearing.files(&paths, &config);
         assert_eq!(hearing[0].1, paths.stt_model(&config));
         config.voice.voice_model = Some(dir.path().join("elsewhere/amy.onnx"));
+        // A Piper of the user's own, so that this does not depend on what
+        // is installed here.
+        config.voice.piper = "/opt/my-piper".to_string();
         let voice = Part::Voice.files(&paths, &config);
         assert_eq!(voice[0].1, dir.path().join("elsewhere/amy.onnx"));
         assert_eq!(voice[1].1, dir.path().join("elsewhere/amy.onnx.json"));

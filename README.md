@@ -38,13 +38,13 @@ computer, with nothing sent anywhere.
 
 - **It hears you:** a wake word taught with your own voice and double-checked before it wakes, whisper.cpp ears, a Kokoro or Piper voice, and echo canceling so you can cut in mid-sentence, right through your laptop speakers. Spoken answers stay short; links and details land on a card beside it.
 - **Bring any brain:** a local model (Ollama, LM Studio, llama.cpp), the GPU box in your closet, an OpenAI, Anthropic or OpenRouter key, a personal agent (OpenClaw, Hermes Agent), or the coding agent you already use (Claude Code, Codex, Cursor, opencode). It always says which model really answered, and whether that was this computer, your server or the cloud.
-- **A buddy with a body:** a small face with moods, or a character that walks your screen, sits on your windows, gets dizzy when you shake it and sweats when your computer works hard. Choose from 20 characters in the [character store](https://characters.alwaysbot.org/) or [make your own](characters/SKILL.md) with their own signature moves and props, like the locker Blobby naps in.
+- **A buddy with a body:** a character with moods that walks your screen, sits on your windows, gets dizzy when you shake it and sweats when your computer works hard. Choose from 20 characters in the [character store](https://characters.alwaysbot.org/) or [make your own](characters/SKILL.md) with their own signature moves and props, like the locker Blobby naps in. Prefer a bot that stays put? Pick the simple window.
 - **Hand it things:** drop a file, a link or selected text on it to get a summary, a note or a question answered. Ask about what you copied, what is on your screen or a notification you missed, and it reads your Obsidian or other notes folder too.
 - **Handles the small stuff:** repeating reminders, timers, "take a note," web search, a morning brief of your day, a heads-up before meetings or when mail arrives from someone, and "next song" or "pause the music."
 - **Knows when to be quiet:** it mutes itself during Zoom, Meet or Discord calls, keeps quiet over a film, waits while a full-screen window is up, respects quiet hours, and mute really closes the microphone. Text-only works too.
 - **You stay in charge:** tools run inside [Symbiont](https://symbiont.dev) under your policy, changes ask first, an activity log shows what it did and reached, and you can see, edit, forget and back up everything it remembers.
 
-> **Status:** 0.4.0-rc.2 for Linux and Mac (the Mac app is experimental and unsigned). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc2).
+> **Status:** 0.4.0-rc.3 for Linux, Windows 11 and Mac (the Windows app is new, the Mac app is experimental, and neither is signed by Microsoft or Apple yet). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc3).
 
 ## Quick start
 
@@ -70,7 +70,7 @@ Everything else lives at **[docs.alwaysbot.org](https://docs.alwaysbot.org/)**
 [the face](https://docs.alwaysbot.org/desktop/),
 [Wayland and Hyprland](https://docs.alwaysbot.org/wayland/),
 [macOS](docs/macos.md),
-[Windows (experimental, unsigned)](docs/windows.md),
+[Windows](docs/windows.md),
 [permissions](https://docs.alwaysbot.org/permissions/),
 [tools and web search](https://docs.alwaysbot.org/tools/),
 [memory and notes](https://docs.alwaysbot.org/memory/),

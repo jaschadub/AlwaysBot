@@ -93,7 +93,11 @@ body {
     width 0.18s ease,
     border-radius 0.18s ease,
     background 0.3s ease;
-  animation: blink 4.3s infinite;
+}
+/* One blink, when character.js (`live`) says so. An endless blink animation keeps the
+   window drawing 60 times a second for an eye that is open nearly always. */
+[data-blink] .eye {
+  animation: blink 0.28s;
 }
 
 .mouth {
@@ -123,12 +127,121 @@ body {
 
 @keyframes blink {
   0%,
-  94%,
   100% {
     transform: scaleY(1);
   }
-  97% {
+  50% {
     transform: scaleY(0.08);
+  }
+}
+
+/* The bag of popcorn for a film, for the pet and the face alike
+   (character.js `popcorn`). Kernels hop only while it is munched, a few
+   seconds at a time. */
+.popcorn {
+  position: absolute;
+  display: none;
+  width: 24px;
+  height: 28px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 28'%3E%3Cg fill='%23fff3cf' stroke='%23d9b45f' stroke-width='.8'%3E%3Ccircle cx='6' cy='8' r='3.4'/%3E%3Ccircle cx='18' cy='8' r='3.4'/%3E%3Ccircle cx='12' cy='5.6' r='3.8'/%3E%3Ccircle cx='9.4' cy='9' r='3'/%3E%3Ccircle cx='15' cy='9' r='3'/%3E%3C/g%3E%3Cpath d='M2 10h20l-2.6 17H4.6z' fill='%23fff'/%3E%3Cpath d='M2 10h4.4l1.4 17H4.6zM10 10h4l-.6 17h-2.8zM17.6 10H22l-2.6 17h-3.2z' fill='%23e5484d'/%3E%3Cpath d='M2 10h20l-2.6 17H4.6z' fill='none' stroke='%23000' stroke-opacity='.35'/%3E%3C/svg%3E")
+    center / contain no-repeat;
+}
+.popcorn span {
+  position: absolute;
+  left: 9px;
+  top: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #fff3cf;
+  box-shadow: inset 0 0 0 0.8px #d9b45f;
+  opacity: 0;
+}
+.munching .popcorn span {
+  animation: pop-up 1.2s ease-out infinite;
+}
+.popcorn span:nth-child(1) {
+  --hop: -7px;
+}
+.popcorn span:nth-child(2) {
+  --hop: 1px;
+  animation-delay: 0.4s;
+}
+.popcorn span:nth-child(3) {
+  --hop: 8px;
+  animation-delay: 0.8s;
+}
+@keyframes pop-up {
+  0% {
+    translate: 0 0;
+    opacity: 1;
+  }
+  45% {
+    translate: calc(var(--hop) / 2) -13px;
+    opacity: 1;
+  }
+  80%,
+  100% {
+    translate: var(--hop) 2px;
+    opacity: 0;
+  }
+}
+
+/* The face joins in (presence.rs `joining`): it sways to a song with a
+   note beside it, and during a film it has popcorn in the corner and
+   watches, its eyes wandering over the screen as it munches. */
+#head .popcorn {
+  right: 14px;
+  bottom: 12px;
+  width: 34px;
+  height: 40px;
+}
+#head.enjoys-video .popcorn {
+  display: block;
+}
+#head.enjoys-music .eyes,
+#head.enjoys-music .mouth {
+  animation: face-sway 1.4s ease-in-out infinite;
+}
+#head.enjoys-music .mouth {
+  width: 30px;
+  height: 12px;
+  background: transparent;
+  border: 4px solid var(--eye);
+  border-top: 0;
+  border-radius: 0 0 18px 18px;
+}
+#head.enjoys-video.munching .eyes {
+  animation: look 4s ease-in-out;
+}
+#head.enjoys-video.munching .mouth {
+  animation: munch 0.4s ease-in-out infinite;
+}
+@keyframes face-sway {
+  0%,
+  100% {
+    transform: none;
+  }
+  25% {
+    transform: translate(-7px, 3px) rotate(-5deg);
+  }
+  75% {
+    transform: translate(7px, 3px) rotate(5deg);
+  }
+}
+@keyframes munch {
+  50% {
+    transform: scale(0.6, 2);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .popcorn span,
+  #head.enjoys-music .eyes,
+  #head.enjoys-music .mouth,
+  #head.enjoys-video .eyes,
+  #head.enjoys-video .mouth {
+    animation: none !important;
   }
 }
 
@@ -257,7 +370,10 @@ body {
   border-radius: 0 0 10px 10px;
 }
 .mood-asleep .face-extra {
-  animation: snore 2.4s ease-in-out infinite;
+  opacity: 0;
+}
+[data-breath].mood-asleep .face-extra {
+  animation: snore 2.4s ease-in-out;
 }
 
 .mood-listening .eye {
@@ -929,7 +1045,37 @@ textarea:focus-visible {
   background: #e7e9ef;
 }
 
+/* A cold room (Home Assistant): the eyes shiver now and then. */
+#head.shivering #face[data-shiver]:not([class*="trick-"], .mood-excited) {
+  animation: face-shiver 1.2s linear;
+}
+@keyframes face-shiver {
+  0%,
+  100% {
+    translate: 0 0;
+  }
+  8%,
+  24%,
+  40%,
+  56%,
+  72%,
+  88% {
+    translate: -1px 0;
+  }
+  16%,
+  32%,
+  48%,
+  64%,
+  80%,
+  95% {
+    translate: 1px 0;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  #head.shivering #face[data-shiver]:not([class*="trick-"], .mood-excited) {
+    animation: none;
+  }
   .eye,
   .eyes,
   .mouth,
@@ -1078,7 +1224,7 @@ textarea:focus-visible {
 #app.expanded #card {
   display: none;
 }
-#app.card-voiced #bubble {
+#app:is(.card-voiced, .card-closed) #bubble {
   display: none;
 }
 
@@ -1193,6 +1339,11 @@ textarea:focus-visible {
   text-overflow: ellipsis;
 }
 
+/* With no words under the card there is room for all of its line. */
+#app:has(#bubble:empty) #card .card-small {
+  white-space: normal;
+}
+
 /* A question's line says who sees what is asked for: it wraps instead. */
 #app #card.ask-card .card-small {
   white-space: normal;
@@ -1248,6 +1399,51 @@ textarea:focus-visible {
 #log li.ask .answers {
   display: grid;
   grid-template-columns: repeat(4, auto);
+}
+/* A coding agent's question (question.js): its text in full, its choices,
+   and two quieter buttons for anything else. */
+.answer-card.ask-card .card-question {
+  grid-column: 1 / -1;
+  max-height: 110px;
+  margin-top: 4px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.answers.to-agent button,
+#log li.ask .answers.to-agent button {
+  min-width: 0;
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  overflow-wrap: anywhere;
+}
+.answers.to-agent button.own,
+#log li.ask .answers.to-agent button.own {
+  border-color: currentcolor;
+  background: none;
+  color: inherit;
+  opacity: 0.8;
+}
+.answer-card .answers.to-agent button.own {
+  padding: 3px 2px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+#log li.ask .answers.to-agent {
+  grid-template-columns: 1fr 1fr;
+}
+/* Over the face it grows upward from the window's bottom edge, so every
+   button is in reach; a very long one scrolls. */
+#app.collapsed #card:has(.to-agent) {
+  position: absolute;
+  bottom: 4px;
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+}
+/* Its buttons reach into the corner that resizes the window. */
+#app.collapsed:has(#card .to-agent) #face-grip {
+  display: none;
 }
 
 /* An envelope the bot carries: a reminder that came due or a reply that

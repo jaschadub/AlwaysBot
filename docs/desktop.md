@@ -1,13 +1,18 @@
 # The face
 
-AlwaysBot has a face with moods: a small window on your desktop, a
-[pet](pet-mode.md) that roams your screen, or two eyes and a mouth in a
+AlwaysBot has a face with moods: on a [pet](pet-mode.md) that roams your
+screen, in a simple window on your desktop, or as two eyes and a mouth in a
 terminal.
 
 ## On the desktop
 
-Start AlwaysBot from your app launcher, or run `alwaysbot-desktop`. The
-face is a small window that stays on top, with no frame: just the head.
+Start AlwaysBot from your app launcher, or run `alwaysbot-desktop`. A new
+install starts as the [pet](pet-mode.md); the simple window is for those who
+like a bot that stays put, and for desktops that cannot show the pet. Switch
+under Settings, **Pet**, or with `/pet`. The chat, the settings and the tray
+menu below are the same for both.
+
+The simple window stays on top, with no frame: just the head.
 Drag it where you like. Clicks on the see-through area around it go to the
 window underneath.
 
@@ -29,7 +34,7 @@ Every line in the chat has its time under it, and the date stands above the
 first line of each day. Times follow your
 [time format](configuration.md#time-format).
 
-Short answers come on a card the face holds up; long ones open on the
+Short answers come on a card the face holds up (click it to close it); long ones open on the
 [Info Sheet](pet-mode.md#talking-to-it) beside it.
 
 **The tray menu** brings the face back, opens the chat, switches
@@ -64,7 +69,7 @@ forward. `alwaysbot chat` and other commands work alongside it.
 |---|---|
 | **Bot** | Name, [personality](personality.md#writing-a-good-personality), easter eggs, start at login |
 | **Look** | Light or dark, the accent color, the Info Sheet's style |
-| **Pet** | Character, size, how active, surprises and stunts ([Pet mode](pet-mode.md#settings)) |
+| **Pet** | The pet or the simple window, character, size, how active, surprises and stunts ([Pet mode](pet-mode.md#settings)) |
 | **Brain** | [Who answers](brains.md), the fallback, models |
 | **Voice** | Downloads, wake word, microphone test, voice, talking over, hotkeys ([Voice](voice.md)) |
 | **Privacy** | What tools may do, your location, quiet hours, what it did and what it knows |
@@ -145,27 +150,49 @@ and never sent to the brain. A few take words after them.
 |---|---|---|
 | `/clear` | `/reset`, `/new` | Start the conversation fresh; saved facts stay ([Memory](memory.md)) |
 | `/canvas` | `/sheets` | Open the [canvas](canvas.md) |
+| `/retry` | `/again` | Answer your last message again, in place of the answer it got |
+| `/copy` | | Put the last answer on the clipboard |
+| `/stop` | `/hush` | Cut off the reply, while it is spoken or still being written |
+| `/search` | `/web` | Look something up on the web: `/search tide times in Porto` |
 | `/private` | `/incognito` | A [private conversation](memory.md#private-conversation): nothing is saved |
 | `/text` | `/textonly`, `/typing` | [Text-only chat](voice.md#text-only-chat) on or off |
 | `/mute` | `/unmute`, `/mic` | Microphone off, or back on |
 | `/dnd` | `/quiet`, `/donotdisturb` | Do not disturb: `/dnd` switches it, `/dnd 30m`, `/dnd until 3pm`, `/dnd off` |
+| `/remember` | | Save a fact word for word: `/remember my bike is a Brompton` |
 | `/forget` | | Forget something everywhere it was saved: `/forget my address` |
 | `/known` | `/aboutme`, `/remembered` | What the bot [knows about you](memory.md#what-i-know-about-you) |
 | `/activity` | `/log`, `/done` | The [activity log](activity.md) |
 | `/reminders` | `/remind`, `/alarms`, `/timers` | List reminders; `/reminders clear` cancels them; `/remind 5pm call Sam` sets one |
+| `/watches` | `/watch`, `/alerts` | What the bot watches for you; `/watch Dana`, `/watch calendar`, `/watches stop Dana` |
 | `/brief` | `/morning` | The morning brief, now |
 | `/screen` | `/screenshot` | Ask about a part of the screen you pick |
 | `/move` | `/trick` | Show off a move: `/move dance`, `/move kick`, or any |
 | `/character` | `/char`, `/look` | List the characters, or switch: `/character tux` |
-| `/pet` | `/roam` | Switch between the pet and the face in its window |
+| `/name` | `/rename` | Give the bot a new name: `/name Nova` |
+| `/brain` | `/model` | Say what answers and where it runs, or switch: `/brain codex`, `/model gemma4:12b` |
+| `/pet` | `/roam` | Switch between the pet and the simple window |
 | `/settings` | `/preferences`, `/prefs` | Open the settings window |
+| `/doctor` | | Run the [checks](troubleshooting.md) and say what is missing |
+| `/version` | `/about` | Which AlwaysBot this is |
+| `/quit` | `/exit` | Leave the chat; in the desktop app, quit AlwaysBot |
 | `/help` | `/commands` | List the commands |
 
 Most work in every chat. `/pet`, `/brief`, `/screen` and `/settings` need
 the desktop app; elsewhere the bot says so. `/mute` needs a microphone, so
 `alwaysbot chat` has none.
 
-Type `/` and a list of commands opens; Tab or a click fills one in.
+- `/retry` forgets the old answer only once a new one has arrived. A
+  message that came with a file or a picture has to be handed over again.
+- `/search` needs a brain that can [search the web](tools.md#looking-things-up-on-the-web); the bot
+  says so when yours cannot.
+- `/brain` and `/model` change your saved settings and take effect at once.
+  A brain that is not installed or set up is refused, with what to do. When
+  the new brain is not on this computer, the bot says where it runs.
+- After `/name`, the wake phrase you recorded still wakes the bot; teach it
+  the new one in Settings, Voice.
+
+Type `/` and a list of commands opens; Tab or a click fills one in. In
+`alwaysbot chat`, Tab fills in the command, or shows the ones that fit.
 
 ## In the terminal
 
@@ -201,6 +228,14 @@ a chat.
 
 Once [voice](voice.md) is set up, it hears and speaks too.
 `alwaysbot face --no-voice` keeps it silent this once.
+
+Reminders and timers work here and in `alwaysbot chat` without the model:
+"remind me in 20 minutes to stretch", "what are my reminders?", "cancel my
+reminders". They are the same ones the desktop app has. They ring while
+AlwaysBot is open somewhere, once: a chat leaves it to the desktop app or
+the face when one of them runs. One that came due while nothing was open
+is told at the next start, with the time it was for. A single message
+(`alwaysbot chat "..."`) sets one only when something is open to ring it.
 
 Turning the microphone off really closes it, so your desktop's microphone
 indicator goes out, and it stays off after a restart until you turn it on.

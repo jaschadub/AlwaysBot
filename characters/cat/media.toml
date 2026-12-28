@@ -1,0 +1,57 @@
+# How this character enjoys music and films. AlwaysBot puts the popcorn
+# beside every character. Versions of AlwaysBot from before media looks
+# ignore this file.
+
+# A cat: it does not sit through a whole film.
+restless = true
+
+# Music: the head sways, the ears flick on the beat and the tail keeps time.
+[music]
+seconds = 1.6
+
+[[music.poses]]
+at = 0
+parts.tail = { turn = -16 }
+
+[[music.poses]]
+at = 0.25
+body = { turn = 2 }
+parts.head = { turn = 5, move = [0, 1] }
+parts.ear-left = { turn = -12 }
+parts.tail = { turn = 0 }
+
+[[music.poses]]
+at = 0.5
+parts.tail = { turn = 18 }
+
+[[music.poses]]
+at = 0.75
+body = { turn = -2 }
+parts.head = { turn = -5, move = [0, 1] }
+parts.ear-right = { turn = 12 }
+parts.tail = { turn = 0 }
+
+[[music.poses]]
+at = 1
+parts.tail = { turn = -16 }
+
+# A film: a paw goes for the popcorn and back to the mouth.
+[video]
+seconds = 2.0
+
+[[video.poses]]
+at = 0.3
+parts.head = { turn = 3 }
+parts.arm-right = { turn = -55, move = [2, 0] }
+parts.tail = { turn = 10 }
+
+[[video.poses]]
+at = 0.45
+parts.head = { turn = 3 }
+parts.arm-right = { turn = -48, move = [2, 1] }
+
+[[video.poses]]
+at = 0.75
+parts.head = { turn = 0, move = [0, 1] }
+parts.arm-right = { turn = 12, move = [-2, -3] }
+parts.ear-left = { turn = -10 }

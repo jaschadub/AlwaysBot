@@ -8,6 +8,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use alwaysbot_audio::fetch::{self, Part};
+use alwaysbot_audio::piper_app;
 use alwaysbot_core::paths::Paths;
 use alwaysbot_core::Config;
 use serde::Serialize;
@@ -21,8 +22,11 @@ pub struct VoiceSetup {
     /// Megabytes still to download for the Piper voice; 0 when it is in
     /// place.
     pub voice_mb: u64,
-    /// Whether the `piper` program that speaks the voice is installed.
+    /// Whether there is a `piper` program to speak the voice.
     pub piper_found: bool,
+    /// Whether the voice download brings Piper along, because it is
+    /// missing and there is one for this computer.
+    pub piper_comes_along: bool,
     /// How to install Piper on this system.
     pub piper_install: &'static str,
     /// What speaks while Piper cannot, such as "the macOS system voice";
@@ -43,7 +47,8 @@ impl VoiceSetup {
         Self {
             hearing_mb: fetch::megabytes(Part::Hearing.missing_bytes(paths, config)),
             voice_mb: fetch::megabytes(Part::Voice.missing_bytes(paths, config)),
-            piper_found: alwaysbot_audio::program_found(&config.voice.piper),
+            piper_found: piper_app::installed(paths, config),
+            piper_comes_along: piper_app::can_set_up(paths, config),
             piper_install: alwaysbot_audio::piper_install(),
             system_voice: (config.voice.system_voice
                 && config.voice.engine == alwaysbot_core::config::VoiceEngine::Auto)
@@ -66,10 +71,11 @@ pub fn wake_taught_as(paths: &Paths, config: &Config) -> Option<String> {
 }
 
 /// Why a download is not started: a Piper voice is no use without the
-/// `piper` program that speaks it, so it is offered only once that is
-/// installed.
-pub fn refusal(part: Part, config: &Config) -> Option<String> {
-    (part == Part::Voice && !alwaysbot_audio::program_found(&config.voice.piper)).then(|| {
+/// `piper` program that speaks it, so where the download cannot bring it
+/// along the voice is offered only once Piper is installed.
+pub fn refusal(part: Part, paths: &Paths, config: &Config) -> Option<String> {
+    let ready = piper_app::installed(paths, config) || piper_app::can_set_up(paths, config);
+    (part == Part::Voice && !ready).then(|| {
         format!(
             "Install Piper first, the program that speaks this voice: `{}`. Then open the \
              settings again.",
@@ -163,15 +169,18 @@ mod tests {
     #[test]
     fn a_piper_voice_is_offered_only_with_the_program_to_speak_it() {
         let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: dir.path().join("home"),
+        };
         let mut config = Config::default();
         config.voice.piper = dir.path().join("piper").display().to_string();
-        let refused = refusal(Part::Voice, &config).unwrap();
+        let refused = refusal(Part::Voice, &paths, &config).unwrap();
         assert!(refused.contains("pipx install piper-tts"), "{refused}");
-        assert_eq!(refusal(Part::Hearing, &config), None);
+        assert_eq!(refusal(Part::Hearing, &paths, &config), None);
         // Windows finds `piper.exe` for `piper`.
         let file = if cfg!(windows) { "piper.exe" } else { "piper" };
         std::fs::write(dir.path().join(file), b"").unwrap();
-        assert_eq!(refusal(Part::Voice, &config), None);
+        assert_eq!(refusal(Part::Voice, &paths, &config), None);
     }
 
     #[test]

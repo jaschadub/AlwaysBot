@@ -7,6 +7,10 @@
 
 "use strict";
 
+// Whether `text` is /stop (or /hush), which goes out while the bot is busy
+// instead of waiting for the reply to end.
+window.isStopCommand = (text) => /^\/(stop|hush)$/i.test(text.trim());
+
 window.attachSlashCommands = ({ input, form, list, invoke }) => {
   let commands = [];
   invoke("chat_commands")

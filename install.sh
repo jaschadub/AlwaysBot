@@ -29,6 +29,9 @@
 #      Any mismatch stops the script, and nothing is installed.
 #   4. Installs the file. This is the one step that needs administrator
 #      rights (sudo) for a package; the script says so before it asks.
+#      Then, for a package, it asks whether new versions should come with
+#      your system's updates. A yes adds AlwaysBot's package source and the
+#      key its packages are signed with; the default is no.
 #   5. Looks at the optional parts and lists what is found and missing:
 #        - gtk-layer-shell, which lets pet mode walk on Wayland desktops;
 #        - a speech recognition model, so the bot can hear you;
@@ -50,7 +53,8 @@
 #     ollama.com (Ollama), huggingface.co (the voice models) and Python's
 #     package index (Piper).
 #   - It never runs sudo without first printing what for.
-#   - It adds no package sources. The one change outside AlwaysBot's own
+#   - It adds no package source unless you say yes to that question (or
+#     pass --with-updates). The one other change outside AlwaysBot's own
 #     files is `pipx ensurepath`, if you install Piper, which puts
 #     ~/.local/bin on your PATH.
 #
@@ -72,6 +76,9 @@
 #       --yes             Do not ask about installing AlwaysBot itself.
 #                         Installs no optional parts; add --with-... for
 #                         those. For scripts and CI.
+#       --with-updates    Add AlwaysBot's package source, unasked, so new
+#                         versions come with your system's updates.
+#       --no-updates      Do not ask about it.
 #       --with-extras     Install every missing optional part, unasked.
 #       --with-ollama     Install Ollama and a model, unasked.
 #       --with-voice      Install the speech model and Piper, unasked.
@@ -110,6 +117,7 @@ set -euo pipefail
 REPO="jaschadub/AlwaysBot"
 API="https://api.github.com/repos/${REPO}"
 DOWNLOAD="https://github.com/${REPO}/releases/download"
+PACKAGES="https://docs.alwaysbot.org/packages"   # the package repositories
 OIDC_ISSUER="https://token.actions.githubusercontent.com"
 
 # The Piper voice the app itself downloads (Amy, US English), with the
@@ -135,6 +143,8 @@ WANT_LAYER_SHELL=1
 WITH_OLLAMA=0
 WITH_VOICE=0
 WITH_LAYER_SHELL=0
+WITH_UPDATES=0
+WANT_UPDATES=1
 REQUIRE_SIGNATURE=0
 RELEASE=""
 FORMAT=""
@@ -153,6 +163,8 @@ while [ $# -gt 0 ]; do
         --no-ollama) WANT_OLLAMA=0 ;;
         --no-voice | --no-piper) WANT_VOICE=0 ;;
         --no-layer-shell) WANT_LAYER_SHELL=0 ;;
+        --with-updates) WITH_UPDATES=1 ;;
+        --no-updates) WANT_UPDATES=0 ;;
         --with-extras) WITH_OLLAMA=1 WITH_VOICE=1 WITH_LAYER_SHELL=1 ;;
         --with-ollama) WITH_OLLAMA=1 ;;
         --with-voice) WITH_VOICE=1 ;;
@@ -577,6 +589,74 @@ case "$FORMAT" in
         ;;
 esac
 if [ "$DRY_RUN" = 1 ]; then ok "would install AlwaysBot ${VERSION}"; else ok "AlwaysBot ${VERSION} installed"; fi
+
+# --- New versions with the system's updates ---------------------------------
+#
+# AlwaysBot's package source (an apt, rpm or pacman repository) makes new
+# versions arrive with your system's own updates. Adding it means your
+# system trusts packages signed with AlwaysBot's key for this source, so the
+# script asks first, and --yes alone does not count as a yes. It offers final
+# releases once there are any; the install guide says how to get betas.
+
+# Is the source in your package manager's settings already?
+has_source() {
+    case "$FORMAT" in
+        deb) grep -rqs "^[^#]*${PACKAGES}/" /etc/apt/sources.list /etc/apt/sources.list.d ;;
+        rpm) grep -rqs "^[^#]*${PACKAGES}/" /etc/yum.repos.d /etc/zypp/repos.d ;;
+        arch) grep -qs "^[^#]*${PACKAGES}/" /etc/pacman.conf ;;
+    esac
+}
+
+add_source() {
+    local key="${WORK}/alwaysbot.asc" entry="${WORK}/source" dir fingerprint
+    if [ "$DRY_RUN" = 1 ]; then
+        info "[dry run] would add ${PACKAGES} and its key ${PACKAGES}/alwaysbot.asc"
+        return 0
+    fi
+    fetch "${PACKAGES}/alwaysbot.asc" "$key" || { warn "could not download the key; no source was added."; return 0; }
+    case "$FORMAT" in
+        deb)
+            fetch "${PACKAGES}/apt/alwaysbot.sources" "$entry" ||
+                { warn "could not download the source entry; no source was added."; return 0; }
+            as_root "create /etc/apt/keyrings" install -d -m 755 /etc/apt/keyrings
+            as_root "save the key packages are signed with" install -m 644 "$key" /etc/apt/keyrings/alwaysbot.asc
+            as_root "add the package source to apt" install -m 644 "$entry" /etc/apt/sources.list.d/alwaysbot.sources
+            ;;
+        rpm)
+            fetch "${PACKAGES}/rpm/alwaysbot.repo" "$entry" ||
+                { warn "could not download the source entry; no source was added."; return 0; }
+            dir=/etc/yum.repos.d
+            [ "$PKG" = zypper ] && dir=/etc/zypp/repos.d
+            as_root "trust the key packages are signed with" rpm --import "$key"
+            as_root "add the package source" install -m 644 "$entry" "${dir}/alwaysbot.repo"
+            ;;
+        arch)
+            fingerprint="$(gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')"
+            [ -n "$fingerprint" ] || { warn "could not read the key; no source was added."; return 0; }
+            as_root "add the key packages are signed with" pacman-key --add "$key"
+            as_root "trust that key" pacman-key --lsign-key "$fingerprint"
+            # $1 is expanded by the inner shell, not here.
+            # shellcheck disable=SC2016
+            as_root "add the package source to /etc/pacman.conf" sh -c \
+                'printf "\n[alwaysbot]\nServer = %s\n" "$1" >> /etc/pacman.conf' sh "${PACKAGES}/arch/stable"
+            ;;
+    esac
+    ok "new versions now come with your system's updates"
+}
+
+case "$FORMAT" in
+    deb | rpm | arch)
+        if has_source; then
+            ok "new versions come with your system's updates already"
+        elif [ "$WITH_UPDATES" = 1 ]; then
+            add_source
+        elif [ "$WANT_UPDATES" = 1 ] && [ "$ASSUME_YES" = 0 ] &&
+            curl -fsSIL --proto '=https' -o /dev/null "${PACKAGES}/alwaysbot.asc" 2>/dev/null &&
+            ask "Get new versions with your system's updates (adds AlwaysBot's package source)?"; then
+            add_source
+        fi
+        ;;
+esac
 
 # ---------------------------------------------------------------------------
 # 5. Optional parts

@@ -52,6 +52,13 @@
   const dndButton = document.getElementById("dnd");
   const grip = document.getElementById("grip");
 
+  // Blinks, twitches and breaths while it rests.
+  for (const [body, itsFace] of [[pet, face], [visitor, visitorFace]]) {
+    const unseen = () => body.hidden;
+    window.AlwaysBotCharacter.live(body, ["breath", "ear", "tail", "shiver"], unseen);
+    window.AlwaysBotCharacter.live(itsFace, ["blink", "breath"], unseen);
+  }
+
   const EXTRAS = { asleep: "z Z", surprised: "!", confused: "?" };
   // Enough lines to fill a chat made as tall as the screen.
   const KEEP_LINES = 100;
@@ -100,6 +107,9 @@
   let streaming = null;
   // The reply holds up an answer card.
   let carded = false;
+  // The user closed what was over the pet's head: the rest of this reply
+  // goes to the chat only.
+  let closed = false;
   // Until when the pet looks up at a notification (a timestamp).
   let noticedUntil = 0;
   let noticedTimer = null;
@@ -1270,7 +1280,9 @@
     panel.classList.toggle("bubble-only", !chatOpen);
     panel.hidden = vanished || !(chatOpen || speaking);
     // A card said out loud needs no words under it: they are in the chat.
-    panel.classList.toggle("card-voiced", carded && willSpeak(bot));
+    // One without words gets no empty bubble around it.
+    const wordless = say.textContent.trim() === "";
+    panel.classList.toggle("card-voiced", carded && (wordless || willSpeak(bot)));
     drawFace();
     placePanel();
   }
@@ -1290,7 +1302,26 @@
     carded = false;
     cardView.hidden = true;
     cardView.replaceChildren();
+    // A coding agent's question stays up until it is answered.
+    question.restore();
   }
+
+  const question = window.AlwaysBotQuestion.attach({
+    card: cardView,
+    input,
+    addLine,
+    call,
+    hold: () => {
+      cardView.hidden = false;
+      carded = true;
+      replyDone = false;
+      showBubble();
+    },
+    write: () => {
+      openChat();
+      input.focus();
+    },
+  });
 
   // Whether replies are said out loud now.
   function willSpeak(face) {
@@ -1373,7 +1404,24 @@
     return item;
   }
 
+  // Closes the box over the pet's head, at once and whatever is left to say.
+  function closeCard() {
+    clearTimeout(bubbleTimer);
+    speaking = false;
+    closed = true;
+    // This may bring back a coding agent's open question.
+    dropCard();
+    showPanel();
+  }
+
+  // A click closes a card, but not a question or something caught: those
+  // wait for an answer, and their buttons put them away.
+  function cardCloses() {
+    return !cardView.dataset.ask && choicesView.hidden;
+  }
+
   function showBubble() {
+    closed = false;
     if (!speaking || replyDone) {
       // A new reply, perhaps while the last one still lingers.
       replyDone = false;
@@ -1415,11 +1463,14 @@
   say.addEventListener("scroll", markSay);
   new ResizeObserver(markSay).observe(say);
   say.title = "Open the chat to read the whole answer";
-  cardView.title = "Open the chat";
+  cardView.addEventListener("pointerenter", () => {
+    cardView.title = cardCloses() ? "Close" : "Open the chat";
+  });
   cardView.addEventListener("click", (event) => {
-    // A press on an answer that slipped off its button does not open it.
+    // A press on an answer that slipped off its button does nothing.
     if (event.target.closest?.(".answers")) return;
-    openChat();
+    if (cardCloses()) closeCard();
+    else openChat();
   });
   say.addEventListener("click", () => {
     // Selecting text is not a click to open.
@@ -1431,6 +1482,7 @@
     switch (event.kind) {
       case "you":
         streaming = null;
+        closed = false;
         dropCard();
         say.textContent = "";
         sayView.jump();
@@ -1451,11 +1503,17 @@
         );
         window.AlwaysBotMarkdown.render(say, text, openNote);
         logView.update();
-        showBubble();
+        if (!closed) showBubble();
         sayView.update();
         markSay();
         break;
       }
+      case "said":
+        // Only said: the card that comes next has the same words.
+        streaming = null;
+        say.textContent = "";
+        markSay();
+        break;
       case "note":
         streaming = null;
         addLine("note", noteText(event.text));
@@ -1525,7 +1583,14 @@
         replyDone = false;
         showBubble();
         break;
+      case "question":
+        // A coding agent asks something: held up like a tool's question.
+        streaming = null;
+        say.textContent = "";
+        question.show(event);
+        break;
       case "asked":
+        if (question.asked(event.id)) replyDone = true;
         questions.get(event.id)?.querySelector(".answers")?.remove();
         questions.delete(event.id);
         if (cardView.dataset.ask === event.id) dropCard();
@@ -1538,6 +1603,7 @@
         say.textContent = "";
         log.replaceChildren();
         questions.clear();
+        question.again();
         break;
       case "answered":
         // Who answered and where it runs, under the reply.
@@ -1555,6 +1621,7 @@
       case "done":
         streaming = null;
         replyDone = true;
+        closed = false;
         fadeBubble();
         break;
       case "timers":
@@ -1610,19 +1677,26 @@
       // Headphones while the microphone is off, a sleep mask during
       // do-not-disturb (character.js placeGear).
       const gear = gearClasses(bot);
-      const wantedPet =
-        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${touched}${parked}${gear} ${packClasses}`.trim();
-      if (pet.className !== wantedPet) pet.className = wantedPet;
+      // Shivering while the room it was given to mind is cold.
+      const cold = bot?.cold ? " shivering" : "";
       // The pack's look for listening, speaking or working, if it has one.
       // Not in its sleep, where nothing is going on.
       const state = view.act === "sleep" ? null : window.AlwaysBotCharacter.stateFor(bot?.mood, bot?.talking);
+      // Swaying to music or watching a film (Rust says when), unless it is
+      // busy with the user.
+      const media = state ? null : view.media;
+      const enjoys = media ? ` enjoys-${media}${view.media_moves ? " munching" : ""}` : "";
+      const wantedPet =
+        `act-${view.act} ${view.facing} mood-${mood}${trick}${holding}${strain}${noticed}${cold}${touched}${parked}${gear}${enjoys} ${packClasses}`.trim();
+      if (pet.className !== wantedPet) pet.className = wantedPet;
       if (spec) window.AlwaysBotCharacter.showState(pet, face, spec, state);
+      if (spec) window.AlwaysBotCharacter.enjoy(pet, spec, media, view.media_moves, view.facing === "left");
       // A pack's sleep scene (props.toml): into its locker or tent as it
       // falls asleep, back out as it wakes. Roaming keeps it still while
       // it comes out.
       if (spec) window.AlwaysBotCharacter.sleepScene(pet, spec, view.act === "sleep", view.facing === "left");
     }
-    extra.textContent = EXTRAS[mood] ?? "";
+    extra.textContent = EXTRAS[mood] ?? (bot?.cold ? "❄" : "");
   }
 
   // Starts or stops the character's own move as Rust says.
@@ -2002,6 +2076,16 @@
     // While a question waits, what is typed is the answer.
     const answering = questions.size > 0 && input.value.trim() !== "";
     const text = input.value.trim();
+    if (busy && window.isStopCommand(text)) {
+      input.value = "";
+      call("send", { text });
+      return;
+    }
+    // Typed after "Type an answer" on a coding agent's question.
+    if (text && question.take(text)) {
+      input.value = "";
+      return;
+    }
     if (busy && !answering) {
       // Enter with a message typed keeps it for when the reply is in; the
       // Stop button, Esc and Enter in an empty box stop the reply.
@@ -2047,6 +2131,7 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    if (question.stopReplying()) return;
     if (busy || stoppable) call("cancel");
     else closeChat();
   });
@@ -2098,6 +2183,13 @@
   listen("face", (event) => showFace(event.payload));
   listen("chat", (event) => showChat(event.payload));
   listen("open-chat", openChat);
+
+  // Things this desktop does not let the app do, said once in the chat.
+  invoke("startup_notes")
+    .then((notes) => {
+      for (const note of notes) addLine("note", noteText(note));
+    })
+    .catch((error) => console.error("startup_notes", error));
 
   invoke("pet_chat_height_saved")
     .then((height) => {

@@ -59,9 +59,16 @@ pub struct Config {
     pub pet: crate::placement::PetConfig,
     /// Looking things up on the web (`alwaysbot search`).
     pub search: crate::web::SearchConfig,
+    /// Proton Drive (`alwaysbot drive`). Left out of the file while default.
+    #[serde(skip_serializing_if = "crate::drive::DriveConfig::is_default")]
+    pub drive: crate::drive::DriveConfig,
     /// The morning brief (`brief.rs`). Left out of the file while default.
     #[serde(skip_serializing_if = "crate::brief::BriefConfig::is_default")]
     pub brief: crate::brief::BriefConfig,
+    /// Coding agents calling AlwaysBot (`agent_calls.rs`). Left out of the
+    /// file while default.
+    #[serde(skip_serializing_if = "crate::agent_calls::AgentCallsConfig::is_default")]
+    pub agent_calls: crate::agent_calls::AgentCallsConfig,
 }
 
 /// Who the bot is.
@@ -1135,6 +1142,12 @@ pub struct VoiceConfig {
     /// request, instead of waiting the full `silence_seconds`. Faster, but
     /// a pause between two sentences can end the request early.
     pub quick_finish: bool,
+    /// Load the model when the bot starts listening and begin an answer at
+    /// each short pause, used only when nothing more is said. Only with a
+    /// plain model on this computer or the user's own server. Left out of
+    /// the file while on.
+    #[serde(skip_serializing_if = "is_on")]
+    pub start_early: bool,
     /// Longest single request.
     #[serde(serialize_with = "tidy")]
     pub max_listen_seconds: f32,
@@ -1175,9 +1188,10 @@ pub struct VoiceConfig {
     /// out loud. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub quiet_during_video: bool,
-    /// While music or a video plays, the wake word has to be a surer match
-    /// (`wake_threshold` plus 0.15), so lyrics and dialogue do not wake the
-    /// bot. Left out of the file while on.
+    /// While the microphone picks up music or a video that plays, the wake
+    /// word has to be a surer match (`wake_threshold` plus 0.05), so lyrics
+    /// and dialogue do not wake the bot. With headphones on nothing
+    /// changes. Left out of the file while on.
     #[serde(skip_serializing_if = "is_on")]
     pub stricter_wake_during_media: bool,
     /// When the wake word is heard, speech recognition listens to it again
@@ -1213,8 +1227,11 @@ pub struct VoiceConfig {
     pub share_now_playing: bool,
 }
 
-/// How much surer the wake word must be while music or a video plays.
-pub const MEDIA_WAKE_RAISE: f32 = 0.15;
+/// How much surer the wake word must be while music or a video is heard. The
+/// calibrated threshold sits only about 0.13 under what the user's own voice
+/// scores, so a raise of 0.15 left the bot deaf (1 of 42 calls heard in a
+/// quiet room, against 40 with 0.05; neither woke it to songs or talk).
+pub const MEDIA_WAKE_RAISE: f32 = 0.05;
 
 impl VoiceConfig {
     /// The wake word's bar while music or a video plays, when it is to be
@@ -1252,6 +1269,7 @@ impl Default for VoiceConfig {
             speech_level: 0.02,
             silence_seconds: 0.8,
             quick_finish: false,
+            start_early: true,
             max_listen_seconds: 12.0,
             wait_seconds: 5.0,
             follow_up_seconds: 8.0,
@@ -1957,7 +1975,7 @@ mod tests {
         ] {
             assert!(!text.contains(key), "{key}");
         }
-        assert_eq!(config.voice.media_wake_bar(), Some(0.65));
+        assert_eq!(config.voice.media_wake_bar(), Some(0.55));
 
         let mut config = config;
         config.bot.pet_music = false;
@@ -1969,7 +1987,7 @@ mod tests {
         assert_eq!(back.voice.media_wake_bar(), None);
 
         let mut picky = VoiceConfig {
-            wake_threshold: 0.9,
+            wake_threshold: 0.93,
             ..VoiceConfig::default()
         };
         assert_eq!(picky.media_wake_bar(), Some(0.95));

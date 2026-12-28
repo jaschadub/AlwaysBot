@@ -8,6 +8,7 @@
 //! as a [`Scene`], call [`Pet::step`] [`STEPS_PER_SECOND`] times a second and
 //! draw the [`PetView`] it returns.
 
+use crate::media_looks;
 use crate::mood::Mood;
 use crate::moves::Repertoire;
 use crate::strain::Strain;
@@ -15,7 +16,7 @@ use crate::touch::Side;
 
 mod big;
 
-use big::{Balloon, Big, Cannon, Copter, Flag, Hop, Leftover, Shower, Visit, Zip};
+use big::{Balloon, Big, Cannon, Copter, Flag, Hop, Leftover, Shower, Since, Visit, Zip};
 pub use big::{Guest, PropView, VisitorView};
 
 /// The space the pet takes up, in the screen's logical pixels. Each
@@ -230,6 +231,12 @@ const PHEW_STEPS: u32 = STEPS_PER_SECOND * 2;
 /// the wipe.
 const DEMO_HOT_STEPS: u32 = STEPS_PER_SECOND * 6;
 const DEMO_STEPS: u32 = DEMO_HOT_STEPS + STEPS_PER_SECOND * 5;
+/// While music plays, how often (in percent) it sways along when it picks
+/// what to do next, instead of its usual.
+const SWAY_ODDS: u32 = 45;
+/// A watching pet reaches for the popcorn this long, once in this long.
+const MUNCH_SECONDS: u32 = 5;
+const MUNCH_EVERY_SECONDS: u32 = 16;
 /// While the load stays up it sweats in bouts, this many seconds each,
 const SWEAT_BOUT_SECONDS: (u32, u32) = (15, 25);
 /// with a pause of this many seconds between, when it carries on as usual,
@@ -760,6 +767,13 @@ pub struct PetView {
     /// Put away by a touch command: "left" or "right" when hiding at that
     /// side, "corner" when curled up in a corner.
     pub parked: Option<&'static str>,
+    /// What it enjoys right now (see [`crate::media_looks`]): "video" while
+    /// it sits and watches, "music" while it sways along between dances.
+    pub media: Option<&'static str>,
+    /// Whether it plays that look's loop now. A watching pet reaches for
+    /// the popcorn now and then and sits still in between, so the page
+    /// does not draw all through a film.
+    pub media_moves: bool,
     /// The pet's size, from its character pack.
     #[serde(skip)]
     pub size: Size,
@@ -849,6 +863,8 @@ pub struct Pet {
     desk_free: bool,
     /// Steps until it may dance to the music again.
     groove_rest: u32,
+    /// How much longer it sways along to the music where it is.
+    sway: u32,
     /// The trick under way is a dance to the music, which stops with it.
     grooving: bool,
     /// Shaken while carried: dizzy once it is down.
@@ -875,6 +891,8 @@ pub struct Pet {
     desk_playing: bool,
     /// A big stunt the user asked for; it starts at the next chance.
     wanted: Option<Big>,
+    /// How long ago each big stunt was, so none comes back too soon.
+    since: Since,
     /// The big stunt under way was asked for: it goes on while the user
     /// talks with the pet.
     asked: bool,
@@ -948,6 +966,7 @@ impl Pet {
             video: false,
             desk_free: true,
             groove_rest: 0,
+            sway: 0,
             grooving: false,
             dizzy: false,
             strain: Strain::Calm,
@@ -960,6 +979,7 @@ impl Pet {
             desk_idle: None,
             desk_playing: false,
             wanted: None,
+            since: Since::never(),
             asked: false,
             asking: false,
             approach: None,
@@ -1174,9 +1194,9 @@ impl Pet {
     }
 
     /// Whether it sleeps while the bot does: always in do not disturb,
-    /// otherwise during a nap.
+    /// otherwise during a nap, but not while it watches a video.
     fn napping(&self) -> bool {
-        self.quiet || !matches!(self.doze, Doze::Up(_))
+        self.quiet || !(self.video || matches!(self.doze, Doze::Up(_)))
     }
 
     /// What keeps it from doing tricks by itself right now, in a few words
@@ -1268,6 +1288,14 @@ impl Pet {
                 self.act = Act::Stand;
                 self.left = STEPS_PER_SECOND;
             }
+        }
+        if !music || video {
+            self.sway = 0;
+        }
+        if video && !self.video && self.act == Act::Sleep && !self.quiet {
+            // Up for the film.
+            self.act = Act::Stand;
+            self.left = STEPS_PER_SECOND;
         }
         self.music = music;
         self.video = video;
@@ -1434,6 +1462,7 @@ impl Pet {
                 matches!(self.act, Act::Parachute) || self.act.thrown() || self.act.big()
             }))
             .or(self.big_stage());
+        let media = self.enjoying();
         PetView {
             x: self.x.round() as i32,
             y: self.y.round() as i32,
@@ -1506,6 +1535,8 @@ impl Pet {
             visitor: self.visitor_view(),
             touch: self.touch.map(|(name, _)| name),
             parked: self.parked.map(Parked::name),
+            media,
+            media_moves: media.is_some_and(|look| look == media_looks::MUSIC || self.munching()),
             size: self.size,
             aloft: stage.is_some()
                 || matches!(self.act, Act::Fall | Act::Parachute)
@@ -1718,6 +1749,8 @@ impl Pet {
         self.riding = self.riding.saturating_sub(1);
         self.mood_rest = self.mood_rest.saturating_sub(1);
         self.groove_rest = self.groove_rest.saturating_sub(1);
+        self.sway = self.sway.saturating_sub(1);
+        self.since.tick();
         // Dazed from the time it hits the side until a moment after it is
         // down again.
         if self.act.grounded() {
@@ -2196,6 +2229,7 @@ impl Pet {
         self.trick = None;
         self.act = Act::Shoot;
         self.left = SHOOT_STEPS;
+        self.since.started(None);
         true
     }
 
@@ -2354,6 +2388,17 @@ impl Pet {
             return;
         }
         let strain = self.felt_strain();
+        if self.music && strain == Strain::Calm && self.chance(SWAY_ODDS) {
+            // Sways along where it is until the next dance.
+            self.act = if self.chance(50) {
+                Act::Sit
+            } else {
+                Act::Stand
+            };
+            self.left = self.between(5, 9) * STEPS_PER_SECOND;
+            self.sway = self.left;
+            return;
+        }
         if strain == Strain::Extreme {
             // Too hot to do anything but sit and pant.
             self.act = Act::Sit;
@@ -2365,10 +2410,13 @@ impl Pet {
         let calm = strain == Strain::Calm && !self.under_load();
         // Big stunts, visits and laps are kept for a desktop nobody uses.
         let show = calm && self.desk_free;
+        // And they rest a while after each one.
+        let rested = self.since.rested(lively);
         // Now and then, when nothing else is going on, a big stunt: the
         // rope swing or one of the others, whichever fits where it is.
         let stunt = lively.pick(big::STUNT_ODDS);
         if show
+            && rested
             && self.extras.stunts
             && stunt > 0
             && self.chance(stunt)
@@ -2378,7 +2426,11 @@ impl Pet {
         }
         // Very rarely, a visitor.
         let visit = lively.pick(big::VISIT_ODDS);
-        let can_visit = show && self.extras.visitors && !self.guests.is_empty();
+        let can_visit = show
+            && rested
+            && self.since.fresh(Some(Big::Visit), lively)
+            && self.extras.visitors
+            && !self.guests.is_empty();
         if can_visit && self.between(0, 999) < visit && self.start_visit(scene, false) {
             return;
         }
@@ -2502,21 +2554,43 @@ impl Pet {
     }
 
     /// Settles down while a video plays: mostly sits, now and then stands
-    /// or takes a few steps; no stunts, laps or tricks.
+    /// or takes a few steps; no stunts, laps or tricks. A restless
+    /// character sits less and wanders farther.
     fn watch(&mut self) {
+        let restless = self.repertoire.restless;
+        let (sit, stand) = if restless { (35, 50) } else { (65, 85) };
         let roll = self.between(0, 99);
-        let (act, seconds) = if roll < 65 {
+        let (act, seconds) = if roll < sit {
             (Act::Sit, self.between(10, 30))
-        } else if roll < 85 {
+        } else if roll < stand {
             (Act::Stand, self.between(2, 5))
         } else {
             if self.chance(50) {
                 self.facing = -self.facing;
             }
-            (Act::Walk, self.between(1, 3))
+            let (low, high) = if restless { (3, 8) } else { (1, 3) };
+            (Act::Walk, self.between(low, high))
         };
         self.act = act;
         self.left = seconds * STEPS_PER_SECOND;
+    }
+
+    /// Which of its music and film looks shows, if one does.
+    fn enjoying(&self) -> Option<&'static str> {
+        if self.parked.is_some() || self.demo > 0 {
+            None
+        } else if self.video {
+            (self.act == Act::Sit).then_some(media_looks::VIDEO)
+        } else {
+            (self.sway > 0 && matches!(self.act, Act::Sit | Act::Stand))
+                .then_some(media_looks::MUSIC)
+        }
+    }
+
+    /// Whether a watching pet is at its popcorn rather than still: a few
+    /// seconds out of every quarter of a minute.
+    fn munching(&self) -> bool {
+        self.left % (MUNCH_EVERY_SECONDS * STEPS_PER_SECOND) < MUNCH_SECONDS * STEPS_PER_SECOND
     }
 
     fn next_random(&mut self) -> u64 {
@@ -3355,6 +3429,56 @@ mod tests {
     }
 
     #[test]
+    fn it_sways_between_dances_and_munches_now_and_then_at_a_film() {
+        let scene = screen(vec![]);
+        let steps = 10 * 60 * STEPS_PER_SECOND;
+        let mut pet = Pet::new(&scene, 8);
+        run(&mut pet, &scene, Mind::Free, 3 * STEPS_PER_SECOND);
+        assert_eq!(pet.view().media, None);
+        pet.set_media(true, false);
+        let mut swayed = 0;
+        for _ in 0..steps {
+            let view = pet.step(&scene, Mind::Free);
+            if view.media.is_some() {
+                assert_eq!((view.media, view.media_moves), (Some("music"), true));
+                assert!(matches!(view.act, "sit" | "stand"), "{}", view.act);
+                assert_eq!(view.trick, None);
+                swayed += 1;
+            }
+        }
+        assert!((steps / 10..steps * 2 / 3).contains(&swayed), "{swayed}");
+        pet.set_media(false, false);
+        assert_eq!(pet.view().media, None);
+
+        // A film keeps it up, though nobody talks to the bot, and it moves
+        // only a part of the time.
+        pet.set_media(false, true);
+        let (mut watched, mut munched) = (0, 0);
+        for _ in 0..steps {
+            let view = pet.step(&scene, Mind::Sleepy);
+            assert_ne!(view.act, "sleep");
+            watched += u32::from(view.media == Some("video"));
+            munched += u32::from(view.media_moves);
+        }
+        assert!(watched * 2 > steps, "{watched}");
+        assert!(munched * 2 < watched && munched * 6 > watched, "{munched}");
+    }
+
+    #[test]
+    fn a_restless_character_wanders_off_during_a_film() {
+        let scene = screen(vec![]);
+        let sat = |restless: bool| {
+            let mut pet = Pet::new(&scene, 8);
+            pet.repertoire.restless = restless;
+            pet.set_media(false, true);
+            (0..20 * 60 * STEPS_PER_SECOND)
+                .filter(|_| pet.step(&scene, Mind::Free).act == "sit")
+                .count()
+        };
+        assert!(sat(true) * 5 < sat(false) * 4);
+    }
+
+    #[test]
     fn it_dances_to_the_end_and_not_in_the_air() {
         let scene = screen(vec![]);
         let mut pet = Pet::new(&scene, 3);
@@ -3657,6 +3781,7 @@ mod tests {
     fn kicker() -> Repertoire {
         use crate::moves::{Signature, Traits};
         Repertoire {
+            restless: false,
             moves: vec![Signature {
                 name: "kick".into(),
                 seconds: 1.0,
@@ -3677,6 +3802,7 @@ mod tests {
     fn locker_owner() -> Repertoire {
         use crate::moves::{Signature, Traits};
         Repertoire {
+            restless: false,
             moves: vec![Signature {
                 name: "hide-and-seek".into(),
                 seconds: 2.0,
@@ -3692,8 +3818,8 @@ mod tests {
     #[test]
     fn scenes_with_props_wait_for_a_free_desktop() {
         let scene = screen(vec![]);
-        let played = |away: bool| {
-            let mut pet = Pet::new(&scene, 11);
+        let played = |seed: u64, away: bool| {
+            let mut pet = Pet::new(&scene, seed);
             pet.set_repertoire(locker_owner());
             pet.set_liveliness(Liveliness::new(Liveliness::LIVELIEST));
             pet.set_desktop(Some(away), false);
@@ -3705,8 +3831,18 @@ mod tests {
             }
             seen
         };
-        assert_eq!(played(false), 0, "not while the user is at the computer");
-        assert!(played(true) > 0, "now and then while they are away");
+        let mut away = Vec::new();
+        for seed in 11..=16 {
+            assert_eq!(
+                played(seed, false),
+                0,
+                "not while the user is at the computer"
+            );
+            away.push(played(seed, true));
+        }
+        // Chance may leave it out of one stretch, not of most of them.
+        let some = away.iter().filter(|seen| **seen > 0).count();
+        assert!(some >= 4, "now and then while they are away: {away:?}");
         // Asked for, it plays whatever the desktop is doing.
         let mut pet = Pet::new(&scene, 11);
         pet.set_repertoire(locker_owner());

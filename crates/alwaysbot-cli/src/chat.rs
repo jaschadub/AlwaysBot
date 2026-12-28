@@ -2,10 +2,10 @@
 //! with the keyboard as microphone and the screen as speaker.
 
 use std::io::Write;
-use std::path::Path;
 
 use alwaysbot_brain::converse::{summarise_session, take_turn};
 use alwaysbot_brain::{Brain, Gatekeeper};
+use alwaysbot_core::commands::{self, Command};
 use alwaysbot_core::reply::ReplyEvent;
 use alwaysbot_core::{Config, Memory};
 use anyhow::Result;
@@ -15,7 +15,9 @@ use uuid::Uuid;
 
 use crate::ask::{self, Asker};
 use crate::paths::Paths;
+use crate::remind::{Desk, Place};
 use crate::term::clean;
+use crate::typed::{Keyboard, Lines, Piped};
 
 /// Who answers tool calls that ask first while a reply is on its way.
 pub struct Asking<'a, S> {
@@ -144,6 +146,14 @@ impl<'a> Printer<'a> {
         let _ = out.flush();
     }
 
+    /// Prints a reply made here rather than by the brain.
+    fn whole(&mut self, out: &mut impl Write, events: &[ReplyEvent]) {
+        for event in events {
+            self.stream(out, event);
+        }
+        self.finish(out, events);
+    }
+
     /// Ends the reply's last line, then prints what came with the reply.
     fn finish(&mut self, out: &mut impl Write, events: &[ReplyEvent]) {
         let name = self.name;
@@ -158,12 +168,6 @@ impl<'a> Printer<'a> {
                 ReplyEvent::Note(text) => writeln!(out, "  ({})", clean(text)),
                 ReplyEvent::Trick(trick) => writeln!(out, "  *{name} does a {trick}*"),
                 ReplyEvent::Card(card) => writeln!(out, "  [{}]", clean(&card.line())),
-                ReplyEvent::Remind { when, what } => writeln!(
-                    out,
-                    "  (reminders ring only in the desktop app; not set: {} {})",
-                    clean(when),
-                    clean(what)
-                ),
                 // Only a move the character has is claimed; the pet ignores
                 // any other.
                 ReplyEvent::Move(what) if self.moves.contains(what) => {
@@ -173,6 +177,8 @@ impl<'a> Printer<'a> {
                 | ReplyEvent::Mood(_)
                 | ReplyEvent::Sentence(_)
                 | ReplyEvent::Shown(_)
+                // Set, and put in words, before it gets here (`say`).
+                | ReplyEvent::Remind { .. }
                 | ReplyEvent::Sheet(_)
                 | ReplyEvent::SheetText(_) => Ok(()),
             };
@@ -188,15 +194,25 @@ async fn say(
     config: &Config,
     session: &str,
     text: &str,
-    asking: &mut Asking<'_, impl Stream<Item = String> + Unpin>,
+    asking: &mut Asking<'_, impl Lines>,
+    desk: &mut Desk,
 ) -> Result<()> {
     let name = &config.bot.name;
     let meant = crate::chores::meant(text);
     let words = meant.as_deref().unwrap_or(text);
-    if let Some(line) = crate::watch::answer_here(words)
-        .or_else(|| crate::remind::answer_here(words))
-        .or_else(|| crate::chores::answer_here(words, memory))
-    {
+    // Watches come first: "remind me before my meetings" is one.
+    let watched = crate::watch::answer_here(words);
+    if watched.is_none() {
+        if let Some(events) = desk.answer(words) {
+            Printer::new(name, &config.bot.moves).whole(&mut std::io::stdout().lock(), &events);
+            return Ok(());
+        }
+    }
+    if let Some(line) = watched.or_else(|| crate::chores::answer_here(words, memory)) {
+        println!("{name}: {line}");
+        return Ok(());
+    }
+    if let Some(line) = crate::home::answer_here(words, name).await {
         println!("{name}: {line}");
         return Ok(());
     }
@@ -218,9 +234,25 @@ async fn say(
         },
     )
     .await?;
+    let events: Vec<ReplyEvent> = outcome
+        .events
+        .into_iter()
+        .flat_map(|event| match event {
+            ReplyEvent::Remind { .. } => desk
+                .brain_asked(event)
+                .into_iter()
+                .map(|event| match event {
+                    // Why it was not set comes after the reply, as a note.
+                    ReplyEvent::Sentence(text) => ReplyEvent::Note(text),
+                    other => other,
+                })
+                .collect(),
+            other => vec![other],
+        })
+        .collect();
     printer
         .borrow_mut()
-        .finish(&mut std::io::stdout().lock(), &outcome.events);
+        .finish(&mut std::io::stdout().lock(), &events);
     if let Some(origin) = outcome.origin.filter(|o| o.worth_saying()) {
         println!("  (answered by {})", origin.label());
     }
@@ -248,75 +280,84 @@ pub async fn once(
     let mut asking = Asking {
         gate: gate.as_deref(),
         asker: Asker::new(ask::Rules::new(paths, config)),
-        answers,
+        answers: Piped(answers),
     };
-    say(brain, memory, config, &session, text, &mut asking).await
+    let mut desk = Desk::new(paths, Place::Once);
+    say(
+        brain,
+        memory,
+        config,
+        &session,
+        text,
+        &mut asking,
+        &mut desk,
+    )
+    .await
 }
 
 /// An interactive chat until the user types `/quit` or closes the input.
-/// `config_file` is read before each message, so note folders connected
-/// meanwhile are used.
-pub async fn interactive(
+/// The configuration is read again before each message, so note folders
+/// connected meanwhile are used.
+pub async fn interactive(paths: &Paths, memory: &Memory, config: Config) -> Result<()> {
+    use std::io::IsTerminal;
+    if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        chat(paths, memory, config, Keyboard::new()).await
+    } else {
+        chat(paths, memory, config, Piped(stdin_lines())).await
+    }
+}
+
+/// Why a stretch of the chat ended.
+enum Next {
+    Quit,
+    /// `/brain`, `/name` or `/character` changed the settings: go on with
+    /// them.
+    StartOver,
+}
+
+async fn chat(
     paths: &Paths,
-    brain: &dyn Brain,
     memory: &Memory,
-    config: &Config,
-    config_file: &Path,
+    mut config: Config,
+    mut typed: impl Lines,
 ) -> Result<()> {
     let session = Uuid::new_v4().to_string();
-    let name = &config.bot.name;
+    let mut exchanges = 0;
+    let mut desk = Desk::new(paths, Place::Chat);
+    let mut brain = alwaysbot_brain::build(&config.brain);
     println!(
-        "Chatting with {name} through the {} brain, which runs {}. Type /quit to leave.",
+        "Chatting with {} through the {} brain, which runs {}. Type /quit to leave.",
+        config.bot.name,
         brain.name(),
         brain.reach().place()
     );
-
-    let gate = alwaysbot_brain::gatekeeper(&config.brain);
-    let mut asking = Asking {
-        gate: gate.as_deref(),
-        asker: Asker::new(ask::Rules::new(paths, config)),
-        answers: stdin_lines(),
-    };
-    let mut exchanges = 0;
-    loop {
-        print!("you: ");
-        std::io::stdout().flush()?;
-        let Some(line) = asking.answers.next().await else {
-            println!();
-            break;
-        };
-        let text = line.trim();
-        if text.is_empty() {
-            continue;
-        }
-        if matches!(text, "/quit" | "/exit" | "/q") {
-            break;
-        }
-        if alwaysbot_core::commands::parse(text) == Some(alwaysbot_core::commands::Command::Known) {
-            // The terminal shows the list itself, as `memory show` does.
-            match known_list(paths, memory, config) {
-                Ok(list) => print!("{}", clean(&list)),
-                Err(e) => eprintln!("could not read what is remembered: {e}"),
-            }
-            continue;
-        }
-        let current = config.with_live_changes(config_file);
-        let brain = alwaysbot_brain::for_turn(brain, &config.brain, &current.brain);
-        match say(brain.get(), memory, &current, &session, text, &mut asking).await {
-            Ok(()) => exchanges += 1,
-            // One failed reply should not end the chat.
-            Err(e) => eprintln!("{name} could not answer: {e}"),
-        }
+    while let Next::StartOver = stretch(
+        paths,
+        brain.as_ref(),
+        memory,
+        &config,
+        &session,
+        &mut exchanges,
+        &mut typed,
+        &mut desk,
+    )
+    .await?
+    {
+        config = crate::started_over(paths, &config);
+        brain = alwaysbot_brain::build(&config.brain);
     }
 
-    let current = config.with_live_changes(config_file);
+    if let Some(note) = desk.left_waiting() {
+        println!("{note}");
+    }
+    let current = config.with_live_changes(&paths.config());
     if exchanges > 0 {
         // A slow local model can take a while; say why the chat has not
         // ended yet, and let Ctrl+C skip it.
         println!("Saving a short summary of this chat… (Ctrl+C skips it)");
     }
     tokio::select! {
-        summary = summarise_session(brain, memory, &current, &session, exchanges) => {
+        summary = summarise_session(brain.as_ref(), memory, &current, &session, exchanges) => {
             if let Err(e) = summary {
                 eprintln!("The session summary could not be saved: {e}");
             }
@@ -324,6 +365,116 @@ pub async fn interactive(
         _ = tokio::signal::ctrl_c() => println!("Skipped the summary."),
     }
     Ok(())
+}
+
+/// The terminal's bell.
+const BELL: char = '\u{7}';
+
+/// Waits until reminders ring here.
+async fn due(desk: &mut Desk) -> Vec<Vec<ReplyEvent>> {
+    let mut seconds = tokio::time::interval(std::time::Duration::from_secs(1));
+    loop {
+        seconds.tick().await;
+        let rung = desk.ring();
+        if !rung.is_empty() {
+            return rung;
+        }
+    }
+}
+
+/// Chats with one brain and name until the user leaves or changes them.
+#[allow(clippy::too_many_arguments)]
+async fn stretch(
+    paths: &Paths,
+    brain: &dyn Brain,
+    memory: &Memory,
+    config: &Config,
+    session: &str,
+    exchanges: &mut usize,
+    typed: &mut impl Lines,
+    desk: &mut Desk,
+) -> Result<Next> {
+    let name = &config.bot.name;
+    let gate = alwaysbot_brain::gatekeeper(&config.brain);
+    let mut asking = Asking {
+        gate: gate.as_deref(),
+        asker: Asker::new(ask::Rules::new(paths, config)),
+        answers: typed,
+    };
+    loop {
+        let line = loop {
+            // The line being typed is kept while a reminder is printed.
+            let rung = tokio::select! {
+                line = asking.answers.next_line("you: ") => break line,
+                rung = due(desk) => rung,
+            };
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out);
+            if alwaysbot_core::dnd::reason_now(&paths.dnd(), &config.dnd.quiet_hours).is_none() {
+                let _ = write!(out, "{BELL}");
+            }
+            for events in &rung {
+                Printer::new(name, &config.bot.moves).whole(&mut out, events);
+            }
+        };
+        let Some(line) = line else {
+            println!();
+            return Ok(Next::Quit);
+        };
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        let command = commands::parse(text);
+        if command == Some(Command::Quit) || text == "/q" {
+            return Ok(Next::Quit);
+        }
+        if command == Some(Command::Known) {
+            // The terminal shows the list itself, as `memory show` does.
+            match known_list(paths, memory, config) {
+                Ok(list) => print!("{}", clean(&list)),
+                Err(e) => eprintln!("could not read what is remembered: {e}"),
+            }
+            continue;
+        }
+        let change = match command.as_ref() {
+            Some(command) => alwaysbot_brain::switching::change(paths, command).await,
+            None => None,
+        };
+        if let Some(change) = change {
+            let mut printer = Printer::new(name, &config.bot.moves);
+            let mut out = std::io::stdout().lock();
+            for event in &change.events {
+                printer.stream(&mut out, event);
+            }
+            printer.finish(&mut out, &change.events);
+            if change.changed {
+                return Ok(Next::StartOver);
+            }
+            continue;
+        }
+        let current = config.with_live_changes(&paths.config());
+        let brain = alwaysbot_brain::for_turn(brain, &config.brain, &current.brain);
+        match say(
+            brain.get(),
+            memory,
+            &current,
+            session,
+            text,
+            &mut asking,
+            desk,
+        )
+        .await
+        {
+            Ok(()) => *exchanges += 1,
+            // One failed reply should not end the chat.
+            Err(e) => eprintln!("{name} could not answer: {e}"),
+        }
+        if matches!(command, Some(Command::Character(Some(_)))) {
+            // Another character has other moves.
+            return Ok(Next::StartOver);
+        }
+    }
 }
 
 /// Whether a sentence of a reply is an item of a Markdown list.

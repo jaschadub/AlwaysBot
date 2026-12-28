@@ -298,7 +298,7 @@ impl Transcriber for WhisperTranscriber {
             }
         }
         let text = clean(&text);
-        self.sureness = (count > 0).then(|| sum / count as f32);
+        self.sureness = (count > 0).then_some(sum / count as f32);
         Ok(text)
     }
 

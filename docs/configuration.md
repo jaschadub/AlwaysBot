@@ -165,6 +165,16 @@ only = []               # when set, only these programs
 keep_minutes = 30       # kept in memory only, this long
 ```
 
+## Calls from coding agents
+
+```toml
+[agent_calls]
+enabled = false         # let coding agents show cards, say lines and ask you things
+```
+
+`alwaysbot mcp calls on` and the settings window, under Privacy, set it.
+See [Calls from coding agents](agent-calls.md).
+
 ## Updates
 
 ```toml

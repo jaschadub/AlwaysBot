@@ -105,7 +105,7 @@ pub fn heard(paths: &Paths, tool: Which) {
     let mut bytes = Vec::new();
     let _ = std::io::stdin().read_to_end(&mut bytes);
     let event: Value = serde_json::from_slice(&bytes).unwrap_or_default();
-    if std::env::var_os(agent_hooks::OWN).is_none() {
+    if std::env::var_os(alwaysbot_core::agent_calls::OWN).is_none() {
         let now = chrono::Local::now().timestamp();
         let _ = agent_hooks::hear(&paths.home, tool, &event, now);
     }

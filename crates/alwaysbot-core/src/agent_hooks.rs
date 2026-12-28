@@ -23,8 +23,6 @@ use serde_json::{Number, Value};
 
 use crate::paths::expand_home;
 
-/// Set for agents AlwaysBot starts itself: they are not the user's sessions.
-pub const OWN: &str = "ALWAYSBOT_ASKS";
 /// How the command is told from the user's own hooks.
 const MARK: &str = " agents heard ";
 /// The name of AlwaysBot's entry in Antigravity's file.

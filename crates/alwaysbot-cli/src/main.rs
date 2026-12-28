@@ -4,17 +4,23 @@ mod agents;
 mod ask;
 mod bridge;
 mod brief;
+#[cfg(target_os = "linux")]
+mod browser;
 mod canvas;
 mod character;
 mod chat;
 mod chores;
 mod doctor;
 mod doctor_fix;
+mod drive;
 mod echotest;
 mod face;
 mod hearbench;
+mod home;
 mod lookup;
 mod mcp;
+mod mcp_connect;
+mod mcp_serve;
 mod paths;
 mod pipe;
 mod remind;
@@ -26,6 +32,7 @@ mod setup;
 mod term;
 mod tools;
 mod trust;
+mod typed;
 mod update;
 mod voice;
 mod wakebench;
@@ -266,12 +273,24 @@ enum Command {
         #[command(subcommand)]
         action: watch::WatchAction,
     },
-    /// Programs on this computer that speak MCP: add them, turn tools on
+    /// Home Assistant: connect it, pick what the bot may see and use
+    Home {
+        #[command(subcommand)]
+        action: home::HomeAction,
+    },
+    /// Programs on this computer or your home network that speak MCP: add
+    /// them, turn tools on; and let coding agents call AlwaysBot
     Mcp {
         #[command(subcommand)]
         action: mcp::McpAction,
     },
-    /// Run AlwaysBot's bridge for MCP tools (started by
+    /// Your Proton Drive: let the bot look into it, through Proton's own
+    /// program
+    Drive {
+        #[command(subcommand)]
+        action: drive::DriveAction,
+    },
+    /// Run AlwaysBot's bridge for MCP and drive tools (started by
     /// `alwaysbot symbiont up` when something is turned on)
     Bridge {
         /// Stop when this process ends
@@ -783,9 +802,32 @@ enum SearchAction {
     },
     /// Let the bot read web pages you send it or that a search found
     Reader { state: OnOff },
+    /// Let the bot open pages that need JavaScript in a sandboxed browser
+    /// with an empty profile. Off by default, reads only, asks every time
+    Browser {
+        state: OnOff,
+        /// The browser to use instead of the first Chrome, Chromium, Brave
+        /// or Edge found
+        #[arg(long)]
+        program: Option<String>,
+    },
+    /// Open one address in the sandboxed browser and print what the bot
+    /// would read there
+    Browse { url: String },
+    /// Close the sandbox around the browser (started by the helper)
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    BrowserJail {
+        #[arg(long)]
+        program: PathBuf,
+        #[arg(long)]
+        profile: PathBuf,
+        #[arg(long)]
+        proxy_port: u16,
+    },
     /// Show how web lookups are set up and whether they work
     Status,
-    /// Run the helper behind the page reader and the agent provider
+    /// Run the helper behind the page reader, the browser and the agent provider
     /// (`alwaysbot symbiont up` starts it by itself)
     Serve {
         /// Stop when the program that started it ends
@@ -821,6 +863,7 @@ async fn init(
     // A file that only holds settings changed before setup (no birthday
     // yet) still gets the full setup.
     let first_setup = Config::is_first_run(&paths.config());
+    let new_install = paths.is_new_install();
     let persona = match persona {
         Some(persona) => Some(persona),
         None if interactive && first_setup && personality.is_none() => {
@@ -853,6 +896,13 @@ async fn init(
         todo = setup::choose_local_model(&mut config, interactive && brain.is_none()).await?;
     }
     config.save(&paths.config())?;
+    if new_install {
+        // The desktop app's first start is still to come, and by then this
+        // is no longer a new install. Not worth failing the setup for.
+        if let Err(e) = paths.start_as_pet() {
+            eprintln!("could not set the desktop app to start as the pet: {e}");
+        }
+    }
 
     println!(
         "{} is set up. Wake phrase: \"{}\". Brain: {}.",
@@ -927,6 +977,24 @@ fn set_brain(config: &mut Config, kind: BrainKind, fallback: Option<BrainKind>, 
     if config.brain.fallback == Some(kind) {
         config.brain.fallback = None;
     }
+}
+
+/// `config` with the moves of the chosen character, so the bot knows it has
+/// them and `/move` can name them.
+fn with_moves(paths: &Paths, mut config: Config) -> Config {
+    let character = alwaysbot_core::character::chosen(paths, &config.bot.character);
+    config.bot.moves = character.repertoire().names();
+    config.bot.move_lines = character.move_lines();
+    config
+}
+
+/// The configuration as `/brain`, `/name` or `/character` just saved it, or
+/// `old` when it cannot be read.
+fn started_over(paths: &Paths, old: &Config) -> Config {
+    with_moves(
+        paths,
+        Config::load(&paths.config()).unwrap_or_else(|_| old.clone()),
+    )
 }
 
 /// Turns text-only chat on or off, or says whether it is on. A desktop face
@@ -2091,6 +2159,9 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
                 for note in mcp::tighten(paths, &dir)? {
                     println!("  {note}");
                 }
+                for note in home::sync(paths, &dir)? {
+                    println!("  {note}");
+                }
                 bridge::start_beside_runtime(paths)?;
             }
             runtime::up(&dir, config).await?
@@ -2134,8 +2205,23 @@ async fn symbiont(paths: &Paths, config: &Config, action: SymbiontAction) -> Res
 }
 
 async fn run(cli: Cli) -> Result<ExitCode> {
-    // Only the desktop app rings reminders: the brain must not say it set one.
+    // A command that ends at once cannot ring a reminder: the brain must not
+    // say it set one. Programs that stay open turn this on (`remind::Desk`).
     alwaysbot_core::reminders::set_can_set(false);
+    // Before anything touches the user's files: the jail has no business
+    // with them.
+    #[cfg(target_os = "linux")]
+    if let Command::Search {
+        action:
+            SearchAction::BrowserJail {
+                program,
+                profile,
+                proxy_port,
+            },
+    } = &cli.command
+    {
+        browser::jail::run(program, profile, *proxy_port)?;
+    }
     let paths = Paths::discover()?;
     // Runs at every step of a coding agent, so before anything is loaded.
     if let Command::Agents {
@@ -2162,18 +2248,18 @@ async fn run(cli: Cli) -> Result<ExitCode> {
         Command::Chat { message } => {
             let memory = Memory::open(&paths.memory())?;
             memory.set_learning(alwaysbot_core::memory::Learned::Typed);
-            let brain = alwaysbot_brain::build(&config.brain);
+            let config = with_moves(&paths, config);
             if message.is_empty() {
-                chat::interactive(&paths, brain.as_ref(), &memory, &config, &paths.config())
-                    .await?;
+                chat::interactive(&paths, &memory, config).await?;
             } else {
+                let brain = alwaysbot_brain::build(&config.brain);
                 chat::once(&paths, brain.as_ref(), &memory, &config, &message.join(" ")).await?;
             }
         }
         Command::Face { voice, no_voice } => {
             let _running = only_one(&paths, "alwaysbot face")?;
             let memory = Memory::open(&paths.memory())?;
-            let brain = alwaysbot_brain::build(&config.brain);
+            let config = with_moves(&paths, config);
             let mode = match (voice, no_voice) {
                 (true, _) if config.voice.text_only => bail!(
                     "text-only chat is on; turn it off with `alwaysbot text-only off` to use voice"
@@ -2183,7 +2269,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 _ if config.voice.text_only => face::VoiceMode::Off,
                 _ => face::VoiceMode::Auto,
             };
-            face::run(&paths, &config, brain.as_ref(), &memory, mode).await?;
+            face::run(&paths, config, &memory, mode).await?;
         }
         Command::Listen => {
             if config.voice.text_only {
@@ -2334,12 +2420,19 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 key_env,
             } => search::use_provider(&paths, config, provider, url, key_env)?,
             SearchAction::Reader { state } => search::reader(&paths, config, state == OnOff::On)?,
+            SearchAction::Browser { state, program } => {
+                search::browser(&paths, config, state == OnOff::On, program)?
+            }
+            SearchAction::Browse { url } => search::browse(&config, &url).await?,
+            #[cfg(target_os = "linux")]
+            SearchAction::BrowserJail { .. } => unreachable!("answered above"),
             SearchAction::Status => search::status(&paths, &config).await,
             SearchAction::Serve { with_parent } => {
                 lookup::serve(&paths, &config, with_parent).await?
             }
         },
         Command::Watch { action } => watch::run(&paths, action).await?,
+        Command::Home { action } => home::run(&paths, action).await?,
         Command::Mcp { action } => {
             let symbiont = &config.brain.symbiont;
             let reserved = [
@@ -2349,6 +2442,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
             ];
             mcp::command(&paths, &paths.symbiont(), &reserved, action)?
         }
+        Command::Drive { action } => drive::command(&paths, config, action)?,
         Command::Bridge { parent } => bridge::serve(&paths, &paths.symbiont(), parent)?,
         Command::Character { action } => match action {
             CharacterAction::List => character::list(&paths, &config),

@@ -22,6 +22,17 @@ pub fn found(program: &str) -> bool {
     find(program).is_some()
 }
 
+/// The `alwaysbot` command line program: next to this program (as the
+/// packages install both, and itself when this is it), else on `PATH`.
+pub fn command_line() -> Option<PathBuf> {
+    let name = format!("alwaysbot{}", std::env::consts::EXE_SUFFIX);
+    std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .filter(|path| path.is_file())
+        .or_else(|| find("alwaysbot"))
+}
+
 /// [`find`] with the `PATH` value and the endings to try given.
 pub fn find_in(program: &str, path: &OsStr, endings: &[String]) -> Option<PathBuf> {
     if program.is_empty() {

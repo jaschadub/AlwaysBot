@@ -16,12 +16,80 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it comes with 0.4.0-rc.2. What is left is trying it end
+Every step of it comes with 0.4.0-rc.3. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
+
+## New in 0.4.0-rc.3
+
+These come with 0.4.0-rc.3, on top of 0.4.0-rc.2 below.
+
+**Installing**
+
+- **Windows in every release.** A [Windows 11 installer](install.md#windows),
+  and **Download and verify** for it in Settings.
+- **Updates with your system.** A package source for apt, dnf, zypper and
+  pacman ([Install](install.md#updates-with-your-system)).
+- **All of the setup in the app.** Settings downloads Piper with its voice
+  and sets up Symbiont, and the welcome window offers your own server.
+
+**Connections**
+
+- **Home Assistant.** See and switch the devices you pick, also without a
+  model, and a pet that reacts to the house ([Home Assistant](home.md)).
+- **Proton Drive.** Find, read and save files through Proton's own program
+  ([Proton Drive](tools.md#proton-drive)).
+- **A browser for pages that need one.** Opt-in, sandboxed and only for
+  reading ([Tools](tools.md#a-browser-for-pages-that-need-one)).
+- **Calls from coding agents.** Claude Code, Codex and others can have the
+  pet show a card, say a line or ask you something and wait for the answer,
+  off until you turn it on ([Calls from coding agents](agent-calls.md)).
+
+**Voice and answers**
+
+- **An answer begun while you talk.** With a model on this computer or
+  your own server, the bot loads it when it starts listening and begins an
+  answer at each short pause. It is used only if you say nothing more
+  ([Starting on the answer early](voice.md#starting-on-the-answer-early)).
+- **Sound that comes back.** After sleep, a restarted sound server or a
+  headset plugged in or out, the bot opens the microphone and speakers again
+  by itself ([Voice](voice.md#sleep-and-headsets)).
+- The wake word is heard again while music plays, and more talk that
+  [isn't for the bot](voice.md#talk-that-isnt-for-the-bot) is left alone.
+- The time and the date come straight from the clock, with any brain.
+
+**Chat, reminders and memory**
+
+- More [chat commands](desktop.md#chat-commands): `/retry`, `/copy`,
+  `/stop`, `/remember`, `/search`, `/name`, `/brain`, `/doctor` and
+  `/version`. They are the same in every chat, `/quit` included, and
+  `alwaysbot chat` completes them with Tab.
+- **Reminders in the terminal.** `alwaysbot chat` and the terminal face
+  set, list, cancel and ring them, shared with the desktop app
+  ([In the terminal](desktop.md#in-the-terminal)).
+- What you ask it to remember is saved even when a small model forgets to
+  say so, and the window with what it did and knows is easier to read.
+- A notification shows once in the chat, and a click closes its card.
+
+**The pet**
+
+- **The pet comes first.** A new install starts as the pet wherever the
+  desktop can show it, and the face is a simple window you can pick instead.
+  Existing setups start as they did
+  ([Pet mode](pet-mode.md#turning-it-on-and-off)).
+- **Lighter when idle.** The face and the pet rest between blinks and tail
+  flicks instead of drawing all day. Share of one CPU core, drawn without a
+  graphics card: the face 17% before and 3% now, a sitting pet 22% and 4%, a
+  floating one (the Orb) 19% and 7%, a pet roaming about 27% and 17%, hidden
+  to the tray 0.7% as before.
+- **Music and films.** Characters sway to music between dances and bring
+  popcorn to a film, each in its own way (`media.toml`); the face joins in,
+  and a full-screen window with sound counts as a film
+  ([Pet mode](pet-mode.md#music-and-video)).
+- Two new big stunts: a helicopter backpack and a shower of ones and zeros.
 
 ## New in 0.4.0-rc.2
 
-These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
+These came with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
 
 **Asking first and staying safe**
 
@@ -79,8 +147,8 @@ These come with 0.4.0-rc.2, on top of 0.4.0-rc.1 below.
 
 **Windows**
 
-- An experimental build for Windows 11, made by CI but not part of
-  releases yet ([Windows notes](windows.md)).
+- An experimental build for Windows 11, made by CI but not part of that
+  release ([Windows notes](windows.md)).
 
 ## New in 0.4.0-rc.1
 
@@ -116,7 +184,7 @@ These came with 0.4.0-rc.1, on top of 0.4.0-beta.3 below.
 - A message box that grows to several lines, and colored code with a Copy
   button on the Info Sheet.
 - On stock GNOME, a **Restart as a pet** button on the face
-  ([Pet mode](pet-mode.md#turning-it-on)), and fixes that keep the chat
+  ([Pet mode](pet-mode.md#turning-it-on-and-off)), and fixes that keep the chat
   on screen there.
 
 **Mac**
@@ -213,96 +281,32 @@ from main.
 
 ## Still planned
 
-### Jobs that work without a model, everywhere
+### Doing things in the browser
 
-Notes and "mute until 3" work without a model in the desktop app and the
-terminal. Still to come: reminders in `alwaysbot chat` and the terminal
-face, which today say they cannot set one there.
-
-### More chat commands
-
-Planned, not built:
-
-- `/brain` (or `/model`): say who is answering and switch brain or model
-  from the chat.
-- `/doctor`: run the checks and show what is missing, short enough for a
-  chat bubble.
-- The same commands in every chat: `/quit` listed in `/help` and the "/"
-  list, "/" completion in `alwaysbot chat`, and a character's own moves for
-  `/move` in the face as well as the pet.
-- `/retry` to answer the last message again, `/copy` for the last answer,
-  `/stop` to cut off a spoken reply, `/remember` to save a fact, `/search`
-  to look something up on the web, `/name` to rename the bot and `/version`.
-
-### The rest of the setup in the app
-
-Still done from a terminal: installing the `piper` program and
-`alwaysbot symbiont init`. The first-start window does not offer your own
-server yet either.
-
-### A browser, opt-in
-
-Web search and the page reader are built for the `symbiont` brain. Some
-pages need JavaScript, though, and some jobs mean doing things on a site
-rather than reading it. For those, a headless browser could run inside the sandbox with its own empty profile, read-only
-at first, and asking first before each use. It is not the default
-because it is slow, small local models are unreliable at driving it, and
-page text can try to steer the bot. It would never use your own browser
-or the sites you are signed in to. Even with a browser, the bot still needs
-search to find pages.
+The bot can open a page in a [sandboxed browser](tools.md#a-browser-for-pages-that-need-one),
+opt-in and only to read it. Some jobs mean clicking and typing on a site
+instead. That would come later and one step at a time: small local models are
+unreliable at it, page text can try to steer the bot, and every step that
+sends something would ask first. It would still never use your own browser
+or the sites you are signed in to. Mac and Windows wait for a sandbox as
+strict as the one on Linux.
 
 ### Home Assistant and other local services
 
-Proposed, not built. "Turn off the office lights" or "is the garage door
-shut?" is exactly what an always-on buddy should handle, and
-[Home Assistant](https://www.home-assistant.io/) runs on your own network,
-open source, like AlwaysBot. The plan, in steps:
-
-1. **Through Home Assistant's own MCP server.** Home Assistant (since
-   2025.2) has a [Model Context Protocol Server](https://www.home-assistant.io/integrations/mcp_server/)
-   integration. Its "Device control" tool set reaches only the entities
-   you already expose to voice assistants, at `/api/mcp/assist`, and it
-   has a read-only option. AlwaysBot's local MCP bridge (`alwaysbot mcp
-   add`) can talk to it once the bridge accepts servers on your home
-   network (today it takes this computer only) and sends Home Assistant's
-   sign-in (OAuth, or a long-lived access token). A setup page would ask
-   for the address, test it and list the tools to turn on.
-2. **A `home` tool on Home Assistant's local API**, with a long-lived
-   access token kept out of the model's reach. You pick the rooms and
-   devices the bot may see and touch; anything that unlocks or opens
-   (locks, garage doors, alarms) asks every time.
-3. **Simple commands without a model**, like reminders today: "lights
-   off", "set the heat to 68", answered at once, also when no model runs.
-4. **The pet reacts to the house**: it shivers when the room is cold,
-   perks up at the doorbell, and brings an envelope when the laundry is
-   done.
-
-The Symbiont sandbox reaches a device on your network only when allowed
-by its exact address (`private_origin = true` in an outbound
-capability, as `alwaysbot tools add-api --local` writes today), so each
-step stays tied to the one Home Assistant you name. The same shape could
-later cover other local services, such as Frigate cameras or Jellyfin.
+Built, not yet tried with a real Home Assistant ([Home
+Assistant](home.md)): its MCP server through `alwaysbot mcp add
+--home-network`, the bot's own home tools with the devices you pick, simple
+commands without a model, and a pet that shivers, hears the doorbell and
+brings word of the laundry. Still open: signing in through the browser
+(OAuth) instead of a token, and other local services in the same shape,
+such as Frigate cameras or Jellyfin.
 
 ### Proton Drive and Proton Mail
 
-Proposed, not built. Proton offers an official
-[Proton Drive command line tool](https://proton.me/support/drive-cli)
-for Linux, Mac and Windows. You sign in once through your browser
-(`proton-drive auth login`), and it can list, upload, download and share
-files, with `--json` output for scripts. It does not sync or mount a
-folder. The plan:
-
-1. **A `drive` tool wrapping that program**, run as a Symbiont tool.
-   Listing and downloading work by default; uploading and sharing ask
-   first every time. The bot never sees your Proton sign-in, only the
-   program's output.
-2. **File contents stay local.** What the bot reads from Drive goes only
-   to a brain on this computer, unless you allow your own server or the
-   cloud for it, as with `cloud_fallback` today.
-3. **A simpler start that needs no new code:** copy a Drive folder to
-   disk on a timer (a systemd timer running `proton-drive filesystem
-   download`) and point the notes vault at it, so "what did I write
-   about the move?" searches it like any other note.
+[Proton Drive](tools.md#proton-drive) is built: the bot lists, finds, reads
+and downloads files, and asks every time before it uploads or shares. It
+has not been tried with a real Proton account yet. Files others shared with
+you, and searching inside files, may follow.
 
 Proton Mail already works for the morning brief through
 [Proton Mail Bridge](https://proton.me/mail/bridge) (paid plans), which
@@ -312,26 +316,12 @@ serves your mail as IMAP on this computer: set the brief's IMAP server to
 real Proton account. Mail in chat follows the plan for local mail apps
 (Thunderbird, Mailspring) through `alwaysbot mcp`.
 
-### Music and video, further
-
-The pet already dances to music and settles down for a video
-([Music and video](voice.md#music-and-video)). Still to come:
-
-- What a character brings: its own "watching" and "listening" looks, such
-  as headphones or a bowl of popcorn as extra parts that show only then,
-  and its own way of moving to music (nodding, swaying, tapping a foot),
-  or being the type to wander off during a film.
-- The face window joining in (today only the pet reacts).
-- A full-screen window plus sound as a sign of video, for players that say
-  nothing.
-
 ### Always on, lightly
 
-- Tested across suspend and resume, and when a headset is plugged in or
-  out.
-- Idle CPU measured and brought down for the pet, the face and a tray-only
-  mode. Today, drawn without a graphics card, the face takes about a fifth
-  of a CPU core and the pet about a third.
+Idle CPU is down and the microphone and speakers recover on their own
+(see "New in 0.4.0-rc.3" above). Still to come: trying a real suspend and
+resume, and a real headset plugged in and out, on more computers; and a
+lighter walk, which is what costs the most now.
 
 ### Quicker answers and surer judgment
 
@@ -349,19 +339,11 @@ Proposed, not built.
   and runs on its own after a few seconds unless you cancel. Actions that
   always ask today (anything that sends, deletes or unlocks) would keep
   asking.
-- **Starting while you are still talking.** The brain begins on the
-  partial sentence as speech comes in, and checks its start against the
-  full sentence once you stop, so the answer arrives sooner. If you change
-  course mid-sentence, the early start is thrown away.
-- **AlwaysBot as an MCP server.** Claude Code, Codex and other coding
-  agents could call AlwaysBot to have the pet show a card, say a line out
-  loud or ask you something and wait for the answer. Every call goes
-  through the same permission check as the bot's own tools, and the
-  server listens on this computer only.
 
 ### Also planned
 
-- Packages in a package repository, so updates come by themselves.
+- Apps signed with an Apple Developer ID and a Windows certificate, so
+  macOS and Windows open them without a warning.
 - Coding agents run as Symbiont managed agents, inside the sandbox.
 - MCP servers called through Symbiont itself rather than AlwaysBot's
   bridge, once Symbiont can reach servers on a local address and run a
@@ -371,10 +353,8 @@ Proposed, not built.
 - Voice polish: in-process speech output.
 - Votes for the store's Popular order: the sorting is built, and counting
   starts once each character has its vote issue.
-- Windows: an experimental, unsigned Windows 11 x64 build is in main and
-  built by CI on every push ([Windows notes](windows.md)); next are trying
-  it on real PCs and adding it to releases. macOS has an experimental,
-  unsigned build with every release ([Mac notes](macos.md)).
+- Windows and macOS: more use on real PCs and Macs ([Windows notes](windows.md),
+  [Mac notes](macos.md)).
 
 ## On hold
 
