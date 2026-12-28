@@ -448,6 +448,13 @@ type Hearing = tokio::task::JoinHandle<Result<String, alwaysbot_audio::AudioErro
 /// answers.
 const LAST_REPLY_MINUTES: i64 = 10;
 
+/// How long only the wake word starts listening after a line was dropped
+/// as talk not meant for the bot: the rest of that conversation or call.
+const OVERHEARD_PAUSE: Duration = Duration::from_secs(5 * 60);
+
+/// Most answers in a row to lines heard without the wake word.
+const MAX_UNASKED_RUN: u8 = 2;
+
 /// How long the follow-up window stays shut after the user said the bot
 /// answered talk that was not for it.
 const FOLLOW_UP_PAUSE: Duration = Duration::from_secs(15 * 60);
@@ -471,6 +478,8 @@ struct FollowUpCheck {
     /// What came before, when this goes on after a part that sounded
     /// unfinished: the two are checked together.
     before: Option<String>,
+    /// Set when the line was dropped as not meant for the bot.
+    dropped: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl FollowUpCheck {
@@ -479,6 +488,7 @@ impl FollowUpCheck {
         bot: &str,
         memory: &Memory,
         before: Option<&str>,
+        dropped: &std::sync::Arc<std::sync::atomic::AtomicBool>,
     ) -> Self {
         // Only a reply from just now: one from yesterday is no reason to
         // take what is said in the room for a follow-up.
@@ -495,6 +505,7 @@ impl FollowUpCheck {
             bot: bot.to_string(),
             last_reply,
             before: before.map(str::to_string),
+            dropped: dropped.clone(),
         }
     }
 }
@@ -546,6 +557,11 @@ fn checked_hearing(hearing: Hearing, check: Option<FollowUpCheck>) -> Hearing {
                 if checked.by_model { "model" } else { "rules" },
                 checked.seconds
             );
+        }
+        if !kept {
+            check
+                .dropped
+                .store(true, std::sync::atomic::Ordering::Relaxed);
         }
         Ok(if kept { text } else { String::new() })
     })
@@ -2034,6 +2050,10 @@ pub async fn run(
         .then(|| alwaysbot_brain::addressed::Checker::for_setup(&config.brain, &paths.symbiont()))
         .flatten();
     let mut checker_warmed: Option<std::time::Instant> = None;
+    // Set by the follow-up check when it dropped a line, and how many
+    // answers in a row went to lines heard without the wake word.
+    let overheard = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut unasked_run = 0u8;
     // The answer begun while the user is still talking.
     let mut early = Early::default();
     let ask = |text: String, stored: String, sheet: Option<String>, start| -> Turn<'_> {
@@ -2847,6 +2867,7 @@ pub async fn run(
                                 &name,
                                 memory,
                                 said_so_far.as_deref(),
+                                &overheard,
                             )
                         });
                         {
@@ -2874,6 +2895,14 @@ pub async fn run(
             _ = early.work() => {}
             heard = understood(&mut hearing) => {
                 hearing = None;
+                if overheard.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    // Talk in the room, maybe a call: until it is over, only
+                    // the bot's name starts listening.
+                    if let Some(link) = voice.as_mut() {
+                        link.pause_follow_up(OVERHEARD_PAUSE);
+                    }
+                    unasked_run = 0;
+                }
                 let begun = early.take();
                 alwaysbot_core::timing::mark(&match &heard {
                     Ok(text) => format!("speech recognized ({} characters)", text.chars().count()),
@@ -3141,6 +3170,20 @@ pub async fn run(
                         }));
                         turn = Some(ask(sent, shown, sheet_for.take(), begun));
                         spoken_turn = true;
+                        if let Some(link) = voice.as_mut() {
+                            if link.asked() {
+                                unasked_run = 0;
+                            } else {
+                                unasked_run += 1;
+                                if unasked_run >= MAX_UNASKED_RUN {
+                                    // Enough answers without its name in a
+                                    // row: the next needs the wake word, so
+                                    // a conversation cannot keep it going.
+                                    link.skip_next_follow_up();
+                                    unasked_run = 0;
+                                }
+                            }
+                        }
                     }
                     Ok(_) => link.not_understood(),
                     Err(e) => {
@@ -6466,6 +6509,80 @@ mod tests {
     fn quiet(seconds: f32) -> Vec<Vec<f32>> {
         let frames = (seconds * 10.0).round() as usize;
         vec![vec![0.0; FRAME]; frames]
+    }
+
+    /// What reaches the chat as said when the microphone hears `steps`:
+    /// true is a request with the wake word, false speech without it.
+    async fn heard_in_turns(texts: &[&'static str], steps: &[bool]) -> Vec<String> {
+        let mut bench = bench();
+        bench.config.voice.silence_seconds = 0.2;
+        let (link, microphone) = turn_link(&bench, texts);
+        let brain = Scripted(&["Sunny."]);
+        let steps = steps.to_vec();
+        let updates = play_with(&bench, &brain, Some(link), |send| async move {
+            for woke in steps {
+                hear(
+                    &microphone,
+                    if woke {
+                        spoken_request()
+                    } else {
+                        no_wake_word()
+                    },
+                );
+                tokio::time::sleep(Duration::from_millis(800)).await;
+            }
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        you_said(&updates)
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn talk_without_the_name_cannot_keep_the_bot_going() {
+        let heard = heard_in_turns(
+            &[
+                "What is the weather today?",
+                "What about Saturday?",
+                "And Sunday?",
+                "And Monday?",
+            ],
+            &[true, false, false, false],
+        )
+        .await;
+        // Two answers without the name, then it waits for the name.
+        assert_eq!(
+            heard,
+            [
+                "What is the weather today?",
+                "What about Saturday?",
+                "And Sunday?"
+            ]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn after_overheard_talk_only_the_name_starts_listening() {
+        let heard = heard_in_turns(
+            &[
+                "What is the weather today?",
+                "Honey, where did you put my keys?",
+                "What time is it in Tokyo?",
+                "What about Saturday?",
+            ],
+            &[true, false, true, false],
+        )
+        .await;
+        assert_eq!(
+            heard,
+            ["What is the weather today?", "What time is it in Tokyo?"]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn sounds_written_down_as_words_never_reach_the_brain() {
+        let heard =
+            heard_in_turns(&["What is the weather today?", "*mumbles*"], &[true, false]).await;
+        assert_eq!(heard, ["What is the weather today?"]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

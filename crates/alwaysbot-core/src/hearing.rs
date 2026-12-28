@@ -65,6 +65,43 @@ const CAPTION_LINES: &[&str] = &[
     "see you next time",
 ];
 
+/// `text` without the sounds speech recognition writes down instead of
+/// words: "*sigh*", "*mumbles*", "[BLANK_AUDIO]", "(laughs)", "♪". They are
+/// never something to answer, so no brain ever sees them. What is left is
+/// trimmed; nothing is left when the line was only such marks.
+pub fn without_sound_labels(text: &str) -> String {
+    let mut kept = String::with_capacity(text.len());
+    let mut closing: Option<char> = None;
+    for c in text.chars() {
+        match closing {
+            Some(end) if c == end => closing = None,
+            Some(_) => {}
+            None => match c {
+                '*' => closing = Some('*'),
+                '[' => closing = Some(']'),
+                '(' => closing = Some(')'),
+                '♪' | '♫' => {}
+                _ => kept.push(c),
+            },
+        }
+    }
+    if closing.is_some() {
+        // An opening mark never closed: keep the line as it was heard,
+        // without the marks.
+        kept = text
+            .chars()
+            .filter(|c| !matches!(c, '*' | '♪' | '♫'))
+            .collect();
+    }
+    let kept = kept.split_whitespace().collect::<Vec<_>>().join(" ");
+    let kept = kept.trim_matches(|c: char| c.is_whitespace() || c == ',' || c == '-');
+    if kept.chars().any(char::is_alphanumeric) {
+        kept.to_string()
+    } else {
+        String::new()
+    }
+}
+
 /// Why a transcript is most likely not something the user said, but
 /// speech recognition making words out of noise, music or a click; `None`
 /// when it reads as speech. `sureness` is the recognizer's mean log
@@ -142,6 +179,23 @@ mod tests {
         ] {
             assert_eq!(not_speech(text, sureness), None, "{text}");
         }
+    }
+
+    #[test]
+    fn sound_labels_are_taken_out() {
+        assert_eq!(without_sound_labels("*mumbles*"), "");
+        assert_eq!(without_sound_labels("[BLANK_AUDIO]"), "");
+        assert_eq!(without_sound_labels("(laughs) ♪"), "");
+        assert_eq!(
+            without_sound_labels("Yeah, you'd have to *sigh*"),
+            "Yeah, you'd have to"
+        );
+        assert_eq!(
+            without_sound_labels("(coughs) What time is it?"),
+            "What time is it?"
+        );
+        assert_eq!(without_sound_labels("What is 2 * 3?"), "What is 2 3?");
+        assert_eq!(without_sound_labels("Remind me at 5."), "Remind me at 5.");
     }
 
     #[test]

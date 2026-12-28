@@ -450,6 +450,9 @@ pub struct VoiceLink {
     /// No follow-up window until then: the user said the bot answered
     /// talk that was not for it.
     follow_up_paused_until: Option<std::time::Instant>,
+    /// No follow-up window after the reply being worked out now: the bot
+    /// has answered talk heard without its name long enough.
+    skip_follow_up: bool,
     /// The microphone test, while it runs. It takes the microphone's
     /// frames in place of the wake word and recording, so the test uses
     /// the stream the link already has instead of opening a second one,
@@ -516,7 +519,14 @@ fn speech_only(
     text: Result<String, AudioError>,
     sureness: Option<f32>,
 ) -> Result<String, AudioError> {
-    let text = text?;
+    let heard = text?;
+    let text = alwaysbot_core::hearing::without_sound_labels(&heard);
+    if text.is_empty() && !heard.trim().is_empty() {
+        if voice_debug() {
+            eprintln!("heard {heard:?}, dropped: only sounds, no words");
+        }
+        return Ok(String::new());
+    }
     match alwaysbot_core::hearing::not_speech(&text, sureness) {
         Some(why) => {
             if voice_debug() {
@@ -828,6 +838,7 @@ impl VoiceLink {
             call_muted: false,
             hushed: false,
             follow_up_paused_until: None,
+            skip_follow_up: false,
             check: None,
             check_events: Vec::new(),
             voiced: true,
@@ -1059,6 +1070,12 @@ impl VoiceLink {
     /// No follow-up window after replies for `how_long`: only the wake word
     /// or push-to-talk start listening. For when the user says the bot took
     /// talk with someone else for a question.
+    /// No follow-up window after the next spoken reply: what comes after
+    /// it needs the wake word.
+    pub fn skip_next_follow_up(&mut self) {
+        self.skip_follow_up = true;
+    }
+
     pub fn pause_follow_up(&mut self, how_long: std::time::Duration) {
         self.follow_up_paused_until = Some(std::time::Instant::now() + how_long);
         if self.listen_after == Some(AfterVoice::FollowUp) {
@@ -1604,6 +1621,7 @@ impl VoiceLink {
     /// The brain finished a reply, or failed to. `spoken` says whether the
     /// question came in through the microphone.
     pub fn reply_done(&mut self, ok: bool, spoken: bool) {
+        let skip = std::mem::take(&mut self.skip_follow_up);
         if !ok {
             self.cut_off();
             if spoken {
@@ -1619,7 +1637,7 @@ impl VoiceLink {
         if self.speaking {
             // A question asked out loud and answered out loud: once the
             // answer was heard, the user may go on without the wake word.
-            if spoken && self.listen_after.is_none() && self.may_follow_up() {
+            if spoken && !skip && self.listen_after.is_none() && self.may_follow_up() {
                 self.listen_after = Some(AfterVoice::FollowUp);
             }
             // `SpeechEvent::Idle` ends the reply once it was spoken.
@@ -2423,6 +2441,16 @@ mod tests {
         let frames = quiet_until_idle(&mut link);
         assert!((82..=86).contains(&frames), "{frames}");
         assert!(!link.thinking());
+    }
+
+    #[test]
+    fn a_skipped_follow_up_window_is_skipped_once() {
+        let (mut link, _synth) = link(true, true);
+        link.skip_next_follow_up();
+        answer_a_spoken_question(&mut link);
+        assert!(!link.listening());
+        answer_a_spoken_question(&mut link);
+        assert!(link.listening());
     }
 
     #[test]
