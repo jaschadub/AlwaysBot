@@ -606,79 +606,8 @@ pub fn may_use(paths: &Paths, source: &Source) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::BrainError;
-    use tokio::sync::mpsc::UnboundedSender;
     use wiremock::matchers::{path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
-
-    struct Scripted(Mutex<Vec<BrainRequest>>, Vec<&'static str>);
-
-    #[async_trait::async_trait]
-    impl Brain for Scripted {
-        fn name(&self) -> &str {
-            "scripted"
-        }
-
-        async fn reply(
-            &self,
-            request: &BrainRequest,
-            _: &UnboundedSender<String>,
-        ) -> Result<String, BrainError> {
-            let mut seen = self.0.lock().unwrap();
-            seen.push(request.clone());
-            Ok(self.1[seen.len() - 1].to_string())
-        }
-    }
-
-    fn with_skill() -> (tempfile::TempDir, Paths) {
-        let dir = tempfile::tempdir().unwrap();
-        let folder = dir.path().join("skills/records");
-        std::fs::create_dir_all(folder.join("files/scripts")).unwrap();
-        std::fs::write(
-            folder.join("files/SKILL.md"),
-            "---\nname: records\ndescription: Looks up the user's vinyl\n---\nRun scripts/a.py find\n",
-        )
-        .unwrap();
-        std::fs::write(folder.join("files/scripts/a.py"), "print(1)\n").unwrap();
-        std::fs::write(
-            folder.join("skill.toml"),
-            "without_asking = [\"scripts/a.py find\"]\n",
-        )
-        .unwrap();
-        let paths = Paths {
-            home: dir.path().to_path_buf(),
-        };
-        (dir, paths)
-    }
-
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_brain_opens_the_skill_and_is_corrected() {
-        let (_dir, paths) = with_skill();
-        let brain = Scripted(
-            Mutex::default(),
-            vec![
-                r#"{"read": "records"}"#,
-                r#"{"name": "A", "source": {"from": "skill", "skill": "records", "command": "scripts/a.py remove 3"}}"#,
-                r#"{"name": "A", "source": {"from": "skill", "skill": "records", "command": "scripts/a.py find blue"}}"#,
-            ],
-        );
-        let job = Job::New("a wall of what I own".to_string());
-        let item = design(&brain, &paths, &job).await.unwrap();
-        assert!(matches!(item.source, Source::Skill { command, .. } if command.ends_with("blue")));
-        let seen = brain.0.lock().unwrap();
-        assert!(!seen[0].system.contains("Run scripts/a.py find"));
-        assert!(seen[1].system.contains("Run scripts/a.py find"));
-        assert!(
-            seen[2].user.contains("only use commands"),
-            "{}",
-            seen[2].user
-        );
-        assert!(seen.iter().all(|request| request.question_only.is_none()));
-        // Words it is about open it at once.
-        assert!(is_about("my newest vinyls", "Looks up the user's vinyl"));
-        assert!(!is_about("make a card with prices", "What a card costs"));
-    }
 
     #[tokio::test]
     async fn prices_come_with_their_past_and_what_is_held_stays_here() {
@@ -783,5 +712,81 @@ mod tests {
             .unwrap_err()
             .contains("no file"));
         assert!(file(dir.path()).is_err());
+    }
+}
+
+/// Skills run on Linux only.
+#[cfg(all(test, target_os = "linux"))]
+mod skill_tests {
+    use super::*;
+    use crate::BrainError;
+    use tokio::sync::mpsc::UnboundedSender;
+
+    struct Scripted(Mutex<Vec<BrainRequest>>, Vec<&'static str>);
+
+    #[async_trait::async_trait]
+    impl Brain for Scripted {
+        fn name(&self) -> &str {
+            "scripted"
+        }
+
+        async fn reply(
+            &self,
+            request: &BrainRequest,
+            _: &UnboundedSender<String>,
+        ) -> Result<String, BrainError> {
+            let mut seen = self.0.lock().unwrap();
+            seen.push(request.clone());
+            Ok(self.1[seen.len() - 1].to_string())
+        }
+    }
+
+    fn with_skill() -> (tempfile::TempDir, Paths) {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("skills/records");
+        std::fs::create_dir_all(folder.join("files/scripts")).unwrap();
+        std::fs::write(
+            folder.join("files/SKILL.md"),
+            "---\nname: records\ndescription: Looks up the user's vinyl\n---\nRun scripts/a.py find\n",
+        )
+        .unwrap();
+        std::fs::write(folder.join("files/scripts/a.py"), "print(1)\n").unwrap();
+        std::fs::write(
+            folder.join("skill.toml"),
+            "without_asking = [\"scripts/a.py find\"]\n",
+        )
+        .unwrap();
+        let paths = Paths {
+            home: dir.path().to_path_buf(),
+        };
+        (dir, paths)
+    }
+
+    #[tokio::test]
+    async fn a_brain_opens_the_skill_and_is_corrected() {
+        let (_dir, paths) = with_skill();
+        let brain = Scripted(
+            Mutex::default(),
+            vec![
+                r#"{"read": "records"}"#,
+                r#"{"name": "A", "source": {"from": "skill", "skill": "records", "command": "scripts/a.py remove 3"}}"#,
+                r#"{"name": "A", "source": {"from": "skill", "skill": "records", "command": "scripts/a.py find blue"}}"#,
+            ],
+        );
+        let job = Job::New("a wall of what I own".to_string());
+        let item = design(&brain, &paths, &job).await.unwrap();
+        assert!(matches!(item.source, Source::Skill { command, .. } if command.ends_with("blue")));
+        let seen = brain.0.lock().unwrap();
+        assert!(!seen[0].system.contains("Run scripts/a.py find"));
+        assert!(seen[1].system.contains("Run scripts/a.py find"));
+        assert!(
+            seen[2].user.contains("only use commands"),
+            "{}",
+            seen[2].user
+        );
+        assert!(seen.iter().all(|request| request.question_only.is_none()));
+        // Words it is about open it at once.
+        assert!(is_about("my newest vinyls", "Looks up the user's vinyl"));
+        assert!(!is_about("make a card with prices", "What a card costs"));
     }
 }

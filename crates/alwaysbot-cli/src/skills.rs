@@ -20,7 +20,7 @@ use alwaysbot_core::config::BrainKind;
 use alwaysbot_core::jobs;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::reach::Reach;
-use alwaysbot_core::skills::{self, queue, Access, Command, Skill, LOOK, READ, RUN};
+use alwaysbot_core::skills::{self, queue, Access, Command, Skill, READ, RUN};
 use alwaysbot_core::{private, Config};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
@@ -836,6 +836,7 @@ fn list(own: &Path) -> Result<()> {
 /// Runs a command that needs no yes, for an item the user agreed to.
 #[cfg(target_os = "linux")]
 async fn look(paths: &Paths, name: &str, command: &str) -> Result<()> {
+    use alwaysbot_core::skills::LOOK;
     // Locked permissions hold here too.
     waits(LOOK, permissions::current(&paths.symbiont()), None).map_err(anyhow::Error::msg)?;
     if Standing::load(&paths.standing_answers()).get(LOOK) == Some(false) {
@@ -924,6 +925,7 @@ pub async fn findings(paths: &Paths, config: &Config) -> Vec<(bool, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alwaysbot_core::skills::LOOK;
 
     fn with_skill() -> (tempfile::TempDir, Paths) {
         let dir = tempfile::tempdir().unwrap();
