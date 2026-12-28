@@ -48,6 +48,8 @@ pub enum Live {
     Log { file: Option<PathBuf> },
     /// Claude Code's sessions and Symbiont's agents, and which wait for you
     Agents,
+    /// The song that plays, with the player's buttons: any player, or the one named, such as spotify
+    Music { player: Option<String> },
     /// What a turned-on MCP tool answers, if it only reads
     Tool {
         /// The tool's name as `alwaysbot mcp list` shows it (`mcp_...`)
@@ -153,6 +155,9 @@ pub fn live(paths: &Paths, what: Live, on: Option<&str>) -> Result<()> {
                 .context("a repository is written as owner/name")?,
         },
         Live::Agents => Feed::Agents,
+        Live::Music { player } => Feed::Music {
+            player: player.unwrap_or_default().trim().to_lowercase(),
+        },
         Live::Log { file } => Feed::Log {
             path: match file {
                 Some(file) => std::path::absolute(&file)?

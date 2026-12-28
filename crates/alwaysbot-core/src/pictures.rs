@@ -37,7 +37,7 @@ pub struct PicturesConfig {
 impl Default for PicturesConfig {
     fn default() -> Self {
         Self {
-            sites: ["i.discogs.com", "upload.wikimedia.org"]
+            sites: ["i.discogs.com", "i.scdn.co", "upload.wikimedia.org"]
                 .map(str::to_string)
                 .to_vec(),
         }

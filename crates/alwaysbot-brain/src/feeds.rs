@@ -85,6 +85,9 @@ pub fn fetch(paths: &Paths, feed: &Feed) -> Result<Fetched, Trouble> {
             let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
             Ok(wait_for(other_agents(paths, &config))??)
         }
+        Feed::Music { .. } => Err("only the desktop app sees the music player"
+            .to_string()
+            .into()),
         Feed::Log { path } => Ok(log(path, &feed.title())?),
         Feed::Issues { repo } => wait_for(issues(GITHUB, repo, mcp::find_key(TOKEN)))?,
     }

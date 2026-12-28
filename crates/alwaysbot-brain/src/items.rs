@@ -37,6 +37,9 @@ const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 /// price changes with every look.
 const HOURLY_KEPT: Duration = Duration::from_secs(15 * 60);
 const DAILY_KEPT: Duration = Duration::from_secs(6 * 3600);
+/// Said when no answer of the brain made an item.
+const CANNOT: &str = "I couldn't make a card for that. A card can show what a skill, a connected \
+    tool, a file, a web address, prices or exchange rates bring; it can't control other apps";
 /// How often the brain may correct an answer.
 const TRIES: usize = 4;
 
@@ -545,7 +548,9 @@ pub async fn design(brain: &dyn Brain, paths: &Paths, job: &Job) -> Result<Item,
         }
         user = maker::again(&ask, &trouble);
     }
-    Err(format!("My brain could not design that: {trouble}"))
+    // The reason is about the brain's answer, which the user never saw.
+    eprintln!("No item for this wish: {trouble}");
+    Err(CANNOT.to_string())
 }
 
 fn open(paths: &Paths, sources: &mut Sources, at: usize) {

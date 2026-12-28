@@ -33,6 +33,7 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "cve feed" | What a [tool you turned on](tools.md#programs-on-your-computer-through-mcp) answers, live |
 | "this computer's log", "show ~/build.log" | A [log](#logs-and-events), live |
 | "my agents", "Claude Code sessions" | What your [other agents](#other-agents) are doing, live |
+| "Spotify", "what's playing", "make me a card that controls Spotify" | The [music card](#music) |
 | "make me a card with …", "bitcoin price", "currency converter" | [Your own item](canvas-items.md): you describe it, and shape it until it is right |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
@@ -62,6 +63,7 @@ timer, and no brain is asked. **▾** in the box lists them.
 | Issues | GitHub | 5 minutes |
 | A tool's answer | An MCP server you added | 5 minutes |
 | A log | This computer | 10 seconds |
+| Music | Your music player on this computer | 2 seconds |
 | Agents | Claude Code, Codex, Antigravity and Symbiont on this computer | 10 seconds |
 
 They are refreshed only while the canvas is open and the sheet is not rolled
@@ -86,10 +88,32 @@ alwaysbot canvas live weather "Lisbon"
 alwaysbot canvas live issues owner/name
 alwaysbot canvas live log ~/build.log
 alwaysbot canvas live agents
+alwaysbot canvas live music spotify
 ```
 
 [Tools](tools.md#programs-on-your-computer-through-mcp) shows how to add a
 server, also one on the internet.
+
+## Music
+
+"Music player" or "what's playing" puts up the song that plays, with its
+cover, previous, play/pause and next. It works with whichever player is on:
+Spotify, Tidal, VLC, Rhythmbox, a music site in your browser and others. With
+several on, buttons at the top pick one; "make me a card that controls
+Spotify" names one from the start. It speaks to the player on this computer
+the way your media keys do (MPRIS), so it needs no account and no sign-in.
+Linux only for now.
+
+**Save to notes** adds the song, its album or its artist to
+`AlwaysBot/Music.md` in the first notes folder that AlwaysBot may write to.
+In the chat or by voice, say "save this song to my notes", "save this album"
+or "save this artist"; the canvas need not be open.
+
+What plays never goes to your brain from here. A cover comes from the address
+the player gives, by the rules for [pictures](desktop.md#pictures-in-the-chat);
+Spotify's (`i.scdn.co`) loads by itself. The card cannot add a song to a
+playlist, search or change the volume: players do not offer the first two this
+way.
 
 ## Logs and events
 

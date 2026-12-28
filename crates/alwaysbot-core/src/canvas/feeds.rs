@@ -16,6 +16,7 @@ use super::compose;
 use super::cut;
 use super::facts::Item;
 use super::logs;
+use super::music;
 use super::surface::{
     Row, Slot, Tone, Unit, MAX_CELL, MAX_COLUMN, MAX_LABEL, MAX_ROWS, MAX_ROW_LABEL, MAX_ROW_VALUE,
 };
@@ -59,6 +60,12 @@ pub enum Feed {
     },
     /// The coding agents' sessions on this computer and Symbiont's agents.
     Agents,
+    /// What the music player of this name plays, or any when it is empty.
+    /// The desktop app reads it.
+    Music {
+        #[serde(default)]
+        player: String,
+    },
 }
 
 impl Feed {
@@ -71,6 +78,8 @@ impl Feed {
             Feed::Tool { tool, label, .. } if label.is_empty() => tool.clone(),
             Feed::Tool { label, .. } => label.clone(),
             Feed::Agents => "Agents".to_string(),
+            Feed::Music { player } if player.is_empty() => "Music".to_string(),
+            Feed::Music { player } => music::player_name(player),
             Feed::Log { path } if path.is_empty() => "This computer's log".to_string(),
             Feed::Log { path } => cut(path.rsplit(['/', '\\']).next().unwrap_or(path), MAX_WORDS),
         }
@@ -83,6 +92,7 @@ impl Feed {
             Feed::Issues { .. } => "GitHub",
             Feed::Tool { tool, .. } => tool,
             Feed::Agents => "this computer",
+            Feed::Music { .. } => "the player on this computer",
             Feed::Log { path } if path.is_empty() => "the system's log",
             Feed::Log { path } => path,
         }
@@ -94,14 +104,19 @@ impl Feed {
             Feed::Weather { .. } => 900,
             Feed::Issues { .. } | Feed::Tool { .. } => 300,
             Feed::Log { .. } | Feed::Agents => 10,
+            Feed::Music { .. } => 2,
         }
     }
 
     /// Whether the user may hand the sheet to a brain with "Ask about
     /// this". What tools answer stays on this computer, as for watches, and
     /// so do logs and what agents work on: keys and names turn up in them.
+    /// What plays is for `voice.share_now_playing` to share.
     pub fn may_be_asked_about(&self) -> bool {
-        !matches!(self, Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents)
+        !matches!(
+            self,
+            Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents | Feed::Music { .. }
+        )
     }
 
     /// The page with more of the same.
@@ -124,6 +139,9 @@ impl Feed {
             Feed::Weather { place } if !plain(place) => {
                 Err("That is not the name of a place.".to_string())
             }
+            Feed::Music { player } if !plain(player) => {
+                Err("That is not the name of a music player.".to_string())
+            }
             Feed::Issues { repo } if repository(repo).as_deref() != Some(repo) => {
                 Err("A repository is written as owner/name.".to_string())
             }
@@ -145,6 +163,7 @@ impl Feed {
             Feed::Issues { repo } => repo.clone(),
             Feed::Log { path } => path.clone(),
             Feed::Agents => String::new(),
+            Feed::Music { player } => player.clone(),
             Feed::Tool {
                 tool,
                 arguments,

@@ -151,6 +151,7 @@
     Table: table,
     Log: log,
     Weather: weather,
+    Music: music,
     // canvas-pieces.js is there by the time a sheet is drawn.
     Piece: (id, tools) => window.AlwaysBotPieces.build(id, tools),
     Checklist: checklist,
@@ -744,6 +745,151 @@
     }
     if (look === "storm") lines("bolt", "M17.5 19l-4 5.5h4l-2.5 5 6-7h-4l2.5-3.5Z");
     return picture;
+  }
+
+  // ───────────── music ─────────────
+
+  const clock = (seconds) =>
+    `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`;
+
+  const SIGNS = {
+    play: "M8 5v14l11-7z",
+    pause: "M7 5h4v14H7zM13 5h4v14h-4z",
+    previous: "M6 5h2.4v14H6zM19 5v14L9 12z",
+    next: "M15.6 5H18v14h-2.4zM5 5v14l10-7z",
+  };
+
+  // The song that plays, with the player's own buttons.
+  function music(id, tools) {
+    const node = el("div", "music");
+    const cover = el("div", "cover");
+    const about = el("div", "about");
+    const title = el("p", "song");
+    const artist = el("p", "artist");
+    const album = el("p", "album");
+    about.append(title, artist, album);
+    const along = el("div", "along");
+    const passed = el("span");
+    const bar = el("div", "bar");
+    bar.append(el("i"));
+    const whole = el("span");
+    along.append(passed, bar, whole);
+    const press = (sign, name, button) => {
+      const made = el("button", button);
+      const drawn = svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true" });
+      drawn.append(svg("path", { d: SIGNS[sign] }));
+      made.append(drawn);
+      made.type = "button";
+      made.title = name;
+      made.setAttribute("aria-label", name);
+      made.addEventListener("click", () => tools.music(button));
+      return made;
+    };
+    const play = press("play", "Play", "play_pause");
+    const buttons = el("div", "buttons");
+    const back = press("previous", "Previous song", "previous");
+    const on = press("next", "Next song", "next");
+    buttons.append(back, play, on);
+    const keeps = el("div", "keeps");
+    keeps.append(el("span", "", "Save to notes"));
+    const parts = {};
+    for (const [part, name] of [["song", "Song"], ["album", "Album"], ["artist", "Artist"]]) {
+      const button = el("button", "", name);
+      button.type = "button";
+      button.title = `Save the ${part} to your notes`;
+      button.addEventListener("click", () => tools.keepSong(part, button));
+      parts[part] = button;
+      keeps.append(button);
+    }
+    // Which player, when more than one has music.
+    const players = el("div", "players");
+    players.setAttribute("role", "group");
+    players.setAttribute("aria-label", "Player");
+    node.append(players, cover, about, along, buttons, keeps);
+
+    let card = {};
+    let shown = "";
+    let pictured = null;
+    let shownOnce = false;
+
+    function picture(source) {
+      if (pictured === source) return;
+      pictured = source;
+      const none = () => cover.replaceChildren(el("span", "none", "♫"));
+      const draw = (agreed) =>
+        window.AlwaysBotPicture.load(source, agreed).then((result) => {
+          // Another song came meanwhile.
+          if (pictured !== source) return;
+          if (result.kind === "ask") {
+            const ask = el("button", "", "Show the cover");
+            ask.type = "button";
+            ask.title = `Loads it from ${result.site}`;
+            ask.addEventListener("click", () => draw(true));
+            cover.replaceChildren(ask);
+            return;
+          }
+          const img = el("img");
+          img.alt = "";
+          img.addEventListener("error", none);
+          img.src = result.data;
+          cover.replaceChildren(img);
+        }, () => pictured === source && none());
+      none();
+      if (source) draw(false);
+    }
+
+    // The player is asked every two seconds; between, the clock goes on.
+    function tick() {
+      const since = card.playing ? Math.max(Date.now() / 1000 - card.at, 0) : 0;
+      const at = Math.min(card.position + since, card.length);
+      set(passed, clock(at));
+      bar.firstChild.style.width = `${(100 * at) / card.length}%`;
+    }
+    const timer = setInterval(() => {
+      if (node.isConnected) shownOnce = true;
+      else if (shownOnce) clearInterval(timer);
+      if (card.playing && card.length) tick();
+    }, 500);
+
+    return {
+      node,
+      update(slot) {
+        const next = JSON.stringify(slot.card);
+        if (next === shown) return;
+        shown = next;
+        card = slot.card;
+        const plays = Boolean(card.title);
+        node.classList.toggle("idle", !plays);
+        set(title, plays ? card.title : "Nothing is playing");
+        set(artist, plays ? card.artist : `Start a song in ${card.player || "your music player"} and it shows up here.`);
+        set(album, card.album);
+        title.title = card.title;
+        play.querySelector("path").setAttribute("d", SIGNS[card.playing ? "pause" : "play"]);
+        play.title = card.playing ? "Pause" : "Play";
+        play.setAttribute("aria-label", play.title);
+        along.hidden = !plays || !card.length;
+        buttons.hidden = keeps.hidden = !plays;
+        parts.album.hidden = !card.album;
+        parts.artist.hidden = !card.artist;
+        back.disabled = !card.previous;
+        on.disabled = !card.next;
+        players.hidden = !card.players.length;
+        players.replaceChildren(
+          ...card.players.map((player) => {
+            const button = el("button", "", player.name);
+            button.type = "button";
+            button.setAttribute("aria-pressed", player.shown);
+            button.addEventListener("click", () => tools.player(player.program));
+            return button;
+          }),
+        );
+        picture(card.cover);
+        if (card.length) {
+          set(whole, clock(card.length));
+          tick();
+        }
+      },
+    };
   }
 
   const degrees = (value) => `${value}°`;

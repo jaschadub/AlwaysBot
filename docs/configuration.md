@@ -180,7 +180,7 @@ See [Calls from coding agents](agent-calls.md).
 ```toml
 [pictures]
 # Pictures from these sites load by themselves; others wait for a click
-sites = ["i.discogs.com", "upload.wikimedia.org"]
+sites = ["i.discogs.com", "i.scdn.co", "upload.wikimedia.org"]
 ```
 
 ## Updates

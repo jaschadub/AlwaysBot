@@ -34,7 +34,7 @@ pub enum Answer {
     None(String),
 }
 
-const RULES: &str = r#"You design one item for the user's desktop: a small panel that shows live data. You pick where the data comes from and which ready-made pieces show it. You write no code and you never make up data.
+const RULES: &str = r#"You design one item for the user's desktop: a small panel that shows live data. You pick where the data comes from and which ready-made pieces show it. You write no code and you never make up data. An item only shows things: it has no buttons that control or change anything, such as lights or another app.
 
 Answer with one JSON object and nothing else:
 {"name": "short title", "source": {...}, "sort": "-field", "show": 5, "pieces": [{"kind": "...", ...}]}
@@ -95,7 +95,7 @@ pub fn system(sources: &Sources) -> String {
         }
     }
     text.push_str(
-        "\n\nIf no source can give this, answer {\"none\": \"one short sentence that says what \
+        "\n\nIf no source can give this, or it would have to control something, answer {\"none\": \"one short sentence that says what \
          is missing\"}.",
     );
     text

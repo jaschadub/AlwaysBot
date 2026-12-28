@@ -21,7 +21,8 @@ the canvas is open:
 
 Your brain picks where the data comes from and which ready-made pieces show
 it. It does not write a program, so an item can do no more than read and
-draw. The last three lines above are so common that no brain is asked.
+draw: it cannot control lights or another app. A card that controls your music
+player is there [ready-made](canvas.md#music). The last three lines above are so common that no brain is asked.
 
 ## Shape it
 

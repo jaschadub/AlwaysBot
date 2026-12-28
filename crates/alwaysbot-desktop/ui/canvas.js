@@ -297,7 +297,8 @@
       const weather = sheet.origin.feed?.kind === "weather";
       const item = sheet.item?.asks ? null : sheet.item;
       const roomy = weather || ROOMY.has(item?.kind);
-      const wide = roomy || nodes.page.querySelector("th:nth-child(4)") ? 560 : item ? 400 : WIDTH;
+      const music = sheet.origin.feed?.kind === "music";
+      const wide = roomy || nodes.page.querySelector("th:nth-child(4)") ? 560 : item || music ? 400 : WIDTH;
       // An answer still to come gets room to grow into.
       const h = sheet.busy || sheet.waiting ? 300 : natural(nodes, wide);
       act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most) });
@@ -425,6 +426,13 @@
         pick: (part, key) => act({ do: "pick", id, part, key }),
         ask: (text) => toChat(id, text),
         copy: (text) => invoke("copy_text", { text }),
+        music: (button) => act({ do: "music", id, button }),
+        player: (player) => act({ do: "player", id, player }),
+        keepSong: (part, button) =>
+          invoke("canvas_do", { deed: { do: "keepmusic", id, part } }).then(
+            () => flash(button, "Saved"),
+            (error) => say(String(error), "trouble"),
+          ),
         link: askLink,
       }),
     };
@@ -548,7 +556,8 @@
     nodes.open.hidden = !sheet.page;
     if (sheet.page) nodes.open.textContent = `${sheet.page.label} ↗`;
     nodes.copy.hidden = sheet.busy || Boolean(sheet.item?.asks);
-    nodes.save.hidden = sheet.busy || Boolean(sheet.item);
+    // The music card has its own ways to keep a song.
+    nodes.save.hidden = sheet.busy || Boolean(sheet.item) || sheet.origin.feed?.kind === "music";
     const { item } = sheet;
     nodes.keep.hidden = !item || item.kept || item.changed || Boolean(item.asks) || sheet.busy || sheet.private;
     // An answer coming in is followed, unless the user scrolled up.
@@ -947,6 +956,7 @@
       offers.journal
         ? ["This computer's log", live({ kind: "log" })]
         : ["A log file…", () => begin("Show the log ~/")],
+      ...(offers.music ? [["Music player", live({ kind: "music" })]] : []),
       ...(offers.agents ? [["Agents", live({ kind: "agents" })]] : []),
       ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
     ];

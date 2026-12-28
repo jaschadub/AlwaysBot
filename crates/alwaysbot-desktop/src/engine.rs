@@ -1129,6 +1129,14 @@ fn about_music(
     emit: &mut impl FnMut(Update),
 ) -> bool {
     use alwaysbot_core::chores::{self, Music};
+    if let Some(part) = chores::keep_music(text) {
+        emit(Update::Chat(ChatEvent::You {
+            text: shown.to_string(),
+        }));
+        let line = crate::canvas::music::keep_playing(part).unwrap_or_else(|why| why);
+        local_reply(name, presence, voice, &[ReplyEvent::Sentence(line)], emit);
+        return true;
+    }
     let Some(asked) = chores::music(text) else {
         return false;
     };

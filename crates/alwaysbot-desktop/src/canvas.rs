@@ -27,6 +27,7 @@ use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
 use alwaysbot_core::canvas::layout::{self, Rect};
 use alwaysbot_core::canvas::look::{Changes, Wish};
+use alwaysbot_core::canvas::music::{Card, Part};
 use alwaysbot_core::canvas::surface::{Slot, Surface};
 use alwaysbot_core::handed::{Handed, Kind};
 use alwaysbot_core::paths::Paths;
@@ -38,6 +39,7 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Windo
 use crate::engine::{ChatEvent, Command};
 
 pub mod items;
+pub mod music;
 
 const LABEL: &str = "canvas";
 /// How often a sheet being written is drawn again.
@@ -373,9 +375,12 @@ impl State {
         })?;
         if new {
             // Once for the sheet, not each time it is fetched again.
-            let local = matches!(feed, Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents);
+            let local = matches!(
+                feed,
+                Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents | Feed::Music { .. }
+            );
             let kind = match feed {
-                Feed::Log { .. } | Feed::Agents => activity::Kind::Read,
+                Feed::Log { .. } | Feed::Agents | Feed::Music { .. } => activity::Kind::Read,
                 _ => activity::Kind::Tool,
             };
             let entry = activity::Entry::new(kind, "put a live sheet up")
@@ -1206,7 +1211,20 @@ fn fetch(app: &AppHandle, feed: &Feed) {
     let Some(paths) = state(app).map(|state| state.paths.clone()) else {
         return;
     };
-    let result = fetching::fetch(&paths, feed);
+    let result = match feed {
+        Feed::Music { player } => music::read(player).map(Card::fetched),
+        feed => fetching::fetch(&paths, feed),
+    };
+    // A song that goes on is not drawn again every two seconds.
+    if let (Some(mut state), Ok(fetched)) = (state(app), &result) {
+        if let Some(brought) = state.brought.get_mut(feed) {
+            if brought.trouble.is_none() && music::goes_on(brought.fetched.as_ref(), fetched) {
+                brought.fetching = false;
+                brought.next = now() + feed.every();
+                return;
+            }
+        }
+    }
     if let Err(trouble) = &result {
         eprintln!("{} brought nothing: {}", feed.source(), trouble.why);
     }
@@ -1319,6 +1337,21 @@ pub enum Deed {
     /// Take a kept item off the menu.
     Forget {
         name: String,
+    },
+    /// A button on the music card.
+    Music {
+        id: String,
+        button: String,
+    },
+    /// Show this player on the music card.
+    Player {
+        id: String,
+        player: String,
+    },
+    /// Put the song on the card, its album or artist in the notes.
+    KeepMusic {
+        id: String,
+        part: Part,
     },
     /// The user agrees to what an item reads.
     Allow {
@@ -1440,6 +1473,7 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
         deed,
         Deed::Show { .. }
             | Deed::Live { .. }
+            | Deed::Player { .. }
             | Deed::Refresh { .. }
             | Deed::Item { .. }
             | Deed::Import { .. }
@@ -1460,6 +1494,9 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
             change(&app, |_| ());
         }
         return Ok(());
+    }
+    if let Deed::Music { id, button } = &deed {
+        return music::press(&app, id, button);
     }
     // Typing and moving are on the page already; drawing them again would
     // only get in the way.
@@ -1495,6 +1532,13 @@ impl State {
                 self.show(&topics)?;
             }
             Deed::Live { feed } => self.show_live(&feed)?,
+            // It only steers the player, before anything here changes.
+            Deed::Music { .. } => {}
+            Deed::Player { id, player } => self.turn_to_player(&id, player)?,
+            Deed::KeepMusic { id, part } => {
+                let song = self.song(&id).ok_or("That sheet has no music.")?;
+                music::keep(song, part)?;
+            }
             Deed::Item { name, kept } => self.put_item(&name, kept)?,
             Deed::Import { text } => {
                 let item = alwaysbot_core::canvas::item::Item::read(&text)?;
@@ -1732,6 +1776,8 @@ pub struct Offers {
     journal: bool,
     /// There are agents to watch.
     agents: bool,
+    /// Music players can be seen and steered.
+    music: bool,
     tools: Vec<Offer>,
     /// The user's own items, and ones to start from.
     items: Vec<String>,
@@ -1750,6 +1796,7 @@ pub async fn canvas_offers() -> Offers {
             place: !config.brief.place(&config.bot.location).is_empty(),
             journal: fetching::has_journal(),
             agents: fetching::has_agents(&paths, &config),
+            music: cfg!(target_os = "linux"),
             tools: offers(),
         })
     };

@@ -2097,3 +2097,143 @@ th[aria-sort="descending"] button::after {
 .narrow:not(.crowded) #add-bar {
   flex-basis: 100%;
 }
+
+/* The song that plays */
+.music {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 12px 16px;
+  align-items: center;
+}
+.music p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.music .cover {
+  display: grid;
+  place-items: center;
+  width: 104px;
+  height: 104px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--well);
+  color: var(--faint);
+  text-align: center;
+}
+.music .cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.music .none {
+  font-size: 2.6em;
+}
+.music .song {
+  font-size: 1.24em;
+  font-weight: 680;
+}
+.music .album {
+  color: var(--faint);
+  font-size: 0.9em;
+}
+.music :is(.players, .along, .buttons, .keeps) {
+  grid-column: 1 / -1;
+}
+.music .along {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  color: var(--faint);
+  font-size: 0.82em;
+  font-variant-numeric: tabular-nums;
+}
+.music .bar {
+  flex: 1;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--rule);
+}
+.music .bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+.music .buttons {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+}
+.music button {
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
+}
+.music button:hover {
+  background: var(--well);
+}
+.music .buttons button {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+}
+.music .buttons svg {
+  display: block;
+  width: 22px;
+  margin: auto;
+  fill: currentColor;
+}
+.music .buttons .play_pause {
+  width: 54px;
+  height: 54px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.music .buttons .play_pause svg {
+  width: 28px;
+}
+.music .keeps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  color: var(--faint);
+  font-size: 0.86em;
+}
+.music .keeps button {
+  padding: 3px 10px;
+}
+.music .players {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.music .players button {
+  padding: 3px 11px;
+  border-radius: 999px;
+  font-size: 0.86em;
+}
+.music .players [aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.music button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.music.idle .artist {
+  color: var(--faint);
+  white-space: normal;
+}
+.music [hidden] {
+  display: none;
+}

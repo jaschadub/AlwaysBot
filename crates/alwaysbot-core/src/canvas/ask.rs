@@ -11,6 +11,7 @@ use super::facts::Topic;
 use super::feeds::{self, Feed};
 use super::item::maker;
 use super::look::{self, Said, Wish};
+use super::music;
 use super::surface::Shape;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +75,7 @@ impl Ask {
             Ask::Live(Feed::Issues { .. }) => "Here are the issues.".to_string(),
             Ask::Live(Feed::Log { .. }) => "Here is the log.".to_string(),
             Ask::Live(Feed::Agents) => "Here are your agents.".to_string(),
+            Ask::Live(Feed::Music { .. }) => "Here is your music.".to_string(),
             Ask::Live(Feed::Tool { .. }) => "It's on the canvas.".to_string(),
             Ask::WhichRepository => {
                 "Which repository? Say it like \u{201c}issues from owner/name on the canvas\u{201d}."
@@ -144,7 +146,10 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
         .filter(|_| named || place.on_canvas || place.open)
         .filter(|_| !chart::wanted(text) || maker::quick(text).is_some())
     {
-        return Some(Ask::Item(wish));
+        return Some(match music::wished(&wish) {
+            Some(feed) => Ask::Live(feed),
+            None => Ask::Item(wish),
+        });
     }
     if !named && !place.on_canvas {
         return (place.open && chart::wanted(text)).then(|| write(text));
@@ -165,6 +170,9 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     };
     if let Some(ask) = live(&without_end(text), end.is_some()) {
         return Some(ask);
+    }
+    if let Some(feed) = music::asked(&without_end(text)) {
+        return Some(Ask::Live(feed));
     }
     if let Some(ask) = put(wish) {
         return Some(ask);
