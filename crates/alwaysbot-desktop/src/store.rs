@@ -3,11 +3,12 @@
 //! happens here in Rust, only after the user clicked, and the page only
 //! ever gets checked data (pictures as data: addresses).
 
-use alwaysbot_brain::store::StoreClient;
+use alwaysbot_brain::store::{StoreClient, StoreError, Trouble};
 use alwaysbot_core::character::{self, Spec};
 use alwaysbot_core::store::{self, Entry, Index};
 use serde::Serialize;
-use std::sync::Mutex;
+use std::collections::BTreeMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::settings::CharacterList;
@@ -46,10 +47,19 @@ pub struct StorePage {
     /// How many of the store's packs this AlwaysBot could not read and
     /// left out of the list.
     pub skipped: usize,
+    /// The store could not be reached and this is its list from earlier.
+    pub earlier: bool,
 }
 
+/// One client for as long as the program runs, so pictures and packs share
+/// connections and what was downloaded for Show is there for Add.
 fn client() -> Result<StoreClient, String> {
-    StoreClient::new()
+    static CLIENT: OnceLock<StoreClient> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = StoreClient::new()?;
+    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 /// The index from the last listing, so pictures asked for while the list
@@ -63,28 +73,49 @@ fn remember(index: &Index) {
     }
 }
 
-async fn recent_index(client: &StoreClient) -> Result<Index, String> {
-    let kept = LAST_INDEX.lock().ok().and_then(|last| {
-        last.as_ref()
-            .filter(|(at, _)| at.elapsed() < INDEX_KEPT)
-            .map(|(_, index)| index.clone())
-    });
-    match kept {
+/// The list last read, if it is no older than `age`.
+fn kept_index(age: Duration) -> Option<Index> {
+    let last = LAST_INDEX.lock().ok()?;
+    let (at, index) = last.as_ref()?;
+    (at.elapsed() < age).then(|| index.clone())
+}
+
+async fn fresh_index(client: &StoreClient) -> Result<Index, StoreError> {
+    let index = client.index().await?;
+    remember(&index);
+    Ok(index)
+}
+
+async fn recent_index(client: &StoreClient) -> Result<Index, StoreError> {
+    match kept_index(INDEX_KEPT) {
         Some(index) => Ok(index),
-        None => {
-            let index = client.index().await?;
-            remember(&index);
-            Ok(index)
-        }
+        None => fresh_index(client).await,
     }
 }
 
-async fn entry(client: &StoreClient, id: &str) -> Result<Entry, String> {
-    let index = client.index().await?;
+fn find(index: &Index, id: &str) -> Result<Entry, String> {
     index
         .find(id)
         .cloned()
-        .ok_or_else(|| format!("the store has no character called \"{id}\" any more"))
+        .ok_or_else(|| format!("The store has no character called \"{id}\" any more."))
+}
+
+/// A pack's entry and its files, going by the list already on screen. If
+/// the store changed since, the list is read again, once.
+async fn fetch(
+    client: &StoreClient,
+    id: &str,
+) -> Result<(Entry, BTreeMap<String, Vec<u8>>), String> {
+    let entry = find(&recent_index(client).await?, id)?;
+    match client.download(&entry).await {
+        Ok(files) => Ok((entry, files)),
+        Err(error) if matches!(error.trouble, Trouble::Mismatch | Trouble::Missing) => {
+            let entry = find(&fresh_index(client).await?, id)?;
+            let files = client.download(&entry).await?;
+            Ok((entry, files))
+        }
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// A PNG preview that passes the same picture check a pack's parts get.
@@ -101,9 +132,14 @@ fn picture(bytes: &[u8]) -> Option<String> {
 pub async fn store_list() -> Result<StorePage, String> {
     let (paths, _) = crate::load_config()?;
     let client = client()?;
-    let index = client.index().await?;
+    let (index, earlier) = match fresh_index(&client).await {
+        Ok(index) => (index, false),
+        Err(error) => match kept_index(Duration::MAX) {
+            Some(index) if error.trouble == Trouble::Away => (index, true),
+            _ => return Err(error.into()),
+        },
+    };
     let added = store::installed(&paths);
-    remember(&index);
     for problem in &index.skipped {
         eprintln!("character store: left out of the list: {problem}");
     }
@@ -111,12 +147,13 @@ pub async fn store_list() -> Result<StorePage, String> {
         items: items(&index, &added),
         page: store::STORE_PAGE,
         skipped: index.skipped.len(),
+        earlier,
     })
 }
 
 /// The list's items, in the store's order, each knowing its place in the
 /// popular order.
-fn items(index: &Index, added: &std::collections::BTreeMap<String, String>) -> Vec<StoreItem> {
+fn items(index: &Index, added: &BTreeMap<String, String>) -> Vec<StoreItem> {
     let mut popular = index.packs.clone();
     store::sort(&mut popular, store::Order::Popular);
     let mut items = Vec::new();
@@ -167,8 +204,7 @@ pub async fn store_picture(id: String) -> Result<Option<String>, String> {
 #[tauri::command]
 pub async fn store_try(id: String) -> Result<Spec, String> {
     let client = client()?;
-    let entry = entry(&client, &id).await?;
-    let files = client.download(&entry).await?;
+    let (entry, files) = fetch(&client, &id).await?;
     let pack = entry
         .verify(&files)
         .map_err(|problems| format!("{id} did not pass its checks: {problems}"))?;
@@ -181,8 +217,7 @@ pub async fn store_try(id: String) -> Result<Spec, String> {
 pub async fn store_add(id: String) -> Result<CharacterList, String> {
     let (paths, config) = crate::load_config()?;
     let client = client()?;
-    let entry = entry(&client, &id).await?;
-    let files = client.download(&entry).await?;
+    let (entry, files) = fetch(&client, &id).await?;
     store::install(&paths, &entry, &files).map_err(|error| error.to_string())?;
     Ok(CharacterList::gather(&paths, &config.bot.character))
 }

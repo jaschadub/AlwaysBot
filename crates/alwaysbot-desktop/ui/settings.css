@@ -654,6 +654,7 @@ button.link[hidden] {
 .store-tools label {
   margin: 0;
 }
+#store_again,
 #store_more {
   margin-top: 8px;
 }
