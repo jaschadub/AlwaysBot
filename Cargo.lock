@@ -193,6 +193,7 @@ dependencies = [
  "anyhow",
  "async-trait",
  "chrono",
+ "directories",
  "gtk",
  "serde",
  "serde_json",

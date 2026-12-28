@@ -33,13 +33,13 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "cve feed" | What a [tool you turned on](tools.md#programs-on-your-computer-through-mcp) answers, live |
 | "this computer's log", "show ~/build.log" | A [log](#logs-and-events), live |
 | "my agents", "Claude Code sessions" | What your [other agents](#other-agents) are doing, live |
+| "make me a card with …", "bitcoin price", "currency converter" | [Your own item](canvas-items.md): you describe it, and shape it until it is right |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
 Type these in the box at the bottom of the canvas, or pick one with **▾**
 beside it. There you can leave out "on the canvas" for all but the first. By
 voice and in the bot's chat, only a message that names the canvas counts, or
-one that asks for a chart while the canvas is open.
-
+one that asks for a one that asks for a chart or an item while the canvas is open.
 Anything else you type in the box is a message for the bot: its chat opens
 with your words in it, and nothing is sent until you send it.
 

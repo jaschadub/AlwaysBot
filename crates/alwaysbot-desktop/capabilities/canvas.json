@@ -26,6 +26,10 @@
     "allow-canvas-close",
     "allow-canvas-pin",
     "allow-canvas-resize",
+    "allow-canvas-shape",
+    "allow-canvas-export",
+    "allow-picture",
+    "allow-open-picture",
     "allow-sheet-pin-kind"
   ]
 }

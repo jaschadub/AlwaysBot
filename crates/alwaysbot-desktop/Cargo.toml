@@ -23,6 +23,7 @@ alwaysbot-brain = { path = "../alwaysbot-brain" }
 alwaysbot-core = { path = "../alwaysbot-core" }
 anyhow.workspace = true
 chrono.workspace = true
+directories.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # `macos-private-api` lets the window be see-through on a Mac; it changes

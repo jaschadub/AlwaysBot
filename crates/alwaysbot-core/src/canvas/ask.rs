@@ -8,6 +8,7 @@ use super::chart;
 use super::cut;
 use super::facts::Topic;
 use super::feeds::{self, Feed};
+use super::item::maker;
 use super::look::{self, Said, Wish};
 use super::surface::Shape;
 
@@ -33,6 +34,10 @@ pub enum Ask {
         request: String,
         title: String,
     },
+    /// A new item, designed from these words.
+    Item(String),
+    /// The item in front, changed as these words say.
+    Shape(String),
     Look(Wish),
     /// Asked to hide what has to stay in sight.
     MustStay,
@@ -73,6 +78,8 @@ impl Ask {
             Ask::List(title) if title == "List" => "A new list.".to_string(),
             Ask::List(title) => format!("A list for {title}."),
             Ask::Last | Ask::Write { .. } => "It's on the canvas.".to_string(),
+            Ask::Item(_) => "On it.".to_string(),
+            Ask::Shape(_) => "Like this?".to_string(),
             Ask::Look(wish) => format!("{}. Keep it?", capital(&wish.words.join(", "))),
             Ask::MustStay => "Warnings, permission questions and the microphone's state \
                  always stay in sight."
@@ -123,6 +130,14 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
             | "put it back" | "take it back" | "never mind" | "revert" => return Some(Ask::Undo),
             _ => {}
         }
+    }
+    // "… on the canvas" adds nothing to a wish for an item.
+    if let Some(wish) = maker::asked(&without_end(text), place.on_canvas)
+        .or_else(|| (place.on_canvas && maker::quick(text).is_some()).then(|| text.to_string()))
+        .filter(|_| named || place.on_canvas || place.open)
+        .filter(|_| !chart::wanted(text) || maker::quick(text).is_some())
+    {
+        return Some(Ask::Item(wish));
     }
     if !named && !place.on_canvas {
         return (place.open && chart::wanted(text)).then(|| write(text));

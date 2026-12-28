@@ -2,8 +2,9 @@
 //! show. The format is a closed profile of the A2UI 1.0 messages (create a
 //! surface, replace a part, replace a value, delete), so programs that
 //! speak it can put a sheet on the canvas. It has no place for markup,
-//! styles, scripts, addresses or commands: a message with anything this
-//! version does not know is refused whole.
+//! styles, scripts or commands, and the only addresses are of pictures,
+//! which load as in the chat: a message with anything this version does not
+//! know is refused whole.
 //!
 //! Everything from outside goes through [`decode`] (size, nesting, repeated
 //! or reserved keys, unknown fields) and [`Surface::check`] (the tree and
@@ -16,6 +17,7 @@ use serde::de::{DeserializeSeed, Error as _, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::item::draw::Drawn;
 use super::logs::{self, Event};
 use super::weather;
 
@@ -207,6 +209,11 @@ pub enum Part {
         label: String,
         data: Binding,
     },
+    Piece {
+        id: String,
+        label: String,
+        data: Binding,
+    },
     Request {
         id: String,
         action: Action,
@@ -233,6 +240,7 @@ impl Part {
             | Part::Choice { id, .. }
             | Part::Log { id, .. }
             | Part::Weather { id, .. }
+            | Part::Piece { id, .. }
             | Part::Request { id, .. } => id,
         }
     }
@@ -257,6 +265,7 @@ impl Part {
             Part::Choice { .. } => "Choice",
             Part::Log { .. } => "Log",
             Part::Weather { .. } => "Weather",
+            Part::Piece { .. } => "Piece",
             Part::Request { .. } => "Request",
         }
     }
@@ -286,7 +295,8 @@ impl Part {
             | Part::Evidence { label, data, .. }
             | Part::Choice { label, data, .. }
             | Part::Log { label, data, .. }
-            | Part::Weather { label, data, .. } => Some((label, data)),
+            | Part::Weather { label, data, .. }
+            | Part::Piece { label, data, .. } => Some((label, data)),
             _ => None,
         }
     }
@@ -425,6 +435,10 @@ pub enum Slot {
     Weather {
         card: weather::Card,
     },
+    /// A ready-made piece of an item the user designed.
+    Piece {
+        piece: Drawn,
+    },
 }
 
 impl Slot {
@@ -444,6 +458,7 @@ impl Slot {
             Slot::Choice { .. } => "Choice",
             Slot::Log { .. } => "Log",
             Slot::Weather { .. } => "Weather",
+            Slot::Piece { .. } => "Piece",
         }
     }
 
@@ -467,6 +482,7 @@ impl Slot {
             Slot::Choice { .. } => Part::Choice { id, label, data },
             Slot::Log { .. } => Part::Log { id, label, data },
             Slot::Weather { .. } => Part::Weather { id, label, data },
+            Slot::Piece { .. } => Part::Piece { id, label, data },
         }
     }
 
@@ -573,6 +589,9 @@ impl Slot {
                     count(event.times as usize, 1, logs::MAX_TIMES as usize, at)
                 })
             }
+            Slot::Piece { piece } => piece
+                .check()
+                .or_else(|why| refuse("invalid_schema", at, why)),
             Slot::Weather { card } => card
                 .check()
                 .or_else(|why| refuse("invalid_schema", at, why)),

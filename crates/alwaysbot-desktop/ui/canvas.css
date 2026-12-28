@@ -668,6 +668,12 @@ button[aria-pressed="true"] {
   font-weight: 650;
   font-variant-numeric: tabular-nums;
 }
+/* A name is not broken for the shares, which the slices show as well. */
+@container (max-width: 350px) {
+  .pie li .faint {
+    display: none;
+  }
+}
 .pie .slice {
   fill: var(--slice);
   stroke: var(--paper);

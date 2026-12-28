@@ -1,0 +1,651 @@
+//! Items the user designs (`alwaysbot_core::canvas::item`) on the canvas:
+//! made from their words by the brain, changed by words or in the item's
+//! own panel, and read again and again without the brain. A source is read
+//! only once the user agreed to it on the sheet itself.
+
+use alwaysbot_brain::items::{self as making, Job};
+use alwaysbot_core::canvas::item::{self, data, draw, maker, shape, Kind, Size, Source};
+use serde_json::Value;
+
+use super::*;
+// The readings of this computer are called items as well.
+use alwaysbot_core::canvas::item::Item;
+
+/// How long "keep it" and "undo" mean the item changed last, in seconds.
+const TALKED_ABOUT: i64 = 60;
+/// How often the brain fits an item it designed to what its data has.
+const FITS: u8 = 2;
+
+/// The item in front and the fields of its data, for what the user says in
+/// the chat, which has no window to ask.
+static FRONT: Mutex<Option<(Item, Vec<String>)>> = Mutex::new(None);
+
+/// What the canvas holds for items.
+pub(super) struct Making {
+    allowed: item::Allowed,
+    /// What each source brought last.
+    brought: BTreeMap<String, Brought<Value>>,
+    /// Items fresh from the brain, which has not seen the names of their
+    /// fields yet, and how often it may correct them.
+    fitting: BTreeMap<String, u8>,
+    /// The item that changed last, and when.
+    changed: Option<(String, i64)>,
+}
+
+impl Making {
+    pub(super) fn new(home: &std::path::Path) -> Self {
+        Self {
+            allowed: item::Allowed::load(home),
+            brought: BTreeMap::new(),
+            fitting: BTreeMap::new(),
+            changed: None,
+        }
+    }
+}
+
+/// The same source for two items is read once.
+fn key(source: &Source) -> String {
+    serde_json::to_string(source).unwrap_or_default()
+}
+
+/// What the page needs to draw an item's own panel.
+#[derive(Debug, Clone, Serialize)]
+pub(super) struct Shown {
+    /// What the user is asked before it is read: a question and exactly
+    /// what would be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    asks: Option<(String, String)>,
+    kept: bool,
+    /// It has changes nobody kept yet.
+    changed: bool,
+    /// The names in its data that it can be sorted by.
+    fields: Vec<String>,
+    /// How its records can be shown, and how they are.
+    kinds: Vec<Kind>,
+    kind: Option<Kind>,
+    /// The size of its pictures, when it has any.
+    size: Option<Size>,
+    /// Minutes between two looks.
+    every: i64,
+}
+
+/// A change picked in an item's panel.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "set", content = "to", rename_all = "lowercase")]
+pub enum Pick {
+    Size(Size),
+    Sort(String),
+    Show(usize),
+    Kind(Kind),
+    Minutes(usize),
+}
+
+impl Pick {
+    fn of(self, item: &Item) -> Item {
+        let mut next = item.clone();
+        match self {
+            Pick::Size(size) => next.pieces.iter_mut().for_each(|piece| piece.size = size),
+            Pick::Sort(by) => next.sort_by(&by),
+            Pick::Show(n) => next.show_only(n),
+            Pick::Kind(kind) => next = shape::with_list(item, kind),
+            Pick::Minutes(n) => next.minutes = n,
+        }
+        next
+    }
+}
+
+/// Whether `text`, said anywhere, is about the item in front.
+pub(super) fn shapes_front(text: &str) -> bool {
+    let front = FRONT.lock().unwrap_or_else(|e| e.into_inner());
+    front
+        .as_ref()
+        .is_some_and(|(item, fields)| shape::shape(item, text, fields, false).is_some())
+}
+
+impl State {
+    fn item(&self, id: &str) -> Option<&Item> {
+        match &self.shelf.board().sheet(id)?.origin {
+            Origin::Item { item, .. } => Some(item),
+            _ => None,
+        }
+    }
+
+    fn value(&self, item: &Item) -> Option<&Value> {
+        let brought = self.making.brought.get(&key(&item.source))?;
+        brought.fetched.as_ref()
+    }
+
+    fn fields(&self, item: &Item) -> Vec<String> {
+        self.value(item)
+            .map(|value| data::fields(&data::records(value, &item.list)))
+            .unwrap_or_default()
+    }
+
+    /// Remembers what is in front, and whether there is a change to keep.
+    pub(super) fn note_front(&self) {
+        let board = self.shelf.board();
+        let front = board.front().and_then(|sheet| self.item(&sheet.id));
+        let front = front.map(|item| (item.clone(), self.fields(item)));
+        *FRONT.lock().unwrap_or_else(|e| e.into_inner()) = front;
+        let trying = board.looks.trial.is_some() || self.undecided().is_some();
+        TRYING.store(trying, Ordering::Relaxed);
+    }
+
+    /// The item "keep it" and "undo" are about.
+    pub(super) fn undecided(&self) -> Option<String> {
+        let (id, at) = self.making.changed.as_ref()?;
+        if now() - at > TALKED_ABOUT {
+            return None;
+        }
+        match &self.shelf.board().sheet(id)?.origin {
+            Origin::Item { before, kept, .. } if before.is_some() || !kept => Some(id.clone()),
+            _ => None,
+        }
+    }
+
+    /// Puts an item in front.
+    pub(super) fn show_item(&mut self, item: Item, kept: bool) -> Result<String, String> {
+        let private = self.private;
+        let before = self.names();
+        let id = self.board(|board| {
+            let id = board.show_item(item, kept, now())?;
+            if let Some(sheet) = board
+                .sheet_mut(&id)
+                .filter(|sheet| !before.contains(&sheet.id))
+            {
+                sheet.private = private;
+            }
+            Ok::<_, String>(id)
+        })?;
+        self.fill_item(&id);
+        Ok(id)
+    }
+
+    /// Changes the item on the sheet `id`, and draws it from what was read
+    /// already.
+    pub(super) fn change_item(&mut self, id: &str, next: Item) -> Result<(), String> {
+        self.board(|board| board.change_item(id, next))?;
+        self.making.changed = Some((id.to_string(), now()));
+        self.fill_item(id);
+        Ok(())
+    }
+
+    /// Changes the item as the words say, if that needs no brain.
+    pub(super) fn shape(&mut self, id: &str, text: &str, own: bool) -> Option<Result<(), String>> {
+        let item = self.item(id)?;
+        let (next, _) = shape::shape(item, text, &self.fields(item), own)?;
+        Some(self.change_item(id, next))
+    }
+
+    pub(super) fn keep_item(&mut self, id: &str) -> Result<(), String> {
+        if self
+            .shelf
+            .board()
+            .sheet(id)
+            .is_some_and(|sheet| sheet.private)
+        {
+            return Err("Nothing from a private conversation is saved.".to_string());
+        }
+        let mut item = self.item(id).ok_or("That sheet is not an item.")?.clone();
+        let home = self.paths.home.clone();
+        // Another item of the user's by that name is not written over.
+        let own = match &self.shelf.board().sheet(id).map(|sheet| &sheet.origin) {
+            Some(Origin::Item { before, kept, .. }) if *kept => {
+                Some(before.as_deref().unwrap_or(&item).slug())
+            }
+            _ => None,
+        };
+        let taken: Vec<String> = item::kept(&home).iter().map(Item::slug).collect();
+        let free =
+            |item: &Item| !taken.contains(&item.slug()) || own.as_ref() == Some(&item.slug());
+        let name = item.name.clone();
+        for n in 2..100 {
+            if free(&item) {
+                break;
+            }
+            item.name = format!("{} {n}", name.chars().take(56).collect::<String>());
+        }
+        if item.name != name {
+            self.replace_item(id, item);
+        }
+        let (item, old) = self
+            .board(|board| board.keep_item(id))
+            .ok_or("That sheet is not an item.")?;
+        self.making.changed = None;
+        item::keep(&home, &item, old.as_ref().filter(|_| own.is_some()))
+    }
+
+    pub(super) fn undo_item(&mut self, id: &str) -> bool {
+        let done = self.board(|board| board.undo_item(id));
+        self.making.changed = None;
+        self.fill_item(id);
+        done
+    }
+
+    /// The user agrees to the source of the item `id`, from now on.
+    pub(super) fn allow_item(&mut self, id: &str) -> Result<(), String> {
+        let source = self.item(id).ok_or("That item is gone.")?.source.clone();
+        self.making.allowed.add(&self.paths.home, &source)?;
+        // Once, not each time it is read again.
+        let away = matches!(
+            source,
+            Source::Web { .. } | Source::Prices { .. } | Source::Rates { .. }
+        );
+        let entry = activity::Entry::new(activity::Kind::Tool, "let items on the canvas read")
+            .target(source.who())
+            .allowed_by(activity::AllowedBy::YouAsked)
+            .reach(if away {
+                Reach::Cloud
+            } else {
+                Reach::ThisComputer
+            });
+        activity::record(&self.paths, entry);
+        for id in self.names() {
+            if self.item(&id).is_none() {
+                continue;
+            }
+            self.fill_item(&id);
+            // The question was smaller than what comes in its place.
+            let allowed = self
+                .item(&id)
+                .is_some_and(|item| self.making.allowed.has(&item.source));
+            let empty = self
+                .item(&id)
+                .is_some_and(|item| self.value(item).is_none());
+            self.edit(&id, |sheet| {
+                if allowed && empty && !sheet.moved && !sheet.pinned {
+                    sheet.place = None;
+                }
+            });
+        }
+        Ok(())
+    }
+
+    /// Draws the item on the sheet `id` from what was read last.
+    pub(super) fn fill_item(&mut self, id: &str) {
+        let Some(item) = self.item(id).cloned() else {
+            return;
+        };
+        let brought = self.making.brought.get(&key(&item.source));
+        let items = match self.value(&item) {
+            Some(value) => draw::draw(&item, value, chrono::Local::now()),
+            None => {
+                let text = if !self.making.allowed.has(&item.source) {
+                    // The page asks in its place.
+                    String::new()
+                } else {
+                    let trouble = brought.and_then(|b| b.trouble.as_ref());
+                    trouble.map_or("One moment…".to_string(), |why| sentence(why))
+                };
+                vec![(item.name.clone(), Slot::Text { text })]
+            }
+        };
+        let there = self.value(&item).is_some();
+        let surface = facts::sheet(id, &item.name, items);
+        self.board(|board| match there {
+            true => board.fill(id, surface, now()),
+            false => board.fill_meanwhile(id, surface, now()),
+        });
+    }
+
+    /// The sources to read now, each marked as being read. Items without a
+    /// drawing get one: they are not saved with it.
+    pub(super) fn items_due(&mut self) -> (Vec<Source>, bool) {
+        let mut due = Vec::new();
+        let mut filled = false;
+        for id in self.names() {
+            let Some(sheet) = self.shelf.board().sheet(&id) else {
+                continue;
+            };
+            let (rolled, empty) = (sheet.rolled, sheet.surface.is_none());
+            let Some(item) = self.item(&id) else {
+                continue;
+            };
+            let source = item.source.clone();
+            if empty {
+                self.fill_item(&id);
+                filled = true;
+            }
+            if rolled || !self.making.allowed.has(&source) {
+                continue;
+            }
+            let brought = self.making.brought.entry(key(&source)).or_default();
+            if !brought.fetching && brought.next <= now() {
+                brought.fetching = true;
+                due.push(source);
+            }
+        }
+        (due, filled)
+    }
+
+    pub(super) fn hurry_item(&mut self, id: &str) {
+        if let Some(key) = self.item(id).map(|item| key(&item.source)) {
+            self.making.brought.entry(key).or_default().hurry(now());
+        }
+    }
+
+    /// How the sheet's last line and panel read, when it is an item.
+    pub(super) fn item_view(&self, sheet: &Sheet) -> Option<(Shown, String, Option<String>, bool)> {
+        let Origin::Item { item, before, kept } = &sheet.origin else {
+            return None;
+        };
+        let brought = self.making.brought.get(&key(&item.source));
+        let there = self.value(item).is_some();
+        let allowed = self.making.allowed.has(&item.source);
+        let sample = matches!(item.source, Source::Sample { .. });
+        let source = match brought.filter(|_| there && !sample) {
+            Some(b) => format!("From {} · {}", item.source.who(), clock(b.at)),
+            None => format!("From {}", item.source.who()),
+        };
+        let pieces = match self.value(item) {
+            Some(value) => draw::fitted(item, &data::records(value, &item.list)).0,
+            None => item.pieces.clone(),
+        };
+        let pictures = |piece: &&item::Piece| {
+            piece.kind == Kind::Pictures || piece.kind == Kind::Cards && !piece.picture.is_empty()
+        };
+        let shown = Shown {
+            asks: (!allowed).then(|| item.source.question()),
+            kept: *kept,
+            changed: before.is_some(),
+            fields: self.fields(item),
+            kinds: Kind::ALL.into_iter().filter(|kind| kind.lists()).collect(),
+            kind: pieces.iter().map(|p| p.kind).find(|kind| kind.lists()),
+            size: pieces.iter().find(pictures).map(|piece| piece.size),
+            every: item.every() / 60,
+        };
+        let stale = brought.filter(|_| there).and_then(|b| b.trouble.clone());
+        let waiting = allowed && brought.is_none_or(|b| !there && b.trouble.is_none());
+        Some((shown, source, stale, waiting))
+    }
+
+    pub(super) fn item_may_go(&self, sheet: &Sheet) -> bool {
+        match &sheet.origin {
+            Origin::Item { item, .. } => {
+                self.value(item).is_some() && item.source.may_be_asked_about()
+            }
+            _ => true,
+        }
+    }
+}
+
+/// Reads `source` and draws the items that show it.
+pub(super) fn fetch(app: &AppHandle, source: &Source) {
+    let Some(paths) = state(app).map(|state| state.paths.clone()) else {
+        return;
+    };
+    let result = making::fetch(&paths, source);
+    if let Err(trouble) = &result {
+        eprintln!("{} brought nothing: {}", source.who(), trouble.why);
+    }
+    let refits = change(app, |state| {
+        let mut every = i64::MAX;
+        let mut shown = Vec::new();
+        for id in state.names() {
+            if let Some(item) = state.item(&id).filter(|item| item.source == *source) {
+                every = every.min(item.every());
+                shown.push(id);
+            }
+        }
+        let brought = state.making.brought.entry(key(source)).or_default();
+        brought.take(every.min(24 * 3600), result, now());
+        let mut refits = Vec::new();
+        for id in shown {
+            refits.extend(state.unfitted(&id));
+            state.fill_item(&id);
+        }
+        refits
+    });
+    for (id, job) in refits.unwrap_or_default() {
+        design(app, id, job);
+    }
+}
+
+impl State {
+    /// What the brain is asked when an item it designed names fields its
+    /// data does not have.
+    fn unfitted(&mut self, id: &str) -> Option<(String, Job)> {
+        let item = self.item(id)?.clone();
+        let value = self.value(&item)?;
+        let records = data::records(value, &item.list);
+        let (_, unknown) = draw::fitted(&item, &records);
+        let fields = data::fields(&records);
+        let left = self.making.fitting.get(id).copied()?;
+        if unknown.is_empty() || fields.is_empty() || left == 0 {
+            self.making.fitting.remove(id);
+            return None;
+        }
+        self.making.fitting.insert(id.to_string(), left - 1);
+        Some((id.to_string(), Job::Refit(Box::new(item), unknown, fields)))
+    }
+}
+
+/// The user's item called `name`, or one of the ready ones, and whether it
+/// is theirs.
+pub(super) fn known(name: &str) -> Option<(Item, bool)> {
+    let home = Paths::discover().ok()?.home;
+    let plain = |name: &str| {
+        let name = name.trim().to_lowercase();
+        name.strip_prefix("my ").unwrap_or(&name).to_string()
+    };
+    let wanted = plain(name);
+    let mine = item::kept(&home).into_iter().map(|item| (item, true));
+    let ready = item::ready_made().into_iter().map(|item| (item, false));
+    mine.chain(ready)
+        .find(|(item, _)| plain(&item.name) == wanted)
+}
+
+/// Starts a new item for `wish`: at once when it is a common one, or on a
+/// sheet that waits for the brain.
+pub(super) fn begin(app: &AppHandle, wish: &str) -> Result<(), String> {
+    let there = known(wish).or_else(|| Some((maker::quick(wish)?, false)));
+    if let Some((item, kept)) = there {
+        change(app, |state| {
+            let id = state.show_item(item, kept)?;
+            state.making.changed = Some((id, now()));
+            Ok::<_, String>(())
+        })
+        .unwrap_or(Ok(()))?;
+        freshen(app);
+        return Ok(());
+    }
+    let id = change(app, |state| {
+        let origin = Origin::Bot {
+            by: String::new(),
+            away: false,
+        };
+        let id = state.add("New item", origin, |_| None)?;
+        state.edit(&id, |sheet| sheet.busy = true);
+        let text = "Working out where to get that and how to show it…".to_string();
+        let surface = facts::sheet(
+            &id,
+            "New item",
+            vec![("New item".to_string(), Slot::Text { text })],
+        );
+        state.board(|board| board.fill_meanwhile(&id, surface, now()));
+        Ok::<_, String>(id)
+    })
+    .ok_or("The canvas is not ready.")??;
+    design(app, id, Job::New(wish.to_string()));
+    Ok(())
+}
+
+/// Changes the item `id` as `text` says. True when the brain has to work
+/// it out.
+pub(super) fn reshape(app: &AppHandle, id: &str, text: &str, own: bool) -> Result<bool, String> {
+    let job = change(app, |state| {
+        if let Some(done) = state.shape(id, text, own) {
+            return done.map(|()| None);
+        }
+        let item = state.item(id).ok_or("That item is gone.")?.clone();
+        if state
+            .shelf
+            .board()
+            .sheet(id)
+            .is_some_and(|sheet| sheet.busy)
+        {
+            return Err("I am still on the last change.".to_string());
+        }
+        state.edit(id, |sheet| sheet.busy = true);
+        let fields = state.fields(&item);
+        Ok(Some(Job::Change(Box::new(item), text.to_string(), fields)))
+    })
+    .ok_or("The canvas is not ready.")??;
+    let Some(job) = job else {
+        return Ok(false);
+    };
+    design(app, id.to_string(), job);
+    Ok(true)
+}
+
+/// Has the brain do `job` for the sheet `id`, on a thread of its own.
+fn design(app: &AppHandle, id: String, job: Job) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(paths) = state(&app).map(|state| state.paths.clone()) else {
+            return;
+        };
+        let made = work(&paths, &job);
+        let refit = matches!(job, Job::Refit(..));
+        let failed = change(&app, |state| {
+            state.edit(&id, |sheet| sheet.busy = false);
+            match (made, &job) {
+                // Closed meanwhile.
+                _ if state.shelf.board().sheet(&id).is_none() => None,
+                (Ok(item), Job::New(_)) => {
+                    state.edit(&id, |sheet| {
+                        sheet.title.clone_from(&item.name);
+                        sheet.origin = Origin::Item {
+                            item: Box::new(item),
+                            before: None,
+                            kept: false,
+                        };
+                        // It is measured and placed as what it is.
+                        if !sheet.moved {
+                            sheet.place = None;
+                        }
+                    });
+                    state.making.fitting.insert(id.clone(), FITS);
+                    state.making.changed = Some((id.clone(), now()));
+                    state.fill_item(&id);
+                    None
+                }
+                (Ok(item), Job::Refit(old, ..)) => {
+                    // The user may have changed or kept it since.
+                    if state.item(&id) == Some(&**old) {
+                        state.replace_item(&id, item);
+                    }
+                    None
+                }
+                (Ok(item), Job::Change(..)) => {
+                    let done = state.change_item(&id, item);
+                    state.making.fitting.insert(id.clone(), FITS);
+                    done.err()
+                }
+                (Err(why), Job::New(_)) => {
+                    state.board(|board| board.discard(&id));
+                    Some(why)
+                }
+                (Err(why), _) => Some(why),
+            }
+        });
+        // A drawing that fits less well is better than a complaint.
+        match failed.flatten() {
+            Some(why) if refit => eprintln!("An item could not be fitted to its data: {why}"),
+            Some(why) => trouble(&app, &sentence(&why)),
+            None => {}
+        }
+        freshen(&app);
+    });
+}
+
+fn work(paths: &Paths, job: &Job) -> Result<Item, String> {
+    let config = Config::load(&paths.config()).map_err(|e| e.to_string())?;
+    let brain = alwaysbot_brain::build(&config.brain);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?
+        .block_on(making::design(&*brain, paths, job))
+}
+
+impl State {
+    /// Puts the brain's correction in the place of an item, which is no
+    /// change of the user's.
+    fn replace_item(&mut self, id: &str, next: Item) {
+        self.edit(id, |sheet| {
+            if let Origin::Item { item, .. } = &mut sheet.origin {
+                sheet.title.clone_from(&next.name);
+                **item = next;
+            }
+        });
+        self.fill_item(id);
+    }
+}
+
+/// The items in the menu: the user's own, and ones to start from.
+pub(super) fn names(home: &std::path::Path) -> (Vec<String>, Vec<String>) {
+    let names = |items: Vec<Item>| items.into_iter().map(|item| item.name).collect();
+    (names(item::kept(home)), names(item::ready_made()))
+}
+
+impl State {
+    /// Puts up a kept item, or one of the ready ones.
+    pub(super) fn put_item(&mut self, name: &str, kept: bool) -> Result<(), String> {
+        let all = match kept {
+            true => item::kept(&self.paths.home),
+            false => item::ready_made(),
+        };
+        let item = all
+            .into_iter()
+            .find(|item| item.name == name)
+            .ok_or("That item is gone.")?;
+        self.show_item(item, kept).map(|_| ())
+    }
+
+    pub(super) fn pick(&mut self, id: &str, pick: Pick) -> Result<(), String> {
+        let next = pick.of(self.item(id).ok_or("That item is gone.")?);
+        self.change_item(id, next)
+    }
+}
+
+/// Words typed in the item's own box. True when the brain works on it.
+#[tauri::command]
+pub fn canvas_shape(app: AppHandle, id: String, text: String) -> Result<bool, String> {
+    let busy = reshape(&app, &id, text.trim(), true)?;
+    freshen(&app);
+    Ok(busy)
+}
+
+/// Saves the item as a file to hand to somebody. Returns where it went.
+#[tauri::command]
+pub fn canvas_export(app: AppHandle, id: String) -> Result<String, String> {
+    let item = {
+        let state = state(&app).ok_or("The canvas is not ready.")?;
+        state.item(&id).ok_or("That item is gone.")?.clone()
+    };
+    let dirs = directories::UserDirs::new();
+    let home = dirs.as_ref().map(directories::UserDirs::home_dir);
+    let folder = dirs
+        .as_ref()
+        .and_then(|dirs| dirs.download_dir().or(home))
+        .ok_or("There is no folder to save it in.")?;
+    let name = |n: usize| match n {
+        0 => format!("{}.item.json", item.slug()),
+        n => format!("{}-{}.item.json", item.slug(), n + 1),
+    };
+    // Never over a file that is there.
+    for path in (0..100).map(|n| folder.join(name(n))) {
+        let file = std::fs::File::create_new(&path);
+        match file {
+            Ok(mut file) => {
+                std::io::Write::write_all(&mut file, item.to_share(home).as_bytes())
+                    .map_err(|e| format!("The file could not be saved: {e}"))?;
+                return Ok(path.display().to_string());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("The file could not be saved: {e}")),
+        }
+    }
+    Err("There are too many files of that name.".to_string())
+}

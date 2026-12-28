@@ -36,6 +36,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, Windo
 
 use crate::engine::{ChatEvent, Command};
 
+pub mod items;
+
 const LABEL: &str = "canvas";
 /// How often a sheet being written is drawn again.
 const DRAW_EVERY: Duration = Duration::from_millis(90);
@@ -73,10 +75,17 @@ pub fn wanted(text: &str) -> Option<Ask> {
 /// `may_name_a_tool` is unset for words that are not about the canvas.
 fn understand(text: &str, place: Place, may_name_a_tool: bool) -> Option<Ask> {
     let ask = ask::understand(text, place);
+    if place.open && matches!(ask, None | Some(Ask::Write { .. })) && items::shapes_front(text) {
+        return Some(Ask::Shape(text.to_string()));
+    }
     if !may_name_a_tool || !matches!(ask, None | Some(Ask::Write { .. })) {
         return ask;
     }
-    match feeds::named(&ask::subject(text), &offers()) {
+    let subject = ask::subject(text);
+    if items::known(&subject).is_some() {
+        return Some(Ask::Item(subject));
+    }
+    match feeds::named(&subject, &offers()) {
         Some(offer) => Some(Ask::Live(offer.feed.clone())),
         None => ask,
     }
@@ -106,12 +115,11 @@ struct Reading {
     items: Vec<Item>,
 }
 
-/// What a live sheet's feed brought.
-#[derive(Default)]
-struct Brought {
+/// What a live sheet's feed, or an item's source, brought.
+struct Brought<T> {
     /// When it was last fetched well, and that.
     at: i64,
-    fetched: Option<Fetched>,
+    fetched: Option<T>,
     /// Why the last try brought nothing.
     trouble: Option<String>,
     /// When to fetch again.
@@ -121,13 +129,27 @@ struct Brought {
     fetching: bool,
 }
 
-impl Brought {
-    fn take(&mut self, feed: &Feed, result: Result<Fetched, Trouble>, now: i64) {
+impl<T> Default for Brought<T> {
+    fn default() -> Self {
+        Self {
+            at: 0,
+            fetched: None,
+            trouble: None,
+            next: 0,
+            held: 0,
+            fetching: false,
+        }
+    }
+}
+
+impl<T> Brought<T> {
+    /// `every` is how long this is good for, in seconds.
+    fn take(&mut self, every: i64, result: Result<T, Trouble>, now: i64) {
         self.fetching = false;
         match result {
             Ok(fetched) => {
                 self.at = now;
-                self.next = now + feed.every();
+                self.next = now + every;
                 self.fetched = Some(fetched);
                 self.trouble = None;
             }
@@ -165,7 +187,8 @@ struct State {
     aside: bool,
     private: bool,
     readings: BTreeMap<Topic, Reading>,
-    brought: BTreeMap<Feed, Brought>,
+    brought: BTreeMap<Feed, Brought<Fetched>>,
+    making: items::Making,
     /// The calendar is being read.
     reading_day: bool,
     ticks: Option<(u64, u64)>,
@@ -196,6 +219,7 @@ pub fn start(app: &AppHandle, paths: &Paths) {
         private: alwaysbot_core::memory::private_at(&paths.memory()),
         readings: BTreeMap::new(),
         brought: BTreeMap::new(),
+        making: items::Making::new(&paths.home),
         reading_day: false,
         ticks: None,
         samples: Vec::new(),
@@ -261,6 +285,7 @@ fn change<R>(app: &AppHandle, change: impl FnOnce(&mut State) -> R) -> Option<R>
     let (out, view) = {
         let mut state = state(app)?;
         let out = change(&mut state);
+        state.note_front();
         (out, state.view())
     };
     let _ = app.emit_to(LABEL, "canvas", view);
@@ -269,10 +294,7 @@ fn change<R>(app: &AppHandle, change: impl FnOnce(&mut State) -> R) -> Option<R>
 
 impl State {
     fn board<R>(&mut self, change: impl FnOnce(&mut Board) -> R) -> R {
-        let out = self.shelf.change(change);
-        let trying = self.shelf.board().looks.trial.is_some();
-        TRYING.store(trying, Ordering::Relaxed);
-        out
+        self.shelf.change(change)
     }
 
     /// A new sheet, kept out of the file while the conversation is private.
@@ -466,6 +488,10 @@ impl State {
         };
         let brought = live.and_then(|(_, brought)| brought);
         let there = brought.is_some_and(|b| b.fetched.is_some());
+        let (item, from, item_stale, item_waits) = match self.item_view(sheet) {
+            Some((item, from, stale, waits)) => (Some(item), Some(from), stale, waits),
+            None => (None, None, None, false),
+        };
         let board = self.shelf.board();
         let mut drawn = sheet.clone();
         drawn.place = board
@@ -475,18 +501,26 @@ impl State {
             .and_then(|at| board.shown(self.room).0[at]);
         SheetView {
             elsewhere: drawn.place != sheet.place,
-            source: live.map(|(feed, _)| match brought.filter(|_| there) {
-                Some(b) => format!("From {} · {}", feed.source(), clock(b.at)),
-                None => format!("From {}", feed.source()),
-            }),
-            stale: brought.filter(|_| there).and_then(|b| b.trouble.clone()),
+            source: live
+                .map(|(feed, _)| match brought.filter(|_| there) {
+                    Some(b) => format!("From {} · {}", feed.source(), clock(b.at)),
+                    None => format!("From {}", feed.source()),
+                })
+                .or(from),
+            stale: brought
+                .filter(|_| there)
+                .and_then(|b| b.trouble.clone())
+                .or(item_stale),
+            item,
             sheet: drawn,
             busy: sheet.busy,
             private: sheet.private,
             waiting: topics.iter().any(|topic| self.waits_for(*topic))
+                || item_waits
                 || live.is_some() && brought.is_none_or(|b| !there && b.trouble.is_none()),
             look: Dressed::new(board.looks.shown(Some(&sheet.id))),
             can_ask: !sheet.busy
+                && self.item_may_go(sheet)
                 && topics.iter().all(|topic| topic.may_be_asked_about())
                 && live.is_none_or(|(feed, _)| there && feed.may_be_asked_about()),
         }
@@ -553,6 +587,9 @@ struct SheetView {
     /// Why what a live sheet shows is no longer fresh.
     #[serde(skip_serializing_if = "Option::is_none")]
     stale: Option<String>,
+    /// How an item can be shaped, and what it waits for.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    item: Option<items::Shown>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -602,6 +639,20 @@ pub fn act(app: &AppHandle, ask: Ask) {
     }
     // Everything else is to be seen.
     open(app);
+    let made = match &ask {
+        Ask::Item(wish) => Some(items::begin(app, wish)),
+        Ask::Shape(text) => Some(shape_front(app, text)),
+        _ => None,
+    };
+    if let Some(made) = made {
+        if let Some(mut state) = state(app) {
+            state.aside = true;
+        }
+        if let Err(why) = made {
+            trouble(app, &why);
+        }
+        return;
+    }
     let done = change(app, |state| {
         state.aside = !matches!(ask, Ask::Write { .. });
         state.act(ask)
@@ -614,12 +665,20 @@ pub fn act(app: &AppHandle, ask: Ask) {
     }
 }
 
+/// Changes the item in front as the words say.
+fn shape_front(app: &AppHandle, text: &str) -> Result<(), String> {
+    let front = state(app).and_then(|s| s.shelf.board().front().map(|sheet| sheet.id.clone()));
+    items::reshape(app, &front.ok_or("There is no open sheet.")?, text, false).map(|_| ())
+}
+
 impl State {
     fn act(&mut self, ask: Ask) -> Result<(), String> {
         let front = self.shelf.board().front().map(|sheet| sheet.id.clone());
         let room = self.room;
         match ask {
             Ask::Open | Ask::Close | Ask::MustStay | Ask::WhichRepository | Ask::Write { .. } => {}
+            // The brain may be needed, so these are begun apart.
+            Ask::Item(_) | Ask::Shape(_) => {}
             Ask::Live(feed) => self.show_live(&feed)?,
             Ask::Tidy => {
                 self.board(|board| board.tidy(room));
@@ -658,9 +717,23 @@ impl State {
                 self.board(|b| b.looks.preview(sheet.as_deref(), &wish, now()));
             }
             Ask::Keep => {
-                self.board(|board| board.looks.keep());
+                let trial = self.shelf.board().looks.trial.is_some();
+                match self.undecided().filter(|_| !trial) {
+                    Some(id) => self.keep_item(&id)?,
+                    None => {
+                        self.board(|board| board.looks.keep());
+                    }
+                }
             }
             Ask::Undo => {
+                let trial = self.shelf.board().looks.trial.is_some();
+                if let Some(id) = self.undecided().filter(|_| !trial) {
+                    // A new one has nothing to go back to: it goes.
+                    if !self.undo_item(&id) {
+                        self.board(|board| board.close(&id));
+                    }
+                    return Ok(());
+                }
                 if !self.board(|board| board.looks.undo()) {
                     return Err("There is no change to undo.".to_string());
                 }
@@ -927,6 +1000,7 @@ fn freshen(app: &AppHandle) {
     let mut views = Vec::new();
     let mut read_day = false;
     let mut due = Vec::new();
+    let mut sources = Vec::new();
     if let Some(mut state) = state(app) {
         whole |= state.shelf.sync();
         if state.shelf.board().looks.trial.is_some() {
@@ -972,6 +1046,10 @@ fn freshen(app: &AppHandle) {
             }
         }
         due = state.due();
+        let (items, filled) = state.items_due();
+        sources = items;
+        whole |= filled;
+        state.note_front();
         if whole {
             let view = state.view();
             drop(state);
@@ -990,6 +1068,10 @@ fn freshen(app: &AppHandle) {
         let app = app.clone();
         std::thread::spawn(move || fetch(&app, &feed));
     }
+    for source in sources {
+        let app = app.clone();
+        std::thread::spawn(move || items::fetch(&app, &source));
+    }
 }
 
 /// Fetches `feed` and puts it on its sheets.
@@ -1003,7 +1085,7 @@ fn fetch(app: &AppHandle, feed: &Feed) {
     }
     change(app, |state| {
         let brought = state.brought.entry(feed.clone()).or_default();
-        brought.take(feed, result, now());
+        brought.take(feed.every(), result, now());
         for id in state.names() {
             if state.feed(&id).as_ref() == Some(feed) {
                 state.fill_live(&id);
@@ -1098,6 +1180,34 @@ pub enum Deed {
     Live {
         feed: Feed,
     },
+    /// Put up one of the user's items, or one to start from.
+    Item {
+        name: String,
+        kept: bool,
+    },
+    /// An item from a file.
+    Import {
+        text: String,
+    },
+    /// Take a kept item off the menu.
+    Forget {
+        name: String,
+    },
+    /// The user agrees to what an item reads.
+    Allow {
+        id: String,
+    },
+    /// A choice in an item's panel.
+    Shape {
+        id: String,
+        pick: items::Pick,
+    },
+    KeepItem {
+        id: String,
+    },
+    UndoItem {
+        id: String,
+    },
     Notes,
     List,
     Tidy,
@@ -1182,7 +1292,12 @@ pub fn canvas_now(app: AppHandle) -> Option<View> {
 pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
     let reads = matches!(
         deed,
-        Deed::Show { .. } | Deed::Live { .. } | Deed::Refresh { .. }
+        Deed::Show { .. }
+            | Deed::Live { .. }
+            | Deed::Refresh { .. }
+            | Deed::Item { .. }
+            | Deed::Import { .. }
+            | Deed::Allow { .. }
     );
     // The sheets are drawn elsewhere when the window becomes too small.
     if let Deed::Room { room } = deed {
@@ -1231,6 +1346,22 @@ impl State {
                 self.show(&topics)?;
             }
             Deed::Live { feed } => self.show_live(&feed)?,
+            Deed::Item { name, kept } => self.put_item(&name, kept)?,
+            Deed::Import { text } => {
+                let item = alwaysbot_core::canvas::item::Item::read(&text)?;
+                self.show_item(item, false)?;
+            }
+            Deed::Forget { name } => {
+                alwaysbot_core::canvas::item::remove(&self.paths.home, &name)
+                    .map_err(|e| format!("The item could not be removed: {e}"))?;
+                self.board(|board| board.unkeep_item(&name));
+            }
+            Deed::Allow { id } => self.allow_item(&id)?,
+            Deed::Shape { id, pick } => self.pick(&id, pick)?,
+            Deed::KeepItem { id } => self.keep_item(&id)?,
+            Deed::UndoItem { id } => {
+                self.undo_item(&id);
+            }
             Deed::Notes => self.act(Ask::Notes("Notes".to_string()))?,
             Deed::List => self.act(Ask::List("List".to_string()))?,
             Deed::Tidy => self.act(Ask::Tidy)?,
@@ -1260,6 +1391,7 @@ impl State {
                 if let Some(feed) = self.feed(&id) {
                     self.brought.entry(feed).or_default().hurry(now());
                 }
+                self.hurry_item(&id);
             }
             Deed::Tick {
                 id,
@@ -1372,6 +1504,16 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
         }
         Some(ask) => {
             let line = line(&ask);
+            if matches!(ask, Ask::Item(_) | Ask::Shape(_)) {
+                match &ask {
+                    Ask::Item(wish) => items::begin(&app, wish)?,
+                    _ => shape_front(&app, &text)?,
+                }
+                return Ok(Said {
+                    line: Some(line),
+                    alone: false,
+                });
+            }
             change(&app, |state| state.act(ask)).unwrap_or(Ok(()))?;
             freshen(&app);
             Ok(Said {
@@ -1427,6 +1569,9 @@ pub struct Offers {
     /// There are agents to watch.
     agents: bool,
     tools: Vec<Offer>,
+    /// The user's own items, and ones to start from.
+    items: Vec<String>,
+    ready: Vec<String>,
 }
 
 #[tauri::command]
@@ -1434,7 +1579,10 @@ pub async fn canvas_offers() -> Offers {
     let read = || {
         let paths = Paths::discover().ok()?;
         let config = Config::load(&paths.config()).unwrap_or_default();
+        let (items, ready) = items::names(&paths.home);
         Some(Offers {
+            items,
+            ready,
             place: !config.brief.place(&config.bot.location).is_empty(),
             journal: fetching::has_journal(),
             agents: fetching::has_agents(&paths, &config),
@@ -1591,14 +1739,14 @@ mod tests {
             title: None,
             items: Vec::new(),
         };
-        brought.take(&feed, Ok(fetched), 1000);
+        brought.take(feed.every(), Ok(fetched), 1000);
         assert_eq!((brought.next, brought.fetching), (1900, false));
         // Just fetched: asking again changes nothing.
         brought.hurry(1005);
         assert_eq!(brought.next, 1900);
         brought.hurry(1100);
         assert_eq!(brought.next, 1100);
-        brought.take(&feed, Err("no network".to_string().into()), 1100);
+        brought.take(feed.every(), Err("no network".to_string().into()), 1100);
         assert!(brought.fetched.is_some() && brought.trouble.is_some());
         assert_eq!(brought.next, 1100 + AFTER_TROUBLE);
         brought.hurry(1101);
@@ -1608,7 +1756,7 @@ mod tests {
             why: "busy".into(),
             wait: Some(600),
         };
-        brought.take(&feed, Err(busy), 1200);
+        brought.take(feed.every(), Err(busy), 1200);
         brought.hurry(1300);
         assert_eq!(brought.next, 1800);
     }

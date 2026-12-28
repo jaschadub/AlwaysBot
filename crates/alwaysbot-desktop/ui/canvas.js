@@ -20,6 +20,8 @@
 
   const NARROW = 720;
   const WIDTH = 344;
+  // Items that need more than a column.
+  const ROOMY = new Set(["pictures", "line", "calendar"]);
   const MIN = { w: 240, h: 120 };
 
   let view = null;
@@ -184,7 +186,9 @@
       nodes.asked = true;
       // Still being fetched, the weather already gets the room it needs.
       const weather = sheet.origin.feed?.kind === "weather";
-      const wide = weather || nodes.page.querySelector("th:nth-child(4)") ? 560 : WIDTH;
+      const item = sheet.item?.asks ? null : sheet.item;
+      const roomy = weather || ROOMY.has(item?.kind);
+      const wide = roomy || nodes.page.querySelector("th:nth-child(4)") ? 560 : item ? 400 : WIDTH;
       // An answer still to come gets room to grow into.
       const h = sheet.busy || sheet.waiting ? 300 : natural(nodes, wide);
       act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most) });
@@ -224,7 +228,7 @@
     if (origin.from === "computer") return "This computer";
     if (origin.from === "program") return "Put here by a program";
     if (origin.from === "you") return "Yours";
-    if (origin.from === "live") return sheet.source;
+    if (origin.from === "live" || origin.from === "item") return sheet.source;
     if (sheet.busy) return "Writing…";
     return origin.by ? `By ${origin.by}` : "By the bot";
   };
@@ -252,7 +256,16 @@
     );
     const roll = button("▁", "Roll it up", () => act({ do: "roll", id }));
     const close = button("✕", "Close (it can be brought back)", () => act({ do: "close", id }));
-    bar.append(title, pin, roll, close);
+    const shaping = button("✎", "Change this item", () => {
+      nodes.shaping = !nodes.shaping;
+      drawShape(current(id), nodes);
+      settle(current(id), nodes);
+      if (nodes.shaping) nodes.shape.querySelector("input")?.focus();
+    });
+    bar.append(title, shaping, pin, roll, close);
+    const shape = el("section", "shape");
+    shape.setAttribute("aria-label", "Change this item");
+    const verdict = el("div", "verdict");
 
     const page = el("div", "page");
     const body = el("div", "body");
@@ -280,17 +293,21 @@
         say(String(error), "trouble");
       }
     });
+    // An item is kept as itself, not as a note of what it says now.
+    const keep = button("Keep it", "Add it to your items, for the menu and for changing it later", () =>
+      act({ do: "keepitem", id }),
+    );
     // The buttons keep together when the line is too short for all.
     const does = el("span", "does");
-    does.append(asking, again, open, copy, save);
+    does.append(asking, again, open, copy, save, keep);
     foot.append(origin, does);
     const grip = el("div", "grip");
     grip.title = "Drag to resize";
     grip.setAttribute("aria-hidden", "true");
-    node.append(bar, page, foot, grip);
+    node.append(bar, shape, page, verdict, foot, grip);
 
     const nodes = {
-      node, page, handle, pin, origin, asking, again, open, copy, save,
+      node, page, shape, shaping: false, pencil: shaping, verdict, handle, pin, origin, asking, again, open, copy, save, keep,
       body: makeBody(body, {
         tick: (part, key, done) => act({ do: "tick", id, part, key, done }),
         add: (part, label) => act({ do: "add", id, part, label }),
@@ -397,7 +414,7 @@
     if (nodes.handle.textContent !== sheet.title) nodes.handle.textContent = sheet.title;
     nodes.pin.setAttribute("aria-pressed", sheet.pinned);
     nodes.origin.replaceChildren(el("span", "who", from(sheet)));
-    nodes.origin.classList.toggle("live", sheet.origin.from === "live");
+    nodes.origin.classList.toggle("live", ["live", "item"].includes(sheet.origin.from));
     // In words, not by color alone.
     if (sheet.origin.away) nodes.origin.append(el("strong", "far", "left this computer"));
     if (sheet.stale) {
@@ -407,21 +424,201 @@
     }
     if (sheet.private) nodes.origin.append(el("strong", "private", "private, not saved"));
     nodes.asking.hidden = !sheet.can_ask;
-    nodes.again.hidden = !["computer", "live"].includes(sheet.origin.from);
+    nodes.again.hidden = !["computer", "live", "item"].includes(sheet.origin.from) || Boolean(sheet.item?.asks) ||
+      sheet.origin.item?.source.from === "sample";
     nodes.open.hidden = !sheet.page;
     if (sheet.page) nodes.open.textContent = `${sheet.page.label} ↗`;
-    nodes.copy.hidden = nodes.save.hidden = sheet.busy;
+    nodes.copy.hidden = sheet.busy || Boolean(sheet.item?.asks);
+    nodes.save.hidden = sheet.busy || Boolean(sheet.item);
+    const { item } = sheet;
+    nodes.keep.hidden = !item || item.kept || item.changed || Boolean(item.asks) || sheet.busy || sheet.private;
     // An answer coming in is followed, unless the user scrolled up.
     const { page } = nodes;
     const atEnd = page.scrollTop + page.clientHeight > page.scrollHeight - 40;
     nodes.body.update(sheet);
+    drawShape(sheet, nodes);
     if (sheet.busy && atEnd) page.scrollTop = page.scrollHeight;
     // Whole now, it is read from its beginning.
     if (nodes.coming && !sheet.busy && atEnd) page.scrollTop = 0;
     nodes.coming = sheet.busy;
+    if (sheet.place) nodes.asked = false;
     if (sheet.place && !nodes.dragging) lay(nodes, sheet.place);
     node.classList.toggle("unplaced", !sheet.place);
     settle(sheet, nodes);
+  }
+
+  // ───────────── an item's own panel ─────────────
+
+  const KINDS = {
+    pictures: "Wall of pictures", cards: "Cards", table: "Table", bars: "Bars", pie: "Pie",
+    line: "Line over time", timeline: "Timeline", budget: "Budget", converter: "Converter",
+    calendar: "Calendar",
+  };
+  const PACES = [
+    [5, "5 minutes"], [15, "15 minutes"], [30, "30 minutes"], [60, "hour"], [180, "3 hours"],
+    [1440, "day"],
+  ];
+
+  const press = (text, run, className = "") => {
+    const button = el("button", className, text);
+    button.type = "button";
+    button.addEventListener("click", run);
+    return button;
+  };
+
+  // What an item waits for: a yes to what it reads, or to a change.
+  function drawVerdict(sheet, nodes) {
+    const { item, id } = sheet;
+    const key = JSON.stringify([item?.asks, item?.changed, sheet.busy]);
+    if (nodes.verdictKey === key) return;
+    nodes.verdictKey = key;
+    const { verdict } = nodes;
+    verdict.replaceChildren();
+    verdict.hidden = true;
+    nodes.node.classList.toggle("asks", Boolean(item?.asks));
+    if (!item) return;
+    if (item.asks) {
+      const [question, detail] = item.asks;
+      verdict.append(el("p", "", question));
+      if (detail) verdict.append(el("p", "detail", detail));
+      verdict.append(
+        press("Allow", () => act({ do: "allow", id }), "main"),
+        press("Not now", () => act({ do: "close", id })),
+      );
+    } else if (sheet.busy) {
+      verdict.append(el("p", "", "Working on it…"));
+    } else if (item.changed) {
+      verdict.append(
+        el("p", "", "Like this?"),
+        press("Keep it", () => act({ do: "keepitem", id }), "main"),
+        press("Change back", () => act({ do: "undoitem", id })),
+      );
+    }
+    verdict.hidden = !verdict.children.length;
+  }
+
+  function drawShape(sheet, nodes) {
+    if (!sheet) return;
+    drawVerdict(sheet, nodes);
+    const { item, id } = sheet;
+    const { shape, pencil } = nodes;
+    pencil.hidden = !item || Boolean(item.asks);
+    const on = nodes.shaping && !pencil.hidden;
+    pencil.setAttribute("aria-expanded", on);
+    shape.hidden = !on;
+    const recipe = { sort: "", show: 0, ...sheet.origin.item };
+    const sorted = recipe.order || recipe.sort;
+    const key = on ? JSON.stringify([item, sorted, recipe.show, sheet.busy]) : "";
+    if (nodes.shapeKey === key) return;
+    nodes.shapeKey = key;
+    if (!on) {
+      shape.replaceChildren();
+      return;
+    }
+    const pick = (set, to) => act({ do: "shape", id, pick: { set, to } });
+    // Built again with every change, it keeps what is typed and the focus.
+    const typed = shape.querySelector("input")?.value ?? "";
+    const focus = shape.contains(document.activeElement) ? document.activeElement.dataset.set : null;
+    const form = el("form");
+    const input = el("input");
+    input.type = "text";
+    input.value = typed;
+    input.maxLength = 500;
+    input.dataset.set = "words";
+    input.placeholder = "Say what to change, like “sort by value”";
+    input.setAttribute("aria-label", "What to change");
+    const go = el("button", "main", "Change");
+    go.disabled = sheet.busy;
+    form.append(input, go);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      try {
+        await invoke("canvas_shape", { id, text });
+        const box = nodes.shape.querySelector("input");
+        if (box) box.value = "";
+      } catch (error) {
+        say(String(error), "trouble");
+      }
+    });
+    const rows = [form];
+    const row = (label, ...what) => {
+      const line = el("div", "row");
+      line.append(el("span", "", label), ...what);
+      rows.push(line);
+    };
+    const list = (set, label, options, now, read = (value) => value) => {
+      const select = el("select");
+      select.dataset.set = set;
+      select.setAttribute("aria-label", label);
+      for (const [value, text] of options) {
+        const option = el("option", "", text);
+        option.value = value;
+        option.selected = value === now;
+        select.append(option);
+      }
+      select.addEventListener("change", () => pick(set, read(select.value)));
+      return select;
+    };
+    if (item.kind) {
+      const kinds = item.kinds.filter((kind) => kind !== "converter" || item.kind === kind);
+      row("Show as", list("kind", "Show as", kinds.map((kind) => [kind, KINDS[kind]]), item.kind));
+    }
+    if (item.size) {
+      row(
+        "Pictures",
+        ...[["small", "Small"], ["medium", "Medium"], ["large", "Large"]].map(([size, text]) => {
+          const button = press(text[0], () => pick("size", size));
+          button.title = text;
+          button.setAttribute("aria-label", text);
+          button.dataset.set = `size-${size}`;
+          button.setAttribute("aria-pressed", item.size === size);
+          return button;
+        }),
+      );
+    }
+    if (item.fields.length > 1) {
+      const down = sorted.startsWith("-");
+      const by = sorted.replace(/^-/, "");
+      const fields = item.fields.map((name) => [name, name.replaceAll(/[_.]/g, " ")]);
+      if (by && !item.fields.includes(by)) fields.push([by, by]);
+      const turn = press(down ? "↓" : "↑", () => pick("sort", down ? by : `-${by}`));
+      turn.dataset.set = "turn";
+      turn.hidden = !by;
+      turn.title = down ? "Highest first. Turn around" : "Lowest first. Turn around";
+      turn.setAttribute("aria-label", turn.title);
+      row(
+        "Sort by",
+        list("sort", "Sort by", [["", "As it comes"], ...fields], by, (name) => name && (down || !by ? `-${name}` : name)),
+        turn,
+      );
+      const shown = [0, 3, 5, 10, 20, 40];
+      if (!shown.includes(recipe.show)) shown.push(recipe.show);
+      row("How many", list("show", "How many", shown.map((n) => [n, n ? `Only ${n}` : "All"]), recipe.show, Number));
+    }
+    if (recipe.source.from !== "sample") {
+      const paces = PACES.some(([n]) => n === item.every) ? PACES : [...PACES, [item.every, `${item.every} minutes`]];
+      row("Read every", list("minutes", "Read every", paces, item.every, Number));
+    }
+    const file = press("Save as a file", async () => {
+      try {
+        say(`Saved to ${await invoke("canvas_export", { id })}`, "note");
+      } catch (error) {
+        say(String(error), "trouble");
+      }
+    });
+    file.title = "To hand to somebody. How much you hold of a coin is left out.";
+    const last = el("div", "row");
+    last.append(file);
+    if (item.kept) {
+      last.append(press("Take it off my items", () => act({ do: "forget", name: recipe.name })));
+    }
+    rows.push(last);
+    const choices = el("div", "choices");
+    choices.append(...rows.slice(1));
+    shape.replaceChildren(form, choices);
+    if (focus) shape.querySelector(`[data-set="${focus}"]`)?.focus();
   }
 
   let fresh = null; // a new sheet yet to be brought into sight
@@ -634,8 +831,13 @@
       ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
     ];
     if (view?.closed) items.push(["The last closed sheet", { do: "back" }]);
+    items.push(["Your own"], ["Make an item…", () => begin("Make me a card with ")]);
+    for (const name of offers.items ?? []) items.push([name, { do: "item", name, kept: true }]);
+    items.push(["An item from a file…", () => $("item-file").click()], ["To start from"]);
+    for (const name of offers.ready ?? []) items.push([name, { do: "item", name, kept: false }]);
     menu.replaceChildren(
       ...items.map(([name, deed]) => {
+        if (!deed) return el("p", "group", name);
         const button = el("button", "", name);
         button.type = "button";
         button.setAttribute("role", "menuitem");
@@ -654,12 +856,19 @@
     const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
     if (!by) return;
     event.preventDefault();
-    const all = [...menu.children];
+    const all = [...menu.querySelectorAll("button")];
     const next = all.indexOf(document.activeElement) + by;
     all[(next + all.length) % all.length].focus();
   });
   document.addEventListener("pointerdown", (event) => {
     if (!menu.hidden && !event.target.closest("#menu, #pick")) showMenu(false);
+  });
+  $("item-file").addEventListener("change", async ({ target }) => {
+    const [file] = target.files;
+    target.value = "";
+    if (!file) return;
+    if (file.size > 65_536) say("That file is too long for an item.", "trouble");
+    else act({ do: "import", text: await file.text() });
   });
   $("tidy").addEventListener("click", () => act({ do: "tidy" }));
   $("stop").addEventListener("click", () => invoke("cancel"));

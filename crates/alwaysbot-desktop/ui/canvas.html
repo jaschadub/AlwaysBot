@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>AlwaysBot canvas</title>
     <link rel="stylesheet" href="canvas.css" />
+    <link rel="stylesheet" href="picture.css" />
+    <link rel="stylesheet" href="canvas-pieces.css" />
   </head>
   <body>
     <div id="frame">
@@ -21,7 +23,7 @@
           <h2>Nothing on the canvas yet</h2>
           <p>Long answers land here and stay. You can also start with something I know without asking anyone:</p>
           <div id="starters"></div>
-          <p class="hint">Or name one below, such as “weather in Lisbon”. To talk with me, use my chat.</p>
+          <p class="hint">Or say it below: “weather in Lisbon”, or “make me a card with …”. To talk with me, use my chat.</p>
         </section>
       </main>
 
@@ -48,6 +50,7 @@
           <button id="tidy" type="button">Tidy</button>
           <button id="look-open" type="button" aria-expanded="false">Look</button>
         </div>
+        <input id="item-file" type="file" accept=".json,application/json" hidden />
         <div id="menu" role="menu" hidden></div>
       </footer>
       <div class="edge right" aria-hidden="true"></div>
@@ -67,7 +70,9 @@
     <script src="theme.js"></script>
     <script src="codecolor.js"></script>
     <script src="markdown.js"></script>
+    <script src="picture.js"></script>
     <script src="canvas-parts.js"></script>
+    <script src="canvas-pieces.js"></script>
     <script src="canvas.js"></script>
   </body>
 </html>

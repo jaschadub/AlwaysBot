@@ -2254,7 +2254,9 @@ fn main() {
             canvas::canvas_page,
             canvas::canvas_close,
             canvas::canvas_pin,
-            canvas::canvas_resize
+            canvas::canvas_resize,
+            canvas::items::canvas_shape,
+            canvas::items::canvas_export
         ])
         .build(tauri::generate_context!())
         .map(|app| {

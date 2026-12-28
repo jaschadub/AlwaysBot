@@ -62,6 +62,7 @@ const FILES: &[&str] = &[
 /// Folders a backup holds whole.
 const FOLDERS: &[&str] = &[
     "characters",
+    crate::canvas::item::FOLDER,
     "skills",
     "symbiont/agents",
     "symbiont/tools",

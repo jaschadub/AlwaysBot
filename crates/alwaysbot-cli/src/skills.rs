@@ -19,7 +19,7 @@ use alwaysbot_core::approval::Standing;
 use alwaysbot_core::config::BrainKind;
 use alwaysbot_core::permissions::{self, Preset};
 use alwaysbot_core::reach::Reach;
-use alwaysbot_core::skills::{self, queue, Access, Command, Skill, READ, RUN};
+use alwaysbot_core::skills::{self, queue, Access, Command, Skill, LOOK, READ, RUN};
 use alwaysbot_core::{private, Config};
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
@@ -106,6 +106,10 @@ pub enum SkillsAction {
         #[arg(required = true, trailing_var_arg = true, allow_hyphen_values = true)]
         command: Vec<String>,
     },
+    /// Print what one of a skill's commands that only look something up
+    /// says, for an item on the canvas (started by AlwaysBot)
+    #[command(hide = true)]
+    Look { name: String, command: String },
     /// Offer the skills to a coding agent that is the bot's brain (started
     /// by AlwaysBot)
     #[command(hide = true)]
@@ -686,6 +690,7 @@ pub async fn command(paths: &Paths, config: Config, action: SkillsAction) -> Res
             println!("The bot no longer has {name}.");
         }
         SkillsAction::Run { name, command } => return run_attached(own, &name, &command).await,
+        SkillsAction::Look { name, command } => look(paths, &name, &command).await?,
         SkillsAction::Serve => crate::mcp_serve::serve_skills(paths)?,
         #[cfg(target_os = "linux")]
         SkillsAction::Jail { .. } => unreachable!("answered before the settings are read"),
@@ -726,6 +731,36 @@ fn list(own: &Path) -> Result<()> {
         println!("{}", others.join("\n"));
     }
     Ok(())
+}
+
+/// Runs a command that needs no yes, for an item the user agreed to.
+#[cfg(target_os = "linux")]
+async fn look(paths: &Paths, name: &str, command: &str) -> Result<()> {
+    // Locked permissions hold here too.
+    waits(LOOK, permissions::current(&paths.symbiont()), None).map_err(anyhow::Error::msg)?;
+    if Standing::load(&paths.standing_answers()).get(LOOK) == Some(false) {
+        bail!("you said never to use skills this way");
+    }
+    let skill = skills::load(&paths.home, name).map_err(anyhow::Error::msg)?;
+    let command = checked(&skill, LOOK, command)
+        .map_err(|_| anyhow::anyhow!("items only use a skill's commands that look something up"))?;
+    let ran = run::run(&paths.home, &skill, &command, Some(COMMAND_TIME), false)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if ran.code != Some(0) {
+        let said = [&ran.err, &ran.out]
+            .into_iter()
+            .flat_map(|text| text.lines())
+            .find(|line| !line.trim().is_empty());
+        bail!("{}", said.unwrap_or("the skill's command failed").trim());
+    }
+    print!("{}", ran.out);
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+async fn look(_: &Paths, _: &str, _: &str) -> Result<()> {
+    bail!("{ONLY_LINUX}")
 }
 
 #[cfg(target_os = "linux")]
@@ -789,7 +824,6 @@ pub async fn findings(paths: &Paths, config: &Config) -> Vec<(bool, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alwaysbot_core::skills::LOOK;
 
     fn with_skill() -> (tempfile::TempDir, Paths) {
         let dir = tempfile::tempdir().unwrap();

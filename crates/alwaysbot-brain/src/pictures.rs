@@ -131,7 +131,10 @@ async fn fetch(
 }
 
 /// Where `url` leads, once every address there is one `allow` accepts.
-async fn addresses(url: &url::Url, allow: fn(IpAddr) -> bool) -> Result<Vec<SocketAddr>, String> {
+pub(crate) async fn addresses(
+    url: &url::Url,
+    allow: fn(IpAddr) -> bool,
+) -> Result<Vec<SocketAddr>, String> {
     let port = url.port_or_known_default().unwrap_or(443);
     let found: Vec<SocketAddr> = match url.host() {
         Some(url::Host::Domain(name)) => tokio::net::lookup_host((name, port))
@@ -143,7 +146,7 @@ async fn addresses(url: &url::Url, allow: fn(IpAddr) -> bool) -> Result<Vec<Sock
         None => Vec::new(),
     };
     if found.is_empty() || !found.iter().all(|one| allow(one.ip())) {
-        return Err("pictures load from public web sites only".to_string());
+        return Err("only public web sites are read".to_string());
     }
     Ok(found)
 }

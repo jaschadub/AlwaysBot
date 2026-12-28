@@ -30,6 +30,7 @@ pub mod feeds;
 pub mod home;
 pub mod homenet;
 pub mod imap;
+pub mod items;
 pub mod mcp;
 pub mod myserver;
 pub mod own_agent;

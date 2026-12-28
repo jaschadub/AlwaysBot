@@ -409,6 +409,11 @@ enum CanvasAction {
         #[command(subcommand)]
         what: canvas::Live,
     },
+    /// Items made by describing them: list them, or pass them on as files
+    Items {
+        #[command(subcommand)]
+        action: canvas::Items,
+    },
     /// Say whether the canvas understands a file, and change nothing
     Check { file: PathBuf },
     /// List the sheets
@@ -2419,6 +2424,7 @@ async fn run(cli: Cli) -> Result<ExitCode> {
                 canvas::put(&paths.home, &file, title.as_deref(), name.as_deref())?
             }
             CanvasAction::Live { what } => canvas::live(&paths, what)?,
+            CanvasAction::Items { action } => canvas::items(&paths, action)?,
             CanvasAction::Check { file } => canvas::check(&file)?,
             CanvasAction::List => canvas::list(&paths.home)?,
             CanvasAction::Open => {

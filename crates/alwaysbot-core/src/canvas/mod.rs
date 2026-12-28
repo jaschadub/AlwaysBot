@@ -12,6 +12,8 @@
 //! * [`feeds`] makes sheets that keep fetching: the weather, a GitHub
 //!   repository's issues, and what a read-only MCP tool answers.
 //! * [`weather`] is the weather card, out of the forecast.
+//! * [`item`] is what the user designs themselves: a recipe of ready-made
+//!   pieces and where their data comes from.
 //! * [`logs`] reads logs into events: when, how bad, who, and what.
 //! * [`look`] is how the canvas looks, changed by saying so: a change is
 //!   shown first, then kept or taken back, and can be undone.
@@ -27,6 +29,7 @@ pub mod chart;
 pub mod compose;
 pub mod facts;
 pub mod feeds;
+pub mod item;
 pub mod layout;
 pub mod logs;
 pub mod look;

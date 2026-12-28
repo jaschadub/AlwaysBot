@@ -800,6 +800,7 @@ pub fn markdown(surface: &Surface, edits: &Edits) -> String {
                 lines.extend(items.iter().map(|s| format!("- {}", s.label)));
             }
             Slot::Weather { card } => lines.extend(card.lines()),
+            Slot::Piece { piece } => lines.extend(piece.lines()),
             Slot::Log { events } => lines.extend(events.iter().map(|e| {
                 let times = if e.times > 1 {
                     format!(" (×{})", e.times)

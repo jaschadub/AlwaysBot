@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use alwaysbot_brain::watch::{Bridge, Caller};
 use alwaysbot_core::canvas::board::{self, Origin};
 use alwaysbot_core::canvas::feeds::{self, Feed};
+use alwaysbot_core::canvas::item::{self, Item};
 use alwaysbot_core::canvas::surface::{self, Message};
 use alwaysbot_core::canvas::{compose, facts, logs, look, short_hash, text_of};
 use alwaysbot_core::paths::Paths;
@@ -40,6 +41,86 @@ pub enum Live {
         #[arg(long)]
         label: Option<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum Items {
+    /// List the items you kept, and the ones to start from
+    List,
+    /// Keep an item from a file and put it on the canvas. Nothing is read
+    /// for it until you allow that there
+    Add { file: PathBuf },
+    /// Put a kept item, or one to start from, on the canvas
+    Show { name: String },
+    /// Print an item as a file to hand to somebody
+    Export { name: String },
+    /// Remove a kept item; sheets that show it stay
+    Remove { name: String },
+}
+
+pub fn items(paths: &Paths, action: Items) -> Result<()> {
+    let home = &paths.home;
+    let find = |name: &str| {
+        let same = |item: &Item| item.name.eq_ignore_ascii_case(name.trim());
+        let kept = item::kept(home).into_iter().find(same);
+        let is_kept = kept.is_some();
+        kept.or_else(|| item::ready_made().into_iter().find(same))
+            .map(|item| (item, is_kept))
+            .with_context(|| {
+                format!("there is no item called {name}; `alwaysbot canvas items list` shows them")
+            })
+    };
+    let show = |item: Item, kept: bool| {
+        let name = item.name.clone();
+        board::change_in(home, |board| board.show_item(item, kept, now()))
+            .context("cannot change the canvas")?
+            .map_err(anyhow::Error::msg)?;
+        println!("{name} is on the canvas.");
+        Ok(())
+    };
+    match action {
+        Items::List => {
+            for item in item::kept(home) {
+                println!("{}  (from {})", item.name, item.source.who());
+            }
+            println!("To start from:");
+            for item in item::ready_made() {
+                println!("{}  (from {})", item.name, item.source.who());
+            }
+            Ok(())
+        }
+        Items::Add { file } => {
+            let item = Item::read(&text_of(&read(&file)?)).map_err(anyhow::Error::msg)?;
+            if item::kept(home)
+                .iter()
+                .any(|other| other.slug() == item.slug())
+            {
+                bail!(
+                    "you have an item called {} already; remove it or rename one of them first",
+                    item.name
+                );
+            }
+            item::keep(home, &item, None).map_err(anyhow::Error::msg)?;
+            show(item, true)
+        }
+        Items::Show { name } => {
+            let (item, kept) = find(&name)?;
+            show(item, kept)
+        }
+        Items::Export { name } => {
+            let dirs = directories::UserDirs::new();
+            let home = dirs.as_ref().map(directories::UserDirs::home_dir);
+            print!("{}", find(&name)?.0.to_share(home));
+            Ok(())
+        }
+        Items::Remove { name } => {
+            if !item::remove(home, &name).context("cannot remove it")? {
+                bail!("there is no kept item called {name}");
+            }
+            println!("Removed {name}.");
+            Ok(())
+        }
+    }
 }
 
 /// Puts a live sheet on the canvas; the desktop app fetches it.
@@ -271,6 +352,7 @@ pub fn list(home: &Path) -> Result<()> {
         let from = match &sheet.origin {
             Origin::Computer { .. } => "this computer",
             Origin::Live { feed } => feed.source(),
+            Origin::Item { .. } => "an item",
             Origin::Bot { .. } => "the bot",
             Origin::Program => "a program",
             Origin::You => "you",

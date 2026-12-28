@@ -75,5 +75,5 @@
     return root;
   }
 
-  window.AlwaysBotPicture = { build };
+  window.AlwaysBotPicture = { build, load };
 })();

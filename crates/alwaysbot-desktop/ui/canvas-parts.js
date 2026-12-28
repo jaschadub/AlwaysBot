@@ -151,6 +151,8 @@
     Table: table,
     Log: log,
     Weather: weather,
+    // canvas-pieces.js is there by the time a sheet is drawn.
+    Piece: (id, tools) => window.AlwaysBotPieces.build(id, tools),
     Checklist: checklist,
 
     Notes(id, tools) {
@@ -1004,7 +1006,10 @@
         }
         entry.label = part.label;
         set(entry.heading, part.label);
-        entry.heading.hidden = only || part.label === sheet.title;
+        // The one part of a sheet is what its title says, but an item's label
+        // was chosen.
+        const plain = only && sheet.origin.from !== "item";
+        entry.heading.hidden = plain || part.label === sheet.title;
         parts.set(id, entry);
         return entry.box;
       };
@@ -1034,5 +1039,5 @@
     };
   }
 
-  window.AlwaysBotParts = { body, el };
+  window.AlwaysBotParts = { body, el, svg };
 })();

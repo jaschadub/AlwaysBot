@@ -128,3 +128,5 @@ canvas_page
 canvas_close
 canvas_pin
 canvas_resize
+canvas_shape
+canvas_export

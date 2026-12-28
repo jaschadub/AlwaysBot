@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::cut;
 use super::facts::Topic;
 use super::feeds::Feed;
+use super::item::Item;
 use super::layout::{self, Rect};
 use super::look::Looks;
 use super::surface::{Check, Message, Refusal, Slot, Surface, MAX_CHECK, MAX_CHECKS};
@@ -131,13 +132,23 @@ impl Edits {
 }
 
 /// Who a sheet comes from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "lowercase")]
 pub enum Origin {
     /// Put together from what this computer knows, with no brain involved.
     Computer { topics: Vec<Topic> },
     /// Fetched again and again, with no brain involved.
     Live { feed: Feed },
+    /// An item the user designed, read again and again like a live one.
+    Item {
+        item: Box<Item>,
+        /// What it was before a change that is not kept yet.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<Box<Item>>,
+        /// The user keeps it, so it is among their items.
+        #[serde(default)]
+        kept: bool,
+    },
     /// Written by a brain, named, and whether that is off this computer.
     Bot { by: String, away: bool },
     /// Put there by a program on this computer.
@@ -228,6 +239,10 @@ impl Sheet {
             .collect();
         let fetched = match &self.origin {
             Origin::Live { feed } => feed.words(),
+            Origin::Item { item, before, .. } => {
+                let before = before.as_ref().map(|old| old.to_text());
+                item.to_text() + &before.unwrap_or_default()
+            }
             _ => self.page.iter().map(|page| page.label.as_str()).collect(),
         };
         format!(
@@ -377,6 +392,79 @@ impl Board {
             sheet.page = feed.page();
         }
         Ok((id, true))
+    }
+
+    /// Puts `item` on the canvas, or brings forward the sheet of a kept one
+    /// that is there.
+    pub fn show_item(&mut self, item: Item, kept: bool, now: i64) -> Result<String, String> {
+        item.check()?;
+        let there = self.sheets.iter().find(|s| {
+            matches!(&s.origin, Origin::Item { item: i, before: None, kept: k } if **i == item && *k == kept)
+        });
+        if let Some(id) = there.map(|s| s.id.clone()) {
+            self.raise(&id);
+            return Ok(id);
+        }
+        let title = item.name.clone();
+        let origin = Origin::Item {
+            item: Box::new(item),
+            before: None,
+            kept,
+        };
+        self.add(&title, origin, |_| None, now)
+    }
+
+    /// Changes the item on the sheet `id`. The last one that was kept stays
+    /// until this one is.
+    pub fn change_item(&mut self, id: &str, next: Item) -> Result<(), String> {
+        next.check()?;
+        let sheet = self.sheet_mut(id).ok_or("That item is gone.")?;
+        let Origin::Item { item, before, .. } = &mut sheet.origin else {
+            return Err("That sheet is not an item.".to_string());
+        };
+        sheet.title = next.name.clone();
+        let old = std::mem::replace(item, Box::new(next));
+        before.get_or_insert(old);
+        // Changed all the way back, there is nothing to decide.
+        if before.as_ref() == Some(item) {
+            *before = None;
+        }
+        Ok(())
+    }
+
+    /// The change is good, and so is the item. Returns it, and the one it
+    /// takes the place of.
+    pub fn keep_item(&mut self, id: &str) -> Option<(Item, Option<Item>)> {
+        let Origin::Item { item, before, kept } = &mut self.sheet_mut(id)?.origin else {
+            return None;
+        };
+        *kept = true;
+        Some(((**item).clone(), before.take().map(|old| *old)))
+    }
+
+    /// The item called `name` is no longer among the user's.
+    pub fn unkeep_item(&mut self, name: &str) {
+        for sheet in &mut self.sheets {
+            if let Origin::Item { item, kept, .. } = &mut sheet.origin {
+                *kept = *kept && item.name != name;
+            }
+        }
+    }
+
+    /// Takes the last changes of an item back. False when there are none.
+    pub fn undo_item(&mut self, id: &str) -> bool {
+        let Some(sheet) = self.sheet_mut(id) else {
+            return false;
+        };
+        let Origin::Item { item, before, .. } = &mut sheet.origin else {
+            return false;
+        };
+        let Some(old) = before.take() else {
+            return false;
+        };
+        *item = old;
+        sheet.title = item.name.clone();
+        true
     }
 
     /// Unrolled and in front.
@@ -665,7 +753,10 @@ impl Board {
             }
         }
         for sheet in &mut out.sheets {
-            if matches!(sheet.origin, Origin::Computer { .. } | Origin::Live { .. }) {
+            if matches!(
+                sheet.origin,
+                Origin::Computer { .. } | Origin::Live { .. } | Origin::Item { .. }
+            ) {
                 // Read or fetched again soon: nothing to save each time.
                 sheet.surface = None;
                 sheet.changed = sheet.made;
@@ -1249,5 +1340,46 @@ mod tests {
             board.sheet(&id).unwrap().edits.ticked(&part, "a"),
             Some(true)
         );
+    }
+
+    #[test]
+    fn a_changed_item_goes_back_or_is_kept_and_its_contents_are_not_saved() {
+        let home = tempfile::tempdir().unwrap();
+        let item = super::super::item::price_chart("BTC", "USD");
+        let mut shelf = Shelf::open(home.path());
+        let id = shelf
+            .change(|b| b.show_item(item.clone(), false, 1))
+            .unwrap();
+        // The same one is not put up twice.
+        assert_eq!(
+            shelf.change(|b| b.show_item(item.clone(), false, 2)),
+            Ok(id.clone())
+        );
+        let surface = compose::sheet(&id, "Bitcoin price", "a secret price");
+        shelf.change(|b| b.fill(&id, surface, 2));
+        let renamed = |name: &str| Item {
+            name: name.to_string(),
+            ..item.clone()
+        };
+        shelf
+            .change(|b| b.change_item(&id, renamed("One")))
+            .unwrap();
+        shelf
+            .change(|b| b.change_item(&id, renamed("Two")))
+            .unwrap();
+        assert_eq!(shelf.board().sheet(&id).unwrap().title, "Two");
+        // Back to the last one that was fine, not to the one before.
+        assert!(shelf.change(|b| b.undo_item(&id)));
+        assert_eq!(shelf.board().sheet(&id).unwrap().title, "Bitcoin price");
+        assert!(!shelf.change(|b| b.undo_item(&id)));
+        shelf
+            .change(|b| b.change_item(&id, renamed("Coin")))
+            .unwrap();
+        let (now, old) = shelf.change(|b| b.keep_item(&id)).unwrap();
+        assert_eq!((now.name.as_str(), old), ("Coin", Some(item.clone())));
+        let text = std::fs::read_to_string(home.path().join(super::super::FILE)).unwrap();
+        assert!(text.contains("BTC") && !text.contains("secret price"));
+        let bad = renamed("");
+        assert!(shelf.change(|b| b.change_item(&id, bad)).is_err());
     }
 }

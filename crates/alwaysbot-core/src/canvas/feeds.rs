@@ -240,7 +240,7 @@ pub fn named<'a>(wish: &str, offers: &'a [Offer]) -> Option<&'a Offer> {
 }
 
 /// "listFeed" and "list_feed" as "list feed".
-fn spaced(name: &str) -> String {
+pub(super) fn spaced(name: &str) -> String {
     let mut out = String::new();
     let mut lower = false;
     for c in name.chars() {
@@ -596,7 +596,7 @@ fn fields(records: &[&Map<String, Value>], now: DateTime<Local>) -> Vec<String> 
 
 /// A value as a cell. Addresses are left out: nothing on a sheet from a
 /// tool can be opened.
-fn cell(value: &Value, now: DateTime<Local>) -> Option<String> {
+pub(super) fn cell(value: &Value, now: DateTime<Local>) -> Option<String> {
     let said = match value {
         Value::Null => return None,
         Value::Bool(true) => "yes".to_string(),
@@ -646,7 +646,7 @@ pub(super) fn when(at: DateTime<Local>, now: DateTime<Local>) -> String {
 }
 
 /// "cvss_score" as "CVSS score".
-fn heading(key: &str) -> String {
+pub(super) fn heading(key: &str) -> String {
     let words: Vec<String> = spaced(key)
         .split(' ')
         .map(|word| match word {
