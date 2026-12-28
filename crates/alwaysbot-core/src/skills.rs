@@ -14,7 +14,7 @@
 //! queue ([`queue`]) through which a skill's command waits for that yes
 //! when no Symbiont runtime is there to hold it.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Component, Path, PathBuf, Prefix};
 
 use serde::{Deserialize, Serialize};
 
@@ -301,7 +301,11 @@ pub fn site(given: &str) -> Result<String, String> {
 
 /// Folders in the home folder that hold keys, sign-ins or other programs'
 /// files; a skill gets a folder inside some of them, but never the whole.
-const TOO_MUCH: [&str; 7] = [
+const TOO_MUCH: [&str; 11] = [
+    "AppData",
+    "AppData/Roaming",
+    "AppData/Local",
+    "AppData/LocalLow",
     ".config",
     ".local",
     ".local/share",
@@ -311,7 +315,14 @@ const TOO_MUCH: [&str; 7] = [
     ".var",
 ];
 /// Folders no skill gets anything of.
-const NEVER: [&str; 8] = [
+const NEVER: [&str; 15] = [
+    "AppData/Roaming/Microsoft",
+    "AppData/Local/Microsoft",
+    "AppData/Local/Packages",
+    "AppData/Roaming/gnupg",
+    "AppData/Roaming/Mozilla",
+    "AppData/Local/Mozilla",
+    "AppData/Local/Google",
     ".ssh",
     ".gnupg",
     ".aws",
@@ -322,6 +333,27 @@ const NEVER: [&str; 8] = [
     ".mozilla",
 ];
 
+/// Whether Windows takes `name` for a folder with another name: it drops
+/// dots and spaces at the end, reads what follows a colon as a part of the
+/// file, and gives long names a short one (`PASSWO~1`).
+fn another_name(name: &str) -> bool {
+    let short = name
+        .rsplit_once('~')
+        .is_some_and(|(_, end)| end.starts_with(|c: char| c.is_ascii_digit()));
+    short || name.ends_with(['.', ' ']) || name.contains(':')
+}
+
+/// `path` for comparing: Windows and macOS do not tell capitals apart, so
+/// `.SSH` counts as `.ssh` everywhere.
+fn folded(path: &Path) -> PathBuf {
+    let parts = path.components().map(|part| match part {
+        Component::Normal(name) => name.to_string_lossy().to_lowercase().into(),
+        Component::Prefix(prefix) => prefix.as_os_str().to_ascii_lowercase(),
+        other => other.as_os_str().to_os_string(),
+    });
+    parts.collect()
+}
+
 /// A folder a skill may be given, as a full path. `home` is the user's
 /// home folder and `own` AlwaysBot's.
 pub fn reachable(given: &str, home: &Path, own: &Path) -> Result<PathBuf, String> {
@@ -330,23 +362,34 @@ pub fn reachable(given: &str, home: &Path, own: &Path) -> Result<PathBuf, String
         Some(rest) => home.join(rest),
         None => PathBuf::from(given),
     };
-    let plain = path
-        .components()
-        .all(|part| matches!(part, Component::Normal(_) | Component::RootDir));
+    let plain = path.components().all(|part| match part {
+        Component::Normal(name) => {
+            !cfg!(windows) || name.to_str().is_some_and(|name| !another_name(name))
+        }
+        Component::RootDir => true,
+        // A drive of this computer, not a share on another one.
+        Component::Prefix(prefix) => matches!(prefix.kind(), Prefix::Disk(_)),
+        _ => false,
+    });
     if !path.is_absolute() || !plain {
         return Err(format!(
             "{given} is not a full path; write it as ~/Folder or /path/to/folder"
         ));
     }
     let path: PathBuf = path.components().collect();
-    let too_much = home.starts_with(&path)
-        || own.starts_with(&path)
-        || path.starts_with(own)
-        || TOO_MUCH.iter().any(|folder| path == home.join(folder))
-        || NEVER
-            .iter()
-            .any(|folder| path.starts_with(home.join(folder)))
-        || path.components().count() < 3;
+    let (one, home, own) = (folded(&path), folded(home), folded(own));
+    let in_home = |folder: &str| folded(&home.join(folder));
+    // The folders at the top, such as /etc or C:\Windows, are too much too.
+    let deep = one
+        .components()
+        .filter(|part| matches!(part, Component::Normal(_)))
+        .count();
+    let too_much = home.starts_with(&one)
+        || own.starts_with(&one)
+        || one.starts_with(&own)
+        || TOO_MUCH.iter().any(|folder| one == in_home(folder))
+        || NEVER.iter().any(|folder| one.starts_with(in_home(folder)))
+        || deep < 2;
     if too_much {
         return Err(format!(
             "{given} holds more than a skill should reach; name one folder of its own"
@@ -491,14 +534,16 @@ impl Command {
 /// The skill's file a command starts with: its path in the skill's folder,
 /// a script's name, or that name without its ending.
 fn find_script(files: &Path, given: &str) -> Option<String> {
-    let given = given
-        .strip_prefix(files.to_str()?)
-        .map_or(given, |rest| rest.trim_start_matches('/'));
+    let given = given.strip_prefix(files.to_str()?).map_or(given, |rest| {
+        rest.trim_start_matches(std::path::is_separator)
+    });
     let is_file = |path: &str| {
         inside(path).ok().and_then(|inside| {
             let real = files.join(&inside);
             let is_file = std::fs::symlink_metadata(&real).is_ok_and(|meta| meta.is_file());
-            is_file.then(|| inside.to_str().map(str::to_string))?
+            // Written with `/` everywhere, as skills write it.
+            let parts: Option<Vec<&str>> = inside.iter().map(|part| part.to_str()).collect();
+            is_file.then(|| Some(parts?.join("/")))?
         })
     };
     if let Some(found) = is_file(given).or_else(|| is_file(&format!("scripts/{given}"))) {

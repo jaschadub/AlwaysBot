@@ -219,7 +219,10 @@ mod tests {
         let waiting = put(dir.path(), "a1", "skill_run", "records", "x").unwrap();
         let (call, _) = files(dir.path(), "a1");
         let old = SystemTime::now() - Duration::from_secs(60);
-        std::fs::File::open(&call)
+        // Windows changes a file's time only through one opened to write.
+        std::fs::File::options()
+            .write(true)
+            .open(&call)
             .unwrap()
             .set_modified(old)
             .unwrap();

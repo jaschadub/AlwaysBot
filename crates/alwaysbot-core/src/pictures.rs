@@ -62,6 +62,14 @@ pub enum Source {
     File(PathBuf),
 }
 
+/// Whether `given` starts like a full path on one of Windows' drives:
+/// `C:\Pictures` or `C:/Pictures`. A path to another computer
+/// (`\\server\share`) does not, nor does one that depends on the folder a
+/// program is in (`C:cover.png`).
+pub fn on_a_drive(given: &str) -> bool {
+    matches!(given.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+}
+
 /// Reads an address (https only), a `file:///` address or a full path.
 pub fn source(given: &str) -> Result<Source, String> {
     let given = given.trim();
@@ -81,6 +89,9 @@ pub fn source(given: &str) -> Result<Source, String> {
         };
     }
     if given.starts_with('/') && !given.starts_with("//") && cfg!(unix) {
+        return Ok(Source::File(PathBuf::from(given)));
+    }
+    if cfg!(windows) && on_a_drive(given) {
         return Ok(Source::File(PathBuf::from(given)));
     }
     let url = links::normalize(given).map_err(|why| why.to_string())?;
@@ -257,6 +268,9 @@ mod tests {
             "javascript:alert(1)",
             "file://server/share/a.png",
             "//server/share/a.png",
+            r"\\server\share\a.png",
+            r"\\?\C:\a.png",
+            "C:a.png",
             "a.png",
         ] {
             assert!(source(bad).is_err(), "{bad}");
@@ -273,6 +287,37 @@ mod tests {
             source(address),
             Ok(Source::File("/tmp/my cover (1).png".into()))
         );
+    }
+
+    #[test]
+    fn full_paths_on_a_drive_are_told_apart() {
+        for good in [r"C:\Users\Dana\a.png", "d:/a.png"] {
+            assert!(on_a_drive(good), "{good}");
+            assert_eq!(source(good).is_ok(), cfg!(windows), "{good}");
+        }
+        for bad in [
+            "C:a.png",
+            r"\\server\a.png",
+            r"\a.png",
+            "https://a.example/b",
+            "",
+            "C:",
+        ] {
+            assert!(!on_a_drive(bad), "{bad}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_path_on_a_drive_becomes_an_address_a_line_can_hold() {
+        let given = r"C:\Users\Dana\my cover (1).png";
+        let made = line(given, "Nice").unwrap();
+        assert_eq!(
+            made,
+            "![Nice](file:///C:/Users/Dana/my%20cover%20%281%29.png)"
+        );
+        let (_, _, address) = find(&made).unwrap();
+        assert_eq!(source(address), Ok(Source::File(given.into())));
     }
 
     #[test]
