@@ -843,7 +843,10 @@ fn compose(
         // A handed file is looked up by its short line, not its whole
         // text: that would pull in unrelated notes and crowd the
         // model's context.
-        notes::look_up(
+        // Tests keep out of the user's own search index.
+        let index = notes::default_index().filter(|_| !cfg!(test));
+        notes::look_up_in(
+            index.as_deref(),
             vaults,
             stored_as,
             config.memory.note_excerpts,

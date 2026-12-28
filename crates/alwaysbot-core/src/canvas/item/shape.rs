@@ -315,12 +315,17 @@ fn without(item: &Item, text: &str, fields: &[String]) -> Option<(Item, String)>
     let mut found = false;
     for piece in &mut next.pieces {
         let is_it = |name: &str| field.as_deref() == Some(name) || name == what;
+        // An empty one would be filled in again.
+        let had = !piece.value.is_empty() && matches!(piece.kind, Kind::Pictures | Kind::Cards);
         for name in [&mut piece.value, &mut piece.change, &mut piece.trend] {
             let word = !name.is_empty() && is_it(name);
             if word {
                 name.clear();
                 found = true;
             }
+        }
+        if found && had && piece.value.is_empty() {
+            piece.value = super::draw::NOTHING.to_string();
         }
         let before = piece.columns.len();
         piece.columns.retain(|name| !is_it(name));
@@ -329,7 +334,6 @@ fn without(item: &Item, text: &str, fields: &[String]) -> Option<(Item, String)>
         let left: Vec<&str> = kept.iter().copied().filter(|name| !is_it(name)).collect();
         if left.len() < kept.len() {
             found = true;
-            // An empty one would be filled in again.
             piece.detail = match left.is_empty() {
                 true => super::draw::NOTHING.to_string(),
                 false => left.join(","),

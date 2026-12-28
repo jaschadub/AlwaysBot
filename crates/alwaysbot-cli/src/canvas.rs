@@ -11,7 +11,7 @@ use alwaysbot_core::canvas::board::{self, Board, Origin};
 use alwaysbot_core::canvas::feeds::{self, Feed};
 use alwaysbot_core::canvas::item::{self, Item};
 use alwaysbot_core::canvas::surface::{self, Message};
-use alwaysbot_core::canvas::{compose, facts, logs, look, short_hash, text_of};
+use alwaysbot_core::canvas::{compose, facts, logs, look, panel, short_hash, text_of};
 use alwaysbot_core::paths::Paths;
 use anyhow::{bail, Context, Result};
 use clap::Subcommand;
@@ -50,6 +50,23 @@ pub enum Live {
     Agents,
     /// The song that plays, with the player's buttons: any player, or the one named, such as spotify
     Music { player: Option<String> },
+    /// A timer to start, pause and make longer
+    Timer,
+    /// A repository's newest builds and release on GitHub
+    Builds {
+        /// owner/name
+        repo: String,
+    },
+    /// Volume, microphone, Bluetooth and do-not-disturb
+    Controls,
+    /// Headlines of the sites named, such as lwn.net
+    News { sites: Vec<String> },
+    /// What was copied lately, and the newest downloads
+    Clips,
+    /// The time in these cities
+    Clock { cities: Vec<String> },
+    /// The Home Assistant devices you picked
+    Home,
     /// What a turned-on MCP tool answers, if it only reads
     Tool {
         /// The tool's name as `alwaysbot mcp list` shows it (`mcp_...`)
@@ -155,6 +172,25 @@ pub fn live(paths: &Paths, what: Live, on: Option<&str>) -> Result<()> {
                 .context("a repository is written as owner/name")?,
         },
         Live::Agents => Feed::Agents,
+        Live::Timer => Feed::Timer,
+        Live::Builds { repo } => Feed::Builds {
+            repo: feeds::repository(&repo).context("a repository is written as owner/name")?,
+        },
+        Live::Controls => Feed::Controls,
+        Live::Clips => Feed::Clips,
+        Live::Clock { cities } => Feed::Clock {
+            cities: cities.iter().map(|city| panel::ask::city(city)).collect(),
+        },
+        Live::Home => Feed::Home,
+        Live::News { sites } => Feed::News {
+            sites: sites
+                .iter()
+                .map(|site| {
+                    panel::news::site(site)
+                        .with_context(|| format!("{site} is not a site; write it like lwn.net"))
+                })
+                .collect::<Result<_>>()?,
+        },
         Live::Music { player } => Feed::Music {
             player: player.unwrap_or_default().trim().to_lowercase(),
         },

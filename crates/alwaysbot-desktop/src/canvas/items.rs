@@ -230,7 +230,8 @@ impl State {
     /// The user agrees to the source of the item `id`, from now on.
     pub(super) fn allow_item(&mut self, id: &str) -> Result<(), String> {
         let source = self.item(id).ok_or("That item is gone.")?.source.clone();
-        self.making.allowed.add(&self.paths.home, &source)?;
+        // One that cannot be saved still counts until the app quits.
+        let saved = self.making.allowed.add(&self.paths.home, &source);
         // Once, not each time it is read again.
         let away = matches!(
             source,
@@ -263,7 +264,7 @@ impl State {
                 }
             });
         }
-        Ok(())
+        saved
     }
 
     /// Draws the item on the sheet `id` from what was read last.

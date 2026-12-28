@@ -20,6 +20,7 @@ use serde_json::Value;
 use super::item::draw::Drawn;
 use super::logs::{self, Event};
 use super::music;
+use super::panel;
 use super::weather;
 
 /// The set of parts a sheet may use. A name, never fetched.
@@ -215,6 +216,11 @@ pub enum Part {
         label: String,
         data: Binding,
     },
+    Panel {
+        id: String,
+        label: String,
+        data: Binding,
+    },
     Piece {
         id: String,
         label: String,
@@ -247,6 +253,7 @@ impl Part {
             | Part::Log { id, .. }
             | Part::Weather { id, .. }
             | Part::Music { id, .. }
+            | Part::Panel { id, .. }
             | Part::Piece { id, .. }
             | Part::Request { id, .. } => id,
         }
@@ -273,6 +280,7 @@ impl Part {
             Part::Log { .. } => "Log",
             Part::Weather { .. } => "Weather",
             Part::Music { .. } => "Music",
+            Part::Panel { .. } => "Panel",
             Part::Piece { .. } => "Piece",
             Part::Request { .. } => "Request",
         }
@@ -305,6 +313,7 @@ impl Part {
             | Part::Log { label, data, .. }
             | Part::Weather { label, data, .. }
             | Part::Music { label, data, .. }
+            | Part::Panel { label, data, .. }
             | Part::Piece { label, data, .. } => Some((label, data)),
             _ => None,
         }
@@ -447,6 +456,10 @@ pub enum Slot {
     Music {
         card: music::Card,
     },
+    /// Something to press: a timer, the house, the news.
+    Panel {
+        card: panel::Card,
+    },
     /// A ready-made piece of an item the user designed.
     Piece {
         piece: Drawn,
@@ -471,6 +484,7 @@ impl Slot {
             Slot::Log { .. } => "Log",
             Slot::Weather { .. } => "Weather",
             Slot::Music { .. } => "Music",
+            Slot::Panel { .. } => "Panel",
             Slot::Piece { .. } => "Piece",
         }
     }
@@ -496,6 +510,7 @@ impl Slot {
             Slot::Log { .. } => Part::Log { id, label, data },
             Slot::Weather { .. } => Part::Weather { id, label, data },
             Slot::Music { .. } => Part::Music { id, label, data },
+            Slot::Panel { .. } => Part::Panel { id, label, data },
             Slot::Piece { .. } => Part::Piece { id, label, data },
         }
     }
@@ -610,6 +625,9 @@ impl Slot {
                 .check()
                 .or_else(|why| refuse("invalid_schema", at, why)),
             Slot::Music { card } => card
+                .check()
+                .or_else(|why| refuse("invalid_schema", at, why)),
+            Slot::Panel { card } => card
                 .check()
                 .or_else(|why| refuse("invalid_schema", at, why)),
             Slot::Choice { items, selected } => {

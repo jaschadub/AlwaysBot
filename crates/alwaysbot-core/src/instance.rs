@@ -25,6 +25,10 @@ use crate::paths::Paths;
 /// The lock's file name in AlwaysBot's folder.
 pub const FILE_NAME: &str = "running.lock";
 
+/// There while the one that runs is quitting, so that the next start waits
+/// for it instead of showing it.
+const LEAVING: &str = "running.leaving";
+
 /// How often a taken lock is tried again before it counts as taken.
 const LOOKS: usize = 3;
 
@@ -71,6 +75,16 @@ pub fn claim(paths: &Paths, who: &str) -> Result<Running, Taken> {
     claim_at(&paths.home.join(FILE_NAME), who)
 }
 
+/// Says that the AlwaysBot that runs is about to end.
+pub fn leaving(paths: &Paths) {
+    let _ = crate::private::write(&paths.home.join(LEAVING), "");
+}
+
+/// Whether the one that holds the lock is about to end.
+pub fn is_leaving(paths: &Paths) -> bool {
+    paths.home.join(LEAVING).exists()
+}
+
 fn claim_at(lock: &Path, who: &str) -> Result<Running, Taken> {
     if let Some(folder) = lock.parent() {
         // Often the first thing either program writes, so this makes
@@ -100,6 +114,7 @@ fn claim_at(lock: &Path, who: &str) -> Result<Running, Taken> {
         Err(TryLockError::WouldBlock) => return Err(Taken::ByOther(holder(&mut file))),
         Err(TryLockError::Error(e)) => return Err(Taken::Io(e)),
     }
+    let _ = std::fs::remove_file(lock.with_file_name(LEAVING));
     // Who runs, for the next one to tell the user. Only a courtesy: the
     // lock works without it.
     let _ = file.set_len(0).and_then(|()| {
@@ -133,6 +148,22 @@ fn holder(file: &mut File) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_that_is_quitting_says_so_until_the_next_one_runs() {
+        let folder = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            home: folder.path().to_path_buf(),
+        };
+        let first = claim(&paths, "the desktop app").unwrap();
+        assert!(!is_leaving(&paths));
+        leaving(&paths);
+        assert!(claim(&paths, "the desktop app").is_err());
+        assert!(is_leaving(&paths));
+        drop(first);
+        let _next = claim(&paths, "the desktop app").unwrap();
+        assert!(!is_leaving(&paths));
+    }
 
     #[test]
     fn a_second_one_is_turned_away_until_the_first_ends() {

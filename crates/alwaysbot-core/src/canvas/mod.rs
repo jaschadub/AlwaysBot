@@ -36,6 +36,7 @@ pub mod layout;
 pub mod logs;
 pub mod look;
 pub mod music;
+pub mod panel;
 pub mod surface;
 pub mod weather;
 

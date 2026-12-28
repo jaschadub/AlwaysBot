@@ -393,7 +393,17 @@ fn is_address(value: &Value) -> bool {
         ["https://", "http://", "file:///", "~/", "/"]
             .iter()
             .any(|start| text.starts_with(start))
+            || on_a_drive(text)
     })
+}
+
+/// `C:\Photos\cat.png`, as Windows writes a path. One on another computer
+/// (`\\server`) is left out: only asking for it would sign in there.
+fn on_a_drive(text: &str) -> bool {
+    let mut start = text.chars();
+    start.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && start.next() == Some(':')
+        && matches!(start.next(), Some('\\' | '/'))
 }
 
 fn is_picture(name: &str, value: &Value) -> bool {
@@ -525,6 +535,9 @@ pub fn design(records: &[Record]) -> Vec<Piece> {
 fn filled(mut piece: Piece, fields: &[String], roles: &Roles) -> Piece {
     let kind = piece.kind;
     let find = |name: &str| data::field(fields, name).unwrap_or_default();
+    let named = [&piece.title, &piece.value, &piece.detail];
+    let bare = named.iter().all(|name| name.is_empty());
+    let no_value = piece.value == NOTHING;
     for name in [
         &mut piece.picture,
         &mut piece.title,
@@ -557,7 +570,17 @@ fn filled(mut piece: Piece, fields: &[String], roles: &Roles) -> Piece {
     };
     let measured = roles.numbers.first().cloned().unwrap_or_default();
     match kind {
-        Kind::Pictures => take(&mut piece.picture, some(&roles.picture)),
+        Kind::Pictures | Kind::Cards => {
+            if kind == Kind::Pictures {
+                take(&mut piece.picture, some(&roles.picture));
+            }
+            // A price belongs on it. Any other number does only where
+            // nobody said what to show.
+            let telling = bare || has_word(&measured, NUMBERS).is_some();
+            if telling && !no_value && !detail.contains(&measured) {
+                take(&mut piece.value, measured);
+            }
+        }
         Kind::Number if piece.how == How::Count => {}
         Kind::Number | Kind::Dial | Kind::Bars | Kind::Pie | Kind::Budget | Kind::Converter => {
             take(&mut piece.value, measured);

@@ -152,6 +152,7 @@
     Log: log,
     Weather: weather,
     Music: music,
+    Panel: panel,
     // canvas-pieces.js is there by the time a sheet is drawn.
     Piece: (id, tools) => window.AlwaysBotPieces.build(id, tools),
     Checklist: checklist,
@@ -888,6 +889,349 @@
           set(whole, clock(card.length));
           tick();
         }
+      },
+    };
+  }
+
+  // ───────────── cards with something to press ─────────────
+
+  const ago = (at) => {
+    const gone = Math.max(Math.floor(Date.now() / 1000) - at, 0);
+    if (gone < 60) return "just now";
+    if (gone < 3600) return `${Math.floor(gone / 60)} min ago`;
+    if (gone < 86400) return `${Math.floor(gone / 3600)} h ago`;
+    const days = Math.floor(gone / 86400);
+    return days === 1 ? "yesterday" : `${days} days ago`;
+  };
+  const left = (seconds) => {
+    const s = Math.max(Math.round(seconds), 0);
+    const hours = Math.floor(s / 3600);
+    const two = (n) => String(n).padStart(2, "0");
+    return hours ? `${hours}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+  };
+
+  function pressButton(button, tools) {
+    const made = el("button", button.main ? "main" : "", button.label);
+    made.type = "button";
+    made.addEventListener("click", () => tools.press(button.key, null, made));
+    return made;
+  }
+
+  const BLOCKS = {
+    heading: () => {
+      const node = el("h3");
+      return { node, update: (b) => set(node, b.text) };
+    },
+    note: () => {
+      const node = el("p", "note");
+      return { node, update: (b) => set(node, b.text) };
+    },
+    buttons: (tools) => {
+      const node = el("div", "presses");
+      return { node, update: (b) => node.replaceChildren(...b.buttons.map((one) => pressButton(one, tools))) };
+    },
+    dial: (tools) => {
+      const node = el("div", "dial");
+      const ring = svg("svg", { viewBox: "0 0 100 100", "aria-hidden": "true" });
+      const round = { cx: 50, cy: 50, r: 45, fill: "none", "stroke-width": 7 };
+      const done = svg("circle", { ...round, class: "done", pathLength: 100 });
+      ring.append(svg("circle", { ...round, class: "whole" }), done);
+      const face = el("div", "face");
+      const time = el("strong");
+      face.append(ring, time);
+      const about = el("div", "about");
+      const name = el("p", "name");
+      const presses = el("div", "presses");
+      about.append(name, presses);
+      node.append(face, about);
+      let b = null;
+      const tick = () => {
+        if (!b) return;
+        const rest = b.over ? 0 : b.until ? b.until - Date.now() / 1000 : b.left;
+        set(time, b.over ? "Time!" : left(rest));
+        done.setAttribute("stroke-dasharray", `${Math.min(Math.max((100 * rest) / b.total, 0), 100)} 100`);
+      };
+      return {
+        node,
+        tick,
+        update(block) {
+          b = block;
+          node.classList.toggle("over", b.over);
+          node.classList.toggle("held", !b.over && !b.until && b.key !== "ready");
+          set(name, b.over ? `${b.name}: time is up` : b.until || b.key === "ready" ? b.name : `${b.name}, paused`);
+          presses.replaceChildren(...b.buttons.map((one) => pressButton(one, tools)));
+          tick();
+        },
+      };
+    },
+    switch: (tools) => {
+      const node = el("label", "switch");
+      const words = el("span", "words");
+      const label = el("span");
+      const detail = el("small");
+      words.append(label, detail);
+      const box = el("input");
+      box.type = "checkbox";
+      box.setAttribute("role", "switch");
+      let b = null;
+      let turned = 0;
+      box.addEventListener("change", () => {
+        turned = Date.now();
+        tools.press(b.key, box.checked, null, () => {
+          box.checked = b.on;
+          turned = 0;
+        });
+      });
+      node.append(words, box);
+      return {
+        node,
+        update(block) {
+          b = block;
+          set(label, b.label);
+          set(detail, b.detail);
+          // What was read before the turn took hold does not turn it back.
+          if (Date.now() - turned > 1500) box.checked = b.on;
+        },
+      };
+    },
+    slider: (tools) => {
+      const node = el("div", "slider");
+      const label = el("span");
+      const range = el("input");
+      range.type = "range";
+      const value = el("output");
+      node.append(label, range, value);
+      let b = null;
+      let touched = 0;
+      let waiting = null;
+      const send = () => {
+        waiting = null;
+        tools.press(b.key, Number(range.value));
+      };
+      const fill = () => {
+        const at = (100 * (range.value - range.min)) / (range.max - range.min);
+        range.style.setProperty("--at", `${at}%`);
+        set(value, `${range.value}${b.unit}`);
+      };
+      range.addEventListener("input", () => {
+        touched = Date.now();
+        fill();
+        waiting ??= setTimeout(send, 150);
+      });
+      return {
+        node,
+        update(block) {
+          b = block;
+          set(label, b.label);
+          label.hidden = !b.label;
+          range.setAttribute("aria-label", b.detail || b.label);
+          if (Date.now() - touched < 1500) return;
+          Object.assign(range, { min: b.min, max: b.max, step: b.step });
+          range.value = b.value;
+          fill();
+        },
+      };
+    },
+    stepper: (tools) => {
+      const node = el("div", "stepper");
+      const words = el("span", "words");
+      const label = el("span");
+      const detail = el("small");
+      words.append(label, detail);
+      const value = el("output");
+      let b = null;
+      let now = 0;
+      let touched = 0;
+      let waiting = null;
+      const step = (sign, name, by) => {
+        const made = el("button", "", sign);
+        made.type = "button";
+        made.addEventListener("click", () => {
+          touched = Date.now();
+          now = Math.min(Math.max(now + by * b.step, b.min), b.max);
+          set(value, `${now}${b.unit}`);
+          clearTimeout(waiting);
+          waiting = setTimeout(() => tools.press(b.key, now), 600);
+        });
+        return { made, name };
+      };
+      const less = step("−", "less", -1);
+      const more = step("+", "more", 1);
+      node.append(words, less.made, value, more.made);
+      return {
+        node,
+        update(block) {
+          b = block;
+          set(label, b.label);
+          set(detail, b.detail);
+          for (const { made, name } of [less, more]) made.setAttribute("aria-label", `${b.label}: ${name}`);
+          if (Date.now() - touched < 2500) return;
+          now = b.value;
+          set(value, `${now}${b.unit}`);
+        },
+      };
+    },
+    line: (tools) => {
+      const node = el("div", "line");
+      const words = el("div", "words");
+      const title = el("p", "title");
+      const small = el("p", "small");
+      words.append(title, small);
+      const state = el("strong", "state");
+      const presses = el("span", "presses");
+      node.append(words, state, presses);
+      let b = null;
+      const tick = () => {
+        if (b) set(small, [b.at ? ago(b.at) : "", b.detail].filter(Boolean).join(" · "));
+      };
+      node.addEventListener("dragstart", (event) => {
+        if (!b.carry) return;
+        event.dataTransfer.effectAllowed = "copy";
+        if (b.carry.file) event.dataTransfer.setData("text/uri-list", `${b.carry.file}\r\n`);
+        event.dataTransfer.setData("text/plain", b.carry.file ?? b.carry.text);
+      });
+      return {
+        node,
+        tick,
+        update(block) {
+          b = block;
+          node.dataset.tone = b.tone;
+          node.classList.toggle("carried", Boolean(b.carry));
+          node.draggable = Boolean(b.carry);
+          node.title = b.carry ? "Drag it into another program" : "";
+          if (b.page) {
+            const link = el("button", "page", b.title);
+            link.type = "button";
+            link.title = b.page;
+            link.addEventListener("click", () => tools.press(`page:${b.key}`));
+            title.replaceChildren(link);
+          } else {
+            set(title, b.title);
+          }
+          set(state, b.state);
+          state.hidden = !b.state;
+          presses.replaceChildren(...b.buttons.map((one) => pressButton(one, tools)));
+          presses.hidden = !b.buttons.length;
+          tick();
+          small.hidden = !small.textContent;
+        },
+      };
+    },
+    zone: (tools, card) => {
+      const node = el("div", "zone");
+      const name = el("p", "name");
+      const time = el("strong");
+      const detail = el("p", "small");
+      const day = el("div", "day");
+      day.title = "Point at an hour to see it everywhere";
+      const gone = el("button", "gone", "✕");
+      gone.type = "button";
+      node.append(name, time, gone, detail, day);
+      let b = null;
+      const WORK = [9, 17];
+      const at = (event) => {
+        const box = day.getBoundingClientRect();
+        card.pointed((24 * (event.clientX - box.left)) / box.width);
+      };
+      day.addEventListener("pointermove", at);
+      day.addEventListener("pointerdown", at);
+      day.addEventListener("pointerleave", () => card.pointed(null));
+      gone.addEventListener("click", () => tools.press(`drop:${b.key}`));
+      // The hour of the user's own day it is there, from 0 to 24.
+      const there = (hour) => (((hour + b.ahead / 60) % 24) + 24) % 24;
+      return {
+        node,
+        // `hour` of the user's day, when the pointer is on one.
+        point(hour) {
+          const now = new Date();
+          const shown = hour ?? now.getHours() + now.getMinutes() / 60;
+          node.style.setProperty("--now", `${(100 * shown) / 24}%`);
+          if (hour === null) return set(time, b.time);
+          const minutes = Math.round((there(hour) * 60) / 15) * 15 % 1440;
+          const twelve = /[ap]m/i.test(b.time);
+          const h = Math.floor(minutes / 60);
+          const mm = String(minutes % 60).padStart(2, "0");
+          set(time, twelve ? `${h % 12 || 12}:${mm} ${h < 12 ? "AM" : "PM"}` : `${String(h).padStart(2, "0")}:${mm}`);
+        },
+        update(block) {
+          b = block;
+          set(name, b.name);
+          set(detail, b.detail);
+          node.classList.toggle("working", b.working);
+          gone.hidden = b.here;
+          gone.setAttribute("aria-label", `Take ${b.name} off`);
+          gone.title = gone.getAttribute("aria-label");
+          // One field for each hour of the user's day.
+          day.replaceChildren(
+            ...Array.from({ length: 24 }, (_, hour) => {
+              const h = there(hour + 0.5);
+              return el("i", h >= WORK[0] && h < WORK[1] ? "work" : h >= 7 && h < 22 ? "awake" : "");
+            }),
+          );
+        },
+      };
+    },
+    entry: (tools) => {
+      const node = el("form", "entry");
+      const box = el("input");
+      box.type = "text";
+      box.maxLength = 300;
+      box.spellcheck = false;
+      const send = el("button");
+      node.append(box, send);
+      let key = "";
+      node.addEventListener("submit", (event) => {
+        event.preventDefault();
+        const text = box.value.trim();
+        if (!text) return;
+        box.value = "";
+        tools.press(key, text, null, () => (box.value = text));
+      });
+      return {
+        node,
+        update(b) {
+          key = b.key;
+          box.placeholder = b.hint;
+          box.setAttribute("aria-label", b.hint);
+          set(send, b.button);
+        },
+      };
+    },
+  };
+
+  // A card made of a few kinds of blocks. A block keeps its place on the
+  // page while its values change, so nothing jumps under the pointer.
+  function panel(id, tools) {
+    const node = el("div", "panel");
+    let made = [];
+    const card = {
+      pointed: (hour) => made.forEach((one) => one.does.point?.(hour)),
+    };
+    const name = (block) => `${block.is}\n${block.key ?? ""}`;
+    let once = false;
+    const timer = setInterval(() => {
+      if (node.isConnected) once = true;
+      else if (once) clearInterval(timer);
+      for (const one of made) one.does.tick?.();
+    }, 1000);
+    return {
+      node,
+      update(slot) {
+        const before = new Map();
+        for (const one of made) {
+          before.set(one.name, [...(before.get(one.name) ?? []), one]);
+        }
+        made = slot.card.blocks.map((block) => {
+          const one = before.get(name(block))?.shift() ?? { name: name(block), does: BLOCKS[block.is](tools, card), said: "" };
+          const said = JSON.stringify(block);
+          if (said !== one.said) one.does.update(block);
+          one.said = said;
+          return one;
+        });
+        const nodes = made.map((one) => one.does.node);
+        const same = nodes.length === node.children.length && nodes.every((one, at) => one === node.children[at]);
+        if (!same) node.replaceChildren(...nodes);
+        if (!node.querySelector(".zone .day:hover")) card.pointed(null);
       },
     };
   }

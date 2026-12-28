@@ -18,11 +18,13 @@ use crate::{imap, mcp};
 use alwaysbot_core::brief::{
     self, BriefConfig, CalendarFrom, Called, Event, Found, Gathered, Got, Mail, MailFrom, Weather,
 };
+use alwaysbot_core::canvas::panel::clock::Tz;
 use alwaysbot_core::config::Config;
 use alwaysbot_core::paths::{expand_home, tilde, Paths};
 use alwaysbot_core::reach::Reach;
 use alwaysbot_core::reminders::Reminders;
-use alwaysbot_core::{ics, keys, maildir, town};
+use alwaysbot_core::town::{self, Town};
+use alwaysbot_core::{ics, keys, maildir};
 use async_trait::async_trait;
 use chrono::{DateTime, Local, NaiveDate, TimeZone};
 use serde_json::Value;
@@ -551,14 +553,13 @@ pub(crate) async fn forecast(
     place: &str,
     wanted: &[(&str, &str)],
 ) -> Result<(Value, String), String> {
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(WEATHER_SECONDS))
-        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = weather_client()?;
     let (latitude, longitude, name) = match brief::coordinates(place) {
         Some((lat, lon)) => (lat, lon, place.trim().to_string()),
-        None => find_town(live, &client, place).await?,
+        None => {
+            let town = find_town(live, &client, place).await?;
+            (town.latitude, town.longitude, town.name)
+        }
     };
     let mut url = url::Url::parse(&live.forecast_url).map_err(|e| e.to_string())?;
     url.query_pairs_mut()
@@ -569,12 +570,25 @@ pub(crate) async fn forecast(
     Ok((get_json(&client, url).await?, name))
 }
 
-/// The coordinates and the full name of the town that `place` means.
-async fn find_town(
-    live: &Live,
-    client: &reqwest::Client,
-    place: &str,
-) -> Result<(f64, f64, String), String> {
+fn weather_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(Duration::from_secs(WEATHER_SECONDS))
+        .user_agent(concat!("AlwaysBot/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The time zone of the town that `place` means.
+pub(crate) async fn zone_of(live: &Live, place: &str) -> Result<Tz, String> {
+    let client = weather_client()?;
+    let town = find_town(live, &client, place).await?;
+    town.zone
+        .parse()
+        .map_err(|_| "its time zone could not be read".to_string())
+}
+
+/// The town that `place` means.
+async fn find_town(live: &Live, client: &reqwest::Client, place: &str) -> Result<Town, String> {
     for search in town::searches(place) {
         let url = url::Url::parse_with_params(
             &live.geocoding_url,

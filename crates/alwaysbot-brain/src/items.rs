@@ -12,6 +12,7 @@
 
 use std::collections::BTreeMap;
 use std::io::Read as _;
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -20,6 +21,7 @@ use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::Trouble;
 use alwaysbot_core::canvas::item::maker::{self, Answer, Sources};
 use alwaysbot_core::canvas::item::{data, draw, Coin, Item, Source};
+use alwaysbot_core::canvas::panel::news::{self, Headline};
 use alwaysbot_core::paths::{expand_home, Paths};
 use alwaysbot_core::{links, skills};
 use serde_json::{json, Value};
@@ -190,27 +192,107 @@ async fn body(host: &str, mut response: reqwest::Response) -> Result<Vec<u8>, Tr
 /// reached.
 async fn web(url: &str) -> Result<Value, Trouble> {
     let url = url::Url::parse(url).map_err(|e| e.to_string())?;
+    let accept = "application/json, text/csv;q=0.9, */*;q=0.1";
+    let host = url.host_str().unwrap_or_default().to_string();
+    let response = ask(url, accept, links::is_public).await?;
+    let bytes = body(&host, response).await?;
+    Ok(data::read(&alwaysbot_core::canvas::text_of(&bytes)))
+}
+
+/// Asks one address, which has to be one `allow` lets through. No redirect
+/// is followed.
+async fn ask(
+    url: url::Url,
+    accept: &str,
+    allow: fn(IpAddr) -> bool,
+) -> Result<reqwest::Response, String> {
     let host = url.host_str().unwrap_or_default().to_string();
     let mut builder = client();
     if let Some(url::Host::Domain(name)) = url.host() {
-        let found = crate::pictures::addresses(&url, links::is_public).await?;
+        let found = crate::pictures::addresses(&url, allow).await?;
         builder = builder.no_proxy().resolve_to_addrs(name, &found);
     } else {
-        crate::pictures::addresses(&url, links::is_public).await?;
+        crate::pictures::addresses(&url, allow).await?;
     }
-    let response = builder
+    builder
         .build()
         .map_err(|e| e.to_string())?
         .get(url)
-        .header(
-            reqwest::header::ACCEPT,
-            "application/json, text/csv;q=0.9, */*;q=0.1",
-        )
+        .header(reqwest::header::ACCEPT, accept)
         .send()
         .await
-        .map_err(|e| format!("{host} could not be reached: {}", brief::weather_why(&e)))?;
-    let bytes = body(&host, response).await?;
-    Ok(data::read(&alwaysbot_core::canvas::text_of(&bytes)))
+        .map_err(|e| format!("{host} could not be reached: {}", brief::weather_why(&e)))
+}
+
+/// Where a site keeps its headlines when its page does not say.
+const FEED_PATHS: &[&str] = &["/feed", "/rss.xml", "/feed.xml", "/atom.xml", "/rss"];
+/// How often a site may send its reader on.
+const MOVES: usize = 4;
+
+/// The headlines of a site the user named: of its feed, or of the feed its
+/// page names. Like [`web`], but a site may send its reader on to another
+/// public address, which is checked the same way.
+pub(crate) async fn headlines(site: &str) -> Result<Vec<Headline>, Trouble> {
+    let site = url::Url::parse(site).map_err(|e| e.to_string())?;
+    read_headlines(site, |url| url.scheme() == "https", links::is_public).await
+}
+
+async fn read_headlines(
+    site: url::Url,
+    may: fn(&url::Url) -> bool,
+    allow: fn(IpAddr) -> bool,
+) -> Result<Vec<Headline>, Trouble> {
+    let (home, text) = follow(site, may, allow).await?;
+    if let Some(found) = news::read(&text, &home) {
+        return Ok(found);
+    }
+    let named = news::feed_of(&text, &home).filter(may);
+    let usual = FEED_PATHS.iter().filter_map(|path| home.join(path).ok());
+    let tries: Vec<url::Url> = match named {
+        Some(feed) => vec![feed],
+        None => usual.collect(),
+    };
+    for feed in tries {
+        if let Ok((at, text)) = follow(feed, may, allow).await {
+            if let Some(found) = news::read(&text, &at) {
+                return Ok(found);
+            }
+        }
+    }
+    Err(
+        "it has no headlines I can read; try the address of its RSS feed"
+            .to_string()
+            .into(),
+    )
+}
+
+async fn follow(
+    mut url: url::Url,
+    may: fn(&url::Url) -> bool,
+    allow: fn(IpAddr) -> bool,
+) -> Result<(url::Url, String), Trouble> {
+    for _ in 0..=MOVES {
+        if !may(&url) {
+            return Err("only https:// sites are read".to_string().into());
+        }
+        let accept = "application/rss+xml, application/atom+xml, application/xml;q=0.9, \
+                      text/html;q=0.8, */*;q=0.1";
+        let host = url.host_str().unwrap_or_default().to_string();
+        let response = ask(url.clone(), accept, allow).await?;
+        let next = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .filter(|_| response.status().is_redirection())
+            .and_then(|to| url.join(to.to_str().ok()?).ok());
+        match next {
+            Some(next) => url = next,
+            None => {
+                let bytes = body(&host, response).await?;
+                return Ok((url, alwaysbot_core::canvas::text_of(&bytes)));
+            }
+        }
+    }
+    Err("it sends its readers on too often".to_string().into())
 }
 
 fn client() -> reqwest::ClientBuilder {
@@ -698,6 +780,48 @@ mod tests {
         assert_eq!(rows[0]["rate"], 0.88);
         assert!((rows[0]["month_change"].as_f64().unwrap() - 10.0).abs() < 1e-9);
         assert_eq!(rows[1]["name"], "British pound");
+    }
+
+    #[tokio::test]
+    async fn headlines_are_found_through_a_sites_page() {
+        let server = MockServer::start().await;
+        let page = r#"<html><head><link type="application/rss+xml" href="/moved"></head></html>"#;
+        let feed = "<rss><channel><item><title>Hi</title><link>/1</link></item></channel></rss>";
+        let answers = [
+            ("/", ResponseTemplate::new(200).set_body_string(page)),
+            (
+                "/moved",
+                ResponseTemplate::new(302).insert_header("location", "/news.xml"),
+            ),
+            (
+                "/news.xml",
+                ResponseTemplate::new(200).set_body_string(feed),
+            ),
+            (
+                "/none",
+                ResponseTemplate::new(200).set_body_string("<p>Hello"),
+            ),
+            (
+                "/loop",
+                ResponseTemplate::new(302).insert_header("location", "/loop"),
+            ),
+        ];
+        for (at, answer) in answers {
+            Mock::given(path(at))
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+        }
+        let site = |at: &str| url::Url::parse(&server.uri()).unwrap().join(at).unwrap();
+        let found = read_headlines(site("/"), |_| true, |_| true).await.unwrap();
+        assert_eq!(found[0].title, "Hi");
+        assert_eq!(found[0].page, site("/1").as_str());
+        let why = |at| async move { read_headlines(site(at), |_| true, |_| true).await };
+        assert!(why("/none").await.unwrap_err().why.contains("no headlines"));
+        assert!(why("/loop").await.unwrap_err().why.contains("too often"));
+        let inside = read_headlines(site("/moved"), |_| true, links::is_public).await;
+        assert!(inside.unwrap_err().why.contains("public"));
+        assert!(headlines(&server.uri()).await.is_err());
     }
 
     #[tokio::test]

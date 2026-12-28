@@ -72,7 +72,7 @@ type Tidying<'a> =
     Pin<Box<dyn Future<Output = Result<alwaysbot_brain::tidy::Outcome, TurnError>> + 'a>>;
 
 /// Something the user did in the window or the tray.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     Send(String),
     /// `/private` picked in the tray: answered as if typed, but not shown
@@ -182,6 +182,8 @@ pub enum Command {
     Watched(crate::watches::Looked),
     /// Something about the house the pet reacts to (`home.rs`).
     Home(crate::home::Noticed),
+    /// A device's button on the canvas that needs a yes first.
+    AskHome(alwaysbot_core::home::Device, alwaysbot_core::home::Act),
     Quit,
 }
 
@@ -3511,6 +3513,17 @@ pub async fn run(
                         emit(Update::Chat(envelope.event(quiet)));
                         carried.push(envelope);
                     }
+                }
+                Some(Command::AskHome(device, act)) => {
+                    let now = chrono::Utc::now().timestamp();
+                    let question = home_talk.ask(device, act, now);
+                    local_reply(
+                        &name,
+                        &mut presence,
+                        &mut voice,
+                        &[ReplyEvent::Sentence(question)],
+                        &mut emit,
+                    );
                 }
                 Some(Command::Home(crate::home::Noticed::Cold(cold))) => cold_room = cold,
                 Some(Command::Home(crate::home::Noticed::Doorbell)) => {

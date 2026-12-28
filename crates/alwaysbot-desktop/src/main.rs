@@ -1769,6 +1769,9 @@ fn ask_about_selection(app: &AppHandle) {
 /// `Update::Stopped`). Only a quit asked for waits for the puff; a kill or
 /// a logout ends the app at once, as ever.
 fn quit_app(app: &AppHandle) {
+    if let Ok(paths) = Paths::discover() {
+        instance::leaving(&paths);
+    }
     if in_pet_mode(app) {
         app.state::<PetLink>().vanish();
     }
@@ -1820,7 +1823,18 @@ fn claim_or_hand_over() -> Option<instance::Running> {
         // The setup below reports this properly.
         Err(_) => return Some(instance::Running::none()),
     };
-    let taken = match instance::claim(&paths, "the desktop app") {
+    let mut claimed = instance::claim(&paths, "the desktop app");
+    // Started again right after Quit: the one before is still putting its
+    // things away, and showing that one would leave none running.
+    let start = std::time::Instant::now();
+    while matches!(claimed, Err(instance::Taken::ByOther(_)))
+        && instance::is_leaving(&paths)
+        && start.elapsed() < LEAVING_WAIT
+    {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        claimed = instance::claim(&paths, "the desktop app");
+    }
+    let taken = match claimed {
         Ok(running) => {
             // Copies from answers of the last run.
             alwaysbot_core::pictures::clear(&paths.home);
@@ -1847,6 +1861,10 @@ fn claim_or_hand_over() -> Option<instance::Running> {
     eprintln!("{taken}. Quit it first; only one AlwaysBot runs at a time.");
     std::process::exit(1);
 }
+
+/// How long a start waits for one that is quitting; it may still be writing
+/// its summary of the chat.
+const LEAVING_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// How often a second start asks the running face to show itself, a
 /// quarter second apart.

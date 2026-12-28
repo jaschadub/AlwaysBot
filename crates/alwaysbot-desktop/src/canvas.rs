@@ -22,6 +22,7 @@ use alwaysbot_brain::watch::{Bridge, Days};
 use alwaysbot_core::canvas::ask::{self, Ask, Place};
 use alwaysbot_core::canvas::board::{Board, Origin, Page, Sheet, Shelf};
 use alwaysbot_core::canvas::boards::{self, Boards};
+use alwaysbot_core::canvas::chart;
 use alwaysbot_core::canvas::compose;
 use alwaysbot_core::canvas::facts::{self, Item, Load, Topic};
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
@@ -40,6 +41,7 @@ use crate::engine::{ChatEvent, Command};
 
 pub mod items;
 pub mod music;
+pub mod panels;
 
 const LABEL: &str = "canvas";
 /// How often a sheet being written is drawn again.
@@ -306,6 +308,7 @@ pub fn open(app: &AppHandle) {
             window.on_window_event(|event| {
                 if let WindowEvent::Destroyed = event {
                     OPEN.store(false, Ordering::Relaxed);
+                    panels::forget_copies();
                 }
             });
         }
@@ -375,22 +378,23 @@ impl State {
         })?;
         if new {
             // Once for the sheet, not each time it is fetched again.
-            let local = matches!(
-                feed,
-                Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents | Feed::Music { .. }
-            );
-            let kind = match feed {
-                Feed::Log { .. } | Feed::Agents | Feed::Music { .. } => activity::Kind::Read,
+            let reach = match feed {
+                Feed::Weather { .. }
+                | Feed::Issues { .. }
+                | Feed::Builds { .. }
+                | Feed::News { .. } => Reach::Cloud,
+                Feed::Home => Reach::MyServer,
+                _ => Reach::ThisComputer,
+            };
+            let kind = match (reach, feed) {
+                (Reach::ThisComputer, Feed::Tool { .. }) => activity::Kind::Tool,
+                (Reach::ThisComputer, _) => activity::Kind::Read,
                 _ => activity::Kind::Tool,
             };
             let entry = activity::Entry::new(kind, "put a live sheet up")
                 .target(feed.source().to_string())
                 .allowed_by(activity::AllowedBy::YouAsked)
-                .reach(if local {
-                    Reach::ThisComputer
-                } else {
-                    Reach::Cloud
-                });
+                .reach(reach);
             activity::record(&self.paths, entry);
         }
         self.fill_live(&id);
@@ -738,7 +742,12 @@ impl State {
         let front = self.shelf.board().front().map(|sheet| sheet.id.clone());
         let room = self.room;
         match ask {
-            Ask::Open | Ask::Close | Ask::MustStay | Ask::WhichRepository | Ask::Write { .. } => {}
+            Ask::Open
+            | Ask::Close
+            | Ask::MustStay
+            | Ask::WhichRepository
+            | Ask::WhichBuilds
+            | Ask::Write { .. } => {}
             // The brain may be needed, so these are begun apart.
             Ask::Item(_) | Ask::Shape(_) => {}
             Ask::On(board, ask) => {
@@ -1099,6 +1108,13 @@ impl State {
             self.board(|board| board.discard(&stream.id));
             return;
         }
+        self.board(|board| {
+            if let Some(sheet) = board.sheet_mut(&stream.id) {
+                if let Some(title) = chart::headed(&sheet.title, &stream.text) {
+                    sheet.title = title;
+                }
+            }
+        });
         self.write(&stream.id, &stream.text);
         self.board(|board| {
             if let Some(sheet) = board.sheet_mut(&stream.id) {
@@ -1213,12 +1229,17 @@ fn fetch(app: &AppHandle, feed: &Feed) {
     };
     let result = match feed {
         Feed::Music { player } => music::read(player).map(Card::fetched),
+        Feed::Controls => panels::controls(&paths),
+        Feed::Clips => panels::clips(),
         feed => fetching::fetch(&paths, feed),
     };
     // A song that goes on is not drawn again every two seconds.
     if let (Some(mut state), Ok(fetched)) = (state(app), &result) {
         if let Some(brought) = state.brought.get_mut(feed) {
-            if brought.trouble.is_none() && music::goes_on(brought.fetched.as_ref(), fetched) {
+            // Nor is a card that is looked at every few seconds.
+            let same = feed.every() <= 5 && brought.fetched.as_ref() == Some(fetched);
+            let goes_on = same || music::goes_on(brought.fetched.as_ref(), fetched);
+            if brought.trouble.is_none() && goes_on {
                 brought.fetching = false;
                 brought.next = now() + feed.every();
                 return;
@@ -1342,6 +1363,14 @@ pub enum Deed {
     Music {
         id: String,
         button: String,
+    },
+    /// Something on a card that can be pressed: a button, a switch, a
+    /// slider, or text typed into its box.
+    Press {
+        id: String,
+        key: String,
+        #[serde(default)]
+        value: alwaysbot_core::canvas::panel::Value,
     },
     /// Show this player on the music card.
     Player {
@@ -1498,6 +1527,9 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
     if let Deed::Music { id, button } = &deed {
         return music::press(&app, id, button);
     }
+    if let Deed::Press { id, key, value } = deed {
+        return panels::press(&app, &id, key, value);
+    }
     // Typing and moving are on the page already; drawing them again would
     // only get in the way.
     let quiet = matches!(deed, Deed::Write { .. } | Deed::Move { .. });
@@ -1533,7 +1565,7 @@ impl State {
             }
             Deed::Live { feed } => self.show_live(&feed)?,
             // It only steers the player, before anything here changes.
-            Deed::Music { .. } => {}
+            Deed::Music { .. } | Deed::Press { .. } => {}
             Deed::Player { id, player } => self.turn_to_player(&id, player)?,
             Deed::KeepMusic { id, part } => {
                 let song = self.song(&id).ok_or("That sheet has no music.")?;
@@ -1569,6 +1601,10 @@ impl State {
             Deed::Raise { id } => self.board(|board| board.raise(&id)),
             Deed::Roll { id } => self.board(|board| roll(board, &id)),
             Deed::Close { id } => {
+                if self.feed(&id) == Some(Feed::Clips) {
+                    panels::forget_copies();
+                    self.brought.remove(&Feed::Clips);
+                }
                 self.board(|board| board.close(&id));
             }
             Deed::Pin { id, on } => self.edit(&id, |sheet| sheet.pinned = on),
@@ -1778,6 +1814,8 @@ pub struct Offers {
     agents: bool,
     /// Music players can be seen and steered.
     music: bool,
+    /// Home Assistant is connected and has devices picked.
+    home: bool,
     tools: Vec<Offer>,
     /// The user's own items, and ones to start from.
     items: Vec<String>,
@@ -1797,6 +1835,7 @@ pub async fn canvas_offers() -> Offers {
             journal: fetching::has_journal(),
             agents: fetching::has_agents(&paths, &config),
             music: cfg!(target_os = "linux"),
+            home: alwaysbot_core::home::Home::load(&paths.home).is_ok_and(|home| home.ready()),
             tools: offers(),
         })
     };
@@ -1875,10 +1914,14 @@ pub fn canvas_resize(
     size: Option<WindowSize>,
     done: bool,
 ) -> Result<(), String> {
+    let usual = size.is_none();
     let size = size
         .unwrap_or_default()
         .clamped(crate::work_height(&window));
     crate::fix_size(&window, (size.width, size.height)).map_err(|e| e.to_string())?;
+    if usual {
+        into_sight(&window, size);
+    }
     if done {
         let paths = Paths::discover().map_err(|e| e.to_string())?;
         if let Err(e) = size.save(&paths.home) {
@@ -1886,6 +1929,32 @@ pub fn canvas_resize(
         }
     }
     Ok(())
+}
+
+/// Moves the window so that all of it is on its screen, where the desktop
+/// lets an app say where its window is.
+fn into_sight(window: &tauri::WebviewWindow, size: WindowSize) {
+    let Some(monitor) = window.current_monitor().ok().flatten() else {
+        return;
+    };
+    let Ok(at) = window.outer_position() else {
+        return;
+    };
+    let area = monitor.work_area();
+    let pixels = |length: f64| (length * monitor.scale_factor()).round() as i32;
+    let next = tauri::PhysicalPosition::new(
+        within(at.x, pixels(size.width), area.position.x, area.size.width),
+        within(at.y, pixels(size.height), area.position.y, area.size.height),
+    );
+    if next != at {
+        let _ = window.set_position(next);
+    }
+}
+
+/// Where something `long` starts so that it ends on a screen that starts
+/// at `from`; its start stays in sight when it is longer than the screen.
+fn within(at: i32, long: i32, from: i32, screen: u32) -> i32 {
+    at.min(from + screen as i32 - long).max(from)
 }
 
 /// The window's size in logical pixels, kept in a file of its own: a
@@ -1936,6 +2005,17 @@ impl WindowSize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_usual_size_ends_up_on_the_screen() {
+        // 1920 x 1080 with a taskbar, as in the report from Windows.
+        assert_eq!(within(841, 1144, 0, 1920), 776);
+        assert_eq!(within(332, 764, 0, 1032), 268);
+        assert_eq!(within(100, 764, 0, 1032), 100);
+        // A second screen to the left, and a window wider than its screen.
+        assert_eq!(within(-300, 1144, -1920, 1920), -1144);
+        assert_eq!(within(50, 1144, 0, 1024), 0);
+    }
 
     #[test]
     fn a_fetch_that_fails_keeps_what_was_there_and_waits() {

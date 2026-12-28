@@ -17,6 +17,7 @@ use super::cut;
 use super::facts::Item;
 use super::logs;
 use super::music;
+use super::panel::{clock, news};
 use super::surface::{
     Row, Slot, Tone, Unit, MAX_CELL, MAX_COLUMN, MAX_LABEL, MAX_ROWS, MAX_ROW_LABEL, MAX_ROW_VALUE,
 };
@@ -66,6 +67,28 @@ pub enum Feed {
         #[serde(default)]
         player: String,
     },
+    /// The bot's timers, to start, pause and make longer.
+    Timer,
+    /// A repository's newest builds and release on GitHub.
+    Builds { repo: String },
+    /// This computer's volume, microphone and Bluetooth, and the bot's
+    /// do-not-disturb. The desktop app reads and changes them.
+    Controls,
+    /// The headlines of these sites, by their addresses.
+    News {
+        #[serde(default)]
+        sites: Vec<String>,
+    },
+    /// What was copied lately, and the newest downloads. The desktop app
+    /// reads them; copies are never written to a file.
+    Clips,
+    /// The time in these cities.
+    Clock {
+        #[serde(default)]
+        cities: Vec<String>,
+    },
+    /// The Home Assistant devices the user picked.
+    Home,
 }
 
 impl Feed {
@@ -80,6 +103,13 @@ impl Feed {
             Feed::Agents => "Agents".to_string(),
             Feed::Music { player } if player.is_empty() => "Music".to_string(),
             Feed::Music { player } => music::player_name(player),
+            Feed::Timer => "Timer".to_string(),
+            Feed::Builds { repo } => format!("Builds of {repo}"),
+            Feed::Controls => "Controls".to_string(),
+            Feed::News { .. } => "News".to_string(),
+            Feed::Clips => "Copies and downloads".to_string(),
+            Feed::Clock { .. } => "World clock".to_string(),
+            Feed::Home => "Home".to_string(),
             Feed::Log { path } if path.is_empty() => "This computer's log".to_string(),
             Feed::Log { path } => cut(path.rsplit(['/', '\\']).next().unwrap_or(path), MAX_WORDS),
         }
@@ -93,6 +123,10 @@ impl Feed {
             Feed::Tool { tool, .. } => tool,
             Feed::Agents => "this computer",
             Feed::Music { .. } => "the player on this computer",
+            Feed::Timer | Feed::Controls | Feed::Clips | Feed::Clock { .. } => "this computer",
+            Feed::Builds { .. } => "GitHub",
+            Feed::News { .. } => "the sites below",
+            Feed::Home => "Home Assistant",
             Feed::Log { path } if path.is_empty() => "the system's log",
             Feed::Log { path } => path,
         }
@@ -104,19 +138,21 @@ impl Feed {
             Feed::Weather { .. } => 900,
             Feed::Issues { .. } | Feed::Tool { .. } => 300,
             Feed::Log { .. } | Feed::Agents => 10,
-            Feed::Music { .. } => 2,
+            Feed::Music { .. } | Feed::Clips => 2,
+            Feed::Timer | Feed::Controls => 1,
+            Feed::Clock { .. } | Feed::Home => 5,
+            Feed::Builds { .. } => 300,
+            Feed::News { .. } => 900,
         }
     }
 
     /// Whether the user may hand the sheet to a brain with "Ask about
     /// this". What tools answer stays on this computer, as for watches, and
     /// so do logs and what agents work on: keys and names turn up in them.
-    /// What plays is for `voice.share_now_playing` to share.
+    /// What plays is for `voice.share_now_playing` to share, and cards with
+    /// something to press show the user's copies, files and house.
     pub fn may_be_asked_about(&self) -> bool {
-        !matches!(
-            self,
-            Feed::Tool { .. } | Feed::Log { .. } | Feed::Agents | Feed::Music { .. }
-        )
+        matches!(self, Feed::Weather { .. } | Feed::Issues { .. })
     }
 
     /// The page with more of the same.
@@ -125,6 +161,10 @@ impl Feed {
             Feed::Issues { repo } => Some(Page {
                 label: "GitHub".to_string(),
                 url: format!("https://github.com/{repo}/issues"),
+            }),
+            Feed::Builds { repo } => Some(Page {
+                label: "GitHub".to_string(),
+                url: format!("https://github.com/{repo}/actions"),
             }),
             _ => None,
         }
@@ -142,7 +182,21 @@ impl Feed {
             Feed::Music { player } if !plain(player) => {
                 Err("That is not the name of a music player.".to_string())
             }
-            Feed::Issues { repo } if repository(repo).as_deref() != Some(repo) => {
+            Feed::News { sites } if sites.len() > news::MAX_SITES => {
+                Err(format!("At most {} sites fit.", news::MAX_SITES))
+            }
+            Feed::News { sites } if sites.iter().any(|s| news::site(s).as_ref() != Some(s)) => {
+                Err("A site is written like lwn.net.".to_string())
+            }
+            Feed::Clock { cities } if cities.len() > clock::MAX_CITIES => {
+                Err(format!("At most {} cities fit.", clock::MAX_CITIES))
+            }
+            Feed::Clock { cities } if cities.iter().any(|c| c.is_empty() || !plain(c)) => {
+                Err("That is not the name of a city.".to_string())
+            }
+            Feed::Issues { repo } | Feed::Builds { repo }
+                if repository(repo).as_deref() != Some(repo) =>
+            {
                 Err("A repository is written as owner/name.".to_string())
             }
             Feed::Log { path } if path.len() > 4096 || path.contains('\0') => {
@@ -162,7 +216,10 @@ impl Feed {
             Feed::Weather { place } => place.clone(),
             Feed::Issues { repo } => repo.clone(),
             Feed::Log { path } => path.clone(),
-            Feed::Agents => String::new(),
+            Feed::Agents | Feed::Timer | Feed::Controls | Feed::Clips | Feed::Home => String::new(),
+            Feed::Builds { repo } => repo.clone(),
+            Feed::News { sites } => sites.join("\n"),
+            Feed::Clock { cities } => cities.join("\n"),
             Feed::Music { player } => player.clone(),
             Feed::Tool {
                 tool,

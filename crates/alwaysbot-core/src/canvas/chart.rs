@@ -44,6 +44,43 @@ fn words(text: &str) -> String {
         .join(" ")
 }
 
+/// Shares that add up to more percent than this are not of one whole.
+const MOST_SHARES: f64 = 105.0;
+
+impl Shape {
+    /// What a sheet with this chart is called.
+    pub fn name(self) -> &'static str {
+        match self {
+            Shape::Pie => "Pie chart",
+            Shape::Bars => "Bar chart",
+        }
+    }
+}
+
+/// A fuller title for a sheet that is only called "Bar chart": the heading
+/// its answer starts with.
+pub fn headed(title: &str, markdown: &str) -> Option<String> {
+    let shape = named(title).filter(|shape| shape.name() == title)?;
+    let first = markdown
+        .lines()
+        .find(|line| !line.trim().is_empty())?
+        .trim();
+    let heading = first
+        .strip_prefix('#')
+        .map(|rest| rest.trim_start_matches('#'))
+        .or_else(|| first.strip_prefix("**")?.strip_suffix("**"))?
+        .replace(['*', '`'], "");
+    let heading = heading.trim().trim_end_matches(':');
+    if heading.is_empty() {
+        return None;
+    }
+    let full = match named(heading) == Some(shape) {
+        true => heading.to_string(),
+        false => format!("{}: {heading}", shape.name()),
+    };
+    Some(super::cut(&full, 60))
+}
+
 /// The chart a title or a request names.
 pub fn named(text: &str) -> Option<Shape> {
     let text = words(text);
@@ -227,8 +264,9 @@ pub fn drawn(slot: &Slot, shape: Shape) -> Option<(Slot, bool)> {
     {
         return None;
     }
-    // Shares that make more than one whole are no pie.
-    let shape = if shape == Shape::Pie && unit == Unit::Pct && sum > 101.0 {
+    // Shares that make more than one whole are no pie. Rounded and guessed
+    // ones may come out a little above it.
+    let shape = if shape == Shape::Pie && unit == Unit::Pct && sum > MOST_SHARES {
         Shape::Bars
     } else {
         shape
@@ -298,6 +336,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chart_without_a_name_takes_the_heading_of_its_answer() {
+        let headed = |title, text| headed(title, text);
+        assert_eq!(
+            headed("Bar chart", "\n## Sales by *month*:\n\n- May: 4").as_deref(),
+            Some("Bar chart: Sales by month")
+        );
+        assert_eq!(
+            headed("Pie chart", "**Pie chart of pets**\n- Cats: 7").as_deref(),
+            Some("Pie chart of pets")
+        );
+        assert_eq!(headed("Pie chart", "Here it is.\n## Pets"), None);
+        assert_eq!(headed("Pie chart of pets", "## Animals"), None);
+    }
+
+    #[test]
     fn an_answer_with_shares_or_counts_becomes_a_pie() {
         let title = "Pie graph showing the two candidates";
         let shares = slots(
@@ -337,6 +390,9 @@ mod tests {
         ));
         let none = slots("Pie chart of pets", "- Cats: many\n- Dogs: a few");
         assert!(matches!(none[0], Slot::Rows { .. }));
+        let near =
+            "- Russia: 31.6%\n- Canada: 18.5%\n- China: 17.8%\n- USA: 18.2%\n- Brazil: 15.7%";
+        assert_eq!(pie(&slots("Pie chart of areas", near)[0]).len(), 5);
         // Nobody asked for a chart here.
         let facts = slots("Pets", "- Cats: 12\n- Dogs: 9");
         assert!(matches!(facts[0], Slot::Rows { .. }));

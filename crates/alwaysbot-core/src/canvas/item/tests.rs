@@ -273,7 +273,7 @@ fn an_item_is_changed_by_words() {
     assert_eq!(to("Call it My Wall").unwrap().name, "My Wall");
     assert_eq!(to("hide the year").unwrap().pieces[0].detail, "artist");
     let bare = to("without the value").unwrap();
-    assert_eq!(bare.pieces[0].value, "");
+    assert_eq!(bare.pieces[0].value, draw::NOTHING);
     for other in [
         "sort by mood",
         "bigger text",
@@ -458,4 +458,32 @@ fn sorting_the_five_newest_keeps_the_five_newest() {
     // All of them again, in the order they stand in.
     let (all, _) = shape::shape(&next, "show all", &fields, false).unwrap();
     assert_eq!((&*all.sort, &*all.order, all.show), ("-worth", "", 0));
+}
+
+#[test]
+fn a_wall_of_pictures_shows_the_price() {
+    let rows =
+        |price: Value| json!([{"name": "Lamp", "price": price, "photo": "C:\\Shop\\lamp 1.PNG"}]);
+    let badge = |piece: Value, price: Value| {
+        let item = json!({"item": 1, "name": "Shop", "pieces": [piece],
+            "source": {"from": "file", "path": "/a/shop.csv"}});
+        let item: Item = serde_json::from_value(item).unwrap();
+        match &draw(&item, &rows(price), noon())[0].1 {
+            Slot::Piece {
+                piece: Drawn::Pictures { items, .. },
+            } => {
+                assert_eq!(items[0].picture, "C:\\Shop\\lamp 1.PNG");
+                items[0].badge.clone()
+            }
+            other => panic!("{other:?}"),
+        }
+    };
+    let wall = json!({"kind": "pictures"});
+    assert_eq!(badge(wall.clone(), json!("$24")), "$24");
+    assert_eq!(badge(wall, json!("24")), "24");
+    // Also where whoever designed it named only the picture and the title.
+    let named = json!({"kind": "pictures", "picture": "photo", "title": "name"});
+    assert_eq!(badge(named, json!("$24")), "$24");
+    let without = json!({"kind": "pictures", "value": draw::NOTHING});
+    assert_eq!(badge(without, json!("$24")), "");
 }

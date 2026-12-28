@@ -12,7 +12,7 @@ use super::feeds::{self, Feed};
 use super::item::maker;
 use super::look::{self, Said, Wish};
 use super::music;
-use super::surface::Shape;
+use super::panel::ask as panels;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ask {
@@ -26,6 +26,8 @@ pub enum Ask {
     Live(Feed),
     /// Asked for issues without saying whose.
     WhichRepository,
+    /// The same for builds.
+    WhichBuilds,
     /// An empty note, or an empty list, with this title.
     Notes(String),
     List(String),
@@ -76,9 +78,20 @@ impl Ask {
             Ask::Live(Feed::Log { .. }) => "Here is the log.".to_string(),
             Ask::Live(Feed::Agents) => "Here are your agents.".to_string(),
             Ask::Live(Feed::Music { .. }) => "Here is your music.".to_string(),
+            Ask::Live(Feed::Timer) => "Here is a timer.".to_string(),
+            Ask::Live(Feed::Builds { .. }) => "Here are the builds.".to_string(),
+            Ask::Live(Feed::Controls) => "Here are the controls.".to_string(),
+            Ask::Live(Feed::News { .. }) => "Here is the news.".to_string(),
+            Ask::Live(Feed::Clips) => "Here are your copies and downloads.".to_string(),
+            Ask::Live(Feed::Clock { .. }) => "Here is the world clock.".to_string(),
+            Ask::Live(Feed::Home) => "Here is your home.".to_string(),
             Ask::Live(Feed::Tool { .. }) => "It's on the canvas.".to_string(),
             Ask::WhichRepository => {
                 "Which repository? Say it like \u{201c}issues from owner/name on the canvas\u{201d}."
+                    .to_string()
+            }
+            Ask::WhichBuilds => {
+                "Which repository? Say it like \u{201c}builds from owner/name on the canvas\u{201d}."
                     .to_string()
             }
             Ask::Notes(_) => "A fresh note.".to_string(),
@@ -148,7 +161,8 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     {
         return Some(match music::wished(&wish) {
             Some(feed) => Ask::Live(feed),
-            None => Ask::Item(wish),
+            // An item only shows data; these have something to press.
+            None => panels::asked(&wish).map_or(Ask::Item(wish), carded),
         });
     }
     if !named && !place.on_canvas {
@@ -174,6 +188,9 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     if let Some(feed) = music::asked(&without_end(text)) {
         return Some(Ask::Live(feed));
     }
+    if let Some(said) = panels::asked(&without_end(text)) {
+        return Some(carded(said));
+    }
     if let Some(ask) = put(wish) {
         return Some(ask);
     }
@@ -191,6 +208,13 @@ pub fn understand(text: &str, place: Place) -> Option<Ask> {
     (request.split_whitespace().count() >= 2).then(|| write(&request))
 }
 
+fn carded(said: panels::Said) -> Ask {
+    match said {
+        panels::Said::Card(feed) => Ask::Live(feed),
+        panels::Said::WhichBuilds => Ask::WhichBuilds,
+    }
+}
+
 /// Has the brain write what was asked onto a sheet. For a chart it is told
 /// what the numbers have to look like.
 fn write(request: &str) -> Ask {
@@ -202,21 +226,16 @@ fn write(request: &str) -> Ask {
         };
     }
     // The title says which chart it is, so that it is drawn as one.
-    if let Some(shape) = chart::named(request).filter(|shape| chart::named(&title) != Some(*shape))
-    {
-        let kind = match shape {
-            Shape::Pie => "Pie chart",
-            Shape::Bars => "Bar chart",
-        };
-        // "make it a pie chart" is about the answer before.
-        let bare = ["It ", "That ", "This "]
+    if let Some(shape) = chart::named(request) {
+        // "show that as a pie chart" is about the answer before.
+        let about_that = ["It ", "That ", "This "]
             .iter()
             .any(|w| title.starts_with(w));
-        title = if bare {
-            kind.to_string()
-        } else {
-            cut(&format!("{kind}: {title}"), 60)
-        };
+        if about_that {
+            title = shape.name().to_string();
+        } else if chart::named(&title) != Some(shape) {
+            title = cut(&format!("{}: {title}", shape.name()), 60);
+        }
     }
     Ask::Write {
         title,
@@ -603,6 +622,7 @@ fn title_of(request: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::super::surface::Shape;
     use super::*;
 
     fn chat(text: &str) -> Option<Ask> {

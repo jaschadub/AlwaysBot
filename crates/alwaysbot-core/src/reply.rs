@@ -203,33 +203,44 @@ impl ReplyParser {
     }
 
     /// What of `text` can go on the sheet now, without a `[sheet: …]` tag
-    /// for the sheet that is already open. A tag that is not whole yet
-    /// waits in `pending`.
+    /// for the sheet that is already open and without the cards the bot
+    /// would hold up in the chat. A tag that is not whole yet waits in
+    /// `pending`.
     fn without_stray(&mut self, text: &str) -> String {
-        if !self.stray {
-            return text.to_string();
-        }
-        let text = std::mem::take(&mut self.pending) + text;
-        for (at, _) in text.match_indices('[') {
+        let mut text = std::mem::take(&mut self.pending) + text;
+        let mut from = 0;
+        while let Some(at) = text[from..].find('[').map(|found| found + from) {
             let tag = &text[at..];
-            let start = tag.get(..tag.len().min(7)).unwrap_or_default();
-            if start.is_empty() || !"[sheet:"[..start.len()].eq_ignore_ascii_case(start) {
+            let may_be = |name: &str| {
+                let long = tag.len().min(name.len());
+                tag.get(..long)
+                    .is_some_and(|start| name[..long].eq_ignore_ascii_case(start))
+            };
+            let sheet = self.stray && may_be("[sheet:");
+            if !sheet && !may_be("[card:") {
+                from = at + 1;
                 continue;
             }
             match tag.find(']') {
-                Some(end) if end <= MAX_TAG_LEN => {
+                Some(end) if end <= MAX_TAG_LEN && sheet => {
                     self.stray = false;
                     let before = text[..at].trim_end();
                     let after = tag[end + 1..].trim_start();
                     let first = before.is_empty() && self.on_sheet == Some(0);
                     let gap = if first { "" } else { "\n\n" };
-                    return format!("{before}{gap}{after}");
+                    from = before.len() + gap.len();
+                    text = format!("{before}{gap}{after}");
+                }
+                Some(end) if end <= MAX_TAG_LEN => {
+                    text.replace_range(at..=at + end, "");
+                    from = at;
                 }
                 None if tag.len() <= MAX_TAG_LEN => {
                     self.pending = tag.to_string();
-                    return text[..at].to_string();
+                    text.truncate(at);
+                    break;
                 }
-                _ => {}
+                _ => from = at + 1,
             }
         }
         text
@@ -264,7 +275,7 @@ impl ReplyParser {
             return out;
         }
         if self.on_sheet.is_some() {
-            // Everything after the sheet's tag belongs to the sheet, as it is.
+            // Everything after the sheet's tag belongs to the sheet.
             let text = self.without_stray(chunk);
             self.feed_sheet(&text, &mut out);
             return out;
@@ -296,7 +307,7 @@ impl ReplyParser {
                     }
                     rest = &after[close + 1..];
                     if self.on_sheet.is_some() {
-                        let sheet = format!("{rest}{held}");
+                        let sheet = self.without_stray(&format!("{rest}{held}"));
                         self.feed_sheet(&sheet, &mut out);
                         return out;
                     }
@@ -807,6 +818,30 @@ pub fn spoken_text(events: &[ReplyEvent]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_card_is_no_part_of_a_sheet() {
+        let mut parser = ReplyParser::new();
+        parser.open_sheet("Areas");
+        let mut out = Vec::new();
+        for chunk in [
+            "[happy] Here:\n\n[ca",
+            "rd: 31.6% | Top",
+            " Area]\n- Russia: [3",
+            "1.6%]",
+        ] {
+            out.extend(parser.push(chunk));
+        }
+        out.extend(parser.finish());
+        let text: String = out
+            .iter()
+            .filter_map(|event| match event {
+                ReplyEvent::SheetText(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(text, "Here:\n\n\n- Russia: [31.6%]");
+    }
 
     #[test]
     fn a_source_does_not_repeat_a_link() {

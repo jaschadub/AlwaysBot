@@ -801,6 +801,7 @@ pub fn markdown(surface: &Surface, edits: &Edits) -> String {
             }
             Slot::Weather { card } => lines.extend(card.lines()),
             Slot::Music { card } => lines.extend(card.lines()),
+            Slot::Panel { card } => lines.extend(card.lines()),
             Slot::Piece { piece } => lines.extend(piece.lines()),
             Slot::Log { events } => lines.extend(events.iter().map(|e| {
                 let times = if e.times > 1 {

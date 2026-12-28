@@ -22,6 +22,8 @@
   const WIDTH = 344;
   // Items that need more than a column.
   const ROOMY = new Set(["pictures", "line", "calendar"]);
+  // Cards with something to press.
+  const PRESSED = new Set(["timer", "builds", "controls", "news", "clips", "clock", "home"]);
   const MIN = { w: 240, h: 120 };
 
   let view = null;
@@ -297,10 +299,12 @@
       const weather = sheet.origin.feed?.kind === "weather";
       const item = sheet.item?.asks ? null : sheet.item;
       const roomy = weather || ROOMY.has(item?.kind);
-      const music = sheet.origin.feed?.kind === "music";
+      const music = sheet.origin.feed?.kind === "music" || PRESSED.has(sheet.origin.feed?.kind);
       const wide = roomy || nodes.page.querySelector("th:nth-child(4)") ? 560 : item || music ? 400 : WIDTH;
       // An answer still to come gets room to grow into.
-      const h = sheet.busy || sheet.waiting ? 300 : natural(nodes, wide);
+      const coming = sheet.busy || sheet.waiting ? 300 : 0;
+      // So does an item that first asks whether it may read its source.
+      const h = coming || Math.max(natural(nodes, wide), sheet.item?.asks ? 300 : 0);
       act({ do: "settle", id: sheet.id, w: wide, h: Math.min(Math.max(h, MIN.h), most) });
       return;
     }
@@ -310,7 +314,7 @@
     // These places are for a window that has changed since.
     if (Math.abs(view.room.w - room().w) > 1 || Math.abs(view.room.h - room().h) > 1) return;
     if (sheet.sized || sheet.pinned || nodes.dragging) return;
-    if (sheet.busy || sheet.waiting) return;
+    if (sheet.busy || sheet.waiting || sheet.item?.asks) return;
     // It grows down, then up, but not over a sheet it did not cover before.
     const beside = view.sheets
       .filter((s) => s.id !== sheet.id && !s.rolled && s.place)
@@ -427,6 +431,16 @@
         ask: (text) => toChat(id, text),
         copy: (text) => invoke("copy_text", { text }),
         music: (button) => act({ do: "music", id, button }),
+        press: (key, value = null, button = null, failed = null) => {
+          if (button) button.disabled = true;
+          invoke("canvas_do", { deed: { do: "press", id, key, value } })
+            .catch((error) => {
+              say(String(error), "trouble");
+              failed?.();
+            })
+            // Against a second press before the card is read again.
+            .finally(() => button && setTimeout(() => (button.disabled = false), 600));
+        },
         player: (player) => act({ do: "player", id, player }),
         keepSong: (part, button) =>
           invoke("canvas_do", { deed: { do: "keepmusic", id, part } }).then(
@@ -556,8 +570,11 @@
     nodes.open.hidden = !sheet.page;
     if (sheet.page) nodes.open.textContent = `${sheet.page.label} ↗`;
     nodes.copy.hidden = sheet.busy || Boolean(sheet.item?.asks);
-    // The music card has its own ways to keep a song.
-    nodes.save.hidden = sheet.busy || Boolean(sheet.item) || sheet.origin.feed?.kind === "music";
+    // The music card has its own ways to keep a song, and there is nothing
+    // to keep of a card that is there to be pressed.
+    const pressed = PRESSED.has(sheet.origin.feed?.kind);
+    nodes.save.hidden = sheet.busy || Boolean(sheet.item) || pressed || sheet.origin.feed?.kind === "music";
+    if (pressed) nodes.copy.hidden = true;
     const { item } = sheet;
     nodes.keep.hidden = !item || item.kept || item.changed || Boolean(item.asks) || sheet.busy || sheet.private;
     // An answer coming in is followed, unless the user scrolled up.
@@ -957,6 +974,13 @@
         ? ["This computer's log", live({ kind: "log" })]
         : ["A log file…", () => begin("Show the log ~/")],
       ...(offers.music ? [["Music player", live({ kind: "music" })]] : []),
+      ["Timer", live({ kind: "timer" })],
+      ["Controls", live({ kind: "controls" })],
+      ["Copies and downloads", live({ kind: "clips" })],
+      ["World clock", live({ kind: "clock" })],
+      ["News", live({ kind: "news" })],
+      ["Builds…", () => begin("Builds from ")],
+      ...(offers.home ? [["Home", live({ kind: "home" })]] : []),
       ...(offers.agents ? [["Agents", live({ kind: "agents" })]] : []),
       ...offers.tools.map((tool) => [tool.label, live(tool.feed)]),
     ];

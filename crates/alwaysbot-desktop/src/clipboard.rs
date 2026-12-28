@@ -135,34 +135,70 @@ pub fn clipboard_missing() -> Option<&'static str> {
     None
 }
 
-/// Reads the clipboard with `wl-paste` on Wayland, else `xclip`.
+/// Puts what is on the clipboard on the canvas's card of copies: its text,
+/// or `None` when it holds none, a secret or too much. It is not noted in the
+/// activity log each time; putting the card up is.
+pub async fn look() -> Result<Option<String>, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let (program, list, take) = reader()?;
+        let types = run(program, list, 16 * 1024, WAIT).await?;
+        let types = String::from_utf8_lossy(&types.out).into_owned();
+        if clipboard::marked_secret(&types) || clipboard::holds(&types) != Holds::Text {
+            return Ok(None);
+        }
+        let text = run(program, take, clipboard::MAX_BYTES, WAIT).await?;
+        let whole = text.ok && text.out.len() < clipboard::MAX_BYTES;
+        Ok(String::from_utf8(text.out).ok().filter(|_| whole))
+    }
+    // `pbpaste` cannot tell what a password manager marked as a secret,
+    // and Windows has no reader here yet.
+    #[cfg(not(target_os = "linux"))]
+    Err("Copies can be listed on Linux only for now.".to_string())
+}
+
+/// The program that reads the clipboard here, and what to pass it to list
+/// the types and to get the text.
 #[cfg(target_os = "linux")]
-async fn read_text() -> Result<Copied, String> {
+fn reader() -> Result<
+    (
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    ),
+    String,
+> {
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|d| !d.is_empty());
-    let (program, list, take): (&str, &[&str], &[&str]) = if wayland && on_path("wl-paste") {
-        (
+    if wayland && on_path("wl-paste") {
+        Ok((
             "wl-paste",
             &["--list-types"],
             &["--no-newline", "--type", "text"],
-        )
+        ))
     } else if on_path("xclip") {
-        (
+        Ok((
             "xclip",
             &["-o", "-selection", "clipboard", "-t", "TARGETS"],
             &["-o", "-selection", "clipboard"],
-        )
+        ))
     } else if wayland {
-        return Err(
+        Err(
             "I need wl-clipboard to read your clipboard. Install it with: sudo apt install \
              wl-clipboard"
                 .to_string(),
-        );
+        )
     } else {
-        return Err(
+        Err(
             "I need xclip to read your clipboard. Install it with: sudo apt install xclip"
                 .to_string(),
-        );
-    };
+        )
+    }
+}
+
+/// Reads the clipboard with `wl-paste` on Wayland, else `xclip`.
+#[cfg(target_os = "linux")]
+async fn read_text() -> Result<Copied, String> {
+    let (program, list, take) = reader()?;
     let types = run(program, list, 16 * 1024, WAIT).await?;
     match clipboard::holds(&String::from_utf8_lossy(&types.out)) {
         Holds::Picture => return Err(clipboard::PICTURE.to_string()),

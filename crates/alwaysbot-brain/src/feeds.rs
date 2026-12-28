@@ -11,27 +11,32 @@
 //! Codex and Antigravity from what their hooks told. They are only
 //! read, never answered or told anything.
 //!
-//! What is sent: the place to Open-Meteo, the repository's name to GitHub,
+//! What is sent: the place to Open-Meteo, a city of the world clock it does
+//! not know the time zone of too, the repository's name to GitHub,
 //! and a tool's fixed arguments to that tool. GitHub also gets the user's
 //! `GITHUB_TOKEN` when one is saved, which private repositories need; it
 //! goes to api.github.com and nowhere else.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use alwaysbot_core::agent_hooks::{self, Tool};
 use alwaysbot_core::approval::Standing;
 use alwaysbot_core::canvas::feeds::{self, Feed, Fetched, Offer, Trouble};
-use alwaysbot_core::canvas::{agents, logs, weather as sky};
+use alwaysbot_core::canvas::panel::clock::Tz;
+use alwaysbot_core::canvas::{agents, logs, panel, weather as sky};
 use alwaysbot_core::config::{BrainKind, Config};
+use alwaysbot_core::home::Home;
 use alwaysbot_core::paths::{expand_home, Paths};
 use alwaysbot_core::{hours, units};
 use chrono::Local;
 use serde_json::Value;
 
 use crate::approvals::SymbiontGate;
-use crate::brief::{forecast, Live, OPEN_METEO_BUSY, PLACE_HINT};
+use crate::brief::{forecast, zone_of, Live, OPEN_METEO_BUSY, PLACE_HINT};
 use crate::mcp;
 use crate::watch::{Bridge, Caller};
 
@@ -90,6 +95,18 @@ pub fn fetch(paths: &Paths, feed: &Feed) -> Result<Fetched, Trouble> {
             .into()),
         Feed::Log { path } => Ok(log(path, &feed.title())?),
         Feed::Issues { repo } => wait_for(issues(GITHUB, repo, mcp::find_key(TOKEN)))?,
+        Feed::Builds { repo } => wait_for(builds(GITHUB, repo, mcp::find_key(TOKEN)))?,
+        Feed::Timer => {
+            let now = Local::now().timestamp();
+            Ok(panel::timer::card(&paths.home, &paths.reminders(), now).fetched(None))
+        }
+        Feed::Clock { cities } => Ok(wait_for(clock(paths, cities))?),
+        Feed::News { sites } => Ok(wait_for(news(sites))?),
+        Feed::Home => {
+            let home = Home::load(&paths.home)?;
+            Ok(wait_for(house(paths, &home))??)
+        }
+        Feed::Controls | Feed::Clips => Err("only the desktop app sees these".to_string().into()),
     }
 }
 
@@ -291,7 +308,82 @@ async fn weather(live: &Live, config: &Config, place: &str) -> Result<Fetched, S
     sky::card(&answer, &name, units, hours)
 }
 
+/// The time in `cities`. One whose zone is not known here is looked up on
+/// Open-Meteo's map once.
+async fn clock(paths: &Paths, cities: &[String]) -> Fetched {
+    static LOOKED_UP: Mutex<BTreeMap<String, Tz>> = Mutex::new(BTreeMap::new());
+    let looked_up = || LOOKED_UP.lock().unwrap_or_else(|e| e.into_inner());
+    let mut found = Vec::new();
+    for city in cities {
+        let known = panel::clock::zone(city).or_else(|| looked_up().get(city).copied());
+        let zone = match known {
+            Some(zone) => Ok(zone),
+            None => zone_of(&Live::new(&paths.home), city).await,
+        };
+        if let Ok(zone) = zone {
+            looked_up().insert(city.clone(), zone);
+        }
+        found.push((city.clone(), zone));
+    }
+    panel::clock::card(&found, Local::now()).fetched(None)
+}
+
+/// The headlines of `sites`, all asked at once.
+async fn news(sites: &[String]) -> Fetched {
+    let read = sites.iter().map(|site| async move {
+        let headlines = crate::items::headlines(site).await;
+        (site.clone(), headlines.map_err(|trouble| trouble.why))
+    });
+    panel::news::card(futures_util::future::join_all(read).await).fetched(None)
+}
+
+async fn house(paths: &Paths, home: &Home) -> Result<Fetched, String> {
+    if !home.ready() {
+        return Err(
+            "Connect Home Assistant in Settings, under Home, and pick the devices to show"
+                .to_string(),
+        );
+    }
+    let client = crate::home::Client::saved(&paths.home, home).await?;
+    let states = client.look(&home.devices).await?;
+    Ok(panel::house::card(home, &states).fetched(None))
+}
+
 async fn issues(api: &str, repo: &str, token: Option<String>) -> Result<Fetched, Trouble> {
+    let query = [
+        ("q", format!("repo:{repo} is:issue is:open")),
+        ("sort", "created".to_string()),
+        ("order", "desc".to_string()),
+        ("per_page", "30".to_string()),
+    ];
+    let answer = github(api, "search/issues", &query, repo, token).await?;
+    Ok(feeds::issues(&answer, Local::now())?)
+}
+
+/// The newest builds and release of `repo`.
+async fn builds(api: &str, repo: &str, token: Option<String>) -> Result<Fetched, Trouble> {
+    let list = |count: &str| [("per_page", count.to_string())];
+    let (runs, releases) = (list("50"), list("5"));
+    let (runs_at, releases_at) = (
+        format!("repos/{repo}/actions/runs"),
+        format!("repos/{repo}/releases"),
+    );
+    let (runs, releases) = tokio::join!(
+        github(api, &runs_at, &runs, repo, token.clone()),
+        github(api, &releases_at, &releases, repo, token.clone()),
+    );
+    let card = panel::builds::card(&runs?, releases.ok().as_ref())?;
+    Ok(card.fetched(None))
+}
+
+/// One answer of GitHub's API about `repo`.
+async fn github(
+    api: &str,
+    path: &str,
+    query: &[(&str, String)],
+    repo: &str,
+    token: Option<String>,
+) -> Result<Value, Trouble> {
     let host = url::Url::parse(api).map_err(|e| e.to_string())?;
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(GITHUB_SECONDS))
@@ -300,12 +392,8 @@ async fn issues(api: &str, repo: &str, token: Option<String>) -> Result<Fetched,
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| e.to_string())?;
-    let mut url = host.join("search/issues").map_err(|e| e.to_string())?;
-    url.query_pairs_mut()
-        .append_pair("q", &format!("repo:{repo} is:issue is:open"))
-        .append_pair("sort", "created")
-        .append_pair("order", "desc")
-        .append_pair("per_page", "30");
+    let mut url = host.join(path).map_err(|e| e.to_string())?;
+    url.query_pairs_mut().extend_pairs(query);
     let mut request = client
         .get(url)
         .header("Accept", "application/vnd.github+json");
@@ -338,7 +426,7 @@ async fn issues(api: &str, repo: &str, token: Option<String>) -> Result<Fetched,
             }
             404 | 422 => format!(
                 "GitHub knows no public repository {repo}. For a private one, save a token \
-                 that may read its issues: alwaysbot mcp key {TOKEN}"
+                 that may read it: alwaysbot mcp key {TOKEN}"
             )
             .into(),
             _ => format!("GitHub answered {}", response.status()).into(),
@@ -355,10 +443,8 @@ async fn issues(api: &str, repo: &str, token: Option<String>) -> Result<Fetched,
             return Err("GitHub's answer is too large".to_string().into());
         }
     }
-    let answer: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| "GitHub's answer could not be read")
-        .map_err(str::to_string)?;
-    Ok(feeds::issues(&answer, Local::now())?)
+    serde_json::from_slice(&bytes)
+        .map_err(|_| "GitHub's answer could not be read".to_string().into())
 }
 
 #[cfg(test)]
@@ -521,6 +607,7 @@ mod tests {
         assert!(matches!(&fetched.items[1].1, Slot::Table { rows, .. } if rows[0][2] == "A bug"));
         let private = issues(&api, "a/private", None).await.unwrap_err();
         assert!(private.why.contains("mcp key GITHUB_TOKEN"), "{private:?}");
+        assert!(builds(&api, "a/private", None).await.is_err());
         let busy = issues(&api, "a/busy", None).await.unwrap_err();
         assert_eq!(busy.wait, Some(90));
         let moved = issues(&api, "a/moved", Some("secret".into())).await;

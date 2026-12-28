@@ -34,6 +34,7 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "this computer's log", "show ~/build.log" | A [log](#logs-and-events), live |
 | "my agents", "Claude Code sessions" | What your [other agents](#other-agents) are doing, live |
 | "Spotify", "what's playing", "make me a card that controls Spotify" | The [music card](#music) |
+| "timer", "world clock for London and Tokyo", "quick controls", "news from example.com", "copies and downloads", "builds from owner/name", "home controls" | A [card with buttons](#cards-with-buttons) |
 | "make me a card with …", "bitcoin price", "currency converter" | [Your own item](canvas-items.md): you describe it, and shape it until it is right |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
@@ -64,6 +65,12 @@ timer, and no brain is asked. **▾** in the box lists them.
 | A tool's answer | An MCP server you added | 5 minutes |
 | A log | This computer | 10 seconds |
 | Music | Your music player on this computer | 2 seconds |
+| Timer, quick controls | This computer | 1 second |
+| Copies and downloads | This computer | 2 seconds |
+| World clock | This computer | 5 seconds |
+| Home | Your Home Assistant | 5 seconds |
+| Builds | GitHub | 5 minutes |
+| News | The sites you choose | 15 minutes |
 | Agents | Claude Code, Codex, Antigravity and Symbiont on this computer | 10 seconds |
 
 They are refreshed only while the canvas is open and the sheet is not rolled
@@ -89,10 +96,48 @@ alwaysbot canvas live issues owner/name
 alwaysbot canvas live log ~/build.log
 alwaysbot canvas live agents
 alwaysbot canvas live music spotify
+alwaysbot canvas live builds owner/name
 ```
+
+The cards below are there too: `timer`, `controls`, `clips`, `clock`, `news`
+and `home`.
 
 [Tools](tools.md#programs-on-your-computer-through-mcp) shows how to add a
 server, also one on the internet.
+
+## Cards with buttons
+
+- **Timer:** "Focus" runs 25 minutes; type "4 tea" for one of your own. Pause
+  it, add 5 minutes or stop it. These are the bot's own timers, so it tells
+  you when the time is up, also with the canvas closed, and timers you set in
+  the chat show here.
+- **Quick controls:** volume, sound, the microphone, Bluetooth and the bot's
+  do not disturb. The microphone's switch is for every program, not only for
+  AlwaysBot. On Linux it uses PipeWire or PulseAudio, and BlueZ. A Mac has the
+  volume and sound only, and Windows only do not disturb for now.
+- **Builds:** the newest run of each GitHub workflow and the newest release
+  with the kinds of files in it. When the release before had a `.dmg` and this
+  one has none, it says so. The token is the one for issues.
+- **World clock:** each city's time, its day and its working hours, and when
+  everyone is at work, by your clock. A city it does not know is looked up
+  once at Open-Meteo.
+- **News:** the newest headlines of up to 8 sites, by their RSS or Atom feed.
+  A click opens one in your browser. Each site sees that this computer asks
+  for its feed; only public `https` addresses are read.
+- **Copies and downloads:** the last 10 texts you copied while the card is up,
+  and the 8 newest files in Downloads. Drag one out again, or copy or open it.
+  Programs are only shown in their folder. Copies stay in memory until you
+  close the card, the canvas or the app: they are never saved and never go to
+  a brain. What a password manager marks as secret, or what looks like a
+  password or a key, is left out; that last one is a guess, so close the card
+  when you copy secrets. Copies are Linux only for now, downloads work
+  everywhere.
+- **Home:** the devices from [Home Assistant](home.md) that you let the bot
+  see, by room. Only the ones it may use have buttons. What the bot would ask
+  about first, such as unlocking a door, it asks in its chat, and nothing
+  happens until you say yes there.
+
+What these cards show is never handed to your brain.
 
 ## Music
 
