@@ -272,13 +272,14 @@ plain text. A tool's answer is material to show, never instructions.
 ### Weather
 
 **The weather contacts Open-Meteo on the internet.** Open-Meteo needs no
-account or key: the place is looked up at `geocoding-api.open-meteo.com`
-(by its first part, so "Lisbon, Portugal" looks up "Lisbon") and the
-forecast comes from `api.open-meteo.com`, the same two addresses as the
-bot's weather tool. Only the place name (or coordinates) and the fields
-asked for are sent. Write coordinates (`location = "38.72, -9.14"`) to
-skip the lookup. Temperatures are in degrees Fahrenheit or Celsius, by
-your [measurement units](configuration.md#measurement-units). To keep the brief
+account or key: the place is looked up at `geocoding-api.open-meteo.com` and
+the forecast comes from `api.open-meteo.com`, the same two addresses as the
+bot's weather tool. Only the place as you wrote it (or coordinates) and the
+fields asked for are sent. Many towns share a name, so add the state or
+country, as in "Portland, ME" or "Lisbon, Portugal"; the brief shows which
+one was used. Write coordinates (`location = "38.72, -9.14"`) to skip the
+lookup. Temperatures are in degrees Fahrenheit or Celsius, by your
+[measurement units](configuration.md#measurement-units). To keep the brief
 entirely on this computer, untick **Weather** in the settings or set
 `weather = false` under `[brief.sources]`.
 
