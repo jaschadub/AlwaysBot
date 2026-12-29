@@ -1,6 +1,6 @@
 # macOS
 
-> **Status: experimental.** Mac support is part of main and every release
+> **Status:** Mac support is part of main and every release
 > carries a Mac app. It builds and its tests run on GitHub's Apple silicon
 > Macs, and first tries on a real Mac have started; expect rough edges.
 
@@ -34,13 +34,13 @@
 | Not on a Mac yet | Now-playing controls under the chat, noticing other apps' notifications, reading selected text, and moving the pet to another display; each says so when asked |
 | Symbiont tools, `alwaysbot symbiont up` | Not available yet: Symbiont confines tools with Linux kernel features (Landlock), so Settings and the welcome window do not offer the Symbiont brain on a Mac, and `alwaysbot brain set symbiont` and `alwaysbot symbiont init` say so instead of setting it up. Use a local model (Ollama), an API key or a coding agent. Web search, `alwaysbot tools` and approvals are Symbiont parts too. The morning brief's calendar and mail do not need Symbiont: `alwaysbot mcp add` and `alwaysbot mcp enable` work on a Mac |
 | Microphone access | macOS asks the first time AlwaysBot opens the microphone. If the mic test hears only silence, it says what macOS decided: if access is off, turn it on in System Settings > Privacy & Security > Microphone, then quit and restart AlwaysBot. Builds from before December 12, 2026 could not ask, so macOS denied the microphone without listing AlwaysBot there. After an update macOS may not recognize the new build and keep the microphone silent (see [After an update](#after-an-update-the-microphone-hears-nothing)) |
-| Signed, notarized download | Not yet. The test build is unsigned (see below) |
+| Signed, notarized download | Not yet. The app is unsigned (see below) |
 
-## Trying the test build
+## Installing the app
 
 The build is for Apple silicon Macs (M1 and later) with macOS 12 or newer.
 
-1. Download `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg` from the
+1. Download `AlwaysBot_<version>_aarch64_unsigned.dmg` from the
    newest [release](https://github.com/jaschadub/AlwaysBot/releases). For
    something newer than the last release, open the [macOS workflow runs](https://github.com/jaschadub/AlwaysBot/actions/workflows/macos.yml?query=branch%3Amain),
    pick the newest green run and download `alwaysbot-macos-arm64` at the
@@ -70,7 +70,7 @@ ln -s /Applications/AlwaysBot.app/Contents/MacOS/alwaysbot /usr/local/bin/always
 
 ### After an update the microphone hears nothing
 
-The test build is signed ad hoc, not with an Apple Developer ID, so each
+The app is signed ad hoc, not with an Apple Developer ID, so each
 update looks like a different app to macOS. The microphone permission you
 gave the old build then no longer matches, and macOS hands the new one
 silence without asking again (Console shows tccd saying "Failed to match
@@ -88,7 +88,7 @@ AlwaysBot under System Settings > Privacy & Security > Local Network. Servers
 on the Mac itself need no permission, and `alwaysbot` in Terminal is always
 allowed, so it can work there while the app is still kept out.
 
-macOS remembers this permission by the app's signature, which the test build
+macOS remembers this permission by the app's signature, which the app
 does not have in a lasting form. If AlwaysBot is on that list, turned on and
 still kept out after an update, quit it, take it off the list with the minus
 button (macOS 27.2 or newer), start it again and allow it when macOS asks.

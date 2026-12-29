@@ -11,7 +11,7 @@
   <a href="https://github.com/jaschadub/AlwaysBot/releases"><img src="https://img.shields.io/github/v/release/jaschadub/AlwaysBot?include_prereleases&label=release&color=5fd6e6" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
   <a href="https://docs.alwaysbot.org/"><img src="https://img.shields.io/badge/docs-docs.alwaysbot.org-orange" alt="Documentation"></a>
-  <a href="https://docs.alwaysbot.org/install/"><img src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20Windows%2011%20%C2%B7%20macOS%20(experimental)-555" alt="Platforms: Linux, Windows 11 and macOS (experimental)"></a>
+  <a href="https://docs.alwaysbot.org/install/"><img src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20Windows%2011%20%C2%B7%20macOS-555" alt="Platforms: Linux, Windows 11 and macOS"></a>
   <a href="https://docs.alwaysbot.org/local/"><img src="https://img.shields.io/badge/runs-fully%20local-2ea44f" alt="Can run fully local"></a>
   <a href="https://characters.alwaysbot.org/"><img src="https://img.shields.io/badge/characters-store-ffd166" alt="Character store"></a>
 </p>
@@ -44,7 +44,7 @@ computer, with nothing sent anywhere.
 - **Knows when to be quiet:** it mutes itself during Zoom, Meet or Discord calls, keeps quiet over a film, waits while a full-screen window is up, respects quiet hours, and mute really closes the microphone. Text-only works too.
 - **You stay in charge:** tools run inside [Symbiont](https://symbiont.dev) under your policy, changes ask first, an activity log shows what it did and reached, and you can see, edit, forget and back up everything it remembers.
 
-> **Status:** 0.4.0-rc.4 for Linux, Windows 11 and Mac (the Windows app is new, the Mac app is experimental, and neither is signed by Microsoft or Apple yet). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc4).
+> **Status:** 0.4.0-rc.4 for Linux, Windows 11 and Mac (the Windows app is new, and neither it nor the Mac app is signed by Microsoft or Apple yet). Voice is still being tried on more hardware; please report rough edges. [What's new](https://docs.alwaysbot.org/roadmap/#new-in-040-rc4).
 
 ## Quick start
 

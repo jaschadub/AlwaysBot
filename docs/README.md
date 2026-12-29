@@ -25,7 +25,7 @@ project's home page is [alwaysbot.org](https://alwaysbot.org/).
 | [Pet mode](pet-mode.md) | How a new install starts: the bot roaming your screen, characters, making your own |
 | [Character store](https://characters.alwaysbot.org/) | More characters, made by other people, to browse and watch move |
 | [Wayland and Hyprland](wayland.md) | Window rules, key binds and startup messages |
-| [macOS](macos.md) | Mac support in progress: what works so far, trying the test build, building from source |
+| [macOS](macos.md) | Mac support in progress: what works so far, installing the app, building from source |
 | [Windows](windows.md) | Windows 11: installing, what works so far |
 | [Permissions](permissions.md) | The open, ask and locked presets, asking first, approvals |
 | [Clipboard, screen and notifications](context.md) | Help with what you copied, questions about your screen, noticing notifications |

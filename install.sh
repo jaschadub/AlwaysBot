@@ -14,7 +14,7 @@
 #
 # WHAT THIS SCRIPT DOES
 #
-#   1. Works out your system: Linux on 64-bit x86, or (experimental) a Mac
+#   1. Works out your system: Linux on 64-bit x86, or a Mac
 #      with Apple silicon. Windows has an installer of its own, on the
 #      releases page.
 #   2. Asks GitHub which release is the newest, betas included, and picks
@@ -364,14 +364,14 @@ case "$OS" in
         FORMAT=dmg
         PKG=brew   # used only for the optional parts, and only if present
         ok "macOS on Apple silicon"
-        warn "The Mac build is EXPERIMENTAL: unsigned by Apple, with rough edges."
+        warn "The Mac app is not signed by Apple yet, and some parts are not on the Mac."
         warn "See https://docs.alwaysbot.org/macos/ for what works so far."
         ;;
     MINGW* | MSYS* | CYGWIN*)
         die "this script is for Linux and Macs. On Windows, download the installer (the file ending in _x64-setup.exe) from https://github.com/${REPO}/releases/latest"
         ;;
     *)
-        die "AlwaysBot has packages for Linux, Windows 11 and (experimentally) macOS, and this is ${OS}."
+        die "AlwaysBot has packages for Linux, Windows 11 and macOS, and this is ${OS}."
         ;;
 esac
 
@@ -430,7 +430,7 @@ case "$FORMAT" in
     arch) FILE="alwaysbot-${VERSION//-/}-1-x86_64.pkg.tar.zst" ;;
     appimage) FILE="AlwaysBot_${VERSION}_amd64.AppImage" ;;
     tarball) FILE="alwaysbot-${VERSION}-linux-x86_64.tar.gz" ;;
-    dmg) FILE="AlwaysBot_${VERSION}_aarch64_EXPERIMENTAL-unsigned.dmg" ;;
+    dmg) FILE="AlwaysBot_${VERSION}_aarch64_unsigned.dmg" ;;
 esac
 
 # Older releases have no Arch Linux package. When the script
@@ -441,6 +441,15 @@ if [ "$FORMAT" = arch ] && [ "$FORMAT_PICKED" = 1 ] &&
     warn "${RELEASE} has no Arch Linux package; installing the AppImage instead."
     FORMAT=appimage
     FILE="AlwaysBot_${VERSION}_amd64.AppImage"
+fi
+# Older releases have the Mac app under a longer name. As above,
+# a dry run asks too.
+if [ "$FORMAT" = dmg ]; then
+    older="AlwaysBot_${VERSION}_aarch64_EXPERIMENTAL-unsigned.dmg"
+    if ! curl -fsSIL --proto '=https' -o /dev/null "${DOWNLOAD}/${RELEASE}/${FILE}" 2>/dev/null &&
+        curl -fsSIL --proto '=https' -o /dev/null "${DOWNLOAD}/${RELEASE}/${older}" 2>/dev/null; then
+        FILE="$older"
+    fi
 fi
 ok "${RELEASE}: ${FILE}"
 
