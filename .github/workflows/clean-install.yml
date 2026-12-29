@@ -71,7 +71,9 @@ jobs:
           cat > /tmp/start.sh <<'EOF'
           set -u
           cd ~
-          timeout 25 xvfb-run -a dbus-run-session alwaysbot-desktop > app.log 2>&1
+          Xvfb :9 -screen 0 1280x800x24 >/dev/null 2>&1 &
+          sleep 2
+          DISPLAY=:9 timeout 25 dbus-run-session alwaysbot-desktop > app.log 2>&1
           code=$?
           cat app.log
           # 124: still running when the time was up.
