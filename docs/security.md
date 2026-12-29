@@ -16,9 +16,11 @@ What is in scope and which versions get fixes is in
 
 Wake word, speech recognition, echo canceling, memory and notes search
 always run on your computer. The voice and the brain run there too when you
-pick Kokoro or Piper and a local model. Nothing else is sent anywhere unless
-you choose a cloud brain, a remote speech server or a web tool.
-[Running fully local](local.md) lists what runs where.
+pick Kokoro or Piper and a local model. By itself AlwaysBot contacts only
+`api.github.com`, once a day, to look for a newer release
+([how to turn it off](install.md#updates)). What else can leave your
+computer, and when, is in
+[Running fully local](local.md#where-text-could-leave-your-machine).
 
 When a brain is in the cloud, AlwaysBot says so: the desktop chat tags every
 reply with where it was answered, and `alwaysbot doctor` prints where each

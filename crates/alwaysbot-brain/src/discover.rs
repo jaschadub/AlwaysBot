@@ -7,6 +7,7 @@
 use std::time::Duration;
 
 use alwaysbot_core::config::DirectConfig;
+use alwaysbot_core::reach::is_passed_on;
 use alwaysbot_core::reply;
 use serde::Serialize;
 use serde_json::Value;
@@ -207,7 +208,8 @@ const PREFERRED: [&str; 4] = [
 
 /// The server and model to start with: the configured model where a server
 /// has it, else a preferred one, else the first chat model of the first
-/// server that has one.
+/// server that has one. A model Ollama passes on to its cloud is never
+/// picked unless it is the configured one: this is setup for a model at home.
 pub fn pick(found: &[FoundServer], configured: &str) -> Option<Pick> {
     let with = |wanted: &dyn Fn(&str) -> bool| {
         found.iter().find_map(|server| {
@@ -226,12 +228,12 @@ pub fn pick(found: &[FoundServer], configured: &str) -> Option<Pick> {
         return Some(pick);
     }
     for preferred in PREFERRED {
-        let starts = |listed: &str| listed.starts_with(preferred);
+        let starts = |listed: &str| listed.starts_with(preferred) && !is_passed_on(listed);
         if let Some(pick) = with(&starts) {
             return Some(pick);
         }
     }
-    with(&|_| true)
+    with(&|listed| !is_passed_on(listed))
 }
 
 /// What first-run setup should offer, from what it found.
@@ -610,6 +612,14 @@ mod tests {
         );
         assert_eq!(pick(&[server("http://a/v1", &[])], "x"), None);
         assert_eq!(pick(&[], "x"), None);
+        // A model Ollama runs in its cloud is not a model on this computer.
+        let mixed = [server("http://a/v1", &["gemma4:31b-cloud", "llama3.2:3b"])];
+        assert_eq!(pick(&mixed, "x").unwrap().model, "llama3.2:3b");
+        assert_eq!(pick(&[server("http://a/v1", &["glm-5:cloud"])], "x"), None);
+        assert_eq!(
+            pick(&mixed, "gemma4:31b-cloud").unwrap().model,
+            "gemma4:31b-cloud"
+        );
     }
 
     #[test]

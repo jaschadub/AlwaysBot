@@ -34,9 +34,20 @@ if you have it off.
 | Face, pet, moods, do-not-disturb, clock | On your machine | None |
 | Tools (Symbiont brain only) | Reading the folders you shared | The weather tool asks Open-Meteo; your own web APIs go where you point them |
 
-The voice and speech recognition models are downloaded once. After that
-AlwaysBot sends nothing anywhere except what the brain you chose sends to
-its model, and the tool calls your [permissions](permissions.md) allow.
+The voice and speech recognition models are downloaded once. After that, one
+thing goes out without your asking: once a day AlwaysBot asks
+`api.github.com` whether there is a newer release. The request carries its
+version number and nothing about you, though GitHub sees your network address, as any site
+does. To turn it off, untick "Look for a newer version once a day" on the
+Privacy tab in Settings, or set it in `config.toml` ([Updates](install.md#updates)):
+
+```toml
+[updates]
+check = false
+```
+
+Everything else that leaves is something you chose or turned on; see
+[Where text could leave your machine](#where-text-could-leave-your-machine).
 
 ## A fully local setup
 
@@ -85,6 +96,10 @@ answer did not come from this computer. `alwaysbot brain show` and
 `alwaysbot doctor` say where the main brain, the fallback and the speech
 server run.
 
+Ollama can also list models that it runs in its own cloud, with names ending
+in `:cloud` or `-cloud`. They count as the cloud, although the address is
+your own.
+
 When [your own server](brains.md#your-own-server) is away and the model on
 this computer answers instead, the label ends in "Home GPU unavailable",
 and the terminal shows it too.
@@ -118,14 +133,19 @@ another service there is added with `alwaysbot tools add-api --local`; see
 
 Only through the choices below, each of which you make yourself:
 
-- a brain that is a cloud API, a coding agent or a personal agent;
+- a brain that is a cloud API, a coding agent, a personal agent or a model
+  Ollama runs in its cloud;
 - your own server, which gets each message's prompt over your network
   (see [Your own server](brains.md#your-own-server));
 - a fallback brain in the cloud, used only when the main brain cannot be
   reached;
 - a speech server address that is not on this computer (the bot's replies go
   there to be spoken);
-- a web tool, with the Symbiont brain and a preset that allows it.
+- a web tool, with the Symbiont brain and a preset that allows it;
+- the weather in the chat or the [morning brief](brief.md), and live
+  [canvas](canvas.md) sheets, which ask the service they are from;
+- a picture in an answer: from [a few known sites](configuration.md#pictures-in-answers)
+  it loads by itself, from any other only when you click it.
 
 Your location (`location` under `[bot]`), your notes excerpts, your memory
 and the conversation so far go only to the main brain you chose. With a

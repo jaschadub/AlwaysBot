@@ -57,6 +57,17 @@ impl Reach {
         host(url).map_or(Reach::Cloud, |host| Reach::of_host(&host))
     }
 
+    /// Where `model` runs when the server at `url` is asked for it. A server
+    /// at home can still pass a model on: Ollama answers `name:cloud` and
+    /// `name-cloud` from its own service.
+    pub fn of_model(url: &str, model: &str) -> Reach {
+        if is_passed_on(model) {
+            Reach::Cloud
+        } else {
+            Reach::of_url(url)
+        }
+    }
+
     /// Where a host, given as a name or an IP address, runs.
     pub fn of_host(host: &str) -> Reach {
         let host = host.trim().trim_end_matches('.').to_ascii_lowercase();
@@ -158,9 +169,35 @@ fn host(url: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// Whether a model's name says that Ollama runs it in its cloud, whatever
+/// address it is asked for at: `glm-5:cloud`, `gpt-oss:120b-cloud`.
+pub fn is_passed_on(model: &str) -> bool {
+    let model = model.trim().to_ascii_lowercase();
+    model.ends_with(":cloud") || model.ends_with("-cloud")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_ollama_passes_on_is_in_the_cloud() {
+        let ollama = "http://127.0.0.1:11434/v1";
+        for name in ["gpt-oss:120b-cloud", "glm-5:cloud", " GLM-5:Cloud "] {
+            assert_eq!(Reach::of_model(ollama, name), Reach::Cloud, "{name}");
+            assert_eq!(
+                Reach::of_model("http://gpu-box:11434/v1", name),
+                Reach::Cloud
+            );
+        }
+        for name in ["gemma4:e4b", "cloudy:7b", "cloud:7b", ""] {
+            assert_eq!(Reach::of_model(ollama, name), Reach::ThisComputer, "{name}");
+        }
+        assert_eq!(
+            Reach::of_model("https://api.openai.com/v1", "gpt"),
+            Reach::Cloud
+        );
+    }
 
     #[test]
     fn loopback_is_this_computer() {

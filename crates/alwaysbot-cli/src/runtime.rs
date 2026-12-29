@@ -311,7 +311,7 @@ fn local_model_entries(config: &Config) -> Vec<(&'static str, String)> {
     let direct = &config.brain.direct;
     if direct.model.trim().is_empty()
         || !direct.api_key_env.is_empty()
-        || Reach::of_url(&direct.base_url) != Reach::ThisComputer
+        || Reach::of_model(&direct.base_url, &direct.model) != Reach::ThisComputer
     {
         return Vec::new();
     }
@@ -761,6 +761,9 @@ mod tests {
         config.brain.direct.model = "big".into();
         assert!(local_model_entries(&config).is_empty());
         config.brain.direct.base_url = "http://127.0.0.1:11434/v1".into();
+        config.brain.direct.model = "gpt-oss:120b-cloud".into();
+        assert!(local_model_entries(&config).is_empty());
+        config.brain.direct.model = "gemma4:e4b".into();
         config.brain.direct.api_key_env = "SOME_KEY".into();
         assert!(local_model_entries(&config).is_empty());
     }

@@ -550,6 +550,9 @@ mod tests {
         config.fallback = Some(BrainKind::ClaudeCode);
         assert!(crate::build(&config).can_start_early());
         config.fallback = None;
+        let home = std::mem::replace(&mut config.direct.model, "glm-5:cloud".to_string());
+        assert!(!crate::build(&config).can_start_early());
+        config.direct.model = home;
         config.direct.base_url = "https://api.openai.com/v1".to_string();
         assert!(!crate::build(&config).can_start_early());
         for kind in [BrainKind::Symbiont, BrainKind::ClaudeCode, BrainKind::Codex] {
