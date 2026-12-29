@@ -1,0 +1,42 @@
+name: Hyprland configuration check
+on:
+  push:
+    paths: [.github/workflows/hyprland-check.yml]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --quiet hyprland
+      - run: |
+          useradd -m tester
+          cat > /home/tester/hyprland.lua <<'EOF'
+          hl.window_rule({
+              name = "alwaysbot",
+              match = { class = "^(alwaysbot-desktop)$", title = "^(Buddy)$" },
+              float = true, pin = true, no_blur = true, no_shadow = true, border_size = 0,
+          })
+          hl.window_rule({
+              name = "alwaysbot-sheet",
+              match = { class = "^(alwaysbot-desktop)$", title = "^(Info Sheet)$" },
+              float = true, no_blur = true, no_shadow = true, border_size = 0,
+          })
+          hl.bind("CTRL + ALT + space", hl.dsp.exec_cmd("alwaysbot-desktop --talk"))
+          hl.bind("CTRL + ALT + S", hl.dsp.exec_cmd("alwaysbot-desktop --ask-screen"))  -- ask about a part of the screen
+          hl.bind("SUPER + P", hl.dsp.exec_cmd("alwaysbot-desktop --toggle-pet"))
+          local float = hl.dsp.window.float({ action = "on", window = "address:0x5a1" })
+          local pin = hl.dsp.window.pin({ action = "on", window = "address:0x5a1" })
+          local unpin = hl.dsp.window.pin({ action = "off", window = "address:0x5a1" })
+
+          -- AlwaysBot: start at login (added by AlwaysBot; its Start at login switch removes it)
+          hl.on("hyprland.start", function() hl.exec_cmd("/usr/bin/alwaysbot-desktop") end)
+          EOF
+          cp /home/tester/hyprland.lua /home/tester/bad.lua
+          echo 'hl.window_rule({ match = { class = "x" }, no_such_effect = true })' >> /home/tester/bad.lua
+          chown -R tester /home/tester
+          Hyprland --version | head -3
+          run() { su tester -c "mkdir -p /tmp/rt && chmod 700 /tmp/rt; XDG_RUNTIME_DIR=/tmp/rt Hyprland --verify-config -c /home/tester/$1"; }
+          run hyprland.lua; echo "good file: $?"
+          run bad.lua && echo "bad file passed too" || echo "bad file refused, as it should be"
