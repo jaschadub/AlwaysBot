@@ -369,7 +369,14 @@ impl Brain for Placed {
         sink: &UnboundedSender<String>,
     ) -> Result<Answer, BrainError> {
         let mut answer = self.brain.answer(&self.prepared(request), sink).await?;
-        answer.origin.reach = self.reach;
+        // A picture may go to another model on the same server, which can be
+        // one that server passes on.
+        let passed_on = !request.images.is_empty()
+            && request
+                .vision_model
+                .as_deref()
+                .is_some_and(alwaysbot_core::reach::is_passed_on);
+        answer.origin.reach = if passed_on { Reach::Cloud } else { self.reach };
         Ok(answer)
     }
 }

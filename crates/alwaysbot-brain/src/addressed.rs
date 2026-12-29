@@ -83,8 +83,9 @@ impl Checker {
         if brain.kind != BrainKind::Symbiont {
             return direct;
         }
-        let runtime = alwaysbot_core::symbiont_env::runtime_model(symbiont_dir)
-            .filter(|m| !m.model.trim().is_empty() && Reach::of_url(&m.base_url) != Reach::Cloud);
+        let runtime = alwaysbot_core::symbiont_env::runtime_model(symbiont_dir).filter(|m| {
+            !m.model.trim().is_empty() && Reach::of_model(&m.base_url, &m.model) != Reach::Cloud
+        });
         let Some(runtime) = runtime else {
             return direct;
         };

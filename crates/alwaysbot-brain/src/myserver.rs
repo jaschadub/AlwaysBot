@@ -143,7 +143,7 @@ fn found(base_url: &str, api: ServerApi, models: Vec<ListedModel>) -> ServerChec
 pub async fn standby(local: &alwaysbot_core::config::DirectConfig) -> Option<String> {
     let reach = local
         .reach
-        .unwrap_or_else(|| Reach::of_url(&local.base_url));
+        .unwrap_or_else(|| Reach::of_model(&local.base_url, &local.model));
     if reach != Reach::ThisComputer {
         return None;
     }
@@ -158,7 +158,7 @@ pub async fn standby(local: &alwaysbot_core::config::DirectConfig) -> Option<Str
 pub async fn standing_in(local: &alwaysbot_core::config::DirectConfig) -> Option<String> {
     let reach = local
         .reach
-        .unwrap_or_else(|| Reach::of_url(&local.base_url));
+        .unwrap_or_else(|| Reach::of_model(&local.base_url, &local.model));
     if reach != Reach::ThisComputer {
         return None;
     }

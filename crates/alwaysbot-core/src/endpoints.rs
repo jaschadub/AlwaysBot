@@ -10,7 +10,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::config::{validate_model, ConfigError, DirectConfig};
-use crate::reach::Reach;
+use crate::reach::{is_passed_on, Reach};
 
 /// Ollama's port, assumed for an address given without one.
 pub const OLLAMA_PORT: u16 = 11434;
@@ -47,7 +47,8 @@ impl ServerConfig {
     }
 
     pub fn reach(&self) -> Reach {
-        self.reach.unwrap_or_else(|| Reach::of_url(&self.base_url))
+        self.reach
+            .unwrap_or_else(|| Reach::of_model(&self.base_url, &self.model))
     }
 
     /// The server as a `direct` endpoint, with the temperature of the model
@@ -361,8 +362,10 @@ pub fn pick_server_model(
 
 /// The model on this computer to stand in for the server: the configured
 /// one when this computer has it, else the smallest one it has (it answers
-/// quickly without a big graphics card), else none.
+/// quickly without a big graphics card), else none. A model Ollama only
+/// passes on to its cloud does not stand in.
 pub fn pick_standby_model(local: &[ListedModel], configured: &str) -> Option<String> {
+    let local: Vec<&ListedModel> = local.iter().filter(|m| !is_passed_on(&m.name)).collect();
     if let Some(model) = local.iter().find(|m| same_model(&m.name, configured)) {
         return Some(model.name.clone());
     }
@@ -480,6 +483,15 @@ mod tests {
             Some("gemma4:e2b".into())
         );
         assert_eq!(pick_standby_model(&[], "gemma4:12b"), None);
+        // Listed beside the others and tiny, but it runs in Ollama's cloud.
+        let passed_on = listed("gpt-oss:120b-cloud", Some(384));
+        let mut with_cloud = local.to_vec();
+        with_cloud.push(passed_on.clone());
+        assert_eq!(
+            pick_standby_model(&with_cloud, "gpt-oss:120b-cloud"),
+            Some("gemma4:e2b".into())
+        );
+        assert_eq!(pick_standby_model(&[passed_on], "gemma4:12b"), None);
     }
 
     #[test]
