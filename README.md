@@ -11,7 +11,7 @@
   <a href="https://github.com/jaschadub/AlwaysBot/releases"><img src="https://img.shields.io/github/v/release/jaschadub/AlwaysBot?include_prereleases&label=release&color=5fd6e6" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue" alt="License: Apache 2.0"></a>
   <a href="https://docs.alwaysbot.org/"><img src="https://img.shields.io/badge/docs-docs.alwaysbot.org-orange" alt="Documentation"></a>
-  <a href="https://docs.alwaysbot.org/install/"><img src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20(experimental)-555" alt="Platforms: Linux and macOS (experimental)"></a>
+  <a href="https://docs.alwaysbot.org/install/"><img src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20Windows%2011%20%C2%B7%20macOS%20(experimental)-555" alt="Platforms: Linux, Windows 11 and macOS (experimental)"></a>
   <a href="https://docs.alwaysbot.org/local/"><img src="https://img.shields.io/badge/runs-fully%20local-2ea44f" alt="Can run fully local"></a>
   <a href="https://characters.alwaysbot.org/"><img src="https://img.shields.io/badge/characters-store-ffd166" alt="Character store"></a>
 </p>
@@ -48,6 +48,8 @@ computer, with nothing sent anywhere.
 
 ## Quick start
 
+On Linux (64-bit x86) or an Apple silicon Mac:
+
 ```sh
 curl -fsSLO https://alwaysbot.org/install.sh
 less install.sh             # read it first
@@ -57,7 +59,13 @@ bash install.sh             # --dry-run shows what it would do
 The script picks the right signed package, checks it and runs `alwaysbot
 doctor`. Then open AlwaysBot from your app launcher: it finds the models on
 your computer (or offers to download one) and says hello. Give it a voice
-under Settings, **Voice**.
+under Settings, **Voice**. No local model? An API key or a coding agent you
+already have works too.
+
+On **Windows 11**, run the
+[installer](https://docs.alwaysbot.org/install/#windows). On **Hyprland** or
+Sway without a launcher, run `alwaysbot-desktop`; window rules and key binds
+are in [Wayland and Hyprland](https://docs.alwaysbot.org/wayland/).
 
 Packages, signature checks and building from source are in
 [Install](https://docs.alwaysbot.org/install/); setting up voice by hand is

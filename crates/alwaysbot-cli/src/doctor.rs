@@ -31,6 +31,11 @@ pub struct Report {
     /// Whether the bot can hear, which push-to-talk needs and every other
     /// voice feature builds on.
     pub can_hear: bool,
+    /// Nobody has picked who answers yet, and no model server was found to
+    /// stand in: a fresh install, not a fault.
+    pub needs_setup: bool,
+    /// No finished configuration: the settings checked are only defaults.
+    not_set_up: bool,
 }
 
 impl Report {
@@ -56,6 +61,11 @@ impl Report {
 
     /// One line that says how things stand.
     pub fn summary(&self) -> String {
+        if self.needs_setup && self.problems == 0 {
+            return "Installed. Open AlwaysBot to pick who answers: a model on this computer, \
+                    an API key or a coding agent. Voice can come later, in Settings."
+                .to_string();
+        }
         match (self.problems, self.voice_gaps, self.can_hear) {
             (0, 0, _) => match self.warnings {
                 0 => "Everything looks good.".to_string(),
@@ -552,6 +562,13 @@ async fn check_direct(report: &mut Report, direct: &DirectConfig) {
             direct.base_url
         ));
         check_model(report, alwaysbot_brain::model_status(direct).await, direct);
+    } else if report.not_set_up {
+        report.needs_setup = true;
+        report.note(&format!(
+            "no model server answers at {} yet; the welcome window helps you get one, or takes \
+             an API key or a coding agent instead",
+            direct.base_url
+        ));
     } else {
         report.problem(&format!("nothing is listening at {}", direct.base_url));
     }
@@ -1033,9 +1050,11 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
     println!("AlwaysBot {}", alwaysbot_core::build_info::LONG_VERSION);
     println!("Files in {}", paths.home.display());
     if !paths.config().exists() {
+        report.not_set_up = true;
         report.note("no configuration yet (defaults are in use); start AlwaysBot to get the welcome window, \
              or run `alwaysbot init`");
     } else if Config::is_first_run(&paths.config()) {
+        report.not_set_up = true;
         report.note(
             "not set up yet (a few settings are saved, defaults for the rest); start AlwaysBot \
              to get the welcome window, or run `alwaysbot init`",
@@ -1221,6 +1240,33 @@ pub async fn run(paths: &Paths, config: &Config, unknown: &[String]) -> Report {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn a_missing_model_server_is_a_problem_only_after_setup() {
+        // A port that was free a moment ago: nothing listens there.
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|listener| listener.local_addr())
+            .unwrap()
+            .port();
+        let direct = DirectConfig {
+            base_url: format!("http://127.0.0.1:{port}/v1"),
+            ..DirectConfig::default()
+        };
+
+        let mut fresh = Report {
+            not_set_up: true,
+            voice_gaps: 3,
+            ..Report::default()
+        };
+        check_direct(&mut fresh, &direct).await;
+        assert_eq!(fresh.problems, 0);
+        assert!(fresh.summary().starts_with("Installed. Open AlwaysBot"));
+
+        let mut set_up = Report::default();
+        check_direct(&mut set_up, &direct).await;
+        assert_eq!(set_up.problems, 1);
+        assert!(set_up.summary().contains("1 problem"));
+    }
+
     #[test]
     fn listening_detects_open_and_closed_ports() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1322,8 +1368,8 @@ mod tests {
             Report {
                 problems,
                 voice_gaps,
-                warnings: 0,
                 can_hear,
+                ..Report::default()
             }
             .summary()
         };

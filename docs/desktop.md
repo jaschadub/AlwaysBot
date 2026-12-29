@@ -110,9 +110,12 @@ sudo apt install wl-clipboard    # or: xclip
 
 On Wayland, bind the key in your desktop instead; on Hyprland:
 
-```ini
-bind = CTRL ALT, A, exec, alwaysbot-desktop --ask-selection
+```lua
+hl.bind("CTRL + ALT + A", hl.dsp.exec_cmd("alwaysbot-desktop --ask-selection"))
 ```
+
+(`bind = CTRL ALT, A, exec, alwaysbot-desktop --ask-selection` in a
+`hyprland.conf`.)
 
 ### Start at login
 
@@ -122,13 +125,14 @@ most desktops it writes an entry in `~/.config/autostart`. On Hyprland and
 Sway, which don't read those, it adds one marked line to your own
 configuration instead, and turning it off removes that line:
 
-```ini
-# hyprland.conf
-# AlwaysBot: start at login (added by AlwaysBot; its Start at login switch removes it)
-exec-once = /usr/bin/alwaysbot-desktop
+```lua
+-- AlwaysBot: start at login (added by AlwaysBot; its Start at login switch removes it)
+hl.on("hyprland.start", function() hl.exec_cmd("/usr/bin/alwaysbot-desktop") end)
 ```
 
-(On Sway the line is `exec …` in `~/.config/sway/config`.) A configuration
+(That is for `hyprland.lua`. In a `hyprland.conf`, which Hyprland reads up
+to 0.56, the line is `exec-once = …`; on Sway it is `exec …` in
+`~/.config/sway/config`.) A configuration
 kept in a dotfiles folder and linked into place is edited through the link.
 If the file doesn't exist yet, AlwaysBot leaves it alone and asks you to add
 the line yourself, since a new file would replace the compositor's defaults.

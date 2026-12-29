@@ -10,7 +10,9 @@ or build it from source.
 `install.sh` does the steps on this page for you. It finds the newest
 release (betas included), picks the right file (the .deb on Debian and
 Ubuntu, the .rpm on Fedora and openSUSE, the Arch Linux package on Arch
-and its relatives, the AppImage on other distributions, the experimental .dmg on an Apple silicon Mac), checks it
+and its relatives, the AppImage on other distributions and on read-only
+systems such as Fedora Silverblue, Bazzite and SteamOS, the experimental
+.dmg on an Apple silicon Mac), checks it
 against the release's `SHA256SUMS` and, when
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
 installed, the signature on `SHA256SUMS` (see

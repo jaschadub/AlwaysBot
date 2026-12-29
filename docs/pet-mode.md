@@ -252,11 +252,14 @@ sudo apt install libgtk-layer-shell0
 ```
 
 Then start AlwaysBot and pick **Pet mode on/off** in the tray menu. A key
-bind in `hyprland.conf` sends it out and calls it back:
+bind in `hyprland.lua` sends it out and calls it back:
 
-```ini
-bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet
+```lua
+hl.bind("SUPER + P", hl.dsp.exec_cmd("alwaysbot-desktop --toggle-pet"))
 ```
+
+(`bind = SUPER, P, exec, alwaysbot-desktop --toggle-pet` in a
+`hyprland.conf`.)
 
 On Wayland, pet mode needs the layer-shell protocol (Hyprland, Sway, KDE
 Plasma; not GNOME) and `gtk-layer-shell` (Arch: `gtk-layer-shell`); without
