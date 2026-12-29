@@ -316,7 +316,9 @@ alwaysbot character remove <name>
 
 AlwaysBot goes online for the store only when you ask, and never adds or
 updates a character by itself. Every file is checked against the store's
-signed list before it is saved. "Popular" sorts by thumbs-up votes on each
+signed list before it is saved, and a character is added whole or not at
+all. When the store is busy, AlwaysBot waits a moment and asks again before
+it says so; **Try again** picks up where it stopped. "Popular" sorts by thumbs-up votes on each
 character's issue on GitHub
 ([how votes work](https://github.com/jaschadub/alwaysbot-characters/blob/main/CONTRIBUTING.md#votes-and-the-popular-order));
 AlwaysBot never reports which characters you add.

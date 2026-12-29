@@ -1657,8 +1657,20 @@
     return button;
   }
 
+  // One message for whatever went wrong, with a button that does the
+  // same thing again.
+  const storeAgain = byId("store_again");
+  let storeRetry = null;
+  storeAgain.addEventListener("click", () => storeRetry?.());
+  function storeFailed(text, retry) {
+    storeStatus.textContent = text;
+    storeRetry = retry;
+    storeAgain.hidden = false;
+  }
+
   function busy(text) {
     storeStatus.textContent = text;
+    storeAgain.hidden = true;
     for (const button of storeItems.querySelectorAll("button")) button.disabled = true;
   }
 
@@ -1690,7 +1702,11 @@
       return;
     }
     holder.classList.add("loading");
-    const asked = invoke("store_picture", { id: item.id }).catch(() => null);
+    const asked = invoke("store_picture", { id: item.id }).catch(() => {
+      // Not kept, so the next time the item is shown asks again.
+      storePictures.delete(item.id);
+      return null;
+    });
     storePictures.set(item.id, asked);
     asked.then(shown).finally(() => holder.classList.remove("loading"));
   }
@@ -1729,35 +1745,33 @@
       .trim();
     const actions = document.createElement("div");
     actions.className = "actions";
-    actions.append(
-      storeButton("Show", () => {
-        busy(`Downloading ${item.name} to show it…`);
-        invoke("store_try", { id: item.id })
-          .then((spec) => {
-            previewSpec = spec;
-            sendPreview();
-            byId("character_about").textContent = `${item.name}, from the store. Not added yet.`;
-            storeStatus.textContent = `Showing ${item.name} above.`;
-          })
-          .catch((error) => (storeStatus.textContent = String(error)))
-          .finally(openStore.refresh);
-      }),
-    );
+    const show = () => {
+      busy(`Downloading ${item.name} to show it…`);
+      invoke("store_try", { id: item.id })
+        .then((spec) => {
+          previewSpec = spec;
+          sendPreview();
+          byId("character_about").textContent = `${item.name}, from the store. Not added yet.`;
+          storeStatus.textContent = `Showing ${item.name} above.`;
+        })
+        .catch((error) => storeFailed(`${item.name} cannot be shown yet. ${error}`, show))
+        .finally(openStore.refresh);
+    };
+    actions.append(storeButton("Show", show));
     if (item.state !== "added") {
-      const label = item.state === "update" ? "Update" : "Add";
-      actions.append(
-        storeButton(label, () => {
-          busy(`Adding ${item.name}…`);
-          invoke("store_add", { id: item.id })
-            .then((list) => {
-              refilled(list, item.id);
-              storeStatus.textContent = `${item.name} is added and picked above. Save to use it.`;
-              item.state = "added";
-            })
-            .catch((error) => (storeStatus.textContent = String(error)))
-            .finally(openStore.refresh);
-        }),
-      );
+      const update = item.state === "update";
+      const add = () => {
+        busy(`${update ? "Updating" : "Adding"} ${item.name}…`);
+        invoke("store_add", { id: item.id })
+          .then((list) => {
+            refilled(list, item.id);
+            storeStatus.textContent = `${item.name} is added and picked above. Save to use it.`;
+            item.state = "added";
+          })
+          .catch((error) => storeFailed(`${item.name} was not ${update ? "updated" : "added"}. ${error}`, add))
+          .finally(openStore.refresh);
+      };
+      actions.append(storeButton(update ? "Update" : "Add", add));
     }
     if (item.state !== "new") {
       actions.append(
@@ -1816,9 +1830,13 @@
           ? `${page.skipped === 1 ? "One character" : `${page.skipped} characters`} in the store need a newer AlwaysBot and are not shown.`
           : "";
         storeStatus.textContent = page.items.length === 0 && !page.skipped ? "The store has no characters yet." : left;
+        if (page.earlier) storeFailed("The character store is not answering right now. This is its list from earlier.", openStore);
         openStore.refresh();
       })
-      .catch((error) => (storeStatus.textContent = `The store could not be reached: ${error}`));
+      .catch((error) => {
+        storeFailed(String(error), openStore);
+        openStore.refresh();
+      });
   }
   openStore.refresh = () => {
     if (!storePage) return;
