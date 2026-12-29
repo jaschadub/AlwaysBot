@@ -370,6 +370,26 @@ Proposed, not built.
   always ask today (anything that sends, deletes or unlocks) would keep
   asking.
 
+### A folder on the canvas
+
+Proposed, not built. A sheet on [the canvas](canvas.md) that keeps a set of
+things together, such as "Taxes" or "Trip to Japan", so that you can ask
+about them and come back later.
+
+- **Drop things in:** files, links, copied text or another sheet. You see
+  everything in it and can take anything out.
+- **Ask the folder:** type a question on it, and the bot answers from what
+  is in it and says which file it used.
+- **Only when you ask:** its contents stay out of your other chats, and
+  nothing is sent to the brain before you ask. The folder says whether that
+  brain runs on this computer or in the cloud.
+- **Your files stay put:** it points to the originals, so edits show up, and
+  taking one out never deletes it.
+
+The hard part is size: a small local model cannot read a pile of files at
+once, so the parts that matter have to be found first. Documents and text
+come first, pictures later.
+
 ### Also planned
 
 - Apps signed with an Apple Developer ID and a Windows certificate, so
