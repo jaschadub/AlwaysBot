@@ -261,6 +261,9 @@ pub enum ChatEvent {
     },
     /// A sentence that is only said: the card that follows shows the same.
     Said,
+    /// The reply's line written last goes again: the card that follows says
+    /// it. What the card does not say is written anew right after this.
+    OnCard,
     /// A line of the reply that is shown on a line of its own and never
     /// spoken, such as a source or a link.
     Shown {
@@ -830,6 +833,55 @@ fn deliver(
     }
     if let ReplyEvent::Move(what) = event {
         emit(Update::Move(what.clone()));
+    }
+}
+
+/// A reply while it streams in, so that a sentence that only repeats the
+/// reply's card is said but not written next to it. The card may come
+/// before the sentence or after it.
+#[derive(Debug, Default)]
+struct Streaming {
+    card: Option<alwaysbot_core::card::Card>,
+    /// The chat line being written.
+    line: Vec<ReplyEvent>,
+}
+
+impl Streaming {
+    /// Like [`deliver`], for the next piece of this reply.
+    fn deliver(
+        &mut self,
+        name: &str,
+        presence: &mut Presence,
+        voice: &mut Option<VoiceLink>,
+        event: &ReplyEvent,
+        emit: &mut impl FnMut(Update),
+    ) {
+        match event {
+            ReplyEvent::Sentence(text) => {
+                if self.card.as_ref().is_some_and(|card| card.repeats(text)) {
+                    say(presence, voice, event);
+                    return;
+                }
+                self.line.push(event.clone());
+            }
+            ReplyEvent::Shown(_) => self.line.push(event.clone()),
+            ReplyEvent::Card(card) => {
+                let mut line = std::mem::take(&mut self.line);
+                let written = line.len();
+                line.retain(|e| !matches!(e, ReplyEvent::Sentence(text) if card.repeats(text)));
+                if line.len() < written {
+                    emit(Update::Chat(ChatEvent::OnCard));
+                    for kept in line.iter().filter_map(|e| chat_line(name, e)) {
+                        emit(Update::Chat(kept));
+                    }
+                }
+                self.card = Some(card.clone());
+            }
+            // Anything else in the chat ends the line.
+            _ if chat_line(name, event).is_some() => self.line.clear(),
+            _ => {}
+        }
+        deliver(name, presence, voice, event, emit);
     }
 }
 
@@ -2080,6 +2132,7 @@ pub async fn run(
     let mut turn: Option<Turn<'_>> = None;
     // Whether the running reply answers something said out loud.
     let mut spoken_turn = false;
+    let mut streaming = Streaming::default();
     let mut hearing: Option<Hearing> = None;
     // The microphone test: speech recognition of what was said in it, a
     // test with its own stream, and the meter's pace.
@@ -2669,7 +2722,7 @@ pub async fn run(
             }
             Some(event) = events.recv() => {
                 for event in reminding::from_model(event, paths, &mut store) {
-                    deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                    streaming.deliver(&name, &mut presence, &mut voice, &event, &mut emit);
                 }
             }
             done = settled(&mut tidying) => {
@@ -2867,9 +2920,10 @@ pub async fn run(
                 // Show whatever the reply still had in flight first.
                 while let Ok(event) = events.try_recv() {
                     for event in reminding::from_model(event, paths, &mut store) {
-                        deliver(&name, &mut presence, &mut voice, &event, &mut emit);
+                        streaming.deliver(&name, &mut presence, &mut voice, &event, &mut emit);
                     }
                 }
+                streaming = Streaming::default();
                 if let Some(link) = voice.as_mut() {
                     link.reply_done(result.is_ok(), spoken_turn);
                 }
@@ -5199,6 +5253,70 @@ mod tests {
         let json = serde_json::to_value(ChatEvent::Card(card)).unwrap();
         assert_eq!(json["kind"], "card");
         assert_eq!(json["icon"], "rain");
+    }
+
+    /// What the chat gets for a reply, without the notes and the end.
+    async fn chat_for(question: &'static str, reply: &'static [&'static str]) -> Vec<ChatEvent> {
+        let bench = bench();
+        let updates = play(&bench, &Scripted(reply), |send| async move {
+            send.send(Command::Send(question.to_string())).unwrap();
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            send.send(Command::Quit).unwrap();
+        })
+        .await;
+        let mut chat = chat(&updates);
+        chat.retain(|e| {
+            matches!(
+                e,
+                ChatEvent::Bot { .. } | ChatEvent::OnCard | ChatEvent::Card(_)
+            )
+        });
+        chat
+    }
+
+    #[tokio::test]
+    async fn the_time_and_the_date_are_only_on_the_card() {
+        for question in ["What time is it?", "What's the date?", "flip a coin"] {
+            let chat = chat_for(question, &["The brain is not asked."]).await;
+            assert!(matches!(chat[..], [ChatEvent::Card(_)]), "{chat:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sentence_the_card_repeats_is_not_written_whichever_comes_first() {
+        let bot = |text: &str| ChatEvent::Bot {
+            text: text.to_string(),
+        };
+        let chat = chat_for(
+            "how many eggs?",
+            &[
+                "[card: check | 3 | eggs left] There are 3 eggs left. ",
+                "Buy more.",
+            ],
+        )
+        .await;
+        assert!(matches!(chat[0], ChatEvent::Card(_)), "{chat:?}");
+        assert_eq!(chat[1..], [bot("Buy more.")]);
+
+        // A weather card waits for the tools that back it, so it comes last.
+        let chat = chat_for(
+            "weather?",
+            &[
+                "Good question! It's 12° in Berlin. ",
+                "[card: rain | 12° | Berlin]",
+            ],
+        )
+        .await;
+        assert_eq!(
+            chat[..4],
+            [
+                bot("Good question!"),
+                bot("It's 12° in Berlin."),
+                ChatEvent::OnCard,
+                bot("Good question!"),
+            ]
+        );
+        assert!(matches!(chat[4..], [ChatEvent::Card(_)]), "{chat:?}");
     }
 
     #[tokio::test]

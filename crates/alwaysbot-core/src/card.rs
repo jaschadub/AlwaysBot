@@ -126,6 +126,21 @@ impl CardIcon {
         )
     }
 
+    /// Words the picture alone says.
+    fn pictured(self) -> &'static [&'static str] {
+        match self {
+            CardIcon::Sun => &["sunny"],
+            CardIcon::Partly => &["partly", "cloudy"],
+            CardIcon::Cloud => &["cloudy"],
+            CardIcon::Rain => &["rain", "rainy", "raining"],
+            CardIcon::Snow => &["snow", "snowy", "snowing"],
+            CardIcon::Storm => &["stormy"],
+            CardIcon::Fog => &["fog", "foggy"],
+            CardIcon::Wind => &["windy"],
+            _ => &[],
+        }
+    }
+
     /// The picture as one character, for the terminal.
     pub fn symbol(self) -> &'static str {
         match self {
@@ -275,6 +290,23 @@ impl Card {
         self
     }
 
+    /// Whether the card already shows all that `sentence` says, so that
+    /// writing it next to the card would only repeat it. Any word or number
+    /// that is not on the card means no.
+    pub fn repeats(&self, sentence: &str) -> bool {
+        if sentence.contains('?') {
+            return false;
+        }
+        let shown = words(&format!("{} {}", self.big, self.small));
+        let pictured = self.icon.pictured();
+        let mut said = words(sentence);
+        said.retain(|word| !FILLER.contains(&word.as_str()));
+        !said.is_empty()
+            && said
+                .iter()
+                .all(|word| shown.contains(word) || pictured.contains(&word.as_str()))
+    }
+
     /// The card on one line, for the terminal and the chat log.
     pub fn line(&self) -> String {
         if self.small.is_empty() {
@@ -283,6 +315,88 @@ impl Card {
             format!("{} {} · {}", self.icon.symbol(), self.big, self.small)
         }
     }
+}
+
+/// Words that carry nothing of an answer, so a sentence may have them when
+/// a card does not. Words that change what is said, such as "not", "about"
+/// or "tomorrow", must never be here.
+const FILLER: &[&str] = &[
+    "a",
+    "an",
+    "and",
+    "are",
+    "at",
+    "currently",
+    "date",
+    "day",
+    "degrees",
+    "in",
+    "is",
+    "it",
+    "now",
+    "of",
+    "on",
+    "right",
+    "rolled",
+    "s",
+    "the",
+    "there",
+    "time",
+    "today",
+    "with",
+    "you",
+];
+
+/// The words of `text`, in small letters: numbers whole, with their sign
+/// ("12:33", "-5"), and months in short.
+fn words(text: &str) -> Vec<String> {
+    let text = text
+        .to_lowercase()
+        .replace("a.m.", "am")
+        .replace("p.m.", "pm")
+        .replace('\u{2212}', "-");
+    let chars: Vec<char> = text.chars().collect();
+    let digit = |at: usize| chars.get(at).is_some_and(char::is_ascii_digit);
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for (at, &c) in chars.iter().enumerate() {
+        let before = at.checked_sub(1);
+        let inside = before.is_some_and(digit) && digit(at + 1) && matches!(c, ':' | '.' | ',');
+        let sign = c == '-' && digit(at + 1) && !before.is_some_and(|b| chars[b].is_alphanumeric());
+        // "33pm" is a number and a word.
+        let turns = before.is_some_and(|b| chars[b].is_ascii_digit() != c.is_ascii_digit())
+            && c.is_alphanumeric()
+            && !word.ends_with(['-', ':', '.', ',']);
+        if turns {
+            words.push(std::mem::take(&mut word));
+        }
+        if c.is_alphanumeric() || inside || sign || matches!(c, '%' | '$' | '€' | '£') {
+            word.push(c);
+        } else {
+            words.push(std::mem::take(&mut word));
+        }
+    }
+    words.push(word);
+    words.retain(|word| !word.is_empty());
+    for word in &mut words {
+        const MONTHS: [&str; 11] = [
+            "january",
+            "february",
+            "march",
+            "april",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ];
+        if MONTHS.contains(&word.as_str()) {
+            word.truncate(3);
+        }
+    }
+    words
 }
 
 /// Printable text on one line, cut to `max` characters.
@@ -326,6 +440,53 @@ mod tests {
         let stand_in = Card::not_available(card.icon);
         assert_eq!(stand_in.big, "n/a");
         assert!(!stand_in.line().contains("18"));
+    }
+
+    #[test]
+    fn knows_when_a_sentence_only_repeats_the_card() {
+        let card = |body: &str| Card::parse(body).unwrap();
+        for (body, sentence) in [
+            ("clock | 12:33 PM | Tuesday, December 29", "It's 12:33 PM."),
+            (
+                "clock | 12:33 PM | Tuesday, December 29",
+                "It\u{2019}s 12:33pm right now.",
+            ),
+            ("clock | 14:05 | Tokyo", "The time in Tokyo is 14:05."),
+            (
+                "calendar | Dec 29 | Tuesday, 2026",
+                "It's Tuesday, December 29.",
+            ),
+            (
+                "rain | 12° | Berlin until four",
+                "It is 12 degrees and raining in Berlin until four.",
+            ),
+            ("snow | -5° | Oslo", "It's -5° in Oslo."),
+            ("check | Heads | coin flip", "Heads."),
+            ("check | 4 | one die", "You rolled a 4."),
+        ] {
+            assert!(card(body).repeats(sentence), "{body}: {sentence}");
+        }
+        for (body, sentence) in [
+            ("clock | 12:33 PM | Tuesday, December 29", "It's 12:34 PM."),
+            (
+                "clock | 12:33 PM | Tuesday, December 29",
+                "It's 12:33 PM, time for lunch.",
+            ),
+            (
+                "clock | 12:33 PM | Tuesday, December 29",
+                "It's 12:33 PM in Tokyo.",
+            ),
+            ("calendar | Dec 29 | Tuesday, 2026", "It's December 2."),
+            ("rain | 12° | Rain until four", "Take an umbrella."),
+            ("rain | 12° | Berlin", "It's not raining in Berlin."),
+            ("snow | -5° | Oslo", "It's 5° in Oslo."),
+            ("sun | 21° | Sunday", "It is 21° tomorrow."),
+            ("star | 42 | everything", "42?"),
+            ("star | 42 | everything", "Here it is:"),
+            ("star | 42 | everything", ""),
+        ] {
+            assert!(!card(body).repeats(sentence), "{body}: {sentence}");
+        }
     }
 
     fn card(icon: CardIcon, big: &str, small: &str) -> Option<Card> {

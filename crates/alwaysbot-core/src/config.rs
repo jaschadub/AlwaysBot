@@ -470,7 +470,7 @@ impl BrainConfig {
     pub fn local_reach(&self) -> Reach {
         self.direct
             .reach
-            .unwrap_or_else(|| Reach::of_url(&self.direct.base_url))
+            .unwrap_or_else(|| Reach::of_model(&self.direct.base_url, &self.direct.model))
     }
 
     /// The `direct` brain's name for people: "direct", "my server" or the
@@ -2072,6 +2072,25 @@ mod tests {
         assert!(text.contains("theme = \"dark\"") && text.contains("accent = \"green\""));
         let back: Config = toml::from_str(&text).unwrap();
         assert_eq!(back.bot, config.bot);
+    }
+
+    #[test]
+    fn a_model_ollama_runs_in_its_cloud_counts_as_the_cloud() {
+        let mut brain = BrainConfig::default();
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::ThisComputer);
+        brain.direct.model = "gpt-oss:120b-cloud".to_string();
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::Cloud);
+        // As a fallback it gets only the question, like any cloud brain.
+        brain.kind = BrainKind::Symbiont;
+        brain.fallback = Some(BrainKind::Direct);
+        assert!(brain.fallback_leaves_home());
+        // The user's own word still wins.
+        brain.direct.reach = Some(Reach::ThisComputer);
+        assert_eq!(brain.reach(BrainKind::Direct), Reach::ThisComputer);
+        // The same goes for a model on the user's own server.
+        brain.server.base_url = "http://gpu-box:11434/v1".to_string();
+        brain.server.model = "glm-5:cloud".to_string();
+        assert_eq!(brain.server.reach(), Reach::Cloud);
     }
 
     #[test]

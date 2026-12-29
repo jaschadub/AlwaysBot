@@ -45,7 +45,8 @@ These come with 0.4.0-rc.4, on top of 0.4.0-rc.3 below.
 - The character store tries again when GitHub is busy, and says so plainly
   when it still fails.
 - The weather uses the state or country of a place, and date and time cards
-  show the right day and time.
+  show the right day and time. An answer that is on a card is no longer
+  written a second time as text.
 
 ## New in 0.4.0-rc.3
 

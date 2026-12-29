@@ -80,17 +80,6 @@ impl DriveConfig {
 
 // --- Who may see it -----------------------------------------------------------
 
-/// Where a model runs. A model server on this computer can still pass a
-/// model on: Ollama answers `name:cloud` and `name-cloud` from its own
-/// service.
-pub fn model_reach(base_url: &str, model: &str) -> Reach {
-    let model = model.trim().to_ascii_lowercase();
-    if model.ends_with(":cloud") || model.ends_with("-cloud") {
-        return Reach::Cloud;
-    }
-    Reach::of_url(base_url)
-}
-
 /// Where text a Symbiont tool returns ends up: the farther of the model
 /// Symbiont answers with and the service it turns text into embeddings
 /// with. `stated` is the user's own `reach` line for the brain, which can
@@ -98,7 +87,7 @@ pub fn model_reach(base_url: &str, model: &str) -> Reach {
 /// when Symbiont has no model.
 pub fn reader(project: &Path, stated: Option<Reach>) -> Option<Reach> {
     let model = symbiont_env::runtime_model(project)?;
-    let answers = stated.unwrap_or_else(|| model_reach(&model.base_url, &model.model));
+    let answers = stated.unwrap_or_else(|| Reach::of_model(&model.base_url, &model.model));
     let embeds = symbiont_env::embedding_url(project).map(|url| Reach::of_url(&url));
     Some(embeds.map_or(answers, |reach| reach.max(answers)))
 }
@@ -690,9 +679,9 @@ mod tests {
             "an unknown model gets nothing"
         );
         let ollama = "http://127.0.0.1:11434/v1";
-        assert_eq!(model_reach(ollama, "gemma4:e4b"), ThisComputer);
-        assert_eq!(model_reach(ollama, "gpt-oss:120b-cloud"), Cloud);
-        assert_eq!(model_reach(ollama, "big:cloud"), Cloud);
+        assert_eq!(Reach::of_model(ollama, "gemma4:e4b"), ThisComputer);
+        assert_eq!(Reach::of_model(ollama, "gpt-oss:120b-cloud"), Cloud);
+        assert_eq!(Reach::of_model(ollama, "big:cloud"), Cloud);
     }
 
     #[test]

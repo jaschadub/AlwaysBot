@@ -118,6 +118,19 @@ fn answering(config: &Config) -> (String, Reach) {
     (kind.as_str().to_string(), config.brain.reach(kind))
 }
 
+/// Where a screenshot goes: with the plain model, a picture may be for
+/// `screenshot.vision_model`, which its server can pass on to the cloud.
+fn picture_reach(config: &Config) -> Reach {
+    let (_, reach) = answering(config);
+    let plain = config.brain.kind == alwaysbot_core::config::BrainKind::Direct
+        && config.brain.direct_target() == alwaysbot_core::endpoints::DirectTarget::Model;
+    if plain && alwaysbot_core::reach::is_passed_on(&config.screenshot.vision_model) {
+        Reach::Cloud
+    } else {
+        reach
+    }
+}
+
 fn ask_event(
     id: &str,
     text: String,
@@ -192,6 +205,7 @@ pub fn begin(
             }
         }
         Wanted::Screen(_) => {
+            let reach = picture_reach(config);
             let (title, line, spoken) = screenshot::asking(&brain, reach);
             Begin::Ask {
                 event: ask_event(
@@ -424,7 +438,17 @@ impl Job {
                 drop(shot);
                 activity::record(
                     paths,
-                    logged::screen_sent(&label, picture, &allowed, &brain, reach),
+                    logged::screen_sent(
+                        &label,
+                        picture,
+                        &allowed,
+                        &brain,
+                        if picture {
+                            picture_reach(config)
+                        } else {
+                            reach
+                        },
+                    ),
                 );
                 Ok(Prepared {
                     sent,
@@ -983,6 +1007,16 @@ mod tests {
         assert_eq!(entry.brain.as_deref(), Some("claude-code"));
         assert_eq!(entry.target.as_deref(), Some("Mail, Slack"));
         assert!(!log_text(&paths).contains("the body"));
+    }
+
+    #[test]
+    fn a_picture_model_in_the_cloud_is_named_on_the_card() {
+        let mut config = config();
+        assert_eq!(picture_reach(&config), Reach::ThisComputer);
+        config.screenshot.vision_model = "qwen3-vl:235b-cloud".to_string();
+        assert_eq!(picture_reach(&config), Reach::Cloud);
+        // The clipboard still goes to the model at home.
+        assert_eq!(answering(&config).1, Reach::ThisComputer);
     }
 
     #[test]

@@ -1518,6 +1518,13 @@
         say.textContent = "";
         markSay();
         break;
+      case "on_card":
+        // The card that comes next says it: the line goes again.
+        streaming?.remove();
+        streaming = null;
+        say.textContent = "";
+        markSay();
+        break;
       case "note":
         streaming = null;
         addLine("note", noteText(event.text));
