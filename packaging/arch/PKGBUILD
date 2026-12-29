@@ -35,6 +35,7 @@ depends=(
 makedepends=('cargo' 'clang' 'cmake' 'git')
 optdepends=(
   'gtk-layer-shell: pet mode on Wayland'
+  'noto-fonts-emoji: the symbols on some buttons'
   'ollama: answers from a local model'
   'pipewire: hearing and speaking through PipeWire, call detection'
   'wireplumber: volume and call detection'
