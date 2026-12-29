@@ -5,7 +5,7 @@ name: macOS
 
 on:
   push:
-    branches: [main]
+    branches: [main, task/project-thread-squzfl]
   pull_request:
   workflow_dispatch:
 
