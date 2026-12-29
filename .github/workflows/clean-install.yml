@@ -41,8 +41,8 @@ jobs:
           case "${{ matrix.family }}" in
             apt) apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -yq curl ca-certificates sudo xvfb dbus-x11 procps ;;
             dnf) dnf install -yq curl sudo xorg-x11-server-Xvfb dbus-x11 procps-ng which ;;
-            zypper) zypper -nq install curl sudo xorg-x11-server-Xvfb dbus-1-x11 procps gawk tar gzip findutils ;;
-            pacman) pacman -Syu --noconfirm --quiet curl sudo xorg-server-xvfb dbus procps-ng ;;
+            zypper) zypper -nq install curl sudo xorg-x11-server-Xvfb dbus-1-daemon procps gawk tar gzip findutils ;;
+            pacman) pacman-key --init; pacman-key --populate; pacman -Syu --noconfirm --quiet curl sudo xorg-server-xvfb dbus procps-ng ;;
           esac
           useradd -m tester
           echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
