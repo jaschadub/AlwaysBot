@@ -838,7 +838,7 @@ mod tests {
             "AlwaysBot-0.5.0~beta.1-1.x86_64.rpm",
             "AlwaysBot-0.5.0~beta.1-1.x86_64.rpm.sigstore.json",
             "AlwaysBot_0.5.0-beta.1_amd64.AppImage",
-            "AlwaysBot_0.5.0-beta.1_aarch64_EXPERIMENTAL-unsigned.dmg",
+            "AlwaysBot_0.5.0-beta.1_aarch64_unsigned.dmg",
             "alwaysbot-0.5.0-beta.1-linux-x86_64.tar.gz",
             "alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst.sigstore.json",
             "alwaysbot-0.5.0beta.1-1-x86_64.pkg.tar.zst",

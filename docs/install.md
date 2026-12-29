@@ -11,7 +11,7 @@ or build it from source.
 release (betas included), picks the right file (the .deb on Debian and
 Ubuntu, the .rpm on Fedora and openSUSE, the Arch Linux package on Arch
 and its relatives, the AppImage on other distributions and on read-only
-systems such as Fedora Silverblue, Bazzite and SteamOS, the experimental
+systems such as Fedora Silverblue, Bazzite and SteamOS, the
 .dmg on an Apple silicon Mac), checks it
 against the release's `SHA256SUMS` and, when
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
@@ -159,9 +159,12 @@ file, but not with a Windows certificate yet, so SmartScreen says "Windows
 protected your PC": press **More info**, then **Run anyway**. The
 [Windows notes](windows.md) say what works there and what does not yet.
 
-### Experimental Mac test build
+<!-- Keeps older links to this section working. -->
+<a id="experimental-mac-test-build"></a>
 
-Releases may also carry `AlwaysBot_<version>_aarch64_EXPERIMENTAL-unsigned.dmg`
+### Mac
+
+Releases also carry `AlwaysBot_<version>_aarch64_unsigned.dmg`
 for Apple silicon Macs (M1 and later) with macOS 12 or newer. Mac support
 is not finished: expect rough edges, and see the status of each part in the
 [Mac notes](macos.md). The Symbiont brain is not set up for the Mac yet; use
@@ -185,7 +188,7 @@ macOS refuses to open it at first:
    the microphone. If you said no, allow it later in System Settings >
    Privacy & Security > Microphone.
 
-4. After an update, the microphone may hear nothing: the test build is not
+4. After an update, the microphone may hear nothing: the app is not
    signed with an Apple Developer ID, so macOS does not recognize the new
    build as the app you allowed. Reset the permission, then restart
    AlwaysBot and allow the microphone again when macOS asks:
