@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 /// How long a look at the sound system may take. They take a few dozen
 /// milliseconds when all is well.
+#[cfg(target_os = "linux")]
 pub(crate) const LOOK_LIMIT: Duration = Duration::from_secs(4);
 
 /// Runs `program` with `args` and returns what it printed when it
