@@ -42,6 +42,7 @@ These come with 0.4.0-rc.4, on top of 0.4.0-rc.3 below.
   a new install a problem.
 - A phone call next to the computer no longer keeps the bot answering, and
   an open chat hides with the pet under a full-screen window.
+- Models that Ollama runs in its own cloud are labeled as the cloud.
 - The character store tries again when GitHub is busy, and says so plainly
   when it still fails.
 - The weather uses the state or country of a place, and date and time cards
