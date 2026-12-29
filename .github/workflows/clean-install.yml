@@ -1,0 +1,128 @@
+name: Clean install
+
+# Installs the newest release the way the README tells people to, from
+# alwaysbot.org, on systems that have never seen AlwaysBot: does the
+# script finish, do both programs find their libraries, does the app stay
+# up, does the package source work, and does it uninstall? Nothing is
+# built here; this checks what people get, not this commit.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
+  push:
+    paths:
+      - .github/workflows/clean-install.yml
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Ubuntu 24.04, image: "ubuntu:24.04", family: apt }
+          - { name: Ubuntu 26.04, image: "ubuntu:26.04", family: apt }
+          - { name: Ubuntu 22.04, image: "ubuntu:22.04", family: apt }
+          - { name: Debian 13, image: "debian:13", family: apt }
+          - { name: Debian 12, image: "debian:12", family: apt }
+          - { name: Fedora, image: "fedora:latest", family: dnf }
+          - { name: openSUSE Tumbleweed, image: "opensuse/tumbleweed", family: zypper }
+          - { name: Arch Linux, image: "archlinux:latest", family: pacman }
+    container: ${{ matrix.image }}
+    steps:
+      - name: Prepare what a desktop would have (curl, sudo, a user, a screen)
+        run: |
+          case "${{ matrix.family }}" in
+            apt) apt-get update -q; DEBIAN_FRONTEND=noninteractive apt-get install -yq curl ca-certificates sudo xvfb dbus-x11 procps ;;
+            dnf) dnf install -yq curl sudo xorg-x11-server-Xvfb dbus-x11 procps-ng which ;;
+            zypper) zypper -nq install curl sudo xorg-x11-server-Xvfb dbus-1-x11 procps gawk tar gzip findutils ;;
+            pacman) pacman -Syu --noconfirm --quiet curl sudo xorg-server-xvfb dbus procps-ng ;;
+          esac
+          useradd -m tester
+          echo 'tester ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/tester
+
+      - name: Install as the README says
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cat > /tmp/install.sh <<'EOF'
+          set -eu
+          cd ~
+          curl -fsSLO https://alwaysbot.org/install.sh
+          bash install.sh --yes --with-updates
+          EOF
+          sudo -u tester --preserve-env=GITHUB_TOKEN -H bash /tmp/install.sh
+
+      - name: Both programs find their libraries
+        run: |
+          alwaysbot --version
+          for program in alwaysbot alwaysbot-desktop; do
+            if ldd "$(command -v "$program")" | grep 'not found'; then exit 1; fi
+          done
+
+      - name: The app starts and stays up
+        run: |
+          cat > /tmp/start.sh <<'EOF'
+          set -u
+          cd ~
+          timeout 25 xvfb-run -a dbus-run-session alwaysbot-desktop > app.log 2>&1
+          code=$?
+          cat app.log
+          # 124: still running when the time was up.
+          [ "$code" = 124 ]
+          EOF
+          sudo -u tester -H bash /tmp/start.sh
+
+      - name: The package source offers AlwaysBot
+        run: |
+          case "${{ matrix.family }}" in
+            apt) apt-get update && apt-cache policy always-bot | tee /tmp/seen && grep -q docs.alwaysbot.org /tmp/seen ;;
+            dnf) dnf -y --refresh repoquery always-bot | tee /tmp/seen && grep -q always-bot /tmp/seen ;;
+            zypper) zypper -n refresh alwaysbot && zypper -n search -s always-bot | tee /tmp/seen && grep -q 'x86_64' /tmp/seen ;;
+            pacman) pacman -Sy && pacman -Si alwaysbot | tee /tmp/seen && grep -q alwaysbot /tmp/seen ;;
+          esac
+
+      - name: It uninstalls
+        run: |
+          case "${{ matrix.family }}" in
+            apt) apt-get remove -yq always-bot ;;
+            dnf) dnf remove -yq always-bot ;;
+            zypper) zypper -nq remove always-bot ;;
+            pacman) pacman -R --noconfirm alwaysbot ;;
+          esac
+          if command -v alwaysbot; then exit 1; fi
+
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install the newest release silently, start it, remove it
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN" }
+          $release = (Invoke-RestMethod -Headers $headers "https://api.github.com/repos/jaschadub/AlwaysBot/releases?per_page=1")[0]
+          $setup = $release.assets | Where-Object name -like '*_x64-setup.exe'
+          if (-not $setup) { throw "$($release.tag_name) has no Windows installer" }
+          Invoke-WebRequest $setup.browser_download_url -OutFile setup.exe
+          Start-Process .\setup.exe -ArgumentList '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA" -Recurse -Filter 'alwaysbot-desktop.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { throw 'alwaysbot-desktop.exe was not installed' }
+          Get-ChildItem $app.DirectoryName
+          $running = Start-Process $app.FullName -PassThru
+          Start-Sleep 20
+          if ($running.HasExited) { throw "the app closed by itself with code $($running.ExitCode)" }
+          Stop-Process $running.Id
+          Start-Sleep 2
+          Start-Process "$($app.DirectoryName)\uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 5
+          if (Test-Path $app.FullName) { throw 'the app is still there after uninstalling' }
