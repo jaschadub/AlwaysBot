@@ -102,6 +102,18 @@ impl Caller for Bridge {
     }
 
     fn call(&self, tool: &str, arguments: &str) -> Result<Value, String> {
+        self.call_as(tool, arguments, false)
+    }
+}
+
+impl Bridge {
+    /// Calls a tool the user just said yes to, also one that changes
+    /// things.
+    pub(crate) fn agreed_call(&self, tool: &str, arguments: &str) -> Result<Value, String> {
+        self.call_as(tool, arguments, true)
+    }
+
+    fn call_as(&self, tool: &str, arguments: &str, agreed: bool) -> Result<Value, String> {
         let servers = self.servers()?;
         let (server, enabled) = servers
             .values()
@@ -112,7 +124,7 @@ impl Caller for Bridge {
                      the tools that are"
                 )
             })?;
-        if enabled.risky {
+        if enabled.risky && !agreed {
             return Err(format!(
                 "`{tool}` may send, change or delete things, and watches and live \
                  sheets only use tools that read"
@@ -276,8 +288,8 @@ fn quoted(who: &str) -> String {
 
 /// One look: calls the watch's tool and returns what it holds now.
 pub fn look(caller: &dyn Caller, watch: &Watch) -> Result<Vec<Item>, String> {
-    if let WatchKind::Calendar { .. } = watch.kind {
-        return Err("a calendar watch reads the calendar, not a tool".to_string());
+    if !matches!(watch.kind, WatchKind::Mail { .. } | WatchKind::Tool) {
+        return Err("this watch calls no tool".to_string());
     }
     let result = caller.call(&watch.tool, &watch.arguments)?;
     let (text, json) = answer(&result)?;
@@ -379,6 +391,46 @@ pub async fn calendar_ahead(
         }
     }
     Ok(ahead)
+}
+
+/// How many days an item on the canvas shows of the calendar.
+const DAYS_SHOWN: u64 = 5;
+
+/// What is in the calendar from now on, for an item on the canvas.
+pub async fn calendar_records(
+    config: &alwaysbot_core::config::Config,
+    sources: &dyn Sources,
+    now: DateTime<Local>,
+) -> Result<Value, String> {
+    calendar_ready(config, sources)?;
+    let mut records = Vec::new();
+    for ahead in 0..DAYS_SHOWN {
+        let Some(day) = now.date_naive().checked_add_days(chrono::Days::new(ahead)) else {
+            break;
+        };
+        let mut called = Vec::new();
+        let events = match read_calendar(&config.brief, sources, day, &mut called).await {
+            Got::Read(Found::Known(events)) => events,
+            Got::Read(Found::Text(_)) => {
+                return Err("the calendar tool's answer has no times I can read".to_string())
+            }
+            Got::Off => Vec::new(),
+            Got::Missing(why) | Got::Failed(why) => return Err(why),
+        };
+        for event in events {
+            let when = match event.start {
+                Some(start) if day.and_time(start) < now.naive_local() => continue,
+                Some(start) => day.and_time(start).format("%Y-%m-%d %H:%M").to_string(),
+                None => day.format("%Y-%m-%d").to_string(),
+            };
+            records.push(serde_json::json!({
+                "title": event.title,
+                "when": when,
+                "place": event.location.unwrap_or_default(),
+            }));
+        }
+    }
+    Ok(Value::Array(records))
 }
 
 #[cfg(test)]
@@ -556,6 +608,16 @@ mod tests {
         assert_eq!(ahead.len(), 1, "all-day left out: {ahead:?}");
         assert_eq!(ahead[0].title, "Standup");
         assert_eq!(ahead[0].location.as_deref(), Some("Room 2"));
+        let shown = calendar_records(&config, &Files, now).await.unwrap();
+        let shown = shown.as_array().unwrap();
+        assert!(
+            shown.iter().any(|event| event["title"] == "Holiday"),
+            "{shown:?}"
+        );
+        assert!(
+            shown.iter().any(|event| event["place"] == "Room 2"),
+            "{shown:?}"
+        );
     }
 
     #[test]

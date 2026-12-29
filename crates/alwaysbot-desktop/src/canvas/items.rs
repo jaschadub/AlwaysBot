@@ -9,16 +9,21 @@ use serde_json::Value;
 
 use super::*;
 // The readings of this computer are called items as well.
-use alwaysbot_core::canvas::item::Item;
+use alwaysbot_core::canvas::item::live::{self, Found};
+use alwaysbot_core::canvas::item::rule::{self, Aim, Rule};
+use alwaysbot_core::canvas::item::{own, Item};
+use alwaysbot_core::home::Home;
+use alwaysbot_core::watches::{Watch, WatchKind, Watches};
 
 /// How long "keep it" and "undo" mean the item changed last, in seconds.
 const TALKED_ABOUT: i64 = 60;
 /// How often the brain fits an item it designed to what its data has.
 const FITS: u8 = 2;
 
-/// The item in front and the fields of its data, for what the user says in
+/// The item in front, the fields of its data and the names in it, for what the user says in
 /// the chat, which has no window to ask.
-static FRONT: Mutex<Option<(Item, Vec<String>)>> = Mutex::new(None);
+static FRONT: Mutex<Option<Front>> = Mutex::new(None);
+type Front = (Item, Vec<String>, Vec<String>);
 
 /// What the canvas holds for items.
 pub(super) struct Making {
@@ -30,6 +35,8 @@ pub(super) struct Making {
     fitting: BTreeMap<String, u8>,
     /// The item that changed last, and when.
     changed: Option<(String, i64)>,
+    /// The tab and the words each item is searched by.
+    found: BTreeMap<String, Found>,
 }
 
 impl Making {
@@ -39,6 +46,7 @@ impl Making {
             brought: BTreeMap::new(),
             fitting: BTreeMap::new(),
             changed: None,
+            found: BTreeMap::new(),
         }
     }
 }
@@ -67,6 +75,10 @@ pub(super) struct Shown {
     size: Option<Size>,
     /// Minutes between two looks.
     every: i64,
+    /// The field a kanban board's columns come from.
+    by: Option<String>,
+    /// Limits the user is told about: number, words, whether passed.
+    alerts: Vec<(u64, String, bool)>,
 }
 
 /// A change picked in an item's panel.
@@ -78,6 +90,11 @@ pub enum Pick {
     Show(usize),
     Kind(Kind),
     Minutes(usize),
+    /// The field that has the tabs; none when empty.
+    Tabs(String),
+    Search(bool),
+    /// The field a kanban board's columns come from.
+    By(String),
 }
 
 impl Pick {
@@ -89,6 +106,16 @@ impl Pick {
             Pick::Show(n) => next.show_only(n),
             Pick::Kind(kind) => next = shape::with_list(item, kind),
             Pick::Minutes(n) => next.minutes = n,
+            Pick::Tabs(field) => next.tabs = field,
+            Pick::Search(on) => next.search = on,
+            Pick::By(field) => {
+                for piece in &mut next.pieces {
+                    if piece.kind == Kind::Kanban && !piece.second {
+                        piece.by.clone_from(&field);
+                        piece.lanes.clear();
+                    }
+                }
+            }
         }
         next
     }
@@ -97,9 +124,10 @@ impl Pick {
 /// Whether `text`, said anywhere, is about the item in front.
 pub(super) fn shapes_front(text: &str) -> bool {
     let front = FRONT.lock().unwrap_or_else(|e| e.into_inner());
-    front
-        .as_ref()
-        .is_some_and(|(item, fields)| shape::shape(item, text, fields, false).is_some())
+    front.as_ref().is_some_and(|(item, fields, names)| {
+        let named = |wish: rule::Wish| names.iter().any(|name| rule::same(name, &wish.about));
+        shape::shape(item, text, fields, false).is_some() || rule::wish(text).is_some_and(named)
+    })
 }
 
 impl State {
@@ -125,7 +153,12 @@ impl State {
     pub(super) fn note_front(&self) {
         let board = self.shelf.board();
         let front = board.front().and_then(|sheet| self.item(&sheet.id));
-        let front = front.map(|item| (item.clone(), self.fields(item)));
+        let names = |item: &Item| {
+            self.value(item)
+                .map(|value| rule::known(value, &item.list))
+                .unwrap_or_default()
+        };
+        let front = front.map(|item| (item.clone(), self.fields(item), names(item)));
         *FRONT.lock().unwrap_or_else(|e| e.into_inner()) = front;
         let trying = board.looks.trial.is_some() || self.undecided().is_some();
         TRYING.store(trying, Ordering::Relaxed);
@@ -229,13 +262,18 @@ impl State {
 
     /// The user agrees to the source of the item `id`, from now on.
     pub(super) fn allow_item(&mut self, id: &str) -> Result<(), String> {
-        let source = self.item(id).ok_or("That item is gone.")?.source.clone();
+        // The one it asked about; another may be asked about after it.
+        let item = self.item(id).ok_or("That item is gone.")?;
+        let source = self.not_agreed(item).ok_or("There is nothing to allow.")?;
         // One that cannot be saved still counts until the app quits.
         let saved = self.making.allowed.add(&self.paths.home, &source);
         // Once, not each time it is read again.
         let away = matches!(
             source,
-            Source::Web { .. } | Source::Prices { .. } | Source::Rates { .. }
+            Source::Web { .. }
+                | Source::Prices { .. }
+                | Source::Rates { .. }
+                | Source::Checks { .. }
         );
         let entry = activity::Entry::new(activity::Kind::Tool, "let items on the canvas read")
             .target(source.who())
@@ -254,7 +292,7 @@ impl State {
             // The question was smaller than what comes in its place.
             let allowed = self
                 .item(&id)
-                .is_some_and(|item| self.making.allowed.has(&item.source));
+                .is_some_and(|item| self.not_agreed(item).is_none());
             let empty = self
                 .item(&id)
                 .is_some_and(|item| self.value(item).is_none());
@@ -273,10 +311,36 @@ impl State {
             return;
         };
         let brought = self.making.brought.get(&key(&item.source));
-        let items = match self.value(&item) {
-            Some(value) => draw::draw(&item, value, chrono::Local::now()),
+        let second = item.second.as_ref().map(|second| {
+            let brought = self.making.brought.get(&key(&second.source));
+            let trouble = brought.and_then(|b| b.trouble.as_deref());
+            match brought.and_then(|b| b.fetched.as_ref()) {
+                Some(value) => Ok(value),
+                None => Err(trouble.unwrap_or("One moment…")),
+            }
+        });
+        let waits = self.not_agreed(&item).is_some();
+        let items = match self.value(&item).filter(|_| !waits) {
+            Some(value) => {
+                let marked: Vec<draw::Marked> = self
+                    .alerts(&item)
+                    .into_iter()
+                    .filter(|(_, _, passed)| *passed)
+                    .map(|(_, rule, _)| draw::Marked {
+                        field: rule.field,
+                        name: rule.name,
+                    })
+                    .collect();
+                let seen = draw::Seen {
+                    answer: Some(value),
+                    second,
+                    found: self.making.found.get(id),
+                    alerts: &marked,
+                };
+                draw::draw_all(&item, seen, chrono::Local::now())
+            }
             None => {
-                let text = if !self.making.allowed.has(&item.source) {
+                let text = if waits {
                     // The page asks in its place.
                     String::new()
                 } else {
@@ -286,7 +350,7 @@ impl State {
                 vec![(item.name.clone(), Slot::Text { text })]
             }
         };
-        let there = self.value(&item).is_some();
+        let there = self.value(&item).is_some() && !waits;
         let surface = facts::sheet(id, &item.name, items);
         self.board(|board| match there {
             true => board.fill(id, surface, now()),
@@ -307,25 +371,28 @@ impl State {
             let Some(item) = self.item(&id) else {
                 continue;
             };
-            let source = item.source.clone();
+            let sources: Vec<Source> = item.sources().into_iter().cloned().collect();
             if empty {
                 self.fill_item(&id);
                 filled = true;
             }
-            if rolled || !self.making.allowed.has(&source) {
-                continue;
-            }
-            let brought = self.making.brought.entry(key(&source)).or_default();
-            if !brought.fetching && brought.next <= now() {
-                brought.fetching = true;
-                due.push(source);
+            for source in sources {
+                if rolled || !self.making.allowed.has(&source) {
+                    continue;
+                }
+                let brought = self.making.brought.entry(key(&source)).or_default();
+                if !brought.fetching && brought.next <= now() {
+                    brought.fetching = true;
+                    due.push(source);
+                }
             }
         }
         (due, filled)
     }
 
     pub(super) fn hurry_item(&mut self, id: &str) {
-        if let Some(key) = self.item(id).map(|item| key(&item.source)) {
+        let keys = |item: &Item| item.sources().into_iter().map(key).collect::<Vec<_>>();
+        for key in self.item(id).map(keys).unwrap_or_default() {
             self.making.brought.entry(key).or_default().hurry(now());
         }
     }
@@ -337,11 +404,17 @@ impl State {
         };
         let brought = self.making.brought.get(&key(&item.source));
         let there = self.value(item).is_some();
-        let allowed = self.making.allowed.has(&item.source);
+        let asks = self.not_agreed(item);
+        let allowed = asks.is_none();
         let sample = matches!(item.source, Source::Sample { .. });
         let source = match brought.filter(|_| there && !sample) {
             Some(b) => format!("From {} · {}", item.source.who(), clock(b.at)),
             None => format!("From {}", item.source.who()),
+        };
+        let source = match &item.second {
+            Some(second) => format!("{source} · and {}", second.source.who()),
+            None if matches!(item.source, Source::Nothing {}) => String::new(),
+            None => source,
         };
         let pieces = match self.value(item) {
             Some(value) => draw::fitted(item, &data::records(value, &item.list)).0,
@@ -351,7 +424,7 @@ impl State {
             piece.kind == Kind::Pictures || piece.kind == Kind::Cards && !piece.picture.is_empty()
         };
         let shown = Shown {
-            asks: (!allowed).then(|| item.source.question()),
+            asks: asks.map(|source| source.question()),
             kept: *kept,
             changed: before.is_some(),
             fields: self.fields(item),
@@ -359,6 +432,15 @@ impl State {
             kind: pieces.iter().map(|p| p.kind).find(|kind| kind.lists()),
             size: pieces.iter().find(pictures).map(|piece| piece.size),
             every: item.every() / 60,
+            by: pieces
+                .iter()
+                .find(|piece| piece.kind == Kind::Kanban)
+                .map(|piece| piece.by.clone()),
+            alerts: self
+                .alerts(item)
+                .into_iter()
+                .map(|(id, rule, passed)| (id, rule.label(), passed))
+                .collect(),
         };
         let stale = brought.filter(|_| there).and_then(|b| b.trouble.clone());
         let waiting = allowed && brought.is_none_or(|b| !there && b.trouble.is_none());
@@ -368,7 +450,7 @@ impl State {
     pub(super) fn item_may_go(&self, sheet: &Sheet) -> bool {
         match &sheet.origin {
             Origin::Item { item, .. } => {
-                self.value(item).is_some() && item.source.may_be_asked_about()
+                self.value(item).is_some() && item.sources().iter().all(|s| s.may_be_asked_about())
             }
             _ => true,
         }
@@ -388,7 +470,10 @@ pub(super) fn fetch(app: &AppHandle, source: &Source) {
         let mut every = i64::MAX;
         let mut shown = Vec::new();
         for id in state.names() {
-            if let Some(item) = state.item(&id).filter(|item| item.source == *source) {
+            if let Some(item) = state
+                .item(&id)
+                .filter(|item| item.sources().contains(&source))
+            {
                 every = every.min(item.every());
                 shown.push(id);
             }
@@ -441,12 +526,26 @@ pub(super) fn known(name: &str) -> Option<(Item, bool)> {
         .find(|(item, _)| plain(&item.name) == wanted)
 }
 
+/// A button for one of the devices the user picked.
+fn button(wish: &str) -> Option<Item> {
+    let home = Home::load(&Paths::discover().ok()?.home).ok()?;
+    maker::home_button(wish, &home)
+}
+
 /// Starts a new item for `wish`: at once when it is a common one, or on a
 /// sheet that waits for the brain.
 pub(super) fn begin(app: &AppHandle, wish: &str) -> Result<(), String> {
-    let there = known(wish).or_else(|| Some((maker::quick(wish)?, false)));
+    let there = known(wish).or_else(|| Some((maker::quick(wish).or_else(|| button(wish))?, false)));
     if let Some((item, kept)) = there {
         change(app, |state| {
+            // Their own words made the list just now: nobody else is behind
+            // it.
+            if let Source::Mine { .. } = &item.source {
+                if !kept {
+                    let home = state.paths.home.clone();
+                    let _ = state.making.allowed.add(&home, &item.source);
+                }
+            }
             let id = state.show_item(item, kept)?;
             state.making.changed = Some((id, now()));
             Ok::<_, String>(())
@@ -480,6 +579,9 @@ pub(super) fn begin(app: &AppHandle, wish: &str) -> Result<(), String> {
 /// it out.
 pub(super) fn reshape(app: &AppHandle, id: &str, text: &str, own: bool) -> Result<bool, String> {
     let job = change(app, |state| {
+        if let Some(done) = state.watch_number(id, text) {
+            return done.map(|()| None);
+        }
         if let Some(done) = state.shape(id, text, own) {
             return done.map(|()| None);
         }
@@ -612,6 +714,200 @@ impl State {
     pub(super) fn pick(&mut self, id: &str, pick: Pick) -> Result<(), String> {
         let next = pick.of(self.item(id).ok_or("That item is gone.")?);
         self.change_item(id, next)
+    }
+}
+
+impl State {
+    /// The limits on numbers this item shows: the watch, its rule and
+    /// whether the number is past it now.
+    fn alerts(&self, item: &Item) -> Vec<(u64, Rule, bool)> {
+        let saved = Watches::load(&crate::watches::file(&self.paths));
+        let answer = self.value(item);
+        let mut all = Vec::new();
+        for watch in saved.watches {
+            let WatchKind::Number {
+                source, list, rule, ..
+            } = watch.kind
+            else {
+                continue;
+            };
+            if !Aim::shown_by(&source, &list, item) {
+                continue;
+            }
+            let number = answer.and_then(|answer| rule.number(answer, &item.list));
+            // A coin this item does not show.
+            if number.is_none() && *source != item.source {
+                continue;
+            }
+            let passed = number.is_some_and(|number| rule.passed(number));
+            all.push((watch.id, rule, passed));
+        }
+        all
+    }
+
+    /// "Tell me when groceries go over 600", about this item. `None` when
+    /// the words ask for no such thing.
+    fn watch_number(&mut self, id: &str, text: &str) -> Option<Result<(), String>> {
+        let wish = rule::wish(text)?;
+        let item = self.item(id)?.clone();
+        let done = match self.value(&item) {
+            Some(answer) => wish.on(&item, answer),
+            None => Err("There is nothing to watch here yet.".to_string()),
+        };
+        let done = done.and_then(|aim| {
+            if matches!(aim.source, Source::Sample { .. }) {
+                return Err("These numbers are made up, so they never change.".to_string());
+            }
+            crate::watches::add(&self.paths, Watch::number(aim, now()))
+        });
+        self.fill_item(id);
+        Some(done.map(|_| ()))
+    }
+
+    pub(super) fn unwatch(&mut self, id: &str, watch: u64) -> Result<(), String> {
+        crate::watches::drop_one(&self.paths, watch)?;
+        self.fill_item(id);
+        Ok(())
+    }
+}
+
+/// What the user does on an item's own pieces.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "what", rename_all = "lowercase")]
+pub enum Touch {
+    /// One of a log's taps.
+    Tap { tap: usize },
+    /// Something typed into a log, or a new card for a kanban board.
+    Add {
+        text: String,
+        #[serde(default)]
+        lane: String,
+    },
+    /// Take the log's newest entry back.
+    Untap,
+    /// A card dropped into a column, in front of another one or last.
+    Move {
+        key: String,
+        lane: String,
+        #[serde(default)]
+        before: Option<String>,
+    },
+    /// Take a card off the user's own board.
+    Drop { key: String },
+}
+
+impl State {
+    /// The first source of an item the user has not agreed to.
+    fn not_agreed(&self, item: &Item) -> Option<Source> {
+        let mut sources = item.sources().into_iter();
+        let new = sources.find(|source| !self.making.allowed.has(source));
+        new.cloned()
+    }
+
+    /// Changes the user's own list behind the piece `at` of an item, or
+    /// where a card from elsewhere stands on this sheet.
+    pub(super) fn touch(&mut self, id: &str, at: usize, touch: Touch) -> Result<(), String> {
+        let item = self.item(id).ok_or("That item is gone.")?.clone();
+        let piece = item.pieces.get(at).ok_or("That piece is gone.")?.clone();
+        if self.not_agreed(&item).is_some() {
+            return Err("Allow this item first.".to_string());
+        }
+        let Some(list) = item.list_of(&piece).map(str::to_string) else {
+            let Touch::Move { key, lane, .. } = touch else {
+                return Err("Only a list of your own can be changed.".to_string());
+            };
+            // Its source stays as it is; the page says so.
+            self.edit(id, |sheet| sheet.edits.carry(&at.to_string(), &key, &lane));
+            return Ok(());
+        };
+        if self
+            .shelf
+            .board()
+            .sheet(id)
+            .is_some_and(|sheet| sheet.private)
+        {
+            return Err("Nothing from a private conversation is saved.".to_string());
+        }
+        let home = self.paths.home.clone();
+        let by = match piece.by.as_str() {
+            "" => "lane",
+            by => by,
+        };
+        let title = match piece.title.as_str() {
+            "" => "card",
+            title => title,
+        };
+        match touch {
+            Touch::Tap { tap } => {
+                let tap = piece.taps.get(tap).ok_or("There is no such button.")?;
+                let what = if tap.what.is_empty() {
+                    &tap.label
+                } else {
+                    &tap.what
+                };
+                own::log(&home, &list, what, &tap.amount, chrono::Local::now())?;
+            }
+            Touch::Add { text, .. } if piece.kind == Kind::Log => {
+                let (what, amount) = live::typed(&text).ok_or("There is nothing to add.")?;
+                own::log(&home, &list, &what, &amount, chrono::Local::now())?;
+            }
+            Touch::Add { text, lane } => {
+                if text.trim().is_empty() {
+                    return Err("There is nothing to add.".to_string());
+                }
+                let day = chrono::Local::now().format("%Y-%m-%d").to_string();
+                let values = [(title, text.as_str()), (by, lane.as_str()), ("added", &day)];
+                own::add(&home, &list, own::CARDS, &values)?;
+            }
+            Touch::Untap => {
+                let rows = own::read(&home, &list)?;
+                let newest = rows.as_array().into_iter().flatten().max_by_key(|row| {
+                    let id = row["id"].as_str().and_then(|id| id.parse::<u64>().ok());
+                    (row["when"].as_str().unwrap_or_default().to_string(), id)
+                });
+                let key = newest.and_then(|row| row["id"].as_str());
+                own::remove(&home, &list, key.ok_or("There is nothing to take back.")?)?;
+            }
+            Touch::Move { key, lane, before } => {
+                own::place(&home, &list, &key, (by, &lane), before.as_deref())?;
+            }
+            Touch::Drop { key } => own::remove(&home, &list, &key)?,
+        }
+        self.wrote(&list);
+        Ok(())
+    }
+
+    /// Draws every item that shows the user's list `list` again.
+    fn wrote(&mut self, list: &str) {
+        let source = Source::Mine {
+            list: list.to_string(),
+        };
+        let read = own::read(&self.paths.home, list).map_err(Trouble::from);
+        let every = source.minutes() as i64 * 60;
+        let brought = self.making.brought.entry(key(&source)).or_default();
+        brought.take(every, read, now());
+        for id in self.names() {
+            let shows = |item: &Item| item.sources().contains(&&source);
+            if self.item(&id).is_some_and(shows) {
+                self.fill_item(&id);
+            }
+        }
+    }
+
+    /// Shows only what fits the tab and the words.
+    pub(super) fn look_for(&mut self, id: &str, tab: String, text: String) {
+        let text = text.chars().take(200).collect();
+        self.making
+            .found
+            .insert(id.to_string(), Found { tab, text });
+        self.fill_item(id);
+    }
+
+    /// What the button at `at` does.
+    pub(super) fn action(&self, id: &str, at: usize) -> Result<item::Action, String> {
+        let item = self.item(id).ok_or("That item is gone.")?;
+        let piece = item.pieces.get(at).ok_or("That piece is gone.")?;
+        piece.run.clone().ok_or("That is no button.".to_string())
     }
 }
 

@@ -63,6 +63,7 @@ const FILES: &[&str] = &[
 const FOLDERS: &[&str] = &[
     "characters",
     crate::canvas::item::FOLDER,
+    crate::canvas::item::own::FOLDER,
     "skills",
     "symbiont/agents",
     "symbiont/tools",

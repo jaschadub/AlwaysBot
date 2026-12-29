@@ -1502,6 +1502,14 @@ fn open_chat(app: &AppHandle) {
     fill_chat(app, None);
 }
 
+/// Brings the bot in front, for a question it asks there.
+fn show_bot(app: &AppHandle) {
+    if let Some(window) = bot_window(app) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 /// Opens the chat, with something from elsewhere waiting in its box.
 fn fill_chat(app: &AppHandle, fill: Option<canvas::Fill>) {
     if let Some(window) = bot_window(app) {

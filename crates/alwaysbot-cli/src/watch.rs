@@ -239,6 +239,23 @@ pub async fn run(paths: &Paths, action: WatchAction) -> Result<()> {
                     }
                     continue;
                 }
+                if let WatchKind::Number {
+                    source, list, rule, ..
+                } = &watch.kind
+                {
+                    let (paths, source) = (paths.clone(), source.clone());
+                    let read = move || alwaysbot_brain::items::fetch(&paths, &source);
+                    match tokio::task::spawn_blocking(read).await? {
+                        Ok(answer) => match rule.number(&answer, list) {
+                            Some(number) => println!("{}: {}", watch.label, rule.sentence(number)),
+                            None => println!("{}: the number is no longer there", watch.label),
+                        },
+                        Err(trouble) => {
+                            println!("{}: could not look: {}", watch.label, trouble.why)
+                        }
+                    }
+                    continue;
+                }
                 match calls::look(&bridge, watch) {
                     Ok(items) => {
                         println!("{}: {} item(s)", watch.label, items.len());
@@ -306,6 +323,10 @@ pub fn answer_here(text: &str) -> Option<String> {
         Asked::Calendar { lead, .. } => format!(
             "Watches run in the desktop app, so none was set here. Ask the face or pet there, \
              or run `alwaysbot watch calendar --before {lead}`."
+        ),
+        Asked::Number { aim, .. } => format!(
+            "Watches run in the desktop app, so none was set for {}. Ask the face or pet there.",
+            aim.rule.label()
         ),
         Asked::Stop(_) => "Watches are stopped in the desktop app or with `alwaysbot watch \
                            remove`; nothing was changed here."

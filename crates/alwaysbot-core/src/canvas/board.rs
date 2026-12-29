@@ -52,7 +52,14 @@ pub struct Edits {
     added: BTreeMap<String, Vec<Check>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     picks: BTreeMap<String, String>,
+    /// Cards of a kanban board that stand elsewhere than their source says:
+    /// piece, card, column.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    carried: BTreeMap<String, BTreeMap<String, String>>,
 }
+
+/// The most cards of one piece that are remembered as moved.
+const MAX_CARRIED: usize = 500;
 
 impl Edits {
     pub fn is_empty(&self) -> bool {
@@ -87,6 +94,14 @@ impl Edits {
 
     pub fn pick(&mut self, part: &str, key: &str) {
         self.picks.insert(part.to_string(), key.to_string());
+    }
+
+    /// Puts a card of the piece `at` into another column, on this sheet only.
+    pub fn carry(&mut self, at: &str, key: &str, lane: &str) {
+        let cards = self.carried.entry(at.to_string()).or_default();
+        if cards.len() < MAX_CARRIED || cards.contains_key(key) {
+            cards.insert(key.to_string(), lane.to_string());
+        }
     }
 
     /// Adds the user's own entry to a checklist.

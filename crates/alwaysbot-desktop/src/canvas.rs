@@ -1391,6 +1391,28 @@ pub enum Deed {
         id: String,
         pick: items::Pick,
     },
+    /// A tap, a typed entry or a moved card on an item's piece.
+    Entry {
+        id: String,
+        at: usize,
+        touch: items::Touch,
+    },
+    /// A button of an item. The bot asks before anything happens.
+    Run {
+        id: String,
+        at: usize,
+    },
+    /// Stop telling about a limit of an item's number.
+    Unwatch {
+        id: String,
+        watch: u64,
+    },
+    /// The tab and the words an item is searched by.
+    Find {
+        id: String,
+        tab: String,
+        text: String,
+    },
     KeepItem {
         id: String,
     },
@@ -1527,6 +1549,14 @@ pub fn canvas_do(app: AppHandle, deed: Deed) -> Result<(), String> {
     if let Deed::Music { id, button } = &deed {
         return music::press(&app, id, button);
     }
+    if let Deed::Run { id, at } = &deed {
+        let action = state(&app)
+            .ok_or("The canvas is not ready.")?
+            .action(id, *at)?;
+        app.state::<crate::Link>().tell(Command::Press(action));
+        crate::show_bot(&app);
+        return Ok(());
+    }
     if let Deed::Press { id, key, value } = deed {
         return panels::press(&app, &id, key, value);
     }
@@ -1565,7 +1595,10 @@ impl State {
             }
             Deed::Live { feed } => self.show_live(&feed)?,
             // It only steers the player, before anything here changes.
-            Deed::Music { .. } | Deed::Press { .. } => {}
+            Deed::Music { .. } | Deed::Press { .. } | Deed::Run { .. } => {}
+            Deed::Entry { id, at, touch } => self.touch(&id, at, touch)?,
+            Deed::Unwatch { id, watch } => self.unwatch(&id, watch)?,
+            Deed::Find { id, tab, text } => self.look_for(&id, tab, text),
             Deed::Player { id, player } => self.turn_to_player(&id, player)?,
             Deed::KeepMusic { id, part } => {
                 let song = self.song(&id).ok_or("That sheet has no music.")?;
@@ -1695,6 +1728,19 @@ struct About {
     title: String,
 }
 
+/// "Tell me when bitcoin drops below 80,000".
+fn limit(text: &str) -> Option<alwaysbot_core::watches::Watch> {
+    use alwaysbot_core::watches::{self, Watch};
+    match watches::understand(text)? {
+        watches::Asked::Number { aim, out_loud } => {
+            let mut watch = Watch::number(*aim, chrono::Utc::now().timestamp());
+            watch.out_loud = out_loud;
+            Some(watch)
+        }
+        _ => None,
+    }
+}
+
 /// Something typed in the canvas's box for adding sheets. What the canvas
 /// can do itself is done, and what is to be written onto a sheet goes to the
 /// bot. Anything else was meant for the bot: it waits in the chat, for the
@@ -1719,6 +1765,14 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
         change(&app, |state| state.turn_to(&board)).unwrap_or(Ok(()))?;
     }
     match ask {
+        None if limit(&text).is_some() => {
+            let paths = Paths::discover().map_err(|e| e.to_string())?;
+            let watch = limit(&text).ok_or("There is nothing to watch.")?;
+            Ok(Said {
+                line: Some(crate::watches::save(&paths, watch)),
+                alone: false,
+            })
+        }
         None => {
             let fill = Fill { text, about: None };
             crate::fill_chat(&app, Some(fill));

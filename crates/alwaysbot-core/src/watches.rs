@@ -21,6 +21,8 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::canvas::item::rule::{self, Aim, Rule};
+use crate::canvas::item::Source;
 use crate::card;
 
 /// The file, in AlwaysBot's folder.
@@ -64,7 +66,24 @@ pub enum WatchKind {
     /// Events on the calendar the morning brief reads, `lead_minutes`
     /// before each starts.
     Calendar { lead_minutes: u32 },
+    /// One number of a canvas item's source passing a limit.
+    Number {
+        source: Box<Source>,
+        /// Where in the answer its records are.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        list: String,
+        rule: Rule,
+        /// It is past the limit, and that was told.
+        #[serde(default)]
+        past: bool,
+        /// When it was told last.
+        #[serde(default)]
+        told: i64,
+    },
 }
+
+/// The shortest time between two alerts about the same limit, in seconds.
+const TELL_AGAIN: i64 = 3600;
 
 /// The calendar watch's default warning, in minutes before an event.
 pub const DEFAULT_LEAD: u32 = 10;
@@ -198,6 +217,62 @@ impl Watch {
         }
     }
 
+    /// A watch for one number passing a limit.
+    pub fn number(aim: Aim, now: i64) -> Self {
+        Self {
+            label: aim.rule.label(),
+            every_minutes: (aim.source.minutes() as u32).clamp(MIN_MINUTES, MAX_MINUTES),
+            kind: WatchKind::Number {
+                source: Box::new(aim.source),
+                list: aim.list,
+                rule: aim.rule,
+                past: false,
+                told: 0,
+            },
+            ..Self::calendar(1, now)
+        }
+    }
+
+    /// Takes in what the source of a number answered. Returns the alert
+    /// when the limit was passed since the last look.
+    pub fn measure(&mut self, answer: &Value, now: i64, at: &str) -> Result<Option<Alert>, String> {
+        let WatchKind::Number {
+            list,
+            rule,
+            past,
+            told,
+            ..
+        } = &mut self.kind
+        else {
+            return Ok(None);
+        };
+        let number = rule
+            .number(answer, list)
+            .ok_or("the number is no longer there")?;
+        self.checked = Some(now);
+        self.failing = None;
+        if !rule.passed(number) {
+            if rule.back(number) {
+                *past = false;
+            }
+            return Ok(None);
+        }
+        if *past || (*told > 0 && (0..TELL_AGAIN).contains(&(now - *told))) {
+            return Ok(None);
+        }
+        (*past, *told) = (true, now);
+        let sentence = rule.sentence(number);
+        Ok(Some(Alert {
+            watch: self.id,
+            label: self.label.clone(),
+            small: at.to_string(),
+            spoken: sentence.clone(),
+            sentence,
+            titles: Vec::new(),
+            out_loud: self.out_loud,
+        }))
+    }
+
     /// Takes in what a read of the calendar found: the events still to
     /// come, or just begun.
     pub fn plan(&mut self, mut events: Vec<Upcoming>, now: i64) {
@@ -237,7 +312,7 @@ impl Watch {
     pub fn sender(&self) -> Option<String> {
         match &self.kind {
             WatchKind::Mail { name, address } => Some(name.clone().unwrap_or(address.clone())),
-            WatchKind::Tool | WatchKind::Calendar { .. } => None,
+            WatchKind::Tool | WatchKind::Calendar { .. } | WatchKind::Number { .. } => None,
         }
     }
 
@@ -421,7 +496,7 @@ impl Watches {
                             WatchKind::Calendar { .. } => {
                                 hay.push_str(" meetings events appointments schedule");
                             }
-                            WatchKind::Tool => {}
+                            WatchKind::Tool | WatchKind::Number { .. } => {}
                         }
                         hay.contains(&words) || name_fits(&hay, &words)
                     })
@@ -448,6 +523,14 @@ fn same_target(a: &Watch, b: &Watch) -> bool {
         (WatchKind::Mail { address: x, .. }, WatchKind::Mail { address: y, .. }) => x == y,
         (WatchKind::Tool, WatchKind::Tool) => a.tool == b.tool && a.arguments == b.arguments,
         (WatchKind::Calendar { .. }, WatchKind::Calendar { .. }) => true,
+        (
+            WatchKind::Number {
+                source: x, rule: a, ..
+            },
+            WatchKind::Number {
+                source: y, rule: b, ..
+            },
+        ) => x == y && a == b,
         _ => false,
     }
 }
@@ -493,6 +576,8 @@ pub enum Asked {
     MailFrom { who: String, out_loud: bool },
     /// Warn `lead` minutes before each calendar event.
     Calendar { lead: u32, out_loud: bool },
+    /// Tell when a coin's price passes a limit.
+    Number { aim: Box<Aim>, out_loud: bool },
     /// List the watches.
     List,
     /// Stop some.
@@ -581,6 +666,13 @@ pub fn understand(text: &str) -> Option<Asked> {
     }
     if !ASKS.iter().any(|ask| lower.contains(ask)) {
         return None;
+    }
+    if let Some(aim) = rule::wish(text).and_then(|wish| wish.coin()) {
+        let out_loud = ["out loud", "aloud"].iter().any(|w| lower.contains(w));
+        return Some(Asked::Number {
+            aim: Box::new(aim),
+            out_loud,
+        });
     }
     if !MAIL_WORDS.iter().any(|w| has_word(&lower, w)) && !lower.contains(" emails me") {
         return None;

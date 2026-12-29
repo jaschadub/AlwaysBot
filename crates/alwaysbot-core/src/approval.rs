@@ -60,6 +60,11 @@ pub fn spoken_tool(tool: &str) -> String {
     plain(&tool.replace(['_', '-', '.'], " "), 40)
 }
 
+/// A script's name on a card.
+pub fn spoken_script(script: &str) -> String {
+    plain(script, 60)
+}
+
 /// Text on one line with every run of spaces made one, so nothing in it
 /// can look like a line of its own or push the rest out of sight.
 fn one_line(text: &str) -> String {

@@ -35,7 +35,7 @@ to keep it in front. The size is remembered. Esc or ✕ closes it.
 | "my agents", "Claude Code sessions" | What your [other agents](#other-agents) are doing, live |
 | "Spotify", "what's playing", "make me a card that controls Spotify" | The [music card](#music) |
 | "timer", "world clock for London and Tokyo", "quick controls", "news from example.com", "copies and downloads", "builds from owner/name", "home controls" | A [card with buttons](#cards-with-buttons) |
-| "make me a card with …", "bitcoin price", "currency converter" | [Your own item](canvas-items.md): you describe it, and shape it until it is right |
+| "make me a card with …", "bitcoin price", "currency converter", "log my water", "kanban board" | [Your own item](canvas-items.md): you describe it, and shape it until it is right |
 | "a note called Gifts", "a checklist for the trip" | An empty note or list to fill in |
 
 Type these in the box at the bottom of the canvas, or pick one with **▾**

@@ -47,7 +47,7 @@ fn csv(text: &str) -> Option<Vec<Value>> {
     (!records.is_empty()).then_some(records)
 }
 
-fn split(text: &str, by: char) -> Vec<Vec<String>> {
+pub(super) fn split(text: &str, by: char) -> Vec<Vec<String>> {
     let mut rows = vec![vec![String::new()]];
     let mut quoted = false;
     let mut chars = text.chars().peekable();
