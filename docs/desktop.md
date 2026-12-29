@@ -35,7 +35,8 @@ first line of each day. Times follow your
 [time format](configuration.md#time-format).
 
 Short answers come on a card the face holds up (click it to close it); long ones open on the
-[Info Sheet](pet-mode.md#talking-to-it) beside it.
+[Info Sheet](pet-mode.md#talking-to-it) beside it. What the card already
+says, such as the time, is said out loud but not written again under it.
 
 **The tray menu** brings the face back, opens the chat, switches
 do-not-disturb, the microphone, a
