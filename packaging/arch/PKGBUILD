@@ -9,8 +9,8 @@ pkgname=alwaysbot
 # The version as Cargo.toml has it, and as pacman wants it: pacman does not
 # allow a hyphen, and "0.4.0beta.3" sorts before "0.4.0" in vercmp, as a
 # beta should.
-_version=0.4.0-rc.3
-pkgver=0.4.0rc.3
+_version=0.4.0-rc.4
+pkgver=0.4.0rc.4
 pkgrel=1
 pkgdesc='A local, always-on desktop AI buddy'
 arch=('x86_64')
@@ -35,6 +35,7 @@ depends=(
 makedepends=('cargo' 'clang' 'cmake' 'git')
 optdepends=(
   'gtk-layer-shell: pet mode on Wayland'
+  'noto-fonts-emoji: the symbols on some buttons'
   'ollama: answers from a local model'
   'pipewire: hearing and speaking through PipeWire, call detection'
   'wireplumber: volume and call detection'

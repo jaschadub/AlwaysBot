@@ -636,8 +636,14 @@ pub fn pin_own_window(kind: Pinning, title: &str, on: bool) -> Result<(), String
             let Some(requests) = hyprland_pin_requests(&clients, own_pid, title, on) else {
                 return Err("Hyprland does not list the Info Sheet yet.".to_string());
             };
-            for request in requests {
-                let answer = hyprland.ask(&request).map_err(|e| e.to_string())?;
+            for [classic, lua] in requests {
+                let answer = hyprland.ask(&classic).map_err(|e| e.to_string())?;
+                if answer.trim() == "ok" {
+                    continue;
+                }
+                // With a Lua configuration (the only kind from 0.57 on),
+                // Hyprland reads what follows `dispatch` as Lua.
+                let answer = hyprland.ask(&lua).map_err(|e| e.to_string())?;
                 if answer.trim() != "ok" {
                     return Err(format!("Hyprland said: {}", answer.trim()));
                 }
@@ -661,13 +667,14 @@ pub fn pin_own_window(kind: Pinning, title: &str, on: bool) -> Result<(), String
 
 /// What to ask Hyprland so our window with this title ends up pinned or
 /// not: nothing when it already is, `None` when it is not listed. Its
-/// `pin` toggles and works only on floating windows.
+/// `pin` toggles and works only on floating windows. Each request comes in
+/// the classic form and in the Lua one.
 fn hyprland_pin_requests(
     clients: &Value,
     own_pid: i64,
     title: &str,
     on: bool,
-) -> Option<Vec<String>> {
+) -> Option<Vec<[String; 2]>> {
     let client = clients.as_array()?.iter().find(|client| {
         client["pid"].as_i64() == Some(own_pid) && client["title"].as_str() == Some(title)
     })?;
@@ -681,9 +688,20 @@ fn hyprland_pin_requests(
         return Some(requests);
     }
     if on && !client["floating"].as_bool().unwrap_or(false) {
-        requests.push(format!("dispatch setfloating address:{address}"));
+        requests.push([
+            format!("dispatch setfloating address:{address}"),
+            format!(
+                r#"dispatch hl.dsp.window.float({{ action = "on", window = "address:{address}" }})"#
+            ),
+        ]);
     }
-    requests.push(format!("dispatch pin address:{address}"));
+    let action = if on { "on" } else { "off" };
+    requests.push([
+        format!("dispatch pin address:{address}"),
+        format!(
+            r#"dispatch hl.dsp.window.pin({{ action = "{action}", window = "address:{address}" }})"#
+        ),
+    ]);
     Some(requests)
 }
 
@@ -1328,7 +1346,11 @@ mod tests {
         .unwrap();
         assert_eq!(
             hyprland_pin_requests(&clients, 7, "Info Sheet", true),
-            Some(vec!["dispatch pin address:0x5a1".to_string()])
+            Some(vec![[
+                "dispatch pin address:0x5a1".to_string(),
+                r#"dispatch hl.dsp.window.pin({ action = "on", window = "address:0x5a1" })"#
+                    .to_string()
+            ]])
         );
         // Already unpinned: nothing to toggle.
         assert_eq!(
@@ -1344,8 +1366,16 @@ mod tests {
         assert_eq!(
             hyprland_pin_requests(&tiled, 7, "Info Sheet", true),
             Some(vec![
-                "dispatch setfloating address:0xab".to_string(),
-                "dispatch pin address:0xab".to_string()
+                [
+                    "dispatch setfloating address:0xab".to_string(),
+                    r#"dispatch hl.dsp.window.float({ action = "on", window = "address:0xab" })"#
+                        .to_string()
+                ],
+                [
+                    "dispatch pin address:0xab".to_string(),
+                    r#"dispatch hl.dsp.window.pin({ action = "on", window = "address:0xab" })"#
+                        .to_string()
+                ]
             ])
         );
         let odd: Value = serde_json::from_str(

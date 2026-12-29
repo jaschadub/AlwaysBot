@@ -15,11 +15,14 @@
 # WHAT THIS SCRIPT DOES
 #
 #   1. Works out your system: Linux on 64-bit x86, or (experimental) a Mac
-#      with Apple silicon. Nothing else has a ready-built package yet.
+#      with Apple silicon. Windows has an installer of its own, on the
+#      releases page.
 #   2. Asks GitHub which release is the newest, betas included, and picks
 #      the right file from it: the .deb on Debian/Ubuntu, the .rpm on
 #      Fedora/openSUSE, the Arch Linux package on Arch and its relatives,
-#      the AppImage anywhere else, the .dmg on a Mac.
+#      the AppImage anywhere else (also where the system itself is
+#      read-only, such as Fedora Silverblue, Bazzite and SteamOS), the
+#      .dmg on a Mac.
 #   3. Downloads that file and the release's SHA256SUMS into a temporary
 #      folder, and checks it:
 #        - the file's SHA-256 must match the line in SHA256SUMS, always;
@@ -312,7 +315,11 @@ case "$OS" in
         # uses. apt means a .deb; dnf or zypper mean an .rpm; pacman means
         # the Arch Linux package. Anything else gets the AppImage, which
         # runs without installing.
-        if have apt-get && have dpkg; then
+        # Some systems are read-only and take no packages this way: Fedora
+        # Silverblue, Kinoite and Bazzite (ostree), and SteamOS.
+        if [ -e /run/ostree-booted ] || grep -qs '^ID=steamos' /etc/os-release; then
+            PKG=none
+        elif have apt-get && have dpkg; then
             PKG=apt
         elif have dnf; then
             PKG=dnf
@@ -344,6 +351,11 @@ case "$OS" in
         else
             ok "Linux ${ARCH}, installing the ${FORMAT}"
         fi
+        # The packages' speech recognition is built for AVX2.
+        if [ -r /proc/cpuinfo ] && ! grep -qw avx2 /proc/cpuinfo; then
+            warn "This processor has no AVX2, which the packages' speech recognition needs."
+            warn "Text chat works; for voice, build from source: https://docs.alwaysbot.org/install/#from-source"
+        fi
         ;;
     Darwin)
         [ "$ARCH" = arm64 ] ||
@@ -355,8 +367,11 @@ case "$OS" in
         warn "The Mac build is EXPERIMENTAL: unsigned by Apple, with rough edges."
         warn "See https://docs.alwaysbot.org/macos/ for what works so far."
         ;;
+    MINGW* | MSYS* | CYGWIN*)
+        die "this script is for Linux and Macs. On Windows, download the installer (the file ending in _x64-setup.exe) from https://github.com/${REPO}/releases/latest"
+        ;;
     *)
-        die "AlwaysBot has packages for Linux and (experimentally) macOS, and this is ${OS}."
+        die "AlwaysBot has packages for Linux, Windows 11 and (experimentally) macOS, and this is ${OS}."
         ;;
 esac
 
@@ -633,8 +648,13 @@ add_source() {
         arch)
             fingerprint="$(gpg --show-keys --with-colons "$key" 2>/dev/null | awk -F: '$1 == "fpr" { print $10; exit }')"
             [ -n "$fingerprint" ] || { warn "could not read the key; no source was added."; return 0; }
-            as_root "add the key packages are signed with" pacman-key --add "$key"
-            as_root "trust that key" pacman-key --lsign-key "$fingerprint"
+            # A system whose pacman keyring was never set up cannot trust a
+            # key. AlwaysBot is installed by now, so go on without it.
+            if ! { as_root "add the key packages are signed with" pacman-key --add "$key" &&
+                as_root "trust that key" pacman-key --lsign-key "$fingerprint"; }; then
+                warn "pacman could not trust the key; no source was added. Run sudo pacman-key --init, then this script again."
+                return 0
+            fi
             # $1 is expanded by the inner shell, not here.
             # shellcheck disable=SC2016
             as_root "add the package source to /etc/pacman.conf" sh -c \
@@ -891,6 +911,11 @@ else
     info "The AppImage has no command line program, so doctor was skipped."
 fi
 
-printf '\n%sDone.%s Open AlwaysBot from your app launcher, or run alwaysbot-desktop.\n' "$BOLD" "$RESET"
-[ "$OS" = Darwin ] && printf 'On a Mac, open AlwaysBot from Applications.\n'
+case "$FORMAT" in
+    dmg) start="Open AlwaysBot from Applications." ;;
+    appimage) start="Start AlwaysBot with ${BIN_DIR}/AlwaysBot.AppImage" ;;
+    *) start="Open AlwaysBot from your app launcher, or run alwaysbot-desktop." ;;
+esac
+printf '\n%sDone.%s %s\n' "$BOLD" "$RESET" "$start"
+printf 'Its welcome window helps you pick who answers: a model on this computer, an API key or a coding agent.\n'
 printf 'Guide: https://docs.alwaysbot.org/install/\n'

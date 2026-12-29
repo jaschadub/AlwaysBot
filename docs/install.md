@@ -10,7 +10,9 @@ or build it from source.
 `install.sh` does the steps on this page for you. It finds the newest
 release (betas included), picks the right file (the .deb on Debian and
 Ubuntu, the .rpm on Fedora and openSUSE, the Arch Linux package on Arch
-and its relatives, the AppImage on other distributions, the experimental .dmg on an Apple silicon Mac), checks it
+and its relatives, the AppImage on other distributions and on read-only
+systems such as Fedora Silverblue, Bazzite and SteamOS, the experimental
+.dmg on an Apple silicon Mac), checks it
 against the release's `SHA256SUMS` and, when
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) is
 installed, the signature on `SHA256SUMS` (see
@@ -58,7 +60,7 @@ one-line form (`curl -fsSL https://alwaysbot.org/install.sh | bash -s -- --dry-r
 | `--with-voice` | Installs the speech recognition model and Piper with its voice, without asking. |
 | `--with-layer-shell` | Installs gtk-layer-shell without asking. |
 | `--no-ollama`, `--no-voice`, `--no-layer-shell` | Leaves that part out of the walk-through. |
-| `--release TAG` | Installs that release (such as `v0.4.0-rc.3`) instead of the newest. |
+| `--release TAG` | Installs that release (such as `v0.4.0-rc.4`) instead of the newest. |
 | `--format FORMAT` | `deb`, `rpm`, `arch`, `appimage` or `tarball` instead of the automatic pick (Linux). |
 | `--require-signature` | Stops when cosign is not installed, instead of going on the checksum alone. |
 
@@ -89,14 +91,14 @@ ready-built packages for 64-bit x86 Linux, so you do not need Rust:
 |---|---|
 | `AlwaysBot_<version>_amd64.deb` | Debian, Ubuntu and their relatives. The desktop face and the `alwaysbot` command line program. |
 | `AlwaysBot-<version>-1.x86_64.rpm` | Fedora, openSUSE and their relatives. The same two programs. |
-| `alwaysbot-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its relatives (EndeavourOS, Manjaro). The same two programs, built on Arch. The version has no hyphen here (`0.4.0rc.3`). See [Arch Linux](#arch-linux). |
+| `alwaysbot-<version>-1-x86_64.pkg.tar.zst` | Arch Linux and its relatives (EndeavourOS, Manjaro). The same two programs, built on Arch. The version has no hyphen here (`0.4.0rc.4`). See [Arch Linux](#arch-linux). |
 | `AlwaysBot_<version>_amd64.AppImage` | Any distribution, without installing: the desktop face only, without the `alwaysbot` command line program (take the `.tar.gz` for that). Make it executable first (`chmod +x`). If it does not start on Ubuntu 22.04 or newer, install FUSE 2: `sudo apt install libfuse2t64` (`libfuse2` on 22.04). |
 | `alwaysbot-<version>-linux-x86_64.tar.gz` | Both programs as plain files, for your own `PATH`. Needs the libraries listed under [Building the desktop face](#building-the-desktop-face) (the runtime ones, without `-dev`). Run `alwaysbot launcher on` once to put AlwaysBot in the app menu. |
 
 On Ubuntu:
 
 ```sh
-sudo apt install ./AlwaysBot_0.4.0-rc.3_amd64.deb
+sudo apt install ./AlwaysBot_0.4.0-rc.4_amd64.deb
 ```
 
 Then open AlwaysBot from your app launcher; see [First start](#first-start).
@@ -262,9 +264,9 @@ key, and recorded in the public Sigstore transparency log. To check a file
 before installing it, with the version you downloaded:
 
 ```sh
-cosign verify-blob AlwaysBot_0.4.0-rc.3_amd64.deb \
-  --bundle AlwaysBot_0.4.0-rc.3_amd64.deb.sigstore.json \
-  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.4.0-rc.3" \
+cosign verify-blob AlwaysBot_0.4.0-rc.4_amd64.deb \
+  --bundle AlwaysBot_0.4.0-rc.4_amd64.deb.sigstore.json \
+  --certificate-identity "https://github.com/jaschadub/AlwaysBot/.github/workflows/release.yml@refs/tags/v0.4.0-rc.4" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 

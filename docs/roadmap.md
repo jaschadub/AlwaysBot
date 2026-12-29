@@ -16,16 +16,34 @@ Hyprland:
 3. Say "Remind me to test it Friday", close the face, and get the reminder
    on Friday.
 
-Every step of it comes with 0.4.0-rc.3. What is left is trying it end
+Every step of it comes with 0.4.0-rc.4. What is left is trying it end
 to end on more real desktops, and the rest of the list below.
 
-## Coming after 0.4.0-rc.3
+## New in 0.4.0-rc.4
 
+These come with 0.4.0-rc.4, on top of 0.4.0-rc.3 below.
+
+- **The canvas.** A window where answers stay as sheets you can tick off,
+  sort, move and come back to, with live weather, charts, music, logs,
+  timers and what your coding agents are doing, on boards such as work and
+  personal. You can also describe an item of your own and shape it. It is
+  off until you open it ([The canvas](canvas.md)).
 - **Skills.** Give the bot skills in the `SKILL.md` format, for local models
-  through Symbiont and for Claude Code ([Skills](skills.md)).
+  through Symbiont and for Claude Code. Linux only for now
+  ([Skills](skills.md)).
 - **Long jobs that report back**, also those Claude Code starts
   ([Long jobs](skills.md#long-jobs)).
 - **Pictures in the chat** ([The face](desktop.md#pictures-in-the-chat)).
+- **Hyprland 0.57.** Start at login and pinned sheets work with
+  `hyprland.lua`, and the guide has the Lua window rules and key binds
+  ([Wayland and Hyprland](wayland.md)).
+- **An easier first install.** The install script takes the AppImage on
+  read-only systems such as Bazzite, and `alwaysbot doctor` no longer calls
+  a new install a problem.
+- A phone call next to the computer no longer keeps the bot answering, and
+  an open chat hides with the pet under a full-screen window.
+- The weather uses the state or country of a place, and date and time cards
+  show the right day and time.
 
 ## New in 0.4.0-rc.3
 

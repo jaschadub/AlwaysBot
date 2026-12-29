@@ -3,8 +3,10 @@
 //! `~/.config`) that desktops following the XDG autostart specification
 //! (GNOME, KDE Plasma, Xfce, Cinnamon, MATE, LXQt and others) start at
 //! login. Hyprland and Sway do not read these entries; in their sessions
-//! AlwaysBot adds a marked `exec-once = …` (Hyprland) or `exec …` (Sway)
-//! line to the compositor's own configuration file instead ([`Compositor`]).
+//! AlwaysBot adds a marked start line to the compositor's own configuration
+//! file instead ([`Compositor`]): `hl.on("hyprland.start", …)` in Hyprland's
+//! `hyprland.lua`, `exec-once = …` in the older `hyprland.conf`, `exec …`
+//! for Sway.
 //!
 //! On a Mac the entry is a LaunchAgent instead
 //! (`~/Library/LaunchAgents/org.alwaysbot.desktop.plist`), which launchd
@@ -276,7 +278,9 @@ pub fn disable(folder: &Path) -> io::Result<bool> {
 /// does not read XDG autostart entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compositor {
-    /// `exec-once = …` in `hypr/hyprland.conf`.
+    /// `hl.on("hyprland.start", …)` in `hypr/hyprland.lua`, or, up to
+    /// Hyprland 0.56 and without that file, `exec-once = …` in
+    /// `hypr/hyprland.conf`.
     Hyprland,
     /// `exec …` in `sway/config`.
     Sway,
@@ -311,11 +315,16 @@ impl Compositor {
         }
     }
 
-    /// The command that starts a program once, when the session starts.
-    fn verb(self) -> &'static str {
+    /// The line that starts `command` (as a shell reads it) once, when the
+    /// session starts, in the language of the configuration file.
+    fn start_line(self, lua: bool, command: &str) -> String {
         match self {
-            Compositor::Hyprland => "exec-once = ",
-            Compositor::Sway => "exec ",
+            Compositor::Hyprland if lua => {
+                let command = command.replace('\\', r"\\").replace('"', r#"\""#);
+                format!(r#"hl.on("hyprland.start", function() hl.exec_cmd("{command}") end)"#)
+            }
+            Compositor::Hyprland => format!("exec-once = {command}"),
+            Compositor::Sway => format!("exec {command}"),
         }
     }
 
@@ -332,20 +341,44 @@ impl Compositor {
         })
     }
 
-    /// Its configuration file for this user, from the environment.
+    /// Its configuration file for this user, from the environment. Hyprland
+    /// reads `hyprland.lua` rather than `hyprland.conf` when both are there,
+    /// and from 0.57 on only `hyprland.lua`.
     pub fn config(self) -> Option<PathBuf> {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .filter(|home| home.is_absolute());
         let config_home = std::env::var("XDG_CONFIG_HOME").ok();
         self.config_from(config_home.as_deref(), home.as_deref())
+            .map(|path| self.in_use(path))
     }
+
+    /// The file Hyprland reads, given where its `hyprland.conf` would be.
+    fn in_use(self, conf: PathBuf) -> PathBuf {
+        let lua = conf.with_extension("lua");
+        if self == Compositor::Hyprland && (lua.exists() || !conf.exists()) {
+            return lua;
+        }
+        conf
+    }
+}
+
+/// Whether the configuration file at `path` is written in Lua.
+fn is_lua(path: &Path) -> bool {
+    path.extension().is_some_and(|kind| kind == "lua")
 }
 
 /// The comment line above the line AlwaysBot adds to a compositor's
 /// configuration; only a line under it is ever changed or removed.
 const COMPOSITOR_MARK: &str =
     "# AlwaysBot: start at login (added by AlwaysBot; its Start at login switch removes it)";
+/// The same as a Lua comment.
+const LUA_MARK: &str =
+    "-- AlwaysBot: start at login (added by AlwaysBot; its Start at login switch removes it)";
+
+fn is_mark(line: &str) -> bool {
+    [COMPOSITOR_MARK, LUA_MARK].contains(&line.trim())
+}
 
 /// `program` as one word for the shell the compositor runs the line with.
 fn shell_word(program: &Path) -> Result<String, String> {
@@ -364,7 +397,7 @@ fn shell_word(program: &Path) -> Result<String, String> {
 
 /// Whether the configuration `text` has AlwaysBot's start line.
 pub fn compositor_line_in(text: &str) -> bool {
-    text.lines().any(|line| line.trim() == COMPOSITOR_MARK)
+    text.lines().any(is_mark)
 }
 
 /// `text` with AlwaysBot's start line for `program` added at the end (or
@@ -372,16 +405,27 @@ pub fn compositor_line_in(text: &str) -> bool {
 pub fn with_compositor_line(
     text: &str,
     compositor: Compositor,
+    lua: bool,
     program: &Path,
 ) -> Result<String, String> {
     let mut text = without_compositor_line(text);
+    let line = compositor.start_line(lua, &shell_word(program)?);
+    // Nothing may follow a closing `return` in a Lua file.
+    let last = text
+        .lines()
+        .map(str::trim)
+        .rfind(|line| !line.is_empty() && !line.starts_with("--"));
+    if lua && last.is_some_and(|last| last.starts_with("return")) {
+        return Err(format!(
+            "the configuration ends with `return`, so nothing can be added after it; put this line above it by hand: {line}"
+        ));
+    }
     if !text.is_empty() && !text.ends_with('\n') {
         text.push('\n');
     }
     text.push_str(&format!(
-        "\n{COMPOSITOR_MARK}\n{}{}\n",
-        compositor.verb(),
-        shell_word(program)?
+        "\n{}\n{line}\n",
+        if lua { LUA_MARK } else { COMPOSITOR_MARK }
     ));
     Ok(text)
 }
@@ -394,7 +438,7 @@ pub fn without_compositor_line(text: &str) -> String {
     let mut skip_exec = false;
     for line in lines {
         let trimmed = line.trim();
-        if trimmed == COMPOSITOR_MARK {
+        if is_mark(trimmed) {
             if kept.last().is_some_and(|last| last.trim().is_empty()) {
                 kept.pop();
             }
@@ -403,7 +447,7 @@ pub fn without_compositor_line(text: &str) -> String {
         }
         if skip_exec {
             skip_exec = false;
-            if trimmed.starts_with("exec") {
+            if trimmed.starts_with("exec") || trimmed.starts_with("hl.on(\"hyprland.start\"") {
                 continue;
             }
         }
@@ -432,10 +476,10 @@ pub fn set_compositor_line(
         Ok(real) => real,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
             return Err(io::Error::other(format!(
-                "{} has no configuration file at {}; add `{}{DESKTOP_PROGRAM}` to yours by hand",
+                "{} has no configuration file at {}; add `{}` to yours by hand",
                 compositor.name(),
                 path.display(),
-                compositor.verb()
+                compositor.start_line(is_lua(path), DESKTOP_PROGRAM)
             )))
         }
         Err(e) => return Err(e),
@@ -447,7 +491,7 @@ pub fn set_compositor_line(
     }
     let program = resolved(program);
     let new = if wanted {
-        with_compositor_line(&text, compositor, &program).map_err(io::Error::other)?
+        with_compositor_line(&text, compositor, is_lua(path), &program).map_err(io::Error::other)?
     } else {
         without_compositor_line(&text)
     };
@@ -516,13 +560,13 @@ mod tests {
     fn the_compositor_line_is_added_and_removed_cleanly() {
         let before = "monitor=,preferred,auto,1\nexec-once = waybar";
         let program = Path::new("/usr/bin/alwaysbot-desktop");
-        let with = with_compositor_line(before, Compositor::Hyprland, program).unwrap();
+        let with = with_compositor_line(before, Compositor::Hyprland, false, program).unwrap();
         assert!(compositor_line_in(&with));
         assert!(with.ends_with(&format!(
             "exec-once = waybar\n\n{COMPOSITOR_MARK}\nexec-once = /usr/bin/alwaysbot-desktop\n"
         )));
         // Adding again replaces, never doubles.
-        let again = with_compositor_line(&with, Compositor::Hyprland, program).unwrap();
+        let again = with_compositor_line(&with, Compositor::Hyprland, false, program).unwrap();
         assert_eq!(again, with);
         let without = without_compositor_line(&with);
         assert_eq!(without, format!("{before}\n"));
@@ -533,6 +577,43 @@ mod tests {
         // A line the user put under the mark that starts nothing stays.
         let odd = format!("{COMPOSITOR_MARK}\nbindsym x y\n");
         assert_eq!(without_compositor_line(&odd), "bindsym x y\n");
+    }
+
+    #[test]
+    fn hyprlands_lua_file_gets_a_lua_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let conf = dir.path().join("hyprland.conf");
+        let lua = dir.path().join("hyprland.lua");
+        let program = Path::new("/usr/bin/alwaysbot-desktop");
+        let in_use = || Compositor::Hyprland.in_use(conf.clone());
+        // Neither file: the one new versions read. Then only the old one,
+        // then both, where Hyprland takes the Lua one.
+        assert_eq!(in_use(), lua);
+        fs::write(&conf, "input {\n}\n").unwrap();
+        assert_eq!(in_use(), conf);
+        fs::write(&lua, "hl.config({})\n").unwrap();
+        assert_eq!(in_use(), lua);
+        let sway = dir.path().join("config");
+        assert_eq!(Compositor::Sway.in_use(sway.clone()), sway);
+
+        assert!(set_compositor_line(&lua, Compositor::Hyprland, true, program).unwrap());
+        assert!(compositor_status(&lua));
+        assert_eq!(
+            fs::read_to_string(&lua).unwrap(),
+            format!(
+                "hl.config({{}})\n\n{LUA_MARK}\nhl.on(\"hyprland.start\", function() \
+                 hl.exec_cmd(\"/usr/bin/alwaysbot-desktop\") end)\n"
+            )
+        );
+        assert!(set_compositor_line(&lua, Compositor::Hyprland, false, program).unwrap());
+        assert_eq!(fs::read_to_string(&lua).unwrap(), "hl.config({})\n");
+
+        // The shell's quotes survive inside a Lua string.
+        let odd = with_compositor_line("", Compositor::Hyprland, true, Path::new(r#"/a"b/it's"#));
+        assert!(odd.unwrap().contains(r#"hl.exec_cmd("'/a\"b/it'\\''s'")"#));
+        // A line after `return` would break the whole file.
+        let module = "local a = {}\nreturn a\n-- end\n";
+        assert!(with_compositor_line(module, Compositor::Hyprland, true, program).is_err());
     }
 
     #[test]

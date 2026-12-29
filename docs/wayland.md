@@ -7,7 +7,18 @@ instead of failing quietly, and here is what to do about each.
 **Staying on top.** The window asks to float (it has a fixed size, which
 tiling desktops take as the cue), but whether it stays above other windows,
 on every workspace, without blur or a border, is for the desktop to decide.
-On Hyprland 0.53 or newer, with your bot's name in place of Buddy:
+On Hyprland with a `hyprland.lua` (the only kind it reads from 0.57 on),
+with your bot's name in place of Buddy:
+
+```lua
+hl.window_rule({
+    name = "alwaysbot",
+    match = { class = "^(alwaysbot-desktop)$", title = "^(Buddy)$" },
+    float = true, pin = true, no_blur = true, no_shadow = true, border_size = 0,
+})
+```
+
+With a `hyprland.conf`, on Hyprland 0.53 to 0.56:
 
 ```ini
 windowrule = float on, pin on, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Buddy)$
@@ -35,7 +46,17 @@ the corner for the usual size). The width you drag to is kept for every
 sheet, and the height becomes the most a sheet takes. The app always sets
 the window's size itself, which most tiling desktops (Hyprland among them)
 take as a sign to float it rather than tile it. If yours tiles it anyway,
-or to drop its border and shadow, on Hyprland 0.53 or newer:
+or to drop its border and shadow, on Hyprland:
+
+```lua
+hl.window_rule({
+    name = "alwaysbot-sheet",
+    match = { class = "^(alwaysbot-desktop)$", title = "^(Info Sheet)$" },
+    float = true, no_blur = true, no_shadow = true, border_size = 0,
+})
+```
+
+With a `hyprland.conf`, on 0.53 to 0.56:
 
 ```ini
 windowrule = float on, no_blur on, no_shadow on, border_size 0, match:class ^(alwaysbot-desktop)$, match:title ^(Info Sheet)$
@@ -64,6 +85,14 @@ install `wl-clipboard` if copying fails.
 `voice.hotkey` and `voice.selection_hotkey` are not active there. Bind a key in the desktop instead. On
 Hyprland:
 
+```lua
+hl.bind("CTRL + ALT + space", hl.dsp.exec_cmd("alwaysbot-desktop --talk"))
+hl.bind("CTRL + ALT + S", hl.dsp.exec_cmd("alwaysbot-desktop --ask-screen"))  -- ask about a part of the screen
+hl.bind("CTRL + ALT + A", hl.dsp.exec_cmd("alwaysbot-desktop --ask-selection"))
+```
+
+or, in a `hyprland.conf` (up to 0.56):
+
 ```ini
 bind = CTRL ALT, space, exec, alwaysbot-desktop --talk
 bind = CTRL ALT, S, exec, alwaysbot-desktop --ask-screen   # ask about a part of the screen
@@ -78,7 +107,7 @@ selected text to the bot and needs `wl-paste`
 
 **Starting at login.** Hyprland and Sway don't read XDG autostart entries,
 so there `alwaysbot autostart on` and the settings switch add a marked
-`exec-once` (Sway: `exec`) line to your configuration instead; see
+start line to your configuration instead; see
 [Start at login](desktop.md#start-at-login).
 
 **Messages at startup.** `Gtk-WARNING: gtk_window_set_titlebar() called on a
