@@ -522,7 +522,7 @@
 
   // Events, newest first, under their days. How bad one is shows as a word
   // and a mark, not by color alone; a long one opens when it is pressed.
-  function log() {
+  function log(id, tools) {
     const node = el("div", "log");
     const bar = el("div", "sift");
     const trouble = el("button");
@@ -544,6 +544,29 @@
     const bad = (event) => event.level === "error" || event.level === "warning";
     const keyOf = (event) => JSON.stringify([event.day, event.time, event.source, event.text]);
 
+    // An event as one line of text. "Today" says nothing once it is copied.
+    function asText({ day, time, source, level, text }) {
+      const back = { Today: 0, Yesterday: 1 }[day];
+      let date = day;
+      if (back !== undefined) {
+        const then = new Date();
+        then.setDate(then.getDate() - back);
+        date = then.toLocaleDateString("en-US", { month: "long", day: "numeric" });
+      }
+      const how = level === "error" ? "Error" : level === "warning" ? "Warning" : "";
+      const head = [date, time, source, how].filter(Boolean).join(" ");
+      return head ? `${head}: ${text}` : text;
+    }
+    // What can be done with one event, as buttons under an open one and in
+    // the menu of a right-click.
+    function deeds(event, selected = "") {
+      const all = [
+        [selected ? "Copy selection" : "Copy", () => tools.copyEvent(selected || asText(event))],
+      ];
+      if (tools.mayAskEvent()) all.push(["Ask about this", () => tools.askEvent(asText(event))]);
+      return all;
+    }
+
     function draw() {
       const words = find.value.trim().toLowerCase();
       const troubles = events.filter(bad).length;
@@ -555,7 +578,8 @@
           (!only || bad(event)) &&
           (!words || `${event.source} ${event.text}`.toLowerCase().includes(words)),
       );
-      const at = list.contains(document.activeElement) ? document.activeElement.dataset.key : null;
+      const active = list.contains(document.activeElement) ? document.activeElement : null;
+      const at = active && [active.dataset.key, active.dataset.deed];
       const out = [];
       let day = null;
       let lines = null;
@@ -579,6 +603,33 @@
           if (open) opened.add(key);
           else opened.delete(key);
           line.setAttribute("aria-expanded", open);
+          acts.hidden = !open;
+        });
+        const acts = el("div", "acts");
+        acts.hidden = !opened.has(key);
+        for (const [name, deed] of deeds(event)) {
+          const button = el("button", "", name);
+          button.type = "button";
+          button.dataset.key = key;
+          button.dataset.deed = name;
+          button.addEventListener("click", () => deed());
+          acts.append(button);
+        }
+        item.addEventListener("contextmenu", (press) => {
+          press.preventDefault();
+          const picked = window.getSelection();
+          const inside = picked && !picked.isCollapsed && item.contains(picked.anchorNode);
+          tools.menu(press, line, deeds(event, inside ? String(picked) : ""));
+        });
+        line.addEventListener("keydown", (press) => {
+          const copies = (press.ctrlKey || press.metaKey) && press.key.toLowerCase() === "c";
+          if (copies && !press.shiftKey && !String(window.getSelection())) {
+            press.preventDefault();
+            tools.copyEvent(asText(event));
+          } else if (press.key === "ContextMenu" || (press.shiftKey && press.key === "F10")) {
+            press.preventDefault();
+            tools.menu(null, line, deeds(event));
+          }
         });
         const top = el("span", "top");
         if (event.time) top.append(el("time", "", event.time));
@@ -586,11 +637,14 @@
         if (bad(event)) top.append(el("strong", "", event.level === "error" ? "Error" : "Warning"));
         if (event.times > 1) top.append(el("span", "times", `×${event.times}`));
         line.append(top, el("span", "what", event.text));
-        item.append(line);
+        item.append(line, acts);
         lines.append(item);
       }
       list.replaceChildren(...out);
-      if (at) [...list.querySelectorAll("button")].find((line) => line.dataset.key === at)?.focus();
+      if (at) {
+        const same = (one) => one.dataset.key === at[0] && one.dataset.deed === at[1];
+        [...list.querySelectorAll("button")].find(same)?.focus();
+      }
       none.hidden = shown.length > 0;
       none.textContent = only && !words ? "No problems." : "Nothing matches.";
     }

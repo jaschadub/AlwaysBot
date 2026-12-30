@@ -568,6 +568,10 @@ impl State {
                 || item_waits
                 || live.is_some() && brought.is_none_or(|b| !there && b.trouble.is_none()),
             look: Dressed::new(board.looks.shown(Some(&sheet.id))),
+            can_ask_event: !sheet.busy
+                && self.item_may_go(sheet)
+                && topics.iter().all(|topic| topic.may_be_asked_about())
+                && live.is_none_or(|(feed, _)| matches!(feed, Feed::Log { .. })),
             can_ask: !sheet.busy
                 && self.item_may_go(sheet)
                 && topics.iter().all(|topic| topic.may_be_asked_about())
@@ -630,6 +634,9 @@ struct SheetView {
     look: Dressed,
     /// Whether "Ask about this" is offered.
     can_ask: bool,
+    /// Whether one event of the log on it can be asked about. A log as a
+    /// whole stays on this computer.
+    can_ask_event: bool,
     /// Whom a live sheet is from, and when it was fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<String>,
@@ -1727,6 +1734,23 @@ pub struct Fill {
 struct About {
     id: String,
     title: String,
+    /// One event of a log, which goes along instead of the whole sheet.
+    event: Option<String>,
+    /// Where it goes once it is sent, when that is not this computer.
+    to: Option<String>,
+}
+
+/// The longest event that can be asked about.
+const MAX_EVENT: usize = 8_000;
+
+/// "claude-code (cloud)", unless the brain runs here.
+fn goes_to() -> Option<String> {
+    let paths = Paths::discover().ok()?;
+    let config = Config::load(&paths.config()).ok()?;
+    let config = config.with_live_changes(&paths.config());
+    let reach = config.brain.reach(config.brain.kind);
+    (reach != Reach::ThisComputer)
+        .then(|| format!("{} ({})", config.brain.kind.as_str(), reach.label()))
 }
 
 /// "Tell me when bitcoin drops below 80,000".
@@ -1824,35 +1848,64 @@ pub fn canvas_say(app: AppHandle, text: String, busy: bool) -> Result<Said, Stri
 }
 
 /// The sheet `id`, when it may go to a brain.
-fn askable(app: &AppHandle, id: &str) -> Result<Sheet, String> {
+fn askable(app: &AppHandle, id: &str, event: bool) -> Result<Sheet, String> {
     let state = state(app).ok_or("The canvas is not ready.")?;
     let sheet = state.shelf.board().sheet(id).ok_or("That sheet is gone.")?;
-    if !state.sheet(sheet).can_ask {
+    let seen = state.sheet(sheet);
+    if !(if event {
+        seen.can_ask_event
+    } else {
+        seen.can_ask
+    }) {
         return Err("This sheet stays on this computer.".to_string());
     }
     Ok(sheet.clone())
 }
 
-/// Opens the chat for a question about the sheet `id`, with `text` typed in.
+/// Opens the chat for a question about the sheet `id`, or about one `event`
+/// of the log on it, with `text` typed in. Nothing is sent.
 #[tauri::command]
-pub fn canvas_to_chat(app: AppHandle, id: String, text: String) -> Result<(), String> {
-    let title = askable(&app, &id)?.title;
+pub fn canvas_to_chat(
+    app: AppHandle,
+    id: String,
+    text: String,
+    event: Option<String>,
+) -> Result<(), String> {
+    let title = askable(&app, &id, event.is_some())?.title;
+    let event = event.map(|event| event.trim().chars().take(MAX_EVENT).collect::<String>());
     let fill = Fill {
         text,
-        about: Some(About { id, title }),
+        about: Some(About {
+            id,
+            title,
+            to: event.is_some().then(goes_to).flatten(),
+            event,
+        }),
     };
     crate::fill_chat(&app, Some(fill));
     Ok(())
 }
 
-/// A message from the chat about the sheet `id`, which goes along with it.
+/// A message from the chat about the sheet `id`, which goes along with it,
+/// or about the one `event` that the chat showed above the message.
 #[tauri::command]
-pub fn canvas_ask(app: AppHandle, id: String, text: String) -> Result<(), String> {
-    let sheet = askable(&app, &id)?;
-    let kind = Kind::File {
-        name: sheet.title.clone(),
-    };
-    let item = Handed::new(kind, &sheet.markdown()).map_err(|e| e.to_string())?;
+pub fn canvas_ask(
+    app: AppHandle,
+    id: String,
+    text: String,
+    event: Option<String>,
+) -> Result<(), String> {
+    let sheet = askable(&app, &id, event.is_some())?;
+    let item = match event {
+        Some(event) => Handed::new(Kind::Event { log: sheet.title }, &event),
+        None => {
+            let kind = Kind::File {
+                name: sheet.title.clone(),
+            };
+            Handed::new(kind, &sheet.markdown())
+        }
+    }
+    .map_err(|e| e.to_string())?;
     app.state::<crate::Link>()
         .tell(Command::AskAbout(item, text));
     Ok(())

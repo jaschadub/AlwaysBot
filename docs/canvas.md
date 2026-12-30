@@ -168,6 +168,12 @@ colored edge and say so in words. **Problems** shows only those, the box
 above finds words, and a click on a long event opens it. The same line many
 times in a row is one event with a count.
 
+Right-click an event for **Copy** and **Ask about this**; both also stand under
+an event you click open. On the keyboard, **Tab** goes from event to event,
+**Ctrl+C** copies the one in focus and **Shift+F10** opens the menu. "Ask about
+this" opens the bot's chat with that one event above the message box, and says
+where it goes. Nothing is sent until you write your question and send it.
+
 "This computer's log" reads the system journal (Linux with systemd). "Show
 ~/build.log" reads the end of any log file you can read. "What you did" shows
 the bot's own [activity log](activity.md) the same way, and `alwaysbot canvas
@@ -306,7 +312,8 @@ examples in `crates/alwaysbot-core/src/canvas/fixtures/`.
   brain.** Those sheets are read on this computer, have no "Ask about this",
   and what they show is not saved in the file.
 - **Logs, your agents and what your tools answer stay on this computer too**, by the same
-  rules. Of any live sheet, only what to fetch is saved, never the contents.
+  rules. The one exception is a single log event you pick yourself with "Ask
+  about this" and then send; the rest of the log stays here. Of any live sheet, only what to fetch is saved, never the contents.
 - A weather sheet sends the place to Open-Meteo, an issues sheet sends the
   repository's name to GitHub, and a tool gets the details you gave it.
 - A sheet says who wrote it. If its words went to a cloud service it says

@@ -430,6 +430,14 @@
         pick: (part, key) => act({ do: "pick", id, part, key }),
         ask: (text) => toChat(id, text),
         copy: (text) => invoke("copy_text", { text }),
+        copyEvent: (text) =>
+          invoke("copy_text", { text }).then(
+            () => say("Copied.", "note"),
+            (error) => say(String(error), "trouble"),
+          ),
+        mayAskEvent: () => Boolean(current(id)?.can_ask_event),
+        askEvent: (event) => toChat(id, "", event),
+        menu: showEventMenu,
         // True once it is saved, so that a box can be emptied.
         touch: (at, touch) =>
           invoke("canvas_do", { deed: { do: "entry", id, at, touch } }).then(
@@ -989,8 +997,8 @@
   );
 
   // A question about a sheet is asked in the bot's chat.
-  function toChat(id, text = "") {
-    invoke("canvas_to_chat", { id, text }).catch((error) => say(String(error), "trouble"));
+  function toChat(id, text = "", event = null) {
+    invoke("canvas_to_chat", { id, text, event }).catch((error) => say(String(error), "trouble"));
   }
 
   // Fills the box with the start of a request, for the user to finish.
@@ -998,6 +1006,63 @@
     words.value = text;
     words.focus();
   }
+
+  // The menu of one event of a log, at the pointer or under the event.
+  const eventMenu = el("div");
+  eventMenu.id = "event-menu";
+  eventMenu.hidden = true;
+  eventMenu.setAttribute("role", "menu");
+  document.body.append(eventMenu);
+  let menuFrom = null;
+  function hideEventMenu(back) {
+    if (eventMenu.hidden) return;
+    eventMenu.hidden = true;
+    // A log that was drawn again has the event as another node.
+    const key = menuFrom?.dataset.key;
+    const from = menuFrom?.isConnected
+      ? menuFrom
+      : [...document.querySelectorAll(".log li > button")].find((line) => line.dataset.key === key);
+    menuFrom = null;
+    if (back) from?.focus();
+  }
+  function showEventMenu(press, from, deeds) {
+    menuFrom = from;
+    eventMenu.replaceChildren(
+      ...deeds.map(([name, deed]) => {
+        const button = el("button", "", name);
+        button.type = "button";
+        button.setAttribute("role", "menuitem");
+        button.addEventListener("click", () => {
+          hideEventMenu(true);
+          deed();
+        });
+        return button;
+      }),
+    );
+    eventMenu.hidden = false;
+    const box = from.getBoundingClientRect();
+    const at = press ? [press.clientX, press.clientY] : [box.left + 12, box.top + 24];
+    const { offsetWidth: wide, offsetHeight: high } = eventMenu;
+    eventMenu.style.left = `${Math.max(4, Math.min(at[0], innerWidth - wide - 4))}px`;
+    eventMenu.style.top = `${Math.max(4, Math.min(at[1], innerHeight - high - 4))}px`;
+    eventMenu.firstChild.focus();
+  }
+  eventMenu.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") {
+      event.preventDefault();
+      hideEventMenu(true);
+    }
+    const by = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (!by) return;
+    event.preventDefault();
+    const all = [...eventMenu.querySelectorAll("button")];
+    all[(all.indexOf(document.activeElement) + by + all.length) % all.length].focus();
+  });
+  document.addEventListener("pointerdown", (event) => {
+    if (!event.target.closest("#event-menu")) hideEventMenu(false);
+  });
+  document.addEventListener("wheel", () => hideEventMenu(false), { passive: true });
+  window.addEventListener("blur", () => hideEventMenu(false));
 
   const menu = $("menu");
   async function showMenu(on) {
@@ -1087,7 +1152,8 @@
   const writes = (node) => node?.matches?.("input:not([type=checkbox], [type=radio]), textarea");
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (!$("ask").hidden) closeAsk();
+      if (!eventMenu.hidden) hideEventMenu(true);
+      else if (!$("ask").hidden) closeAsk();
       else if (!menu.hidden) {
         showMenu(false);
         $("pick").focus();
@@ -1115,7 +1181,7 @@
     // there because the box has the focus before the letter arrives.
     const letter = event.key.length === 1 && event.key !== " ";
     if (!letter || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-    if (writes(document.activeElement) || !$("ask").hidden || !menu.hidden) return;
+    if (writes(document.activeElement) || !$("ask").hidden || !menu.hidden || !eventMenu.hidden) return;
     words.focus();
   });
 
