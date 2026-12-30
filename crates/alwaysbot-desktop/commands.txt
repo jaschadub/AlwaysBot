@@ -90,6 +90,7 @@ pet_panel
 pet_ready
 pet_vanished
 pet_chat
+pet_chat_auto_hide
 pet_chat_height
 pet_chat_height_saved
 character

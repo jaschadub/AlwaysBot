@@ -137,6 +137,7 @@
   const pause = byId("pause_seconds");
   const followUp = byId("follow_up_seconds");
   const activity = byId("pet_activity");
+  const chatHide = byId("pet_chat_hide_minutes");
   const ACTIVITY = ["calm", "easygoing", "usual", "lively", "very lively"];
   let personas = [];
 
@@ -825,6 +826,11 @@
     byId("pet_activity_value").textContent = ACTIVITY[Number(activity.value) - 1] ?? "";
   }
 
+  function showChatHide() {
+    const minutes = Number(chatHide.value);
+    byId("pet_chat_hide_value").textContent = minutes > 0 ? `${minutes} min` : "never";
+  }
+
   // ---- The character picker and its preview. The preview is a page of
   // its own (preview.html) that gets the pack by message.
   const preview = byId("character_preview");
@@ -1178,6 +1184,7 @@
     pause.value = settings.pause_seconds;
     followUp.value = settings.follow_up_seconds ?? 8;
     activity.value = settings.pet_activity;
+    chatHide.value = settings.pet_chat_hide_minutes ?? 0;
     const current = personas.find((p) => p.personality === settings.personality);
     persona.value = current ? current.name : "";
     for (const key of Object.values(AGENTS)) showModel(key, settings[`${key}_model`]);
@@ -1190,6 +1197,7 @@
     showPause();
     showFollowUp();
     showActivity();
+    showChatHide();
     showCharacter();
     showTextOnly();
     showUnits();
@@ -1499,6 +1507,7 @@
       pause_seconds: Number(pause.value),
       follow_up_seconds: Number(followUp.value),
       pet_activity: Number(activity.value),
+      pet_chat_hide_minutes: Number(chatHide.value),
     };
     for (const id of TEXT) settings[id] = byId(id).value;
     for (const id of CHECKS) settings[id] = byId(id).checked;
@@ -1542,6 +1551,7 @@
   followUp.addEventListener("input", showFollowUp);
   byId("follow_up").addEventListener("change", showFollowUp);
   activity.addEventListener("input", showActivity);
+  chatHide.addEventListener("input", showChatHide);
   form.addEventListener("input", () => say(""));
   form.addEventListener("input", tellUnsaved);
   form.addEventListener("change", tellUnsaved);

@@ -166,6 +166,11 @@ pub struct BotConfig {
     /// build counts as medium.
     #[serde(skip_serializing_if = "is_medium", deserialize_with = "any_pet_size")]
     pub pet_size: crate::roam::PetSize,
+    /// The pet's open chat hides after this many minutes in which nothing
+    /// happened in it, up to [`MAX_CHAT_HIDE_MINUTES`]; 0 leaves it open.
+    /// Left out of the file while 0.
+    #[serde(skip_serializing_if = "is_never")]
+    pub pet_chat_hide_minutes: u8,
     /// The chosen character's own moves, such as "kick". Never read from
     /// or written to the file: front ends that show the pet fill it in from
     /// the character pack, so the bot can be told about them.
@@ -239,6 +244,20 @@ fn is_on(value: &bool) -> bool {
     *value
 }
 
+fn is_never(minutes: &u8) -> bool {
+    *minutes == 0
+}
+
+/// The longest the pet's chat can be set to stay open unused.
+pub const MAX_CHAT_HIDE_MINUTES: u8 = 30;
+
+impl BotConfig {
+    /// After how many quiet minutes the pet's chat hides; 0 is never.
+    pub fn pet_chat_minutes(&self) -> u8 {
+        self.pet_chat_hide_minutes.min(MAX_CHAT_HIDE_MINUTES)
+    }
+}
+
 impl Default for BotConfig {
     fn default() -> Self {
         Self {
@@ -265,6 +284,7 @@ impl Default for BotConfig {
             pet_gestures: true,
             info_sheet: true,
             pet_size: crate::roam::PetSize::Medium,
+            pet_chat_hide_minutes: 0,
             moves: Vec::new(),
             move_lines: Vec::new(),
             theme: ThemeChoice::System,
@@ -1997,6 +2017,23 @@ mod tests {
         assert_eq!(picky.media_wake_bar(), Some(0.95));
         picky.wake_threshold = 0.98;
         assert_eq!(picky.media_wake_bar(), Some(0.98));
+    }
+
+    #[test]
+    fn the_pets_chat_stays_open_until_minutes_are_chosen() {
+        let mut config: Config = toml::from_str("[bot]\nname = \"Pixel\"\n").unwrap();
+        assert_eq!(config.bot.pet_chat_minutes(), 0);
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(!text.contains("pet_chat_hide_minutes"));
+
+        config.bot.pet_chat_hide_minutes = 5;
+        let text = toml::to_string_pretty(&config).unwrap();
+        assert!(text.contains("pet_chat_hide_minutes = 5"), "{text}");
+        let back: Config = toml::from_str(&text).unwrap();
+        assert_eq!(back.bot.pet_chat_minutes(), 5);
+
+        config.bot.pet_chat_hide_minutes = 200;
+        assert_eq!(config.bot.pet_chat_minutes(), MAX_CHAT_HIDE_MINUTES);
     }
 
     #[test]
